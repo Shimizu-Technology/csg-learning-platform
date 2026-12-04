@@ -63,7 +63,8 @@ module Api
           render json: { dashboard: { enrolled: false, user: user_summary,
             catalog_enabled: SchoolSetting.catalog_mode_for(current_school_context&.school_id) != "hidden" &&
               CourseCheckout.enabled? &&
-              school_cohorts.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
+              school_cohorts.active(school_id: current_school_context&.school_id)
+                .where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
             pending_purchases: pending_purchases.map { |purchase|
               default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
               { id: purchase.id, cohort_id: purchase.cohort_id, course_name: purchase.cohort.public_title.presence || default_name }
@@ -79,7 +80,6 @@ module Api
         content = AssignedLearningContent.new(enrollment)
         progress = LearnerProgress.new(enrollment, content: content)
         assignments_by_module_id = content.module_assignments
-        lesson_assignments_by_lesson_id = content.lesson_assignments
         overall = progress.overall
         latest_submissions = progress.latest_submissions.values
 
@@ -97,7 +97,7 @@ module Api
             progress_percentage: module_progress.progress_percentage,
             **progress.module_lesson_counts(mod),
             assigned: assignment.present?,
-            unlocked: enrollment.module_reachable_for_read?(assignment) || false,
+            unlocked: enrollment.module_reachable_for_read?(assignment, on: progress.today) || false,
             available: module_progress.lessons.any?(&:available),
             unlock_date: assignment&.next_unlock_date(cohort),
             lessons: module_progress.lessons.map { |entry|
@@ -111,7 +111,7 @@ module Api
                 release_day: l.release_day,
                 required: entry.required,
                 available: entry.available,
-                unlock_date: l.assigned_unlock_date(cohort, assignment, lesson_assignments_by_lesson_id[l.id]),
+                unlock_date: progress.scheduled_on(l),
                 total_blocks: entry.total_blocks,
                 completed_blocks: entry.completed_blocks,
                 completed: entry.completed,
@@ -266,7 +266,7 @@ module Api
       end
 
       def render_admin_dashboard
-        cohorts_scope = current_user.accessible_cohorts.active.includes(:curriculum)
+        cohorts_scope = current_user.accessible_cohorts.active(school_id: current_school_context&.school_id).includes(:curriculum)
         cohorts_scope = cohorts_scope.where(id: @selected_cohort.id) if @selected_cohort
         cohorts = cohorts_scope.to_a
 

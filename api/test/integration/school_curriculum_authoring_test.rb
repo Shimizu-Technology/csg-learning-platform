@@ -88,6 +88,23 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
+  test "Chicago checkout offerings become live on the cohort's local start date" do
+    headers = auth(@foreign_admin, @other.slug)
+    path = "/api/v1/curricula/#{@foreign_curriculum.id}"
+    travel_to Time.utc(2026, 7, 6, 14) do
+      @foreign_cohort.update!(start_date: Date.new(2026, 7, 7), status: :upcoming, course_delivery: "guided", public_checkout_enabled: true)
+      get path, headers: headers
+      assert_response :ok
+      assert_empty response.parsed_body.dig("curriculum", "live_checkout_offerings")
+    end
+
+    travel_to Time.utc(2026, 7, 7, 5, 5) do
+      get path, headers: headers
+      assert_response :ok
+      assert_equal [ @foreign_cohort.id ], response.parsed_body.dig("curriculum", "live_checkout_offerings").pluck("id")
+    end
+  end
+
   test "curricula CRUD scopes by school and denies foreign reads/writes and cross-school staff" do
     get "/api/v1/curricula", headers: auth(@admin, "csg")
     assert_response :ok

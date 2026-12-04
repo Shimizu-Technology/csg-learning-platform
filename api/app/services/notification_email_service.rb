@@ -24,7 +24,7 @@ class NotificationEmailService
     # Scheduler has already batch-loaded LearnerProgress. Recheck using those
     # same loaded assignments, avoiding a fresh enrollment lookup per recipient.
     # `school_brand` comes from the scheduler's batch load (SchoolBranding.for_users).
-    def send_daily_unlock_for_enrollment(enrollment:, lessons:, on: LearningCalendar.today, school_brand: nil)
+    def send_daily_unlock_for_enrollment(enrollment:, lessons:, on: LearningCalendar.today(school_id: enrollment[:school_id]), school_brand: nil)
       begin
         modules = enrollment.module_assignments.index_by(&:module_id)
         assignments = enrollment.lesson_assignments.index_by(&:lesson_id)

@@ -261,7 +261,8 @@ module Api
             @cohort.cohort_module_schedules.where(module_id: curriculum_module.id).destroy_all
           elsif assigned == true || module_already_assigned
             schedule ||= @cohort.cohort_module_schedules.build(module_id: curriculum_module.id)
-            schedule.start_date = module_start_date || schedule.start_date || curriculum_module.next_start_date_on_or_after(LearningCalendar.today)
+            schedule.start_date = module_start_date || schedule.start_date ||
+              curriculum_module.next_start_date_on_or_after(LearningCalendar.today(school_id: @cohort.school_id))
             schedule.save!
           end
 
@@ -497,6 +498,7 @@ module Api
       end
 
       def cohort_student_view_json(cohort)
+        today = LearningCalendar.today(school_id: cohort.school_id)
         modules = cohort.teaching_modules(context: current_school_context).sort_by(&:position)
         schedule_index = cohort.teaching_schedules(context: current_school_context).index_by(&:module_id)
         active_enrollments = (current_school_context ? cohort.roster(context: current_school_context) : cohort.enrollments).active.includes(module_assignments: :curriculum_module).to_a
@@ -506,7 +508,7 @@ module Api
         end
         github_config = (cohort.settings || {}).dig("module_github_config") || {}
         module_data = modules.map do |mod|
-          cohort_student_view_module_json(cohort, mod, schedule_index[mod.id], assignment_index[mod.id], github_config[mod.id.to_s] || {})
+          cohort_student_view_module_json(cohort, mod, schedule_index[mod.id], assignment_index[mod.id], github_config[mod.id.to_s] || {}, on: today)
         end
 
         visible_lessons = module_data.sum { |mod| mod[:visible_lessons_count] }
@@ -630,13 +632,13 @@ module Api
         }
       end
 
-      def cohort_student_view_module_json(cohort, mod, schedule, assignments, module_github_config)
+      def cohort_student_view_module_json(cohort, mod, schedule, assignments, module_github_config, on:)
         assigned = cohort.alumni? || schedule.present? || assignments.any?
         start_date = cohort_student_view_module_start_date(cohort, mod, schedule, assignments, assigned)
-        module_available = assigned && cohort_student_view_module_available?(cohort, assignments, start_date)
+        module_available = assigned && cohort_student_view_module_available?(cohort, assignments, start_date, on: on)
         requires_github = module_github_config["requires_github"] || false
         lesson_data = cohort.published_teaching_lessons(mod, context: current_school_context).map do |lesson|
-          cohort_student_view_lesson_json(cohort, mod, lesson, start_date, module_available, requires_github)
+          cohort_student_view_lesson_json(cohort, mod, lesson, start_date, module_available, requires_github, on: on)
         end
 
         {
@@ -666,17 +668,17 @@ module Api
         assigned ? mod.legacy_start_date_for(cohort) : nil
       end
 
-      def cohort_student_view_module_available?(cohort, assignments, start_date)
+      def cohort_student_view_module_available?(cohort, assignments, start_date, on:)
         return true if cohort.alumni?
         return false unless start_date.present?
         return true if assignments.any?(&:unlocked?)
 
-        LearningCalendar.today >= start_date
+        on >= start_date
       end
 
-      def cohort_student_view_lesson_json(cohort, mod, lesson, module_start_date, module_available, requires_github)
+      def cohort_student_view_lesson_json(cohort, mod, lesson, module_start_date, module_available, requires_github, on:)
         unlock_date = module_start_date.present? ? module_start_date + mod.calendar_offset_for(lesson.release_day) : nil
-        available = cohort.alumni? || (module_available && unlock_date.present? && LearningCalendar.today >= unlock_date)
+        available = cohort.alumni? || (module_available && unlock_date.present? && on >= unlock_date)
 
         {
           id: lesson.id,

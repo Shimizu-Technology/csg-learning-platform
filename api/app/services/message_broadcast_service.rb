@@ -154,7 +154,9 @@ class MessageBroadcastService
       recipient_contexts = if membership_contexts && (message.source_type == "Intervention" || message.message_attachments.any?)
         membership_contexts.reject { |user_id, _| memberships[user_id].observer? }
       end
-      sources = MessageSource.preload_recipients(message, recipients, contexts: membership_contexts) if membership_contexts && message.source_type
+      sources = if membership_contexts && message.source_type
+        MessageSource.preload_recipients(message, recipients, contexts: membership_contexts, school: memberships.each_value.first&.school)
+      end
 
       if shared[:channel]
         channel = shared[:channel]

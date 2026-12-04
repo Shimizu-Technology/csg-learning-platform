@@ -1,7 +1,10 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/query_counter"
 
 class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
+  include QueryCounter
+
   setup do
     @activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
@@ -83,6 +86,196 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     post "#{path(@cohort)}/verify_offering_price", headers: auth(@admin)
     assert_response :forbidden
     assert_equal "school_integration_unavailable", response.parsed_body["code"]
+  end
+
+  test "lesson access and released progress follow midnight in the cohort's school" do
+    monday = Date.new(2026, 7, 6)
+    @other.school_memberships.create!(user: @student, role: :student, state: :active)
+    chicago_enrollment = enroll(@foreign, @student, @foreign_mod)
+    cohorts = [
+      [ @other, @foreign, @foreign_lesson, chicago_enrollment ],
+      [ @csg, @cohort, @lesson, @enrollment ]
+    ]
+    cohorts.each do |_, cohort, lesson, _, _|
+      cohort.update!(start_date: monday)
+      lesson.update!(release_day: 1)
+    end
+
+    boundaries = [
+      [ Time.utc(2026, 7, 6, 13, 59), [ false, false ] ],
+      [ Time.utc(2026, 7, 6, 14), [ false, true ] ], # Monday 09:00 in Chicago, Tuesday 00:00 in Guam
+      [ Time.utc(2026, 7, 7, 5, 5), [ true, true ] ]
+    ]
+    boundaries.each do |instant, expected|
+      travel_to instant do
+        progress = LearnerProgress.for_all(cohorts.map(&:last), now: instant)
+        cohorts.zip(expected).each do |(school, cohort, lesson, enrollment), available|
+          headers = auth(@student, school.slug)
+          get "/api/v1/lessons/#{lesson.id}", params: { cohort_id: cohort.id }, headers: headers
+          lesson_page_status = response.status
+          get "/api/v1/course_outline", params: { cohort_id: cohort.id }, headers: headers
+          assert_response :ok
+          outline = response.parsed_body.fetch("outline")
+          context = SchoolContext.for_school(@student, school.id)
+          lookup = LessonReadAccess.lookup(@student, lesson.id, cohort_id: cohort.id, context: context)
+          checks = LessonReadAccess.check_many(@student, [ @lesson, @foreign_lesson ], context: context)
+          other_lesson = school == @other ? @lesson : @foreign_lesson
+          refute checks.fetch(other_lesson.id).allowed?
+          assignment = enrollment.module_assignments.sole
+
+          assert_equal({
+            lesson_status: available ? 200 : 403,
+            model_available: available,
+            lookup_allowed: available,
+            batch_allowed: available,
+            learn_available: available,
+            learn_todo_count: available ? 1 : 0,
+            released_count: available ? 1 : 0
+          }, {
+            lesson_status: lesson_page_status,
+            model_available: lesson.available?(cohort, assignment),
+            lookup_allowed: lookup.allowed?,
+            batch_allowed: checks.fetch(lesson.id).allowed?,
+            learn_available: outline.dig("modules", 0, "groups", 0, "lessons", 0, "available"),
+            learn_todo_count: outline.dig("filters", "todo"),
+            released_count: progress.fetch(enrollment.id).released.fetch(:total)
+          }, "#{school.slug} at #{instant}")
+        end
+      end
+    end
+  end
+
+  test "staff preview, student progress and Learn keep school lookups flat as content grows" do
+    start_date = Date.new(2026, 7, 6)
+    @foreign.update!(start_date: start_date)
+    @foreign_enrollment.module_assignments.sole.update!(unlocked: false)
+    @foreign_enrollment.lesson_assignments.create!(lesson: @foreign_lesson, unlocked: true)
+    staff_headers = auth(@other_teacher, @other.slug)
+    learner_headers = auth(@other_student, @other.slug)
+
+    travel_to Time.utc(2026, 7, 7, 5, 5) do
+      endpoints = [
+        [ "#{path(@foreign)}/student_view", staff_headers, "student_view" ],
+        [ "/api/v1/progress/student/#{@other_student.id}", staff_headers, nil ],
+        [ "/api/v1/course_outline", learner_headers, "outline" ]
+      ]
+      measure = lambda do |expected_modules|
+        endpoints.map do |url, headers, root|
+          queries = capture_queries { get url, headers: headers, params: { cohort_id: @foreign.id } }
+          assert_response :ok
+          body = root ? response.parsed_body.fetch(root) : response.parsed_body
+          assert_equal expected_modules, body.fetch("modules").size
+          queries.count { |sql| sql.include?('FROM "schools"') }
+        end
+      end
+      before = measure.call(1)
+      3.times do |index|
+        mod = @foreign.curriculum.modules.create!(name: "Extra module #{index}", position: index + 1)
+        @foreign_enrollment.module_assignments.create!(curriculum_module: mod, unlocked: false)
+        lesson = mod.lessons.create!(title: "Extra lesson #{index}")
+        lesson.content_blocks.create!(block_type: :text, body: "Extra reading")
+        @foreign_enrollment.lesson_assignments.create!(lesson: lesson, unlocked: true)
+      end
+      assert_equal before, measure.call(4)
+    end
+  end
+
+  test "staff preview releases modules and lessons on the local school date" do
+    monday = Date.new(2026, 7, 6)
+    @foreign_lesson.update!(release_day: 1)
+    @foreign_enrollment.module_assignments.sole.update!(unlocked: false)
+    @foreign.cohort_module_schedules.create!(curriculum_module: @foreign_mod, start_date: monday)
+    tuesday_module = @foreign.curriculum.modules.create!(name: "Tuesday module", position: 1, schedule_days: "tth")
+    @foreign.cohort_module_schedules.create!(curriculum_module: tuesday_module, start_date: monday + 1)
+    headers = auth(@other_teacher, @other.slug)
+
+    travel_to Time.utc(2026, 7, 6, 14) do
+      get "#{path(@foreign)}/student_view", headers: headers
+      assert_response :ok
+      mod = response.parsed_body.dig("student_view", "modules", 0)
+      assert_equal true, mod["available"]
+      assert_equal [ false, 0, 1 ], [ mod.dig("lessons", 0, "available"), mod["visible_lessons_count"], mod["locked_lessons_count"] ]
+      assert_equal false, response.parsed_body.dig("student_view", "modules", 1, "available")
+    end
+
+    travel_to Time.utc(2026, 7, 7, 5, 5) do
+      get "#{path(@foreign)}/student_view", headers: headers
+      assert_response :ok
+      mod = response.parsed_body.dig("student_view", "modules", 0)
+      assert_equal [ true, 1, 0 ], [ mod.dig("lessons", 0, "available"), mod["visible_lessons_count"], mod["locked_lessons_count"] ]
+      assert_equal true, response.parsed_body.dig("student_view", "modules", 1, "available")
+    end
+  end
+
+  test "cohort cloning accepts Tuesday on Chicago Monday and rejects it once Tuesday starts" do
+    admin = member(@other, :admin)
+    headers = auth(admin, @other.slug)
+    attributes = { name: "Tuesday class", start_date: "2026-07-07", clone_curriculum: false }
+    copy = nil
+    travel_to Time.utc(2026, 7, 6, 14) do
+      post "#{path(@foreign)}/clone", params: attributes.merge(client_request_id: "local-date-first"), headers: headers, as: :json
+      assert_response :created
+      clone = response.parsed_body.fetch("clone")
+      assert_equal [ "2026-07-07", "upcoming" ], clone.values_at("start_date", "status")
+      copy = Cohort.find(clone.fetch("id"))
+      refute copy.active?
+      refute Cohort.active(school_id: @other.id).exists?(copy.id)
+    end
+
+    travel_to Time.utc(2026, 7, 7, 5, 5) do
+      assert copy.active?
+      assert Cohort.active(school_id: @other.id).exists?(copy.id)
+      post "#{path(@foreign)}/clone", params: attributes.merge(client_request_id: "local-date-second"), headers: headers, as: :json
+      assert_response :unprocessable_entity
+      assert_equal [ "Choose a future start date" ], response.parsed_body.fetch("errors")
+    end
+  end
+
+  test "a Chicago cohort defaults to upcoming and can still be held before its local start date" do
+    attributes = { curriculum: @foreign.curriculum, school_id: @other.id, start_date: Date.new(2026, 7, 7) }
+    cohort = travel_to Time.utc(2026, 7, 6, 14) do
+      Cohort.create!(**attributes, name: "Chicago cohort").tap do |record|
+        assert record.upcoming?
+        assert record.update(status: :upcoming, name: "Still upcoming"), record.errors.full_messages.join(", ")
+      end
+    end
+
+    travel_to Time.utc(2026, 7, 7, 5, 5) do
+      assert Cohort.create!(**attributes, name: "Starts today").active?
+      refute cohort.update(status: :upcoming, name: "Already started")
+      assert cohort.errors[:status].any?
+    end
+  end
+
+  test "Chicago personal pace shows the local date of the final project cutoff" do
+    travel_to Time.utc(2027, 3, 1, 16) do
+      @foreign.update!(course_delivery: "guided", learner_pace_weeks: [ 3 ], start_date: Date.new(2027, 2, 15))
+      @foreign_lesson.update!(lesson_type: :project)
+
+      put "/api/v1/enrollments/#{@foreign_enrollment.id}/pace", params: { weeks: 3 }, headers: auth(@other_student, @other.slug), as: :json
+      assert_response :ok
+      pace = response.parsed_body.fetch("personal_pace")
+      assert_equal "2027-03-07", pace.fetch("ends_on")
+      assert_equal "2027-03-07", pace.fetch("final_project").fetch("due_on")
+    end
+  end
+
+  test "replanning a Chicago learner keeps a final extension on its local date" do
+    travel_to Time.utc(2027, 3, 1, 16) do
+      @foreign.update!(course_delivery: "guided", learner_pace_weeks: [ 3, 4 ], start_date: Date.new(2027, 2, 15))
+      @foreign_lesson.update!(lesson_type: :project)
+      LearnerPace.new(@foreign_enrollment).choose!(weeks: 3, actor: @other_student)
+      post "/api/v1/enrollments/#{@foreign_enrollment.id}/extensions", params: {
+        scope: "final", submissions_close_at: "2027-03-21T23:59:59-05:00", reason: "Approved extension"
+      }, headers: auth(@other_teacher, @other.slug), as: :json
+      assert_response :ok
+
+      put "/api/v1/enrollments/#{@foreign_enrollment.id}/pace", params: { weeks: 4 }, headers: auth(@other_student, @other.slug), as: :json
+      assert_response :ok
+      plan = @foreign_enrollment.reload.learning_plan
+      assert_equal Date.new(2027, 3, 21), plan.target_date
+      assert_equal "2027-03-21", plan.milestones.last.fetch("due_on")
+    end
   end
 
   test "GitHub gate allows CSG panels and denies the other school's panels" do

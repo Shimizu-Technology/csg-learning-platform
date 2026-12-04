@@ -165,7 +165,7 @@ class WeeklyPlanProjection
 
   def lesson_unlock_on(lesson)
     assignment = @lesson_assignments[lesson.id]
-    lesson.assigned_unlock_date(@cohort, @module_assignments[lesson.module_id], assignment)
+    lesson.assigned_unlock_date(@cohort, @module_assignments[lesson.module_id], assignment, zone: @progress.school_zone)
   end
 
   # The weekly plan's coarse state; clients add review_status for the learner status.

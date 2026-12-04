@@ -15,13 +15,14 @@ class SubmissionWindowContext
 
   attr_reader :enrollment
 
-  def initialize(enrollment, content: nil, final_lesson: nil, school: nil)
+  def initialize(enrollment, content: nil, final_lesson: nil, school: nil, zone: nil)
     @enrollment = enrollment
     enrollment.cohort.cohort_module_submission_windows.load
     @content = content
     @final_lesson = final_lesson
     @final_loaded = !final_lesson.nil?
     @school = school
+    @time_zone = zone
   end
 
   def lessons
@@ -110,7 +111,7 @@ class SubmissionWindowContext
     mod_assignments = enrollment.module_assignments.index_by(&:module_id)
     lesson_assignments = enrollment.lesson_assignments.index_by(&:lesson_id)
     latest_unlock = lessons.select { |item| planned_ids.include?(item.id) }
-      .filter_map { |item| item.assigned_unlock_date(enrollment.cohort, mod_assignments[item.module_id], lesson_assignments[item.id]) }
+      .filter_map { |item| item.assigned_unlock_date(enrollment.cohort, mod_assignments[item.module_id], lesson_assignments[item.id], zone: time_zone) }
       .max
     if latest_unlock && latest_unlock > due_date
       unlock_week = ((latest_unlock - start).to_i / 7) + 1

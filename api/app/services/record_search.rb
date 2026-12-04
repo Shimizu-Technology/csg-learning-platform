@@ -49,6 +49,10 @@ class RecordSearch
     @cohort_ids = @cohorts.map(&:id)
     @school = FeatureSwitches.school
     @enrollments = viewer_staff? ? [] : viewer_enrollments.with_read_access.includes(*LessonReadAccess::ENROLLMENT_INCLUDES, module_assignments: :curriculum_module, lesson_assignments: :lesson).order(enrolled_at: :desc, id: :desc).to_a
+    if @enrollments.any?
+      @school_zone = LearningCalendar.time_zone(school_id: school_context&.school_id)
+      @school_date = Time.current.in_time_zone(@school_zone).to_date
+    end
     @curriculum_ids = @cohorts.map(&:curriculum_id).uniq
     people
     add("cohort", matched(Cohort.where(id: @cohort_ids), "name")) { |r| row(r, r.name, "cohort", context: { staff: viewer_staff? }) }
@@ -197,12 +201,12 @@ class RecordSearch
         next false unless e.cohort.curriculum_id == r.curriculum_id
 
         assignment = e.module_assignments.find { |a| a.module_id == r.id }
-        assigned = e.module_reachable_for_read?(assignment) || e.lesson_assignments.any? { |a| a.lesson.module_id == r.id && !a.lesson.archived? && a.lesson.published? }
+        assigned = e.module_reachable_for_read?(assignment, on: @school_date) || e.lesson_assignments.any? { |a| a.lesson.module_id == r.id && !a.lesson.archived? && a.lesson.published? }
         lessons = module_lessons.fetch(r.id, [])
         assigned && (lessons.empty? || lessons.any? do |lesson|
           check_deadline!
           lesson_assignment = e.lesson_assignments.find { |a| a.lesson_id == lesson.id }
-          LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment)
+          LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment, on: @school_date, zone: @school_zone)
         end)
       end unless viewer_staff?
       next unless viewer_staff? || enrollment
@@ -220,7 +224,7 @@ class RecordSearch
 
         assignment = e.module_assignments.find { |a| a.module_id == lesson.module_id }
         lesson_assignment = e.lesson_assignments.find { |a| a.lesson_id == lesson.id }
-        LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment)
+        LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment, on: @school_date, zone: @school_zone)
       end
       LessonReadAccess::Result.new(enrollment: enrollment, error: enrollment ? nil : LessonReadAccess::NOT_ACCESSIBLE)
     end

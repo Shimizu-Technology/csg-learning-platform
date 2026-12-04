@@ -178,6 +178,10 @@ module Api
         json[:archived_lessons_count] = lessons.count(&:archived?) if staff_viewer
 
         if include_lessons
+          if @student_enrollment
+            zone = LearningCalendar.time_zone(school_id: @student_enrollment[:school_id])
+            today = Time.current.in_time_zone(zone).to_date
+          end
           json[:lessons] = lessons.map { |l|
             if current_school_observer?
               next { id: l.id, title: l.title, lesson_type: l.lesson_type, position: l.position, release_day: l.release_day }
@@ -188,8 +192,8 @@ module Api
               next {
                 id: l.id, title: l.title, lesson_type: l.lesson_type,
                 position: l.position, release_day: l.release_day, required: @student_enrollment.lesson_required?(l),
-                available: @student_enrollment.lesson_available_for_read?(l, assignment, lesson_assignment),
-                unlock_date: l.assigned_unlock_date(@student_enrollment.cohort, assignment, lesson_assignment),
+                available: @student_enrollment.lesson_available_for_read?(l, assignment, lesson_assignment, on: today, zone: zone),
+                unlock_date: l.assigned_unlock_date(@student_enrollment.cohort, assignment, lesson_assignment, zone: zone),
                 content_blocks_count: l.completion_block_ids.size
               }
             end

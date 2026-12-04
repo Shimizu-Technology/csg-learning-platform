@@ -41,7 +41,7 @@ class AttentionProjection
 
   def call
     enrollments = (@enrollment_scope || Enrollment.active).joins(:cohort, :user).merge(User.not_archived)
-    enrollments = enrollments.merge(Cohort.active) unless @enrollment_scope
+    enrollments = enrollments.merge(Cohort.active(on: school_date(@context&.school_id))) unless @enrollment_scope
     enrollments = enrollments.where(cohort_id: @cohort_ids) if @cohort_ids
     # preload, not includes: the joined-table filters above would turn includes into one
     # JOIN across enrollments x assignments x every lesson block (an OOM on production data).
@@ -83,6 +83,10 @@ class AttentionProjection
 
   def school_zone(school_id)
     @school_zones.fetch(school_id) { @school_zones[school_id] = LearningCalendar.time_zone(school_id: school_id) }
+  end
+
+  def school_date(school_id)
+    @now.in_time_zone(school_zone(school_id)).to_date
   end
 
   def row_for(enrollment)
@@ -149,7 +153,7 @@ class AttentionProjection
     end
     # Roster metrics remain available for past/upcoming cohorts and paused learners.
     # Those records do not enter the current attention queue.
-    reasons.clear unless enrollment.active? && enrollment.cohort.active?
+    reasons.clear unless enrollment.active? && enrollment.cohort.active?(on: school_date(enrollment.cohort[:school_id]))
     {
       enrollment_id: enrollment.id, user_id: user.id, cohort_id: enrollment.cohort_id,
       full_name: user.full_name, email: user.email, cohort_name: enrollment.cohort.name,

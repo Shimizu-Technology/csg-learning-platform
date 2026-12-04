@@ -21,7 +21,7 @@ class CohortReleaseCommunications
     @context = context if SchoolContext.enabled?
     @school = @context ? School.find_by(id: @context.school_id) : nil
     @brand = @school ? SchoolBranding.for_school(@school) : nil
-    @time_zone_name = @school&.time_zone || LearningCalendar.time_zone
+    @time_zone_name = @school&.time_zone || LearningCalendar.time_zone(school_id: @cohort[:school_id])
     @zone = ActiveSupport::TimeZone[@time_zone_name] || Time.find_zone!(@time_zone_name)
     @today = @now.in_time_zone(@zone).to_date
     @daily_unlock_hour = ScheduledTick.daily_unlock_hour
@@ -295,12 +295,12 @@ class CohortReleaseCommunications
       progress.lessons.each do |lesson|
         ma = progress.content.module_assignments[lesson.module_id]
         la = progress.content.lesson_assignments[lesson.id]
-        unlock_on = lesson.assigned_unlock_date(@cohort, ma, la)
+        unlock_on = lesson.assigned_unlock_date(@cohort, ma, la, zone: @zone)
         next unless unlock_on && unlock_on > @today
         next if progress.plan && !progress.required?(lesson)
         next if enrollment.access_expires_at.present? && enrollment.access_expires_at <= scheduled_time_on(unlock_on)
         next if claimed_lesson_keys.include?(DailyUnlockNotifications.claim_key(enrollment.id, lesson.id))
-        next unless LessonReadAccess.readable?(enrollment, lesson, ma, la, on: unlock_on)
+        next unless LessonReadAccess.readable?(enrollment, lesson, ma, la, on: unlock_on, zone: @zone)
 
         lessons_by_future_date[unlock_on] << lesson
       end

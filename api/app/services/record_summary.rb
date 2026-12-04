@@ -257,9 +257,10 @@ class RecordSummary
   end
 
   def cohort_week(cohort)
-    return nil unless cohort.active? && cohort.start_date && !cohort.self_paced?
+    return nil unless cohort.start_date && !cohort.self_paced?
 
-    today = LearningCalendar.today(at: @now)
+    today = LearningCalendar.today(at: @now, school_id: cohort[:school_id])
+    return nil unless cohort.active?(on: today)
     return nil if today < cohort.start_date
 
     week = ((today - cohort.start_date).to_i / 7) + 1

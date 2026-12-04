@@ -19,7 +19,7 @@ module Api
       private
 
       def offerings
-        scope = Cohort.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true)
+        scope = Cohort.active(school_id: School::CSG_ID).where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true)
           .where.not(cohort_type: :alumni)
           .where.not(public_slug: nil)
           .joins(:curriculum).merge(Curriculum.active).includes(:curriculum, :support_instructor).order(:id)
