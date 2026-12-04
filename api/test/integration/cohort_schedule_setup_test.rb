@@ -7,7 +7,7 @@ class CohortScheduleSetupTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify) do |token|
       { "sub" => token, "email" => User.find_by!(clerk_id: token).email, "iss" => "https://test.clerk.invalid" }
     end
-    School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
     @school = School.create!(slug: "schedule-setup", name: "Schedule Setup School", time_zone: "America/Chicago")
     @other = School.create!(slug: "schedule-setup-other", name: "Another School", time_zone: "America/Chicago")
     ENV.update("ACTIVE_SCHOOL_SLUGS" => "#{@school.slug},#{@other.slug}", "CALENDAR_FEED_ORIGIN" => "https://calendar.example.test",
