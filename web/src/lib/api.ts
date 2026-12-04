@@ -1267,6 +1267,19 @@ export const api = {
   saveCohortEmailSettings: (data: components['schemas']['CohortEmailSettingsUpdate']) =>
     fetchApi<components['schemas']['CohortEmailSettings']>('/api/v1/cohort_email_settings', { method: 'PATCH', body: JSON.stringify(data) }),
 
+  getCohortEmailTemplates: (signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailTemplateLibrary']>('/api/v1/cohort_email_templates', { cache: 'no-store', signal }),
+  saveCohortEmailTemplate: (data: components['schemas']['CohortEmailTemplateInput']) =>
+    fetchApi<components['schemas']['CohortEmailTemplateVersion']>('/api/v1/cohort_email_templates', {
+      method: 'POST', body: JSON.stringify({ cohort_email_template: data }),
+    }),
+  validateCohortEmailTemplate: (data: components['schemas']['CohortEmailTemplateInput'], signal: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailTemplateValidation']>('/api/v1/cohort_email_templates', {
+      method: 'POST', body: JSON.stringify({ cohort_email_template: { ...data, validate_only: true } }), signal,
+    }),
+  archiveCohortEmailTemplate: (id: number) =>
+    fetchApi<components['schemas']['CohortEmailTemplateVersion']>(`/api/v1/cohort_email_templates/${id}/archive`, { method: 'POST' }),
+
   /** The school's send hold, daily budgets and delivery failures (staff; W5-SIGNALS / W5-SEND-BUDGET). */
   getSchoolSending: () =>
     fetchApi<components['schemas']['SchoolSendingResponse']>('/api/v1/school_sending', { cache: 'no-store' }),

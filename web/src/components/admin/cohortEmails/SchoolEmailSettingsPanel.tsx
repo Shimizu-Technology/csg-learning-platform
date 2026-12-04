@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { Mail } from 'lucide-react'
 import { useAuthContext } from '../../../contexts/AuthContext'
 import { useToast } from '../../../contexts/ToastContext'
@@ -10,14 +10,14 @@ import { Button } from '../../ui/Button'
 type Settings = components['schemas']['CohortEmailSettings']
 type Update = components['schemas']['CohortEmailSettingsUpdate']
 
-export function SchoolEmailSettingsPanel() {
+export function SchoolEmailSettingsPanel({ children }: { children?: ReactNode }) {
   const { user, schoolFeatures } = useAuthContext()
   if (!(user?.is_platform_owner || schoolFeatures?.cohort_emails)) return null
 
-  return <SchoolEmailSettingsForm />
+  return <SchoolEmailSettingsForm>{children}</SchoolEmailSettingsForm>
 }
 
-function SchoolEmailSettingsForm() {
+function SchoolEmailSettingsForm({ children }: { children?: ReactNode }) {
   const headingId = useId()
   const inputId = useId()
   const toast = useToast()
@@ -64,7 +64,7 @@ function SchoolEmailSettingsForm() {
 
   if (settings && !settings.can_enable && !settings.enabled) return null
 
-  return (
+  const panel = (
     <section className="app-surface space-y-4 p-5 sm:p-6" aria-labelledby={headingId}>
       <div className="flex flex-wrap items-center gap-2">
         <Mail className="size-4 text-ink-muted" aria-hidden="true" />
@@ -122,4 +122,6 @@ function SchoolEmailSettingsForm() {
       )}
     </section>
   )
+
+  return <>{panel}{settings?.enabled && children}</>
 }

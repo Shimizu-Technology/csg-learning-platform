@@ -23,6 +23,9 @@ Rails.application.routes.draw do
       post "school_sending/release", to: "school_sending#release"
       get "cohort_email_settings", to: "cohort_email_settings#show"
       patch "cohort_email_settings", to: "cohort_email_settings#update"
+      resources :cohort_email_templates, only: [ :index, :create ] do
+        post :archive, on: :member
+      end
       get "ready", to: "/readiness#show", as: :readiness_check
       get "maintenance", to: "maintenance#show"
 

@@ -36,6 +36,12 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     "enrollment_restarts.performed_by_id" => lambda { |invite|
       EnrollmentRestart.insert!({ cohort_id: @cohort.id, student_id: @student.id, performed_by_id: invite.id })
     },
+    "cohort_email_template_versions.created_by_id" => lambda { |invite|
+      school = School.create!(name: "Template School", slug: "template-school", time_zone: "UTC")
+      SchoolMembership.create!(school: school, user: invite, role: :instructor, state: :active)
+      CohortEmailTemplateVersion.create!(school: school, created_by: invite, template_key: "welcome", version: 1,
+        name: "Welcome", subject: "Welcome", body: "Welcome to class")
+    },
     "feature_switch_changes.actor_id" => ->(invite) { FeatureSwitchChange.insert!({ actor_id: invite.id, before: {}, after: {} }) },
     "learning_plan_revisions.author_id" => lambda { |invite|
       plan_id = LearningPlan.insert!({ enrollment_id: @enrollment.id, title: "Plan" }).first.fetch("id")
@@ -101,7 +107,9 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     test "a pending invite referenced by #{reference} is not safe to hard delete" do
       instance_exec(@invite, &build)
 
-      assert_equal [ reference ], @invite.hard_delete_blockers
+      expected = [ reference ]
+      expected << "school_memberships.user_id" if reference == "cohort_email_template_versions.created_by_id"
+      assert_equal expected, @invite.hard_delete_blockers
       assert_not @invite.safe_to_hard_delete?
     end
   end

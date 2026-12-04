@@ -3,10 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ role: 'instructor', signedIn: true }))
+const state = vi.hoisted(() => ({ role: 'instructor', signedIn: true, platformOwner: false, schoolSlug: undefined as string | undefined }))
 vi.mock('./contexts/AuthContext', () => ({ useAuthContext: () => ({
-  isSignedIn: state.signedIn, isLoading: false, enrollments: [],
-  user: { id: 1, full_name: 'Staff', role: state.role, is_staff: state.role !== 'student', is_admin: state.role === 'admin' },
+  isSignedIn: state.signedIn, isLoading: false, enrollments: [], schoolSlug: state.schoolSlug,
+  user: { id: 1, full_name: 'Staff', role: state.role, is_staff: state.role !== 'student', is_admin: state.role === 'admin', is_platform_owner: state.platformOwner },
 }) }))
 vi.mock('./contexts/UploadContext', () => ({ UploadProvider: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('./components/shared/AccountMenu', () => ({ AccountMenu: () => null }))
@@ -43,7 +43,7 @@ import App from './App'
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let container: HTMLDivElement
 let root: Root
-beforeEach(() => { state.signedIn = true; container = document.createElement('div'); document.body.append(container); root = createRoot(container); window.history.replaceState({}, '', '/admin/moderation') })
+beforeEach(() => { state.signedIn = true; state.platformOwner = false; state.schoolSlug = undefined; container = document.createElement('div'); document.body.append(container); root = createRoot(container); window.history.replaceState({}, '', '/admin/moderation') })
 afterEach(() => { act(() => root.unmount()); container.remove() })
 
 it('instructors cannot open the Safety queue by URL and do not see its navigation entry', async () => {
@@ -191,4 +191,20 @@ it.each(['instructor', 'student'])('blocks %s from /admin/settings', async (role
   await act(async () => root.render(<App />))
   expect(container.textContent).toContain('No access')
   expect(container.textContent).not.toContain('School settings page')
+})
+
+it('opens school email settings for a platform owner with a selected school and keeps other admin routes restricted', async () => {
+  state.role = 'instructor'
+  state.platformOwner = true
+  state.schoolSlug = 'sample-school'
+  window.history.replaceState({}, '', '/admin/settings?tab=sending')
+  await act(async () => root.render(<App />))
+  expect(container.textContent).toContain('School settings page')
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  window.history.replaceState({}, '', '/admin/moderation')
+  await act(async () => root.render(<App />))
+  expect(container.textContent).toContain('No access')
+  expect(container.textContent).not.toContain('Private safety review')
 })

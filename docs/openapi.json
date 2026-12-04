@@ -1984,6 +1984,103 @@
         }
       }
     },
+    "/api/v1/cohort_email_templates": {
+      "get": {
+        "summary": "List email templates in the selected school or cohort",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Templates and school authoring options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTemplateLibrary"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save or validate a new email template version",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailTemplateCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authoring feedback without saving",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTemplateValidation"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created template version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTemplateVersion"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohort_email_templates/{id}/archive": {
+      "post": {
+        "summary": "Archive a template version",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Archived template version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTemplateVersion"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/feature_settings": {
       "get": {
         "responses": {
@@ -17947,6 +18044,7 @@
           "reply_to_configured": { "type": "boolean" },
           "can_enable": { "type": "boolean" },
           "sender_ready": { "type": "boolean" },
+          "defaults": { "$ref": "#/components/schemas/CohortEmailSchoolDefaults" },
           "suggested_support_email": {
             "type": "string",
             "format": "email",
@@ -17963,6 +18061,39 @@
             "type": "boolean",
             "description": "Only the platform owner can turn on cohort email."
           },
+          "defaults": {
+            "type": "object",
+            "properties": {
+              "roles": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "field_alias_bindings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
+          },
           "cohort_email_reply_to": {
             "type": "string",
             "format": "email",
@@ -17970,6 +18101,468 @@
             "description": "Reply-To address confirmed by the platform owner."
           }
         },
+        "additionalProperties": false
+      },
+      "CohortEmailSchoolDefaults": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "field_alias_bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "roles",
+          "field_alias_bindings"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailTemplateIssue": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailTemplateValidation": {
+        "type": "object",
+        "properties": {
+          "validation_errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailTemplateIssue"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailTemplateIssue"
+            }
+          }
+        },
+        "required": [
+          "validation_errors",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailTemplateRules": {
+        "type": "object",
+        "properties": {
+          "trigger": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "first_enrollment",
+                  "date_offset",
+                  "previous_weekday",
+                  "next_weekday",
+                  "phase_weekday",
+                  "personal_start",
+                  "certificate_issued"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "enum": [
+                  "cohort_start",
+                  "cohort_end",
+                  "phase_start",
+                  "phase_end"
+                ]
+              },
+              "phase_key": {
+                "type": "string"
+              },
+              "offset_days": {
+                "type": "integer"
+              },
+              "weekday": {
+                "type": "string",
+                "enum": [
+                  "monday",
+                  "tuesday",
+                  "wednesday",
+                  "thursday",
+                  "friday",
+                  "saturday",
+                  "sunday"
+                ]
+              },
+              "week": {
+                "type": "integer"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "purchase_fulfillment",
+                  "first_course_open"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "signer_role_key": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "required_logistics",
+              "optional"
+            ]
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "progress_filter": {
+                  "type": "string",
+                  "enum": [
+                    "not_started",
+                    "started"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "required_logistics",
+                    "optional"
+                  ]
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "progress_filter",
+                "enabled",
+                "category",
+                "subject",
+                "body"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "audience": {
+            "type": "object",
+            "properties": {
+              "students": {
+                "type": "boolean"
+              },
+              "staff": {
+                "type": "boolean"
+              },
+              "include_pending_students": {
+                "type": "boolean"
+              },
+              "progress_filter": {
+                "type": "string",
+                "enum": [
+                  "not_started",
+                  "started",
+                  "below_threshold"
+                ]
+              },
+              "threshold_percent": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "students",
+              "staff",
+              "include_pending_students"
+            ],
+            "additionalProperties": false
+          },
+          "progress_scope": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cohort",
+                  "phase"
+                ]
+              },
+              "phase_key": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "late_joiner_policy": {
+            "type": "string",
+            "enum": [
+              "skip",
+              "catch_up"
+            ]
+          },
+          "validity": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "first_eligible_day",
+                  "date_offset",
+                  "phase_week_end"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "enum": [
+                  "cohort_start",
+                  "cohort_end",
+                  "phase_start",
+                  "phase_end"
+                ]
+              },
+              "phase_key": {
+                "type": "string"
+              },
+              "offset_days": {
+                "type": "integer"
+              },
+              "week": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "recipient_local_send_window": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "trigger",
+          "signer_role_key",
+          "category",
+          "variants",
+          "audience",
+          "progress_scope",
+          "late_joiner_policy",
+          "validity",
+          "fields",
+          "recipient_local_send_window"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailTemplateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "template_key": {
+            "type": "string"
+          },
+          "cohort_id": {
+            "type": "integer"
+          },
+          "rules": {
+            "type": "object",
+            "description": "Unspecified top-level rules use template defaults. Keys and values follow CohortEmailTemplateRules.",
+            "additionalProperties": true
+          },
+          "validate_only": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "subject",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailTemplateCreateRequest": {
+        "type": "object",
+        "properties": {
+          "cohort_email_template": {
+            "$ref": "#/components/schemas/CohortEmailTemplateInput"
+          }
+        },
+        "required": [
+          "cohort_email_template"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailTemplateVersion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "template_key": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CohortEmailTemplateRules"
+          },
+          "cohort_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "validation_errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailTemplateIssue"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailTemplateIssue"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "template_key",
+          "version",
+          "name",
+          "subject",
+          "body",
+          "rules",
+          "cohort_id",
+          "archived_at",
+          "created_at",
+          "validation_errors",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailTemplateLibrary": {
+        "type": "object",
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailTemplateVersion"
+            }
+          },
+          "school_defaults": {
+            "$ref": "#/components/schemas/CohortEmailSchoolDefaults"
+          },
+          "merge_field_catalog": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "templates",
+          "school_defaults",
+          "merge_field_catalog"
+        ],
         "additionalProperties": false
       },
       "SchoolSending": {

@@ -27,7 +27,7 @@ interface AccountMenuProps {
  * phones the More sheet holds this menu too.
  */
 export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate }: AccountMenuProps) {
-  const { schools, signOut: signOutSession } = useAuthContext()
+  const { schools, schoolSlug, user, signOut: signOutSession } = useAuthContext()
   const { active: uploadActive, isActive } = useUploadActivity()
   const canSwitchSchools = Boolean(schools && schools.length > 1)
   const [switchingSchool, setSwitchingSchool] = useState(false)
@@ -121,6 +121,12 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             <UserRound className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Profile and settings
           </Link>
+          {schoolSlug && user?.is_platform_owner && !user.is_admin && (
+            <Link role="menuitem" to="/admin/settings?tab=sending" onClick={close} className={itemClass}>
+              <Building2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+              School email settings
+            </Link>
+          )}
           <button role="menuitem" type="button" onClick={() => { close(); openUserProfile() }} className={itemClass}>
             <Settings className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Sign-in and security
