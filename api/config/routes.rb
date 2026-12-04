@@ -321,6 +321,9 @@ Rails.application.routes.draw do
         patch "modules/:module_id/submission_windows", to: "cohort_module_submission_windows#update", as: :module_submission_windows
 
         resources :office_hours, only: [ :index, :create, :update, :destroy ]
+        get "schedule_setup", to: "cohort_schedule_setup#show"
+        post "schedule_setup/sessions/:id/activate", to: "cohort_schedule_setup#activate_session"
+        delete "schedule_setup/sessions/:id", to: "cohort_schedule_setup#destroy_session"
 
         # Shared class files and per-student private folders (S3-backed)
         resources :files, only: [ :index, :create, :update, :destroy ], controller: "cohort_files" do

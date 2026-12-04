@@ -41,7 +41,7 @@ class ClassTemplateCohortSetup
       reminders: cohort.settings.fetch("features", {}).slice("learner_nudges"),
       meetings: snapshot["meetings"],
       sessions: CohortSetupSessionDraft.where(school_id: cohort.school_id, cohort_id: cohort.id).order(:id)
-        .as_json(only: %i[id event_kind title description starts_at ends_at recurrence activated_event_id]),
+        .as_json(only: CohortSetupSessionDraft::SUMMARY_FIELDS),
       chat: {
         channels: active_channels.as_json(only: %i[id name visibility position]),
         issues: chat_issues

@@ -6079,6 +6079,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/staff/private_meeting_configs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Configure Meetings for a cohort. When class templates are on and setup defaults exist, activate them with a current assigned host. */
+        post: operations["configurePrivateMeetings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/staff/private_meetings": {
         parameters: {
             query?: never;
@@ -6595,6 +6612,65 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/schedule_setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+            };
+            cookie?: never;
+        };
+        /** List staff-only session drafts and pending Meetings setup */
+        get: operations["getCohortScheduleSetup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/schedule_setup/sessions/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate a session draft with a fresh join URL verified by the signed-in host */
+        post: operations["activateCohortSetupSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/schedule_setup/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an unactivated session draft */
+        delete: operations["discardCohortSetupSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -16140,6 +16216,59 @@ export interface components {
             };
             staff_confirmed?: boolean;
         };
+        CohortSetupSessionDraft: {
+            /** @enum {string} */
+            event_kind: "live_class" | "office_hours";
+            title: string;
+            description: string | null;
+            /** @enum {string} */
+            recurrence: "once" | "weekly";
+            id: number;
+            starts_at: string | null;
+            ends_at: string | null;
+            activated_event_id: number | null;
+        };
+        CohortSetupMeetingsDefaults: {
+            duration_minutes?: number;
+            weeks?: number;
+            max_student_changes?: number;
+            reschedule_cutoff_hours?: number;
+            timezone: string;
+        };
+        CohortScheduleSetup: {
+            time_zone: string | null;
+            sessions: components["schemas"]["CohortSetupSessionDraft"][];
+            meetings: {
+                defaults: components["schemas"]["CohortSetupMeetingsDefaults"];
+                eligible_hosts: {
+                    id: number;
+                    name: string;
+                }[];
+            } | null;
+        };
+        ActivateCohortSetupSession: {
+            meeting_url: string;
+            verified: boolean;
+            /** Format: date-time */
+            starts_at?: string;
+            /** Format: date-time */
+            ends_at?: string;
+        };
+        CohortSetupSessionActivated: {
+            office_hour_id: number;
+        };
+        ConfigurePrivateMeetings: {
+            cohort_id: number;
+            instructor_id: number;
+            activate_defaults?: boolean;
+        };
+        PrivateMeetingConfigCreated: {
+            config: {
+                id: number;
+                cohort_id: number;
+                instructor_id: number;
+            };
+        };
         ClassTemplateCohortSetup: {
             source: {
                 template_key: string;
@@ -16157,13 +16286,7 @@ export interface components {
                 start_date: string | null;
                 end_date: string | null;
             }[];
-            meetings: {
-                duration_minutes?: number;
-                weeks?: number;
-                max_student_changes?: number;
-                reschedule_cutoff_hours?: number;
-                timezone: string;
-            } | null;
+            meetings: components["schemas"]["CohortSetupMeetingsDefaults"] | null;
             attendance: {
                 attendance_absence_threshold?: number;
                 attendance_lates_per_absence?: number;
@@ -16171,18 +16294,7 @@ export interface components {
             reminders: {
                 learner_nudges?: boolean;
             };
-            sessions: {
-                /** @enum {string} */
-                event_kind: "live_class" | "office_hours";
-                title: string;
-                description: string | null;
-                /** @enum {string} */
-                recurrence: "once" | "weekly";
-                id: number;
-                starts_at: string | null;
-                ends_at: string | null;
-                activated_event_id: number | null;
-            }[];
+            sessions: components["schemas"]["CohortSetupSessionDraft"][];
             chat: {
                 channels: {
                     id: number;
@@ -17676,6 +17788,71 @@ export interface operations {
             };
         };
     };
+    configurePrivateMeetings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigurePrivateMeetings"];
+            };
+        };
+        responses: {
+            /** @description Meetings configured */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateMeetingConfigCreated"];
+                };
+            };
+            /** @description Required parameter missing */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description School admin access and an eligible host required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Cohort or instructor unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Conflicting configuration */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Invalid configuration or cohort unavailable for scheduling */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiRequestError"];
+                };
+            };
+        };
+    };
     getCourseReceipt: {
         parameters: {
             query?: never;
@@ -17694,6 +17871,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseReceiptResponse"];
+                };
+            };
+        };
+    };
+    getCohortScheduleSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Schedule setup */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortScheduleSetup"];
+                };
+            };
+            /** @description School-scoped teaching access and enabled class templates required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Cohort or draft unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    activateCohortSetupSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateCohortSetupSession"];
+            };
+        };
+        responses: {
+            /** @description The event ID for both first activation and repeat requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortSetupSessionActivated"];
+                };
+            };
+            /** @description School-scoped teaching access, enabled class templates and an eligible host required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Cohort or draft unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing confirmation, invalid join URL or invalid schedule */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiRequestError"];
+                };
+            };
+        };
+    };
+    discardCohortSetupSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Draft removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description School-scoped teaching access and enabled class templates required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Cohort or draft unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session already activated. Manage it from the schedule. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
                 };
             };
         };
