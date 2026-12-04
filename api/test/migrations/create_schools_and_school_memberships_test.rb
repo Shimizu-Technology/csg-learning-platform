@@ -36,6 +36,9 @@ require Rails.root.join("db/migrate/20261204152000_validate_cohorts_class_templa
 require Rails.root.join("db/migrate/20261205010300_create_cohort_email_role_assignments").to_s
 require Rails.root.join("db/migrate/20261205010400_add_cohort_email_activation_and_preference").to_s
 require Rails.root.join("db/migrate/20261205020000_create_cohort_email_dispatch_controls").to_s
+require Rails.root.join("db/migrate/20261205030000_create_cohort_email_schedule_revisions").to_s
+require Rails.root.join("db/migrate/20261205040000_create_cohort_email_trigger_events").to_s
+require Rails.root.join("db/migrate/20261205050000_create_cohort_email_occurrences").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
@@ -45,6 +48,9 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      CreateCohortEmailOccurrences,
+      CreateCohortEmailTriggerEvents,
+      CreateCohortEmailScheduleRevisions,
       CreateCohortEmailDispatchControls,
       AddCohortEmailActivationAndPreference,
       CreateCohortEmailRoleAssignments,

@@ -94,6 +94,13 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   COHORT_EMAIL_ROLE_ASSIGNMENTS_VERSION = "20261205010300"
   COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION = "20261205010400"
   COHORT_EMAIL_DISPATCH_CONTROLS_VERSION = "20261205020000"
+  COHORT_EMAIL_SCHEDULE_REVISIONS_VERSION = "20261205030000"
+  COHORT_EMAIL_TRIGGER_EVENTS_VERSION = "20261205040000"
+  COHORT_EMAIL_OCCURRENCES_VERSION = "20261205050000"
+
+  COHORT_EMAIL_HISTORY_VERSIONS = [
+    COHORT_EMAIL_SCHEDULE_REVISIONS_VERSION, COHORT_EMAIL_TRIGGER_EVENTS_VERSION, COHORT_EMAIL_OCCURRENCES_VERSION
+  ].freeze
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
@@ -101,7 +108,59 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, CHANNEL_SCHOOL_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION, ATTENDANCE_VERSION, COHORT_EMAIL_SETTINGS_VERSION, COHORT_EMAIL_TEMPLATES_VERSION, COHORT_EMAIL_CONFIGURATIONS_VERSION, CLASS_TEMPLATES_VERSION, CALENDAR_SUBSCRIPTIONS_VERSION, VALIDATE_COHORTS_CLASS_TEMPLATE_FK_VERSION, COHORT_EMAIL_ROLE_ASSIGNMENTS_VERSION, COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION, COHORT_EMAIL_DISPATCH_CONTROLS_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, CHANNEL_SCHOOL_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION, ATTENDANCE_VERSION, COHORT_EMAIL_SETTINGS_VERSION, COHORT_EMAIL_TEMPLATES_VERSION, COHORT_EMAIL_CONFIGURATIONS_VERSION, CLASS_TEMPLATES_VERSION, CALENDAR_SUBSCRIPTIONS_VERSION, VALIDATE_COHORTS_CLASS_TEMPLATE_FK_VERSION, COHORT_EMAIL_ROLE_ASSIGNMENTS_VERSION, COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION, COHORT_EMAIL_DISPATCH_CONTROLS_VERSION ], COHORT_EMAIL_HISTORY_VERSIONS).freeze
+
+  def test_r3_m4_fresh_schema_load_sequence_capture_direct_migration_url_and_reverse_rollback
+    @env["MIGRATION_DATABASE_URL"] = @url
+    assert_migration_succeeds("db:schema:load")
+
+    capture = <<~'RUBY'
+      school = School.find_or_create_by!(slug: "sequence-check", name: "Sequence Check", time_zone: "UTC")
+      curriculum = Curriculum.find_or_create_by!(school_id: school.id, name: "Sequence check")
+      cohort = Cohort.find_or_create_by!(school_id: school.id, curriculum: curriculum, name: "Sequence check") do |record|
+        record.start_date = Date.current
+      end
+      cohort.with_lock("FOR SHARE") do
+        event = CohortEmailTriggerEvent.create!(school: school, cohort: cohort, kind: "first_enrollment",
+          recipient_key: "v1:#{"a" * 64}", source_key: "v1:#{"b" * 64}", occurred_at: Time.current,
+          capture_seq: CohortEmails::OrderSequence.next_value)
+        abort unless event.reload.capture_seq == 1
+      end
+    RUBY
+    assert_migration_succeeds("runner", capture)
+
+    relations = {
+      COHORT_EMAIL_SCHEDULE_REVISIONS_VERSION => %w[cohort_email_order_sequences cohort_email_order_sequences_id_seq cohort_email_schedule_revisions],
+      COHORT_EMAIL_TRIGGER_EVENTS_VERSION => %w[cohort_email_trigger_events],
+      COHORT_EMAIL_OCCURRENCES_VERSION => %w[cohort_email_occurrences]
+    }
+    with_probe_database do |db|
+      metadata = <<~SQL
+        SELECT data_type, start_value, increment_by, cache_size, last_value
+        FROM pg_sequences WHERE schemaname = 'public' AND sequencename = 'cohort_email_order_sequences_id_seq'
+      SQL
+      assert_equal [ "bigint", "1", "1", "1", "1" ], db.exec(metadata).values.sole
+      assert_equal "0", db.exec("SELECT count(*) FROM cohort_email_order_sequences").getvalue(0, 0)
+      assert_equal [ "1", "f", "f" ], db.exec("SELECT capture_seq, planned, scrubbed FROM cohort_email_trigger_events").values.sole
+
+      COHORT_EMAIL_HISTORY_VERSIONS.reverse_each do |version|
+        assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
+        relations.fetch(version).each do |relation|
+          assert_nil db.exec_params("SELECT to_regclass($1)", [ relation ]).getvalue(0, 0)
+        end
+      end
+
+      COHORT_EMAIL_HISTORY_VERSIONS.each do |version|
+        assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
+        relations.fetch(version).each do |relation|
+          assert_equal relation, db.exec_params("SELECT to_regclass($1)", [ relation ]).getvalue(0, 0)
+        end
+      end
+      assert_equal [ "bigint", "1", "1", "1", nil ], db.exec(metadata).values.sole
+      assert_equal "0", db.exec("SELECT count(*) FROM cohort_email_order_sequences").getvalue(0, 0)
+    end
+    assert_migration_succeeds("runner", capture)
+  end
 
   test "cohort email activation, preferences and controls round trip on the direct migration connection" do
     @env["MIGRATION_DATABASE_URL"] = @url
