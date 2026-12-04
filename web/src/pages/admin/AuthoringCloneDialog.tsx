@@ -4,19 +4,22 @@ import { Button } from '../../components/ui/Button'
 import { api } from '../../lib/api'
 import { humanize } from '../../lib/glossary'
 import type { components } from '../../types/api.generated'
+import { CopyRunningCohort } from './classTemplates/CopyRunningCohort'
 import { CreateClassTemplateCohort, type ClassTemplateCohortDialogProps } from './classTemplates/CreateClassTemplateCohort'
 
 type Clone = components['schemas']['AuthoringCloneResult']['clone']
 type Props = {
   kind: 'curricula' | 'modules' | 'cohorts'
   source: { id: number; name: string; curriculum_id?: number }
+  copySetup?: boolean
   curricula?: { id: number; name: string; modules_count?: number }[]
-  onClose: () => void
+  onClose: ClassTemplateCohortDialogProps['onClose']
   onCloned: (clone: Clone) => Promise<void>
 }
 
 export function AuthoringCloneDialog(props: Props | (ClassTemplateCohortDialogProps & { kind: 'class_templates' })) {
   if (props.kind === 'class_templates') return <CreateClassTemplateCohort onClose={props.onClose} onCloned={props.onCloned} />
+  if (props.kind === 'cohorts' && props.copySetup) return <CopyRunningCohort {...props} />
   return <ExistingCloneDialog {...props} />
 }
 
@@ -71,7 +74,7 @@ function ExistingCloneDialog({ kind, source, curricula = [], onClose, onCloned }
         <label className="block text-sm font-medium">New start date<input className="app-control mt-1" type="date" required value={startDate} disabled={saving} onChange={e => setStartDate(e.target.value)} /></label>
         <label className="block text-sm font-medium">Curriculum<select aria-label="Curriculum" className="app-control mt-1" value={cloneCurriculum ? 'clone' : 'same'} disabled={saving} onChange={e => setCloneCurriculum(e.target.value === 'clone')}><option value="same">Keep the same curriculum</option><option value="clone">Clone the curriculum too (draft)</option></select></label>
       </>}
-      <div className="flex gap-3"><Button variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || !name.trim()}>{saving ? 'Cloning…' : `Clone ${noun}`}</Button></div>
+      <div className="flex gap-3"><Button variant="secondary" disabled={saving} onClick={() => onClose()}>Cancel</Button><Button type="submit" disabled={saving || !name.trim()}>{saving ? 'Cloning…' : `Clone ${noun}`}</Button></div>
     </form>}
   </Modal>
 }

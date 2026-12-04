@@ -27,6 +27,7 @@ module Api
             feature_overrides: record.settings.fetch("features", {}), features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: record, school: school_features)))
         end
         json[:class_setup] = ClassTemplateCohortSetup.summary(record) if params[:kind] == "class_template"
+        json[:class_setup] = ClassTemplateCohortSetup.summary(record, chat_issues: result.chat_issues) if result.chat_issues
         render json: { clone: json, replayed: result.replayed }, status: result.replayed ? :ok : :created
       rescue ActiveRecord::RecordNotFound
         raise unless current_school_context
@@ -47,7 +48,10 @@ module Api
         if params[:kind] == "class_template"
           params.slice(:name, :client_request_id, :start_date, :end_date, :dates, :staff, :staff_confirmed).to_unsafe_h
         else
-          params.permit(:name, :client_request_id, :curriculum_id, :position, :start_date, :clone_curriculum)
+          legacy = params.permit(:name, :client_request_id, :curriculum_id, :position, :start_date, :clone_curriculum).to_h
+          return legacy unless params[:kind] == "cohort"
+
+          legacy.merge(params.slice(:end_date, :staff_ids, :staff_confirmed).to_unsafe_h)
         end
       end
     end

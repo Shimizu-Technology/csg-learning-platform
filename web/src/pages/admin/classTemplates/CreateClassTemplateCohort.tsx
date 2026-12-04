@@ -255,10 +255,10 @@ function TemplateCohortForm({ template, library, saving, setSaving, getClientReq
   )
 }
 
-function DraftSetupSummary({ cohortId, cohortName, setup }: { cohortId: number; cohortName: string; setup: DraftSetup }) {
+export function DraftSetupSummary({ cohortId, cohortName, setup }: { cohortId: number; cohortName: string; setup: DraftSetup }) {
   return (
     <div className="space-y-4 text-sm text-ink-secondary">
-      <p>From <strong className="break-words">{setup.source.name}</strong>, version {setup.source.version}.</p>
+      {setup.source && <p>From <strong className="break-words">{setup.source.name}</strong>, version {setup.source.version}.</p>}
       {setup.setup_needed.length > 0 && <div className="rounded-xl border border-line p-3">
         <h3 className="font-bold text-ink">Still needed</h3>
         <ul className="mt-1 list-disc space-y-1 break-words pl-5">{setup.setup_needed.map(item => <li key={item.key}>{item.label}</li>)}</ul>

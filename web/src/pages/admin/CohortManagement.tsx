@@ -329,7 +329,11 @@ export function CohortManagement() {
               </div>
               <ChevronRight className="h-5 w-5 text-ink-muted shrink-0" />
             </Link>
-            {user?.is_admin && <Button variant="secondary" size="sm" aria-label={`Clone ${cohort.name}`} onClick={() => setCloneSource(cohort)}>Clone cohort</Button>}
+            {user?.is_admin && (!templatesEnabled || cohort.status === 'active') && (
+              <Button variant="secondary" size="sm" aria-label={`${templatesEnabled ? 'Copy setup for' : 'Clone'} ${cohort.name}`} onClick={() => setCloneSource(cohort)}>
+                {templatesEnabled ? 'Copy cohort setup' : 'Clone cohort'}
+              </Button>
+            )}
             </div>
               ))}
             </div>
@@ -340,7 +344,10 @@ export function CohortManagement() {
         await closeTemplateCohort(true)
         navigate(cohortPath(draft.id))
       }} />}
-      {cloneSource && <AuthoringCloneDialog kind="cohorts" source={cloneSource} onClose={() => setCloneSource(null)} onCloned={async (copy) => {
+      {cloneSource && <AuthoringCloneDialog kind="cohorts" source={cloneSource} copySetup={templatesEnabled} onClose={draft => {
+        setCloneSource(null)
+        if (draft) void Promise.all([refreshCohorts(), reload()])
+      }} onCloned={async (copy) => {
         await refreshCohorts()
         setCloneSource(null)
         navigate(cohortPath(copy.id))

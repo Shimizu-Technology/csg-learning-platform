@@ -152,7 +152,8 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
 
   test "extracts reusable definitions from a running cohort for copy workflows without messages" do
     source_ws = Workspace.find_or_create_for_cohort!(@cohort, context: @context, default_channels: false)
-    c1 = source_ws.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Welcome", description: "Class intro", visibility: :cohort, status: :active, position: 0)
+    c1 = source_ws.channels.create!(school_id: @school.id, cohort_id: @cohort.id,
+      name: "Welcome zoom.us/j/987654321?pwd=SecretToken", description: "Class intro", visibility: :cohort, status: :active, position: 0)
     source_ws.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Mentors", visibility: :staff_only, status: :active, position: 1)
     source_ws.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Old", visibility: :cohort, status: :archived, position: 2)
     c1.messages.create!(school_id: @school.id, author: @admin, body: "Private source history")
@@ -161,6 +162,7 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     assert_not extracted.needs_review?
     assert_equal [ "Welcome", "Mentors" ], extracted.definitions.pluck("label")
     assert_equal %w[cohort staff], extracted.definitions.pluck("visibility")
+    assert_match(/\Awelcome-[0-9a-f]{12}\z/, extracted.definitions.first.fetch("key"))
 
     copied = Cohort.create!(
       school_id: @school.id, curriculum: @curriculum, name: "Fall Cohort",
@@ -290,11 +292,12 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     assert_equal %w[source_visibility_conflict source_name_changed source_channel_added],
       extracted.issues.pluck("code")
     assert_equal [ {
-      "key" => "announcements",
+      "key" => extracted.definitions.first.fetch("key"),
       "label" => "Announcements",
       "visibility" => "staff",
       "description" => "Template announcements"
     } ], extracted.definitions
+    assert_match(/\Aannouncements-[0-9a-f]{12}-1\z/, extracted.definitions.first.fetch("key"))
 
     copied = Cohort.create!(
       school_id: @school.id, curriculum: @curriculum, name: "Narrowed Copy Cohort",

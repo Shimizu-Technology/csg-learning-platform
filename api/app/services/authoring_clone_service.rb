@@ -5,7 +5,12 @@ require "digest"
 class AuthoringCloneService
   class Invalid < StandardError; end
   class Conflict < StandardError; end
-  Result = Data.define(:record, :replayed)
+  Result = Data.define(:record, :replayed, :chat_issues) do
+    def initialize(record:, replayed:, chat_issues: nil)
+      super
+    end
+  end
+  COHORT_COPY_FIELDS = %w[name client_request_id start_date end_date staff_ids staff_confirmed].freeze
 
   def initialize(user:, kind:, source_id:, attributes:, context: SchoolContext.current)
     @user, @kind, @source_id = user, kind, source_id.to_i
@@ -20,25 +25,28 @@ class AuthoringCloneService
     request_id = @attributes["client_request_id"].to_s
     raise Invalid, "client_request_id must be 8–64 letters, digits, hyphens or underscores" unless request_id.match?(/\A[a-zA-Z0-9_-]{8,64}\z/)
 
-    options = @kind == "class_template" ? canonical_options(@attributes) : @attributes.sort
-    fingerprint = Digest::SHA256.hexdigest([ @kind, @source_id, options ].to_json)
+    fingerprint = fingerprint_for(legacy_options)
     ApplicationRecord.transaction do
       connection = ApplicationRecord.connection
       connection.execute("SET LOCAL lock_timeout = '5s'")
       connection.execute("SET LOCAL statement_timeout = '30s'")
+      if @kind == "cohort" && @context
+        if FeatureSwitches.for_school_id(@context.school_id)["class_templates"]
+          lock_template_school!
+          next copy_running_cohort(request_id, fingerprint)
+        end
+        # A completed copy remains replayable after the school turns the switch off.
+        receipt = find_receipt(request_id)
+        if receipt&.definition_map&.key?("chat_issues")
+          next replay(receipt, copy_fingerprint)
+        end
+      end
+
       lock_template_school! if @kind == "class_template"
       lock_key = @scoped ? "authoring-clone:#{@context.school_id}:#{@user.id}:#{request_id}" : "authoring-clone:#{@user.id}:#{request_id}"
       connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(#{connection.quote(lock_key)}, 0))")
       if (receipt = find_receipt(request_id))
-        raise Conflict, "This request ID was already used with different clone options" unless receipt.fingerprint == fingerprint
-
-        record = scoped_model(receipt.record_type).find_by(id: receipt.record_id)
-        if !record && @kind == "class_template"
-          raise Conflict, "The draft created by this request has been deleted. Start a new submission."
-        end
-        raise ActiveRecord::RecordNotFound unless record
-
-        return Result.new(record: record, replayed: true)
+        next replay(receipt, receipt.definition_map.key?("chat_issues") ? copy_fingerprint : fingerprint)
       end
       raise Invalid, "Name is required" if @attributes["name"].to_s.strip.blank?
       if @kind == "class_template" && !@attributes["name"].is_a?(String)
@@ -107,6 +115,69 @@ class AuthoringCloneService
   end
 
   private
+
+  def legacy_options
+    case @kind
+    when "class_template" then canonical_options(@attributes)
+    when "cohort" then @attributes.except("end_date", "staff_ids", "staff_confirmed").sort
+    else @attributes.sort
+    end
+  end
+
+  def fingerprint_for(options)
+    Digest::SHA256.hexdigest([ @kind, @source_id, options ].to_json)
+  end
+
+  def copy_fingerprint
+    options = @attributes.slice(*COHORT_COPY_FIELDS, "clone_curriculum")
+    if options["staff_ids"].is_a?(Array) && options["staff_ids"].all?(Integer)
+      options["staff_ids"] = options["staff_ids"].uniq.sort
+    end
+    fingerprint_for(canonical_options(options))
+  end
+
+  def replay(receipt, fingerprint)
+    raise Conflict, "This request ID was already used with different clone options" unless receipt.fingerprint == fingerprint
+
+    record = scoped_model(receipt.record_type).find_by(id: receipt.record_id)
+    issues = receipt.definition_map["chat_issues"]
+    if !record && (@kind == "class_template" || issues)
+      raise Conflict, "The draft created by this request has been deleted. Start a new submission."
+    end
+    raise ActiveRecord::RecordNotFound unless record
+
+    Result.new(record: record, replayed: true, chat_issues: issues)
+  end
+
+  def copy_running_cohort(request_id, legacy_fingerprint)
+    fingerprint = copy_fingerprint
+    if (receipt = find_receipt(request_id))
+      if !receipt.definition_map.key?("chat_issues") && (@attributes.keys & %w[end_date staff_ids staff_confirmed]).empty?
+        fingerprint = legacy_fingerprint
+      end
+      return replay(receipt, fingerprint)
+    end
+
+    unless @attributes["name"].is_a?(String) && @attributes["name"].strip.present?
+      raise Invalid, "Choose a cohort name"
+    end
+    raise Invalid, "Use the existing curriculum when copying cohort setup" if @attributes["clone_curriculum"] == true
+
+    source = cohort_scope.find(@source_id)
+    curriculum_id = source.curriculum_id
+    lock_curriculum!(curriculum_id)
+    source = cohort_scope.lock("FOR NO KEY UPDATE").find(@source_id)
+    if source.curriculum_id != curriculum_id
+      raise Conflict, "The source moved to another curriculum. Reload and try again."
+    end
+
+    record, issues = RunningCohortCopy.new(source: source, actor: @user, attributes: @attributes, context: @context).call
+    AuthoringClone.create!(
+      user: @user, school_id: @context.school_id, client_request_id: request_id, fingerprint: fingerprint,
+      record_type: "Cohort", record_id: record.id, definition_map: { chat_issues: issues }
+    )
+    Result.new(record: record, replayed: false, chat_issues: issues)
+  end
 
   def canonical_options(value)
     if value.is_a?(Hash)

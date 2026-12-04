@@ -33,13 +33,14 @@ class ClassTemplateChatProvisioner
 
     snapshot_chat = source_cohort.class_setup_snapshot&.dig("applied_defaults", "chat")
     has_snapshot_chat = snapshot_chat.is_a?(Array)
-    workspace = source_cohort.workspace
+    workspace = Workspace.find_by(cohort_id: source_cohort.id, school_id: source_cohort.school_id)
 
     unless workspace
-      return Extraction.new(definitions: has_snapshot_chat ? snapshot_chat.deep_dup : [], issues: [])
+      definitions = has_snapshot_chat ? snapshot_chat.map.with_index { |row, index| snapshot_definition(row, index) } : []
+      return Extraction.new(definitions: definitions, issues: [])
     end
 
-    all_channels = workspace.channels.ordered.to_a
+    all_channels = workspace.channels.where(school_id: source_cohort.school_id).ordered.to_a
     channels_by_lower = all_channels.group_by { |channel| channel.name.downcase }
     definitions = []
     issues = []
@@ -62,7 +63,6 @@ class ClassTemplateChatProvisioner
   end
 
   def self.extract_from_workspace_only(channels_by_lower, definitions:, issues:)
-    index = 0
     channels_by_lower.each do |lower, group|
       active_group = group.select(&:active?)
       next if active_group.empty?
@@ -70,15 +70,16 @@ class ClassTemplateChatProvisioner
       if active_group.size > 1
         issues << build_issue(
           code: "source_name_conflict",
-          key: "chat:source_conflict:#{group_issue_key(lower)}",
+          key: "chat:source_conflict:#{name_key(lower)}",
           label: active_group.first.name,
           reason: "Source cohort has multiple active conversations matching \"#{active_group.first.name}\" ignoring capitalization; review before copying."
         )
         next
       end
 
-      index += 1
-      definitions << channel_to_definition(active_group.first, key: channel_key(active_group.first, nil, index))
+      channel = active_group.first
+      definitions << reusable_definition(key: name_key(lower), label: channel.name,
+        visibility: channel.visibility, description: channel.description)
     end
   end
   private_class_method :extract_from_workspace_only
@@ -90,7 +91,7 @@ class ClassTemplateChatProvisioner
       row = raw_row.is_a?(Hash) ? raw_row.stringify_keys : {}
       name = (row["label"] || row["name"]).to_s.strip
       if name.blank?
-        key = row["key"].to_s.strip.presence || "chat-#{index + 1}"
+        key = snapshot_key(name, index)
         issues << build_issue(
           code: "missing_name",
           key: "chat:missing:#{key}",
@@ -112,13 +113,13 @@ class ClassTemplateChatProvisioner
       rows = snapshot_by_lower.fetch(lower)
       first_row, first_index = rows.first
       snap_label = (first_row["label"] || first_row["name"]).to_s.strip
-      key = snapshot_key(first_row, snap_label, first_index + 1)
+      key = snapshot_key(snap_label, first_index)
       raw_visibilities = rows.map { |row, _| VISIBILITIES[row["visibility"].to_s.strip] }
 
       if raw_visibilities.any?(&:nil?) || raw_visibilities.uniq.size != 1
         issues << build_issue(
           code: "source_visibility_conflict",
-          key: "chat:source_conflict:#{group_issue_key(lower)}",
+          key: "chat:source_conflict:#{name_key(lower)}",
           label: snap_label,
           reason: "Source conversation \"#{snap_label}\" has ambiguous visibility in setup defaults; review before copying."
         )
@@ -134,20 +135,12 @@ class ClassTemplateChatProvisioner
         snap_label: snap_label,
         snap_visibility: snap_visibility,
         key: key,
-        conflict_key: group_issue_key(lower),
+        conflict_key: name_key(lower),
         issues: issues
       )
 
       rows.each do |row, row_index|
-        row_label = (row["label"] || row["name"]).to_s.strip
-        row_key = snapshot_key(row, row_label, row_index + 1)
-        row_description = row["description"].is_a?(String) ? row["description"].strip.presence : nil
-        definitions << snapshot_to_definition(
-          key: row_key,
-          label: row_label,
-          visibility: effective_visibility,
-          description: row_description
-        )
+        definitions << snapshot_definition(row, row_index, visibility: effective_visibility)
       end
     end
 
@@ -211,7 +204,7 @@ class ClassTemplateChatProvisioner
       next if snapshot_by_lower.key?(lower)
 
       channel = live_group.first
-      group_key = group_issue_key(lower)
+      group_key = name_key(lower)
       if live_group.size > 1
         issues << build_issue(
           code: "source_name_conflict",
@@ -239,46 +232,43 @@ class ClassTemplateChatProvisioner
   end
   private_class_method :narrower_visibility
 
-  def self.snapshot_key(snap_row, snap_label, fallback_index)
-    snap_row["key"].to_s.strip.presence || snap_label.parameterize.presence || "channel-#{fallback_index}"
+  def self.snapshot_key(label, index)
+    "#{name_key(label.downcase)}-#{index + 1}"
   end
   private_class_method :snapshot_key
 
-  def self.snapshot_to_definition(key:, label:, visibility:, description:)
+  def self.snapshot_definition(raw_row, index, visibility: nil)
+    row = raw_row.is_a?(Hash) ? raw_row.stringify_keys : {}
+    label = (row["label"] || row["name"]).to_s.strip
+    description = row["description"] if row["description"].is_a?(String)
+    reusable_definition(key: snapshot_key(label, index), label: label,
+      visibility: visibility || VISIBILITIES[row["visibility"].to_s.strip], description: description)
+  end
+  private_class_method :snapshot_definition
+
+  def self.reusable_definition(key:, label:, visibility:, description:)
     {
       "key" => key,
-      "label" => label,
-      "visibility" => visibility == "staff_only" ? "staff" : "cohort",
-      "description" => description
+      "label" => ClassTemplateDefaults.strip_links(label),
+      "visibility" => visibility == "staff_only" ? "staff" : visibility,
+      "description" => ClassTemplateDefaults.strip_links(description)
     }.compact
   end
-  private_class_method :snapshot_to_definition
+  private_class_method :reusable_definition
 
-  def self.channel_key(channel, snap_row, fallback_index)
-    snap_key = snap_row&.dig("key").to_s.strip.presence
-    snap_key || channel.name.to_s.parameterize.presence || "channel-#{fallback_index}"
-  end
-  private_class_method :channel_key
-
-  def self.group_issue_key(normalized_name)
-    slug = normalized_name.parameterize.presence || "channel"
+  def self.name_key(normalized_name)
+    slug = ClassTemplateDefaults.strip_links(normalized_name)&.parameterize&.first(24).presence || "channel"
     digest = Digest::SHA256.hexdigest(normalized_name).first(12)
     "#{slug}-#{digest}"
   end
-  private_class_method :group_issue_key
-
-  def self.channel_to_definition(channel, key:)
-    {
-      "key" => key,
-      "label" => channel.name,
-      "visibility" => channel.staff_only? ? "staff" : "cohort",
-      "description" => channel.description
-    }.compact
-  end
-  private_class_method :channel_to_definition
+  private_class_method :name_key
 
   def self.build_issue(code:, key:, label:, reason:)
-    { "code" => code, "key" => key, "label" => label, "reason" => reason }
+    {
+      "code" => code, "key" => key,
+      "label" => ClassTemplateDefaults.strip_links(label) || "Class chat",
+      "reason" => ClassTemplateDefaults.strip_links(reason)
+    }
   end
 
   def initialize(cohort:, definitions: :from_snapshot, context: SchoolContext.current)
