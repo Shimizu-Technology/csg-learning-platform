@@ -5215,3 +5215,31 @@ api/v1/cohort_email_previews#create:
     - "POST /api/v1/cohorts/:cohort_id/email_preview(.:format)"
   tests: ["test/integration/cohort_email_previews_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_test_sends#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school admin only, with cohort email enabled. The verified inbox and quota are private to the authenticated admin."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_test_send(.:format)"
+  tests: ["test/integration/cohort_email_test_sends_test.rb"]
+  reviewed_lookups: &cohort_email_test_lookups
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "load_cohort!: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "The authenticated admin must belong to the enabled selected school, and the cohort is found only within that school."
+
+api/v1/cohort_email_test_sends#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school admin only, with cohort email enabled. The only recipient is the authenticated admin's verified address."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_test_send(.:format)"
+  tests: ["test/integration/cohort_email_test_sends_test.rb"]
+  reviewed_lookups: *cohort_email_test_lookups

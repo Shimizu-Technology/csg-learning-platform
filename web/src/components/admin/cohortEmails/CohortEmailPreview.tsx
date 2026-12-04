@@ -5,6 +5,7 @@ import type { components } from '../../../types/api.generated'
 import { RecordLink } from '../../shared/RecordLink'
 import { Button } from '../../ui/Button'
 import { configControl, configLabel, configSection, type EmailConfiguration } from './configurationFields'
+import { CohortEmailTestSend } from './CohortEmailTestSend'
 
 type Recipient = components['schemas']['CohortEmailPreviewRecipients']['recipients'][number]
 type Preview = components['schemas']['CohortEmailPreview']
@@ -32,10 +33,11 @@ function selector(choice: string) {
   return kind === 'entry' ? { entry_key: key } : { template_key: key }
 }
 
-export function CohortEmailPreview({ cohortId, draft, dirty }: {
+export function CohortEmailPreview({ cohortId, draft, dirty, canSendTest }: {
   cohortId: number
   draft: EmailConfiguration
   dirty: boolean
+  canSendTest: boolean
 }) {
   const { entries, library } = templateOptions(draft)
   const [choice, setChoice] = useState('')
@@ -58,6 +60,7 @@ export function CohortEmailPreview({ cohortId, draft, dirty }: {
                 </optgroup>}
               </select>
             </label>
+            {canSendTest && choice && <CohortEmailTestSend cohortId={cohortId} selection={selector(choice)} />}
             {choice && <LearnerPreview key={choice} cohortId={cohortId} choice={choice} />}
           </>
         ) : <p className="text-sm text-ink-secondary">Add a template to preview an email.</p>}

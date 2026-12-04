@@ -275,6 +275,7 @@ it('previews the selected saved email for an eligible learner and displays escap
   ))
   await select('Email to preview', 'template:welcome')
   expect(learners).toHaveBeenCalledWith(17, { template_key: 'welcome' }, expect.any(AbortSignal))
+  expect(button('Send test to me')).toBeUndefined()
   expect(control<HTMLSelectElement>('Learner').textContent).toContain('Demo Ada (pending invitation)')
   await select('Learner', '9')
   await act(async () => button('Preview for learner').click())
@@ -284,4 +285,26 @@ it('previews the selected saved email for an eligible learner and displays escap
   expect(host.textContent).toContain('Lead instructor')
   expect(host.querySelector('[aria-live="polite"] a')?.getAttribute('href')).toBe('https://example.test/dashboard')
   expect(host.querySelector('[aria-live="polite"] img')).toBeNull()
+})
+
+it('sends the selected template without choosing a learner and refreshes a refused quota', async () => {
+  const template = { id: 10, template_key: 'welcome', name: 'Welcome note', version: 1, cohort_id: null,
+    archived_at: null, selectable: true, variants: [], recipient_local_send_window: true }
+  const inbox = { recipient_email: 'sample-admin@example.test', admin_remaining: 1, school_remaining: 10, retry_after: 0 }
+  const message = 'Test email limit reached. Try again after your quota resets.'
+  vi.spyOn(api, 'getCohortEmailPreviewRecipients').mockResolvedValue({ data: { recipients: [] }, error: null })
+  vi.spyOn(api, 'getCohortEmailTestStatus')
+    .mockResolvedValueOnce({ data: inbox, error: null })
+    .mockResolvedValueOnce({ data: { ...inbox, admin_remaining: 0, retry_after: 300 }, error: null })
+  const send = vi.spyOn(api, 'sendCohortEmailTest').mockResolvedValue({ data: null, error: message, status: 429 })
+
+  await openDraft({ ...draft, templates: [template] })
+  await select('Email to preview', 'template:welcome')
+  expect(host.textContent).toContain(inbox.recipient_email)
+  expect(host.textContent).toContain('1 for you in this school')
+  await act(async () => button('Send test to me').click())
+  expect(send).toHaveBeenCalledExactlyOnceWith(17, { template_key: 'welcome' })
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(message)
+  expect(host.textContent).toContain('0 for you in this school')
+  expect(button('Send test to me').disabled).toBe(true)
 })
