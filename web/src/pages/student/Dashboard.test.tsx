@@ -12,7 +12,6 @@ vi.mock('../../lib/brand', async (importOriginal) => {
   return { ...original, brand: { ...original.brand, supportEmail: 'configured-support@example.com' } }
 })
 
-import { brand } from '../../lib/brand'
 import { api } from '../../lib/api'
 import { Dashboard } from './Dashboard'
 import { PreviewNavigationContext } from '../../contexts/PreviewNavigationContext'
@@ -141,6 +140,9 @@ describe('Dashboard alumni preview', () => {
 
       expect(getDashboard).toHaveBeenCalledTimes(2)
       expect(container.textContent).toContain('No course yet')
+      const support = container.querySelector('a[aria-label="Email support"]')
+      expect(support?.textContent).toBe('Email support')
+      expect(support?.getAttribute('href')).toBe('mailto:configured-support@example.com')
       expect(container.textContent).not.toContain('Confirming your enrollment in Python')
     } finally {
       getDashboard.mockRestore()
@@ -296,7 +298,7 @@ describe('Dashboard acquisition recovery', () => {
   it('offers the enabled catalog and school contact for a learner with no enrollment', () => {
     const html = renderToStaticMarkup(<MemoryRouter><Dashboard previewData={{ enrolled: false, user: previewData.user, catalog_enabled: true, pending_purchases: [] }} disableStaffRedirect /></MemoryRouter>)
     expect(html).toContain('Browse courses')
-    expect(html).toContain(`Contact ${brand.schoolAbbreviation}`)
+    expect(html).toContain('Email support')
   })
 })
 

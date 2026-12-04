@@ -48,7 +48,9 @@ describe('CommunityStandardsGate', () => {
       expect(container.querySelector('a[href="/terms"]')?.textContent).toMatch(/terms and community guidelines/i)
       expect(container.querySelector('a[href="/privacy"]')?.textContent).toMatch(/privacy policy/i)
       expect(container.textContent).toContain('You only need to agree once.')
-      expect(container.querySelector(`a[href="mailto:${supportEmail}"]`)?.textContent).toBe(supportEmail)
+      const support = container.querySelector(`a[href="mailto:${supportEmail}"]`)
+      expect(support?.textContent).toBe('Email support')
+      expect(support?.getAttribute('aria-label')).toBe('Email support')
     } finally {
       act(() => root.unmount())
       resetSchoolBrand()
