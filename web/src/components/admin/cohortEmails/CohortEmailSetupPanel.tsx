@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, useRef, type FormEvent } from 'react'
 import { AlertCircle, Mail } from 'lucide-react'
 import { api } from '../../../lib/api'
 import { Button } from '../../ui/Button'
@@ -18,24 +18,46 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
   onDraftSaved?: () => void
 }) {
   const [draft, setDraft] = useState<EmailConfiguration | null>(null)
-  const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [saveError, setSaveError] = useState<{ message: string; stale: boolean } | null>(null)
   const [feedback, setFeedback] = useState('')
   const [hidden, setHidden] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [loadingSaved, setLoadingSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
   const dirtyRef = useRef(false)
+  const pendingLoad = useRef<AbortController | null>(null)
 
-  useEffect(() => {
+  const loadSetup = useCallback((discardEdits = false) => {
+    pendingLoad.current?.abort()
     const request = new AbortController()
+    pendingLoad.current = request
+    setLoadError('')
+    setLoadingSaved(discardEdits)
     void api.getCohortEmailConfiguration(cohortId, request.signal).then((result) => {
       if (request.signal.aborted) return
-      if (result.data) setDraft((current) => current && dirtyRef.current ? current : result.data)
-      else if (result.errorCode === 'cohort_email_unavailable') setHidden(true)
-      else setError(result.error || 'Could not open the cohort email draft.')
+      pendingLoad.current = null
+      setLoadingSaved(false)
+      if (result.data) {
+        setHidden(false)
+        if (discardEdits || !dirtyRef.current) {
+          setDraft(result.data)
+          dirtyRef.current = false
+          setDirty(false)
+          setSaveError(null)
+        }
+      } else if (result.errorCode === 'cohort_email_unavailable') {
+        setHidden(true)
+      } else {
+        setLoadError(result.error || 'Could not open the cohort email draft.')
+      }
     })
-    return () => request.abort()
-  }, [cohortId, loadAttempt, refreshKey])
+  }, [cohortId])
+
+  useEffect(() => {
+    loadSetup()
+    return () => pendingLoad.current?.abort()
+  }, [loadSetup, refreshKey])
 
   function change(fields: Partial<EmailConfiguration>) {
     setDraft((current) => current && { ...current, ...fields })
@@ -46,13 +68,13 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!draft || !canEdit || saving) return
+    if (!draft || !canEdit || saving || loadingSaved || saveError?.stale) return
     const {
       phase_bindings, field_alias_bindings, sequence_overrides, approved_resource_links,
       class_schedule_override, send_window_override, updated_at,
     } = draft
     setSaving(true)
-    setError('')
+    setSaveError(null)
     const result = await api.saveCohortEmailConfiguration(cohortId, {
       cohort_email_configuration: {
         phase_bindings, field_alias_bindings, sequence_overrides, approved_resource_links,
@@ -61,9 +83,15 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
     })
     setSaving(false)
     if (!result.data) {
-      setError(result.error || 'Could not save the cohort email draft.')
+      setSaveError({
+        message: result.error || 'Could not save the cohort email draft.',
+        stale: result.errorCode === 'stale_resource',
+      })
       return
     }
+    pendingLoad.current?.abort()
+    pendingLoad.current = null
+    setLoadError('')
     setDraft(result.data)
     dirtyRef.current = false
     setDirty(false)
@@ -82,12 +110,13 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
           <p className="mt-1 text-sm text-ink-secondary">Choose the emails, milestones and resources for this cohort’s draft.</p>
         </div>
       </header>
-      {!draft && (error ? (
+      {loadError && (
         <div className="space-y-2">
-          <p role="alert" className="text-sm text-danger-ink">{error}</p>
-          <Button variant="secondary" onClick={() => { setError(''); setLoadAttempt((attempt) => attempt + 1) }}>Retry</Button>
+          <p role="alert" className="text-sm text-danger-ink">{loadError}</p>
+          <Button variant="secondary" onClick={() => loadSetup()} disabled={saving}>Retry</Button>
         </div>
-      ) : <p role="status" className="text-sm text-ink-muted">Loading email draft…</p>)}
+      )}
+      {!draft && !loadError && <p role="status" className="text-sm text-ink-muted">Loading email draft…</p>}
       {canManageSigners && (draft || !canEdit) && <CohortEmailSigners key={cohortId} cohortId={cohortId} onSaved={onDraftSaved} />}
       {draft && (
         <form className="space-y-5" onSubmit={(event) => void save(event)}>
@@ -102,18 +131,24 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
               </div>
             </div>
           )}
-          <fieldset disabled={!canEdit || saving} className="min-w-0 space-y-5">
+          <fieldset disabled={!canEdit || saving || loadingSaved} className="min-w-0 space-y-5">
             <CohortEmailSequenceEditor draft={draft} onChange={change} />
             <CohortEmailPhaseEditor draft={draft} onChange={change} />
             <CohortEmailOptionsEditor draft={draft} onChange={change} />
           </fieldset>
           {canEdit && (
             <footer className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
-              <Button type="submit" className="w-full sm:w-auto" disabled={saving || (!dirty && draft.updated_at !== null)}>
+              <Button type="submit" className="w-full sm:w-auto"
+                disabled={saving || loadingSaved || saveError?.stale || (!dirty && draft.updated_at !== null)}>
                 {saving ? 'Saving draft…' : 'Save draft'}
               </Button>
               {feedback && <p role="status" className="text-sm text-ink-secondary">{feedback}</p>}
-              {error && <p role="alert" className="basis-full text-sm text-danger-ink">{error}</p>}
+              {saveError && <p role="alert" className="basis-full text-sm text-danger-ink">{saveError.stale
+                ? 'The saved setup changed. Load it to discard your unsaved edits and continue.'
+                : saveError.message}</p>}
+              {saveError?.stale && <Button variant="secondary" onClick={() => loadSetup(true)} disabled={loadingSaved}>
+                {loadingSaved ? 'Loading saved setup…' : 'Load saved setup'}
+              </Button>}
             </footer>
           )}
         </form>

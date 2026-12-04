@@ -82,6 +82,45 @@ async function openDraft(data: EmailConfiguration = draft, responseFields: Parti
   return save
 }
 
+it('keeps a dirty draft after a stale save until the admin loads the saved setup', async () => {
+  const save = await openDraft({ ...draft, updated_at: savedAt })
+  await select('Start date', 'date')
+  const savedSetup: EmailConfiguration = {
+    ...draft, updated_at: '2026-12-05T00:00:00.000000Z',
+    phase_bindings: { live: { label: 'Live', start_anchor: { kind: 'cohort_start' } } },
+  }
+  vi.mocked(api.getCohortEmailConfiguration).mockResolvedValue({ data: savedSetup, error: null })
+  await act(async () => root.render(<CohortEmailSetupPanel cohortId={17} canEdit refreshKey={1} />))
+  save.mockResolvedValueOnce({ data: null, error: 'The draft changed.', status: 409, errorCode: 'stale_resource' })
+  await act(async () => button('Save draft').click())
+
+  expect(control<HTMLSelectElement>('Start date').value).toBe('date')
+  expect(button('Save draft').disabled).toBe(true)
+  expect(host.textContent).toContain('discard your unsaved edits')
+
+  await act(async () => button('Load saved setup').click())
+  expect(control<HTMLSelectElement>('Start date').value).toBe('cohort_start')
+  expect(button('Load saved setup')).toBeUndefined()
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+})
+
+it.each([false, true])('retries a failed setup refresh and preserves any local edits (dirty=%s)', async (dirty) => {
+  await openDraft({ ...draft, updated_at: savedAt })
+  if (dirty) await select('Start date', 'date')
+  vi.mocked(api.getCohortEmailConfiguration)
+    .mockResolvedValueOnce({ data: null, error: 'Setup could not be refreshed.' })
+    .mockResolvedValueOnce({ data: {
+      ...draft, updated_at: '2026-12-05T00:00:00.000000Z',
+      phase_bindings: { live: { label: 'Live', start_anchor: { kind: 'cohort_start' } } },
+    }, error: null })
+  await act(async () => root.render(<CohortEmailSetupPanel cohortId={17} canEdit refreshKey={1} />))
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Setup could not be refreshed.')
+
+  await act(async () => button('Retry').click())
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(control<HTMLSelectElement>('Start date').value).toBe(dirty ? 'date' : 'cohort_start')
+})
+
 it.each([
   ['date', 'date'],
   ['module_start', 'module_id'],
