@@ -1295,7 +1295,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "CSG retains feature overrides and honors the activation-only voice setting" do
+  test "CSG retains feature overrides and honors activation-only settings" do
     overrides = FeatureSwitches::DEFAULTS.transform_values { |value| !value }
     SchoolSetting.current.update!(school_id: @csg.id, features: overrides)
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
@@ -1309,7 +1309,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     by_school_id = FeatureSwitches.for_school_id(@csg.id)
     FeatureSwitches::KEYS.each do |key|
       expected = overrides.fetch(key)
-      legacy_value = key == "voice_dictation" ? false : expected
+      legacy_value = FeatureSwitches::SCHOOL_ONLY.include?(key) ? false : expected
       assert_equal legacy_value, legacy.fetch(key), key
       assert_equal expected, scoped.fetch(key), key
       assert_equal expected, by_school_id.fetch(key), key

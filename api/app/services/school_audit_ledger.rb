@@ -17,10 +17,10 @@
 # values. Membership rows name the person by user ID, never by email.
 module SchoolAuditLedger
   REDACTED = "[redacted]".freeze
-  REDACTED_FIELDS = %w[support_email logo_url site_url privacy_url terms_url deletion_url].freeze
+  REDACTED_FIELDS = %w[support_email logo_url site_url privacy_url terms_url deletion_url cohort_email_reply_to].freeze
   BRAND_FIELDS = (School::BRAND_ATTRIBUTES.map(&:to_s) + %w[site_url]).freeze
   POLICY_FIELDS = %w[version privacy_url terms_url deletion_url].freeze
-  SETTING_FIELDS = %w[public_catalog_mode review_response_time review_sla_holidays].freeze
+  SETTING_FIELDS = %w[public_catalog_mode review_response_time review_sla_holidays cohort_email_reply_to].freeze
   COHORT_SETTING_FIELDS = %w[review_response_time].freeze
   FEATURE_KEYS = (FeatureSwitches::KEYS + [ SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY ]).freeze
 
@@ -178,9 +178,18 @@ module SchoolAuditLedger
   def setting_updated(setting)
     rows = []
     features = feature_changes(setting.saved_change_to_features&.map { |map| map.to_h.except(*AttendanceSettings::SCHOOL_KEYS) })
+    if (rollout = features.delete("features.cohort_emails"))
+      before, after = rollout.map { |value| value == true }
+      if before != after
+        rows << [ after ? "cohort_email.enabled" : "cohort_email.disabled", { "features.cohort_emails" => [ before, after ] } ]
+      end
+    end
     rows << [ "feature_switches.updated", features ] if features.any?
     changeset = changed_fields(setting, SETTING_FIELDS).merge(
       attendance_changes(setting.saved_change_to_features, AttendanceSettings::SCHOOL_KEYS))
+    if (reply_to = changeset.delete("cohort_email_reply_to"))
+      rows << [ "cohort_email.reply_to_updated", { "cohort_email_reply_to" => reply_to } ]
+    end
     rows << [ "school.settings_updated", changeset ] if changeset.any?
     return if rows.empty? || !ledger_available?
 

@@ -1262,6 +1262,11 @@ export const api = {
     fetchApi<components['schemas']['AgentPostingTokenCreatedResponse']>('/api/v1/agent_posting_tokens', {
       method: 'POST', body: JSON.stringify(data),
     }),
+  getCohortEmailSettings: () =>
+    fetchApi<components['schemas']['CohortEmailSettings']>('/api/v1/cohort_email_settings', { cache: 'no-store' }),
+  saveCohortEmailSettings: (data: components['schemas']['CohortEmailSettingsUpdate']) =>
+    fetchApi<components['schemas']['CohortEmailSettings']>('/api/v1/cohort_email_settings', { method: 'PATCH', body: JSON.stringify(data) }),
+
   /** The school's send hold, daily budgets and delivery failures (staff; W5-SIGNALS / W5-SEND-BUDGET). */
   getSchoolSending: () =>
     fetchApi<components['schemas']['SchoolSendingResponse']>('/api/v1/school_sending', { cache: 'no-store' }),

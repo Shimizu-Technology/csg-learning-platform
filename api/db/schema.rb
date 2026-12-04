@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1964,7 +1964,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_020000) do
     t.string "review_response_time", default: "usually reviewed within 2 days", null: false
     t.date "review_sla_holidays", default: [], null: false, array: true
     t.bigint "school_id"
+    t.string "cohort_email_reply_to", limit: 254
+    t.jsonb "cohort_email_defaults", default: {}, null: false
     t.index ["school_id"], name: "index_school_settings_on_school_id", unique: true, where: "(school_id IS NOT NULL)"
+    t.check_constraint "cohort_email_reply_to IS NULL OR char_length(cohort_email_reply_to::text) <= 254 AND cohort_email_reply_to::text ~ '^[^@[:space:]]+@[^@[:space:]]+$'::text", name: "chk_school_settings_cohort_email_reply_to_format"
     t.check_constraint "id = 1 AND (school_id IS NULL OR school_id = 1) OR id <> 1 AND school_id IS NOT NULL AND school_id <> 1", name: "school_settings_csg_singleton"
   end
 

@@ -1,17 +1,20 @@
 import { Building2, History, KeyRound, Send, SlidersHorizontal } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { AgentPostingTokens } from '../../components/admin/AgentPostingTokens'
+import { SchoolEmailSettingsPanel } from '../../components/admin/cohortEmails/SchoolEmailSettingsPanel'
 import { FeatureSettings } from '../../components/admin/FeatureSettings'
 import { FeatureSwitchChanges } from '../../components/admin/FeatureSwitchChanges'
 import { SchoolIdentityPreview } from '../../components/admin/SchoolIdentityPreview'
 import { SchoolSending } from '../../components/admin/SchoolSending'
 import { SegmentButton, SegmentedControl } from '../../components/ui/Choice'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { useAuthContext } from '../../contexts/AuthContext'
 import { urlParsers, useUrlParam } from '../../lib/useUrlState'
 
 const SETTINGS_TAB = urlParsers.oneOf(['features', 'identity', 'changes', 'tokens', 'sending'] as const, 'features')
 
 export function SchoolSettings() {
+  const { schoolSlug } = useAuthContext()
   const [tab, setTab] = useUrlParam('tab', SETTINGS_TAB)
   const [searchParams, setSearchParams] = useSearchParams()
   const rawCohortId = Number(searchParams.get('cohort_id'))
@@ -74,7 +77,12 @@ export function SchoolSettings() {
         </div>
       )}
       {tab === 'tokens' && <AgentPostingTokens />}
-      {tab === 'sending' && <SchoolSending />}
+      {tab === 'sending' && (
+        <div className="space-y-4">
+          {schoolSlug && <SchoolEmailSettingsPanel key={schoolSlug} />}
+          <SchoolSending />
+        </div>
+      )}
     </div>
   )
 }

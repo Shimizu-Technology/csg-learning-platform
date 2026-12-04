@@ -13,6 +13,22 @@ class SchoolSetting < ApplicationRecord
 
   validates :review_response_time, presence: true, length: { maximum: 200 }
 
+  normalizes :cohort_email_reply_to, with: ->(value) { value.strip.presence }
+  around_save :silence_unprepared_reply_to_sql, if: -> { has_attribute?(:cohort_email_reply_to) && will_save_change_to_cohort_email_reply_to? }
+
+  validate do
+    if has_attribute?(:cohort_email_reply_to) && cohort_email_reply_to && !self.class.valid_cohort_email_address?(cohort_email_reply_to)
+      errors.add(:cohort_email_reply_to, "must be an email address up to 254 characters")
+    end
+    if has_attribute?(:cohort_email_defaults) && !cohort_email_defaults.is_a?(Hash)
+      errors.add(:cohort_email_defaults, "must be an object")
+    end
+  end
+
+  def self.valid_cohort_email_address?(value)
+    value.is_a?(String) && value.length <= 254 && URI::MailTo::EMAIL_REGEXP.match?(value)
+  end
+
   def self.current
     return load_current unless RequestCache.enabled
 
@@ -81,5 +97,16 @@ class SchoolSetting < ApplicationRecord
     transaction(requires_new: true) { create_or_find_by!(id: 1) }
   rescue ActiveRecord::StatementInvalid, ActiveRecord::ReadOnlyError, ActiveRecord::RecordInvalid
     new(id: 1, features: {}, public_catalog_mode: "automatic")
+  end
+
+  private
+
+  def silence_unprepared_reply_to_sql
+    logger = self.class.logger
+    return yield if !logger || self.class.with_connection(&:prepared_statements?)
+
+    # Rails interpolates values into SQL when prepared statements are off.
+    # Its bind filtering cannot redact that SQL, so omit this write's debug logs.
+    logger.silence { yield }
   end
 end
