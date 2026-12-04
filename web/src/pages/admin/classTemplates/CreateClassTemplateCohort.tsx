@@ -28,6 +28,7 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
   const [templateId, setTemplateId] = useState(0)
   const [saving, setSaving] = useState(false)
   const [created, setCreated] = useState<Clone | null>(null)
+  const resultSummary = useRef<HTMLParagraphElement>(null)
   const template = library?.templates.find(item => item.id === templateId)
 
   useEffect(() => {
@@ -44,11 +45,15 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
     return () => { active = false }
   }, [loadAttempt])
 
+  useEffect(() => {
+    if (created) resultSummary.current?.focus()
+  }, [created])
+
   return (
     <Modal open title={created ? 'Draft cohort created' : 'Start from a class template'} onClose={() => { if (!saving) onClose() }}>
       {created ? (
         <div className="space-y-5">
-          <p className="text-sm text-ink-secondary"><strong className="break-words">{created.name}</strong> starts with an empty roster.</p>
+          <p ref={resultSummary} tabIndex={-1} className="text-sm text-ink-secondary"><strong className="break-words">{created.name}</strong> starts with an empty roster.</p>
           {created.class_setup && <DraftSetupSummary setup={created.class_setup} />}
           <Button onClick={() => void onCloned(created)}>Open cohort</Button>
         </div>
