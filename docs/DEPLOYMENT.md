@@ -1652,6 +1652,26 @@ After deployment:
 No production dashboard/env change is performed by this PR. Replace the
 process-local limiter store before increasing Puma processes or instances.
 
+### Private calendar feed rollout
+
+Set `CALENDAR_FEED_ORIGIN` to the canonical HTTPS origin that serves
+`/api/v1/calendar/feed.ics` directly. Link creation is unavailable until this
+origin is configured. Each activated school opts in through
+`features.calendar_subscriptions`. Turning the switch off stops refreshes.
+Still-eligible links can resume when the switch is back on. Revoked links
+stay invalid.
+
+Before enabling a school, use a disposable fixture token to verify that
+Cloudflare, Render, log streams, tracing and analytics omit the query credential
+and that the route bypasses shared caches. Confirm the HTTPS feed responds
+directly and that no redirect contains a credential. Rails removes the query
+before its own request logging. Render can record requested URLs independently
+of Rails. [Render request logs](https://render.com/docs/logging#http-request-logs)
+
+Check real provider refreshes against the initial limits of 120 requests per
+minute per trusted client IP and 12 per minute per digest. These counters use
+the existing process-local limiter store.
+
 ### Announcement fan-out outbox (R-2)
 
 Migration `20261118150000` adds a nullable fan-out intent, completion time,

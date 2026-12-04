@@ -42,7 +42,11 @@ class SchoolDirectory
       preserve_admin!(membership) unless role == "admin"
       unless membership.role == role
         ensure_observer_eligible!(membership) if role == "observer"
+        losing_learner_scope = membership.student?
         membership.update!(role: role, updated_at: next_revision(membership))
+        if losing_learner_scope || membership.observer?
+          CalendarSubscription.revoke_for_school!(user_id: membership.user_id, school_id: membership.school_id)
+        end
       end
     end
   end
@@ -56,6 +60,7 @@ class SchoolDirectory
         LegacyCsgMembership.supersede_invite!(membership.user, school_id: membership.school_id)
         membership.update!(state: :revoked, updated_at: next_revision(membership), invitation_dispatch: nil)
       end
+      CalendarSubscription.revoke_for_school!(user_id: membership.user_id, school_id: membership.school_id)
     end
   end
 

@@ -3,7 +3,7 @@
 class AssignedLearningContent
   attr_reader :module_assignments, :lesson_assignments, :modules
 
-  def initialize(enrollment, modules: enrollment.cohort.curriculum.modules)
+  def initialize(enrollment, modules: enrollment.cohort.curriculum.modules, zone: nil)
     @enrollment = enrollment
     school_id = SchoolContext.enabled? ? enrollment.school_id : nil
     modules = modules.to_a
@@ -17,7 +17,7 @@ class AssignedLearningContent
     @lessons_by_module = modules.each_with_object({}) do |mod, index|
       lessons = mod.lessons.select { |lesson| @module_assignments.key?(mod.id) || @lesson_assignments.key?(lesson.id) }
       lessons = lessons.select { |lesson| lesson.school_id == school_id && lesson.curriculum_id == enrollment.curriculum_id } if school_id
-      lessons = lessons.select { |lesson| enrollment.lesson_available_for_read?(lesson, @module_assignments[mod.id], @lesson_assignments[lesson.id]) } if enrollment.paused?
+      lessons = lessons.select { |lesson| enrollment.lesson_available_for_read?(lesson, @module_assignments[mod.id], @lesson_assignments[lesson.id], zone: zone) } if enrollment.paused?
       index[mod.id] = lessons if @module_assignments.key?(mod.id) || lessons.any?
     end
     @modules = modules.select { |mod| @lessons_by_module.key?(mod.id) }

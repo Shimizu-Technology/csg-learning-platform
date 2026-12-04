@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -147,6 +147,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
     t.index ["nonce"], name: "index_cable_token_nonces_on_nonce", unique: true
     t.index ["school_id", "user_id"], name: "idx_cable_token_nonces_school_id_user_id"
     t.index ["user_id"], name: "index_cable_token_nonces_on_user_id"
+  end
+
+  create_table "calendar_subscriptions", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "cohort_id"
+    t.string "token_digest", limit: 64, null: false
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "cohort_id"], name: "idx_calendar_subscriptions_school_cohort"
+    t.index ["school_id", "user_id", "cohort_id"], name: "idx_calendar_subscriptions_active_staff", unique: true, where: "((revoked_at IS NULL) AND (cohort_id IS NOT NULL))"
+    t.index ["school_id", "user_id"], name: "idx_calendar_subscriptions_active_learner", unique: true, where: "((revoked_at IS NULL) AND (cohort_id IS NULL))"
+    t.index ["token_digest"], name: "index_calendar_subscriptions_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_calendar_subscriptions_on_user_id"
+    t.check_constraint "token_digest::text ~ '^[0-9a-f]{64}$'::text", name: "calendar_subscriptions_sha256_digest"
   end
 
   create_table "certificates", force: :cascade do |t|
@@ -1882,7 +1898,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
     t.index ["school_id", "action"], name: "idx_school_audit_events_school_action"
     t.index ["school_id", "created_at", "id"], name: "idx_school_audit_events_school_created"
     t.check_constraint "actor_kind::text = 'system'::text OR actor_id IS NOT NULL", name: "school_audit_events_actor_present"
-    t.check_constraint "actor_kind::text = ANY (ARRAY['user'::character varying, 'platform_owner'::character varying, 'system'::character varying]::text[])", name: "school_audit_events_actor_kind_valid"
+    t.check_constraint "actor_kind::text = ANY (ARRAY['user'::character varying::text, 'platform_owner'::character varying::text, 'system'::character varying::text])", name: "school_audit_events_actor_kind_valid"
   end
 
   create_table "school_community_policies", force: :cascade do |t|
@@ -1941,7 +1957,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
     t.check_constraint "state::text = ANY (ARRAY['pending'::character varying::text, 'active'::character varying::text, 'paused'::character varying::text, 'revoked'::character varying::text])", name: "school_memberships_state_valid"
   end
 
-  add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying, 'instructor'::character varying, 'admin'::character varying, 'observer'::character varying]::text[])", name: "school_memberships_observer_role_valid", validate: false
+  add_check_constraint "school_memberships", "role::text = ANY (ARRAY['student'::character varying::text, 'instructor'::character varying::text, 'admin'::character varying::text, 'observer'::character varying::text])", name: "school_memberships_observer_role_valid", validate: false
 
   create_table "school_send_holds", force: :cascade do |t|
     t.bigint "school_id", null: false
@@ -1953,7 +1969,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
     t.string "release_note", limit: 500
     t.index ["school_id", "created_at"], name: "index_school_send_holds_on_school_id_and_created_at"
     t.index ["school_id"], name: "index_school_send_holds_one_active", unique: true, where: "(released_at IS NULL)"
-    t.check_constraint "reason::text = ANY (ARRAY['email_budget'::character varying, 'push_budget'::character varying, 'announcement_budget'::character varying, 'complaint_rate'::character varying, 'bounce_rate'::character varying]::text[])", name: "school_send_holds_reason_valid"
+    t.check_constraint "reason::text = ANY (ARRAY['email_budget'::character varying::text, 'push_budget'::character varying::text, 'announcement_budget'::character varying::text, 'complaint_rate'::character varying::text, 'bounce_rate'::character varying::text])", name: "school_send_holds_reason_valid"
   end
 
   create_table "school_settings", force: :cascade do |t|
@@ -2175,7 +2191,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
   end
 
   add_check_constraint "submission_grade_notification_intents", "attempts >= 0", name: "chk_grade_notification_intents_attempts_nonnegative", validate: false
-  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying, 'sent'::character varying, 'superseded'::character varying, 'ineligible'::character varying, 'abandoned'::character varying]::text[])", name: "chk_grade_notification_intents_status", validate: false
+  add_check_constraint "submission_grade_notification_intents", "status::text = ANY (ARRAY['pending'::character varying::text, 'sent'::character varying::text, 'superseded'::character varying::text, 'ineligible'::character varying::text, 'abandoned'::character varying::text])", name: "chk_grade_notification_intents_status", validate: false
 
   create_table "submission_grade_suggestions", force: :cascade do |t|
     t.bigint "submission_id", null: false
@@ -2391,6 +2407,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_010100) do
   add_foreign_key "cable_token_nonces", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_cable_token_nonces_user_membership", validate: false
   add_foreign_key "cable_token_nonces", "schools", name: "fk_cable_token_nonces_school", validate: false
   add_foreign_key "cable_token_nonces", "users"
+  add_foreign_key "calendar_subscriptions", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_calendar_subscriptions_cohort_school", on_delete: :cascade
+  add_foreign_key "calendar_subscriptions", "schools"
+  add_foreign_key "calendar_subscriptions", "users"
   add_foreign_key "certificates", "enrollments", on_delete: :cascade
   add_foreign_key "certificates", "users", column: "issued_by_id", on_delete: :nullify
   add_foreign_key "certificates", "users", column: "revoked_by_id", on_delete: :nullify

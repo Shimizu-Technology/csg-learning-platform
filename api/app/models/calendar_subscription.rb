@@ -1,0 +1,26 @@
+class CalendarSubscription < ApplicationRecord
+  belongs_to :school
+  belongs_to :user
+  belongs_to :cohort, optional: true
+
+  scope :active, -> { where(revoked_at: nil) }
+  scope :learner, -> { where(cohort_id: nil) }
+
+  self.filter_attributes += [ :token_digest ]
+
+  # These callbacks join the caller's transaction. Account-blocking and school
+  # access writers hold the same User row lock as issue and rotation.
+  def self.revoke_all_for_user!(user_id)
+    revoke!(active.where(user_id: user_id))
+  end
+
+  def self.revoke_for_school!(user_id:, school_id:)
+    revoke!(active.where(user_id: user_id, school_id: school_id))
+  end
+
+  def self.revoke!(relation)
+    now = Time.current
+    relation.update_all(revoked_at: now, updated_at: now)
+  end
+  private_class_method :revoke!
+end
