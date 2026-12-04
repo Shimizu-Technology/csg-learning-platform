@@ -221,7 +221,9 @@ export function resolveEffectiveSwitchState({
     return { label: 'Off', tone: 'neutral', effectiveOn: false }
   }
 
-  const effectiveOn = value == null ? schoolDefault : value === true
+  const effectiveOn = key === 'voice_dictation'
+    ? schoolDefault && value !== false
+    : value == null ? schoolDefault : value === true
   return {
     label: effectiveOn ? 'On' : 'Off',
     tone: effectiveOn ? 'success' : 'neutral',
@@ -336,6 +338,9 @@ export function FeatureSettings({
     setMessage('')
     try {
       const features = { ...values }
+      if (!cohortId && schoolSlug !== 'csg' && ownerEnableRestricted && features.voice_dictation === true) {
+        delete features.voice_dictation
+      }
       if (ownerEnableRestricted) {
         for (const key of OWNER_ENABLE_ONLY_SWITCHES) delete features[key]
       }
@@ -408,8 +413,10 @@ export function FeatureSettings({
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   {group.keys.map((key) => {
-                    if ((key === 'voice_dictation' || SCHOOL_ONLY_SWITCHES.has(key)) && (cohortId || !schoolSlug)) return null
+                    if (SCHOOL_ONLY_SWITCHES.has(key) && (cohortId || !schoolSlug)) return null
+                    if (key === 'voice_dictation' && (!schoolSlug || (cohortId && !data.defaults.voice_dictation))) return null
                     const unavailable = ownerEnableRestricted && OWNER_ENABLE_ONLY_SWITCHES.has(key)
+                    const voiceOwnerOnly = key === 'voice_dictation' && !cohortId && schoolSlug !== 'csg' && ownerEnableRestricted
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
                     const schoolOn = key === 'attendance' && cohortId
@@ -450,11 +457,12 @@ export function FeatureSettings({
                               Inherit → {COHORT_OPT_IN_SWITCHES.has(key) ? 'Off' : schoolOn ? 'On' : 'Off'}
                             </option>
                           )}
-                          <option value="on">On</option>
+                          <option value="on" disabled={voiceOwnerOnly}>On</option>
                           <option value="off">Off</option>
                         </select>
                         <span id={descriptionId} className="text-xs font-normal leading-5 text-ink-secondary">
                           {unavailable ? 'Not available for schools yet' : meta.description}
+                          {voiceOwnerOnly && ' Only the platform owner can turn this on.'}
                           {cohortId && COHORT_OPT_IN_SWITCHES.has(key) && !schoolOn && (
                             <> Turn on at the school level first so this cohort can use it.</>
                           )}

@@ -604,7 +604,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
       [ [ @dual_user, "csg", :ok ], [ @dual_user, "hafa-other", :forbidden ],
         [ @no_school_user, nil, :forbidden ], [ @no_school_user, "hafa-other", :forbidden ],
         [ @dual_user, "hafa-other", :ok ] ].each_with_index do |(user, slug, status), index|
-        ENV["VOICE_DICTATION_SCHOOL_SLUGS"] = @other.slug if index == 4
+        SchoolSetting.find_or_create_by!(school_id: @other.id).update!(features: { "voice_dictation" => true }) if index == 4
         Tempfile.create([ "voice", ".m4a" ]) do |file|
           file.binmode
           file.write(m4a_bytes(duration_seconds: 5))
@@ -625,6 +625,42 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     assert_includes captured_vocabularies[0], "Guam"
     assert_includes captured_vocabularies[1], "Hafa Academy"
     refute_includes captured_vocabularies[1], "Guam"
+  end
+
+  test "an assigned instructor can disable dictation for one class and learner requests use that class" do
+    other_class = Cohort.create!(name: "Second CSG Cohort", curriculum: @csg_curriculum, school_id: @csg.id,
+      start_date: Date.current - 3, status: :active)
+    other_class.enrollments.create!(user: @csg_student, school_id: @csg.id, curriculum: @csg_curriculum, status: :active)
+
+    patch "/api/v1/cohorts/#{other_class.id}/feature_settings",
+      params: { features: { voice_dictation: false } }, headers: auth(@csg_teacher, "csg"), as: :json
+    assert_response :not_found
+
+    path = "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings"
+    patch path, params: { features: { voice_dictation: false, announcements: false } },
+      headers: auth(@csg_teacher, "csg"), as: :json
+    assert_response :forbidden
+
+    patch path, params: { features: { voice_dictation: false } }, headers: auth(@csg_teacher, "csg"), as: :json
+    assert_response :ok
+
+    get "/api/v1/session", headers: auth(@csg_student, "csg")
+    assert_response :ok
+    classes = json.fetch("enrollments").map { |entry| entry.fetch("cohort") }.index_by { |entry| entry.fetch("id") }
+    assert_equal false, classes.fetch(@csg_cohort.id).fetch("features").fetch("voice_dictation")
+    refute classes.fetch(other_class.id).fetch("features").key?("voice_dictation")
+
+    ENV["VOICE_TRANSCRIPTION_ENABLED"] = "true"
+    headers = auth(@csg_student, "csg")
+    [ {}, { cohort_id: @csg_cohort.id }, { cohort_id: @other_cohort.id } ].each do |context|
+      post "/api/v1/transcriptions", params: { surface: "message", **context }, headers: headers
+      assert_response :forbidden
+      assert_equal "voice_dictation_disabled", json.fetch("code")
+    end
+
+    post "/api/v1/transcriptions", params: { surface: "message", cleanup: "conservative", cohort_id: other_class.id }, headers: headers
+    assert_response :unprocessable_entity
+    assert_equal "Choose a voice recording.", json.fetch("error")
   end
 
   test "no push, email, or mention crosses schools even after a job retry" do

@@ -167,6 +167,7 @@ export default function ThreadScreen() {
   const outboundTypingRef = useRef<{ active: boolean; lastSentAt: number } | null>(null);
   useEffect(() => { userRef.current = user; }, [user]);
   const voiceDraft = useVoiceDraft({
+    cohortId: workspaces.find(workspace => workspace.id === authorizedWorkspaceId)?.cohort_id,
     api,
     demo: auth.demo,
     surface: 'thread',

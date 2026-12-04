@@ -18,6 +18,7 @@ let nextVoiceOwnerId = 0;
 export type VoiceDraftState = 'idle' | 'preparing' | 'recording' | 'transcribing' | 'review' | 'error';
 
 interface UseVoiceDraftOptions {
+  cohortId?: number | null;
   api: CsgApi;
   demo: boolean;
   surface: VoiceSurface;
@@ -31,10 +32,13 @@ interface UseVoiceDraftOptions {
 
 type FinalizedRecording = { uri: string | null; durationSeconds: number };
 
-export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, maxDraftLength, onDraftChange, onSelectionChange }: UseVoiceDraftOptions) {
-  const { school, schoolScope } = useSession();
+export function useVoiceDraft({ api, demo, surface, cohortId, draft, selection, disabled, maxDraftLength, onDraftChange, onSelectionChange }: UseVoiceDraftOptions) {
+  const { school, schoolScope, enrollments } = useSession();
   const nonCsg = Boolean(schoolScope && schoolScope !== 'csg');
-  const enabled = school?.voiceDictation ?? !nonCsg;
+  const cohortDisablesDictation = enrollments?.some(({ cohort }) =>
+    (cohortId == null || cohort.id === cohortId) && cohort.features?.voice_dictation === false,
+  );
+  const enabled = (school?.voiceDictation ?? !nonCsg) && !cohortDisablesDictation;
   const { recorder, recorderState, claim, owns, release } = useSharedVoiceRecorder();
   const [state, setState] = useState<VoiceDraftState>('idle');
   const [review, setReview] = useState<VoiceDraftReview | null>(null);
@@ -100,7 +104,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
     abortRef.current = controller;
     const startedAt = Date.now();
     try {
-      const result = await api.transcribeVoice(uri, surface, controller.signal);
+      const result = await api.transcribeVoice(uri, surface, controller.signal, ...(cohortId == null ? [] as const : [0, cohortId] as const));
       if (!mountedRef.current || controller.signal.aborted) return;
       const rawText = result.raw_text.trim();
       const suggestedText = result.suggested_text.trim() || rawText;
@@ -141,7 +145,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [api, deleteRecording, maxDraftLength, onDraftChange, onSelectionChange, surface]);
+  }, [api, cohortId, deleteRecording, maxDraftLength, onDraftChange, onSelectionChange, surface]);
 
   const stop = useCallback(async () => {
     if (stateRef.current !== 'recording' || !owns(owner)) return;

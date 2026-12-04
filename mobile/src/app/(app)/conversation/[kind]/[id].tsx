@@ -243,6 +243,7 @@ export default function ConversationScreen() {
   const canPost = kind !== 'channel' || channelSummary?.can_post !== false;
   const postDisabledReason = channelSummary?.post_disabled_reason || 'Posting is disabled in this conversation.';
   const voiceDraft = useVoiceDraft({
+    cohortId: summary?.cohort_id ?? workspaces.find(workspace => workspace.id === authorizedWorkspaceId)?.cohort_id,
     api,
     demo: auth.demo,
     surface: 'message',

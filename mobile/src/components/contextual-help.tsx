@@ -89,6 +89,7 @@ export function ContextualHelp({ cohortId, contextType, contextSource = 'primary
   const active = linked?.status === 'resolved' ? undefined : linked ?? relevant.find(request => request.status === 'open' || request.status === 'acknowledged');
   const resolved = linked?.status === 'resolved' ? linked : relevant.find(request => request.status === 'resolved');
   const voiceDraft = useVoiceDraft({
+    cohortId: cohortId,
     api,
     demo: auth.demo,
     surface: 'help_request',

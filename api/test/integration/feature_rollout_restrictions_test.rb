@@ -19,7 +19,7 @@ class FeatureRolloutRestrictionsTest < ActionDispatch::IntegrationTest
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
-  %w[calendar_subscriptions class_templates learning_skip_dates].each do |key|
+  %w[calendar_subscriptions class_templates learning_skip_dates voice_dictation].each do |key|
     test "school admin cannot enable #{key} or create a settings row" do
       assert_no_difference [ "SchoolSetting.count", "FeatureSwitchChange.count" ] do
         patch_settings(@admin, features: { key => true })

@@ -241,7 +241,7 @@ export class CsgApi {
     }
   }
 
-  async transcribeVoice(uri: string, surface: VoiceSurface = 'message', signal?: AbortSignal, attempt = 0): Promise<{ raw_text: string; suggested_text: string; duration_seconds: number; warnings: string[] }> {
+  async transcribeVoice(uri: string, surface: VoiceSurface = 'message', signal?: AbortSignal, attempt = 0, cohortId?: number | null): Promise<{ raw_text: string; suggested_text: string; duration_seconds: number; warnings: string[] }> {
     this.requireWritableContext();
     const controller = new AbortController();
     // Five-minute recordings need more processing time than the old 90-second drafts.
@@ -255,13 +255,14 @@ export class CsgApi {
       form.append('audio', new File(uri));
       form.append('surface', surface);
       form.append('cleanup', 'conservative');
+      if (cohortId != null) form.append('cohort_id', String(cohortId));
       const response = await expoFetch(`${API_URL}/api/v1/transcriptions`, {
         method: 'POST', body: form, signal: controller.signal,
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...this.schoolHeaders() },
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
-        if (attempt === 0 && response.status === 401) return this.transcribeVoice(uri, surface, signal, attempt + 1);
+        if (attempt === 0 && response.status === 401) return this.transcribeVoice(uri, surface, signal, attempt + 1, ...(cohortId == null ? [] as const : [cohortId] as const));
         throw apiErrorFromPayload(payload, response.status, response.headers?.get?.('Retry-After'));
       }
       return response.json();

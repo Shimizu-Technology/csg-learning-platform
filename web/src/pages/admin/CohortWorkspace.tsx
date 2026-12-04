@@ -1,3 +1,4 @@
+import { CohortDictationSetting } from './cohortSettings/CohortDictationSetting'
 import { useState } from 'react'
 import { CohortAttendance } from '../../components/attendance/CohortAttendance'
 import { Eye, Settings2, Users } from 'lucide-react'
@@ -180,6 +181,9 @@ function Workspace({ cohortId }: { cohortId: number }) {
         </nav>
 
         {activeTab === 'settings' && canEditQuietWindow && <CohortQuietWindowSettings key={cohort.id} cohortId={cohort.id} />}
+        {activeTab === 'settings' && canEditQuietWindow && user?.role === 'instructor' && (
+          <CohortDictationSetting key={cohort.id} cohortId={cohort.id} />
+        )}
         {activeTab === 'settings' && user?.is_admin && cohort.class_setup_available && (
           <CohortSetupDateSettings cohortId={cohort.id} />
         )}

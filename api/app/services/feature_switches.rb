@@ -41,20 +41,22 @@ class FeatureSwitches
   # Switches a cohort only gets by opting in itself, with the school switch on:
   # a cohort that inherits gets Off even when the school default is On.
   COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates grade_progress_csv].freeze
-  # School-only switches cannot be overridden per cohort and require an activated school.
+  # These switches require an activated school. Voice dictation also supports a class opt-out.
   SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions class_templates learning_skip_dates].freeze
+  NON_OVERRIDABLE_AT_COHORT = (SCHOOL_ONLY - [ "voice_dictation" ]).freeze
   KEYS = DEFAULTS.keys.freeze
 
   # Remove calendar_subscriptions after the edge-log check and private calendar phase gate.
   # Remove class_templates at the class setup phase gate.
   # Remove learning_skip_dates when #597 is complete.
-  OWNER_ENABLE_ONLY = %w[calendar_subscriptions class_templates learning_skip_dates].freeze
+  OWNER_ENABLE_ONLY = %w[calendar_subscriptions class_templates learning_skip_dates voice_dictation].freeze
 
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
   def self.for(cohort: nil, school: nil)
     defaults = school || self.school
-    overrides = (cohort&.settings&.dig("features") || {}).slice(*KEYS).except(*SCHOOL_ONLY).compact
+    overrides = (cohort&.settings&.dig("features") || {}).slice(*KEYS).except(*NON_OVERRIDABLE_AT_COHORT).compact
     resolved = defaults.merge(overrides)
+    resolved["voice_dictation"] = defaults["voice_dictation"] == true && overrides["voice_dictation"] != false if cohort
     if cohort && !overrides.key?("attendance")
       resolved["attendance"] = defaults["attendance"] == true && cohort.course_delivery == "program"
     end
@@ -116,10 +118,7 @@ class FeatureSwitches
     overrides.delete("class_templates") unless SchoolContext.active_slugs.include?(school_slug)
     overrides.delete("learning_skip_dates") unless SchoolContext.active_slugs.include?(explicit_school_slug)
 
-    # Keep deployment opt-ins as defaults for named schools. A saved school
-    # override takes precedence during activation.
-    enabled_slugs = ENV.fetch("VOICE_DICTATION_SCHOOL_SLUGS", "").split(",").map(&:strip)
-    voice_default = school_id == School::CSG_ID || enabled_slugs.include?(school_slug)
+    voice_default = school_id == School::CSG_ID
     DEFAULTS.merge("voice_dictation" => voice_default).merge(overrides)
   end
 

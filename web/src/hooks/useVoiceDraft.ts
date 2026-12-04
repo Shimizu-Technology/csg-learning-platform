@@ -25,6 +25,7 @@ interface SavedRecording {
 }
 
 export interface UseVoiceDraftOptions {
+  cohortId?: number
   surface: VoiceSurface
   getDraft: () => string
   getSelection?: () => { start: number; end: number }
@@ -68,15 +69,19 @@ function stopMediaStream(stream: MediaStream | null) {
 
 export function useVoiceDraft({
   surface,
+  cohortId,
   getDraft,
   getSelection,
   disabled = false,
   maxDraftLength,
   onDraftChange,
 }: UseVoiceDraftOptions) {
-  const { schoolSlug, schoolFeatures } = useAuthContext()
+  const { schoolSlug, schoolFeatures, enrollments } = useAuthContext()
   const dictationEnabled = schoolFeatures?.voice_dictation ?? (!schoolSlug || schoolSlug === 'csg')
-  const supported = dictationEnabled && isVoiceRecordingSupported()
+  const cohortDisablesDictation = enrollments?.some(({ cohort }) =>
+    (cohortId == null || cohort.id === cohortId) && cohort.features?.voice_dictation === false,
+  )
+  const supported = dictationEnabled && !cohortDisablesDictation && isVoiceRecordingSupported()
   const [state, setState] = useState<VoiceDraftState>('idle')
   const [review, setReview] = useState<VoiceDraftReview | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -155,6 +160,7 @@ export function useVoiceDraft({
         surface,
         recording.durationSeconds,
         controller.signal,
+        ...(cohortId == null ? [] as const : [cohortId] as const),
       )
       if (!mountedRef.current || controller.signal.aborted) return
 
@@ -244,7 +250,7 @@ export function useVoiceDraft({
     } finally {
       if (abortRef.current === controller) abortRef.current = null
     }
-  }, [discardSavedRecording, surface])
+  }, [cohortId, discardSavedRecording, surface])
 
   const stop = useCallback(async () => {
     if (stateRef.current !== 'recording') return
