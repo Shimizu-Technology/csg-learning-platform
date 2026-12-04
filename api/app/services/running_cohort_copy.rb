@@ -120,7 +120,7 @@ class RunningCohortCopy
 
       if (date = source_schedules[mod.id]&.start_date)
         schedules[id] = mod.next_start_date_on_or_after(date + days)
-      elsif assigned
+      elsif assigned && !@source.self_paced?
         name = ClassTemplateDefaults.strip_links(mod.name) || "Module"
         needs_setup("module:#{id}", "#{name} release schedule")
       end

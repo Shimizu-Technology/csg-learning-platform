@@ -8,6 +8,7 @@ import { CohortFilesPanel } from '../../components/admin/CohortFilesPanel'
 import { CohortHomePanel } from '../../components/admin/CohortHomePanel'
 import { CohortQuietWindowSettings } from '../../components/admin/CohortQuietWindowSettings'
 import { CohortScheduleManager } from '../../components/admin/CohortScheduleManager'
+import { CohortSetupDateSettings } from '../../components/admin/CohortSetupDateSettings'
 import { LearningSkipDatesManager } from '../../components/admin/LearningSkipDatesManager'
 import { CohortSetupChecklist } from '../../components/admin/CohortSetupChecklist'
 import { CohortTeachingTeam } from '../../components/admin/CohortTeachingTeam'
@@ -179,6 +180,9 @@ function Workspace({ cohortId }: { cohortId: number }) {
         </nav>
 
         {activeTab === 'settings' && canEditQuietWindow && <CohortQuietWindowSettings key={cohort.id} cohortId={cohort.id} />}
+        {activeTab === 'settings' && user?.is_admin && cohort.class_setup_available && (
+          <CohortSetupDateSettings cohortId={cohort.id} />
+        )}
         {activeTab === 'settings' && user?.is_admin && (
           <CohortSettings
             onSaved={async () => {
@@ -187,10 +191,10 @@ function Workspace({ cohortId }: { cohortId: number }) {
             }}
           />
         )}
-        {activeTab === 'overview' && user?.is_admin && (
+        {activeTab === 'overview' && (user?.is_admin || (user?.is_staff && cohort.class_setup_available)) && (
           <div className="space-y-6">
-            <CohortSetupChecklist cohort={cohort} />
-            {cohort.course_delivery === 'self_paced' && (
+            <CohortSetupChecklist cohort={cohort} isAdmin={Boolean(user?.is_admin)} />
+            {user?.is_admin && cohort.course_delivery === 'self_paced' && (
               <SetupWizard
                 cohort={cohort}
                 onSaved={() => {

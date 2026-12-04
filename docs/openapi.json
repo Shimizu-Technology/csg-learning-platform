@@ -6033,6 +6033,96 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/setup_checklist": {
+      "parameters": [
+        {
+          "name": "cohort_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getCohortSetupChecklist",
+        "summary": "Read setup progress for a template-created or copied cohort",
+        "responses": {
+          "200": {
+            "description": "Current setup status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortSetupChecklist"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School-scoped teaching access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort setup checklist unavailable in the selected school"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateCohortSetupDates",
+        "summary": "Fill template and phase dates listed in the cohort setup checklist",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortSetupDatesUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated setup status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortSetupChecklist"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School admin access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort setup checklist unavailable in the selected school"
+          },
+          "422": {
+            "description": "Dates are invalid for this cohort",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/schedule_setup": {
       "parameters": [
         {
@@ -28640,6 +28730,10 @@
                 },
                 "description": "Feature-switch map; feature names can evolve."
               },
+              "class_setup_available": {
+                "type": "boolean",
+                "description": "Whether this staff cohort can use the class-template setup checklist."
+              },
               "grade_progress_csv_available": {
                 "type": "boolean",
                 "description": "Whether this viewer can download the cohort's grades and progress."
@@ -37354,6 +37448,201 @@
           },
           "timezone": {
             "type": "string"
+          }
+        }
+      },
+      "CohortSetupChecklist": {
+        "type": "object",
+        "required": [
+          "dates",
+          "curriculum",
+          "staff_confirmed",
+          "chat_issues",
+          "sessions",
+          "meetings",
+          "invitations"
+        ],
+        "properties": {
+          "dates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "date",
+                "editable"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "date": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "editable": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "curriculum": {
+            "type": "object",
+            "required": [
+              "ready",
+              "missing"
+            ],
+            "properties": {
+              "ready": {
+                "type": "boolean"
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "staff_confirmed": {
+            "type": "boolean"
+          },
+          "chat_issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "reason",
+                "code"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "sessions": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "live_class": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "office_hours": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "meetings": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "needed",
+                  "ready"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invitations": {
+            "type": "object",
+            "required": [
+              "invited",
+              "accepted",
+              "pending",
+              "expired",
+              "not_invited",
+              "total"
+            ],
+            "properties": {
+              "invited": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "accepted": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "expired": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "not_invited": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "CohortSetupDatesUpdate": {
+        "type": "object",
+        "required": [
+          "dates"
+        ],
+        "properties": {
+          "dates": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         }
       },

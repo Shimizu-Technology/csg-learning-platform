@@ -1778,6 +1778,12 @@ export const api = {
     }),
   deleteOfficeHour: (cohortId: number, officeHourId: number) =>
     fetchApi<null>(`/api/v1/cohorts/${cohortId}/office_hours/${officeHourId}`, { method: 'DELETE' }),
+  getCohortSetupChecklist: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortSetupChecklist']>(`/api/v1/cohorts/${cohortId}/setup_checklist`, { signal, cache: 'no-store' }),
+  updateCohortSetupDates: (cohortId: number, data: components['schemas']['CohortSetupDatesUpdate']) =>
+    fetchApi<components['schemas']['CohortSetupChecklist']>(`/api/v1/cohorts/${cohortId}/setup_checklist`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
   getCohortScheduleSetup: (cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortScheduleSetup']>(`/api/v1/cohorts/${cohortId}/schedule_setup`, { signal, cache: 'no-store' }),
   activateCohortSetupSession: (cohortId: number, id: number, data: components['schemas']['ActivateCohortSetupSession']) =>

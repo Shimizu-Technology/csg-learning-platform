@@ -25,6 +25,12 @@ class ClassTemplateCohortSetup
       channels: workspace ? workspace_channels : nil
     )
     setup_needed = snapshot.fetch("setup_needed").dup
+    if cohort.self_paced?
+      setup_needed.reject! do |entry|
+        key = entry.fetch("key")
+        key.start_with?("module:") && cohort.content_defaults.to_h.dig(key.delete_prefix("module:"), "assigned")
+      end
+    end
     existing_keys = setup_needed.pluck("key").to_set
     chat_issues.each do |issue|
       key = issue.fetch("key")

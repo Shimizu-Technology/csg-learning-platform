@@ -6,6 +6,7 @@ import { cohortPath, cohortSettingsPath } from '../../lib/routes'
 import { schoolTimeDescription } from '../../lib/schoolTime'
 import type { CohortDetail } from '../../types/api'
 import { Badge } from '../ui/Badge'
+import { DraftCohortChecklist } from './DraftCohortChecklist'
 
 const DELIVERY_TITLES: Record<string, string> = {
   program: TERMS.liveProgram,
@@ -22,7 +23,14 @@ interface ChecklistItem {
   actionLabel: string
 }
 
-export function CohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
+export function CohortSetupChecklist({ cohort, isAdmin = true }: { cohort: CohortDetail; isAdmin?: boolean }) {
+  const legacy = isAdmin ? <LegacyCohortSetupChecklist cohort={cohort} /> : null
+  return cohort.class_setup_available
+    ? <DraftCohortChecklist cohort={cohort} isAdmin={isAdmin} fallback={legacy} />
+    : legacy
+}
+
+function LegacyCohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
   const delivery = cohort.course_delivery || 'program'
   const isPaidEligible = (delivery === 'guided' || delivery === 'self_paced') && cohort.cohort_type !== 'alumni'
 
