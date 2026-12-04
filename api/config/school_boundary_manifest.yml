@@ -5193,5 +5193,5 @@ api/v1/cohort_email_role_assignments#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "require_eligible_staff!: CohortEmails::SignerResolver.staff_for(school_id).where(id: ids)"
-      guard: "The locked cohort supplies the school. Only active staff memberships and available accounts can resolve the requested IDs."
+    - lookup: "require_eligible_staff!: CohortEmails::SignerResolver.staff_for(cohort).where(id: ids)"
+      guard: "The school-scoped cohort limits the lookup to available accounts with active admin memberships or active instructor memberships and a teaching assignment for this cohort."

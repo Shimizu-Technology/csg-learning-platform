@@ -23,8 +23,100 @@ class CohortEmailRoleAssignmentsTest < ActionDispatch::IntegrationTest
     @foreign = create_cohort(@other, "Foreign cohort")
     @admin = person("Demo Admin", @school, :admin)
     @teacher = person("Demo Teacher", @school, :instructor)
+    @teaching_assignment = @cohort.cohort_instructor_assignments.create!(user: @teacher)
     @student = person("Demo Learner", @school, :student)
+    @observer = person("Demo Observer", @school, :observer)
     @foreign_staff = person("Foreign Teacher", @other, :instructor)
+  end
+
+  test "rejects a stale same-role replacement after another admin saves" do
+    second_admin = person("Second Admin", @school, :admin)
+    show(user: second_admin)
+    stale_revision = response.parsed_body.fetch("revision")
+    update({ "mentor" => { staff_user_id: @teacher.id } }, stale_revision)
+    assert_response :ok
+    latest_revision = response.parsed_body.fetch("revision")
+    refute_equal stale_revision, latest_revision
+
+    assert_no_difference "SchoolAuditEvent.where(action: 'cohort_email.signers_updated').count" do
+      update({ "mentor" => { staff_user_id: second_admin.id } }, stale_revision, second_admin)
+      assert_response :conflict
+      OpenapiContract.validate_request!(request)
+      assert_equal "stale_resource", response.parsed_body.fetch("code")
+      assert_match "Refresh the latest version before saving.", response.parsed_body.fetch("error")
+    end
+    assert_equal @teacher.id, CohortEmailRoleAssignment.find_by!(cohort: @cohort, role_key: "mentor").staff_user_id
+
+    update({ "mentor" => nil }, latest_revision, second_admin)
+    assert_response :ok
+    refute_equal latest_revision, response.parsed_body.fetch("revision")
+    update({ "mentor" => { staff_user_id: @teacher.id } }, latest_revision)
+    assert_response :conflict
+    update({ "mentor" => { staff_user_id: @teacher.id } }, nil)
+    assert_response :conflict
+    assert_empty CohortEmailRoleAssignment.where(cohort: @cohort)
+  end
+
+  test "only assigned instructors appear in the picker and resolve as signers" do
+    unassigned = person("Unassigned Instructor", @school, :instructor)
+    @foreign.cohort_instructor_assignments.create!(user: @foreign_staff)
+    another_cohort = create_cohort(@school, "Afternoon cohort")
+    another_cohort.cohort_instructor_assignments.create!(user: unassigned)
+    show
+    assert_equal [ @admin.id, @teacher.id ], response.parsed_body.fetch("staff").pluck("id")
+    update("mentor" => { staff_user_id: unassigned.id })
+    assert_response :unprocessable_entity
+
+    update("mentor" => { staff_user_id: @teacher.id })
+    assert_response :ok
+    assert_equal @teacher.full_name, role("mentor").dig("signature", "name")
+
+    @teaching_assignment.destroy!
+    show
+    assert_equal [ @admin.id ], response.parsed_body.fetch("staff").pluck("id")
+    assert_equal "unavailable_signer", role("mentor").dig("issue", "code")
+    assert_nil role("mentor").fetch("signature")
+    update("mentor" => { staff_user_id: @teacher.id })
+    assert_response :unprocessable_entity
+  end
+
+  test "school signer uses the deployment brand name for CSG" do
+    school = School.csg
+    ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+    setting = SchoolSetting.find_or_initialize_by(id: 1)
+    setting.update!(school_id: school.id, cohort_email_reply_to: "help@example.test", cohort_email_defaults: @setting.cohort_email_defaults,
+      features: { "cohort_emails" => true })
+    @school = school
+    @cohort = create_cohort(school, "Deployment brand cohort")
+    admin = person("Brand Admin", school, :admin)
+    deployment_brand = SchoolBrand.current.dup
+    deployment_brand.name = "Deployment School Name"
+
+    SchoolBrand.stub(:current, -> { deployment_brand }) { show(user: admin) }
+    assert_response :ok
+    assert_equal({ "name" => "Deployment School Name", "title" => "Learning team" }, role("school").fetch("signature"))
+  end
+
+  test "observers cannot read or change signers or be mapped as signers" do
+    both_methods(user: @observer) { assert_response :forbidden }
+    assert_no_difference "CohortEmailRoleAssignment.count" do
+      update("mentor" => { staff_user_id: @observer.id })
+      assert_response :unprocessable_entity
+    end
+  end
+
+  test "one person can sign two roles with separate titles" do
+    update("mentor" => { staff_user_id: @teacher.id }, "program_lead" => { staff_user_id: @teacher.id, title_override: "Program director" })
+    assert_response :ok
+    assert_equal({ "name" => @teacher.full_name, "title" => "Cohort mentor" }, role("mentor").fetch("signature"))
+    assert_equal({ "name" => @teacher.full_name, "title" => "Program director" }, role("program_lead").fetch("signature"))
+    assert_equal [ @teacher.id, @teacher.id ], CohortEmailRoleAssignment.where(cohort: @cohort).pluck(:staff_user_id)
+  end
+
+  test "the assignment model validates cohort ownership" do
+    assignment = CohortEmailRoleAssignment.new(school: @school, cohort: @foreign, staff_user: @admin, role_key: "mentor")
+    assert_not assignment.valid?
+    assert_equal [ "must belong to the school" ], assignment.errors[:cohort]
   end
 
   teardown do
@@ -106,6 +198,7 @@ class CohortEmailRoleAssignmentsTest < ActionDispatch::IntegrationTest
   end
 
   test "selected enabled school admins and the platform owner can use the scoped endpoints" do
+    both_methods(cohort: Cohort.new(id: Cohort.maximum(:id) + 1)) { assert_response :not_found }
     both_methods(cohort: @foreign) { assert_response :not_found }
     both_methods(user: @foreign_staff) { assert_response :forbidden }
     both_methods(user: @teacher) { assert_response :forbidden }
@@ -154,12 +247,12 @@ class CohortEmailRoleAssignmentsTest < ActionDispatch::IntegrationTest
     user
   end
 
-  def request_signers(verb, user:, cohort:, assignments: {})
+  def request_signers(verb, user:, cohort:, assignments: {}, revision: current_revision)
     path = "/api/v1/cohorts/#{cohort.id}/email_role_assignments"
     token = user && { "sub" => user.clerk_id, "email" => user.email }
     headers = { "X-School-Slug" => @school.slug }
     headers["Authorization"] = "Bearer test_token" if user
-    options = verb == :patch ? { params: { assignments: assignments }, as: :json } : {}
+    options = verb == :patch ? { params: { assignments: assignments, revision: revision }.compact, as: :json } : {}
     ClerkAuth.stub(:verify, token) { public_send(verb, path, headers: headers, **options) }
   end
 
@@ -174,8 +267,12 @@ class CohortEmailRoleAssignmentsTest < ActionDispatch::IntegrationTest
     request_signers(:get, user: user, cohort: @cohort)
   end
 
-  def update(assignments)
-    request_signers(:patch, user: @admin, cohort: @cohort, assignments: assignments)
+  def update(assignments, revision = current_revision, user = @admin)
+    request_signers(:patch, user: user, cohort: @cohort, assignments: assignments, revision: revision)
+  end
+
+  def current_revision
+    CohortEmails::SignerResolver.new(@cohort, school: @school, setting: @setting).revision
   end
 
   def role(key)

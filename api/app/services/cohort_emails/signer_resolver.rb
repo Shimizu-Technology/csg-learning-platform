@@ -2,8 +2,10 @@ module CohortEmails
   class SignerResolver
     SCHOOL_ROLE = "school".freeze
 
-    def self.staff_for(school_id)
-      memberships = SchoolMembership.active.where(school_id: school_id, role: %w[admin instructor])
+    def self.staff_for(cohort)
+      assigned = CohortInstructorAssignment.where(school_id: cohort.school_id, cohort_id: cohort.id).select(:user_id)
+      memberships = SchoolMembership.active.where(school_id: cohort.school_id)
+      memberships = memberships.admin.or(memberships.instructor.where(user_id: assigned))
       User.where(archived_at: nil, id: memberships.select(:user_id))
         .where("users.clerk_id IS NULL OR left(users.clerk_id, 8) <> ?", "pending_")
         .where.not(id: DataDeletionRequest.status_completed.select(:user_id))
@@ -13,9 +15,9 @@ module CohortEmails
       CohortEmailRoleAssignment.where(school_id: cohort.school_id, cohort_id: cohort.id)
     end
 
-    def initialize(cohort, setting:)
+    def initialize(cohort, school:, setting:)
       @cohort = cohort
-      @school = School.find(cohort.school_id)
+      @school = school
       @roles = SchoolDefaults.new(setting&.cohort_email_defaults).roles
     end
 
@@ -26,7 +28,14 @@ module CohortEmails
     end
 
     def staff
-      @staff ||= self.class.staff_for(@school.id).order(:first_name, :last_name, :id).index_by(&:id)
+      @staff ||= self.class.staff_for(@cohort).order(:first_name, :last_name, :id).index_by(&:id)
+    end
+
+    def revision
+      rows = assignments.values.sort_by(&:id).map do |assignment|
+        [ assignment.id, assignment.role_key, assignment.staff_user_id, assignment.title_override, assignment.updated_at.iso8601(6) ]
+      end
+      Digest::SHA256.hexdigest([ @cohort.id, rows ].to_json)
     end
 
     private
@@ -45,7 +54,7 @@ module CohortEmails
         if !role
           { issue: issue("unknown_sender_role", "Choose a sender role from this school.") }
         elsif key == SCHOOL_ROLE
-          { signature: { name: @school.name, title: role["title"] } }
+          { signature: { name: SchoolBranding.for_school(@school).name, title: role["title"] } }
         elsif !assignment
           { issue: issue("unmapped_signer", "Choose a signer for #{role.fetch('label')}.") }
         elsif (person = staff[assignment.staff_user_id])

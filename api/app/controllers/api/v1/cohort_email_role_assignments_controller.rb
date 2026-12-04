@@ -18,24 +18,35 @@ module Api
         render json: { error: error.message }, status: :unprocessable_entity
       end
 
+      rescue_from ActiveRecord::StaleObjectError do
+        render_stale_resource("This cohort's signer setup")
+      end
+
       def show
+        school = School.find(current_school_context.school_id)
         setting = current_school_setting
-        require_enabled!(setting)
-        render json: package(cohort_scope.find(params[:cohort_id]), setting)
+        require_enabled!(school, setting)
+        render json: package(cohort_scope.find(params[:cohort_id]), school, setting)
       end
 
       def update
-        data = with_school_membership_lock(current_school_context.role) do
+        data = with_school_membership_lock(current_school_context.role) do |school|
           setting = current_school_setting
-          require_enabled!(setting) unless setting&.persisted?
+          require_enabled!(school, setting) unless setting&.persisted?
           setting.with_lock("FOR NO KEY UPDATE") do
-            require_enabled!(setting)
-            cohort = cohort_scope.lock("FOR NO KEY UPDATE").find(params[:cohort_id])
-            resolver = CohortEmails::SignerResolver.new(cohort, setting: setting)
+            require_enabled!(school, setting)
+            cohort = cohort_scope.find(params[:cohort_id])
+            resolver = CohortEmails::SignerResolver.new(cohort, school: school, setting: setting)
             changes = assignment_input(resolver.roles)
-            require_eligible_staff!(cohort.school_id, changes.values.compact.pluck(:staff_user_id).uniq)
+            require_eligible_staff!(cohort, changes.values.compact.pluck(:staff_user_id).uniq)
+            # Account deletion takes user locks before cohort locks.
+            cohort.lock!("FOR NO KEY UPDATE")
+            unless params[:revision] == resolver.revision
+              raise ActiveRecord::StaleObjectError.new(cohort, "update")
+            end
+
             save_assignments!(cohort, changes)
-            package(cohort, setting)
+            package(cohort, school, setting)
           end
         end
 
@@ -59,8 +70,8 @@ module Api
           status: :service_unavailable
       end
 
-      def require_enabled!(setting)
-        return if setting && CohortEmails::Gate.new(School.find(current_school_context.school_id), setting).enabled?
+      def require_enabled!(school, setting)
+        return if setting && CohortEmails::Gate.new(school, setting).enabled?
 
         raise SchoolContext::Denied.new("Cohort email is off or unavailable", code: "cohort_email_unavailable")
       end
@@ -89,16 +100,16 @@ module Api
         title.nil? || (title.is_a?(String) && title.length <= 120 && !title.match?(CohortEmailTemplateVersion::SUBJECT_CONTROL))
       end
 
-      def require_eligible_staff!(school_id, ids)
+      def require_eligible_staff!(cohort, ids)
         return if ids.empty?
 
-        staff = CohortEmails::SignerResolver.staff_for(school_id).where(id: ids)
+        staff = CohortEmails::SignerResolver.staff_for(cohort).where(id: ids)
         # Lock users in a fixed order. Recheck after locking because account
         # deletion requests serialize on the user row as well.
         locked_staff = staff.order(:id).lock("FOR NO KEY UPDATE").to_a
         return if locked_staff.size == ids.size && staff.count == ids.size
 
-        raise ArgumentError, "Choose current staff members from this school"
+        raise ArgumentError, "Choose staff authorized to sign for this cohort"
       end
 
       def save_assignments!(cohort, changes)
@@ -121,13 +132,14 @@ module Api
           subject_type: "Cohort", subject_id: cohort.id, details: { role_keys: changed.sort })
       end
 
-      def package(cohort, setting)
-        resolver = CohortEmails::SignerResolver.new(cohort, setting: setting)
+      def package(cohort, school, setting)
+        resolver = CohortEmails::SignerResolver.new(cohort, school: school, setting: setting)
         resolved = resolver.resolve(resolver.roles.keys).map do |signer|
           role = resolver.roles.fetch(signer.fetch(:role_key))
           signer.merge(label: role.fetch("label"), default_title: role["title"])
         end
-        { roles: resolved, staff: resolver.staff.values.map { |person| { id: person.id, name: person.full_name } } }
+        { revision: resolver.revision, roles: resolved,
+          staff: resolver.staff.values.map { |person| { id: person.id, name: person.full_name } } }
       end
     end
   end

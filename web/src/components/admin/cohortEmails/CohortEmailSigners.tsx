@@ -71,7 +71,11 @@ function SignerRow({ role, staff, draft, onChange }: {
             : <p>{signature.name}</p>}
           {signature.title && <p>{signature.title}</p>}
         </div>
-      ) : <p className="break-words text-sm text-ink-secondary">{draft ? 'No signer assigned.' : role.issue?.message}</p>}
+      ) : (
+        <p className={`break-words text-sm ${!draft && role.issue?.code === 'unavailable_signer' ? 'text-danger-ink' : 'text-ink-secondary'}`}>
+          {draft ? 'No signer assigned.' : role.issue?.message}
+        </p>
+      )}
     </div>
   )
 }
@@ -97,7 +101,7 @@ export function CohortEmailSigners({ cohortId }: { cohortId: number }) {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (saving || !draft.size) return
+    if (saving || !data || !draft.size) return
     setSaving(true)
     setError('')
     const assignments: Update = Object.fromEntries(Array.from(draft, ([role, selection]) => [
@@ -106,7 +110,7 @@ export function CohortEmailSigners({ cohortId }: { cohortId: number }) {
         staff_user_id: selection.staff_user_id, title_override: selection.title_override.trim() || null,
       },
     ]))
-    const result = await api.saveCohortEmailRoleAssignments(cohortId, { assignments })
+    const result = await api.saveCohortEmailRoleAssignments(cohortId, { assignments, revision: data.revision })
     setSaving(false)
     if (!result.data) {
       setError(result.error || 'Could not save signers.')

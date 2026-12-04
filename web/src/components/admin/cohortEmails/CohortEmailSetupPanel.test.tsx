@@ -73,7 +73,7 @@ function button(name: string) {
 
 async function openDraft(data: EmailConfiguration = draft, responseFields: Partial<EmailConfiguration> = {}) {
   vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data, error: null })
-  vi.spyOn(api, 'getCohortEmailRoleAssignments').mockResolvedValue({ data: { roles: [], staff: [] }, error: null })
+  vi.spyOn(api, 'getCohortEmailRoleAssignments').mockResolvedValue({ data: { revision: 'initial', roles: [], staff: [] }, error: null })
   const save = vi.spyOn(api, 'saveCohortEmailConfiguration').mockImplementation(async (_id, { cohort_email_configuration }) => ({
     data: { ...data, ...cohort_email_configuration, updated_at: savedAt, ...responseFields },
     error: null,
@@ -194,7 +194,7 @@ it('previews a staff signature, saves it separately from the draft, and removes 
     staff_user_id: null, title_override: null, signature: { name: 'Example School', title: 'Learning team' },
     issue: null,
   }
-  const initial = { roles: [unmapped, school], staff: [person] }
+  const initial = { revision: 'initial', roles: [unmapped, school], staff: [person] }
   const mapped = {
     ...unmapped, staff_user_id: person.id, title_override: 'Program director',
     signature: { name: person.name, title: 'Program director' }, issue: null,
@@ -202,7 +202,7 @@ it('previews a staff signature, saves it separately from the draft, and removes 
   vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data: draft, error: null })
   vi.spyOn(api, 'getCohortEmailRoleAssignments').mockResolvedValue({ data: initial, error: null })
   const save = vi.spyOn(api, 'saveCohortEmailRoleAssignments')
-    .mockResolvedValueOnce({ data: { ...initial, roles: [mapped, school] }, error: null })
+    .mockResolvedValueOnce({ data: { ...initial, revision: 'mapped', roles: [mapped, school] }, error: null })
     .mockResolvedValueOnce({ data: initial, error: null })
   await act(async () => root.render(<MemoryRouter><CohortEmailSetupPanel cohortId={17} canEdit /></MemoryRouter>))
 
@@ -216,11 +216,41 @@ it('previews a staff signature, saves it separately from the draft, and removes 
   expect(host.textContent).toContain('Program director')
   await act(async () => button('Save signers').click())
   expect(save).toHaveBeenNthCalledWith(1, 17, {
+    revision: 'initial',
     assignments: { program_lead: { staff_user_id: person.id, title_override: 'Program director' } },
   })
   expect(host.textContent).toContain('Signers saved.')
   await select('Program lead', '')
   await act(async () => button('Save signers').click())
-  expect(save).toHaveBeenNthCalledWith(2, 17, { assignments: { program_lead: null } })
+  expect(save).toHaveBeenNthCalledWith(2, 17, { revision: 'mapped', assignments: { program_lead: null } })
   expect(host.textContent).toContain(unmapped.issue.message)
+})
+
+it('highlights an unavailable signer and preserves the draft when the signer revision is stale', async () => {
+  const error = "This cohort's signer setup changed after this screen was opened. Refresh the latest version before saving."
+  const unavailable = 'Choose a current staff member for Mentor.'
+  const initial = {
+    revision: 'loaded',
+    roles: [{
+      role_key: 'mentor', label: 'Mentor', default_title: null, staff_user_id: 41,
+      title_override: null, signature: null, issue: { code: 'unavailable_signer' as const, message: unavailable },
+    }],
+    staff: [{ id: 42, name: 'Demo Instructor' }],
+  }
+  vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data: draft, error: null })
+  vi.spyOn(api, 'getCohortEmailRoleAssignments').mockResolvedValue({ data: initial, error: null })
+  const save = vi.spyOn(api, 'saveCohortEmailRoleAssignments')
+    .mockResolvedValue({ data: null, error, errorCode: 'stale_resource', status: 409 })
+  await act(async () => root.render(<MemoryRouter><CohortEmailSetupPanel cohortId={17} canEdit /></MemoryRouter>))
+
+  const issue = Array.from(host.querySelectorAll('p')).find((paragraph) => paragraph.textContent === unavailable)
+  expect(issue?.classList.contains('text-danger-ink')).toBe(true)
+  expect(Array.from(control<HTMLSelectElement>('Mentor').options).map((option) => [option.value, option.disabled]))
+    .toEqual([['', false], ['41', true], ['42', false]])
+
+  await select('Mentor', '42')
+  await act(async () => button('Save signers').click())
+  expect(save).toHaveBeenCalledWith(17, { revision: 'loaded', assignments: { mentor: { staff_user_id: 42, title_override: null } } })
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(error)
+  expect(control<HTMLSelectElement>('Mentor').value).toBe('42')
 })

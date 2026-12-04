@@ -20,7 +20,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role mappings, signature previews and eligible same-school staff",
+            "description": "Role mappings, a revision token, signature previews and staff authorized for the cohort",
             "content": {
               "application/json": {
                 "schema": {
@@ -105,7 +105,7 @@
         },
         "responses": {
           "200": {
-            "description": "Role mappings, signature previews and eligible same-school staff",
+            "description": "Role mappings, a revision token, signature previews and staff authorized for the cohort",
             "content": {
               "application/json": {
                 "schema": {
@@ -136,6 +136,16 @@
           },
           "404": {
             "description": "Cohort not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The signer revision is missing or differs from the latest saved mappings. The error code is stale_resource.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9670,10 +9680,16 @@
       "CohortEmailRoleAssignments": {
         "type": "object",
         "required": [
+          "revision",
           "roles",
           "staff"
         ],
         "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Opaque revision of the returned signer mappings for this cohort."
+          },
           "roles": {
             "type": "array",
             "items": {
@@ -9796,12 +9812,18 @@
       "CohortEmailRoleAssignmentsUpdate": {
         "type": "object",
         "required": [
+          "revision",
           "assignments"
         ],
         "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Revision returned when the signer mappings were loaded."
+          },
           "assignments": {
             "type": "object",
-            "description": "Changes keyed by sender role. Use null to remove a mapping. Omitted roles keep their current assignments. School signs with the school name.",
+            "description": "Changes keyed by sender role. Use null to remove a mapping. Omitted roles keep their current assignments. School signs with the configured brand name.",
             "propertyNames": {
               "type": "string",
               "minLength": 1,

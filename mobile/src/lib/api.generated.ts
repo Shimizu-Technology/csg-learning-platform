@@ -19,7 +19,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Role mappings, signature previews and eligible same-school staff */
+                /** @description Role mappings, a revision token, signature previews and staff authorized for the cohort */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -96,7 +96,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Role mappings, signature previews and eligible same-school staff */
+                /** @description Role mappings, a revision token, signature previews and staff authorized for the cohort */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -125,6 +125,15 @@ export interface paths {
                 };
                 /** @description Cohort not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The signer revision is missing or differs from the latest saved mappings. The error code is stale_resource. */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -10010,6 +10019,8 @@ export interface components {
             }[];
         };
         CohortEmailRoleAssignments: {
+            /** @description Opaque revision of the returned signer mappings for this cohort. */
+            revision: string;
             roles: {
                 role_key: string;
                 label: string;
@@ -10032,7 +10043,9 @@ export interface components {
             }[];
         };
         CohortEmailRoleAssignmentsUpdate: {
-            /** @description Changes keyed by sender role. Use null to remove a mapping. Omitted roles keep their current assignments. School signs with the school name. */
+            /** @description Revision returned when the signer mappings were loaded. */
+            revision: string;
+            /** @description Changes keyed by sender role. Use null to remove a mapping. Omitted roles keep their current assignments. School signs with the configured brand name. */
             assignments: {
                 [key: string]: {
                     staff_user_id: number;
