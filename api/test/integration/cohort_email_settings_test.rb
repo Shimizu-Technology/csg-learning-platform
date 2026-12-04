@@ -127,12 +127,13 @@ class CohortEmailSettingsTest < ActionDispatch::IntegrationTest
       assert_response :ok
     end
     school_setting = setting
-    school_setting.update!(features: school_setting.features.merge("calendar_subscriptions" => true))
+    school_setting.update!(features: school_setting.features.merge("calendar_subscriptions" => true, "class_templates" => true))
     as_user(@admin) do
       patch path, params: { features: { recordings: false }, cohort_email_reply_to: "other@example.test" }, headers: headers, as: :json
       assert_response :ok
-      assert_equal [ true, true, false ], response.parsed_body["features"].values_at("cohort_emails", "calendar_subscriptions", "recordings")
-      assert_equal({ "cohort_emails" => true, "calendar_subscriptions" => true }, school_setting.reload.features.slice("cohort_emails", "calendar_subscriptions"))
+      assert_equal [ true, true, true, false ], response.parsed_body["features"].values_at("cohort_emails", "calendar_subscriptions", "class_templates", "recordings")
+      assert_equal({ "cohort_emails" => true, "calendar_subscriptions" => true, "class_templates" => true },
+        school_setting.reload.features.slice("cohort_emails", "calendar_subscriptions", "class_templates"))
       assert_equal REPLY_TO, school_setting.cohort_email_reply_to
       patch path, params: { features: { cohort_emails: false } }, headers: headers, as: :json
       assert_response :ok
