@@ -121,7 +121,8 @@ export default function SignIn() {
     } else if (strategies.includes('totp')) {
       setVerificationStrategy('totp');
     } else {
-      throw new Error('This account needs an authentication method that is not available in the mobile app. Try Google sign-in or contact support.');
+      setMessage('This account needs an authentication method that is not available in the mobile app. Try Google sign-in or contact support.');
+      return;
     }
 
     setCode('');

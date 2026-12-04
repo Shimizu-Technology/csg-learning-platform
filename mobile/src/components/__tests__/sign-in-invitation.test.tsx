@@ -1,13 +1,14 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 const mockSignInState = {
-  signIn: { reload: jest.fn(), finalize: jest.fn(), status: null as string | null, createdSessionId: null as string | null },
+  signIn: { password: jest.fn(), supportedSecondFactors: [], reload: jest.fn(), finalize: jest.fn(), status: null as string | null, createdSessionId: null as string | null },
   errors: { fields: {}, global: null as { message: string }[] | null },
   fetchStatus: 'idle',
 };
-jest.mock('@clerk/expo', () => ({ useSignIn: () => mockSignInState, useSSO: () => ({ startSSOFlow: jest.fn() }) }));
+const mockStartSSOFlow = jest.fn();
+jest.mock('@clerk/expo', () => ({ useSignIn: () => mockSignInState, useSSO: () => ({ startSSOFlow: mockStartSSOFlow }) }));
 jest.mock('expo-auth-session', () => ({ makeRedirectUri: () => 'csgconnect://oauth-callback' }));
 jest.mock('expo-web-browser', () => ({ maybeCompleteAuthSession: jest.fn() }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -60,5 +61,40 @@ it('opens a fresh screen after sign-out when Clerk still holds the previous atte
     mockSignInState.errors.global = null;
     mockSignInState.signIn.status = null;
     mockSignInState.signIn.createdSessionId = null;
+  }
+});
+
+it('does not activate a Google session that returns after the sign-in screen unmounts', async () => {
+  const setActive = jest.fn();
+  const session = { createdSessionId: 'late-session', setActive };
+  let completeOAuth!: (result: typeof session) => void;
+  mockStartSSOFlow.mockReturnValueOnce(new Promise<typeof session>((resolve) => {
+    completeOAuth = resolve;
+  }));
+
+  const screen = render(<SignIn />);
+  fireEvent.press(screen.getByText('Continue with Google'));
+  expect(mockStartSSOFlow).toHaveBeenCalledTimes(1);
+  screen.unmount();
+
+  await act(async () => { completeOAuth(session); });
+  expect(setActive).not.toHaveBeenCalled();
+});
+
+it('explains when the account requires a second factor the app does not support', async () => {
+  mockSignInState.signIn.password.mockImplementationOnce(async () => {
+    mockSignInState.signIn.status = 'needs_second_factor';
+    return { error: null };
+  });
+  try {
+    const screen = render(<SignIn />);
+    fireEvent.press(screen.getByText('Use email and password'));
+    fireEvent.changeText(screen.getByLabelText('Email address'), 'learner@example.test');
+    fireEvent.changeText(screen.getByLabelText('Password'), 'example-password');
+    fireEvent.press(screen.getByText('Sign in'));
+
+    expect(await screen.findByText(/authentication method that is not available in the mobile app/)).toBeTruthy();
+  } finally {
+    mockSignInState.signIn.status = null;
   }
 });
