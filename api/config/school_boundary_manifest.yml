@@ -5314,7 +5314,16 @@ api/v1/cohort_email_schedules#show:
   routes:
     - "GET /api/v1/cohorts/:cohort_id/email_timeline(.:format)"
   tests: ["test/integration/cohort_email_schedules_test.rb"]
-  reviewed_lookups: *clerk_authentication_lookups
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "show: StaffCohortScope.new(current_user, context: current_school_context).visible_cohorts.find(params[:cohort_id])"
+      guard: "Limits cohort lookup to the selected school and the current staff member’s visible cohorts."
 
 api/v1/cohort_email_schedules#approve:
   observer: deny
