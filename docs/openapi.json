@@ -10955,6 +10955,7 @@
           },
           "signature": {
             "type": "object",
+            "description": "Plain-text signature lines to append. A line is null when it is already supplied by a sender field in the body or has no value.",
             "additionalProperties": false,
             "required": [
               "name",
@@ -10962,7 +10963,10 @@
             ],
             "properties": {
               "name": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "title": {
                 "type": [

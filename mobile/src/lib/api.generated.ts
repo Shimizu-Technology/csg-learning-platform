@@ -10848,8 +10848,9 @@ export interface components {
             subject: string;
             /** @description HTML-escaped body text with safe link markup. */
             body: string;
+            /** @description Plain-text signature lines to append. A line is null when it is already supplied by a sender field in the body or has no value. */
             signature: {
-                name: string;
+                name: string | null;
                 title: string | null;
             };
         };

@@ -82,6 +82,21 @@ async function validateDraft() {
   await act(async () => vi.advanceTimersByTimeAsync(400))
 }
 
+it('explains automatic and inline signatures for the main and variant bodies', async () => {
+  await act(async () => root.render(<EmailTemplateEditor version={{ ...version, rules: {
+    ...version.rules, variants: [{
+      key: 'started', progress_filter: 'started', category: 'optional', enabled: true, subject: 'Hello', body: 'Welcome.',
+    }],
+  } }} fields={[]} roles={defaults.roles} onSaved={vi.fn()} onClose={vi.fn()} />))
+
+  for (const label of ['Body', 'Variant body']) {
+    const description = document.getElementById(textControl(label).getAttribute('aria-describedby') ?? '')
+    expect(description).not.toBeNull()
+    expect(description?.textContent).toContain('The signature adds any details you leave out.')
+    expect(description?.textContent).toContain('{sender_name} or {sender_title}')
+  }
+})
+
 it('allows blank copy in a disabled variant and requires it when re-enabled', async () => {
   api.saveCohortEmailTemplate.mockResolvedValue({ data: version })
   await act(async () => root.render(<EmailTemplateEditor version={{ ...version, rules: {

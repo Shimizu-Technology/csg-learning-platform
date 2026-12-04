@@ -61,6 +61,23 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
     assert_equal 1, SendBudget.usage(@school.id).fetch("email")
   end
 
+  test "test mail includes the sender name and title once with either signature placement" do
+    @setting.update!(cohort_email_defaults: { "roles" => { "program_lead" => { "label" => "Program lead", "title" => "Director" } } })
+    CohortEmailRoleAssignment.create!(school: @school, cohort: @cohort, staff_user: @admin, role_key: "program_lead")
+
+    { "inline" => "\n\n{sender_name}\n{sender_title}", "automatic" => "" }.each do |key, signoff|
+      CohortEmailTemplateVersion.create!(school: @school, template_key: key, name: key.humanize, version: 1,
+        subject: "Welcome", body: "Hello {first_name}#{signoff}", rules: { "signer_role_key" => "program_lead" })
+      attempt_send(params: { template_key: key })
+      assert_response :ok
+
+      html = Mail::TestMailer.deliveries.last.body.decoded
+      assert_equal 1, html.scan(@admin.full_name).size
+      assert_equal 1, html.scan("Director").size
+      assert_not_includes html, "<p></p>"
+    end
+  end
+
   test "recipient overrides are ignored and the fourth attempt is refused across a ten minute boundary" do
     travel_to Time.utc(2026, 12, 8, 12, 9, 59) do
       3.times do

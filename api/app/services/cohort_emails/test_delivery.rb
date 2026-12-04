@@ -11,13 +11,14 @@ module CohortEmails
     def self.call(to:, from:, reply_to:, preview:)
       signature = preview.fetch(:signature).values_at(:name, :title).compact
         .map { |line| CGI.escapeHTML(line) }.join("<br>")
+      signature_html = "<p>#{signature}</p>" if signature.present?
       body = preview.fetch(:body).gsub(/\r\n|\r|\n/, "<br>\n")
       payload = {
         to: to,
         from: from,
         reply_to: reply_to,
         subject: "[Test] #{CGI.unescapeHTML(preview.fetch(:subject))}",
-        html: "<p><strong>Test email</strong> — sample learner data</p><div>#{body}</div><p>#{signature}</p>"
+        html: "<p><strong>Test email</strong> — sample learner data</p><div>#{body}</div>#{signature_html}"
       }
 
       if Rails.env.local?

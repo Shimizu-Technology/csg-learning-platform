@@ -890,7 +890,7 @@ Use one `template_key` or `entry_key` as a query parameter for the picker and in
 
 Both operations require a selected school with cohort email enabled. A missing or unavailable recipient returns `404` with code `not_eligible_for_email`. An invalid template selection or progress scope returns `422` before recipient lookup. Unresolved merge fields also return `422`. Pending invitees need a current, sent, unexpired invitation and must be in the template's student logistics audience. Their previews contain no progress.
 
-The subject is escaped text. The body is escaped text with validated anchor markup. The response also includes a plain-text `signature` with the resolved signer name and title. Session links open the school-scoped learner dashboard. A template can use `{resource.<key>.link}` for a cohort resource approved for the learner's audience. The preview has no delivery side effects.
+The subject is escaped text. The body is escaped text with validated anchor markup. The plain-text `signature` contains any sender details to append. Its `name` and `title` are each `null` when the body uses the corresponding `{sender_name}` or `{sender_title}` field, or when the signer has no value for that detail. Session links open the school-scoped learner dashboard. A template can use `{resource.<key>.link}` for a cohort resource approved for the learner's audience. The preview has no delivery side effects.
 
 ### Weekly submission windows
 

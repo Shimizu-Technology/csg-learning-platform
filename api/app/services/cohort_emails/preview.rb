@@ -74,7 +74,15 @@ module CohortEmails
 
       signature = sender.fetch(:signature)
       signature.each_value { |value| @links.validate!(value, field: "signature") if value.present? }
-      { subject: render_text(subject, "subject"), body: render_text(body, "body"), signature: signature }
+      body_fields = fields_in(body)
+      {
+        subject: render_text(subject, "subject"),
+        body: render_text(body, "body"),
+        signature: {
+          name: (signature[:name] unless body_fields.include?("sender_name")),
+          title: (signature[:title] unless body_fields.include?("sender_title"))
+        }
+      }
     end
 
     def select_entry(template_key, entry_key)

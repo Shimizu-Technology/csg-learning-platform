@@ -324,6 +324,14 @@ it('previews the selected saved email for an eligible learner and displays escap
   expect(host.textContent).toContain('Lead instructor')
   expect(host.querySelector('[aria-live="polite"] a')?.getAttribute('href')).toBe('https://example.test/dashboard')
   expect(host.querySelector('[aria-live="polite"] img')).toBeNull()
+
+  preview.mockResolvedValue({ data: { subject: 'Hello Ada', body: 'See you soon.\n\nCasey &lt;Coach&gt;\nLead instructor',
+    signature: { name: null, title: null } }, error: null })
+  await act(async () => button('Preview for learner').click())
+  const previewCard = host.querySelector('[aria-live="polite"]')!
+  expect(previewCard.textContent?.match(/Casey <Coach>/g)).toHaveLength(1)
+  expect(previewCard.textContent?.match(/Lead instructor/g)).toHaveLength(1)
+  expect(previewCard.querySelector('p:empty')).toBeNull()
 })
 
 it('sends the selected template without choosing a learner and refreshes a refused quota', async () => {
