@@ -66,6 +66,18 @@ class ClassTemplateCohortSetup
     raise AuthoringCloneService::Invalid, "#{label} must be a valid calendar date"
   end
 
+  def self.requested_dates(attributes, school_id:)
+    start = parse_date(attributes["start_date"], "Start date")
+    unless start && start > LearningCalendar.today(school_id:)
+      raise AuthoringCloneService::Invalid, "Choose a future start date in the school calendar"
+    end
+
+    finish = parse_date(attributes["end_date"], "End date")
+    raise AuthoringCloneService::Invalid, "End date must be on or after the start date" if finish && finish < start
+
+    { "start_date" => start, "end_date" => finish }
+  end
+
   def initialize(template:, curriculum:, actor:, attributes:, context:)
     @template = template
     @curriculum = curriculum
@@ -117,14 +129,7 @@ class ClassTemplateCohortSetup
   private
 
   def requested_dates
-    start = self.class.parse_date(@attributes["start_date"], "Start date")
-    unless start && start > LearningCalendar.today(school_id: @context.school_id)
-      raise AuthoringCloneService::Invalid, "Choose a future start date in the school calendar"
-    end
-
-    finish = self.class.parse_date(@attributes["end_date"], "End date")
-    raise AuthoringCloneService::Invalid, "End date must be on or after the start date" if finish && finish < start
-
+    dates = self.class.requested_dates(@attributes, school_id: @context.school_id)
     overrides = mapping("dates", @defaults.fetch("date_inputs"))
     named = @defaults.fetch("date_inputs").to_h do |row|
       key, label = row.values_at("key", "label")
@@ -132,7 +137,7 @@ class ClassTemplateCohortSetup
       needs_setup("date:#{key}", label) if date.nil? && row["required"]
       [ "date:#{key}", date ]
     end
-    named.merge("start_date" => start, "end_date" => finish)
+    named.merge(dates)
   end
 
   def confirmed_staff

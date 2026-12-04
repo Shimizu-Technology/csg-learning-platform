@@ -35,7 +35,11 @@ class ClassTemplateDates
     return unless date
 
     hour, minute = wall_time.split(":").map(&:to_i)
-    local = @zone.local(date.year, date.month, date.day, hour, minute)
+    self.class.session_time(@zone, date, hour, minute)
+  end
+
+  def self.session_time(zone, date, hour, minute, second = 0)
+    local = zone.local(date.year, date.month, date.day, hour, minute, second)
     # A nonexistent wall time needs staff review instead of silently shifting it.
     local if local.to_date == date && local.hour == hour && local.min == minute
   end

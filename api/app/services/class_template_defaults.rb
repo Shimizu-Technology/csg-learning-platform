@@ -6,10 +6,21 @@ class ClassTemplateDefaults
   DELIVERIES = %w[program guided self_paced].freeze
   KEY = /\A[a-z][a-z0-9_-]{0,39}\z/
   ANCHOR = /\A(?:start_date|end_date|date:[a-z][a-z0-9_-]{0,39}|phase:[a-z][a-z0-9_-]{0,39}:(?:start|end)|module:[1-9][0-9]*:(?:start|end))\z/
+  LINK = %r{
+    (?:
+      [a-z][a-z0-9+.-]*:// | \bwww\. |
+      \b(?:[a-z0-9-]+\.)*zoom\.us/j/ | \bmeet\.google\.com/ |
+      \bteams\.microsoft\.com/l/meetup-join\b | \b(?:[a-z0-9-]+\.)*webex\.com/meet\b
+    )[^\s<>"']*
+  }ix
   MEETINGS = {
     "duration_minutes" => 1..1440, "weeks" => 1..104,
     "max_student_changes" => 0..100, "reschedule_cutoff_hours" => 0..8760
   }.freeze
+
+  def self.strip_links(text)
+    text&.gsub(/[ \t]*#{LINK}(?:[ \t]*(?=["']))?/, "")&.strip.presence
+  end
 
   def initialize(attributes, modules:)
     @input = object(attributes, "Defaults")
@@ -86,7 +97,7 @@ class ClassTemplateDefaults
   def session(row)
     title = string(row["title"], "Session title", 120)
     description = string(row["description"], "Session description", 2000, optional: true)
-    if [ title, description ].compact.any? { |value| value.match?(%r{(?:[a-z][a-z0-9+.-]*://|\bwww\.)}i) }
+    if [ title, description ].compact.any? { |value| value.match?(LINK) }
       raise Invalid, "Leave links out of reusable session text"
     end
 

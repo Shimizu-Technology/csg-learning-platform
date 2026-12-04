@@ -231,7 +231,11 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
   end
 
   test "rejects URLs in reusable session titles and descriptions" do
-    { title: "Join at https://example.test/room", description: "Join at www.example.test/room" }.each do |field, text|
+    [
+      [ :title, "Join at https://example.test/room" ],
+      [ :description, "Join at www.example.test/room" ],
+      [ :description, "Join at webex.com/meet/example" ]
+    ].each do |field, text|
       session = @defaults.fetch(:sessions).first.merge(field => text)
       assert_no_difference "ClassTemplate.count" do
         post "/api/v1/class_templates", params: {

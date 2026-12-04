@@ -46,7 +46,10 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
     )
     live = add_event(event_kind: :live_class, title: "Live workshop")
     add_event(event_kind: :office_hours, title: "Drop-in support")
-    add_event(event_kind: :live_class, title: "Archived session", active: false)
+    cancelled = add_event(event_kind: :live_class, title: "Cancelled live session", active: false)
+    add_event(event_kind: :office_hours, title: "Cancelled office hours", active: false)
+    @source.cohort_setup_session_drafts.create!(school: @school, created_by: @old_staff, activated_event: cancelled,
+      event_kind: "live_class", recurrence: "weekly", title: cancelled.title, starts_at: cancelled.starts_at, ends_at: cancelled.ends_at)
     @source.cohort_setup_session_drafts.create!(school: @school, created_by: @old_staff, activated_event: live,
       event_kind: "live_class", recurrence: "weekly", title: live.title, starts_at: live.starts_at, ends_at: live.ends_at,
       description: "Practice with https://source.example.test/session")
@@ -108,8 +111,97 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
       [ first.event_kind, first.recurrence, first.starts_at, first.ends_at, first.created_by_id, first.activated_event_id ]
     assert_equal [ "office_hours", "weekly", @admin.id, nil ], [ second.event_kind, second.recurrence, second.created_by_id, second.activated_event_id ]
     assert_equal source_attributes, @source.reload.attributes
-    assert_equal live.id, @source.cohort_setup_session_drafts.first.activated_event_id
+    assert_equal [ cancelled.id, live.id ].sort, @source.cohort_setup_session_drafts.pluck(:activated_event_id).sort
     assert_equal [ @student.id ], @source.enrollments.pluck(:user_id)
+  end
+
+  test "strips meeting links from copied chat definitions and review keys and text" do
+    workspace = create_workspace
+    zoom = "https://zoom.us/j/987654321?pwd=SecretToken"
+    meet = "meet.google.com/secret-google-code"
+    teams = "teams.microsoft.com/l/meetup-join/secret-teams-code"
+    webex = "example.webex.com/meet/secret-webex-room"
+    workspace.channels.find_by!(name: "Staff coordination").update!(name: "Staff coordination #{zoom}")
+    workspace.channels.find_by!(name: "Class discussion").update!(name: "Class discussion #{meet}")
+    @source.update!(class_setup_snapshot: { "applied_defaults" => { "chat" => [
+      { "key" => "legacy-#{meet.parameterize}", "label" => "Class discussion #{meet}",
+        "description" => "Notes #{teams} #{webex}", "visibility" => "cohort" }
+    ] } })
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      copy
+      assert_response :created
+      draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+      receipt = AuthoringClone.find_by!(record_type: "Cohort", record_id: draft.id)
+      setup = response.parsed_body.dig("clone", "class_setup")
+      issue = setup.dig("chat", "issues").sole
+      assert_match(/\Achat:source_added:staff-coordination-[0-9a-f]{12}\z/, issue.fetch("key"))
+      assert_includes issue.fetch("reason"), '"Staff coordination"'
+      assert_includes setup.fetch("setup_needed").pluck("key"), issue.fetch("key")
+      assert_equal [ "Class discussion", "Notes" ], draft.workspace.channels.sole.values_at(:name, :description)
+      [ response.body, draft.class_setup_snapshot.to_json, receipt.definition_map.to_json ].each do |json|
+        [ zoom, meet, teams, webex, zoom.parameterize, meet.parameterize, teams.parameterize, webex.parameterize,
+          "zoom-us", "meet-google-com", "teams-microsoft-com", "example-webex-com",
+          "987654321", "secrettoken", "secret-google-code", "secret-teams-code", "secret-webex-room" ].each do |fragment|
+          assert_not_includes json.downcase, fragment.downcase
+        end
+      end
+    end
+  end
+
+  test "copies module selections and rebases schedules and template phases in calendar days" do
+    scheduled = @curriculum.modules.create!(name: "Scheduled module", position: 0)
+    unscheduled = @curriculum.modules.create!(name: "Unscheduled module", position: 1)
+    unassigned = @curriculum.modules.create!(name: "Unassigned module", position: 2)
+    optional = { "key" => "optional", "label" => "Optional phase", "start_date" => "2027-03-01", "end_date" => nil }
+    @source.update!(content_defaults: {
+      scheduled.id.to_s => { assigned: true, unlocked: true, unlock_date_override: "2027-02-28" },
+      unscheduled.id.to_s => { assigned: true },
+      unassigned.id.to_s => { assigned: false }
+    }, class_setup_snapshot: { "applied_defaults" => { "phases" => [
+      { "key" => "first", "label" => "First phase", "start_date" => "2027-03-01", "end_date" => "2027-03-05",
+        "module_ids" => [ scheduled.id ] },
+      { "key" => "missing", "label" => "Missing phase", "start_date" => nil, "end_date" => nil,
+        "end" => { "anchor" => "end_date", "offset_days" => 0 } },
+      optional
+    ] } })
+    @source.cohort_module_schedules.create!(module_id: scheduled.id, start_date: "2027-03-01")
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      copy(start_date: "2027-03-16")
+      assert_response :created
+      draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+      expected_selections = { scheduled.id.to_s => true, unscheduled.id.to_s => true, unassigned.id.to_s => false }
+      assert_equal expected_selections.transform_values { |assigned| { "assigned" => assigned, "unlocked" => false, "unlock_date_override" => nil } },
+        draft.content_defaults
+      assert_equal [ [ scheduled.id, Date.new(2027, 3, 29) ] ], draft.cohort_module_schedules.pluck(:module_id, :start_date)
+      assert_equal({ scheduled.id.to_s => "2027-03-29" }, draft.class_setup_snapshot.dig("applied_defaults", "module_start_dates"))
+      setup = response.parsed_body.dig("clone", "class_setup")
+      assert_equal [
+        [ "first", "2027-03-23", "2027-03-27" ],
+        [ "missing", nil, nil ],
+        [ "optional", "2027-03-23", nil ]
+      ], setup.fetch("phases").map { |phase| phase.values_at("key", "start_date", "end_date") }
+      assert_equal [ "module:#{unscheduled.id}", "phase:missing:start", "phase:missing:end" ],
+        draft.class_setup_snapshot.fetch("setup_needed").pluck("key")
+    end
+  end
+
+  test "flags sessions whose rebased time falls in a spring-forward gap" do
+    start = Time.utc(2027, 2, 28, 8, 30) # 2:30 AM in Chicago.
+    @source.cohort_setup_session_drafts.create!(school: @school, created_by: @old_staff,
+      event_kind: "live_class", recurrence: "weekly", title: "Sunday workshop", starts_at: start, ends_at: start + 1.hour)
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      copy(start_date: "2027-03-08")
+      assert_response :created
+      draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+      session = draft.cohort_setup_session_drafts.sole
+      assert_nil session.starts_at
+      assert_nil session.ends_at
+      assert_includes response.parsed_body.dig("clone", "class_setup", "setup_needed"),
+        { "key" => "session:0", "label" => "Sunday workshop date and time" }
+    end
   end
 
   test "keeps pinned chat text and narrowed visibility, and preserves review issues across retries" do
@@ -190,6 +282,49 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "rejects observers and completed-deletion staff but accepts eligible staff with a pending deletion" do
+    observer = member("observer", :observer)
+    removed = member("removed", :instructor)
+    DataDeletionRequest.create!(user: removed, status: :completed, retention_note: "Synthetic request completed")
+    DataDeletionRequest.create!(user: @new_staff, status: :pending)
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      assert_no_difference [ "Cohort.count", "AuthoringClone.count" ] do
+        copy(user: observer)
+        assert_response :forbidden
+        [ observer, removed ].each do |person|
+          copy(staff_ids: [ person.id ])
+          assert_response :unprocessable_entity
+          assert_equal [ "A selected staff member is unavailable in this school" ], response.parsed_body.fetch("errors")
+        end
+      end
+      copy(staff_ids: [ @new_staff.id ])
+      assert_response :created
+      draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+      assert_equal [ @new_staff.id ], draft.instructors.ids
+    end
+  end
+
+  test "rejects a non-active source or an archived curriculum" do
+    travel_to Time.utc(2027, 3, 1, 18) do
+      assert_no_difference [ "Cohort.count", "AuthoringClone.count" ] do
+        [ :upcoming, :completed, :archived ].each do |status|
+          @source.update!(status: status, start_date: "2027-03-10")
+          copy
+          assert_response :unprocessable_entity
+          assert_equal [ "Choose an active cohort to copy" ], response.parsed_body.fetch("errors")
+        end
+
+        # Older data can predate the validation that prevents this pairing.
+        @source.update!(status: :active, start_date: "2027-02-22")
+        @curriculum.update_column(:status, :archived)
+        copy
+        assert_response :unprocessable_entity
+        assert_equal [ "Choose a cohort with an active or draft curriculum" ], response.parsed_body.fetch("errors")
+      end
+    end
+  end
+
   test "feature-off schools retain the legacy clone and legacy receipts" do
     @settings.update!(features: {})
     create_workspace
@@ -226,7 +361,7 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
   end
 
   def member(label, role, school: @school, state: :active)
-    user = User.create!(clerk_id: "copy-#{label}", email: "copy-#{label}@example.test", role: role)
+    user = User.create!(clerk_id: "copy-#{label}", email: "copy-#{label}@example.test", role: role == :observer ? :student : role)
     school.school_memberships.create!(user: user, role: role, state: state)
     user
   end

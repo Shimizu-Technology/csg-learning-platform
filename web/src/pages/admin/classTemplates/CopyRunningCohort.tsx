@@ -35,6 +35,8 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
       if (!active) return
       if (result.data) setLibrary(result.data)
       else setLoadError(result.error || 'Could not load current staff.')
+    }).catch(() => {
+      if (active) setLoadError('Could not load current staff.')
     })
     return () => { active = false }
   }, [attempt])
@@ -70,6 +72,8 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
       const result = await api.cloneAuthoring('cohorts', source.id, { ...options, client_request_id: id })
       if (result.data) setCreated(result.data.clone)
       else setError(result.error || 'Could not copy the cohort. Try again.')
+    } catch {
+      setError('Could not copy the cohort. Try again.')
     } finally {
       inFlight.current = false
       setSaving(false)
@@ -102,7 +106,7 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
           {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger-ink">{error}</p>}
           <fieldset className="space-y-4" disabled={saving}>
             <label className="block text-sm font-semibold text-ink-secondary">
-              New name<input className="app-control mt-1 min-h-11 w-full" name="name" defaultValue={`${source.name} (copy)`} required />
+              New name<input className="app-control mt-1 min-h-11 w-full" name="name" defaultValue={`${source.name.slice(0, 113).trimEnd()} (copy)`} maxLength={120} required />
             </label>
             <p className="text-sm text-ink-secondary">{timeZoneDescriptionWithLabel(library.time_zone)}</p>
             <div className="grid gap-3 sm:grid-cols-2">

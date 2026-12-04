@@ -9,6 +9,7 @@ class RunningCohortCopy
     @school_id = context.school_id
     @zone = LearningCalendar.time_zone(school_id: @school_id)
     @snapshot = source.class_setup_snapshot.to_h
+    @needed = []
   end
 
   def call
@@ -17,48 +18,45 @@ class RunningCohortCopy
       raise AuthoringCloneService::Invalid, "Choose a cohort with an active or draft curriculum"
     end
 
-    start_date, end_date = requested_dates
+    dates = ClassTemplateCohortSetup.requested_dates(@attributes, school_id: @school_id)
+    start_date, end_date = dates.values_at("start_date", "end_date")
+    days = (start_date - @source.start_date).to_i
     staff = confirmed_staff
-    extraction = chat_definitions
+    extraction = ClassTemplateChatProvisioner.definitions_from_cohort(@source)
     settings = reusable_settings
+    content_defaults, schedules = module_setup(days)
+    phases = phase_setup(days)
+    sessions = session_setup(days)
     cohort = @context.cohorts.create!(
       school_id: @school_id, curriculum_id: @source.curriculum_id,
       class_template_id: @source.class_template_id,
       name: @attributes.fetch("name").strip, start_date:, end_date:,
       course_delivery: @source.course_delivery, cohort_type: @source.cohort_type, status: :upcoming,
-      public_checkout_enabled: false, settings:,
+      public_checkout_enabled: false, settings:, content_defaults:,
       class_setup_snapshot: {
         "source" => template_source,
-        "time_zone" => @zone, "dates" => { "start_date" => start_date, "end_date" => end_date },
+        "time_zone" => @zone, "dates" => dates,
         "applied_defaults" => {
-          "phases" => [], "attendance" => settings.except("features"), "reminders" => settings.fetch("features")
+          "phases" => phases, "module_start_dates" => schedules,
+          "attendance" => settings.except("features"), "reminders" => settings.fetch("features")
         }.merge(template_chat_defaults(extraction)),
         "confirmed_staff" => staff.index_by { |member| member.user_id.to_s }.transform_values(&:id),
-        "meetings" => meetings_defaults, "setup_needed" => []
+        "meetings" => meetings_defaults, "setup_needed" => @needed
       }
     )
 
     staff.select(&:instructor?).each do |member|
       cohort.cohort_instructor_assignments.create!(user_id: member.user_id)
     end
-    copy_sessions(cohort, (start_date - @source.start_date).to_i)
+    schedules.each { |id, date| cohort.cohort_module_schedules.create!(module_id: id, start_date: date) }
+    sessions.each do |attributes|
+      cohort.cohort_setup_session_drafts.create!(school_id: @school_id, created_by: @actor, **attributes)
+    end
     chat = ClassTemplateChatProvisioner.new(cohort: cohort, definitions: extraction, context: @context).call
     [ cohort, chat.issues ]
   end
 
   private
-
-  def requested_dates
-    start = ClassTemplateCohortSetup.parse_date(@attributes["start_date"], "Start date")
-    unless start && start > LearningCalendar.today(school_id: @school_id)
-      raise AuthoringCloneService::Invalid, "Choose a future start date in the school calendar"
-    end
-
-    finish = ClassTemplateCohortSetup.parse_date(@attributes["end_date"], "End date")
-    raise AuthoringCloneService::Invalid, "End date must be on or after the start date" if finish && finish < start
-
-    [ start, finish ]
-  end
 
   def confirmed_staff
     ids = @attributes["staff_ids"]
@@ -97,18 +95,7 @@ class RunningCohortCopy
     source = @snapshot["source"]
     return unless source
 
-    source.slice("template_key", "version").merge("name" => remove_links(source["name"]) || "Class template")
-  end
-
-  def chat_definitions
-    extraction = ClassTemplateChatProvisioner.definitions_from_cohort(@source)
-    definitions = extraction.definitions.map do |definition|
-      definition.merge("label" => remove_links(definition["label"]), "description" => remove_links(definition["description"]))
-    end
-    issues = extraction.issues.map do |issue|
-      issue.merge("label" => remove_links(issue["label"]) || "Class chat", "reason" => remove_links(issue["reason"]))
-    end
-    ClassTemplateChatProvisioner::Extraction.new(definitions: definitions, issues: issues)
+    source.slice("template_key", "version").merge("name" => ClassTemplateDefaults.strip_links(source["name"]) || "Class template")
   end
 
   def template_chat_defaults(extraction)
@@ -119,21 +106,58 @@ class RunningCohortCopy
     { "chat" => extraction.definitions }
   end
 
-  def copy_sessions(cohort, days)
-    drafts = @context.scope(@source.cohort_setup_session_drafts).order(:id).to_a
-    events = @context.scope(@source.office_hours).active.where.not(id: drafts.filter_map(&:activated_event_id)).order(:id)
-    (drafts + events).each do |session|
-      starts_at = session.starts_at&.in_time_zone(@zone)&.advance(days: days)
-      cohort.cohort_setup_session_drafts.create!(
-        school_id: @school_id, created_by: @actor, event_kind: session.event_kind,
-        title: remove_links(session.title)&.truncate(120) || (session.event_kind == "live_class" ? "Live class" : "Office hours"),
-        description: remove_links(session.description), recurrence: session.recurrence,
-        starts_at: starts_at, ends_at: starts_at && starts_at + (session.ends_at - session.starts_at)
-      )
+  def module_setup(days)
+    source_schedules = @context.scope(@source.cohort_module_schedules).index_by(&:module_id)
+    selections = {}
+    schedules = {}
+    @source.teaching_modules(context: @context).reorder(:id).each do |mod|
+      id = mod.id.to_s
+      assigned = @source.content_defaults.nil? || @source.content_defaults.dig(id, "assigned") == true
+      selections[id] = { assigned:, unlocked: false, unlock_date_override: nil }
+
+      if (date = source_schedules[mod.id]&.start_date)
+        schedules[id] = mod.next_start_date_on_or_after(date + days)
+      elsif assigned
+        name = ClassTemplateDefaults.strip_links(mod.name) || "Module"
+        needs_setup("module:#{id}", "#{name} release schedule")
+      end
+    end
+    [ selections, schedules ]
+  end
+
+  def phase_setup(days)
+    Array(@snapshot.dig("applied_defaults", "phases")).map do |row|
+      key = row.fetch("key")
+      label = ClassTemplateDefaults.strip_links(row.fetch("label")) || "Phase"
+      start_date = row["start_date"] && Date.iso8601(row["start_date"]) + days
+      end_date = row["end_date"] && Date.iso8601(row["end_date"]) + days
+      needs_setup("phase:#{key}:start", "#{label} start") unless start_date
+      needs_setup("phase:#{key}:end", "#{label} end") if row["end"] && !end_date
+
+      row.slice("key", "start", "end", "module_ids").merge("label" => label, "start_date" => start_date, "end_date" => end_date)
     end
   end
 
-  def remove_links(text)
-    text&.gsub(%r{(?:[a-z][a-z0-9+.-]*://|\bwww\.)[^\s<>"']+}i, "")&.strip.presence
+  def session_setup(days)
+    zone = ActiveSupport::TimeZone[@zone]
+    drafts = @context.scope(@source.cohort_setup_session_drafts).includes(:activated_event).order(:id)
+      .reject { |draft| draft.activated_event && !draft.activated_event.active? }
+    events = @context.scope(@source.office_hours).active.where.not(id: drafts.filter_map(&:activated_event_id)).order(:id)
+    (drafts + events).map.with_index do |session, index|
+      local = session.starts_at&.in_time_zone(zone)
+      starts_at = ClassTemplateDates.session_time(zone, local.to_date + days, local.hour, local.min, local.sec + local.subsec) if local
+      title = ClassTemplateDefaults.strip_links(session.title)&.truncate(120) ||
+        (session.event_kind == "live_class" ? "Live class" : "Office hours")
+      needs_setup("session:#{index}", "#{title} date and time") unless starts_at
+      {
+        event_kind: session.event_kind, title:, description: ClassTemplateDefaults.strip_links(session.description),
+        recurrence: session.recurrence, starts_at:,
+        ends_at: starts_at && session.ends_at && starts_at + (session.ends_at - session.starts_at)
+      }
+    end
+  end
+
+  def needs_setup(key, label)
+    @needed << { "key" => key, "label" => label }
   end
 end
