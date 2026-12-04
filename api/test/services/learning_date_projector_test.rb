@@ -473,4 +473,86 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
       )
     end
   end
+
+  test "affected_skip_dates attributes shifts only to skipped eligible teaching days and window skip dates" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 8))
+    # Weekday module: Friday Mar 12 lesson shifted to Monday Mar 15; holidays on Fri Mar 12 and Sat Mar 13.
+    weekdays_mod = build_module(
+      id: 20, name: "Weekdays",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 8),
+      lessons: [ build_lesson(id: 201, module_id: 20, title: "Friday Lab", release_day: 4) ],
+      submission_windows: []
+    )
+    friday_fact = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:20:slot:4",
+      nominal_value: "2027-03-12",
+      effective_value: "2027-03-15",
+      frozen_at: nil
+    )
+
+    affected = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ weekdays_mod ],
+      skip_dates: [ Date.new(2027, 3, 12), Date.new(2027, 3, 13) ],
+      existing_adjustments: { "module:20:slot:4" => friday_fact },
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 14, 18, 0, 0)
+    ).affected_skip_dates
+
+    assert_equal Set[Date.new(2027, 3, 12)], affected
+
+    # MWF module: Monday Mar 8 lesson shifted to Wednesday Mar 10; holidays on Mon Mar 8 and Tue Mar 9.
+    # Tuesday is not an eligible MWF teaching day.
+    mwf_mod = build_module(
+      id: 21, name: "MWF",
+      schedule_days: "mwf",
+      nominal_start_date: Date.new(2027, 3, 8),
+      lessons: [ build_lesson(id: 211, module_id: 21, title: "Monday Lecture", release_day: 0) ],
+      submission_windows: []
+    )
+    mwf_fact = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:21:slot:0",
+      nominal_value: "2027-03-08",
+      effective_value: "2027-03-10",
+      frozen_at: nil
+    )
+
+    mwf_affected = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mwf_mod ],
+      skip_dates: [ Date.new(2027, 3, 8), Date.new(2027, 3, 9) ],
+      existing_adjustments: { "module:21:slot:0" => mwf_fact },
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 11, 18, 0, 0)
+    ).affected_skip_dates
+
+    assert_equal Set[Date.new(2027, 3, 8)], mwf_affected
+
+    # Saturday holiday directly pushing a Saturday submission close to Sunday IS attributed to Saturday.
+    window_mod = build_module(
+      id: 22, name: "Windowed",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 8),
+      lessons: [ build_lesson(id: 221, module_id: 22, title: "Monday Intro", release_day: 0) ],
+      submission_windows: [ build_window(id: 222, module_id: 22, week_number: 1, submissions_close_at: Time.utc(2027, 3, 13, 23, 0, 0)) ]
+    )
+    window_fact = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:22:week:1:close",
+      nominal_value: "2027-03-13T23:00:00Z",
+      effective_value: "2027-03-14T22:00:00Z",
+      frozen_at: nil
+    )
+
+    window_affected = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ window_mod ],
+      skip_dates: [ Date.new(2027, 3, 13) ],
+      existing_adjustments: { "module:22:week:1:close" => window_fact },
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 14, 18, 0, 0)
+    ).affected_skip_dates
+
+    assert_equal Set[Date.new(2027, 3, 13)], window_affected
+  end
 end

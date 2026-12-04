@@ -204,8 +204,9 @@ class Lesson < ApplicationRecord
 
   # Serialize lesson inserts with parent-module readers (such as skip-date
   # publish and lesson duplication) that hold CurriculumModule FOR SHARE.
-  # FOR NO KEY UPDATE does not conflict with foreign-key FOR KEY SHARE checks
-  # and takes no later row locks.
+  # Follows Curriculum.lock_for_content! (after storage advisory locks and
+  # curriculum locks); FOR NO KEY UPDATE does not conflict with foreign-key
+  # FOR KEY SHARE checks.
   def lock_parent_module_for_insert
     return if module_id.blank?
 

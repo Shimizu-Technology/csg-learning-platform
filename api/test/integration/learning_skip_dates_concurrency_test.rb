@@ -66,14 +66,16 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
     LearningSkipDate.where(school_id: @school&.id).delete_all
     CohortModuleSubmissionWindow.where(school_id: @school&.id).delete_all
     CohortModuleSchedule.where(school_id: @school&.id).delete_all
+    Enrollment.where(school_id: @school&.id).delete_all
     Cohort.where(school_id: @school&.id).delete_all
+    ContentBlock.where(lesson_id: Lesson.where(school_id: @school&.id).select(:id)).delete_all
     Lesson.where(school_id: @school&.id).delete_all
     CurriculumModule.where(school_id: @school&.id).delete_all
     Curriculum.where(school_id: @school&.id).delete_all
     SchoolSetting.where(school_id: @school&.id).delete_all
     SchoolAuditEvent.where(school_id: @school&.id).delete_all
     SchoolMembership.where(school_id: @school&.id).delete_all
-    delete_test_users(@admin)
+    delete_test_users(@admin, @paused_student)
     School.where(id: @school&.id).delete_all
     if @created_csg
       SchoolAuditEvent.where(school_id: School::CSG_ID).delete_all
@@ -642,5 +644,189 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
     assert_equal LearningSkipDateBatchService::MAX_LOCK_ATTEMPTS, attempts
     assert_equal 0, LearningSkipDate.where(school_id: @school.id).count
     assert_equal 0, CohortLearningDateAdjustment.where(school_id: @school.id).count
+  end
+
+  test "legacy create_exercise with hosted video key takes storage lock before module lock and does not deadlock with LessonDuplicate" do
+    original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    original_configured = S3Service.method(:configured?)
+    original_exists = S3Service.method(:object_exists?)
+    original_clerk_verify = ClerkAuth.method(:verify)
+
+    legacy_admin = nil
+    legacy_curriculum = nil
+    legacy_mod = nil
+    source_lesson = nil
+    shared_key = "content_videos/#{SecureRandom.uuid}/shared_lock_order.mp4"
+
+    begin
+      ENV["ACTIVE_SCHOOL_SLUGS"] = ""
+      S3Service.define_singleton_method(:configured?) { true }
+      S3Service.define_singleton_method(:object_exists?) { |key| key == shared_key }
+      legacy_admin = User.create!(
+        clerk_id: "sr_legacy_admin_#{@slug}",
+        email: "sr-legacy-admin-#{@slug}@example.invalid",
+        role: :admin
+      )
+      ClerkAuth.define_singleton_method(:verify) { |_token| { "sub" => legacy_admin.clerk_id, "email" => legacy_admin.email } }
+
+      legacy_curriculum = Curriculum.create!(name: "Legacy Lock Order #{@slug}")
+      legacy_mod = CurriculumModule.create!(
+        curriculum: legacy_curriculum, name: "Legacy Module",
+        position: 0, day_offset: 0, schedule_days: "weekdays"
+      )
+      source_lesson = Lesson.create!(
+        curriculum_module: legacy_mod, title: "Source Video Lesson",
+        position: 0, release_day: 0, published: true
+      )
+      source_lesson.content_blocks.create!(
+        block_type: :video, position: 0, title: "Demo Video",
+        s3_video_key: shared_key, s3_video_content_type: "video/mp4", s3_video_size: 1024
+      )
+
+      duplicator_holds_key = Queue.new
+      release_duplicator = Queue.new
+
+      # Thread 1: LessonDuplicate takes storage advisory lock first, then pauses before locking CurriculumModule.
+      duplicator = Thread.new do
+        my_thread = Thread.current
+        paused = false
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+          callback = lambda do |*, payload|
+            next unless Thread.current == my_thread
+            next if paused
+            sql = payload[:sql].to_s
+            next unless sql.include?("pg_advisory_xact_lock")
+
+            paused = true
+            duplicator_holds_key << connection.select_value("SELECT pg_backend_pid()").to_i
+            release_duplicator.pop
+          end
+
+          ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+            LessonDuplicate.new(lesson: Lesson.find(source_lesson.id), user: legacy_admin, context: nil).duplicate!
+          end
+        end
+      end
+      @threads << duplicator
+      dup_pid = Timeout.timeout(10) { duplicator_holds_key.pop }
+
+      # Thread 2: Legacy LessonsController#create_exercise referencing the same S3 key in the same module.
+      # Without verifying/locking the key before inserting the lesson, this acquires CurriculumModule FOR NO KEY UPDATE
+      # first and then waits on duplicator's advisory lock, deadlocking when duplicator requests CurriculumModule.
+      exercise_creator = Thread.new do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+          session = ActionDispatch::Integration::Session.new(Rails.application)
+          session.post(
+            "/api/v1/modules/#{legacy_mod.id}/exercises",
+            params: {
+              title: "Concurrent Video Exercise",
+              release_day: 1,
+              instructions: "Complete the lab.",
+              submission_type: "manual_complete",
+              s3_video_key: shared_key,
+              s3_video_content_type: "video/mp4",
+              s3_video_size: 1024
+            },
+            headers: { "Authorization" => "Bearer legacy_lock_test" },
+            as: :json
+          )
+          { status: session.response.status, body: session.response.parsed_body }
+        end
+      end
+      @threads << exercise_creator
+
+      wait_for_lock_waiters(dup_pid, workers: [ exercise_creator ])
+      release_duplicator << true
+
+      duplicated_lesson = Timeout.timeout(30) { duplicator.value }
+      exercise_result = Timeout.timeout(30) { exercise_creator.value }
+
+      assert_instance_of Lesson, duplicated_lesson,
+        "LessonDuplicate must complete without deadlocking against create_exercise"
+      assert_equal 201, exercise_result[:status],
+        "legacy create_exercise must complete cleanly (got #{exercise_result.inspect})"
+      created_blocks = exercise_result.dig(:body, "lesson", "content_blocks")
+      assert created_blocks.any? { |b| b["s3_video_key"] == shared_key }
+    ensure
+      finish_test_threads(@threads)
+      ENV["ACTIVE_SCHOOL_SLUGS"] = original_slugs
+      S3Service.define_singleton_method(:configured?, original_configured)
+      S3Service.define_singleton_method(:object_exists?, original_exists)
+      ClerkAuth.define_singleton_method(:verify, original_clerk_verify)
+      if legacy_mod
+        lesson_ids = Lesson.where(module_id: legacy_mod.id).pluck(:id)
+        ContentBlock.where(lesson_id: lesson_ids).delete_all
+        Lesson.where(id: lesson_ids).delete_all
+        CurriculumModule.where(id: legacy_mod.id).delete_all
+      end
+      Curriculum.where(id: legacy_curriculum&.id).delete_all
+      delete_test_users(legacy_admin)
+    end
+  end
+
+  test "direct CohortModuleSchedule creation locks cohort before paused enrollment capture without deadlocking" do
+    mod2 = CurriculumModule.create!(
+      curriculum: @curriculum, school_id: @school.id, name: "Second Module",
+      position: 1, day_offset: 7, schedule_days: "weekdays"
+    )
+    @paused_student = User.create!(
+      clerk_id: "sr_paused_#{@slug}", email: "sr-paused-#{@slug}@example.invalid", role: :student
+    )
+    @school.school_memberships.create!(user: @paused_student, role: :student, state: :active)
+    paused_enrollment = Enrollment.create!(
+      user: @paused_student, cohort: @cohort_a,
+      school_id: @school.id, curriculum_id: @curriculum.id, status: :active
+    )
+    # Simulate a pre-rollout paused enrollment whose paused_lesson_ids needs capture on schedule create.
+    paused_enrollment.update_columns(
+      status: Enrollment.statuses.fetch("paused"),
+      paused_at: Time.current,
+      paused_lesson_ids: nil,
+      paused_library_cutoff_at: nil
+    )
+
+    holding_cohort = Queue.new
+    release_holder = Queue.new
+
+    # Thread 1 mirrors CurriculumCopyForCohort#lock!: Cohort FOR NO KEY UPDATE -> Enrollment FOR NO KEY UPDATE.
+    cohort_holder = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+        ApplicationRecord.transaction do
+          Cohort.where(id: @cohort_a.id).lock("FOR NO KEY UPDATE").pick(:id)
+          holding_cohort << connection.select_value("SELECT pg_backend_pid()").to_i
+          release_holder.pop
+          Enrollment.where(id: paused_enrollment.id).lock("FOR NO KEY UPDATE").pick(:id)
+        end
+      end
+      :locked_both
+    end
+    @threads << cohort_holder
+    holder_pid = Timeout.timeout(10) { holding_cohort.pop }
+
+    # Thread 2 creates CohortModuleSchedule directly. Without locking Cohort before
+    # preserve_missing_paused_libraries runs, it locks paused_enrollment FOR UPDATE in before_save
+    # and then waits on @cohort_a FOR NO KEY UPDATE in before_create -> deadlock.
+    schedule_creator = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        CohortModuleSchedule.create!(
+          cohort: Cohort.find(@cohort_a.id),
+          curriculum_module: CurriculumModule.find(mod2.id),
+          start_date: @future_monday,
+          school_id: @school.id,
+          curriculum_id: @curriculum.id
+        )
+      end
+    end
+    @threads << schedule_creator
+
+    wait_for_lock_waiters(holder_pid, workers: [ schedule_creator ])
+    release_holder << true
+
+    assert_equal :locked_both, Timeout.timeout(30) { cohort_holder.value }
+    created_schedule = Timeout.timeout(30) { schedule_creator.value }
+    assert_instance_of CohortModuleSchedule, created_schedule
+    assert created_schedule.persisted?
+    assert_not_nil paused_enrollment.reload.paused_lesson_ids,
+      "paused enrollment library must still be captured during CohortModuleSchedule creation"
   end
 end

@@ -2,7 +2,10 @@ class CohortModuleSchedule < ApplicationRecord
   include TeachingSpineOwnership
   teaching_spine_parent :cohort
 
-  before_create :lock_parent_cohort_for_insert, prepend: true
+  # Lock order (Cohort -> Enrollment, matching CurriculumCopyForCohort):
+  # lock the parent Cohort FOR NO KEY UPDATE on create before
+  # preserve_missing_paused_libraries locks paused enrollments.
+  before_save :lock_parent_cohort_for_insert, if: :new_record?, prepend: true
   before_save :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries

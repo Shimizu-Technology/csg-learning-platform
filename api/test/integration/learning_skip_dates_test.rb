@@ -683,6 +683,147 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "removing a past non-teaching-day holiday inside a shifted interval succeeds while removing the holiday that caused the shift is refused" do
+    # Weekday-only module with no submission windows and a single Friday lesson (2027-03-12).
+    @window.destroy!
+    CohortModuleSchedule.where(cohort_id: @cohort.id).delete_all
+    Lesson.where(module_id: @mod.id).delete_all
+    @cohort.update!(start_date: Date.new(2027, 3, 8), end_date: Date.new(2027, 4, 30))
+    CohortModuleSchedule.create!(
+      cohort: @cohort, curriculum_module: @mod, start_date: Date.new(2027, 3, 8),
+      school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+    friday_lesson = Lesson.create!(
+      curriculum_module: @mod, school_id: @alpha.id, curriculum_id: @curriculum.id,
+      title: "Friday Lab", position: 0, release_day: 4, published: true
+    )
+
+    friday_skip_id = nil
+    saturday_skip_id = nil
+    # Thursday 2027-03-11 in America/Chicago: publish school holidays on Friday (Mar 12) and Saturday (Mar 13).
+    travel_to Time.utc(2027, 3, 11, 18, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-12", label: "Friday Holiday" },
+            { skip_on: "2027-03-13", label: "Saturday Holiday" }
+          ]
+        },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+
+      cohort_proj = preview["cohorts"].find { |c| c["cohort_id"] == @cohort.id }
+      slot = cohort_proj["modules"].sole["slots"].sole
+      assert_equal "2027-03-12", slot["nominal_date"]
+      assert_equal "2027-03-15", slot["effective_date"]
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-12", label: "Friday Holiday" },
+            { skip_on: "2027-03-13", label: "Saturday Holiday" }
+          ],
+          fingerprint: preview["fingerprint"]
+        },
+        as: :json
+      assert_response :ok
+      by_date = response.parsed_body["skip_dates"].index_by { |row| row["skip_on"] }
+      friday_skip_id = by_date.fetch("2027-03-12").fetch("id")
+      saturday_skip_id = by_date.fetch("2027-03-13").fetch("id")
+    end
+
+    # On Sunday 2027-03-14 (America/Chicago), Saturday was never an eligible teaching day so removing it succeeds,
+    # while removing Friday (which actually shifted the Friday lesson to Monday) is still refused.
+    travel_to Time.utc(2027, 3, 14, 18, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ saturday_skip_id ] },
+        as: :json
+      assert_response :ok
+      remove_sat_preview = response.parsed_body
+      sat_slot = remove_sat_preview["cohorts"].find { |c| c["cohort_id"] == @cohort.id }["modules"].sole["slots"].sole
+      assert_equal "2027-03-15", sat_slot["effective_date"]
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ saturday_skip_id ], fingerprint: remove_sat_preview["fingerprint"] },
+        as: :json
+      assert_response :ok
+      assert_not LearningSkipDate.exists?(saturday_skip_id)
+      assert LearningSkipDate.exists?(friday_skip_id)
+
+      facts = CohortLearningDateLookup.for_cohort(@cohort.id, school_id: @alpha.id)
+      assert_equal Date.new(2027, 3, 15), facts.fetch(CohortLearningDateAdjustment.lesson_key(friday_lesson.id)).effective_date
+
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ friday_skip_id ] },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "past_skip_date_locked", response.parsed_body["code"]
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ friday_skip_id ], fingerprint: "unused" },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "past_skip_date_locked", response.parsed_body["code"]
+      assert LearningSkipDate.exists?(friday_skip_id)
+    end
+  end
+
+  test "removing a past weekend holiday that directly shifted a submission window is still refused" do
+    # Weekday module with Monday lesson (unshifted) and a Saturday submission close shifted to Sunday by Saturday holiday.
+    @window.destroy!
+    CohortModuleSchedule.where(cohort_id: @cohort.id).delete_all
+    Lesson.where(module_id: @mod.id).delete_all
+    @cohort.update!(start_date: Date.new(2027, 3, 8), end_date: Date.new(2027, 4, 30))
+    CohortModuleSchedule.create!(
+      cohort: @cohort, curriculum_module: @mod, start_date: Date.new(2027, 3, 8),
+      school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+    Lesson.create!(
+      curriculum_module: @mod, school_id: @alpha.id, curriculum_id: @curriculum.id,
+      title: "Monday Intro", position: 0, release_day: 0, published: true
+    )
+    # Saturday 2027-03-13 17:00 America/Chicago (CST = UTC-6) -> 23:00Z
+    CohortModuleSubmissionWindow.create!(
+      cohort: @cohort, curriculum_module: @mod, week_number: 1,
+      submissions_close_at: Time.utc(2027, 3, 13, 23, 0, 0),
+      created_by: @admin, updated_by: @admin, school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+
+    saturday_skip_id = nil
+    travel_to Time.utc(2027, 3, 11, 18, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-13", label: "Saturday Maintenance" } ] },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-13", label: "Saturday Maintenance" } ], fingerprint: preview["fingerprint"] },
+        as: :json
+      assert_response :ok
+      saturday_skip_id = response.parsed_body["skip_dates"].sole.fetch("id")
+    end
+
+    travel_to Time.utc(2027, 3, 14, 18, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ saturday_skip_id ] },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "past_skip_date_locked", response.parsed_body["code"]
+      assert LearningSkipDate.exists?(saturday_skip_id)
+    end
+  end
+
   test "apply renders 409 busy when lock acquisition retries are exhausted" do
     original_new = LearningSkipDateBatchService.method(:new)
     LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|

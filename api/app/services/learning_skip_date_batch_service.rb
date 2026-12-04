@@ -322,7 +322,14 @@ class LearningSkipDateBatchService
     end
     dataset = load_cohort_dataset(cohorts)
 
-    validate_no_past_affected_removals!(removed_rows, today: today, cohorts: cohorts, dataset: dataset)
+    validate_no_past_affected_removals!(
+      removed_rows,
+      existing_skip_dates: existing_skip_dates,
+      today: today,
+      cohorts: cohorts,
+      dataset: dataset,
+      evaluated_at: evaluated_at
+    )
 
     resulting_skip_rows = build_resulting_skip_rows(existing_skip_dates, normalized_add, normalized_remove_ids)
     projections = project_cohorts(
@@ -483,7 +490,7 @@ class LearningSkipDateBatchService
     end
   end
 
-  def validate_no_past_affected_removals!(removed_rows, today:, cohorts:, dataset:)
+  def validate_no_past_affected_removals!(removed_rows, existing_skip_dates:, today:, cohorts:, dataset:, evaluated_at:)
     past_removals = removed_rows.select { |row| row.skip_on <= today }
     return if past_removals.empty?
 
@@ -497,24 +504,44 @@ class LearningSkipDateBatchService
     else
       []
     end
-    extra_adjustments = if extra_cohorts.any?
-      CohortLearningDateLookup.for_cohorts(extra_cohorts.map(&:id), school_id: @school.id)
+    guard_dataset = if extra_cohorts.any?
+      merge_datasets(dataset, load_cohort_dataset(extra_cohorts))
     else
-      {}
+      dataset
     end
-
     guard_cohorts = cohorts + extra_cohorts
-    guard_adjustments = dataset[:adjustments_by_cohort].merge(extra_adjustments)
 
+    candidate_cohorts = guard_cohorts.select do |cohort|
+      next false if cohort.self_paced? || cohort.personal_release? || cohort.alumni?
+
+      guard_dataset[:adjustments_by_cohort].fetch(cohort.id, {}).values.any? { |fact| fact_shifted?(fact) }
+    end
+    return if candidate_cohorts.empty?
+
+    school_dates, cohort_dates_map = partition_skip_dates(existing_skip_dates)
+    orphaned_lesson_module_ids, module_patterns_by_id = load_orphaned_attribution_metadata(
+      cohorts: candidate_cohorts,
+      dataset: guard_dataset
+    )
+
+    affected_dates_by_cohort = {}
     past_removals.each do |row|
-      relevant_cohorts = row.cohort_id ? guard_cohorts.select { |c| c.id == row.cohort_id } : guard_cohorts
+      relevant_cohorts = row.cohort_id ? candidate_cohorts.select { |c| c.id == row.cohort_id } : candidate_cohorts
       affected = relevant_cohorts.any? do |cohort|
-        next false if cohort.self_paced? || cohort.personal_release? || cohort.alumni?
-
-        existing_adjs = guard_adjustments.fetch(cohort.id, {})
-        existing_adjs.values.any? do |fact|
-          fact_affected_by_past_skip?(fact, skip_on: row.skip_on)
+        affected_dates = affected_dates_by_cohort[cohort.id] ||= begin
+          cohort_skip_dates = school_dates + cohort_dates_map.fetch(cohort.id, [])
+          LearningDateProjector.new(
+            cohort: cohort,
+            modules: build_module_inputs_for_cohort(cohort, guard_dataset),
+            skip_dates: cohort_skip_dates,
+            existing_adjustments: guard_dataset[:adjustments_by_cohort].fetch(cohort.id, {}),
+            school_time_zone: @school_time_zone,
+            evaluated_at: evaluated_at,
+            orphaned_lesson_module_ids: orphaned_lesson_module_ids,
+            module_patterns_by_id: module_patterns_by_id
+          ).affected_skip_dates
         end
+        affected_dates.include?(row.skip_on)
       end
       if affected
         raise PastDateLockedError, "Past skip date #{row.skip_on.iso8601} affected an existing cohort and cannot be removed."
@@ -522,13 +549,76 @@ class LearningSkipDateBatchService
     end
   end
 
-  def fact_affected_by_past_skip?(fact, skip_on:)
+  def fact_shifted?(fact)
     nominal_date = fact_local_date(fact.nominal_value)
     effective_date = fact_local_date(fact.effective_value)
-    return false if nominal_date.nil? || effective_date.nil?
-    return false unless effective_date > nominal_date
+    nominal_date.present? && effective_date.present? && effective_date > nominal_date
+  end
 
-    nominal_date <= skip_on && skip_on < effective_date
+  def merge_datasets(base, extra)
+    base.keys.index_with { |key| base.fetch(key).merge(extra.fetch(key)) }
+  end
+
+  def load_orphaned_attribution_metadata(cohorts:, dataset:)
+    loaded_module_patterns = {}
+    loaded_lesson_ids = Set.new
+    dataset[:modules_by_curriculum].each_value do |mods|
+      mods.each do |mod|
+        loaded_module_patterns[mod.id] = CurriculumModule::SCHEDULE_PATTERNS[mod.schedule_days] || CurriculumModule::SCHEDULE_PATTERNS["weekdays"]
+      end
+    end
+    dataset[:lessons_by_module].each_value do |lessons|
+      lessons.each { |lesson| loaded_lesson_ids.add(lesson.id) }
+    end
+
+    orphaned_lesson_ids = []
+    missing_module_ids = []
+    cohorts.each do |cohort|
+      dataset[:adjustments_by_cohort].fetch(cohort.id, {}).each do |key, fact|
+        next unless fact_shifted?(fact)
+
+        case key
+        when /\Amodule:(\d+):slot:\d+\z/
+          mid = $1.to_i
+          missing_module_ids << mid unless loaded_module_patterns.key?(mid)
+        when /\Alesson:(\d+)\z/
+          lid = $1.to_i
+          orphaned_lesson_ids << lid unless loaded_lesson_ids.include?(lid)
+        end
+      end
+    end
+
+    orphaned_lesson_module_ids = if orphaned_lesson_ids.any?
+      Lesson.where(id: orphaned_lesson_ids.uniq, school_id: @school.id).pluck(:id, :module_id).to_h
+    else
+      {}
+    end
+    orphaned_lesson_module_ids.each_value do |mid|
+      missing_module_ids << mid unless loaded_module_patterns.key?(mid)
+    end
+
+    if missing_module_ids.any?
+      CurriculumModule.where(id: missing_module_ids.uniq, school_id: @school.id).pluck(:id, :schedule_days).each do |mid, schedule_days|
+        loaded_module_patterns[mid] = CurriculumModule::SCHEDULE_PATTERNS[schedule_days] || CurriculumModule::SCHEDULE_PATTERNS["weekdays"]
+      end
+    end
+
+    [ orphaned_lesson_module_ids, loaded_module_patterns ]
+  end
+
+  def partition_skip_dates(skip_dates_rows)
+    school_dates = []
+    cohort_dates_map = Hash.new { |h, k| h[k] = [] }
+    skip_dates_rows.each do |row|
+      cid = row.is_a?(LearningSkipDate) ? row.cohort_id : row[:cohort_id]
+      skip_on = row.is_a?(LearningSkipDate) ? row.skip_on : row[:skip_on]
+      if cid.nil?
+        school_dates << skip_on
+      else
+        cohort_dates_map[cid] << skip_on
+      end
+    end
+    [ school_dates, cohort_dates_map ]
   end
 
   def fact_local_date(raw_value)
@@ -750,50 +840,11 @@ class LearningSkipDateBatchService
   end
 
   def project_cohorts(cohorts:, dataset:, skip_dates_rows:, evaluated_at: @now)
-    normalized_rows = skip_dates_rows.map do |row|
-      if row.is_a?(LearningSkipDate)
-        { cohort_id: row.cohort_id, skip_on: row.skip_on }
-      else
-        { cohort_id: row[:cohort_id], skip_on: row[:skip_on] }
-      end
-    end
-    school_dates = normalized_rows.select { |r| r[:cohort_id].nil? }.map { |r| r[:skip_on] }
-    cohort_dates_map = normalized_rows.reject { |r| r[:cohort_id].nil? }.group_by { |r| r[:cohort_id] }
+    school_dates, cohort_dates_map = partition_skip_dates(skip_dates_rows)
 
     cohorts.map do |cohort|
-      cohort_skip_dates = school_dates + cohort_dates_map.fetch(cohort.id, []).map { |r| r[:skip_on] }
-      cohort_modules = assigned_modules_for_cohort(cohort, dataset)
-      module_inputs = cohort_modules.map do |mod|
-        schedule = dataset[:schedules_by_cohort_module][[ cohort.id, mod.id ]]
-        nominal_start = schedule&.start_date || mod.legacy_start_date_for(cohort)
-        mod_lessons = dataset[:lessons_by_module].fetch(mod.id, []).map do |lesson|
-          LearningDateProjector::LessonInput.new(
-            id: lesson.id,
-            module_id: mod.id,
-            title: lesson.title,
-            release_day: lesson.release_day,
-            position: lesson.position
-          )
-        end
-        mod_windows = dataset[:windows_by_cohort_module].fetch([ cohort.id, mod.id ], []).map do |w|
-          LearningDateProjector::WindowInput.new(
-            id: w.id,
-            module_id: mod.id,
-            week_number: w.week_number,
-            submissions_close_at: w.submissions_close_at
-          )
-        end
-        LearningDateProjector::ModuleInput.new(
-          id: mod.id,
-          name: mod.name,
-          position: mod.position,
-          schedule_days: mod.schedule_days,
-          day_offset: mod.day_offset,
-          nominal_start_date: nominal_start,
-          lessons: mod_lessons,
-          submission_windows: mod_windows
-        )
-      end
+      cohort_skip_dates = school_dates + cohort_dates_map.fetch(cohort.id, [])
+      module_inputs = build_module_inputs_for_cohort(cohort, dataset)
 
       overrides = dataset[:module_overrides_by_cohort].fetch(cohort.id, []) +
         dataset[:lesson_overrides_by_cohort].fetch(cohort.id, [])
@@ -810,6 +861,40 @@ class LearningSkipDateBatchService
         learner_extensions: dataset[:extensions_by_cohort].fetch(cohort.id, []),
         active_enrollment_ids: dataset[:enrollments_by_cohort].fetch(cohort.id, [])
       ).call
+    end
+  end
+
+  def build_module_inputs_for_cohort(cohort, dataset)
+    assigned_modules_for_cohort(cohort, dataset).map do |mod|
+      schedule = dataset[:schedules_by_cohort_module][[ cohort.id, mod.id ]]
+      nominal_start = schedule&.start_date || mod.legacy_start_date_for(cohort)
+      mod_lessons = dataset[:lessons_by_module].fetch(mod.id, []).map do |lesson|
+        LearningDateProjector::LessonInput.new(
+          id: lesson.id,
+          module_id: mod.id,
+          title: lesson.title,
+          release_day: lesson.release_day,
+          position: lesson.position
+        )
+      end
+      mod_windows = dataset[:windows_by_cohort_module].fetch([ cohort.id, mod.id ], []).map do |w|
+        LearningDateProjector::WindowInput.new(
+          id: w.id,
+          module_id: mod.id,
+          week_number: w.week_number,
+          submissions_close_at: w.submissions_close_at
+        )
+      end
+      LearningDateProjector::ModuleInput.new(
+        id: mod.id,
+        name: mod.name,
+        position: mod.position,
+        schedule_days: mod.schedule_days,
+        day_offset: mod.day_offset,
+        nominal_start_date: nominal_start,
+        lessons: mod_lessons,
+        submission_windows: mod_windows
+      )
     end
   end
 
