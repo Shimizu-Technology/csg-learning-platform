@@ -45,11 +45,12 @@ module CohortSchoolBoundary
 
   def with_school_membership_lock(role)
     context = current_school_context
-    School.find(context.school_id).with_lock("FOR NO KEY UPDATE") do
+    school = School.find(context.school_id)
+    school.with_lock("FOR NO KEY UPDATE") do
       actor = context.memberships.active.where(role: role).joins(:user).merge(User.not_archived)
       raise SchoolContext::Denied unless actor.exists?(id: context.membership_id, user_id: current_user.id)
 
-      yield
+      yield school
     end
   end
 

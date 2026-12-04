@@ -288,6 +288,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             announcements={enabled('announcements')}
             cohortEmailEnabled={cohortEmailEnabled}
             canConfigureEmail={Boolean(user?.is_admin)}
+            canManageEmailSigners={Boolean(user?.is_admin || user?.is_platform_owner)}
           />
         )}
         {activeTab === 'team' && user?.is_admin && <CohortTeachingTeam cohortId={cohort.id} />}

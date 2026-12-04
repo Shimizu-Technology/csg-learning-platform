@@ -17,6 +17,7 @@ export function Communication({
   announcements,
   cohortEmailEnabled,
   canConfigureEmail,
+  canManageEmailSigners,
 }: {
   cohort: CohortDetail
   home: CohortHome | null
@@ -27,6 +28,7 @@ export function Communication({
   announcements: boolean
   cohortEmailEnabled: boolean
   canConfigureEmail: boolean
+  canManageEmailSigners?: boolean
 }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -91,7 +93,7 @@ export function Communication({
       )}
       {cohortEmailEnabled && (
         <div className="min-w-0 lg:col-span-2">
-          <CohortEmailSetupPanel cohortId={cohort.id} canEdit={canConfigureEmail} />
+          <CohortEmailSetupPanel key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners} />
         </div>
       )}
       <div className="min-w-0 lg:col-span-2">

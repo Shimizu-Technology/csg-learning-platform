@@ -298,6 +298,8 @@ Rails.application.routes.draw do
         resource :release_communications, only: :show, controller: "cohort_release_communications"
         get "email_configuration", to: "cohort_email_configurations#show"
         patch "email_configuration", to: "cohort_email_configurations#update"
+        get "email_role_assignments", to: "cohort_email_role_assignments#show"
+        patch "email_role_assignments", to: "cohort_email_role_assignments#update"
         # "Make a copy for this cohort": GET previews, POST copies.
         resource :curriculum_copy, only: [ :show, :create ], controller: "curriculum_copies"
         member do
