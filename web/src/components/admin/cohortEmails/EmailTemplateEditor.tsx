@@ -4,15 +4,16 @@ import { api } from '../../../lib/api'
 import { EmailTemplateTiming } from './EmailTemplateTiming'
 import {
   CATEGORY_LABELS, CHECKBOX, CONTROL, LABEL, initialTemplate,
-  type MergeFields, type SchoolDefaults, type TemplateInput, type TemplateIssue, type TemplateRules, type TemplateVersion,
+  type MergeFields, type SchoolDefaults, type TemplateIssue, type TemplateRules, type TemplateVersion,
 } from './templateAuthoring'
 
 type Copy = { subject: string; body: string }
 type Variant = TemplateRules['variants'][number]
 type Audience = TemplateRules['audience']
 
-function CopyFields({ copy, fields, subjectLabel = 'Subject', bodyLabel = 'Body', onChange }: {
-  copy: Copy; fields: MergeFields; subjectLabel?: string; bodyLabel?: string; onChange: (change: Partial<Copy>) => void
+function CopyFields({ copy, fields, subjectLabel = 'Subject', bodyLabel = 'Body', required = true, onChange }: {
+  copy: Copy; fields: MergeFields; subjectLabel?: string; bodyLabel?: string; required?: boolean;
+  onChange: (change: Partial<Copy>) => void
 }) {
   const [field, setField] = useState('')
   const subject = useRef<HTMLInputElement>(null)
@@ -38,12 +39,12 @@ function CopyFields({ copy, fields, subjectLabel = 'Subject', bodyLabel = 'Body'
     <div className="min-w-0 space-y-3">
       <label className={LABEL}>
         <span>{subjectLabel}</span>
-        <input ref={subject} className={CONTROL} required maxLength={300} value={copy.subject}
+        <input ref={subject} className={CONTROL} required={required} maxLength={300} value={copy.subject}
           onChange={event => onChange({ subject: event.target.value })} />
       </label>
       <label className={LABEL}>
         <span>{bodyLabel}</span>
-        <textarea ref={body} className={`${CONTROL} min-h-28 resize-y py-2`} required maxLength={40000} value={copy.body}
+        <textarea ref={body} className={`${CONTROL} min-h-28 resize-y py-2`} required={required} maxLength={40000} value={copy.body}
           onChange={event => onChange({ body: event.target.value })} />
       </label>
       <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
@@ -170,7 +171,8 @@ function Variants({ variants, fields, onChange }: {
               <input type="checkbox" className="size-4" checked={variant.enabled} onChange={event => update({ enabled: event.target.checked })} />
               Use this variant
             </label>
-            <CopyFields copy={variant} fields={fields} subjectLabel="Variant subject" bodyLabel="Variant body" onChange={update} />
+            <CopyFields copy={variant} fields={fields} subjectLabel="Variant subject" bodyLabel="Variant body"
+              required={variant.enabled} onChange={update} />
             <Category value={variant.category} onChange={category => update({ category })} />
             <Button size="sm" variant="quiet" onClick={() => onChange(variants.filter(item => item.key !== variant.key))}>Remove variant</Button>
           </fieldset>
@@ -251,9 +253,12 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
 }) {
   const heading = useId()
   const [entry, setEntry] = useState(() => initialTemplate(version))
-  const [feedback, setFeedback] = useState({
-    validation_errors: version?.validation_errors ?? [],
-    warnings: version?.warnings ?? [],
+  const [editedCopyFields, setEditedCopyFields] = useState(new Set<string>())
+  const [validation, setValidation] = useState<{
+    entry: typeof entry; feedback: Pick<TemplateVersion, 'validation_errors' | 'warnings'> | null
+  }>({
+    entry,
+    feedback: { validation_errors: version?.validation_errors ?? [], warnings: version?.warnings ?? [] },
   })
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -261,17 +266,8 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
   useEffect(() => {
     const cancellation = new AbortController()
     const timer = window.setTimeout(async () => {
-      const nonempty = (text: string) => text.trim() ? text : '—'
-      const data: TemplateInput = {
-        ...entry, name: nonempty(entry.name), subject: nonempty(entry.subject), body: nonempty(entry.body),
-        rules: {
-          ...entry.rules,
-          variants: entry.rules.variants.map(variant => ({ ...variant, subject: nonempty(variant.subject), body: nonempty(variant.body) })),
-          fields: Object.fromEntries(Object.entries(entry.rules.fields).map(([key, text]) => [key, nonempty(text)])),
-        },
-      }
-      const result = await api.validateCohortEmailTemplate(data, cancellation.signal)
-      if (!cancellation.signal.aborted && result.data) setFeedback(result.data)
+      const result = await api.validateCohortEmailTemplate(entry, cancellation.signal).catch(() => null)
+      if (!cancellation.signal.aborted) setValidation({ entry, feedback: result?.data ?? null })
     }, 400)
 
     return () => {
@@ -281,6 +277,17 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
   }, [entry, roles])
 
   const patchRules = (patch: Partial<TemplateRules>) => setEntry(current => ({ ...current, rules: { ...current.rules, ...patch } }))
+
+  function patchCopy(patch: Partial<Pick<typeof entry, 'name' | 'subject' | 'body'>>) {
+    setEditedCopyFields(current => new Set([...current, ...Object.keys(patch)]))
+    setEntry(current => ({ ...current, ...patch }))
+  }
+
+  const feedback = validation.entry === entry ? validation.feedback : null
+  const visibleErrors = feedback?.validation_errors.filter(({ path, code }) => {
+    if (code !== 'invalid_structure' || (path !== 'name' && path !== 'subject' && path !== 'body')) return true
+    return entry[path] !== '' || editedCopyFields.has(path)
+  }) ?? []
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -305,7 +312,7 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
           <label className={`${LABEL} sm:col-span-2`}>
             <span>Template name</span>
             <input className={CONTROL} required maxLength={120} value={entry.name}
-              onChange={event => setEntry({ ...entry, name: event.target.value })} />
+              onChange={event => patchCopy({ name: event.target.value })} />
           </label>
           <label className={LABEL}>
             <span>Sender role</span>
@@ -316,9 +323,12 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
           </label>
           <Category value={entry.rules.category} onChange={category => patchRules({ category })} />
         </div>
-        <CopyFields copy={entry} fields={fields} onChange={copy => setEntry(current => ({ ...current, ...copy }))} />
-        <IssueList issues={feedback.validation_errors} />
-        <IssueList issues={feedback.warnings} warning />
+        <CopyFields copy={entry} fields={fields} onChange={patchCopy} />
+        <IssueList issues={visibleErrors} />
+        <IssueList issues={feedback?.warnings ?? []} warning />
+        {!validation.feedback && (
+          <p role="status" className="text-sm text-warning-ink">Could not validate the current draft. Edit the draft to try again.</p>
+        )}
         <EmailTemplateTiming rules={entry.rules} onChange={patchRules} />
         <AudienceFields rules={entry.rules} onChange={patchRules} />
         <Variants variants={entry.rules.variants} fields={fields} onChange={variants => patchRules({ variants })} />

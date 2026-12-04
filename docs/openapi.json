@@ -2066,7 +2066,7 @@
     },
     "/api/v1/cohort_email_templates/{id}/archive": {
       "post": {
-        "summary": "Archive a template version",
+        "summary": "Archive the latest template version",
         "parameters": [
           {
             "name": "id",
@@ -2084,6 +2084,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CohortEmailTemplateVersion"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The requested version is older than the latest version in the same template scope. The error code is stale_resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

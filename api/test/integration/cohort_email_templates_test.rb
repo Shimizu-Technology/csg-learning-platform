@@ -276,6 +276,67 @@ class CohortEmailTemplatesTest < ActionDispatch::IntegrationTest
     assert_equal 3, response.parsed_body.fetch("version")
   end
 
+  test "archive rejects superseded versions and compares the newest version within its scope" do
+    cohort = create_cohort(@school)
+    save_template(template_key: "welcome", cohort_id: cohort.id)
+    assert_response :created
+    cohort_version = response.parsed_body.fetch("id")
+    save_template(template_key: "welcome")
+    assert_response :created
+    first = response.parsed_body.fetch("id")
+    save_template(template_key: "welcome", base_version: 1)
+    assert_response :created
+    latest = response.parsed_body.fetch("id")
+
+    assert_no_difference "SchoolAuditEvent.where(action: 'cohort_email.template_archived').count" do
+      archive(first)
+      assert_response :conflict
+      assert_equal "stale_resource", response.parsed_body.fetch("code")
+      assert_includes response.parsed_body.fetch("error"), "Refresh the latest version before archiving."
+      assert_nil CohortEmailTemplateVersion.find(first).archived_at
+    end
+    list_templates
+    assert_equal [ latest ], template_ids
+
+    archive(cohort_version)
+    assert_response :ok
+    archive(latest)
+    assert_response :ok
+    save_template(template_key: "welcome", base_version: 2)
+    assert_response :created
+    archive(latest)
+    assert_response :conflict
+  end
+
+  test "disabled variants can save blank copy and enabled variants still require it" do
+    variant = { key: "started", progress_filter: "started", category: "optional", enabled: false, subject: "", body: "" }
+    save_template(rules: { variants: [ variant ] })
+    assert_response :created
+    assert_empty issues
+    assert_equal [ false, "", "" ], response.parsed_body.dig("rules", "variants", 0).values_at("enabled", "subject", "body")
+
+    save_template(rules: { variants: [ variant.merge(enabled: true) ] }, validate_only: true)
+    assert_response :ok
+    assert_equal [ "invalid_structure" ], issues
+    save_template(rules: { variants: [ variant.merge(enabled: true) ] })
+    assert_response :unprocessable_entity
+  end
+
+  test "blank copy and missing offsets produce live structural errors and cannot be saved" do
+    blank_copy = { name: " ", subject: " ", body: " " }
+    timing = { trigger: { kind: "personal_start", event: "purchase_fulfillment" } }
+    save_template(**blank_copy, rules: timing, validate_only: true)
+    assert_response :ok
+    assert_equal %w[body name rules subject], response.parsed_body.fetch("validation_errors").pluck("path").sort
+    save_template(**blank_copy)
+    assert_response :unprocessable_entity
+    save_template(rules: timing)
+    assert_response :unprocessable_entity
+    save_template(rules: { trigger: timing[:trigger].merge(offset_days: 0) })
+    assert_response :created
+    assert_equal 0, response.parsed_body.dig("rules", "trigger", "offset_days")
+  end
+
   test "invalid structures and controls are refused and unsafe authored values remain review blockers" do
     assert_no_difference "CohortEmailTemplateVersion.count" do
       save_template(subject: "Header\r\nBcc: person@example.test")

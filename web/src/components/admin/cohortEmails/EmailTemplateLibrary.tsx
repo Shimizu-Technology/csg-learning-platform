@@ -7,11 +7,14 @@ import { EmailTemplateEditor } from './EmailTemplateEditor'
 import { SchoolEmailAuthoringDefaults } from './SchoolEmailAuthoringDefaults'
 import type { TemplateLibrary, TemplateVersion } from './templateAuthoring'
 
+type EditorSession = { id: number; version?: TemplateVersion }
+
 export function EmailTemplateLibrary() {
   const heading = useId()
   const editorRegion = useRef<HTMLDivElement>(null)
+  const nextEditorId = useRef(0)
   const [library, setLibrary] = useState<TemplateLibrary | null>(null)
-  const [editor, setEditor] = useState<TemplateVersion | 'new' | null>(null)
+  const [editor, setEditor] = useState<EditorSession | null>(null)
   const [confirmArchive, setConfirmArchive] = useState<TemplateVersion | null>(null)
   const [archiving, setArchiving] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -33,18 +36,19 @@ export function EmailTemplateLibrary() {
     return () => request.abort()
   }, [revision])
 
-  function openEditor(selection: TemplateVersion | 'new') {
-    setEditor(selection)
+  function openEditor(version?: TemplateVersion) {
+    const id = ++nextEditorId.current
+    setEditor(current => current && current.version?.id === version?.id ? current : { id, version })
     setStatus('')
     setActionError('')
     requestAnimationFrame(() => editorRegion.current?.focus())
   }
 
-  function saved(version: TemplateVersion) {
+  function saved(sessionId: number, version: TemplateVersion) {
     setLibrary(current => current && ({
       ...current, templates: [...current.templates.filter(item => item.template_key !== version.template_key), version],
     }))
-    setEditor(version)
+    setEditor(current => current?.id === sessionId ? { ...current, version } : current)
     setStatus(`${version.name} saved as version ${version.version}.`)
   }
 
@@ -55,7 +59,7 @@ export function EmailTemplateLibrary() {
       const result = await api.archiveCohortEmailTemplate(version.id)
       if (result.data) {
         setConfirmArchive(null)
-        if (editor && editor !== 'new' && editor.template_key === version.template_key) setEditor(null)
+        setEditor(current => current?.version?.template_key === version.template_key ? null : current)
         setStatus(`${version.name} archived.`)
         setLibrary(current => current && ({ ...current, templates: current.templates.filter(item => item.id !== version.id) }))
         setRevision(value => value + 1)
@@ -71,7 +75,7 @@ export function EmailTemplateLibrary() {
     <section className="app-surface min-w-0 space-y-4 p-5 sm:p-6" aria-labelledby={heading}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id={heading} className="text-lg font-bold tracking-tight text-ink">Email template library</h2>
-        {library && <Button size="sm" onClick={() => openEditor('new')}><Plus className="size-4" aria-hidden="true" /> New template</Button>}
+        {library && <Button size="sm" onClick={() => openEditor()}><Plus className="size-4" aria-hidden="true" /> New template</Button>}
       </div>
       {status && <p role="status" className="break-words text-sm text-success-ink">{status}</p>}
       {actionError && <p role="alert" className="text-sm text-danger-ink">{actionError}</p>}
@@ -87,8 +91,9 @@ export function EmailTemplateLibrary() {
           <SchoolEmailAuthoringDefaults defaults={library.school_defaults} onSaved={() => setRevision(value => value + 1)} />
           {editor && (
             <div ref={editorRegion} tabIndex={-1} role="region" aria-label="Template editor" className="min-w-0">
-              <EmailTemplateEditor key={editor === 'new' ? 'new' : editor.id} version={editor === 'new' ? undefined : editor}
-                fields={library.merge_field_catalog} roles={library.school_defaults.roles} onSaved={saved} onClose={() => setEditor(null)} />
+              <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version}
+                fields={library.merge_field_catalog} roles={library.school_defaults.roles}
+                onSaved={version => saved(editor.id, version)} onClose={() => setEditor(null)} />
             </div>
           )}
           {library.templates.length === 0 && !editor && <p className="text-sm text-ink-secondary">Create a template to reuse it across the school’s cohorts.</p>}

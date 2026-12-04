@@ -118,10 +118,12 @@ module CohortEmails
     end
 
     def variant?(value)
-      object?(value, %w[key progress_filter enabled category subject body]) && key?(value["key"]) &&
-        VARIANT_FILTERS.include?(value["progress_filter"]) && boolean?(value["enabled"]) &&
-        CATEGORIES.include?(value["category"]) &&
-        text?(value["subject"], 300, CohortEmailTemplateVersion::SUBJECT_CONTROL) &&
+      return false unless object?(value, %w[key progress_filter enabled category subject body]) && key?(value["key"]) &&
+        VARIANT_FILTERS.include?(value["progress_filter"]) && boolean?(value["enabled"]) && CATEGORIES.include?(value["category"])
+
+      return value.values_at("subject", "body").all?(String) unless value["enabled"]
+
+      text?(value["subject"], 300, CohortEmailTemplateVersion::SUBJECT_CONTROL) &&
         text?(value["body"], 40_000, CohortEmailTemplateVersion::BODY_CONTROL)
     end
 

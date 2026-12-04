@@ -1,6 +1,6 @@
 module CohortEmails
   class TemplateValidator
-    DRAFT_PLACEHOLDER = /\{\{[^{}]*\}\}|\[(?:TODO|TBD|INSERT|PLACEHOLDER)\b[^\]]*\]|\b(?:TODO|TBD)\b/i
+    DRAFT_PLACEHOLDER = /\{\{[^{}]*\}\}|\[(?:TODO|TBD|INSERT|PLACEHOLDER)\b[^\]]*\]|(?-i:\b(?:TODO|TBD)\b)/i
     MERGE_FIELD = /\{([^{}\r\n]*)\}/
     LITERAL_URL = %r{\b(?:[a-z][a-z\d+.-]*://|(?:javascript|data|file|mailto|tel):|www\.)\S+}i
     RAW_MEETING_LINK = %r{\b(?:zoom\.us/j/|meet\.google\.com/|teams\.microsoft\.com/l/meetup-join|webex\.com/meet)}i
@@ -12,7 +12,7 @@ module CohortEmails
 
     def call(template)
       rules = Hash.try_convert(template.rules) || {}
-      variants = Array(rules["variants"]).grep(Hash)
+      variants = Array(rules["variants"]).grep(Hash).select { |variant| variant["enabled"] == true }
       fields = Hash.try_convert(rules["fields"]) || {}
       audience = Hash.try_convert(rules["audience"])
       trigger = Hash.try_convert(rules["trigger"]) || {}
@@ -71,8 +71,7 @@ module CohortEmails
     end
 
     def validate_audience(rules, audience, variants)
-      has_variants = variants.any? { |variant| variant["enabled"] == true }
-      progress = (@fields & MergeFieldCatalog::PROGRESS_FIELDS.keys).any? || audience["progress_filter"] || has_variants
+      progress = (@fields & MergeFieldCatalog::PROGRESS_FIELDS.keys).any? || audience["progress_filter"] || variants.any?
       error("rules.audience", "empty_audience", "Choose students or staff.") unless audience["students"] || audience["staff"]
       if progress && !audience["students"]
         error("rules.audience", "progress_requires_students", "Progress fields and conditions require a student audience.")
@@ -86,7 +85,7 @@ module CohortEmails
       return [] unless trigger.values_at("kind", "event") == %w[personal_start first_course_open] && audience&.fetch("students", false) == true
 
       targets_not_started = audience["progress_filter"] == "not_started" ||
-        variants.any? { |variant| variant["enabled"] == true && variant["progress_filter"] == "not_started" }
+        variants.any? { |variant| variant["progress_filter"] == "not_started" }
       return [] unless targets_not_started
 
       [ {

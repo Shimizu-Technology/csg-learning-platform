@@ -18,7 +18,7 @@ module Api
       end
 
       rescue_from ActiveRecord::StaleObjectError do
-        render_stale_resource("This email template")
+        render_stale_resource("This email template", action: action_name == "archive" ? "archiving" : "saving")
       end
 
       def index
@@ -63,7 +63,12 @@ module Api
 
       def archive
         result = with_library_write do |setting|
-          version = template_scope.find(params[:id])
+          scope = template_scope
+          version = scope.find(params[:id])
+          latest_id = scope.where(template_key: version.template_key, cohort_id: version.cohort_id)
+            .order(version: :desc).pick(:id)
+          raise ActiveRecord::StaleObjectError.new(version, "archive") if latest_id != version.id
+
           unless version.archived_at?
             version.archive!
             record_template_change("cohort_email.template_archived", version)

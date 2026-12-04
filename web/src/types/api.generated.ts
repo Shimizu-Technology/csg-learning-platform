@@ -2181,7 +2181,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archive a template version */
+        /** Archive the latest template version */
         post: {
             parameters: {
                 query?: never;
@@ -2200,6 +2200,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["CohortEmailTemplateVersion"];
+                    };
+                };
+                /** @description The requested version is older than the latest version in the same template scope. The error code is stale_resource. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
                     };
                 };
             };

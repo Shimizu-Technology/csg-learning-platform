@@ -14,7 +14,7 @@ class CohortEmailTemplateVersion < ApplicationRecord
   validates :name, presence: true, length: { maximum: 120 }
   validates :subject, presence: true, length: { maximum: 300 }
   validates :body, presence: true, length: { maximum: 40_000 }
-  validate :validate_content
+  validate :validate_content, on: :create
   validate :validate_scope, if: :will_save_change_to_cohort_id?
   validate :validate_immutable_version, on: :update
 

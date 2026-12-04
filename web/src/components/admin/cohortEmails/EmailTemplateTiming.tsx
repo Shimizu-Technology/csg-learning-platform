@@ -41,13 +41,16 @@ function PhaseKey({ value, onChange }: { value: string; onChange: (value: string
 }
 
 function NumberField({ label, value, min, max, onChange }: {
-  label: string; value: number; min: number; max: number; onChange: (value: number) => void
+  label: string; value?: number; min: number; max: number; onChange: (value: number | undefined) => void
 }) {
   return (
     <label className={LABEL}>
       <span>{label}</span>
-      <input type="number" className={CONTROL} required value={value} min={min} max={max}
-        onChange={event => onChange(Number(event.target.value))} />
+      <input type="number" className={CONTROL} required value={value ?? ''} min={min} max={max}
+        onChange={event => {
+          const next = event.currentTarget.valueAsNumber
+          onChange(Number.isFinite(next) ? next : undefined)
+        }} />
     </label>
   )
 }
@@ -111,7 +114,7 @@ function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChange: (tri
       {trigger.kind === 'phase_weekday' && (
         <>
           <PhaseKey value={trigger.phase_key ?? ''} onChange={phase_key => onChange({ ...trigger, phase_key })} />
-          <NumberField label="Phase week" min={1} max={520} value={trigger.week ?? 1}
+          <NumberField label="Phase week" min={1} max={520} value={trigger.week}
             onChange={week => onChange({ ...trigger, week })} />
         </>
       )}
@@ -126,7 +129,7 @@ function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChange: (tri
           </select>
         </label>
       )}
-      {typeof trigger.offset_days === 'number' && (
+      {(trigger.kind === 'date_offset' || trigger.kind === 'personal_start') && (
         <NumberField label={trigger.kind === 'personal_start' ? 'Days after start' : 'Day offset (negative for before)'}
           min={trigger.kind === 'personal_start' ? 0 : -3650} max={3650} value={trigger.offset_days}
           onChange={offset_days => onChange({ ...trigger, offset_days })} />
@@ -155,14 +158,14 @@ function ValidityFields({ validity, onChange }: { validity: Validity; onChange: 
         <>
           <RelativeDate anchor={validity.anchor ?? 'cohort_start'} phaseKey={validity.phase_key}
             onChange={date => onChange({ ...validity, ...date })} />
-          <NumberField label="Cutoff day offset" value={validity.offset_days ?? 0} min={-3650} max={3650}
+          <NumberField label="Cutoff day offset" value={validity.offset_days} min={-3650} max={3650}
             onChange={offset_days => onChange({ ...validity, offset_days })} />
         </>
       )}
       {validity.kind === 'phase_week_end' && (
         <>
           <PhaseKey value={validity.phase_key ?? ''} onChange={phase_key => onChange({ ...validity, phase_key })} />
-          <NumberField label="Cutoff phase week" value={validity.week ?? 1} min={1} max={520}
+          <NumberField label="Cutoff phase week" value={validity.week} min={1} max={520}
             onChange={week => onChange({ ...validity, week })} />
         </>
       )}

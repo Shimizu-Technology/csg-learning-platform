@@ -331,9 +331,9 @@ class ApplicationController < ActionController::API
     raise ActiveRecord::StaleObjectError.new(record, "update")
   end
 
-  def render_stale_resource(label)
+  def render_stale_resource(label, action: "saving")
     render json: {
-      error: "#{label} changed after this screen was opened. Refresh the latest version before saving.",
+      error: "#{label} changed after this screen was opened. Refresh the latest version before #{action}.",
       code: "stale_resource"
     }, status: :conflict
   end
