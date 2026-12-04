@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.clearAllMocks(); state.admin = true; state.templatesEnabled = false
   state.getCohorts.mockResolvedValue({ data: { cohorts: [] } })
   state.getCurricula.mockResolvedValue({ data: { curricula: [{ id: 1, name: 'Python' }] } })
-  state.getClassTemplates.mockResolvedValue({ data: { templates: [], staff: [], time_zone: 'Pacific/Guam' } })
+  state.getClassTemplates.mockResolvedValue({ data: { templates: [], staff: [], time_zone: 'America/Chicago' } })
   state.createCohort.mockResolvedValue({ data: null, error: 'Test stops before navigation' })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
@@ -105,7 +105,7 @@ const cohorts = statuses.map((status, i) => ({
 
 it('finds a running cohort to copy from the New cohort panel even when filtering to past cohorts', async () => {
   state.templatesEnabled = true
-  state.getClassTemplates.mockResolvedValue({ data: { templates: [{ id: 42 }], staff: [], time_zone: 'Pacific/Guam' } })
+  state.getClassTemplates.mockResolvedValue({ data: { templates: [{ id: 42 }], staff: [], time_zone: 'America/Chicago' } })
   state.getCohorts.mockResolvedValue({ data: { cohorts } })
   await render('/?status=inactive')
   await click('New cohort')
