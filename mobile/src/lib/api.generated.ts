@@ -15495,6 +15495,21 @@ export interface components {
                 ends_at: string | null;
                 activated_event_id: number | null;
             }[];
+            chat: {
+                channels: {
+                    id: number;
+                    name: string;
+                    /** @enum {string} */
+                    visibility: "cohort" | "staff_only";
+                    position: number;
+                }[];
+                issues: {
+                    code: string;
+                    key: string;
+                    label: string;
+                    reason: string;
+                }[];
+            };
         };
         /** @description The shared editor's per-person preferences (U-6.8). null means the person hasn't chosen on the server yet: clients use their default (Rich, Enter sends) or upload a choice they remembered locally. */
         EditorPreferences: {

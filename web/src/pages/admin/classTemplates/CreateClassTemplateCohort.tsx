@@ -83,6 +83,35 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
   )
 }
 
+function findChatPreviewIssues(chat: Defaults['chat']): string[] {
+  if (chat.length === 0) {
+    return ['No Class chat conversations are configured on this template. Missing defaults will be flagged for review.']
+  }
+
+  const groups = new Map<string, Defaults['chat']>()
+  for (const row of chat) {
+    const label = row.label.trim()
+    if (!label) continue
+    const key = label.toLowerCase()
+    groups.set(key, [...(groups.get(key) ?? []), row])
+  }
+
+  const warnings: string[] = []
+  for (const entries of groups.values()) {
+    if (entries.length < 2) continue
+    const label = entries[0].label.trim()
+    const visibilities = new Set(entries.map(item => item.visibility))
+    if (visibilities.size > 1) {
+      warnings.push(`Multiple conversations are configured as "${label}" with conflicting visibility settings and will be flagged for review.`)
+    } else {
+      warnings.push(`Duplicate conversation name "${label}" will create one conversation and be flagged for review.`)
+    }
+  }
+  return warnings
+}
+
+type Defaults = Template['defaults']
+
 function TemplateCohortForm({ template, library, saving, setSaving, onCreated, onClose }: {
   template: Template
   library: Library
@@ -99,6 +128,7 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
   const inFlight = useRef(false)
   const defaults = template.defaults
   const hasStaff = Object.values(staff).some(Boolean)
+  const chatPreviewIssues = findChatPreviewIssues(defaults.chat)
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -172,6 +202,24 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
             I confirm the selected staff for this cohort
           </label>}
         </div>}
+        <div className="space-y-2 rounded-xl border border-line p-3">
+          <h3 className="text-sm font-bold text-ink">Class chat</h3>
+          {defaults.chat.length > 0 && (
+            <ul className="space-y-1 text-sm text-ink-secondary">
+              {defaults.chat.map(row => (
+                <li key={row.key} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 break-words font-medium text-ink">{row.label}</span>
+                  <span className="text-xs">{row.visibility === 'staff' ? 'Staff only' : 'Learners and staff'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {chatPreviewIssues.length > 0 && (
+            <ul role="status" className="list-disc space-y-1 rounded-xl border border-warning-line bg-warning-soft py-2.5 pr-3 pl-7 text-xs text-warning-ink">
+              {chatPreviewIssues.map(issue => <li key={issue} className="break-words">{issue}</li>)}
+            </ul>
+          )}
+        </div>
       </fieldset>
       <div className="flex flex-wrap gap-2">
         <Button disabled={saving || (hasStaff && !confirmed)} type="submit">{saving ? 'Creating…' : 'Create draft cohort'}</Button>
@@ -203,6 +251,31 @@ function DraftSetupSummary({ setup }: { setup: DraftSetup }) {
           <p>{session.starts_at && session.ends_at ? formatDateTimeRange(session.starts_at, session.ends_at, 'Date and time needed', setup.time_zone) : 'Date and time needed'}</p>
         </li>)}</ul>
       </div>}
+      {setup.chat && (setup.chat.channels.length > 0 || setup.chat.issues.length > 0) && (
+        <div className="space-y-2">
+          <h3 className="font-bold text-ink">Class chat</h3>
+          {setup.chat.channels.length > 0 && (
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {setup.chat.channels.map(channel => (
+                <li key={channel.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <span className="min-w-0 break-words font-semibold text-ink">{channel.name}</span>
+                  <span className="text-xs font-medium text-ink-secondary">
+                    {channel.visibility === 'staff_only' ? 'Staff only' : 'Learners and staff'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {setup.chat.issues.length > 0 && (
+            <div role="status" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-warning-ink">
+              <p className="font-semibold">Class chat needs review</p>
+              <ul className="mt-1 list-disc space-y-1 break-words pl-5">
+                {setup.chat.issues.map(issue => <li key={issue.key}>{issue.reason}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
       {setup.meetings && <p><strong className="text-ink">Meetings</strong> · {setup.meetings.duration_minutes ? `${setup.meetings.duration_minutes} min · ` : ''}{setup.meetings.weeks ? `${setup.meetings.weeks} weeks · ` : ''}Host needed</p>}
       {setup.attendance.attendance_absence_threshold !== undefined &&
         <p><strong className="text-ink">Attendance</strong> · Absence threshold {setup.attendance.attendance_absence_threshold}</p>}

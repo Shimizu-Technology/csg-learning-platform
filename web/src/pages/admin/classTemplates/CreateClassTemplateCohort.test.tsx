@@ -35,6 +35,13 @@ const clone: components['schemas']['AuthoringCloneResult']['clone'] = {
     time_zone: library.time_zone,
     setup_needed: [{ key: 'date:orientation', label: 'Orientation date' }],
     phases: [], sessions: [], meetings: null, attendance: {}, reminders: {},
+    chat: {
+      channels: [
+        { id: 101, name: 'Announcements', visibility: 'cohort', position: 0 },
+        { id: 102, name: 'Teaching team', visibility: 'staff_only', position: 1 },
+      ],
+      issues: [],
+    },
   },
 }
 
@@ -97,9 +104,55 @@ it('focuses the create confirmation, shows remaining setup and can open the draf
   expect(document.activeElement?.textContent).toBe('Demo cohort starts with an empty roster.')
   expect(container.querySelector('h3')?.textContent).toBe('Still needed')
   expect(container.querySelector('li')?.textContent).toBe('Orientation date')
+  expect(container.textContent).toContain('Announcements')
+  expect(container.textContent).toContain('Learners and staff')
+  expect(container.textContent).toContain('Teaching team')
+  expect(container.textContent).toContain('Staff only')
   expect(onClose).not.toHaveBeenCalled()
   await act(async () => button('Open cohort').click())
   expect(onCloned).toHaveBeenCalledWith(clone)
+})
+
+it('shows missing and conflicting Class chat defaults in both preview and confirmation for review', async () => {
+  const conflictingLibrary: components['schemas']['ClassTemplateLibrary'] = {
+    ...library,
+    templates: [{
+      ...library.templates[0],
+      defaults: {
+        ...library.templates[0].defaults,
+        chat: [
+          { key: 'team-a', label: 'Team', visibility: 'cohort' },
+          { key: 'team-b', label: 'Team', visibility: 'staff' },
+        ],
+      },
+    }],
+  }
+  const conflictClone: components['schemas']['AuthoringCloneResult']['clone'] = {
+    ...clone,
+    class_setup: {
+      ...clone.class_setup!,
+      setup_needed: [{ key: 'chat:conflict:team-a', label: 'Class chat: Team' }],
+      chat: {
+        channels: [],
+        issues: [{
+          code: 'duplicate_name_visibility_conflict',
+          key: 'chat:conflict:team-a',
+          label: 'Team',
+          reason: 'Multiple conversations are configured as "Team" with conflicting visibility settings.',
+        }],
+      },
+    },
+  }
+  vi.spyOn(api, 'getClassTemplates').mockResolvedValue({ data: conflictingLibrary, error: null, status: 200 })
+  vi.spyOn(api, 'createCohortFromTemplate').mockResolvedValue({ data: { clone: conflictClone, replayed: false }, error: null, status: 201 })
+
+  await renderDialog()
+  expect(container.textContent).toContain('conflicting visibility settings and will be flagged for review')
+
+  setDatesAndName()
+  await act(async () => button('Create draft cohort').click())
+  expect(container.textContent).toContain('Class chat needs review')
+  expect(container.textContent).toContain('Multiple conversations are configured as "Team" with conflicting visibility settings.')
 })
 
 it.each(['close button', 'Escape', 'backdrop'])('refreshes the cohorts list after dismissing the confirmation with %s', async route => {

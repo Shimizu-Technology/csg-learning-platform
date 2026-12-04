@@ -46,6 +46,17 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
     release_pattern: mod.schedule_days || '', day_offset: 0, start: null,
   })
   const update = <Key extends keyof Defaults>(key: Key, value: Defaults[Key]) => setDefaults(current => ({ ...current, [key]: value }))
+  const duplicateChatLabels = (() => {
+    const counts = new Map<string, { label: string; count: number }>()
+    for (const row of defaults.chat) {
+      const label = row.label.trim()
+      if (!label) continue
+      const key = label.toLowerCase()
+      const current = counts.get(key)
+      counts.set(key, { label: current?.label ?? label, count: (current?.count ?? 0) + 1 })
+    }
+    return [...counts.values()].filter(entry => entry.count > 1).map(entry => entry.label)
+  })()
   const anchors = [
     { key: 'start_date', label: 'Cohort start' }, { key: 'end_date', label: 'Cohort end' },
     ...defaults.date_inputs.filter(row => row.key).map(row => ({ key: `date:${row.key}`, label: row.label || row.key })),
@@ -161,6 +172,11 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
                   <option value="cohort">Learners and staff</option><option value="staff">Staff only</option>
                 </select></label></>}
             </Rows>
+            {duplicateChatLabels.length > 0 && (
+              <p role="status" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-warning-ink">
+                Duplicate conversation {duplicateChatLabels.length === 1 ? 'name' : 'names'}: {duplicateChatLabels.join(', ')}. Conflicting defaults are flagged for review during cohort setup.
+              </p>
+            )}
           </Section>
 
           <Section title="Sessions and Meetings" detail="Session times use the school time zone. Draft sessions require current joining details before learners can see them.">

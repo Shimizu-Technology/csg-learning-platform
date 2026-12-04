@@ -83,3 +83,16 @@ it('accepts a negative day offset after an incomplete number entry', async () =>
   }), template.id)
   expect(onSaved).toHaveBeenCalledOnce()
 })
+
+it('warns when duplicate Class chat conversation names are entered', async () => {
+  await act(async () => button('Add chat definition').click())
+  await act(async () => button('Add chat definition').click())
+  const labelInputs = [...container.querySelectorAll<HTMLInputElement>('fieldset legend')]
+    .filter(legend => legend.textContent === 'Chat definition')
+    .map(legend => legend.parentElement!.querySelector<HTMLInputElement>('input')!)
+  expect(labelInputs).toHaveLength(2)
+
+  await setInput(labelInputs[0], 'Announcements')
+  await setInput(labelInputs[1], 'announcements')
+  expect(container.textContent).toContain('Duplicate conversation name: Announcements')
+})
