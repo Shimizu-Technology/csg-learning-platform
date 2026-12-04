@@ -120,6 +120,8 @@ import type {
   RecoveryPlanResponse,
   LearningInsightsResponse,
   GithubChecksResponse,
+  CalendarSubscriptionStatus,
+  CalendarSubscriptionLink,
 } from '../types/api';
 
 export interface GradingQueueParams {
@@ -2082,4 +2084,32 @@ export const api = {
     }
     return { data: null, error: 'Request failed', errorKind: 'auth', status: 401 };
   },
+
+  // Private learner calendar subscription: never cache status or bearer link responses.
+  getCalendarSubscription: (signal?: AbortSignal) =>
+    fetchApi<CalendarSubscriptionStatus>('/api/v1/calendar_subscription', { signal, cache: 'no-store' }),
+
+  issueCalendarSubscription: (generation: string, signal?: AbortSignal) =>
+    fetchApi<CalendarSubscriptionLink>('/api/v1/calendar_subscription', {
+      method: 'POST',
+      body: JSON.stringify({ generation }),
+      signal,
+      cache: 'no-store',
+    }),
+
+  rotateCalendarSubscription: (generation: string, signal?: AbortSignal) =>
+    fetchApi<CalendarSubscriptionLink>('/api/v1/calendar_subscription/rotate', {
+      method: 'POST',
+      body: JSON.stringify({ generation }),
+      signal,
+      cache: 'no-store',
+    }),
+
+  revokeCalendarSubscription: (generation: string, signal?: AbortSignal) =>
+    fetchApi<CalendarSubscriptionStatus>('/api/v1/calendar_subscription', {
+      method: 'DELETE',
+      body: JSON.stringify({ generation }),
+      signal,
+      cache: 'no-store',
+    }),
 };

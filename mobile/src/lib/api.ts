@@ -611,6 +611,27 @@ export class CsgApi {
   updateMobilePushPreference = (enabled: boolean) => this.request<MobilePushConfig>('/api/v1/mobile_push_tokens/preferences', { method: 'PATCH', body: JSON.stringify({ notifications_enabled: enabled }) });
   searchEverything = (query: string) => this.request<components['schemas']['SearchResponse']>(`/api/v1/search?q=${encodeURIComponent(query)}`);
   search = (query: string) => this.request<components['schemas']['MessageSearchResponse']>(`/api/v1/messages/search?q=${encodeURIComponent(query)}&limit=30`);
+  // Private learner calendar subscription: never persist status or bearer URLs.
+  calendarSubscription = (signal?: AbortSignal) =>
+    this.request<components['schemas']['CalendarSubscriptionStatus']>('/api/v1/calendar_subscription', { signal });
+  issueCalendarSubscription = (generation: string, signal?: AbortSignal) =>
+    this.request<components['schemas']['CalendarSubscriptionLink']>('/api/v1/calendar_subscription', {
+      method: 'POST',
+      body: JSON.stringify({ generation }),
+      signal,
+    });
+  rotateCalendarSubscription = (generation: string, signal?: AbortSignal) =>
+    this.request<components['schemas']['CalendarSubscriptionLink']>('/api/v1/calendar_subscription/rotate', {
+      method: 'POST',
+      body: JSON.stringify({ generation }),
+      signal,
+    });
+  revokeCalendarSubscription = (generation: string, signal?: AbortSignal) =>
+    this.request<components['schemas']['CalendarSubscriptionStatus']>('/api/v1/calendar_subscription', {
+      method: 'DELETE',
+      body: JSON.stringify({ generation }),
+      signal,
+    });
 }
 
 export function websocketUrl(token: string) {
