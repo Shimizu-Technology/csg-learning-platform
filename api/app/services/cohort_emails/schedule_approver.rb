@@ -20,8 +20,8 @@ module CohortEmails
         if timeline.errors.any?
           raise Unavailable.new("schedule_invalid", timeline.errors.map { |error| error[:message] }.uniq.join(" "))
         end
-        if timeline.date_shift_warning? && acknowledge != true
-          raise Unavailable.new("date_shift_acknowledgment_required", "Review and acknowledge the date differences to approve.")
+        if timeline.timing_warning? && acknowledge != true
+          raise Unavailable.new("date_shift_acknowledgment_required", "Review and acknowledge the recipient time zone warnings to approve.")
         end
         unless timeline.call.fetch(:can_approve)
           raise Conflict.new("draft_changed", "This schedule is already approved. Review the current timeline.")
@@ -103,10 +103,12 @@ module CohortEmails
         revision: (latest&.revision || 0) + 1, activation_version: timeline.activation_version,
         approved_by_id: @actor.id, approved_at: now, draft_fingerprint: timeline.fingerprint,
         approval_seq: next_seq, epoch_first_approval_seq: epoch&.epoch_first_approval_seq || next_seq,
-        schedule_snapshot: { entries: entries, date_shift_warnings_acknowledged: acknowledge && timeline.date_shift_warning? }
+        schedule_snapshot: { entries: entries, date_shift_warnings_acknowledged: acknowledge && timeline.timing_warning? }
       )
-      SchoolAuditLedger.record!(school_id: revision.school_id, action: "cohort_email.schedule_approved",
-        subject_type: revision.class.name, subject_id: revision.id, details: { revision: revision.revision })
+      SchoolAuditLedger::Current.set(actor: @actor) do
+        SchoolAuditLedger.record!(school_id: revision.school_id, action: "cohort_email.schedule_approved",
+          subject_type: revision.class.name, subject_id: revision.id, details: { revision: revision.revision })
+      end
     end
   end
 end

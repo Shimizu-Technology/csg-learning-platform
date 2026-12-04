@@ -68,6 +68,9 @@ class CohortEmails::ScheduleApproverConcurrencyTest < ActiveSupport::TestCase
     revision = CohortEmailScheduleRevision.active.where(cohort_id: @cohort.id).sole
     assert_equal @actor.id, revision.approved_by_id
     assert_equal revision.approval_seq, revision.epoch_first_approval_seq
+    audit = SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.schedule_approved", subject_id: revision.id).sole
+    assert_equal @actor.id, audit.actor_id
+    assert_equal "user", audit.actor_kind
   end
 
   private

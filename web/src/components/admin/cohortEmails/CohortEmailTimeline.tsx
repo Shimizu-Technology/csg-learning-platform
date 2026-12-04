@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { api } from '../../../lib/api'
+import { COHORT_EMAIL_PROGRESS_FILTER_LABELS, humanize } from '../../../lib/glossary'
 import type { components } from '../../../types/api.generated'
 import { Button } from '../../ui/Button'
 
@@ -10,6 +11,7 @@ type Template = NonNullable<Entry['template']>
 type Rule = NonNullable<Entry['trigger']>
 type Phase = Timeline['phases'][number]
 
+const fixedDateRules = new Set<Rule['kind']>(['date_offset', 'previous_weekday', 'next_weekday', 'phase_weekday'])
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
 const approvalFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -45,11 +47,34 @@ function ruleLabel(rule: Rule | null, phases: Phase[]) {
       const phase = phases.find(({ key }) => key === rule.phase_key)?.label ?? rule.phase_key
       return `${rule.kind === 'phase_week_end' ? 'End of' : `${weekday} of`} week ${rule.week} in ${phase}`
     }
-    case 'personal_start': return `${rule.offset_days} days after ${rule.event === 'first_course_open' ? 'first course open' : 'purchase fulfillment'}`
+    case 'personal_start': {
+      const offset = rule.offset_days ?? 0
+      const event = rule.event === 'first_course_open' ? 'first course open' : 'purchase fulfillment'
+      if (offset === 0) return `On the day of ${event}`
+      return `${offset} ${offset === 1 ? 'day' : 'days'} after ${event}`
+    }
     case 'first_enrollment': return 'First qualifying enrollment'
     case 'certificate_issued': return 'Certificate issued'
     case 'first_eligible_day': return 'End of the first eligible day'
     case 'manual': return 'Manual'
+  }
+}
+
+function timeLabel(time: string | undefined, timeZone: string) {
+  return time ? new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone }).format(new Date(time)) : '—'
+}
+
+function warningLabel(warning: Entry['warnings'][number], schoolZone: string) {
+  switch (warning.code) {
+    case 'date_shift':
+      return `${warning.count} in ${warning.zone} · ${dateLabel(warning.recipient_date)} locally · ${dateLabel(warning.school_date)} at school`
+    case 'recipient_before_session':
+    case 'recipient_at_or_after_session': {
+      const timing = warning.code === 'recipient_before_session' ? 'before the session starts' : 'at or after the session starts'
+      return `${warning.count} in ${warning.zone} · The local send is ${timing}. Recipient send at ${timeLabel(warning.recipient_send_at, warning.zone)} local time, school send at ${timeLabel(warning.school_send_at, schoolZone)} and session start at ${timeLabel(warning.session_at, schoolZone)} school time.`
+    }
+    case 'no_eligible_tick':
+      return `No eligible time in ${warning.zone} before the cutoff.`
   }
 }
 
@@ -71,7 +96,7 @@ function TemplateVersion({ version, phases, current }: { version: Template; phas
       {version.cutoff_rule && <p className="text-sm">Cutoff · {ruleLabel(version.cutoff_rule, phases)}</p>}
       {audience && <p className="text-sm">{[
         audience.students && 'Learners', audience.include_pending_students && 'Pending learners', audience.staff && 'Staff',
-        audience.progress_filter?.replaceAll('_', ' '),
+        humanize(audience.progress_filter, COHORT_EMAIL_PROGRESS_FILTER_LABELS),
         audience.threshold_percent && `${audience.threshold_percent}% threshold`,
       ].filter(Boolean).join(' · ')}</p>}
       {version.category && <p className="text-sm">{version.category === 'optional' ? 'Optional' : 'Required logistics'}</p>}
@@ -90,18 +115,24 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
   const [timeline, setTimeline] = useState<Timeline | null>(null)
   const [load, setLoad] = useState(0)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ message: string; approvedRevision?: number } | null>(null)
   const [hidden, setHidden] = useState(false)
   const [working, setWorking] = useState(false)
   const [needsReload, setNeedsReload] = useState(false)
   const [acknowledged, setAcknowledged] = useState<string | null>(null)
   const [comparison, setComparison] = useState<string | null>(null)
+  const requestGeneration = useRef(0)
 
   useEffect(() => {
+    const generation = ++requestGeneration.current
     const request = new AbortController()
     void api.getCohortEmailTimeline(cohortId, request.signal).then((result) => {
-      if (request.signal.aborted) return
+      if (request.signal.aborted || generation !== requestGeneration.current) return
       setTimeline(result.data)
+      if (result.data) {
+        const currentApproval = !result.data.needs_reapproval && result.data.last_approval?.active ? result.data.last_approval.revision : undefined
+        setNotice((current) => current?.approvedRevision !== undefined && current.approvedRevision !== currentApproval ? null : current)
+      }
       setError(result.data || result.errorCode === 'cohort_email_unavailable' ? '' : result.error || 'Could not load the email timeline.')
       setHidden(result.errorCode === 'cohort_email_unavailable')
       setNeedsReload(false)
@@ -118,7 +149,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
 
     setWorking(true)
     setError('')
-    setNotice('')
+    setNotice(null)
     const result = entry?.newer_template
       ? await api.adoptCohortEmailTemplate(cohortId, { ...review, entry_key: entry.key, template_version_id: entry.newer_template.id })
       : await api.approveCohortEmailSchedule(cohortId, { ...review, acknowledge_date_shift_warnings: acknowledged === review.draft_fingerprint })
@@ -128,26 +159,30 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
       if (result.status === 409 || result.errorCode === 'cohort_email_unavailable') setNeedsReload(true)
       return
     }
+    requestGeneration.current += 1
     setTimeline(result.data)
+    setError('')
+    setHidden(false)
+    setNeedsReload(false)
     setAcknowledged(null)
     setComparison(null)
     if (entry) {
-      setNotice('Template adopted. Review the updated timeline before approving.')
+      setNotice({ message: 'Template adopted. Review the updated timeline before approving.' })
       onTemplateAdopted?.()
     } else {
-      setNotice(`Revision ${result.data.last_approval?.revision} approved.`)
+      const revision = result.data.last_approval?.revision
+      if (revision !== undefined) setNotice({ message: `Revision ${revision} approved.`, approvedRevision: revision })
     }
   }
 
   function reload() {
     setTimeline(null)
     setError('')
-    setNotice('')
     setLoad((attempt) => attempt + 1)
   }
 
   if (hidden) return null
-  const dateShift = timeline?.entries.some(({ warnings }) => warnings.some(({ code }) => code === 'date_shift'))
+  const timingWarning = timeline?.entries.some(({ warnings }) => warnings.some(({ code }) => code !== 'no_eligible_tick'))
   const approval = timeline?.last_approval
 
   return (
@@ -170,7 +205,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
         <p>{error}</p>
         {(!timeline || needsReload) && <Button variant="secondary" onClick={reload}>Review latest timeline</Button>}
       </div>}
-      {notice && <p role="status" className="rounded-xl border border-line px-3 py-2 text-sm font-semibold text-ink">{notice}</p>}
+      {timeline && notice && <p role="status" className="rounded-xl border border-line px-3 py-2 text-sm font-semibold text-ink">{notice.message}</p>}
       {!timeline && !error && <p role="status" className="text-sm text-ink-muted">Loading email timeline…</p>}
 
       {timeline && <>
@@ -188,6 +223,10 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
             <p className="mt-1 text-ink-secondary">{dateLabel(phase.start_date)} – {dateLabel(phase.end_date)}</p>
           </div>)}
         </div>
+
+        {timeline.inactivity_reminder_overlap && <p className="rounded-xl border border-line p-4 text-sm text-ink-secondary">
+          Inactivity reminders and the progress follow-up email both run. Each keeps its own settings and copy.
+        </p>}
 
         {timeline.changes.length > 0 && <div className="space-y-2 rounded-xl border border-line p-4 text-sm">
           <h3 className="font-bold text-ink">Changes since last approval</h3>
@@ -210,7 +249,9 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
 
         <ol className="divide-y divide-line border-y border-line">
           {timeline.entries.map((entry) => <li key={entry.key} className="grid min-w-0 gap-3 py-4 sm:grid-cols-[8rem_minmax(0,1fr)]">
-            <p className="text-sm font-semibold text-ink">{entry.date ? dateLabel(entry.date) : 'Event based'}</p>
+            <p className="text-sm font-semibold text-ink">
+              {entry.date ? dateLabel(entry.date) : entry.trigger && fixedDateRules.has(entry.trigger.kind) ? 'Date unresolved' : 'Event based'}
+            </p>
             <div className="min-w-0 space-y-2">
               <h3 className="break-words font-bold text-ink">{entry.template?.name ?? entry.key}
                 {entry.template && <span className="ml-2 text-sm font-medium text-ink-muted">v{entry.template.version}</span>}
@@ -233,9 +274,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
                 </dd></div>
               </dl>}
               {entry.warnings.map((warning) => <p key={`${warning.code}:${warning.zone}`} className="rounded-xl bg-surface-sunken p-3 text-sm text-ink-secondary">
-                {warning.code === 'date_shift'
-                  ? `${warning.count} in ${warning.zone} · ${dateLabel(warning.recipient_date)} locally · ${dateLabel(warning.school_date)} at school`
-                  : `No eligible time in ${warning.zone} before the cutoff.`}
+                {warningLabel(warning, timeline.school_time_zone)}
               </p>)}
               {canEdit && entry.template && entry.newer_template && <>
                 <Button variant="secondary" aria-expanded={comparison === entry.key} disabled={working || needsReload}
@@ -263,11 +302,11 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
             Revision {approval.revision} approved {approvalFormat.format(new Date(approval.approved_at))}
           </p>}
           {canEdit && timeline.can_approve && <>
-            {dateShift && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-ink">
+            {timingWarning && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-ink">
               <input type="checkbox" checked={acknowledged === timeline.draft_fingerprint} onChange={(event) => setAcknowledged(event.target.checked ? timeline.draft_fingerprint : null)} />
-              I reviewed the school and recipient date differences.
+              I reviewed how recipient time zones affect delivery timing.
             </label>}
-            <Button disabled={working || needsReload || (dateShift && acknowledged !== timeline.draft_fingerprint)}
+            <Button disabled={working || needsReload || (timingWarning && acknowledged !== timeline.draft_fingerprint)}
               onClick={() => void updateSchedule()}>
               Approve reviewed schedule
             </Button>

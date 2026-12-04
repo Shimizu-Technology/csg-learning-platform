@@ -1,6 +1,7 @@
 module CohortEmails
   class TimelineWindowReview
     DEFAULT = { "weekdays" => TemplateRules::WEEKDAYS, "start_minute" => 0, "end_minute" => 24 * 60 }.freeze
+    REVIEWABLE_WARNING_CODES = %w[date_shift recipient_before_session recipient_at_or_after_session].freeze
 
     def initialize(cohort, school_zone:, window:)
       @school_zone = TZInfo::Timezone.get(school_zone)
@@ -14,17 +15,25 @@ module CohortEmails
       zones = learners.map { |recipient| zone_for(recipient, recipient_local) }.tally
       zones[@school_zone] = zones.fetch(@school_zone, 0) + staff_count if staff_count.positive?
       zones[@school_zone] = 0 if zones.empty?
-      zones.filter_map do |zone, count|
+      school_tick = first_tick(target, cutoff, @school_zone) if session_at && recipient_local
+      zones.sort_by { |zone, _| zone.identifier }.flat_map do |zone, count|
         tick = first_tick(target, cutoff, zone)
-        next({ code: "no_eligible_tick", zone: zone.identifier, count: count }) unless tick
-        next unless recipient_local && zone != @school_zone
+        details = { zone: zone.identifier, count: count }
+        next [ details.merge(code: "no_eligible_tick") ] unless tick
+        next [] unless recipient_local && zone != @school_zone
 
         school_date = @school_zone.to_local(tick).to_date
         local_date = zone.to_local(tick).to_date
-        next if school_date == local_date && (!session_at || tick >= session_at)
-
-        { code: "date_shift", zone: zone.identifier, count: count, school_date: school_date, recipient_date: local_date }
-      end.sort_by { |warning| warning.fetch(:zone) }
+        warnings = []
+        if local_date != school_date
+          warnings << details.merge(code: "date_shift", school_date: school_date, recipient_date: local_date)
+        end
+        if school_tick && (tick < session_at) != (school_tick < session_at)
+          code = tick < session_at ? "recipient_before_session" : "recipient_at_or_after_session"
+          warnings << details.merge(code: code, session_at: session_at, school_send_at: school_tick, recipient_send_at: tick)
+        end
+        warnings
+      end
     end
 
     private

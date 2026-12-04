@@ -44,6 +44,7 @@ module CohortEmails
         cohort_start: @cohort.start_date, cohort_end: @cohort.end_date, school_time_zone: @school_zone,
         send_window: @window, phases: @phases.map { |key, dates| dates.merge(key: key, label: @bindings.dig(key, "label")) },
         entries: current_entries.map { |entry| entry.except(:snapshot) }, validation_errors: errors,
+        inactivity_reminder_overlap: inactivity_reminder_overlap?,
         changes: change_list, needs_reapproval: needs_reapproval, can_approve: @admin && errors.empty? && (approval.nil? || needs_reapproval),
         last_approval: approval && { revision: approval.revision, approved_at: approval.approved_at, approved_by_id: approval.approved_by_id,
           active: !needs_reapproval }
@@ -57,14 +58,19 @@ module CohortEmails
         entries.map { |entry| entry.fetch(:warnings) } ])
     end
 
-    def date_shift_warning? = entries.any? { |entry| entry[:warnings].any? { |warning| warning[:code] == "date_shift" } }
+    def timing_warning?
+      entries.any? do |entry|
+        entry[:warnings].any? { |warning| TimelineWindowReview::REVIEWABLE_WARNING_CODES.include?(warning[:code]) }
+      end
+    end
 
     def errors
       entries
-      @errors << issue("schedule", "empty_schedule", "Add an automated email to approve a schedule.") if
+      result = @errors.dup
+      result << issue("schedule", "empty_schedule", "Add an automated email to approve a schedule.") if
         @versions.none? { |entry| entry[:template] && entry[:template].rules.dig("trigger", "kind") != "manual" }
-      @errors << issue("schedule", "archived_cohort", "Archived cohorts cannot approve email.") if @cohort.archived?
-      @errors.uniq
+      result << issue("schedule", "archived_cohort", "Archived cohorts cannot approve email.") if @cohort.archived?
+      result.uniq
     end
 
     def snapshot_entries = entries.filter_map { |entry| entry[:snapshot] }
@@ -93,6 +99,23 @@ module CohortEmails
     end
 
     private
+
+    def inactivity_reminder_overlap?
+      school_features = FeatureSwitches.for_setting(@setting, school_id: @cohort.school_id, school_slug: @context.school_slug)
+      LearnerNudges.enabled_for?(@cohort, school: school_features) && @versions.any? do |entry|
+        template = entry[:template]
+        template && progress_check_in?(rules_for(entry, template))
+      end
+    end
+
+    def progress_check_in?(rules)
+      trigger, audience = rules.values_at("trigger", "audience")
+      start_based = trigger["kind"] == "personal_start" ||
+        (trigger["kind"] == "date_offset" && %w[cohort_start phase_start].include?(trigger["anchor"]) && trigger["offset_days"] >= 0)
+      start_based && audience["students"] && (
+        audience["progress_filter"] == "not_started" || rules["variants"].any? { |variant| variant["progress_filter"] == "not_started" }
+      )
+    end
 
     def entries
       @entries ||= @versions.map { |entry| build_entry(entry) }
@@ -251,15 +274,16 @@ module CohortEmails
       return [] unless latest_revision
 
       old = latest_revision.schedule_snapshot.fetch("entries", []).index_by { |entry| entry["sequence_entry_key"] }
-      current = snapshot_entries.index_by { |entry| entry[:sequence_entry_key] }
+      current = entries.index_by { |entry| entry[:key] }
       (old.keys | current.keys).filter_map do |key|
         before = old[key]
-        after = current[key]&.deep_stringify_keys&.as_json
-        next if before&.fetch("material_digest", nil) == after&.fetch("material_digest", nil)
+        entry = current[key]
+        next if before&.fetch("material_digest", nil) == entry&.dig(:snapshot, :material_digest)
 
-        { key: key, name: (after || before).fetch("name"), kind: before && after ? "changed" : (after ? "added" : "removed"),
-          previous_date: before&.fetch("target_date", nil), date: after&.fetch("target_date", nil),
-          previous_version: before&.fetch("template_version", nil), version: after&.fetch("template_version", nil) }
+        kind = entry ? (before ? "changed" : "added") : "removed"
+        { key: key, name: entry&.dig(:template, :name) || before.fetch("name"), kind: kind,
+          previous_date: before&.fetch("target_date", nil), date: entry&.dig(:date),
+          previous_version: before&.fetch("template_version", nil), version: entry&.dig(:template, :version) }
       end
     end
 

@@ -42519,6 +42519,10 @@
           "school_time_zone": {
             "type": "string"
           },
+          "inactivity_reminder_overlap": {
+            "type": "boolean",
+            "description": "The timeline includes a progress check-in and inactivity reminders are enabled for this cohort."
+          },
           "send_window": {
             "$ref": "#/components/schemas/CohortEmailSendWindow"
           },
@@ -42949,6 +42953,8 @@
                         "type": "string",
                         "enum": [
                           "date_shift",
+                          "recipient_before_session",
+                          "recipient_at_or_after_session",
                           "no_eligible_tick"
                         ]
                       },
@@ -42965,6 +42971,18 @@
                       "recipient_date": {
                         "type": "string",
                         "format": "date"
+                      },
+                      "session_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "school_send_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "recipient_send_at": {
+                        "type": "string",
+                        "format": "date-time"
                       }
                     },
                     "required": [
@@ -43116,6 +43134,7 @@
           "cohort_start",
           "cohort_end",
           "school_time_zone",
+          "inactivity_reminder_overlap",
           "send_window",
           "phases",
           "entries",

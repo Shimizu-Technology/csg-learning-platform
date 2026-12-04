@@ -61,6 +61,12 @@ export const TERMS = {
   editLesson: 'Edit lesson',
 } as const
 
+export const COHORT_EMAIL_PROGRESS_FILTER_LABELS = {
+  not_started: 'Hasn’t started',
+  started: 'Already started',
+  below_threshold: 'Below a completion threshold',
+} as const
+
 /** Grades as people read them: "R" and "P" are stored, "Redo" and "Pass" are shown. */
 export function gradeLabel(grade: string | null | undefined): string {
   if (!grade) return ''

@@ -102,6 +102,7 @@ class SchoolSetting < ApplicationRecord
 
   private
 
+  # Owns the version increment when cohort email turns off. Disable handlers must reuse it.
   def advance_cohort_email_activation
     return unless has_attribute?(:cohort_email_activation_version)
     return unless features_in_database.to_h[CohortEmails::Gate::SWITCH] == true && features.to_h[CohortEmails::Gate::SWITCH] != true

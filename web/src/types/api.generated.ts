@@ -17797,6 +17797,8 @@ export interface components {
             /** Format: date */
             cohort_end: string | null;
             school_time_zone: string;
+            /** @description The timeline includes a progress check-in and inactivity reminders are enabled for this cohort. */
+            inactivity_reminder_overlap: boolean;
             send_window: components["schemas"]["CohortEmailSendWindow"];
             phases: {
                 key: string;
@@ -17904,13 +17906,19 @@ export interface components {
                 variants?: string[];
                 warnings: {
                     /** @enum {string} */
-                    code: "date_shift" | "no_eligible_tick";
+                    code: "date_shift" | "recipient_before_session" | "recipient_at_or_after_session" | "no_eligible_tick";
                     zone: string;
                     count: number;
                     /** Format: date */
                     school_date?: string;
                     /** Format: date */
                     recipient_date?: string;
+                    /** Format: date-time */
+                    session_at?: string;
+                    /** Format: date-time */
+                    school_send_at?: string;
+                    /** Format: date-time */
+                    recipient_send_at?: string;
                 }[];
                 audience: {
                     students: number;

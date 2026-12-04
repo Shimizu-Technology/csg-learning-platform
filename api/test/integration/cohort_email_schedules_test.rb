@@ -210,6 +210,8 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
   test "Guam date shift against the Chicago school calendar must be acknowledged" do
     @learner.update!(time_zone: "Pacific/Guam")
     review = read
+    assert_equal "date_shift", review.dig("entries", 0, "warnings", 0, "code")
+    assert_equal 1, review.dig("entries", 0, "warnings", 0, "count")
     assert_equal "2027-03-15", review.dig("entries", 0, "warnings", 0, "recipient_date")
     assert_equal "2027-03-14", review.dig("entries", 0, "warnings", 0, "school_date")
     assert_no_difference "CohortEmailScheduleRevision.count" do
@@ -220,6 +222,92 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     approve(review, acknowledge_date_shift_warnings: true)
     assert_response :ok
     assert CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
+  end
+
+  test "same-date recipient timing before a session can be approved without acknowledgment" do
+    @learner.update!(time_zone: "America/New_York")
+    bind_session(starts_at: Time.utc(2027, 3, 15, 16))
+
+    review = read
+    assert_empty review.dig("entries", 0, "warnings")
+    approve(review)
+    assert_response :ok
+    refute CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
+  end
+
+  test "same-date recipient timing across the session start requires acknowledgment" do
+    @learner.update!(time_zone: "America/New_York")
+    bind_session(starts_at: Time.utc(2027, 3, 15, 14))
+
+    review = read
+    warning = review.dig("entries", 0, "warnings").sole
+    assert_equal "recipient_before_session", warning.fetch("code")
+    assert_equal "America/New_York", warning.fetch("zone")
+    assert_equal 1, warning.fetch("count")
+    assert_equal Time.utc(2027, 3, 15, 14), Time.iso8601(warning.fetch("session_at"))
+    assert_equal Time.utc(2027, 3, 15, 14), Time.iso8601(warning.fetch("school_send_at"))
+    assert_equal Time.utc(2027, 3, 15, 13), Time.iso8601(warning.fetch("recipient_send_at"))
+    refute warning.key?("school_date")
+    refute warning.key?("recipient_date")
+    assert_no_difference "CohortEmailScheduleRevision.count" do
+      approve(review)
+      assert_response :unprocessable_entity
+      assert_equal "date_shift_acknowledgment_required", payload["code"]
+    end
+    approve(review, acknowledge_date_shift_warnings: true)
+    assert_response :ok
+    assert CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
+  end
+
+  test "recipient timing at the session start warns when school timing is earlier" do
+    @learner.update!(time_zone: "America/Los_Angeles")
+    bind_session(starts_at: Time.utc(2027, 3, 15, 16))
+
+    warning = read.dig("entries", 0, "warnings").sole
+    assert_equal "recipient_at_or_after_session", warning.fetch("code")
+    assert_equal Time.iso8601(warning.fetch("session_at")), Time.iso8601(warning.fetch("recipient_send_at"))
+    assert_operator Time.iso8601(warning.fetch("school_send_at")), :<, Time.iso8601(warning.fetch("session_at"))
+  end
+
+  test "check-in overlap follows the school and cohort reminder settings without blocking approval" do
+    @setting.update!(features: @setting.features.merge("learner_nudges" => true))
+    @cohort.update!(settings: { "features" => { "learner_nudges" => true } })
+    refute read.fetch("inactivity_reminder_overlap")
+
+    check_in = version(number: 2, rules: { "audience" => check_in_audience })
+    adopt(read, id: check_in.id)
+    assert_response :ok
+    assert payload.fetch("inactivity_reminder_overlap")
+    assert read(user: @instructor).fetch("inactivity_reminder_overlap")
+
+    @cohort.update!(settings: {})
+    refute read.fetch("inactivity_reminder_overlap")
+    @cohort.update!(settings: { "features" => { "learner_nudges" => true } })
+    @setting.update!(features: @setting.features.merge("learner_nudges" => false))
+    refute read.fetch("inactivity_reminder_overlap")
+    @setting.update!(features: @setting.features.merge("learner_nudges" => true))
+
+    approve(read)
+    assert_response :ok
+    assert payload.fetch("inactivity_reminder_overlap")
+  end
+
+  test "an approved entry that loses its progress preview remains a changed entry" do
+    approve(read)
+    assert_response :ok
+    invalid = version(number: 2, rules: {
+      "audience" => check_in_audience,
+      "progress_scope" => { "kind" => "phase", "phase_key" => "live" }
+    })
+    adopt(read, id: invalid.id)
+    assert_response :ok
+    assert_nil payload.dig("entries", 0, "audience")
+    assert_equal "changed", payload.dig("changes", 0, "kind")
+    assert_equal 2, payload.dig("changes", 0, "version")
+    refute payload["can_approve"]
+
+    @configuration.reload.update!(sequence_overrides: @configuration.sequence_overrides.merge("entries" => []))
+    assert_equal "removed", read.dig("changes", 0, "kind")
   end
 
   test "changing a signer after review refuses approval and changing an unused role leaves approval valid" do
@@ -266,6 +354,18 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def check_in_audience
+    CohortEmails::TemplateRules::DEFAULTS.fetch("audience").merge("progress_filter" => "not_started")
+  end
+
+  def bind_session(starts_at:)
+    session = @cohort.office_hours.create!(school_id: @school.id, title: "Class session", starts_at:,
+      ends_at: starts_at + 1.hour, event_kind: :live_class, timezone: @school.time_zone, meeting_url: "https://example.test/join")
+    bindings = @configuration.phase_bindings.deep_dup
+    bindings.fetch("live")["session_office_hour_id"] = session.id
+    @configuration.update!(phase_bindings: bindings)
+  end
 
   def cohort(school)
     curriculum = Curriculum.create!(school_id: school.id, name: "Evening curriculum")
