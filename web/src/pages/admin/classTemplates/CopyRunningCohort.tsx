@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
 import { Modal } from '../../../components/shared/Modal'
 import { RecordLink } from '../../../components/shared/RecordLink'
@@ -16,6 +16,8 @@ const roleLabels = { admin: 'Admin', instructor: 'Instructor' }
 export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCohortDialogProps & {
   source: { id: number; name: string }
 }) {
+  const formId = useId()
+  const confirmationHintId = useId()
   const [library, setLibrary] = useState<Library | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [loadError, setLoadError] = useState('')
@@ -28,6 +30,9 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
   const resultHeading = useRef<HTMLParagraphElement>(null)
   const inFlight = useRef(false)
   const requestIds = useRef(new Map<string, string>())
+  const confirmationHint = staffIds.length
+    ? 'Confirm the selected staff to continue.'
+    : 'Confirm you’ll assign staff later to continue.'
 
   useEffect(() => {
     let active = true
@@ -81,7 +86,24 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
   }
 
   return (
-    <Modal open title={created ? 'Draft cohort created' : 'Copy cohort setup'} onClose={() => { if (!saving) onClose(created ?? undefined) }}>
+    <Modal
+      open
+      title={created ? 'Draft cohort created' : 'Copy cohort setup'}
+      onClose={() => { if (!saving) onClose(created ?? undefined) }}
+      footer={library && !created && (
+        <>
+          <p id={confirmationHintId} role="status" className="text-sm text-ink-secondary not-empty:mb-2">
+            {!confirmed && confirmationHint}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" form={formId} disabled={saving || !confirmed} aria-describedby={!confirmed ? confirmationHintId : undefined}>
+              {saving ? 'Copying…' : 'Create draft cohort'}
+            </Button>
+            <Button variant="secondary" disabled={saving} onClick={() => onClose()}>Cancel</Button>
+          </div>
+        </>
+      )}
+    >
       {created ? (
         <div className="space-y-4">
           <p ref={resultHeading} tabIndex={-1} className="break-words text-sm text-ink-secondary">
@@ -101,10 +123,10 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
             <Button variant="secondary" onClick={() => { setLoadError(''); setAttempt(value => value + 1) }}>Retry</Button></div>
           : <LoadingSpinner message="Loading current staff…" />
       ) : (
-        <form className="space-y-4" onSubmit={submit}>
+        <form id={formId} className="space-y-4" onSubmit={submit}>
           <p className="text-sm text-ink-secondary">The draft reuses the curriculum and starts with an empty roster, fresh conversations and any session drafts for staff to review.</p>
           {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger-ink">{error}</p>}
-          <fieldset className="space-y-4" disabled={saving}>
+          <fieldset className="space-y-3" disabled={saving}>
             <label className="block text-sm font-semibold text-ink-secondary">
               New name<input className="app-control mt-1 min-h-11 w-full" name="name" defaultValue={`${source.name.slice(0, 113).trimEnd()} (copy)`} maxLength={120} required />
             </label>
@@ -131,16 +153,15 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
                   </label>
                 ))}
               </div>
-              <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl bg-surface-sunken px-3 py-2 text-sm">
                 <input type="checkbox" className="size-4 shrink-0" checked={confirmed} required onChange={event => setConfirmed(event.target.checked)} />
-                {staffIds.length ? 'I confirm the selected staff for this cohort' : 'I confirm I’ll assign staff later'}
+                <span className="min-w-0">
+                  <span className="font-semibold">{staffIds.length ? 'Confirm selected staff' : 'Confirm staff will be assigned later'}</span>
+                  <span aria-hidden="true" className="ml-2 text-xs text-ink-secondary">Required</span>
+                </span>
               </label>
             </fieldset>
           </fieldset>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={saving || !confirmed}>{saving ? 'Copying…' : 'Create draft cohort'}</Button>
-            <Button variant="secondary" disabled={saving} onClick={() => onClose()}>Cancel</Button>
-          </div>
         </form>
       )}
     </Modal>

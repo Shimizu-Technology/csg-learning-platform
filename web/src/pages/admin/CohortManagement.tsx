@@ -1,5 +1,5 @@
 import { AuthoringCloneDialog } from './AuthoringCloneDialog'
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { urlParsers, useUrlParam } from '../../lib/useUrlState'
 import { listLinkState, useListScrollMemory } from '../../lib/navigationContext'
 
@@ -20,6 +20,7 @@ import { Button } from '../../components/ui/Button'
 import { FilterChip } from '../../components/ui/Choice'
 import { formatShortDate } from '../../lib/format'
 import type { CohortSummary, CurriculumSummary } from '../../types/api'
+import type { components } from '../../types/api.generated'
 import { cohortPath } from '../../lib/routes'
 import { ReviewTargetField } from '../../components/admin/ReviewTargetField'
 import { DeliveryChoice, type CohortDelivery } from './cohortSettings/DeliveryChoice'
@@ -42,25 +43,37 @@ const COHORT_TYPES = [
   { value: 'custom', label: 'Custom' },
 ]
 
+function focusHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus({ preventScroll: true })
+}
+
 export function CohortManagement() {
   const [cloneSource, setCloneSource] = useState<CohortSummary | null>(null)
   const [startFromTemplate, setStartFromTemplate] = useState(false)
-  const { user, schoolFeatures } = useAuthContext()
+  const { user, schoolFeatures, schoolSlug } = useAuthContext()
   const templatesEnabled = user?.is_admin && schoolFeatures?.class_templates === true
   const { refreshCohorts } = useCohortContext()
   const navigate = useNavigate()
   const location = useLocation()
   const toast = useToast()
   const formId = useId()
+  const newCohortButton = useRef<HTMLButtonElement>(null)
+  const { data: templateLibrary, loading: loadingTemplates, error: templateLoadError, reload: reloadTemplates } = useStaffResource<components['schemas']['ClassTemplateLibrary']>(
+    templatesEnabled ? `cohort-template-choices:${schoolSlug ?? ''}` : 'cohort-template-choices:disabled',
+    async () => templatesEnabled ? api.getClassTemplates() : {},
+  )
   const { data: lists, loading, error: loadError, reload } = useStaffResource<{ cohorts: CohortSummary[]; curricula: CurriculumSummary[] }>('cohort-list', async () => {
     const [cohortsRes, curriculaRes] = await Promise.all([api.getCohorts(), api.getCurricula()])
     return cohortsRes.data && curriculaRes.data ? { data: { cohorts: cohortsRes.data.cohorts, curricula: curriculaRes.data.curricula }, error: cohortsRes.error || curriculaRes.error, fromCache: cohortsRes.fromCache || curriculaRes.fromCache } : { error: cohortsRes.error || curriculaRes.error }
   })
   const cohorts = lists?.cohorts || []
   const curricula = lists?.curricula || []
-  const [createParam, setCreateParam] = useUrlParam('create', urlParsers.oneOf(['false', 'true'] as const, 'false'))
-  const showCreate = createParam === 'true'
-  const setShowCreate = (value: boolean) => setCreateParam(value ? 'true' : 'false')
+  const [createParam, setCreateParam] = useUrlParam('create', urlParsers.oneOf(['false', 'true', 'blank'] as const, 'false'))
+  const showCreate = createParam !== 'false'
+  const checkTemplates = templatesEnabled && createParam === 'true'
+  const showCreateChoices = checkTemplates && Boolean(templateLibrary?.templates.length)
+  const showTemplateLoading = checkTemplates && !templateLibrary && loadingTemplates
+  const runningCohorts = templatesEnabled ? cohorts.filter(cohort => cohort.status === 'active') : []
   const [guidedTerms, setGuidedTerms] = useState(emptyGuidedTerms)
   const [reviewTarget, setReviewTarget] = useState('')
   const [reviewResponse, setReviewResponse] = useState('')
@@ -139,6 +152,12 @@ export function CohortManagement() {
     if (created) await Promise.all([reload(), refreshCohorts()])
   }
 
+  const cancelCreate = () => {
+    setCreateParam('false')
+    setError(null)
+    newCohortButton.current?.focus()
+  }
+
   if (loading && !lists) return <LoadingSpinner message="Loading cohorts..." />
 
   if (!lists) return <div className="app-page-wide"><LoadError error={loadError || 'Cohorts unavailable.'} retry={() => void reload()} /></div>
@@ -148,16 +167,54 @@ export function CohortManagement() {
       <PageHeader
         title="Cohorts"
         description={<>{cohorts.length === 1 ? '1 cohort' : `${cohorts.length} cohorts`} · {user?.is_admin ? 'Create, organize, and reopen every cohort.' : 'Open the cohorts you teach and see what needs attention.'}</>}
-        actions={user?.is_admin ? <Button variant={showCreate ? 'secondary' : 'primary'} onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New cohort</Button> : null}
+        actions={user?.is_admin ? <Button ref={newCohortButton} variant={showCreate ? 'secondary' : 'primary'} aria-expanded={showCreate} onClick={() => { if (!showCreate) setCreateParam('true') }}><Plus className="h-4 w-4" />New cohort</Button> : null}
         menu={[
-          ...(templatesEnabled ? [{ key: 'class-template', label: 'Start from a class template', onSelect: () => setStartFromTemplate(true) }] : []),
-          { key: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', icon: <RefreshCw aria-hidden="true" />, onSelect: () => void reload() },
+          { key: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', icon: <RefreshCw aria-hidden="true" />, onSelect: () => {
+            void reload()
+            if (templatesEnabled) void reloadTemplates()
+          } },
         ]}
       />
 
-      {showCreate && user?.is_admin && (
+      {showTemplateLoading && (
+        <div className="app-surface p-4 sm:p-6">
+          <LoadingSpinner message="Checking for class templates…" />
+          <Button variant="quiet" onClick={cancelCreate}>Cancel</Button>
+        </div>
+      )}
+
+      {showCreateChoices && (
+        <section aria-labelledby={`${formId}-choices`} className="app-surface space-y-4 p-4 sm:p-6">
+          <h2 id={`${formId}-choices`} ref={focusHeading} tabIndex={-1} className="text-lg font-bold text-ink outline-none">Create new cohort</h2>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Button onClick={() => setStartFromTemplate(true)}>Start from a class template</Button>
+            <Button variant="secondary" onClick={() => setCreateParam('blank')}>Start blank</Button>
+            <Button variant="quiet" onClick={cancelCreate}>Cancel</Button>
+          </div>
+          {runningCohorts.length > 0 && (
+            <details className="border-t border-line pt-1">
+              <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">Copy a running cohort</summary>
+              <ul className="max-h-48 space-y-2 overflow-y-auto p-1">
+                {runningCohorts.map(cohort => (
+                  <li key={cohort.id}>
+                    <Button variant="secondary" className="max-w-full whitespace-normal text-left wrap-break-word" onClick={() => setCloneSource(cohort)}>
+                      {cohort.name}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+
+      {showCreate && user?.is_admin && !showCreateChoices && !showTemplateLoading && (
         <form onSubmit={handleCreate} className="app-surface p-6 space-y-4">
-          <h2 className="text-lg font-bold text-ink">Create new cohort</h2>
+          <h2 ref={createParam === 'blank' ? focusHeading : undefined} tabIndex={createParam === 'blank' ? -1 : undefined} className="text-lg font-bold text-ink outline-none">Create new cohort</h2>
+
+          {checkTemplates && !templateLibrary && templateLoadError && (
+            <LoadError error="Could not check for class templates." retry={() => void reloadTemplates()} />
+          )}
 
           {error && (
             <div role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink">{error}</div>
@@ -255,12 +312,7 @@ export function CohortManagement() {
             <Button type="submit" disabled={creating}>
               {creating ? 'Creating...' : 'Create cohort'}
             </Button>
-            <Button
-              variant="quiet"
-              onClick={() => { setShowCreate(false); setError(null) }}
-            >
-              Cancel
-            </Button>
+            <Button variant="quiet" onClick={cancelCreate}>Cancel</Button>
           </div>
         </form>
       )}
