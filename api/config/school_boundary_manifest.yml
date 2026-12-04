@@ -477,6 +477,35 @@ api/v1/class_templates#destroy:
   tests:
     - test/integration/class_templates_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_setup_checklists#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school, enabled class templates, and current cohort teaching access"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/setup_checklist(.:format)"
+  tests:
+    - test/integration/cohort_setup_checklists_test.rb
+  reviewed_lookups: &cohort_setup_checklist_lookups
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_cohort: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Find the cohort only in the authenticated school after checking the rollout switch. Check teaching access before reading setup or saving dates."
+api/v1/cohort_setup_checklists#update:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school, enabled class templates, and active school admin under the school lock"
+  routes:
+    - "PATCH /api/v1/cohorts/:cohort_id/setup_checklist(.:format)"
+  tests:
+    - test/integration/cohort_setup_checklists_test.rb
+  reviewed_lookups: *cohort_setup_checklist_lookups
 api/v1/cohort_schedule_setup#show:
   observer: deny
   scope: school_scoped
