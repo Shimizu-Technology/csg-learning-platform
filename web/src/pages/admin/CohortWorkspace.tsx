@@ -56,6 +56,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     enabled,
     cohortEmailEnabled,
     scheduleSetupEnabled,
+    scheduleContentEnabled,
     visibleTabs,
     canEditQuietWindow,
     activeTab,
@@ -271,6 +272,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             {scheduleSetupEnabled && (
               <ScheduleSetup
                 cohortId={cohort.id}
+                showEmptyState={!scheduleContentEnabled}
                 onSessionActivated={() => { setScheduleRevision(revision => revision + 1); retryHome() }}
                 onMeetingsActivated={() => setMeetingsRevision(revision => revision + 1)}
                 onMeetingsPending={setMeetingsSetupPending}
@@ -278,8 +280,8 @@ function Workspace({ cohortId }: { cohortId: number }) {
             )}
             {enabled('office_hours') && (
               <CohortScheduleManager
-                key={`schedule-${cohort.id}-${scheduleRevision}`}
                 cohortId={cohort.id}
+                scheduleRevision={scheduleRevision}
                 attendanceEnabled={cohort.features?.attendance === true}
                 canManage={Boolean(home?.permissions?.can_manage_schedule)}
                 canManageLearningSchedule={Boolean(user?.is_admin && home?.permissions?.can_manage_learning_schedule)}

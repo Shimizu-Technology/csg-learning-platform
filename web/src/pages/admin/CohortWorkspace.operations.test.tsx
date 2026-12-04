@@ -4,16 +4,21 @@ import { createRoot } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../lib/api'
+import type { OfficeHour } from '../../types/api'
 import { CohortWorkspace } from './CohortWorkspace'
 const state = vi.hoisted(() => ({ admin: false, owner: false, schoolSlug: undefined as string | undefined, features: {} as Record<string, boolean> }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: state.admin, is_platform_owner: state.owner }, schoolSlug: state.schoolSlug, schoolFeatures: state.features }) }))
+vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => vi.fn() }))
+vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn() }) }))
 vi.mock('../../lib/api', () => ({ api: {
   getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
   getAttendanceSummary: vi.fn(async () => ({ data: { learners: [] }, error: null })),
   getChannels: async () => ({ data: { channels: [{ id: 21, cohort_id: 4, name: 'Class Chat', visibility: 'cohort' }, { id: 22, cohort_id: 5, name: 'Elsewhere', visibility: 'cohort' }] } }),
+  getOfficeHours: vi.fn(async () => ({ data: { office_hours: [], upcoming: [] }, error: null })),
+  getCohortScheduleSetup: vi.fn(),
+  activateCohortSetupSession: vi.fn(),
 } }))
-vi.mock('../../components/admin/CohortScheduleManager', () => ({ CohortScheduleManager: ({ canManage, canManageLearningSchedule }: { canManage: boolean; canManageLearningSchedule: boolean }) => <p>Classes & office hours · {canManage ? 'Add session' : 'Read only'} · {canManageLearningSchedule ? 'Lesson releases' : 'No release edits'}</p> }))
 vi.mock('../../components/admin/RecordingUploadManager', () => ({ RecordingUploadManager: ({ cohortId }: { cohortId: number }) => <p>Recording manager for {cohortId}</p> }))
 vi.mock('./PrivateMeetings', () => ({ StaffPrivateMeetings: ({ cohortId }: { cohortId: number }) => <p>Private meetings for {cohortId}</p> }))
 
@@ -67,13 +72,93 @@ it('retains teacher recording/session operations while administrative learning s
     expect(container.textContent).toContain('Recording manager for 4')
     expect(container.textContent).toContain('Cohort settings are managed by admins.')
     await act(async () => router.navigate('/admin/cohorts/4?tab=schedule'))
-    expect(container.textContent).toContain('Classes & office hours · Add session · No release edits')
+    expect(container.textContent).toContain('Classes & office hours')
+    expect(container.textContent).toContain('Add session')
+    expect(container.textContent).not.toContain('Lesson releases')
     expect(container.textContent).toContain('Private meetings for 4')
     state.admin = true
     await act(async () => router.navigate('/admin/cohorts/4?tab=learning'))
     expect(container.textContent).toContain('Configure learning')
   } finally { act(() => root.unmount()); container.remove(); state.admin = false }
 })
+
+it('refreshes sessions after activation and keeps unsaved edits in the schedule editor', async () => {
+  state.features = { class_templates: true, private_meetings: false }
+  const session: OfficeHour = {
+    id: 11, cohort_id: 4, title: 'Existing session', starts_at: '2027-01-04T15:00:00Z', ends_at: '2027-01-04T16:00:00Z',
+    description: null, meeting_url: 'https://meet.example.test/old', timezone: 'America/Chicago',
+    event_kind: 'office_hours', recurrence: 'once', active: true, occurrences: [],
+  }
+  const newSession = { ...session, id: 12, title: 'Activated session' }
+  const list = vi.mocked(api.getOfficeHours).mockClear()
+  list.mockResolvedValueOnce({ data: { office_hours: [session], upcoming: [] }, error: null })
+  list.mockResolvedValueOnce({ data: { office_hours: [session, newSession], upcoming: [] }, error: null })
+  vi.mocked(api.getCohortScheduleSetup).mockResolvedValueOnce({
+    data: {
+      time_zone: session.timezone,
+      sessions: [{
+        id: 21, title: newSession.title, description: null, starts_at: session.starts_at, ends_at: session.ends_at,
+        event_kind: session.event_kind, recurrence: session.recurrence, activated_event_id: null,
+      }],
+      meetings: null,
+    },
+    error: null,
+  })
+  vi.mocked(api.activateCohortSetupSession).mockResolvedValueOnce({ data: { office_hour_id: newSession.id }, error: null })
+
+  await withScheduleWorkspace(async container => {
+    const button = (label: string) => [...container.querySelectorAll('button')].find(element => element.textContent === label)!
+    const fill = (input: HTMLInputElement, value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Edit Existing session"]')!.click())
+    const title = container.querySelector<HTMLInputElement>('form input[type="text"], form input:not([type])')!
+    await fill(title, 'Unsaved title')
+    await act(async () => button('Set up session').click())
+    await fill(container.querySelector<HTMLInputElement>('article input[type="url"]')!, 'https://meet.example.test/new')
+    await act(async () => container.querySelector<HTMLInputElement>('article input[type="checkbox"]')!.click())
+    await act(async () => button('Activate session').click())
+
+    expect(api.activateCohortSetupSession).toHaveBeenCalledWith(4, 21, {
+      meeting_url: 'https://meet.example.test/new', verified: true,
+    })
+    expect(list.mock.calls).toEqual([[4], [4]])
+    expect(container.querySelector('[aria-label="Edit Activated session"]')).not.toBeNull()
+    expect(container.textContent).toContain('Edit session')
+    expect(title.isConnected).toBe(true)
+    expect(title.value).toBe('Unsaved title')
+  })
+})
+
+it('shows an empty state when Schedule setup is the only enabled section and has no drafts or Meetings', async () => {
+  state.features = { class_templates: true, office_hours: false, private_meetings: false }
+  vi.mocked(api.getCohortScheduleSetup).mockResolvedValueOnce({
+    data: { time_zone: null, sessions: [], meetings: null }, error: null,
+  })
+
+  await withScheduleWorkspace(container => {
+    expect(container.querySelector('nav[aria-label="Cohort sections"] a[aria-current="page"]')?.textContent).toBe('Schedule')
+    expect(container.textContent).toContain('No schedule setup needed')
+  })
+})
+
+async function withScheduleWorkspace(check: (container: HTMLDivElement) => void | Promise<void>) {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=schedule'],
+  })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    await check(container)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    state.features = {}
+  }
+}
 
 it.each(['team', 'settings'])('instructor forbidden tab %s renders overview and no editor', async tab => {
   const container = document.createElement('div'); const root = createRoot(container)

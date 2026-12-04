@@ -51,13 +51,14 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const cohortEmailEnabled = Boolean(schoolSlug && schoolFeatures?.cohort_emails === true)
   const scheduleSetupEnabled = Boolean(schoolSlug && user?.is_staff && schoolFeatures?.class_templates === true)
   const enabled = (key: string) => features?.[key] !== false
+  const scheduleContentEnabled = enabled('office_hours') || enabled('private_meetings') || features?.attendance === true
   const canEditQuietWindow = Boolean(schoolSlug && (user?.is_admin || user?.role === 'instructor'))
   const visibleTabs = tabs.filter(
     (tab) =>
       (tab.id !== 'team' || user?.is_admin) &&
       (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
-      (tab.id !== 'schedule' || scheduleSetupEnabled || enabled('office_hours') || enabled('private_meetings') || features?.attendance === true) &&
+      (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled) &&
       (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled),
   )
   const requestedTab = searchParams.get('tab')
@@ -170,6 +171,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     enabled,
     cohortEmailEnabled,
     scheduleSetupEnabled,
+    scheduleContentEnabled,
     visibleTabs,
     canEditQuietWindow,
     activeTab,

@@ -204,6 +204,42 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "copies guided access and support windows relative to the new start date" do
+    @source.update!(course_delivery: :guided, guided_access_ends_on: "2027-06-10", guided_support_ends_on: "2027-05-10",
+      guided_access_months: 6, guided_support_weeks: 8)
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      copy(start_date: "2027-03-16")
+      assert_response :created
+      draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+      assert draft.guided?
+      assert_equal Date.new(2027, 7, 2), draft.guided_access_ends_on
+      assert_equal Date.new(2027, 6, 1), draft.guided_support_ends_on
+      assert_equal 6, draft.guided_access_months
+      assert_equal 8, draft.guided_support_weeks
+      assert_not draft.guided_access_window_open?(at: Time.utc(2027, 7, 4))
+    end
+  end
+
+  test "copies the current schedule of activated sessions and keeps an unactivated draft schedule" do
+    event = add_event(event_kind: :live_class, title: "Activated workshop")
+    @source.cohort_setup_session_drafts.create!(school: @school, created_by: @old_staff, activated_event: event,
+      event_kind: "live_class", recurrence: event.recurrence, title: event.title, starts_at: event.starts_at, ends_at: event.ends_at)
+    @source.cohort_setup_session_drafts.create!(school: @school, created_by: @old_staff,
+      event_kind: "office_hours", recurrence: "weekly", title: "Proposed support", starts_at: event.starts_at, ends_at: event.ends_at)
+    event.update!(starts_at: Time.utc(2027, 2, 24, 18), ends_at: Time.utc(2027, 2, 24, 19, 30), recurrence: :once)
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      copy
+      assert_response :created
+      draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+      assert_equal [
+        [ "Activated workshop", Time.utc(2027, 3, 17, 17), Time.utc(2027, 3, 17, 18, 30), "once", nil ],
+        [ "Proposed support", Time.utc(2027, 3, 16, 16), Time.utc(2027, 3, 16, 17), "weekly", nil ]
+      ], draft.cohort_setup_session_drafts.order(:id).pluck(:title, :starts_at, :ends_at, :recurrence, :activated_event_id)
+    end
+  end
+
   test "keeps pinned chat text and narrowed visibility, and preserves review issues across retries" do
     workspace = create_workspace
     source_channel = workspace.channels.find_by!(name: "Class discussion")
@@ -350,6 +386,29 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
       post path, params: legacy, headers: auth, as: :json
       assert_response :ok
       assert_equal draft.id, response.parsed_body.dig("clone", "id")
+    end
+  end
+
+  test "feature off rejects fresh copy options and still replays a completed copy" do
+    travel_to Time.utc(2027, 3, 1, 18) do
+      copy
+      assert_response :created
+      id = response.parsed_body.dig("clone", "id")
+      @settings.update!(features: {})
+
+      assert_no_difference [ "Cohort.count", "AuthoringClone.count" ] do
+        copy
+        assert_response :ok
+        assert_equal id, response.parsed_body.dig("clone", "id")
+        assert response.parsed_body.fetch("replayed")
+
+        legacy = @input.slice(:name, :start_date).merge(client_request_id: "fresh-copy-after-off")
+        @input.slice(:end_date, :staff_ids, :staff_confirmed).each do |field, value|
+          post path, params: legacy.merge(field => value), headers: auth, as: :json
+          assert_response :unprocessable_entity
+          assert_equal [ "Cohort setup copying is unavailable for the selected school" ], response.parsed_body.fetch("errors")
+        end
+      end
     end
   end
 

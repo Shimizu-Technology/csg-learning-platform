@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { CalendarDays, ExternalLink } from 'lucide-react'
+import { EmptyState } from '../../../components/shared/EmptyState'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { ViewerTimeText } from '../../../components/shared/ViewerTimeText'
 import { AnchorButton, Button } from '../../../components/ui/Button'
@@ -20,8 +21,9 @@ const recurrenceLabels = { once: 'One time', weekly: 'Weekly' } satisfies Record
 const field = 'app-control mt-1 min-h-11 w-full'
 const label = 'block text-sm font-semibold text-ink-secondary'
 
-export function ScheduleSetup({ cohortId, onSessionActivated, onMeetingsActivated, onMeetingsPending }: {
+export function ScheduleSetup({ cohortId, showEmptyState = false, onSessionActivated, onMeetingsActivated, onMeetingsPending }: {
   cohortId: number
+  showEmptyState?: boolean
   onSessionActivated: () => void
   onMeetingsActivated: () => void
   onMeetingsPending: (pending: boolean) => void
@@ -48,7 +50,10 @@ export function ScheduleSetup({ cohortId, onSessionActivated, onMeetingsActivate
   }
 
   if (loadError) return <LoadError error={loadError} retry={() => setAttempt(value => value + 1)} />
-  if (!setup || (!setup.sessions.length && !setup.meetings)) return null
+  if (!setup) return null
+  if (!setup.sessions.length && !setup.meetings) {
+    return showEmptyState && <EmptyState icon={CalendarDays} title="No schedule setup needed" headingLevel={2} />
+  }
   const timeZone = setup.time_zone
 
   return (
