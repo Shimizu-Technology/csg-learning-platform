@@ -31,7 +31,16 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
   const [saving, setSaving] = useState(false)
   const [created, setCreated] = useState<Clone | null>(null)
   const resultSummary = useRef<HTMLParagraphElement>(null)
+  const submissionsByTemplate = useRef(new Map<number, { signature: string; id: string }>())
   const template = library?.templates.find(item => item.id === templateId)
+
+  function getClientRequestId(forTemplateId: number, signature: string) {
+    const existing = submissionsByTemplate.current.get(forTemplateId)
+    if (existing?.signature === signature) return existing.id
+    const next = { signature, id: crypto.randomUUID() }
+    submissionsByTemplate.current.set(forTemplateId, next)
+    return next.id
+  }
 
   useEffect(() => {
     let active = true
@@ -77,7 +86,16 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
               {library.templates.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}
             </select>
           </div>
-          <TemplateCohortForm key={template.id} template={template} library={library} saving={saving} setSaving={setSaving} onCreated={setCreated} onClose={onClose} />
+          <TemplateCohortForm
+            key={template.id}
+            template={template}
+            library={library}
+            saving={saving}
+            setSaving={setSaving}
+            getClientRequestId={getClientRequestId}
+            onCreated={setCreated}
+            onClose={onClose}
+          />
         </div>
       )}
     </Modal>
@@ -98,17 +116,22 @@ function findChatPreviewIssues(chat: Defaults['chat'], courseDelivery: Defaults[
   }
 
   const warnings: string[] = []
+  let hasSurvivingLearnerChannel = false
   for (const entries of groups.values()) {
-    if (entries.length < 2) continue
     const label = entries[0].label.trim()
     const visibilities = new Set(entries.map(item => item.visibility))
-    if (visibilities.size > 1) {
-      warnings.push(`Multiple conversations are configured as "${label}" with conflicting visibility settings and will be flagged for review.`)
-    } else {
+    if (entries.length > 1) {
+      if (visibilities.size > 1) {
+        warnings.push(`Multiple conversations are configured as "${label}" with conflicting visibility settings and will be flagged for review.`)
+        continue
+      }
       warnings.push(`Duplicate conversation name "${label}" will create one conversation and be flagged for review.`)
     }
+    if (visibilities.has('cohort')) {
+      hasSurvivingLearnerChannel = true
+    }
   }
-  if (courseDelivery === 'self_paced' && chat.some(row => row.visibility === 'cohort')) {
+  if (courseDelivery === 'self_paced' && hasSurvivingLearnerChannel) {
     warnings.push("Learners can't see Class chat until peer space is turned on in cohort settings for this self-paced cohort.")
   }
   return warnings
@@ -116,11 +139,12 @@ function findChatPreviewIssues(chat: Defaults['chat'], courseDelivery: Defaults[
 
 type Defaults = Template['defaults']
 
-function TemplateCohortForm({ template, library, saving, setSaving, onCreated, onClose }: {
+function TemplateCohortForm({ template, library, saving, setSaving, getClientRequestId, onCreated, onClose }: {
   template: Template
   library: Library
   saving: boolean
   setSaving: (saving: boolean) => void
+  getClientRequestId: (templateId: number, signature: string) => string
   onCreated: (cohort: Clone) => void
   onClose: () => void
 }) {
@@ -128,7 +152,6 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
   const [error, setError] = useState('')
   const [staff, setStaff] = useState<Record<string, number>>({})
   const [confirmed, setConfirmed] = useState(false)
-  const submission = useRef<{ signature: string; id: string } | null>(null)
   const inFlight = useRef(false)
   const defaults = template.defaults
   const hasStaff = Object.values(staff).some(Boolean)
@@ -151,13 +174,12 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
       staff: Object.fromEntries(Object.entries(staff).filter(([, id]) => id)),
       staff_confirmed: confirmed,
     }
-    const signature = JSON.stringify(options)
-    if (submission.current?.signature !== signature) submission.current = { signature, id: crypto.randomUUID() }
+    const clientRequestId = getClientRequestId(template.id, JSON.stringify(options))
     inFlight.current = true
     setSaving(true)
     setError('')
     try {
-      const result = await api.createCohortFromTemplate(template.id, { ...options, client_request_id: submission.current.id })
+      const result = await api.createCohortFromTemplate(template.id, { ...options, client_request_id: clientRequestId })
       if (result.data) onCreated(result.data.clone)
       else setError(result.error || 'Could not create the draft cohort. Try again.')
     } finally {

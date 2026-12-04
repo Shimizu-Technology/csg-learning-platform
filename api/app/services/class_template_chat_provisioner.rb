@@ -1,3 +1,5 @@
+require "digest"
+
 # Provisions configured Class chat conversations idempotently for a cohort
 # created from a class template or copied with class templates enabled.
 # Uses transaction-scoped row locks and the (workspace_id, name) unique index
@@ -61,14 +63,14 @@ class ClassTemplateChatProvisioner
 
   def self.extract_from_workspace_only(channels_by_lower, definitions:, issues:)
     index = 0
-    channels_by_lower.each_value do |group|
+    channels_by_lower.each do |lower, group|
       active_group = group.select(&:active?)
       next if active_group.empty?
 
       if active_group.size > 1
         issues << build_issue(
           code: "source_name_conflict",
-          key: "chat:source_conflict:#{channel_key(active_group.first, nil, index)}",
+          key: "chat:source_conflict:#{group_issue_key(lower)}",
           label: active_group.first.name,
           reason: "Source cohort has multiple active conversations matching \"#{active_group.first.name}\" ignoring capitalization; review before copying."
         )
@@ -116,7 +118,7 @@ class ClassTemplateChatProvisioner
       if raw_visibilities.any?(&:nil?) || raw_visibilities.uniq.size != 1
         issues << build_issue(
           code: "source_visibility_conflict",
-          key: "chat:source_conflict:#{key}",
+          key: "chat:source_conflict:#{group_issue_key(lower)}",
           label: snap_label,
           reason: "Source conversation \"#{snap_label}\" has ambiguous visibility in setup defaults; review before copying."
         )
@@ -132,6 +134,7 @@ class ClassTemplateChatProvisioner
         snap_label: snap_label,
         snap_visibility: snap_visibility,
         key: key,
+        conflict_key: group_issue_key(lower),
         issues: issues
       )
 
@@ -152,7 +155,7 @@ class ClassTemplateChatProvisioner
   end
   private_class_method :extract_reconciling_snapshot
 
-  def self.record_snapshot_drift_issues(live_group:, snap_label:, snap_visibility:, key:, issues:)
+  def self.record_snapshot_drift_issues(live_group:, snap_label:, snap_visibility:, key:, conflict_key:, issues:)
     if live_group.nil?
       issues << build_issue(
         code: "source_channel_missing",
@@ -166,7 +169,7 @@ class ClassTemplateChatProvisioner
     if live_group.size > 1
       issues << build_issue(
         code: "source_name_conflict",
-        key: "chat:source_conflict:#{key}",
+        key: "chat:source_conflict:#{conflict_key}",
         label: snap_label,
         reason: "Source cohort has multiple conversations matching \"#{snap_label}\" ignoring capitalization; review before copying."
       )
@@ -186,7 +189,7 @@ class ClassTemplateChatProvisioner
     if channel.visibility != snap_visibility
       issues << build_issue(
         code: "source_visibility_conflict",
-        key: "chat:source_conflict:#{key}",
+        key: "chat:source_conflict:#{conflict_key}",
         label: snap_label,
         reason: "Source conversation \"#{snap_label}\" is currently #{VISIBILITY_LABELS.fetch(channel.visibility)} but setup defaults had #{VISIBILITY_LABELS.fetch(snap_visibility)}; review before copying."
       )
@@ -204,22 +207,22 @@ class ClassTemplateChatProvisioner
   private_class_method :record_snapshot_drift_issues
 
   def self.record_live_only_channel_issues(channels_by_lower, snapshot_by_lower, issues:)
-    channels_by_lower.each_with_index do |(lower, live_group), index|
+    channels_by_lower.each do |lower, live_group|
       next if snapshot_by_lower.key?(lower)
 
       channel = live_group.first
-      key = channel_key(channel, nil, index + 1)
+      group_key = group_issue_key(lower)
       if live_group.size > 1
         issues << build_issue(
           code: "source_name_conflict",
-          key: "chat:source_conflict:#{key}",
+          key: "chat:source_conflict:#{group_key}",
           label: channel.name,
           reason: "Source cohort has multiple live-only conversations matching \"#{channel.name}\" ignoring capitalization; none were copied."
         )
       else
         issues << build_issue(
           code: "source_channel_added",
-          key: "chat:source_added:#{key}",
+          key: "chat:source_added:#{group_key}",
           label: channel.name,
           reason: "Source conversation \"#{channel.name}\" is not in setup defaults and was not copied."
         )
@@ -256,6 +259,13 @@ class ClassTemplateChatProvisioner
     snap_key || channel.name.to_s.parameterize.presence || "channel-#{fallback_index}"
   end
   private_class_method :channel_key
+
+  def self.group_issue_key(normalized_name)
+    slug = normalized_name.parameterize.presence || "channel"
+    digest = Digest::SHA256.hexdigest(normalized_name).first(12)
+    "#{slug}-#{digest}"
+  end
+  private_class_method :group_issue_key
 
   def self.channel_to_definition(channel, key:)
     {
@@ -294,27 +304,6 @@ class ClassTemplateChatProvisioner
     end
   end
 
-  def provision_if_unfinished!
-    verify_access!
-    return empty_result if AppReviewIsolation.cohort?(@cohort)
-
-    ApplicationRecord.transaction do
-      Cohort.where(id: @cohort.id).lock("FOR NO KEY UPDATE").pick(:id)
-      workspace = Workspace.find_by(school_id: @cohort.school_id, cohort_id: @cohort.id)
-      if workspace
-        workspace.lock!("FOR NO KEY UPDATE")
-        existing_channels = workspace.channels.ordered.to_a
-        return empty_result unless unfinished_workspace?(existing_channels)
-
-        provision_workspace!(workspace, existing_channels_list: existing_channels)
-      else
-        workspace = Workspace.find_or_create_for_cohort!(@cohort, context: @context, default_channels: false)
-        workspace.lock!("FOR NO KEY UPDATE")
-        provision_workspace!(workspace)
-      end
-    end
-  end
-
   def review_issues(workspace:, channels: :lookup)
     issues = @preflight_issues.dup
     entries = parse_definitions(issues)
@@ -327,7 +316,7 @@ class ClassTemplateChatProvisioner
     end
 
     if entries.any?
-      if workspace.nil?
+      if workspace.nil? || loaded_channels.empty?
         issues << build_issue(
           code: "not_provisioned",
           key: "chat:not_provisioned",
@@ -358,7 +347,7 @@ class ClassTemplateChatProvisioner
 
   private
 
-  def provision_workspace!(workspace, existing_channels_list: nil)
+  def provision_workspace!(workspace)
     issues = @preflight_issues.dup
     entries = parse_definitions(issues)
     if entries.empty?
@@ -366,7 +355,7 @@ class ClassTemplateChatProvisioner
         issues,
         workspace: workspace,
         entries: entries,
-        channels: existing_channels_list.nil? ? :lookup : existing_channels_list
+        channels: :lookup
       )
       return Result.new(workspace: workspace, channels: [], created_channels: [], existing_channels: [], issues: issues)
     end
@@ -374,7 +363,7 @@ class ClassTemplateChatProvisioner
     channels = []
     created_channels = []
     existing_channels = []
-    existing_channels_list ||= workspace.channels.ordered.to_a
+    existing_channels_list = workspace.channels.ordered.to_a
     existing_by_lower = existing_channels_list.group_by { |channel| channel.name.downcase }
     next_position = (existing_channels_list.map(&:position).max || -1) + 1
 
@@ -413,31 +402,6 @@ class ClassTemplateChatProvisioner
       existing_channels: existing_channels,
       issues: issues
     )
-  end
-
-  def unfinished_workspace?(existing_channels)
-    return true if existing_channels.empty?
-
-    snapshot_names = configured_channel_names
-    return false if existing_channels.any? { |channel| snapshot_names.include?(channel.name.downcase) }
-
-    existing_channels.all? { |channel| generic_default_channel?(channel) }
-  end
-
-  def configured_channel_names
-    return Set.new unless @raw_definitions.is_a?(Array)
-
-    @raw_definitions.each_with_object(Set.new) do |raw_row, names|
-      next unless raw_row.is_a?(Hash)
-
-      name = (raw_row["label"] || raw_row["name"] || raw_row[:label] || raw_row[:name]).to_s.strip
-      names << name.downcase if name.present?
-    end
-  end
-
-  def generic_default_channel?(channel)
-    default_name = @cohort.alumni? ? "Alumni Chat" : "Class Chat"
-    channel.name == default_name && channel.cohort? && channel.active?
   end
 
   def verify_access!

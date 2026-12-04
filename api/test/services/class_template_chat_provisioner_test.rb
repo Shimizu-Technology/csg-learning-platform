@@ -308,6 +308,65 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     assert_nil copied.workspace.channels.find_by(name: "Watercooler")
   end
 
+  test "definitions_from_cohort gives unique conflict keys when distinct groups share a parameterized slug" do
+    # Workspace-only path (no class_setup_snapshot): Ops!/OPS! and Ops?/OPS? both parameterize to "ops".
+    source_ws = Workspace.find_or_create_for_cohort!(@cohort, context: @context, default_channels: false)
+    [
+      [ "Ops!", :cohort, 0 ],
+      [ "OPS!", :staff_only, 1 ],
+      [ "Ops?", :cohort, 2 ],
+      [ "OPS?", :staff_only, 3 ]
+    ].each do |name, visibility, position|
+      source_ws.channels.create!(
+        school_id: @school.id, cohort_id: @cohort.id, name: name,
+        visibility: visibility, status: :active, position: position
+      )
+    end
+
+    workspace_only = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort.reload)
+    assert workspace_only.needs_review?
+    assert_equal %w[source_name_conflict source_name_conflict], workspace_only.issues.pluck("code")
+    workspace_keys = workspace_only.issues.pluck("key")
+    assert_equal 2, workspace_keys.uniq.size, "Expected distinct keys for Ops! and Ops? conflicts, got #{workspace_keys.inspect}"
+
+    # Snapshot + live-only path: same colliding punctuation groups as live-only channels plus a snapshot channel.
+    @cohort.update!(
+      class_setup_snapshot: {
+        "applied_defaults" => {
+          "chat" => [
+            { "key" => "announcements", "label" => "Announcements", "visibility" => "cohort" }
+          ]
+        }
+      }
+    )
+    source_ws.channels.create!(
+      school_id: @school.id, cohort_id: @cohort.id, name: "Announcements",
+      visibility: :cohort, status: :active, position: 4
+    )
+
+    live_only = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort.reload)
+    assert live_only.needs_review?
+    assert_equal %w[source_name_conflict source_name_conflict], live_only.issues.pluck("code")
+    live_keys = live_only.issues.pluck("key")
+    assert_equal 2, live_keys.uniq.size, "Expected distinct live-only conflict keys, got #{live_keys.inspect}"
+    assert_equal workspace_keys.sort, live_keys.sort
+
+    # Snapshot conflict path: two snapshot groups parameterizing to "ops" also get distinct keys.
+    @cohort.update!(
+      class_setup_snapshot: {
+        "applied_defaults" => {
+          "chat" => [
+            { "label" => "Ops!", "visibility" => "cohort" },
+            { "label" => "Ops?", "visibility" => "cohort" }
+          ]
+        }
+      }
+    )
+    snapshot_conflicts = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort.reload)
+    snapshot_conflict_keys = snapshot_conflicts.issues.select { |issue| issue["code"] == "source_name_conflict" }.pluck("key")
+    assert_equal 2, snapshot_conflict_keys.uniq.size, "Expected distinct snapshot conflict keys, got #{snapshot_conflict_keys.inspect}"
+  end
+
   test "setup summary loads workspace channels once for both program and self-paced drafts" do
     snapshot = {
       "source" => { "template_key" => "tpl-1", "version" => 1, "name" => "Foundations" },

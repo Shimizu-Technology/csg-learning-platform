@@ -57,6 +57,7 @@ export function ClassTemplateLibrary() {
         </div>
         <Button onClick={() => setEditor({ template: null })}>New class template</Button>
       </div>
+      {error && <LoadError error={error} stale retry={() => void reload()} />}
       {archiveError && <p role="alert" className="text-sm text-danger-ink">{archiveError}</p>}
       {data.templates.length === 0 ? <p className="rounded-xl border border-line p-4 text-sm text-ink-secondary">There are no class templates yet.</p> : (
         <ul className="divide-y divide-line border-y border-line">

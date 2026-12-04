@@ -82,6 +82,7 @@ describe('record name scanner', () => {
     expect(scan('<p>{sub.lesson_title} · {sub.user_name}</p>')).toEqual(['sub.lesson_title', 'sub.user_name'])
     expect(scan('<p>{sub.cohort_name ? `In ${sub.cohort_name}` : null}</p>')).toEqual(['sub.cohort_name'])
     expect(scan('<ul>{items.map((mod: any) => <li key={mod.id}>{mod.name}</li>)}</ul>')).toEqual(['mod.name'])
+    expect(scan('<ul>{items.map((row: any) => <li key={row.id}>{row.name}</li>)}</ul>')).toEqual(['row.name'])
     expect(scan('<ul>{items.map((channel: any) => <li key={channel.id}>{channel.name}</li>)}</ul>')).toEqual(['channel.name'])
   })
 
@@ -98,6 +99,7 @@ describe('record name scanner', () => {
 
   it('accepts links and controls, and ignores attributes and other fields', () => {
     expect(scan('<RecordLink record={{ type: "cohort", id: 1 }}>{cohort.name}</RecordLink>')).toEqual([])
+    expect(scan('<RecordLink record={{ type: "module", id: 1 }}>{row.name}</RecordLink>')).toEqual([])
     expect(scan('<RecordLink record={{ type: "channel", id: 1, view: "record" }}>{channel.name}</RecordLink>')).toEqual([])
     expect(scan('<Link to="/x"><span>{cohort.name}</span></Link>')).toEqual([])
     expect(scan('<button type="button">{sub.user_name}</button>')).toEqual([])
