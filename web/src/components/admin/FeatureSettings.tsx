@@ -274,15 +274,18 @@ export function FeatureSettings({
         setMessage('Could not load features. Reload to try again.')
         return
       }
-      setData(result.data)
+      const { data } = result
+      setData(data)
       setValues(
         Object.fromEntries(
-          Object.entries(cohortId ? result.data.overrides : result.data.features).filter(
-            ([key]) => key in FEATURE_SWITCH_META && (!SCHOOL_ONLY_SWITCHES.has(key) || (!cohortId && Boolean(schoolSlug))),
+          Object.entries(cohortId ? data.overrides : data.features).filter(
+            ([key]) => key in FEATURE_SWITCH_META &&
+              (!SCHOOL_ONLY_SWITCHES.has(key) || (!cohortId && Boolean(schoolSlug))) &&
+              !(key === 'voice_dictation' && cohortId && !data.defaults.voice_dictation),
           ),
         ),
       )
-      setMode(result.data.public_catalog_mode)
+      setMode(data.public_catalog_mode)
     }).catch(() => {
       if (active) setMessage('Could not load features. Reload to try again.')
     })

@@ -66,6 +66,9 @@ module Api
           record.with_lock do
             school = cohort ? settings_for_payload : record
             before = payload(school)
+            if cohort && features["voice_dictation"] == true && !before[:defaults]["voice_dictation"]
+              raise ArgumentError, "Turn on voice dictation for the school before enabling it for a class."
+            end
             record.review_response_time = params[:review_response_time].presence if params.key?(:review_response_time)
             if cohort
               settings = cohort.settings.to_h.merge(attendance)

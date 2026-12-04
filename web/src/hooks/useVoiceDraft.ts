@@ -76,9 +76,9 @@ export function useVoiceDraft({
   maxDraftLength,
   onDraftChange,
 }: UseVoiceDraftOptions) {
-  const { schoolSlug, schoolFeatures, enrollments } = useAuthContext()
+  const { schoolSlug, schoolFeatures, enrollments, user } = useAuthContext()
   const dictationEnabled = schoolFeatures?.voice_dictation ?? (!schoolSlug || schoolSlug === 'csg')
-  const cohortDisablesDictation = enrollments?.some(({ cohort }) =>
+  const cohortDisablesDictation = !user?.is_staff && enrollments?.some(({ cohort }) =>
     (cohortId == null || cohort.id === cohortId) && cohort.features?.voice_dictation === false,
   )
   const supported = dictationEnabled && !cohortDisablesDictation && isVoiceRecordingSupported()

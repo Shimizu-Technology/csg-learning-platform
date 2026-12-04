@@ -13,22 +13,30 @@ jest.mock('lucide-react-native', () => {
   return { AudioLines: Icon, CircleAlert: Icon, Mic: Icon, RotateCcw: Icon, Square: Icon, X: Icon };
 });
 
+const mockUser = { is_staff: false };
 const mockSchool = { voiceDictation: false };
 const mockEnrollments: { cohort: { id: number; features?: { voice_dictation: boolean } } }[] = [];
-jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ schoolScope: 'actualize', school: mockSchool, enrollments: mockEnrollments }) }));
+jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ schoolScope: 'actualize', school: mockSchool, user: mockUser, enrollments: mockEnrollments }) }));
 jest.mock('@/providers/voice-recorder-provider', () => ({
   useSharedVoiceRecorder: () => ({ recorder: {}, recorderState: {}, owns: () => false }),
 }));
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 
+function Composer({ cohortId }: { cohortId?: number }) {
+  const voice = useVoiceDraft({
+    api: {} as CsgApi, demo: false, surface: 'message', cohortId, draft: '',
+    selection: { start: 0, end: 0 }, onDraftChange: jest.fn(), onSelectionChange: jest.fn(),
+  });
+  return <VoiceDraftButton enabled={voice.enabled} state={voice.state} onPress={() => void voice.start()} />;
+}
+
+beforeEach(() => {
+  mockSchool.voiceDictation = false;
+  mockUser.is_staff = false;
+  mockEnrollments.length = 0;
+});
+
 it('hides the mic when the selected school has dictation off', () => {
-  function Composer({ cohortId }: { cohortId?: number }) {
-    const voice = useVoiceDraft({
-      api: {} as CsgApi, demo: false, surface: 'message', cohortId, draft: '',
-      selection: { start: 0, end: 0 }, onDraftChange: jest.fn(), onSelectionChange: jest.fn(),
-    });
-    return <VoiceDraftButton enabled={voice.enabled} state={voice.state} onPress={() => void voice.start()} />;
-  }
   const view = render(<Composer />);
   expect(view.queryByLabelText('Dictate a draft')).toBeNull();
   mockSchool.voiceDictation = true;
@@ -39,7 +47,15 @@ it('hides the mic when the selected school has dictation off', () => {
   expect(view.queryByLabelText('Dictate a draft')).toBeNull();
   view.rerender(<Composer cohortId={2} />);
   expect(view.getByLabelText('Dictate a draft')).toBeTruthy();
-  mockEnrollments.length = 0;
+});
+
+it('keeps the staff composer mic available with an opted-out enrollment', () => {
+  mockSchool.voiceDictation = true;
+  mockUser.is_staff = true;
+  mockEnrollments.push({ cohort: { id: 1, features: { voice_dictation: false } } });
+
+  const view = render(<Composer />);
+  expect(view.getByLabelText('Dictate a draft')).toBeTruthy();
 });
 
 const handlers = {

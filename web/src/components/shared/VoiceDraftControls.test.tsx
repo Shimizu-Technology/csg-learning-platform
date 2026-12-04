@@ -6,7 +6,7 @@ import { useVoiceDraft } from '../../hooks/useVoiceDraft'
 import { api, setAuthTokenGetter } from '../../lib/api'
 import { VoiceDraftButton, VoiceDraftPanel } from './VoiceDraftControls'
 
-const school = vi.hoisted(() => ({ schoolSlug: 'actualize', schoolFeatures: { voice_dictation: true }, enrollments: [] as { cohort: { id: number; features?: { voice_dictation: boolean } } }[] }))
+const school = vi.hoisted(() => ({ schoolSlug: 'actualize', user: { is_staff: false }, schoolFeatures: { voice_dictation: true }, enrollments: [] as { cohort: { id: number; features?: { voice_dictation: boolean } } }[] }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => school }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -15,6 +15,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  school.user.is_staff = false
   school.schoolFeatures.voice_dictation = true
   school.enrollments = []
   container = document.createElement('div')
@@ -204,6 +205,14 @@ describe('useVoiceDraft browser workflow', () => {
     await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={1} />))
     expect(container.querySelector('[aria-label="Dictate a draft"]')).toBeNull()
     await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={2} />))
+    expect(container.querySelector('[aria-label="Dictate a draft"]')).not.toBeNull()
+  })
+
+  it('keeps the staff grading mic available with an opted-out enrollment', async () => {
+    stubBrowserRecording()
+    school.user.is_staff = true
+    school.enrollments = [{ cohort: { id: 1, features: { voice_dictation: false } } }]
+    await act(async () => root.render(<Harness onSend={vi.fn()} />))
     expect(container.querySelector('[aria-label="Dictate a draft"]')).not.toBeNull()
   })
 

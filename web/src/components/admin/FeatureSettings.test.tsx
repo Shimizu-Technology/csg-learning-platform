@@ -94,6 +94,23 @@ it('lets the platform owner enable Holidays', async () => {
   }, undefined)
 })
 
+it('omits a stored class dictation override from other changes while the school switch is off', async () => {
+  useAuthContext.mockReturnValue({ user: { is_staff: true }, schoolSlug: 'sample-school' })
+  api.getFeatureSettings.mockResolvedValue({
+    data: { ...data, defaults: { ...data.defaults, voice_dictation: false }, overrides: { voice_dictation: true } },
+  })
+  const onDraftChange = vi.fn()
+  await act(async () => root.render(<FeatureSettings cohortId={12} onDraftChange={onDraftChange} />))
+
+  const recordings = container.querySelector<HTMLSelectElement>('[aria-describedby=feature-help-recordings]')!
+  await act(async () => {
+    recordings.value = 'off'
+    recordings.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+
+  expect(onDraftChange).toHaveBeenLastCalledWith({ recordings: false })
+})
+
 it('shows inherited values and persists explicit cohort overrides', async () => {
   await act(async () => root.render(<FeatureSettings cohortId={12} />))
   expect(container.textContent).toContain('Inherit → On')

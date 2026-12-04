@@ -627,6 +627,20 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
     refute_includes captured_vocabularies[1], "Guam"
   end
 
+  test "a class cannot enable dictation while its school has it off" do
+    path = "/api/v1/cohorts/#{@other_cohort.id}/feature_settings"
+    headers = auth(@other_admin, "hafa-other")
+    before = @other_cohort.settings
+
+    assert_no_difference -> { FeatureSwitchChange.where(cohort_id: @other_cohort.id).count } do
+      patch path, params: { features: { voice_dictation: true } }, headers: headers, as: :json
+    end
+
+    assert_response :unprocessable_entity
+    assert_equal "Turn on voice dictation for the school before enabling it for a class.", json.fetch("error")
+    assert_equal before, @other_cohort.reload.settings
+  end
+
   test "an assigned instructor can disable dictation for one class and learner requests use that class" do
     other_class = Cohort.create!(name: "Second CSG Cohort", curriculum: @csg_curriculum, school_id: @csg.id,
       start_date: Date.current - 3, status: :active)

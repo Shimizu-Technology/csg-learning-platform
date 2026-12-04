@@ -33,9 +33,9 @@ interface UseVoiceDraftOptions {
 type FinalizedRecording = { uri: string | null; durationSeconds: number };
 
 export function useVoiceDraft({ api, demo, surface, cohortId, draft, selection, disabled, maxDraftLength, onDraftChange, onSelectionChange }: UseVoiceDraftOptions) {
-  const { school, schoolScope, enrollments } = useSession();
+  const { school, schoolScope, enrollments, user } = useSession();
   const nonCsg = Boolean(schoolScope && schoolScope !== 'csg');
-  const cohortDisablesDictation = enrollments?.some(({ cohort }) =>
+  const cohortDisablesDictation = !user?.is_staff && enrollments?.some(({ cohort }) =>
     (cohortId == null || cohort.id === cohortId) && cohort.features?.voice_dictation === false,
   );
   const enabled = (school?.voiceDictation ?? !nonCsg) && !cohortDisablesDictation;
