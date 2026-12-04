@@ -108,6 +108,12 @@ it('focuses the create confirmation, shows remaining setup and can open the draf
   expect(container.textContent).toContain('Learners and staff')
   expect(container.textContent).toContain('Teaching team')
   expect(container.textContent).toContain('Staff only')
+  const channelLinks = [...container.querySelectorAll<HTMLAnchorElement>('a[data-record-link="channel"]')]
+  expect(channelLinks.map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+    ['Announcements', '/admin/channels/101?return_to=%2F'],
+    ['Teaching team', '/admin/channels/102?return_to=%2F'],
+  ])
+  expect(channelLinks.every(link => link.className.includes('min-h-11'))).toBe(true)
   expect(onClose).not.toHaveBeenCalled()
   await act(async () => button('Open cohort').click())
   expect(onCloned).toHaveBeenCalledWith(clone)
@@ -153,6 +159,48 @@ it('shows missing and conflicting Class chat defaults in both preview and confir
   await act(async () => button('Create draft cohort').click())
   expect(container.textContent).toContain('Class chat needs review')
   expect(container.textContent).toContain('Multiple conversations are configured as "Team" with conflicting visibility settings.')
+})
+
+it('shows the self-paced peer-space review issue linked to cohort settings', async () => {
+  const selfPacedLibrary: components['schemas']['ClassTemplateLibrary'] = {
+    ...library,
+    templates: [{
+      ...library.templates[0],
+      defaults: {
+        ...library.templates[0].defaults,
+        course_delivery: 'self_paced',
+        chat: [{ key: 'announcements', label: 'Announcements', visibility: 'cohort' }],
+      },
+    }],
+  }
+  const selfPacedClone: components['schemas']['AuthoringCloneResult']['clone'] = {
+    ...clone,
+    class_setup: {
+      ...clone.class_setup!,
+      setup_needed: [{ key: 'chat:self_paced_peer_space', label: 'Class chat: Course community (self-paced)' }],
+      chat: {
+        channels: [{ id: 101, name: 'Announcements', visibility: 'cohort', position: 0 }],
+        issues: [{
+          code: 'self_paced_peer_space_disabled',
+          key: 'chat:self_paced_peer_space',
+          label: 'Course community (self-paced)',
+          reason: "Learners can't see Class chat until peer space is turned on for this self-paced cohort.",
+        }],
+      },
+    },
+  }
+  vi.spyOn(api, 'getClassTemplates').mockResolvedValue({ data: selfPacedLibrary, error: null, status: 200 })
+  vi.spyOn(api, 'createCohortFromTemplate').mockResolvedValue({ data: { clone: selfPacedClone, replayed: false }, error: null, status: 201 })
+
+  await renderDialog()
+  expect(container.textContent).toContain("Learners can't see Class chat until peer space is turned on in cohort settings for this self-paced cohort.")
+
+  setDatesAndName()
+  await act(async () => button('Create draft cohort').click())
+  expect(container.textContent).toContain("Learners can't see Class chat until peer space is turned on for this self-paced cohort.")
+  const settingsLink = container.querySelector<HTMLAnchorElement>('a[href="/admin/cohorts/9?tab=settings"]')
+  expect(settingsLink?.textContent).toBe('Open cohort settings')
+  expect(settingsLink?.className).toContain('min-h-11')
 })
 
 it.each(['close button', 'Escape', 'backdrop'])('refreshes the cohorts list after dismissing the confirmation with %s', async route => {

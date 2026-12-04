@@ -18,9 +18,20 @@ class ClassTemplateCohortSetup
 
     workspace = Workspace.find_by(school_id: cohort.school_id, cohort_id: cohort.id)
     channels = workspace ? workspace.channels.where(school_id: cohort.school_id).active.ordered : Channel.none
+    chat_issues = ClassTemplateChatProvisioner.review_issues(cohort: cohort, workspace: workspace)
+    setup_needed = snapshot.fetch("setup_needed").dup
+    existing_keys = setup_needed.pluck("key").to_set
+    chat_issues.each do |issue|
+      key = issue.fetch("key")
+      next if existing_keys.include?(key)
+
+      existing_keys << key
+      setup_needed << { "key" => key, "label" => chat_issue_needed_label(issue) }
+    end
+
     {
       source: snapshot.fetch("source"), time_zone: snapshot.fetch("time_zone"),
-      setup_needed: snapshot.fetch("setup_needed"), phases: snapshot.fetch("applied_defaults").fetch("phases"),
+      setup_needed: setup_needed, phases: snapshot.fetch("applied_defaults").fetch("phases"),
       attendance: cohort.settings.slice(*AttendanceSettings::COHORT_KEYS),
       reminders: cohort.settings.fetch("features", {}).slice("learner_nudges"),
       meetings: snapshot["meetings"],
@@ -28,10 +39,17 @@ class ClassTemplateCohortSetup
         .as_json(only: %i[id event_kind title description starts_at ends_at recurrence activated_event_id]),
       chat: {
         channels: channels.as_json(only: %i[id name visibility position]),
-        issues: Array(snapshot["chat_issues"])
+        issues: chat_issues
       }
     }
   end
+
+  def self.chat_issue_needed_label(issue)
+    return "Class chat conversations" if %w[missing_defaults not_provisioned].include?(issue["code"])
+
+    "Class chat: #{issue.fetch('label')}"
+  end
+  private_class_method :chat_issue_needed_label
 
   def initialize(template:, curriculum:, actor:, attributes:, context:)
     @template = template
@@ -77,11 +95,7 @@ class ClassTemplateCohortSetup
     roster.values.uniq.each do |member|
       cohort.cohort_instructor_assignments.create!(user_id: member.user_id) if member.instructor?
     end
-    chat_result = ClassTemplateChatProvisioner.new(cohort: cohort, definitions: @defaults.fetch("chat"), context: @context).call
-    if chat_result.issues.any?
-      chat_result.issues.each { |issue| needs_setup(issue.fetch("key"), chat_issue_needed_label(issue)) }
-      cohort.update!(class_setup_snapshot: snapshot.merge("setup_needed" => @needed, "chat_issues" => chat_result.issues))
-    end
+    ClassTemplateChatProvisioner.new(cohort: cohort, definitions: @defaults.fetch("chat"), context: @context).call
     cohort
   end
 
@@ -187,11 +201,5 @@ class ClassTemplateCohortSetup
 
   def needs_setup(key, label)
     @needed << { "key" => key, "label" => label }
-  end
-
-  def chat_issue_needed_label(issue)
-    return "Class chat conversations" if issue["code"] == "missing_defaults"
-
-    "Class chat: #{issue.fetch('label')}"
   end
 end

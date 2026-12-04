@@ -121,6 +121,33 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     assert_equal %w[visibility_conflict archived_conflict name_case_conflict], result.issues.pluck("code")
   end
 
+  test "flags case-insensitive name group conflicts even when an exact match exists" do
+    workspace = Workspace.find_or_create_for_cohort!(@cohort, context: @context, default_channels: false)
+    staff_planning = workspace.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Planning", visibility: :staff_only, status: :active, position: 0)
+    learner_planning = workspace.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "planning", visibility: :cohort, status: :active, position: 1)
+    workspace.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Notes", visibility: :staff_only, status: :active, position: 2)
+    workspace.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "notes", visibility: :staff_only, status: :active, position: 3)
+
+    definitions = [
+      { "key" => "planning", "label" => "Planning", "visibility" => "staff" },
+      { "key" => "notes", "label" => "Notes", "visibility" => "staff" }
+    ]
+
+    result = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: definitions, context: @context).call
+
+    assert result.needs_review?
+    assert_empty result.created_channels
+    assert_empty result.existing_channels
+    assert_equal %w[visibility_conflict name_case_conflict], result.issues.pluck("code")
+    assert_includes result.issues.first.fetch("reason"), "Planning"
+    assert_includes result.issues.first.fetch("reason"), "planning"
+    assert_equal "staff_only", staff_planning.reload.visibility
+    assert_equal "cohort", learner_planning.reload.visibility
+
+    read_issues = ClassTemplateChatProvisioner.review_issues(cohort: @cohort, workspace: workspace, definitions: definitions)
+    assert_equal %w[visibility_conflict name_case_conflict], read_issues.pluck("code")
+  end
+
   test "extracts reusable definitions from a running cohort for copy workflows without messages" do
     source_ws = Workspace.find_or_create_for_cohort!(@cohort, context: @context, default_channels: false)
     c1 = source_ws.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Welcome", description: "Class intro", visibility: :cohort, status: :active, position: 0)
@@ -129,8 +156,9 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     c1.messages.create!(school_id: @school.id, author: @admin, body: "Private source history")
 
     extracted = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort)
-    assert_equal [ "Welcome", "Mentors" ], extracted.pluck("label")
-    assert_equal %w[cohort staff], extracted.pluck("visibility")
+    assert_not extracted.needs_review?
+    assert_equal [ "Welcome", "Mentors" ], extracted.definitions.pluck("label")
+    assert_equal %w[cohort staff], extracted.definitions.pluck("visibility")
 
     copied = Cohort.create!(
       school_id: @school.id, curriculum: @curriculum, name: "Fall Cohort",
@@ -143,6 +171,68 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     assert_equal %w[cohort staff_only], result.channels.map(&:visibility)
     assert_equal "Class intro", result.channels.first.description
     assert_equal 0, Message.where(channel_id: result.channels.map(&:id)).count
+  end
+
+  test "definitions_from_cohort uses current visibility, name, and archived state and flags snapshot drift without widening visibility" do
+    @cohort.update!(
+      class_setup_snapshot: {
+        "applied_defaults" => {
+          "chat" => [
+            { "key" => "announcements", "label" => "Announcements", "visibility" => "cohort" },
+            { "key" => "mentors", "label" => "Mentors", "visibility" => "staff" },
+            { "key" => "archive", "label" => "Old room", "visibility" => "cohort" },
+            { "key" => "study", "label" => "Study Hall", "visibility" => "cohort" }
+          ]
+        }
+      }
+    )
+    initial = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: :from_snapshot, context: @context).call
+    assert_not initial.needs_review?
+
+    initial.workspace.channels.find_by!(name: "Announcements").update!(visibility: :staff_only)
+    initial.workspace.channels.find_by!(name: "Mentors").update!(visibility: :cohort)
+    initial.workspace.channels.find_by!(name: "Old room").update!(status: :archived)
+    initial.workspace.channels.find_by!(name: "Study Hall").update!(name: "study hall")
+
+    extracted = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort.reload)
+    assert extracted.needs_review?
+    assert_equal %w[source_visibility_conflict source_visibility_conflict source_channel_archived source_name_changed],
+      extracted.issues.pluck("code")
+
+    copied = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "Winter Cohort",
+      start_date: Date.new(2027, 11, 1), cohort_type: :custom, status: :upcoming, course_delivery: "program"
+    )
+    result = ClassTemplateChatProvisioner.new(cohort: copied, definitions: extracted, context: @context).call
+
+    assert result.needs_review?
+    assert_equal [ "Announcements", "study hall" ], result.channels.map(&:name)
+    assert_equal %w[staff_only cohort], result.channels.map(&:visibility)
+    assert_nil copied.workspace.channels.find_by(name: "Mentors")
+    assert_nil copied.workspace.channels.find_by(name: "Old room")
+    assert_not copied.workspace.channels.where(name: "Announcements", visibility: :cohort).exists?
+    assert_equal %w[source_visibility_conflict source_visibility_conflict source_channel_archived source_name_changed],
+      result.issues.pluck("code")
+  end
+
+  test "flags self-paced peer space opt-in when learner conversations are configured without flipping the setting" do
+    self_paced = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "Self-paced Cohort",
+      start_date: Date.new(2027, 6, 1), cohort_type: :custom, status: :upcoming, course_delivery: "self_paced"
+    )
+    definitions = [
+      { "key" => "general", "label" => "Announcements", "visibility" => "cohort" },
+      { "key" => "staff", "label" => "Teaching team", "visibility" => "staff" }
+    ]
+
+    result = ClassTemplateChatProvisioner.new(cohort: self_paced, definitions: definitions, context: @context).call
+    assert result.needs_review?
+    assert_equal [ "self_paced_peer_space_disabled" ], result.issues.pluck("code")
+    assert_nil self_paced.reload.settings.dig("features", "self_paced_peer_space")
+
+    @settings.update!(features: @settings.features.merge("self_paced_peer_space" => true))
+    self_paced.update!(settings: { "features" => { "self_paced_peer_space" => true } })
+    assert_empty ClassTemplateChatProvisioner.review_issues(cohort: self_paced, workspace: result.workspace, definitions: definitions)
   end
 
   test "rejects disabled school, cross-school, non-admin, and legacy unscoped provisioning" do
@@ -242,27 +332,64 @@ class ClassTemplateChatProvisionerConcurrencyTest < ActiveSupport::TestCase
     assert results.all? { |r| r.issues.empty? }
   end
 
-  test "handles unique-constraint race as already-exists or visibility conflict without duplicates" do
-    workspace = Workspace.find_or_create_for_cohort!(@cohort, context: SchoolContext.for_school(@admin, @school.id), default_channels: false)
-    raced_match = workspace.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Matched race", visibility: :cohort, status: :active, position: 0)
-    raced_conflict = workspace.channels.create!(school_id: @school.id, cohort_id: @cohort.id, name: "Conflicting race", visibility: :cohort, status: :active, position: 1)
+  test "handles real database unique-index collisions via savepoint and continues provisioning without duplicates" do
+    context = SchoolContext.for_school(@admin, @school.id)
+    workspace = Workspace.find_or_create_for_cohort!(@cohort, context: context, default_channels: false)
+    school_id = @school.id
+    cohort_id = @cohort.id
+    workspace_id = workspace.id
 
-    provisioner = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: [], context: SchoolContext.for_school(@admin, @school.id))
-    created, conflict = provisioner.send(:create_channel, workspace, { key: "m", name: "Matched race", normalized_name: "matched race", visibility: "cohort", description: nil }, 2)
-    assert_nil created
-    assert_equal raced_match.id, conflict.id
+    raced_inserts = {
+      "Matched race" => { visibility: :cohort, position: 0 },
+      "Conflicting race" => { visibility: :cohort, position: 1 }
+    }
+    unique_violations = []
+    original_create_record = Channel.instance_method(:_create_record)
 
-    issues = []
-    channels = []
-    existing = []
-    provisioner.send(:reconcile_existing, conflict, { key: "m", name: "Matched race", visibility: "cohort" }, channels:, existing_channels: existing, issues:)
-    assert_empty issues
-    assert_equal [ raced_match.id ], existing.map(&:id)
+    Channel.define_method(:_create_record) do |*args, **kwargs, &block|
+      if (raced = raced_inserts.delete(name))
+        thread = Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection(prevent_permanent_checkout: true) do
+            Channel.create!(
+              school_id: school_id,
+              cohort_id: cohort_id,
+              workspace_id: workspace_id,
+              name: name,
+              visibility: raced.fetch(:visibility),
+              status: :active,
+              position: raced.fetch(:position)
+            )
+          end
+        end
+        thread.join
+      end
 
-    created2, conflict2 = provisioner.send(:create_channel, workspace, { key: "c", name: "Conflicting race", normalized_name: "conflicting race", visibility: "staff_only", description: nil }, 2)
-    assert_nil created2
-    assert_equal raced_conflict.id, conflict2.id
-    provisioner.send(:reconcile_existing, conflict2, { key: "c", name: "Conflicting race", visibility: "staff_only" }, channels:, existing_channels: existing, issues:)
-    assert_equal [ "visibility_conflict" ], issues.pluck("code")
+      begin
+        original_create_record.bind_call(self, *args, **kwargs, &block)
+      rescue ActiveRecord::RecordNotUnique
+        unique_violations << name
+        raise
+      end
+    end
+
+    definitions = [
+      { "key" => "match", "label" => "Matched race", "visibility" => "cohort" },
+      { "key" => "conflict", "label" => "Conflicting race", "visibility" => "staff" },
+      { "key" => "after", "label" => "After race", "visibility" => "cohort" }
+    ]
+
+    result = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: definitions, context: context).call
+
+    assert_equal [ "Matched race", "Conflicting race" ], unique_violations
+    assert_equal [ "Matched race" ], result.existing_channels.map(&:name)
+    assert_equal [ "After race" ], result.created_channels.map(&:name)
+    assert_equal [ "visibility_conflict" ], result.issues.pluck("code")
+    assert_equal [
+      [ "Matched race", "cohort" ],
+      [ "Conflicting race", "cohort" ],
+      [ "After race", "cohort" ]
+    ], workspace.channels.reload.ordered.pluck(:name, :visibility)
+  ensure
+    Channel.define_method(:_create_record, original_create_record) if original_create_record
   end
 end

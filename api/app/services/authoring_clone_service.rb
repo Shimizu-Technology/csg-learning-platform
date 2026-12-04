@@ -38,6 +38,10 @@ class AuthoringCloneService
         end
         raise ActiveRecord::RecordNotFound unless record
 
+        if @kind == "class_template" && record.workspace.nil? && record.class_setup_snapshot.present?
+          ClassTemplateChatProvisioner.new(cohort: record, definitions: :from_snapshot, context: @context).call
+        end
+
         return Result.new(record: record, replayed: true)
       end
       raise Invalid, "Name is required" if @attributes["name"].to_s.strip.blank?

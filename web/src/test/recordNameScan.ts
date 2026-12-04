@@ -22,6 +22,7 @@ const RECEIVER_NAMES: Array<[RegExp, Set<string>]> = [
   [/^(mod|module)$/, new Set(['name', 'title'])],
   [/^(lesson|next_lesson|prev_lesson|nextLesson)$/, new Set(['title'])],
   [/^(student|learner|selectedStudent)$/, new Set(['full_name'])],
+  [/^(channel|selectedChannel)$/, new Set(['name'])],
 ]
 
 const LINKS = new Set(['RecordLink', 'Link', 'LinkButton', 'PreviewLink', 'NavLink', 'a'])

@@ -14,6 +14,12 @@ class ClassTemplateChatProvisioner
     "staff_only" => "staff only"
   }.freeze
 
+  Extraction = Data.define(:definitions, :issues) do
+    def needs_review?
+      issues.any?
+    end
+  end
+
   Result = Data.define(:workspace, :channels, :created_channels, :existing_channels, :issues) do
     def needs_review?
       issues.any?
@@ -21,28 +27,204 @@ class ClassTemplateChatProvisioner
   end
 
   def self.definitions_from_cohort(source_cohort)
-    return [] unless source_cohort
+    return Extraction.new(definitions: [], issues: []) unless source_cohort
 
     snapshot_chat = source_cohort.class_setup_snapshot&.dig("applied_defaults", "chat")
-    return snapshot_chat if snapshot_chat.is_a?(Array) && snapshot_chat.any?
-
+    snapshot_rows = snapshot_chat.is_a?(Array) && snapshot_chat.any? ? snapshot_chat : nil
     workspace = source_cohort.workspace
-    return [] unless workspace
 
-    workspace.channels.active.ordered.each_with_index.map do |channel, index|
-      {
-        "key" => channel.name.to_s.parameterize.presence || "channel-#{index + 1}",
-        "label" => channel.name,
-        "visibility" => channel.staff_only? ? "staff" : "cohort",
-        "description" => channel.description
-      }.compact
+    unless workspace
+      return Extraction.new(definitions: snapshot_rows ? snapshot_rows.deep_dup : [], issues: [])
     end
+
+    all_channels = workspace.channels.ordered.to_a
+    channels_by_lower = all_channels.group_by { |channel| channel.name.downcase }
+    definitions = []
+    issues = []
+
+    if snapshot_rows.nil?
+      extract_from_workspace_only(channels_by_lower, definitions:, issues:)
+      return Extraction.new(definitions: definitions, issues: issues)
+    end
+
+    extract_reconciling_snapshot(channels_by_lower, snapshot_rows, definitions:, issues:)
+    Extraction.new(definitions: definitions, issues: issues)
+  end
+
+  def self.review_issues(cohort:, workspace: :lookup, definitions: :from_snapshot)
+    return [] unless cohort
+    return [] if AppReviewIsolation.cohort?(cohort)
+
+    resolved_workspace = workspace == :lookup ? Workspace.find_by(school_id: cohort.school_id, cohort_id: cohort.id) : workspace
+    new(cohort: cohort, definitions: definitions, context: nil).review_issues(workspace: resolved_workspace)
+  end
+
+  def self.extract_from_workspace_only(channels_by_lower, definitions:, issues:)
+    index = 0
+    channels_by_lower.each_value do |group|
+      active_group = group.select(&:active?)
+      next if active_group.empty?
+
+      if active_group.size > 1
+        issues << build_issue(
+          code: "source_name_conflict",
+          key: "chat:source_conflict:#{channel_key(active_group.first, nil, index)}",
+          label: active_group.first.name,
+          reason: "Source cohort has multiple active conversations matching \"#{active_group.first.name}\" ignoring capitalization; review before copying."
+        )
+        next
+      end
+
+      index += 1
+      definitions << channel_to_definition(active_group.first, key: channel_key(active_group.first, nil, index))
+    end
+  end
+  private_class_method :extract_from_workspace_only
+
+  def self.extract_reconciling_snapshot(channels_by_lower, snapshot_rows, definitions:, issues:)
+    snapshot_by_lower = {}
+    snapshot_rows.each do |raw_row|
+      row = raw_row.is_a?(Hash) ? raw_row.stringify_keys : {}
+      name = (row["label"] || row["name"]).to_s.strip
+      next if name.blank?
+
+      (snapshot_by_lower[name.downcase] ||= []) << row
+    end
+
+    missing_staff_snapshot = snapshot_by_lower.any? do |lower, rows|
+      !channels_by_lower.key?(lower) && rows.any? { |row| VISIBILITIES[row["visibility"].to_s.strip] == "staff_only" }
+    end
+
+    matched_lowers = Set.new
+    index = 0
+
+    channels_by_lower.each do |lower, group|
+      snap_group = snapshot_by_lower[lower]
+      matched_lowers << lower if snap_group
+
+      if group.size > 1
+        issues << build_issue(
+          code: "source_name_conflict",
+          key: "chat:source_conflict:#{channel_key(group.first, snap_group&.first, index + 1)}",
+          label: group.first.name,
+          reason: "Source cohort has multiple conversations matching \"#{group.first.name}\" ignoring capitalization; review before copying."
+        )
+        next
+      end
+
+      channel = group.first
+      if channel.archived?
+        if snap_group
+          issues << build_issue(
+            code: "source_channel_archived",
+            key: "chat:source_archived:#{channel_key(channel, snap_group.first, index + 1)}",
+            label: channel.name,
+            reason: "Source conversation \"#{channel.name}\" was archived after setup and was not copied."
+          )
+        end
+        next
+      end
+
+      index += 1
+      key = channel_key(channel, snap_group&.first, index)
+      current_vis = channel.staff_only? ? "staff" : "cohort"
+
+      if snap_group.nil?
+        issues << build_issue(
+          code: "source_channel_added",
+          key: "chat:source_added:#{key}",
+          label: channel.name,
+          reason: "Source conversation \"#{channel.name}\" was added or renamed after setup; review before copying."
+        )
+        # Never risk copying a renamed staff-only channel as learner-visible.
+        definitions << channel_to_definition(channel, key: key) unless channel.cohort? && missing_staff_snapshot
+        next
+      end
+
+      snap_visibilities = snap_group.map { |row| VISIBILITIES[row["visibility"].to_s.strip] }.compact.uniq
+      if snap_visibilities.size != 1
+        issues << build_issue(
+          code: "source_visibility_conflict",
+          key: "chat:source_conflict:#{key}",
+          label: channel.name,
+          reason: "Source conversation \"#{channel.name}\" has ambiguous visibility in setup defaults; review before copying."
+        )
+        next
+      end
+
+      snap_visibility = snap_visibilities.first
+      if snap_visibility != channel.visibility
+        issues << build_issue(
+          code: "source_visibility_conflict",
+          key: "chat:source_conflict:#{key}",
+          label: channel.name,
+          reason: "Source conversation \"#{channel.name}\" is currently #{VISIBILITY_LABELS.fetch(channel.visibility)} but setup defaults had #{VISIBILITY_LABELS.fetch(snap_visibility)}; review before copying."
+        )
+        # Never widen visibility: keep a narrowed staff-only channel as staff-only,
+        # and omit a widened learner-visible channel until staff reviews.
+        definitions << channel_to_definition(channel, key: key) if current_vis == "staff"
+        next
+      end
+
+      snap_label = (snap_group.first["label"] || snap_group.first["name"]).to_s.strip
+      if snap_label != channel.name
+        issues << build_issue(
+          code: "source_name_changed",
+          key: "chat:source_name:#{key}",
+          label: channel.name,
+          reason: "Source conversation \"#{snap_label}\" was renamed to \"#{channel.name}\" after setup; review the updated name."
+        )
+      end
+
+      definitions << channel_to_definition(channel, key: key)
+    end
+
+    snapshot_by_lower.each do |lower, rows|
+      next if matched_lowers.include?(lower)
+
+      row = rows.first
+      label = (row["label"] || row["name"]).to_s.strip
+      key = row["key"].to_s.strip.presence || label.parameterize.presence || "channel"
+      issues << build_issue(
+        code: "source_channel_missing",
+        key: "chat:source_missing:#{key}",
+        label: label,
+        reason: "Source conversation \"#{label}\" from setup defaults no longer exists under that name and was not copied."
+      )
+    end
+  end
+  private_class_method :extract_reconciling_snapshot
+
+  def self.channel_key(channel, snap_row, fallback_index)
+    snap_key = snap_row&.dig("key").to_s.strip.presence
+    snap_key || channel.name.to_s.parameterize.presence || "channel-#{fallback_index}"
+  end
+  private_class_method :channel_key
+
+  def self.channel_to_definition(channel, key:)
+    {
+      "key" => key,
+      "label" => channel.name,
+      "visibility" => channel.staff_only? ? "staff" : "cohort",
+      "description" => channel.description
+    }.compact
+  end
+  private_class_method :channel_to_definition
+
+  def self.build_issue(code:, key:, label:, reason:)
+    { "code" => code, "key" => key, "label" => label, "reason" => reason }
   end
 
   def initialize(cohort:, definitions: :from_snapshot, context: SchoolContext.current)
     @cohort = cohort
     @context = context
-    @raw_definitions = definitions == :from_snapshot ? cohort.class_setup_snapshot&.dig("applied_defaults", "chat") : definitions
+    if definitions.is_a?(Extraction)
+      @raw_definitions = definitions.definitions
+      @preflight_issues = definitions.issues.dup
+    else
+      @raw_definitions = definitions == :from_snapshot ? cohort.class_setup_snapshot&.dig("applied_defaults", "chat") : definitions
+      @preflight_issues = []
+    end
   end
 
   def call
@@ -53,38 +235,42 @@ class ClassTemplateChatProvisioner
       workspace = Workspace.find_or_create_for_cohort!(@cohort, context: @context, default_channels: false)
       workspace.lock!("FOR NO KEY UPDATE")
 
-      issues = []
+      issues = @preflight_issues.dup
       entries = parse_definitions(issues)
-      return Result.new(workspace: workspace, channels: [], created_channels: [], existing_channels: [], issues: issues) if entries.empty?
+      if entries.empty?
+        append_self_paced_peer_space_issue(issues, workspace: workspace, entries: entries)
+        return Result.new(workspace: workspace, channels: [], created_channels: [], existing_channels: [], issues: issues)
+      end
 
       channels = []
       created_channels = []
       existing_channels = []
-      existing_channels_list = workspace.channels.to_a
-      existing_by_name = existing_channels_list.index_by(&:name)
-      existing_by_lower = existing_channels_list.index_by { |channel| channel.name.downcase }
+      existing_channels_list = workspace.channels.ordered.to_a
+      existing_by_lower = existing_channels_list.group_by { |channel| channel.name.downcase }
       next_position = (existing_channels_list.map(&:position).max || -1) + 1
 
       entries.each do |entry|
-        existing = existing_by_name[entry[:name]] || existing_by_lower[entry[:normalized_name]]
-        if existing
-          reconcile_existing(existing, entry, channels:, existing_channels:, issues:)
+        matches = existing_by_lower[entry[:normalized_name]] || []
+        if matches.any?
+          reconcile_group(matches, entry, channels:, existing_channels:, issues:)
           next
         end
 
-        channel, conflict_existing = create_channel(workspace, entry, next_position)
+        channel, conflict_matches = create_channel(workspace, entry, next_position)
         if channel
           next_position += 1
-          existing_by_name[channel.name] = channel
-          existing_by_lower[channel.name.downcase] = channel
+          (existing_by_lower[channel.name.downcase] ||= []) << channel
           created_channels << channel
           channels << channel
-        elsif conflict_existing
-          existing_by_name[conflict_existing.name] = conflict_existing
-          existing_by_lower[conflict_existing.name.downcase] = conflict_existing
-          reconcile_existing(conflict_existing, entry, channels:, existing_channels:, issues:)
+        elsif conflict_matches.any?
+          max_conflict_position = conflict_matches.map(&:position).max
+          next_position = [ next_position, max_conflict_position + 1 ].max if max_conflict_position
+          existing_by_lower[entry[:normalized_name]] = conflict_matches
+          reconcile_group(conflict_matches, entry, channels:, existing_channels:, issues:)
         end
       end
+
+      append_self_paced_peer_space_issue(issues, workspace: workspace, entries: entries)
 
       Result.new(
         workspace: workspace,
@@ -94,6 +280,41 @@ class ClassTemplateChatProvisioner
         issues: issues
       )
     end
+  end
+
+  def review_issues(workspace:)
+    issues = @preflight_issues.dup
+    entries = parse_definitions(issues)
+
+    if entries.any?
+      if workspace.nil?
+        issues << build_issue(
+          code: "not_provisioned",
+          key: "chat:not_provisioned",
+          label: "Class chat conversations",
+          reason: "Class chat conversations have not been provisioned for this draft yet."
+        )
+      else
+        existing_by_lower = workspace.channels.where(school_id: @cohort.school_id).ordered.to_a
+          .group_by { |channel| channel.name.downcase }
+        entries.each do |entry|
+          matches = existing_by_lower[entry[:normalized_name]] || []
+          if matches.empty?
+            issues << build_issue(
+              code: "missing_channel",
+              key: "chat:missing:#{entry[:key]}",
+              label: entry[:name],
+              reason: "Configured conversation \"#{entry[:name]}\" has not been created in Class chat yet."
+            )
+          else
+            reconcile_group(matches, entry, channels: [], existing_channels: [], issues: issues)
+          end
+        end
+      end
+    end
+
+    append_self_paced_peer_space_issue(issues, workspace: workspace, entries: entries)
+    issues
   end
 
   private
@@ -118,12 +339,14 @@ class ClassTemplateChatProvisioner
 
   def parse_definitions(issues)
     unless @raw_definitions.is_a?(Array) && @raw_definitions.any?
-      issues << build_issue(
-        code: "missing_defaults",
-        key: "chat:missing",
-        label: "Class chat conversations",
-        reason: "No Class chat conversations are configured on this template."
-      )
+      if @preflight_issues.empty?
+        issues << build_issue(
+          code: "missing_defaults",
+          key: "chat:missing",
+          label: "Class chat conversations",
+          reason: "No Class chat conversations are configured on this template."
+        )
+      end
       return []
     end
 
@@ -218,19 +441,39 @@ class ClassTemplateChatProvisioner
         position: position
       )
     end
-    [ channel, nil ]
+    [ channel, [] ]
   rescue ActiveRecord::RecordNotUnique
-    existing = workspace.channels.find_by(name: entry[:name])
-    raise unless existing
+    existing = workspace.channels.where("LOWER(name) = ?", entry[:normalized_name]).ordered.to_a
+    raise if existing.empty?
 
     [ nil, existing ]
   rescue ActiveRecord::RecordInvalid => error
     raise unless error.record.errors.of_kind?(:name, :taken)
 
-    existing = workspace.channels.find_by(name: entry[:name])
-    raise unless existing
+    existing = workspace.channels.where("LOWER(name) = ?", entry[:normalized_name]).ordered.to_a
+    raise if existing.empty?
 
     [ nil, existing ]
+  end
+
+  def reconcile_group(matches, entry, channels:, existing_channels:, issues:)
+    if matches.size > 1
+      has_visibility_mismatch = matches.any? { |channel| channel.visibility != entry[:visibility] }
+      code = has_visibility_mismatch ? "visibility_conflict" : "name_case_conflict"
+      details = matches.map do |channel|
+        state = channel.archived? ? "archived" : VISIBILITY_LABELS.fetch(channel.visibility)
+        "\"#{channel.name}\" (#{state})"
+      end.join(", ")
+      issues << build_issue(
+        code: code,
+        key: "chat:conflict:#{entry[:key]}",
+        label: entry[:name],
+        reason: "Multiple conversations match \"#{entry[:name]}\" ignoring capitalization (#{details}); review and resolve the conflict."
+      )
+      return
+    end
+
+    reconcile_existing(matches.first, entry, channels:, existing_channels:, issues:)
   end
 
   def reconcile_existing(existing, entry, channels:, existing_channels:, issues:)
@@ -261,7 +504,27 @@ class ClassTemplateChatProvisioner
     end
   end
 
+  def append_self_paced_peer_space_issue(issues, workspace:, entries:)
+    return unless @cohort&.self_paced?
+
+    has_learner_channel = workspace ? workspace.channels.where(school_id: @cohort.school_id).active.cohort.exists? : false
+    has_learner_default = entries.any? { |entry| entry[:visibility] == "cohort" }
+    return unless has_learner_channel || has_learner_default
+
+    school_features = FeatureSwitches.for_school_id(@cohort.school_id)
+    features = FeatureSwitches.for(cohort: @cohort, school: school_features)
+    return unless features["class_channels"] == true
+    return if Channel.self_paced_peer_space_enabled?(@cohort, school: school_features)
+
+    issues << build_issue(
+      code: "self_paced_peer_space_disabled",
+      key: "chat:self_paced_peer_space",
+      label: "Course community (self-paced)",
+      reason: "Learners can't see Class chat until peer space is turned on for this self-paced cohort."
+    )
+  end
+
   def build_issue(code:, key:, label:, reason:)
-    { "code" => code, "key" => key, "label" => label, "reason" => reason }
+    self.class.build_issue(code:, key:, label:, reason:)
   end
 end

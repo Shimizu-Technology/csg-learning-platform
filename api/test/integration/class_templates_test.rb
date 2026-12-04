@@ -457,6 +457,10 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     assert_response :created
     OpenapiContract.validate_request!(request)
     conflict_setup = response.parsed_body.dig("clone", "class_setup")
+    conflict_cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    assert_not conflict_cohort.class_setup_snapshot.key?("chat_issues")
+    assert_equal %w[applied_defaults confirmed_staff dates meetings setup_needed source time_zone],
+      conflict_cohort.class_setup_snapshot.keys.sort
     assert_equal [ "Q&A", "Mentors" ], conflict_setup.dig("chat", "channels").pluck("name")
     assert_equal %w[cohort staff_only], conflict_setup.dig("chat", "channels").pluck("visibility")
     assert_equal %w[duplicate_name_visibility_conflict duplicate_name], conflict_setup.dig("chat", "issues").pluck("code")
@@ -484,6 +488,106 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     cohort = Cohort.find(response.parsed_body.dig("cohort", "id"))
     assert_equal [ "Class Chat" ], cohort.workspace.channels.pluck(:name)
     assert_equal [ "cohort" ], cohort.workspace.channels.pluck(:visibility)
+  end
+
+  test "self-paced drafts report peer-space review issue without flipping opt-in while guided drafts allow learner access" do
+    SchoolCommunityPolicy.create!(
+      school: @school, version: "2026-12-01",
+      privacy_url: "https://template-school.example.test/privacy",
+      terms_url: "https://template-school.example.test/terms",
+      deletion_url: "https://template-school.example.test/account-deletion"
+    )
+    guided_student = member(@school, :student, "guided-learner")
+    self_paced_student = member(@school, :student, "self-paced-learner")
+    [ guided_student, self_paced_student ].each do |participant|
+      post "/api/v1/community_policy/accept", params: { accepted: true, version: "2026-12-01" },
+        headers: auth(user: participant), as: :json
+      assert_response :ok
+    end
+
+    base = @defaults.merge(sessions: [], meetings: nil, roles: [], date_inputs: [], require_end_date: false)
+    guided_template = create_template(defaults: base.merge(course_delivery: "guided"))
+    create_draft(guided_template, client_request_id: "guided-chat-draft", name: "Guided Chat Draft")
+    assert_response :created
+    guided_setup = response.parsed_body.dig("clone", "class_setup")
+    assert_empty guided_setup.dig("chat", "issues")
+    guided_cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    guided_cohort.enrollments.create!(school_id: @school.id, user: guided_student, status: :active)
+    guided_channel = guided_cohort.workspace.channels.find_by!(name: "Announcements")
+
+    get "/api/v1/channels", headers: auth(user: guided_student)
+    assert_response :ok
+    assert_equal [ "Announcements" ], response.parsed_body.fetch("channels").pluck("name")
+    get "/api/v1/channels/#{guided_channel.id}", headers: auth(user: guided_student)
+    assert_response :ok
+
+    self_paced_template = create_template(defaults: base.merge(course_delivery: "self_paced"))
+    create_draft(self_paced_template, client_request_id: "self-paced-chat-draft", name: "Self-paced Chat Draft")
+    assert_response :created
+    OpenapiContract.validate_request!(request)
+    self_paced_setup = response.parsed_body.dig("clone", "class_setup")
+    assert_equal [ "self_paced_peer_space_disabled" ], self_paced_setup.dig("chat", "issues").pluck("code")
+    assert_includes self_paced_setup.fetch("setup_needed").pluck("key"), "chat:self_paced_peer_space"
+
+    self_paced_cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    assert_nil self_paced_cohort.settings.dig("features", "self_paced_peer_space")
+    assert_not self_paced_cohort.class_setup_snapshot.key?("chat_issues")
+    self_paced_cohort.enrollments.create!(school_id: @school.id, user: self_paced_student, status: :active)
+    self_paced_channel = self_paced_cohort.workspace.channels.find_by!(name: "Announcements")
+    self_paced_staff_channel = self_paced_cohort.workspace.channels.find_by!(name: "Teaching team")
+
+    get "/api/v1/channels", headers: auth(user: self_paced_student)
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("channels")
+    get "/api/v1/channels/#{self_paced_channel.id}", headers: auth(user: self_paced_student)
+    assert_response :forbidden
+
+    @school_settings.update!(features: @school_settings.features.merge("self_paced_peer_space" => true))
+    self_paced_cohort.update!(settings: self_paced_cohort.settings.deep_merge("features" => { "self_paced_peer_space" => true }))
+
+    get "/api/v1/channels", headers: auth(user: self_paced_student)
+    assert_response :ok
+    assert_equal [ "Announcements" ], response.parsed_body.fetch("channels").pluck("name")
+    get "/api/v1/channels/#{self_paced_channel.id}", headers: auth(user: self_paced_student)
+    assert_response :ok
+    get "/api/v1/channels/#{self_paced_staff_channel.id}", headers: auth(user: self_paced_student)
+    assert_response :forbidden
+    assert_empty ClassTemplateCohortSetup.summary(self_paced_cohort).dig(:chat, :issues)
+  end
+
+  test "pre-cutover receipt replay idempotently provisions missing Class chat conversations" do
+    template = create_template
+    create_draft(template, client_request_id: "pre-cutover-replay", name: "Pre-cutover Draft")
+    assert_response :created
+    cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+
+    # Simulate a B3-01-created draft with configured chat defaults, a receipt, and no workspace yet.
+    cohort.workspace.destroy!
+    assert_nil cohort.reload.workspace
+
+    pre_summary = ClassTemplateCohortSetup.summary(cohort)
+    assert_empty pre_summary.dig(:chat, :channels)
+    assert_equal [ "not_provisioned" ], pre_summary.dig(:chat, :issues).pluck("code")
+    assert_includes pre_summary.fetch(:setup_needed).pluck("key"), "chat:not_provisioned"
+
+    assert_difference "Workspace.count", 1 do
+      assert_difference "Channel.count", 2 do
+        create_draft(template, client_request_id: "pre-cutover-replay", name: "Pre-cutover Draft")
+        assert_response :ok
+        OpenapiContract.validate_request!(request)
+      end
+    end
+
+    assert_equal true, response.parsed_body.fetch("replayed")
+    assert_equal [ "Announcements", "Teaching team" ], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("name")
+    assert_equal %w[cohort staff_only], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("visibility")
+    assert_empty response.parsed_body.dig("clone", "class_setup", "chat", "issues")
+
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(template, client_request_id: "pre-cutover-replay", name: "Pre-cutover Draft")
+      assert_response :ok
+      assert_equal true, response.parsed_body.fetch("replayed")
+    end
   end
 
   private

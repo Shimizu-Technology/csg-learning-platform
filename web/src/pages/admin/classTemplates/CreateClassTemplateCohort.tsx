@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Modal } from '../../../components/shared/Modal'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
+import { RecordLink } from '../../../components/shared/RecordLink'
 import { Button } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
 import { formatDateTimeRange, formatShortDate } from '../../../lib/format'
@@ -55,7 +56,7 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
       {created ? (
         <div className="space-y-5">
           <p ref={resultSummary} tabIndex={-1} className="text-sm text-ink-secondary"><strong className="break-words">{created.name}</strong> starts with an empty roster.</p>
-          {created.class_setup && <DraftSetupSummary setup={created.class_setup} />}
+          {created.class_setup && <DraftSetupSummary cohortId={created.id} cohortName={created.name} setup={created.class_setup} />}
           <Button onClick={() => void onCloned(created)}>Open cohort</Button>
         </div>
       ) : !library ? (
@@ -83,7 +84,7 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
   )
 }
 
-function findChatPreviewIssues(chat: Defaults['chat']): string[] {
+function findChatPreviewIssues(chat: Defaults['chat'], courseDelivery: Defaults['course_delivery']): string[] {
   if (chat.length === 0) {
     return ['No Class chat conversations are configured on this template. Missing defaults will be flagged for review.']
   }
@@ -107,6 +108,9 @@ function findChatPreviewIssues(chat: Defaults['chat']): string[] {
       warnings.push(`Duplicate conversation name "${label}" will create one conversation and be flagged for review.`)
     }
   }
+  if (courseDelivery === 'self_paced' && chat.some(row => row.visibility === 'cohort')) {
+    warnings.push("Learners can't see Class chat until peer space is turned on in cohort settings for this self-paced cohort.")
+  }
   return warnings
 }
 
@@ -128,7 +132,7 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
   const inFlight = useRef(false)
   const defaults = template.defaults
   const hasStaff = Object.values(staff).some(Boolean)
-  const chatPreviewIssues = findChatPreviewIssues(defaults.chat)
+  const chatPreviewIssues = findChatPreviewIssues(defaults.chat, defaults.course_delivery)
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -229,7 +233,7 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
   )
 }
 
-function DraftSetupSummary({ setup }: { setup: DraftSetup }) {
+function DraftSetupSummary({ cohortId, cohortName, setup }: { cohortId: number; cohortName: string; setup: DraftSetup }) {
   return (
     <div className="space-y-4 text-sm text-ink-secondary">
       <p>From <strong className="break-words">{setup.source.name}</strong>, version {setup.source.version}.</p>
@@ -257,8 +261,16 @@ function DraftSetupSummary({ setup }: { setup: DraftSetup }) {
           {setup.chat.channels.length > 0 && (
             <ul className="divide-y divide-line rounded-xl border border-line">
               {setup.chat.channels.map(channel => (
-                <li key={channel.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <span className="min-w-0 break-words font-semibold text-ink">{channel.name}</span>
+                <li key={channel.id} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-3 py-1">
+                  <RecordLink
+                    record={{ type: 'channel', id: channel.id, view: 'record' }}
+                    returnLabel={cohortName}
+                    variant="plain"
+                    touchTarget
+                    className="min-w-0 break-words font-semibold text-ink"
+                  >
+                    {channel.name}
+                  </RecordLink>
                   <span className="text-xs font-medium text-ink-secondary">
                     {channel.visibility === 'staff_only' ? 'Staff only' : 'Learners and staff'}
                   </span>
@@ -270,7 +282,23 @@ function DraftSetupSummary({ setup }: { setup: DraftSetup }) {
             <div role="status" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-warning-ink">
               <p className="font-semibold">Class chat needs review</p>
               <ul className="mt-1 list-disc space-y-1 break-words pl-5">
-                {setup.chat.issues.map(issue => <li key={issue.key}>{issue.reason}</li>)}
+                {setup.chat.issues.map(issue => (
+                  <li key={issue.key}>
+                    <span>{issue.reason}</span>
+                    {issue.code === 'self_paced_peer_space_disabled' && (
+                      <span className="block">
+                        <RecordLink
+                          record={{ type: 'cohort', id: cohortId, tab: 'settings' }}
+                          variant="app"
+                          touchTarget
+                          className="font-semibold"
+                        >
+                          Open cohort settings
+                        </RecordLink>
+                      </span>
+                    )}
+                  </li>
+                ))}
               </ul>
             </div>
           )}
