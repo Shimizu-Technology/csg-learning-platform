@@ -2,6 +2,10 @@ class CohortModuleSchedule < ApplicationRecord
   include TeachingSpineOwnership
   teaching_spine_parent :cohort
 
+  # Lock order (Cohort -> Enrollment, matching CurriculumCopyForCohort):
+  # lock the parent Cohort FOR NO KEY UPDATE on create before
+  # preserve_missing_paused_libraries locks paused enrollments.
+  before_save :lock_parent_cohort_for_insert, if: :new_record?, prepend: true
   before_save :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries
@@ -18,6 +22,12 @@ class CohortModuleSchedule < ApplicationRecord
   validate :start_date_matches_module_schedule
 
   private
+
+  def lock_parent_cohort_for_insert
+    return if cohort_id.blank?
+
+    Cohort.where(id: cohort_id).lock("FOR NO KEY UPDATE").pick(:id)
+  end
 
   def start_date_matches_module_schedule
     return if start_date.blank? || curriculum_module.blank?

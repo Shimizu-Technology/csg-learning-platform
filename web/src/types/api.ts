@@ -1387,3 +1387,13 @@ export type QuietWindow = { days: number[]; start_time: string; end_time: string
 
 export type CalendarSubscriptionStatus = components['schemas']['CalendarSubscriptionStatus'];
 export type CalendarSubscriptionLink = components['schemas']['CalendarSubscriptionLink'];
+
+export type LearningSkipDateItem = components['schemas']['LearningSkipDateItem'];
+export type LearningSkipDateCohortProjection = components['schemas']['LearningSkipDateCohortProjection'];
+export type LearningSkipDateModuleProjection = components['schemas']['LearningSkipDateModuleProjection'];
+export type LearningSkipDateConflict = components['schemas']['LearningSkipDateConflict'];
+export type LearningSkipDateShorteningWarning = components['schemas']['LearningSkipDateShorteningWarning'];
+export type LearningSkipDateSummary = components['schemas']['LearningSkipDateSummary'];
+export type LearningSkipDatesIndexResponse = components['schemas']['LearningSkipDatesIndexResponse'];
+export type LearningSkipDatesPreviewResponse = components['schemas']['LearningSkipDatesPreviewResponse'];
+export type LearningSkipDatesApplyResponse = components['schemas']['LearningSkipDatesApplyResponse'];

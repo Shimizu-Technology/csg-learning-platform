@@ -56,6 +56,8 @@ class Cohort < ApplicationRecord
   has_many :direct_conversations, dependent: :destroy
   has_many :cohort_module_schedules, dependent: :destroy
   has_many :cohort_module_submission_windows, dependent: :destroy
+  has_many :learning_skip_dates, dependent: :destroy
+  has_many :cohort_learning_date_adjustments, dependent: :destroy
   has_many :office_hours, dependent: :destroy
   has_many :cohort_setup_session_drafts # Removed by the cohort foreign key.
   has_one :private_meeting_config, dependent: :restrict_with_error

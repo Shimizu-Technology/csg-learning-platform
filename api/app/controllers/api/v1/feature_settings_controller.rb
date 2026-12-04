@@ -37,16 +37,24 @@ module Api
         if !context && features.delete("calendar_subscriptions") == true
           raise ArgumentError, "School-only features require an activated school"
         end
+        if !context && features.delete("learning_skip_dates") == true
+          raise ArgumentError, "School-only features require an activated school"
+        end
         if !context && features.key?("class_templates")
           raise ArgumentError, "Class templates can only be configured for an active school"
         end
         if FeatureSwitches::OWNER_ENABLE_ONLY.any? { |key| features[key] == true } && !PlatformOwner.granted_to?(current_user)
-          return render_forbidden("Only the platform owner can turn on this feature during rollout.", code: "feature_rollout_restricted")
+          return render_forbidden("Not available for schools yet.", code: "feature_rollout_restricted")
         end
         FeatureSwitches.validate!(features)
+
         cohort_email_switch = CohortEmails::Gate::SWITCH
         cohort_email_requested = features.key?(cohort_email_switch)
         cohort_email_enabled = features.delete(cohort_email_switch)
+        if !SchoolContext.enabled? && (features.keys & FeatureSwitches::SCHOOL_ONLY).any? { |key| features[key] == true }
+          raise ArgumentError, "School-only features require an activated school"
+        end
+        FeatureSwitches::SCHOOL_ONLY.each { |key| features.delete(key) } unless SchoolContext.enabled?
         attendance_keys = cohort ? AttendanceSettings::COHORT_KEYS : AttendanceSettings::SCHOOL_KEYS
         attendance = params.permit(*attendance_keys).to_h
         if attendance_keys.any? { |key| params.key?(key) && !attendance.key?(key) }

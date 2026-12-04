@@ -1,6 +1,7 @@
 class CurriculumModule < ApplicationRecord
   include CurriculumOwnership
 
+  before_create :lock_parent_curriculum_for_insert, prepend: true
   before_update :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries
@@ -156,6 +157,12 @@ class CurriculumModule < ApplicationRecord
   end
 
   private
+
+  def lock_parent_curriculum_for_insert
+    return if curriculum_id.blank?
+
+    Curriculum.where(id: curriculum_id).lock("FOR NO KEY UPDATE").pick(:id)
+  end
 
   def preserve_learner_data
     # Lock referenced parents before checking evidence. Concurrent FK inserts

@@ -19,7 +19,7 @@ class FeatureRolloutRestrictionsTest < ActionDispatch::IntegrationTest
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
-  %w[calendar_subscriptions class_templates].each do |key|
+  %w[calendar_subscriptions class_templates learning_skip_dates].each do |key|
     test "school admin cannot enable #{key} or create a settings row" do
       assert_no_difference [ "SchoolSetting.count", "FeatureSwitchChange.count" ] do
         patch_settings(@admin, features: { key => true })
@@ -78,6 +78,6 @@ class FeatureRolloutRestrictionsTest < ActionDispatch::IntegrationTest
   def assert_rollout_restricted
     assert_response :forbidden
     assert_equal "feature_rollout_restricted", response.parsed_body.fetch("code")
-    assert_match(/Only the platform owner/, response.parsed_body.fetch("error"))
+    assert_equal("Not available for schools yet.", response.parsed_body.fetch("error"))
   end
 end

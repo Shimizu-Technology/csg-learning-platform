@@ -108,7 +108,23 @@ module Api
         end
         return if performed?
 
-        ActiveRecord::Base.transaction do
+        s3_video_key = params[:s3_video_key].presence
+
+        ApplicationRecord.transaction do
+          # Lock order (Curriculum.lock_for_content!): verify and take the
+          # hosted video key's transaction-scoped advisory lock before inserting
+          # the lesson (whose before_create takes CurriculumModule FOR NO KEY
+          # UPDATE), matching LessonDuplicate, ContentBlocksController, and
+          # LessonBlockEditor.
+          verified_video_key = if s3_video_key.present?
+            problem = S3ObjectCleanup.verify_attachment(s3_video_key, context: current_school_context)
+            if problem
+              render json: { errors: [ "S3 video key #{problem}" ] }, status: :unprocessable_entity
+              raise ActiveRecord::Rollback
+            end
+            s3_video_key
+          end
+
           position = @module.all_lessons.where(archived_at: nil, release_day: params[:release_day].to_i).maximum(:position).to_i + 1
           submission_type = normalized_submission_type_for_create
           requires_submission = submission_type != "manual_complete"
@@ -128,18 +144,19 @@ module Api
           # Reserve the video block while a direct-to-S3 upload is still in
           # flight. The browser can create the exercise before the upload
           # finishes, then attach the resulting key to this stable row.
-          if params[:video_url].present? || params[:s3_video_key].present? || pending_video_upload?
+          if params[:video_url].present? || s3_video_key.present? || pending_video_upload?
             block_pos += 1
             @lesson.content_blocks.create!(
               block_type: :video,
               position: block_pos,
               title: params[:title],
               video_url: params[:video_url].presence,
-              s3_video_key: params[:s3_video_key].presence,
+              s3_video_key: s3_video_key,
+              verified_s3_video_key: verified_video_key,
               s3_video_content_type: s3_video_content_type,
               s3_video_size: params[:s3_video_size].presence,
-              s3_video_uploaded_by: params[:s3_video_key].present? ? current_user : nil,
-              s3_video_uploaded_at: params[:s3_video_key].present? ? Time.current : nil
+              s3_video_uploaded_by: s3_video_key.present? ? current_user : nil,
+              s3_video_uploaded_at: s3_video_key.present? ? Time.current : nil
             )
           end
 
