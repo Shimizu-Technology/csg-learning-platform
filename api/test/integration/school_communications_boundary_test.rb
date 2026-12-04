@@ -630,7 +630,7 @@ class SchoolCommunicationsBoundaryTest < ActionDispatch::IntegrationTest
   test "an assigned instructor can disable dictation for one class and learner requests use that class" do
     other_class = Cohort.create!(name: "Second CSG Cohort", curriculum: @csg_curriculum, school_id: @csg.id,
       start_date: Date.current - 3, status: :active)
-    other_class.enrollments.create!(user: @csg_student, school_id: @csg.id, curriculum: @csg_curriculum, status: :active)
+    other_class.enrollments.create!(user: @csg_student, school_id: @csg.id, curriculum_id: @csg_curriculum.id, status: :active)
 
     patch "/api/v1/cohorts/#{other_class.id}/feature_settings",
       params: { features: { voice_dictation: false } }, headers: auth(@csg_teacher, "csg"), as: :json
