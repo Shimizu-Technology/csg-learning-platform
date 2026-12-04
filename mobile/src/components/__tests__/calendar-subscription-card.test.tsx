@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
-import { Alert } from 'react-native';
+import { Alert, AppState, StyleSheet, type AppStateStatus } from 'react-native';
 
 import { CalendarSubscriptionCard } from '../calendar-subscription-card';
 import { ApiError } from '@/lib/api';
@@ -57,12 +57,21 @@ jest.mock('@/lib/school-brand', () => ({
   useSchoolBrand: () => ({ schoolName: 'Fallback School' }),
 }));
 
+let mockAppStateListener: ((state: AppStateStatus) => void) | null = null;
+const originalAppState = AppState.currentState;
+
 beforeEach(() => {
   jest.clearAllMocks();
   void AsyncStorage.clear();
   mockDemo = false;
   mockFocusCleanup = null;
   mockFocusCallback = null;
+  mockAppStateListener = null;
+  AppState.currentState = 'active';
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    mockAppStateListener = listener;
+    return { remove: jest.fn() };
+  });
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   mockSession = {
     api: {
@@ -78,6 +87,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  AppState.currentState = originalAppState;
   jest.restoreAllMocks();
 });
 
@@ -160,6 +170,8 @@ describe('CalendarSubscriptionCard (native)', () => {
     const rotateAlert = jest.mocked(Alert.alert).mock.calls.find(([title]) => title === 'Replace calendar link?');
     expect(rotateAlert).toBeTruthy();
     expect(rotateAlert?.[1]).toContain('stop working');
+    expect(rotateAlert?.[1]).toContain('Your calendar provider may keep events it already downloaded until you remove them.');
+    expect(rotateAlert?.[1]).not.toContain('stay there');
     const confirmRotate = rotateAlert?.[2]?.find((button) => button.text === 'Replace link');
     act(() => { confirmRotate?.onPress?.(); });
 
@@ -170,6 +182,8 @@ describe('CalendarSubscriptionCard (native)', () => {
     fireEvent.press(view.getByTestId('calendar-revoke-button'));
     const revokeAlert = jest.mocked(Alert.alert).mock.calls.find(([title]) => title === 'Revoke calendar link?');
     expect(revokeAlert).toBeTruthy();
+    expect(revokeAlert?.[1]).toContain('Your calendar provider may keep events it already downloaded until you remove them.');
+    expect(revokeAlert?.[1]).not.toContain('stay there');
     const confirmRevoke = revokeAlert?.[2]?.find((button) => button.text === 'Revoke link');
     act(() => { confirmRevoke?.onPress?.(); });
 
@@ -257,5 +271,260 @@ describe('CalendarSubscriptionCard (native)', () => {
 
     await waitFor(() => expect(view.getByText(/For Other School/)).toBeTruthy());
     expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+  });
+
+  it('clears the bearer URL and blocks pending reveals as soon as AppState leaves active', async () => {
+    const visibleUrl = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=appstate_visible_token';
+    const pendingUrl = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=appstate_pending_token';
+    let resolveRotate!: (value: unknown) => void;
+
+    mockSession.api.calendarSubscription
+      .mockResolvedValueOnce({ available: true, active: false, generation: 'gen-0' })
+      .mockResolvedValueOnce({ available: true, active: true, generation: 'gen-1' })
+      .mockResolvedValueOnce({ available: true, active: true, generation: 'gen-2' });
+    mockSession.api.issueCalendarSubscription.mockResolvedValue({
+      available: true,
+      active: true,
+      generation: 'gen-1',
+      url: visibleUrl,
+    });
+    mockSession.api.rotateCalendarSubscription.mockImplementation(
+      () => new Promise((resolve) => { resolveRotate = resolve; }),
+    );
+
+    const view = render(<CalendarSubscriptionCard />);
+    await waitFor(() => expect(view.getByTestId('calendar-subscribe-button')).toBeTruthy());
+
+    fireEvent.press(view.getByTestId('calendar-subscribe-button'));
+    await waitFor(() => expect(view.getByTestId('calendar-subscription-url')).toBeTruthy());
+    expect(view.getByText(visibleUrl)).toBeTruthy();
+
+    // iOS fires 'inactive' before taking the app-switcher snapshot
+    act(() => {
+      mockAppStateListener?.('inactive');
+    });
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+    expect(view.queryByText(visibleUrl)).toBeNull();
+
+    // Background and return to active: URL stays cleared and status refreshes
+    act(() => {
+      mockAppStateListener?.('background');
+      mockAppStateListener?.('active');
+    });
+    await waitFor(() => expect(mockSession.api.calendarSubscription).toHaveBeenCalledTimes(2));
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+
+    // Start a rotate, then leave active before it finishes: late response must not reveal URL
+    fireEvent.press(view.getByTestId('calendar-rotate-button'));
+    const rotateAlert = jest.mocked(Alert.alert).mock.calls.find(([title]) => title === 'Replace calendar link?');
+    const confirmRotate = rotateAlert?.[2]?.find((button) => button.text === 'Replace link');
+    act(() => { confirmRotate?.onPress?.(); });
+
+    act(() => {
+      mockAppStateListener?.('inactive');
+    });
+
+    await act(async () => {
+      resolveRotate({
+        available: true,
+        active: true,
+        generation: 'gen-2',
+        url: pendingUrl,
+      });
+    });
+
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+    expect(view.queryByText(pendingUrl)).toBeNull();
+
+    act(() => {
+      mockAppStateListener?.('active');
+    });
+    await waitFor(() => expect(mockSession.api.calendarSubscription).toHaveBeenCalledTimes(3));
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+  });
+
+  it('allows the loading status copy to wrap beside the spinner at large text sizes', () => {
+    mockSession.api.calendarSubscription.mockReturnValue(new Promise(() => undefined));
+
+    const view = render(<CalendarSubscriptionCard />);
+    const loadingText = view.getByText('Checking calendar status…');
+    const style = StyleSheet.flatten(loadingText.props.style);
+
+    expect(style.flex).toBe(1);
+    expect(style.flexShrink).toBe(1);
+    expect(style.minWidth).toBe(0);
+  });
+
+  it('clears an already-visible bearer URL on 409 conflict', async () => {
+    const visibleUrl = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=native_visible_409';
+    mockSession.api.calendarSubscription
+      .mockResolvedValueOnce({ available: true, active: false, generation: 'gen-0' })
+      .mockResolvedValueOnce({ available: true, active: true, generation: 'gen-fresh' });
+    mockSession.api.issueCalendarSubscription.mockResolvedValue({
+      available: true,
+      active: true,
+      generation: 'gen-1',
+      url: visibleUrl,
+    });
+    mockSession.api.rotateCalendarSubscription.mockRejectedValue(
+      new ApiError('Calendar subscription changed', 409),
+    );
+
+    const view = render(<CalendarSubscriptionCard />);
+    await waitFor(() => expect(view.getByTestId('calendar-subscribe-button')).toBeTruthy());
+
+    fireEvent.press(view.getByTestId('calendar-subscribe-button'));
+    await waitFor(() => expect(view.getByTestId('calendar-subscription-url')).toBeTruthy());
+    expect(view.getByText(visibleUrl)).toBeTruthy();
+
+    fireEvent.press(view.getByTestId('calendar-rotate-button'));
+    const rotateAlert = jest.mocked(Alert.alert).mock.calls.find(([title]) => title === 'Replace calendar link?');
+    const confirmRotate = rotateAlert?.[2]?.find((button) => button.text === 'Replace link');
+    act(() => { confirmRotate?.onPress?.(); });
+
+    await waitFor(() => expect(view.getByText(/changed in another session/i)).toBeTruthy());
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+    expect(view.queryByText(visibleUrl)).toBeNull();
+    expect(mockSession.api.calendarSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears an already-visible bearer URL on account change and sign-out', async () => {
+    const firstUserUrl = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=native_user12_token';
+    const secondUserUrl = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=native_user99_token';
+
+    mockSession.api.calendarSubscription
+      .mockResolvedValueOnce({ available: true, active: false, generation: 'gen-u12-0' })
+      .mockResolvedValueOnce({ available: true, active: false, generation: 'gen-u99-0' })
+      .mockResolvedValueOnce({ available: true, active: true, generation: 'gen-u99-1' });
+    mockSession.api.issueCalendarSubscription
+      .mockResolvedValueOnce({ available: true, active: true, generation: 'gen-u12-1', url: firstUserUrl })
+      .mockResolvedValueOnce({ available: true, active: true, generation: 'gen-u99-1', url: secondUserUrl });
+
+    const view = render(<CalendarSubscriptionCard />);
+    await waitFor(() => expect(view.getByTestId('calendar-subscribe-button')).toBeTruthy());
+
+    fireEvent.press(view.getByTestId('calendar-subscribe-button'));
+    await waitFor(() => expect(view.getByTestId('calendar-subscription-url')).toBeTruthy());
+    expect(view.getByText(firstUserUrl)).toBeTruthy();
+
+    // Switch account while bearer URL is visible
+    mockSession.user = { id: 99, role: 'student' };
+    view.rerender(<CalendarSubscriptionCard />);
+    await waitFor(() => expect(view.getByTestId('calendar-subscribe-button')).toBeTruthy());
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+    expect(view.queryByText(firstUserUrl)).toBeNull();
+
+    // Reveal a URL for user 99, then sign out
+    fireEvent.press(view.getByTestId('calendar-subscribe-button'));
+    await waitFor(() => expect(view.getByTestId('calendar-subscription-url')).toBeTruthy());
+    expect(view.getByText(secondUserUrl)).toBeTruthy();
+
+    mockSession.user = null;
+    view.rerender(<CalendarSubscriptionCard />);
+    expect(view.queryByTestId('calendar-subscription-card')).toBeNull();
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+
+    // Signing back in does not re-reveal the previous URL
+    mockSession.user = { id: 99, role: 'student' };
+    view.rerender(<CalendarSubscriptionCard />);
+    await waitFor(() => expect(view.getByTestId('calendar-rotate-button')).toBeTruthy());
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+    expect(view.queryByText(secondUserUrl)).toBeNull();
+  });
+
+  it('ignores stale clipboard completions after link replacement, blur, or AppState exit', async () => {
+    const u1 = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=native_clip_u1';
+    const u2 = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=native_clip_u2';
+    const u3 = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=native_clip_u3';
+
+    let resolveCopy1!: () => void;
+    let resolveCopy2!: () => void;
+    let rejectCopy3!: (err: Error) => void;
+    jest.mocked(Clipboard.setStringAsync)
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveCopy1 = () => resolve(true); }))
+      .mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveCopy2 = () => resolve(true); }))
+      .mockImplementationOnce(() => new Promise<boolean>((_resolve, reject) => { rejectCopy3 = reject; }));
+
+    mockSession.api.calendarSubscription
+      .mockResolvedValueOnce({ available: true, active: false, generation: 'gen-0' })
+      .mockResolvedValueOnce({ available: true, active: true, generation: 'gen-2' });
+    mockSession.api.issueCalendarSubscription.mockResolvedValue({
+      available: true,
+      active: true,
+      generation: 'gen-1',
+      url: u1,
+    });
+    mockSession.api.rotateCalendarSubscription
+      .mockResolvedValueOnce({
+        available: true,
+        active: true,
+        generation: 'gen-2',
+        url: u2,
+      })
+      .mockResolvedValueOnce({
+        available: true,
+        active: true,
+        generation: 'gen-3',
+        url: u3,
+      });
+
+    const view = render(<CalendarSubscriptionCard />);
+    await waitFor(() => expect(view.getByTestId('calendar-subscribe-button')).toBeTruthy());
+
+    fireEvent.press(view.getByTestId('calendar-subscribe-button'));
+    await waitFor(() => expect(view.getByText(u1)).toBeTruthy());
+
+    // Start copying U1, then rotate to U2 before U1 copy resolves
+    fireEvent.press(view.getByTestId('calendar-copy-button'));
+    fireEvent.press(view.getByTestId('calendar-rotate-button'));
+    const rotateAlert = jest.mocked(Alert.alert).mock.calls.find(([title]) => title === 'Replace calendar link?');
+    const confirmRotate = rotateAlert?.[2]?.find((button) => button.text === 'Replace link');
+    act(() => { confirmRotate?.onPress?.(); });
+
+    await waitFor(() => expect(view.getByText(u2)).toBeTruthy());
+
+    await act(async () => {
+      resolveCopy1();
+    });
+
+    expect(view.getByText('Copy link')).toBeTruthy();
+    expect(view.queryByText('Copied')).toBeNull();
+    expect(view.queryByText('Calendar link copied.')).toBeNull();
+
+    // Start copying U2, then leave the screen (blur) before copy resolves -> cleared feedback stays cleared
+    fireEvent.press(view.getByTestId('calendar-copy-button'));
+    act(() => {
+      mockFocusCleanup?.();
+    });
+    await act(async () => {
+      resolveCopy2();
+    });
+
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+    expect(view.queryByText('Calendar link copied.')).toBeNull();
+
+    // Return to screen, rotate to U3, start copy, then background app before copy rejects -> no stale error
+    act(() => {
+      const cleanup = mockFocusCallback?.();
+      mockFocusCleanup = typeof cleanup === 'function' ? cleanup : null;
+    });
+    await waitFor(() => expect(view.getByTestId('calendar-rotate-button')).toBeTruthy());
+
+    fireEvent.press(view.getByTestId('calendar-rotate-button'));
+    const rotateCalls = jest.mocked(Alert.alert).mock.calls.filter(([title]) => title === 'Replace calendar link?');
+    const confirmRotate2 = rotateCalls.at(-1)?.[2]?.find((button) => button.text === 'Replace link');
+    act(() => { confirmRotate2?.onPress?.(); });
+    await waitFor(() => expect(view.getByText(u3)).toBeTruthy());
+
+    fireEvent.press(view.getByTestId('calendar-copy-button'));
+    act(() => {
+      mockAppStateListener?.('inactive');
+    });
+    await act(async () => {
+      rejectCopy3(new Error('Clipboard unavailable'));
+    });
+
+    expect(view.queryByTestId('calendar-subscription-url')).toBeNull();
+    expect(view.queryByText(/Could not copy the link automatically/i)).toBeNull();
   });
 });

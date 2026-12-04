@@ -1,8 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
 import { Calendar, Check, Copy, RefreshCw, Trash2 } from 'lucide-react-native';
-import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { fonts, radius, space, typography } from '@/constants/csg-theme';
@@ -19,6 +19,9 @@ type CalendarSubscriptionStatus = components['schemas']['CalendarSubscriptionSta
 
 const PROVIDER_REFRESH_COPY =
   'Your calendar app controls how often events refresh and may keep events it already downloaded until you remove them.';
+
+const DIALOG_PROVIDER_NOTE =
+  'Your calendar provider may keep events it already downloaded until you remove them.';
 
 export function CalendarSubscriptionCard() {
   const auth = useCsgAuth();
@@ -49,12 +52,17 @@ function ScopedCalendarSubscriptionCard() {
   const [mutating, setMutating] = useState<'issue' | 'rotate' | 'revoke' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  // Ephemeral memory-only bearer URL; cleared on blur, scope change, sign-out, revoke, conflict, or unmount.
+  // Ephemeral memory-only bearer URL; cleared on blur, app inactive/background, scope change, sign-out, revoke, conflict, or unmount.
   const [revealedUrl, setRevealedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [appActive, setAppActive] = useState(
+    () => AppState.currentState === 'active' || AppState.currentState == null,
+  );
 
   const scopeVersionRef = useRef(0);
+  const revealIdRef = useRef(0);
   const focusedRef = useRef(true);
+  const appActiveRef = useRef(appActive);
   const abortRef = useRef<AbortController | null>(null);
   const mutationPendingRef = useRef(false);
   const confirmOpenRef = useRef(false);
@@ -68,9 +76,17 @@ function ScopedCalendarSubscriptionCard() {
   }, []);
 
   const clearEphemeralUrl = useCallback(() => {
+    revealIdRef.current += 1;
     clearCopiedTimer();
     setRevealedUrl(null);
     setCopied(false);
+  }, [clearCopiedTimer]);
+
+  const setNextRevealedUrl = useCallback((url: string) => {
+    revealIdRef.current += 1;
+    clearCopiedTimer();
+    setCopied(false);
+    setRevealedUrl(url);
   }, [clearCopiedTimer]);
 
   const loadStatus = useCallback(async (expectedVersion: number, notice?: string) => {
@@ -131,8 +147,34 @@ function ScopedCalendarSubscriptionCard() {
     };
   }, [clearEphemeralUrl, loadStatus]));
 
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const nextActive = nextState === 'active';
+      const wasActive = appActiveRef.current;
+      appActiveRef.current = nextActive;
+      setAppActive(nextActive);
+
+      if (!nextActive) {
+        scopeVersionRef.current += 1;
+        abortRef.current?.abort();
+        mutationPendingRef.current = false;
+        confirmOpenRef.current = false;
+        setMutating(null);
+        setFeedback(null);
+        clearEphemeralUrl();
+      } else if (!wasActive && focusedRef.current) {
+        scopeVersionRef.current += 1;
+        void loadStatus(scopeVersionRef.current);
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [clearEphemeralUrl, loadStatus]);
+
   const isCurrentVersion = (expectedVersion: number) =>
-    focusedRef.current && scopeVersionRef.current === expectedVersion;
+    focusedRef.current && appActiveRef.current && scopeVersionRef.current === expectedVersion;
 
   const runMutation = async (
     kind: 'issue' | 'rotate' | 'revoke',
@@ -162,7 +204,7 @@ function ScopedCalendarSubscriptionCard() {
           : await api.rotateCalendarSubscription(generation, controller.signal);
         if (controller.signal.aborted || !isCurrentVersion(expectedVersion)) return;
         setStatus({ available: issued.available, active: issued.active, generation: issued.generation });
-        setRevealedUrl(issued.url);
+        setNextRevealedUrl(issued.url);
         setFeedback(
           kind === 'rotate'
             ? 'New calendar link ready. Your previous link no longer works.'
@@ -217,7 +259,7 @@ function ScopedCalendarSubscriptionCard() {
 
     Alert.alert(
       'Replace calendar link?',
-      `Your current private calendar link for ${schoolName} will stop working right away. The new link is shown only once. Events already downloaded in your calendar app stay there until you remove them.`,
+      `Your current private calendar link for ${schoolName} will stop working right away. The new link is shown only once. ${DIALOG_PROVIDER_NOTE}`,
       [
         {
           text: 'Cancel',
@@ -246,7 +288,7 @@ function ScopedCalendarSubscriptionCard() {
 
     Alert.alert(
       'Revoke calendar link?',
-      `Your private calendar link for ${schoolName} will stop updating immediately. Events already downloaded in your calendar app stay there until you remove them.`,
+      `Your private calendar link for ${schoolName} will stop updating immediately. ${DIALOG_PROVIDER_NOTE}`,
       [
         {
           text: 'Cancel',
@@ -271,18 +313,27 @@ function ScopedCalendarSubscriptionCard() {
 
   const handleCopy = async () => {
     if (!revealedUrl) return;
+    const targetUrl = revealedUrl;
+    const expectedVersion = scopeVersionRef.current;
+    const expectedRevealId = revealIdRef.current;
+    const isStillCurrentReveal = () =>
+      isCurrentVersion(expectedVersion) && revealIdRef.current === expectedRevealId;
+
     setActionError(null);
     clearCopiedTimer();
     try {
-      await Clipboard.setStringAsync(revealedUrl);
+      await Clipboard.setStringAsync(targetUrl);
+      if (!isStillCurrentReveal()) return;
       haptic('success');
       setCopied(true);
       setFeedback('Calendar link copied.');
       copiedTimerRef.current = setTimeout(() => {
+        if (!isStillCurrentReveal()) return;
         setCopied(false);
         copiedTimerRef.current = null;
       }, 3000);
     } catch {
+      if (!isStillCurrentReveal()) return;
       setCopied(false);
       setActionError('Could not copy the link automatically. Press and hold the link above to copy it.');
     }
@@ -313,8 +364,8 @@ function ScopedCalendarSubscriptionCard() {
 
       {loading && !status ? (
         <View style={styles.loadingRow} accessibilityLiveRegion="polite">
-          <ActivityIndicator color={c.text.body} size="small" />
-          <Text style={styles.bodyCopy}>Checking calendar status…</Text>
+          <ActivityIndicator color={c.text.body} size="small" style={styles.loadingSpinner} />
+          <Text style={[styles.bodyCopy, styles.loadingText]}>Checking calendar status…</Text>
         </View>
       ) : loadError ? (
         <View style={styles.bodyStack}>
@@ -350,7 +401,7 @@ function ScopedCalendarSubscriptionCard() {
         </View>
       ) : (
         <View style={styles.bodyStack}>
-          {revealedUrl ? (
+          {revealedUrl && appActive ? (
             <View style={styles.revealedBox}>
               <Text style={styles.revealedWarning}>
                 Shown only once. Copy your private link now—leaving this screen hides it.
@@ -477,6 +528,7 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: 3,
+    maxWidth: '100%',
   },
   badgeActive: {
     backgroundColor: c.status.success.bg,
@@ -489,6 +541,7 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   badgeText: {
     ...typography.label,
     fontFamily: fonts.semibold,
+    flexShrink: 1,
   },
   badgeTextActive: {
     color: c.status.success.fg,
@@ -501,6 +554,14 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
     alignItems: 'center',
     gap: space.sm,
     minHeight: 44,
+  },
+  loadingSpinner: {
+    flexShrink: 0,
+  },
+  loadingText: {
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
   },
   bodyStack: {
     gap: space.md,

@@ -11,6 +11,9 @@ import { Button } from '../ui/Button'
 const PROVIDER_REFRESH_COPY =
   'Your calendar app controls how often events refresh and may keep events it already downloaded until you remove them.'
 
+const DIALOG_PROVIDER_NOTE =
+  'Your calendar provider may keep events it already downloaded until you remove them.'
+
 export function CalendarSubscriptionCard() {
   const { user, schoolSlug, schools, schoolFeatures } = useAuthContext()
   const schoolBrand = useSchoolBrand()
@@ -33,16 +36,20 @@ export function CalendarSubscriptionCard() {
   const [mutating, setMutating] = useState<'issue' | 'rotate' | 'revoke' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
-  // Ephemeral memory-only bearer URL; cleared on scope change, sign-out, revoke, conflict, or unmount.
+  // Ephemeral memory-only bearer URL; cleared on scope change, sign-out, revoke, conflict, pagehide/pageshow, or unmount.
   const [revealedUrl, setRevealedUrl] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
   const scopeVersionRef = useRef(0)
   const scopeKeyRef = useRef<string | null>(scopeKey)
+  const revealIdRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const mutationPendingRef = useRef(false)
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const headingRef = useRef<HTMLHeadingElement | null>(null)
+  const subscribeButtonRef = useRef<HTMLButtonElement | null>(null)
   const urlInputRef = useRef<HTMLInputElement | null>(null)
+  const restoreFocusRef = useRef(false)
 
   const clearCopiedTimer = useCallback(() => {
     if (copiedTimerRef.current !== null) {
@@ -51,13 +58,25 @@ export function CalendarSubscriptionCard() {
     }
   }, [])
 
-  const resetEphemeralState = useCallback(() => {
+  const clearRevealedUrl = useCallback(() => {
+    revealIdRef.current += 1
     clearCopiedTimer()
     setRevealedUrl(null)
     setCopied(false)
+  }, [clearCopiedTimer])
+
+  const setNextRevealedUrl = useCallback((url: string) => {
+    revealIdRef.current += 1
+    clearCopiedTimer()
+    setCopied(false)
+    setRevealedUrl(url)
+  }, [clearCopiedTimer])
+
+  const resetEphemeralState = useCallback(() => {
+    clearRevealedUrl()
     setFeedback(null)
     setActionError(null)
-  }, [clearCopiedTimer])
+  }, [clearRevealedUrl])
 
   const loadStatus = useCallback(async (expectedScope: string, expectedVersion: number, notice?: string) => {
     abortRef.current?.abort()
@@ -77,8 +96,7 @@ export function CalendarSubscriptionCard() {
       if (response.data) {
         setStatus(response.data)
         if (!response.data.available || !response.data.active) {
-          setRevealedUrl(null)
-          setCopied(false)
+          clearRevealedUrl()
         }
         if (notice) setActionError(notice)
       } else {
@@ -102,7 +120,7 @@ export function CalendarSubscriptionCard() {
         setLoading(false)
       }
     }
-  }, [])
+  }, [clearRevealedUrl])
 
   useEffect(() => {
     scopeVersionRef.current += 1
@@ -110,6 +128,7 @@ export function CalendarSubscriptionCard() {
     const version = scopeVersionRef.current
     abortRef.current?.abort()
     mutationPendingRef.current = false
+    restoreFocusRef.current = false
     setMutating(null)
     setStatus(null)
     setLoadError(null)
@@ -120,20 +139,63 @@ export function CalendarSubscriptionCard() {
       return () => {
         scopeVersionRef.current += 1
         abortRef.current?.abort()
+        restoreFocusRef.current = false
         clearCopiedTimer()
       }
+    }
+
+    const invalidateAndClearBearer = () => {
+      scopeVersionRef.current += 1
+      abortRef.current?.abort()
+      mutationPendingRef.current = false
+      restoreFocusRef.current = false
+      setMutating(null)
+      resetEphemeralState()
+    }
+
+    const handlePageHide = () => {
+      invalidateAndClearBearer()
+    }
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return
+      invalidateAndClearBearer()
+      if (scopeKeyRef.current) {
+        void loadStatus(scopeKeyRef.current, scopeVersionRef.current)
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', handlePageHide)
+      window.addEventListener('pageshow', handlePageShow)
     }
 
     void loadStatus(scopeKey, version)
 
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', handlePageHide)
+        window.removeEventListener('pageshow', handlePageShow)
+      }
       scopeVersionRef.current += 1
+      revealIdRef.current += 1
       abortRef.current?.abort()
       mutationPendingRef.current = false
+      restoreFocusRef.current = false
       clearCopiedTimer()
       setRevealedUrl(null)
     }
   }, [clearCopiedTimer, loadStatus, resetEphemeralState, scopeKey])
+
+  useEffect(() => {
+    if (!restoreFocusRef.current || mutating !== null || loading) return
+    restoreFocusRef.current = false
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    if (!active || active === document.body || !active.isConnected) {
+      const target = subscribeButtonRef.current ?? headingRef.current
+      target?.focus()
+    }
+  }, [loading, mutating, status])
 
   if (!enabled || !scopeKey) return null
 
@@ -169,7 +231,10 @@ export function CalendarSubscriptionCard() {
       }
 
       if (response.status === 409) {
-        setRevealedUrl(null)
+        clearRevealedUrl()
+        if (kind === 'revoke' || kind === 'rotate') {
+          restoreFocusRef.current = true
+        }
         await loadStatus(
           expectedScope,
           expectedVersion,
@@ -179,7 +244,10 @@ export function CalendarSubscriptionCard() {
       }
 
       if (response.status === 404) {
-        setRevealedUrl(null)
+        clearRevealedUrl()
+        if (kind === 'revoke' || kind === 'rotate') {
+          restoreFocusRef.current = true
+        }
         setStatus({ available: false, active: false, generation: null })
         return
       }
@@ -190,13 +258,14 @@ export function CalendarSubscriptionCard() {
       }
 
       if (kind === 'revoke') {
-        setRevealedUrl(null)
+        restoreFocusRef.current = true
+        clearRevealedUrl()
         setStatus(response.data)
         setFeedback('Calendar link revoked. Your calendar app will stop receiving updates.')
       } else {
         const issued = response.data as { available: true; active: true; generation: string; url: string }
         setStatus({ available: issued.available, active: issued.active, generation: issued.generation })
-        setRevealedUrl(issued.url)
+        setNextRevealedUrl(issued.url)
         setFeedback(
           kind === 'rotate'
             ? 'New calendar link ready. Your previous link no longer works.'
@@ -238,7 +307,7 @@ export function CalendarSubscriptionCard() {
     const confirmed = await confirmAction({
       title: 'Replace calendar link?',
       description: `Your current private calendar link for ${schoolName} will stop working right away. The new link is shown only once.`,
-      note: 'Events already downloaded in your calendar app stay there until you remove them.',
+      note: DIALOG_PROVIDER_NOTE,
       confirmLabel: 'Replace link',
       icon: 'calendar',
     })
@@ -265,7 +334,7 @@ export function CalendarSubscriptionCard() {
     const confirmed = await confirmAction({
       title: 'Revoke calendar link?',
       description: `Your private calendar link for ${schoolName} will stop updating immediately.`,
-      note: 'Events already downloaded in your calendar app stay there until you remove them.',
+      note: DIALOG_PROVIDER_NOTE,
       confirmLabel: 'Revoke link',
       tone: 'danger',
     })
@@ -284,30 +353,43 @@ export function CalendarSubscriptionCard() {
 
   const handleCopy = async () => {
     if (!revealedUrl) return
+    const targetUrl = revealedUrl
+    const expectedScope = scopeKey
+    const expectedVersion = scopeVersionRef.current
+    const expectedRevealId = revealIdRef.current
+    const isStillCurrentReveal = () =>
+      scopeKeyRef.current === expectedScope &&
+      scopeVersionRef.current === expectedVersion &&
+      revealIdRef.current === expectedRevealId
+
     setActionError(null)
     clearCopiedTimer()
 
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(revealedUrl)
+        await navigator.clipboard.writeText(targetUrl)
+        if (!isStillCurrentReveal()) return
         setCopied(true)
         setFeedback('Calendar link copied.')
         copiedTimerRef.current = setTimeout(() => {
+          if (!isStillCurrentReveal()) return
           setCopied(false)
           copiedTimerRef.current = null
         }, 3000)
         return
       }
     } catch {
+      if (!isStillCurrentReveal()) return
       // Fall through to selectable-text fallback for restricted mobile browsers.
     }
 
+    if (!isStillCurrentReveal()) return
     const input = urlInputRef.current
     if (input) {
       input.focus()
       input.select()
       try {
-        input.setSelectionRange(0, revealedUrl.length)
+        input.setSelectionRange(0, targetUrl.length)
       } catch {
         // Selection range is optional on read-only inputs.
       }
@@ -326,7 +408,12 @@ export function CalendarSubscriptionCard() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-            <h2 id="profile-calendar-title" className="text-lg font-bold tracking-tight text-ink">
+            <h2
+              ref={headingRef}
+              id="profile-calendar-title"
+              tabIndex={-1}
+              className="rounded-sm text-lg font-bold tracking-tight text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
+            >
               Private calendar
             </h2>
           </div>
@@ -371,6 +458,7 @@ export function CalendarSubscriptionCard() {
             </p>
             <div>
               <Button
+                ref={subscribeButtonRef}
                 onClick={() => void handleSubscribe()}
                 disabled={mutating !== null}
                 aria-busy={mutating === 'issue'}
