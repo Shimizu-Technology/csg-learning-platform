@@ -5,6 +5,7 @@ import { Button } from '../../ui/Button'
 import { CohortEmailSequenceEditor } from './CohortEmailSequenceEditor'
 import { CohortEmailPhaseEditor } from './CohortEmailPhaseEditor'
 import { CohortEmailOptionsEditor } from './CohortEmailOptionsEditor'
+import { CohortEmailPreview } from './CohortEmailPreview'
 import { CohortEmailSigners } from './CohortEmailSigners'
 
 import type { EmailConfiguration } from './configurationFields'
@@ -111,6 +112,7 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
           )}
         </form>
       )}
+      {draft && <CohortEmailPreview key={draft.updated_at} cohortId={cohortId} draft={draft} dirty={dirty} />}
     </section>
   )
 }

@@ -8,9 +8,7 @@ class ClassTemplateDefaults
   ANCHOR = /\A(?:start_date|end_date|date:[a-z][a-z0-9_-]{0,39}|phase:[a-z][a-z0-9_-]{0,39}:(?:start|end)|module:[1-9][0-9]*:(?:start|end))\z/
   LINK = %r{
     (?:
-      [a-z][a-z0-9+.-]*:// | \bwww\. |
-      \b(?:[a-z0-9-]+\.)*zoom\.us/j/ | \bmeet\.google\.com/ |
-      \bteams\.microsoft\.com/l/meetup-join\b | \b(?:[a-z0-9-]+\.)*webex\.com/meet\b
+      [a-z][a-z0-9+.-]*:// | \bwww\. | #{MeetingLinks::JOIN_URL}
     )[^\s<>"']*
   }ix
   MEETINGS = {

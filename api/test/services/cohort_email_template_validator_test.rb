@@ -22,6 +22,17 @@ class CohortEmailTemplateValidatorTest < ActiveSupport::TestCase
     ], errors.map { |error| error.values_at(:path, :code) }
   end
 
+  test "meeting destinations are blocked by the validator, resources and class-template copy" do
+    destinations = %w[zoom.us/j/123 zoom.com/s/123 zoomgov.com/my/class meet.google.com/room
+      teams.microsoft.com/l/meetup-join teams.live.com/meet/123 webex.com/meet/class webex.com/join/class whereby.com/class]
+    resources = CohortEmails::ConfigurationOptions.new(Cohort.new)
+    destinations.each do |destination|
+      assert_equal [ "raw_meeting_link" ], validate("Join #{destination}").pluck(:code)
+      assert_not resources.public_resource_url?("https://#{destination}")
+      assert_equal "Join", ClassTemplateDefaults.strip_links("Join #{destination}")
+    end
+  end
+
   private
 
   def validate(body, rules = {})

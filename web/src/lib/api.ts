@@ -1291,6 +1291,15 @@ export const api = {
       method: 'PATCH', body: JSON.stringify(data),
     }),
 
+  getCohortEmailPreviewRecipients: (cohortId: number, selector: { entry_key?: string; template_key?: string }, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailPreviewRecipients']>(`/api/v1/cohorts/${cohortId}/email_preview?${new URLSearchParams(selector)}`, {
+      cache: 'no-store', signal,
+    }),
+  previewCohortEmail: (cohortId: number, data: components['schemas']['CohortEmailPreviewRequest']) =>
+    fetchApi<components['schemas']['CohortEmailPreview']>(`/api/v1/cohorts/${cohortId}/email_preview`, {
+      method: 'POST', cache: 'no-store', body: JSON.stringify(data),
+    }),
+
   getCohortEmailRoleAssignments: (cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortEmailRoleAssignments']>(`/api/v1/cohorts/${cohortId}/email_role_assignments`, {
       cache: 'no-store', signal,
