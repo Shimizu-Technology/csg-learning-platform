@@ -5,10 +5,10 @@ import { useSchoolBrand } from '@/lib/school-brand';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { Check, ShieldCheck } from 'lucide-react-native';
 import { useState } from 'react';
-import { Alert, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { fonts, typography } from '@/constants/csg-theme';
+import { fonts, fontScaleLimits, typography } from '@/constants/csg-theme';
 import type { CommunityPolicy } from '@/lib/types';
 
 /**
@@ -16,13 +16,22 @@ import type { CommunityPolicy } from '@/lib/types';
  * applies to and offers a way out ("Use a different account") for anyone who
  * signed in with the wrong email.
  */
-export function CommunityStandardsGate({ policy, onAccept, onSignOut, accountEmail }: { policy: CommunityPolicy; onAccept: () => Promise<void>; onSignOut?: () => Promise<void> | void; accountEmail?: string | null }) {
+export function CommunityStandardsGate({ policy, onAccept, onSwitchSchool, onSignOut, accountEmail }: {
+  policy: CommunityPolicy;
+  onAccept: () => Promise<void>;
+  onSwitchSchool?: () => void;
+  onSignOut?: () => Promise<void> | void;
+  accountEmail?: string | null;
+}) {
   const brand = useSchoolBrand();
   const styles = useStyles();
   const { colors: c } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const largeText = fontScale >= 1.5;
   const [agreed, setAgreed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const busy = saving || signingOut;
   const signOut = async () => {
     if (!onSignOut || signingOut || saving) return;
     setSigningOut(true); setError('');
@@ -31,7 +40,7 @@ export function CommunityStandardsGate({ policy, onAccept, onSignOut, accountEma
     finally { setSigningOut(false); }
   };
   const [error, setError] = useState('');
-  const acceptDisabled = !agreed || saving || signingOut;
+  const acceptDisabled = !agreed || busy;
 
   const accept = async () => {
     if (acceptDisabled) return;
@@ -50,10 +59,40 @@ export function CommunityStandardsGate({ policy, onAccept, onSignOut, accountEma
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.topRow}><View style={styles.icon}><ShieldCheck color={c.text.strong} size={28} /></View>{onSignOut && <Pressable accessibilityRole="button" accessibilityLabel="Use a different account" accessibilityHint="Signs out so you can sign in with another email" accessibilityState={{ disabled: saving || signingOut, busy: signingOut }} disabled={saving || signingOut} onPress={() => void signOut()} style={({ pressed }) => [styles.switchAccount, pressed && styles.pressed]}><Text style={styles.switchAccountText}>Use a different account</Text></Pressable>}</View>
-        {onSignOut && !!accountEmail && <Text style={styles.accountText}>Signed in as {accountEmail}</Text>}
-        <Text style={styles.eyebrow}>BEFORE YOU PARTICIPATE</Text>
-        <Text accessibilityRole="header" style={styles.heading}>Keep the {brand.schoolAbbreviation} community safe</Text>
+        <View style={[styles.topRow, largeText && styles.topRowLarge]}>
+          <View style={styles.icon}><ShieldCheck color={c.text.strong} size={28} /></View>
+          {(onSwitchSchool || onSignOut) && (
+            <View testID="community-gate-secondary-actions" style={[styles.secondaryActions, largeText && styles.secondaryActionsLarge]}>
+              {onSwitchSchool && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: busy }}
+                  disabled={busy}
+                  onPress={onSwitchSchool}
+                  style={({ pressed }) => [styles.secondaryAction, largeText && styles.secondaryActionLarge, pressed && styles.pressed]}
+                >
+                  <Text style={styles.secondaryActionText}>Switch school</Text>
+                </Pressable>
+              )}
+              {onSignOut && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Use a different account"
+                  accessibilityHint="Signs out so you can sign in with another email"
+                  accessibilityState={{ disabled: busy, busy: signingOut }}
+                  disabled={busy}
+                  onPress={() => void signOut()}
+                  style={({ pressed }) => [styles.secondaryAction, largeText && styles.secondaryActionLarge, pressed && styles.pressed]}
+                >
+                  <Text style={styles.secondaryActionText}>Use a different account</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+        </View>
+        {onSignOut && !!accountEmail && <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.accountText}>Signed in as {accountEmail}</Text>}
+        <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.eyebrow}>BEFORE YOU PARTICIPATE</Text>
+        <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.heading}>Keep the {brand.schoolAbbreviation} community safe</Text>
         <Text style={styles.intro}>These rules apply when you send messages, upload work, ask for help, or share files. You only need to agree once.</Text>
         <View style={styles.rules}>
           <Rule>Be respectful. Harassment, threats, hate, sexual content, scams, and sharing private information are prohibited.</Rule>
@@ -64,14 +103,14 @@ export function CommunityStandardsGate({ policy, onAccept, onSignOut, accountEma
           <Button accessibilityRole="link" onPress={() => void Linking.openURL(policy.terms_url)} variant="quiet" size="sm" label="Terms and community guidelines" foregroundColor={c.status.info.fg} textStyle={styles.link} />
           <Button accessibilityRole="link" onPress={() => void Linking.openURL(policy.privacy_url)} variant="quiet" size="sm" label="Privacy policy" foregroundColor={c.status.info.fg} textStyle={styles.link} />
         </View>
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} onPress={() => setAgreed((value) => !value)} style={[styles.agreement, agreed && styles.agreementSelected]}>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed, disabled: busy }} disabled={busy} onPress={() => setAgreed((value) => !value)} style={[styles.agreement, agreed && styles.agreementSelected]}>
           <View style={[styles.checkbox, agreed && styles.checkboxSelected]}>{agreed && <Check color={c.text.strong} size={16} strokeWidth={3} />}</View>
           <Text style={styles.agreementText}>I agree to the Terms and Community Guidelines and acknowledge the Privacy Policy.</Text>
         </Pressable>
         {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         <Button
           accessibilityLabel="Agree and continue"
-          variant={acceptDisabled ? 'secondary' : 'primary'}
+          variant={!agreed ? 'secondary' : 'primary'}
           disabled={acceptDisabled}
           loading={saving}
           onPress={() => void accept()}
@@ -112,6 +151,13 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   agreementText: { flex: 1, color: c.text.strong, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 20 },
   error: { color: c.status.danger.fg, backgroundColor: c.status.danger.bg, borderRadius: 13, padding: 12, fontFamily: fonts.semibold, fontSize: 12, marginTop: 12 },
   accept: { marginTop: 16 },
-  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, accountText: { color: c.text.body, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, marginTop: 12 }, switchAccount: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: c.border.subtle, backgroundColor: c.surface.raised }, switchAccountText: { color: c.text.strong, fontFamily: fonts.bold, fontSize: 14 },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  topRowLarge: { flexDirection: 'column', alignItems: 'stretch' },
+  secondaryActions: { flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1, alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+  secondaryActionsLarge: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' },
+  secondaryAction: { minHeight: 44, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: c.border.subtle, backgroundColor: c.surface.raised },
+  secondaryActionLarge: { paddingVertical: 8 },
+  secondaryActionText: { color: c.text.strong, fontFamily: fonts.bold, fontSize: 14, textAlign: 'center' },
+  accountText: { color: c.text.body, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, marginTop: 12 },
   pressed: { opacity: 0.82 },
 }));
