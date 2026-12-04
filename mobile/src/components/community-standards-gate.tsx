@@ -147,7 +147,7 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   checkboxSelected: { backgroundColor: c.selection.bg, borderColor: c.selection.indicator },
   agreementText: { flex: 1, color: c.text.strong, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 20 },
   error: { color: c.status.danger.fg, backgroundColor: c.status.danger.bg, borderRadius: 13, padding: 12, fontFamily: fonts.semibold, fontSize: 12, marginTop: 12 },
-  accept: { marginTop: 16 },
+  accept: { marginTop: 16, marginBottom: 8 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   topRowLarge: { flexDirection: 'column', alignItems: 'stretch' },
   secondaryActions: { flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1, alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
