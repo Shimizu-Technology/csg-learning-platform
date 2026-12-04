@@ -8730,6 +8730,7 @@
     "schemas": {
       "CalendarSubscriptionGeneration": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "generation"
         ],
@@ -8743,6 +8744,7 @@
       },
       "CalendarSubscriptionStatus": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "available",
           "active",
@@ -8767,6 +8769,7 @@
       },
       "CalendarSubscriptionLink": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "available",
           "active",
@@ -8796,6 +8799,7 @@
       },
       "CalendarSubscriptionError": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "error"
         ],
@@ -8807,6 +8811,7 @@
       },
       "CalendarFeedThrottle": {
         "type": "object",
+        "additionalProperties": false,
         "required": [
           "error",
           "retry_after"

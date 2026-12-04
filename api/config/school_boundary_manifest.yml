@@ -308,7 +308,7 @@ api/v1/calendar_subscriptions#create:
   school_path: membership
   policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
   routes:
-    - "POST /api/v1/calendar_subscription(.:format)"
+    - "POST /api/v1/calendar_subscription"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups
@@ -318,7 +318,7 @@ api/v1/calendar_subscriptions#destroy:
   school_path: membership
   policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
   routes:
-    - "DELETE /api/v1/calendar_subscription(.:format)"
+    - "DELETE /api/v1/calendar_subscription"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups
@@ -328,7 +328,7 @@ api/v1/calendar_subscriptions#rotate:
   school_path: membership
   policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
   routes:
-    - "POST /api/v1/calendar_subscription/rotate(.:format)"
+    - "POST /api/v1/calendar_subscription/rotate"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups
@@ -338,7 +338,7 @@ api/v1/calendar_subscriptions#show:
   school_path: membership
   policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
   routes:
-    - "GET /api/v1/calendar_subscription(.:format)"
+    - "GET /api/v1/calendar_subscription"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups

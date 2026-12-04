@@ -23,7 +23,7 @@ class DataDeletionRequest < ApplicationRecord
 
   def apply_calendar_revocation
     User.lock("FOR NO KEY UPDATE").find(user_id)
-    if persisted? && self.class.where(id: id).pick(:status) != status_in_database
+    if persisted? && self.class.uncached { self.class.where(id: id).pick(:status) } != status_in_database
       errors.add(:status, "changed while this request was being updated")
       raise ActiveRecord::RecordInvalid, self
     end

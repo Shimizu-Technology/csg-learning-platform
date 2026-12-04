@@ -95,6 +95,26 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "calendar route variants reject format suffixes with private headers" do
+    generation = status.fetch("generation")
+    headers = auth.merge("If-None-Match" => "*", "If-Modified-Since" => 1.day.from_now.httpdate)
+
+    assert_no_difference "CalendarSubscription.count" do
+      [ [ :get, MANAGEMENT ], [ :post, MANAGEMENT ], [ :delete, MANAGEMENT ],
+        [ :post, "#{MANAGEMENT}/rotate" ] ].each do |method, path|
+        public_send(method, "#{path}.json", params: { generation: generation }, headers: headers, as: :json)
+        assert_equal 404, response.status
+        assert_private
+      end
+    end
+
+    [ "#{FEED}.json", FEED.sub(".ics", ".json") ].each do |path|
+      feed("#{path}?token=#{SecureRandom.urlsafe_base64(32)}", headers: headers)
+      assert_response :not_found
+      assert_private
+    end
+  end
+
   test "failed rotation leaves the existing link valid" do
     existing = issue
     ENV["CALENDAR_FEED_ORIGIN"] = "http://calendar-api.example.test"
@@ -148,6 +168,58 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     unfolded = response.body.gsub("\r\n ", "")
     assert_includes unfolded, "学" * 36 + '\nATTENDEE:intruder\,here\;now\\\\later'
     refute_includes unfolded, "\r\nATTENDEE:"
+  end
+
+  test "the feed includes both window endpoints and omits events just outside them" do
+    travel_to(Time.current) do
+      first = 30.days.ago
+      last = 366.days.from_now
+      @window.update!(submissions_close_at: first)
+      cohort_deadline(@school, "Last day", user: @learner, at: last)
+      cohort_deadline(@school, "Too old", user: @learner, at: first - 1.second)
+      cohort_deadline(@school, "Too far ahead", user: @learner, at: last + 1.second)
+
+      feed(issue.fetch("url"))
+      assert_response :ok
+      assert_equal [ last, first ].map { |at| at.utc.strftime("%Y%m%dT%H%M%SZ") },
+        response.body.scan(/^DTSTART:(.*)\r$/).flatten
+    end
+  end
+
+  test "the deadline projection caps events after ordering by proximity" do
+    now = Time.current
+    access = CalendarSubscriptionAccess.new(@membership)
+    projection = CalendarDeadlineFeed.new(access, [ @enrollment ], at: now)
+    events = 1.upto(1_001).map do |offset|
+      CalendarDeadlineFeed::Event.new(uid: offset.to_s, starts_at: now + offset, changed_at: now, title: "Deadline", url: nil)
+    end
+
+    projection.stub(:deadlines, events.reverse) do
+      assert_equal events.first(1_000), projection.events
+    end
+  end
+
+  test "the paused enrollment feed only includes lessons in the frozen library" do
+    mod = @window.curriculum_module
+    mod.update!(total_days: 14)
+    later_lesson = mod.lessons.create!(title: "Later work", release_day: 8)
+    later_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+    @cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 2, submissions_close_at: 4.days.from_now)
+    url = issue.fetch("url")
+
+    @enrollment.update!(status: :paused)
+    assert_equal [ @lesson.id ], @enrollment.reload.paused_lesson_ids
+    assert_equal @enrollment.paused_at, @enrollment.paused_library_cutoff_at
+    later_lesson.update!(published: true)
+
+    feed(url)
+    assert_response :ok
+    assert_equal [ "Foundations · Week 1 submissions due" ], response.body.scan(/^SUMMARY:(.*)\r$/).flatten
+
+    @enrollment.update!(status: :active)
+    feed(url)
+    assert_response :ok
+    assert_includes response.body, "SUMMARY:Foundations · Week 2 submissions due"
   end
 
   test "effective personal lesson extensions do not disclose another learner's dates" do
@@ -326,6 +398,57 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     assert_denial
     feed(other)
     assert_response :ok
+  end
+
+  test "school directory role changes revoke the learner link only in that school" do
+    @other.school_memberships.find_by!(user: @learner).update!(role: :student)
+    cohort_deadline(@other, "Other deadline", user: @learner)
+    old = issue.fetch("url")
+    other = issue(slug: @other.slug).fetch("url")
+    directory = SchoolDirectory.new(SchoolContext.resolve(user: @admin, selector: @school.slug))
+
+    directory.update(@learner.id, role: "instructor")
+    assert @membership.reload.instructor?
+    assert @learner.calendar_subscriptions.find_by!(school: @school).revoked_at
+    directory.update(@learner.id, role: "student")
+    feed(old)
+    assert_denial
+    feed(other)
+    assert_response :ok
+  end
+
+  test "archiving the account revokes subscriptions in every school" do
+    @other.school_memberships.find_by!(user: @learner).update!(role: :student)
+    cohort_deadline(@other, "Other deadline", user: @learner)
+    urls = [ issue.fetch("url"), issue(slug: @other.slug).fetch("url") ]
+
+    @learner.archive!
+    assert_empty @learner.calendar_subscriptions.active
+    @learner.unarchive!
+    urls.each do |url|
+      feed(url)
+      assert_denial
+    end
+  end
+
+  test "unrelated school settings retain calendar subscriptions and explicit values can turn them off" do
+    headers = auth(user: @admin)
+    url = issue.fetch("url")
+    patch "/api/v1/feature_settings", params: { features: { recordings: false } }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal true, @settings.reload.features.fetch("calendar_subscriptions")
+    assert_equal false, @settings.features.fetch("recordings")
+    feed(url)
+    assert_response :ok
+
+    [ false, nil ].each do |value|
+      @settings.update!(features: @settings.features.merge("calendar_subscriptions" => true))
+      patch "/api/v1/feature_settings", params: { features: { calendar_subscriptions: value } }, headers: headers, as: :json
+      assert_response :ok
+      assert_equal false, response.parsed_body.dig("features", "calendar_subscriptions")
+      expected = value.nil? ? {} : { "calendar_subscriptions" => value }
+      assert_equal expected, @settings.reload.features.slice("calendar_subscriptions")
+    end
   end
 
   test "disabled and legacy school contexts preserve ordinary feature payloads and have no feed" do

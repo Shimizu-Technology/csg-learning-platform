@@ -97,6 +97,21 @@ class OpenapiContractTest < ActiveSupport::TestCase
     end
   end
 
+  test "calendar status and revoke contracts reject a bearer URL" do
+    path = "/api/v1/calendar_subscription"
+    body = { "available" => true, "active" => false, "generation" => "a" * 64 }
+    leaked = body.merge("url" => "https://calendar-api.example.test/api/v1/calendar/feed.ics?token=synthetic")
+
+    %w[get delete].each do |method|
+      operation = OpenapiContract::DOCUMENT.fetch("paths").fetch(path).fetch(method)
+      OpenapiContract.validate_response!(operation, 200, body, label: "calendar #{method}")
+      error = assert_raises(Minitest::Assertion) do
+        OpenapiContract.validate_response!(operation, 200, leaked, label: "calendar #{method}")
+      end
+      assert_includes error.message, "/url"
+    end
+  end
+
   test "removing always emitted keys fails validation" do
     schema = OpenapiContract::SCHEMER.ref("#/components/schemas/VideoStreamResponse")
     body = { "stream_url" => "https://example.test/video", "expires_at" => "2026-11-15T00:00:00Z", "video_progress" => nil }

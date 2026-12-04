@@ -15,4 +15,24 @@ class DataDeletionRequestTest < ModelCoverageTestCase
     open_row.update!(status: :declined, retention_note: "Retain required audit")
     assert open_row.reload.status_declined?
   end
+
+  test "the post-lock status check rejects a stale transition despite a cached status" do
+    row = DataDeletionRequest.create!(user: student, status: :processing)
+    scope = DataDeletionRequest.where(id: row.id)
+
+    DataDeletionRequest.cache do
+      assert_equal "processing", scope.pick(:status)
+      # Bypass Active Record so this write won't invalidate the cached SELECT.
+      DataDeletionRequest.with_connection do |connection|
+        connection.raw_connection.exec_params(
+          "UPDATE data_deletion_requests SET status = $1, retention_note = $2 WHERE id = $3",
+          [ DataDeletionRequest.statuses.fetch("completed"), "Completed elsewhere", row.id ]
+        )
+      end
+
+      refute row.update(status: :declined, retention_note: "Stale change")
+      assert_includes row.errors[:status], "changed while this request was being updated"
+    end
+    assert row.reload.status_completed?
+  end
 end
