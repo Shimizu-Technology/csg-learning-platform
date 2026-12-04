@@ -1,6 +1,8 @@
 require "test_helper"
 require Rails.root.join("db/migrate/20261204010200_create_cohort_email_template_versions").to_s
 require Rails.root.join("db/migrate/20261205050000_create_cohort_email_occurrences").to_s
+require Rails.root.join("db/migrate/20261205060000_create_cohort_email_recipient_deliveries").to_s
+require Rails.root.join("db/migrate/20261205070000_create_cohort_email_attention_items").to_s
 
 class CreateCohortEmailTemplateVersionsTest < ActiveSupport::TestCase
   test "up and down apply transactional timeouts and restore the table" do
@@ -8,9 +10,9 @@ class CreateCohortEmailTemplateVersionsTest < ActiveSupport::TestCase
     connection = ActiveRecord::Base.connection
     assert connection.table_exists?(:cohort_email_template_versions)
 
-    # The newer occurrence table restricts deletion of its referenced template versions.
-    occurrences = CreateCohortEmailOccurrences.new
-    occurrences.migrate(:down)
+    # Occurrences reference template versions and are themselves protected by delivery history and attention items.
+    dependents = [ CreateCohortEmailAttentionItems.new, CreateCohortEmailRecipientDeliveries.new, CreateCohortEmailOccurrences.new ]
+    dependents.each { |dependent| dependent.migrate(:down) }
 
     { down: false, up: true }.each do |direction, table_exists|
       connection.execute("SET LOCAL lock_timeout = '8s'")
@@ -22,7 +24,7 @@ class CreateCohortEmailTemplateVersionsTest < ActiveSupport::TestCase
       assert_equal table_exists, connection.table_exists?(:cohort_email_template_versions)
     end
 
-    occurrences.migrate(:up)
+    dependents.reverse_each { |dependent| dependent.migrate(:up) }
   end
 
   test "deleting a school membership clears author attribution and preserves school ownership" do
