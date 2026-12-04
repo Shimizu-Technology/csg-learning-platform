@@ -23,8 +23,17 @@ module Api
 
       def update
         with_school_admin_write do
-          @cohort.lock!
+          # Reload under the lock shared by the school feature settings writer.
+          current_school_setting&.lock!("FOR NO KEY UPDATE")
+          # Account deletion takes the user lock before any cohort locks.
+          User.lock("FOR NO KEY UPDATE").find(current_user.id)
+          @cohort.lock!("FOR NO KEY UPDATE")
           require_available!
+          context = current_school_context
+          unless ClassTemplateCohortSetup.eligible_staff(context).admin.exists?(id: context.membership_id, user_id: current_user.id)
+            raise SchoolContext::Denied
+          end
+
           dates = params[:dates]
           projection.update_dates!(dates.is_a?(ActionController::Parameters) ? dates.to_unsafe_h : nil)
         end

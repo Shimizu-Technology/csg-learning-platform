@@ -70,14 +70,16 @@ class CohortSetupChecklist
   def curriculum
     modules = @cohort.teaching_modules(context: @context).pluck(:id, :name).to_h
     assigned = @cohort.content_defaults.to_h.filter_map { |id, defaults| id if defaults["assigned"] }.to_set
-    scheduled = @context.scope(@cohort.cohort_module_schedules).pluck(:module_id).map(&:to_s).to_set
+    scheduled = @context.scope(@cohort.cohort_module_schedules).pluck(:module_id).map(&:to_s).to_set unless @cohort.self_paced?
     missing = @needed.filter_map do |entry|
       key = entry.fetch("key")
       next unless key.start_with?("module:")
 
       id = key.delete_prefix("module:")
       name = modules[id.to_i]
-      { id: id.to_i, name: } if name && !(assigned.include?(id) && scheduled.include?(id))
+      next if assigned.include?(id) && (@cohort.self_paced? || scheduled.include?(id))
+
+      { id: id.to_i, name: } if name
     end
     { ready: @cohort.curriculum.active? && @cohort.published_selected_content?(context: @context) && missing.empty?,
       missing: }
@@ -111,7 +113,7 @@ class CohortSetupChecklist
   def sessions
     return {} if @cohort.self_paced? || !enabled?(:office_hours)
 
-    counts = @context.scope(@cohort.cohort_setup_session_drafts).group(:event_kind)
+    @context.scope(@cohort.cohort_setup_session_drafts).group(:event_kind)
       .pluck(:event_kind, Arel.sql("COUNT(*) FILTER (WHERE activated_event_id IS NULL)")).to_h
   end
 

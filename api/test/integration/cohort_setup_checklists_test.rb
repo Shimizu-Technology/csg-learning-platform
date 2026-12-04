@@ -56,8 +56,12 @@ class CohortSetupChecklistsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert cohort.reload.class_setup_snapshot.dig("dates", "date:orientation").nil?
 
-    patch path(cohort), params: { dates: dates.merge("phase:practice:end" => (@start + 7).iso8601) }, headers: auth, as: :json
+    queries = capture_queries do
+      patch path(cohort), params: { dates: dates.merge("phase:practice:end" => (@start + 7).iso8601) }, headers: auth, as: :json
+    end
     assert_response :ok
+    locks = queries.filter_map { |sql| sql[/FROM "(schools|school_settings|users|cohorts)".*FOR NO KEY UPDATE/, 1] }
+    assert_equal %w[schools school_settings users cohorts], locks
     OpenapiContract.validate_request!(request)
     assert response.parsed_body.fetch("dates").select { |row| row["editable"] }.all? { |row| row["date"].present? }
     patch "/api/v1/cohorts/#{cohort.id}", params: { end_date: (@start + 30).iso8601 }, headers: auth, as: :json
@@ -98,20 +102,64 @@ class CohortSetupChecklistsTest < ActionDispatch::IntegrationTest
     assert_equal "ready", checklist(cohort).fetch("meetings")
   end
 
+  test "date updates refuse a rollout disabled after the first check" do
+    cohort = template_draft
+    patch_after_school_lock(cohort) { @setting.update!(features: { "class_templates" => false }) }
+
+    assert_response :not_found
+    assert_nil cohort.reload.class_setup_snapshot.dig("dates", "date:orientation")
+  end
+
+  test "date updates refuse an admin whose account deletion just completed" do
+    cohort = template_draft
+    deletion = @admin.data_deletion_requests.create!
+    deletion.update!(status: :processing)
+    patch_after_school_lock(cohort) do
+      deletion.update!(status: :completed, retention_note: "Synthetic deletion completed")
+    end
+
+    assert_response :forbidden
+    assert_nil cohort.reload.class_setup_snapshot.dig("dates", "date:orientation")
+  end
+
   test "live copies keep live setup and self-paced templates and copies omit it" do
+    publish_content
     live = copy_from("program")
     assert_nil live.class_template_id
     assert_equal({ "live_class" => 1, "office_hours" => 1 }, checklist(live).fetch("sessions"))
     assert_equal "needed", checklist(live).fetch("meetings")
     assert_empty checklist(live).fetch("chat_issues")
 
-    [ template_draft(delivery: "self_paced"), copy_from("self_paced") ].each do |cohort|
+    copy = copy_from("self_paced")
+    module_key = "module:#{@mod.id}"
+    refute_includes response.parsed_body.dig("clone", "class_setup", "setup_needed").pluck("key"), module_key
+    refute_includes copy.class_setup_snapshot.fetch("setup_needed").pluck("key"), module_key
+    assert_empty copy.cohort_module_schedules
+
+    [ template_draft(delivery: "self_paced"), copy ].each do |cohort|
       assert_equal 2, cohort.cohort_setup_session_drafts.count
       row = checklist(cohort)
       assert_empty row.fetch("sessions")
       assert_nil row.fetch("meetings")
       assert_equal 0, row.dig("invitations", "total")
     end
+    assert_equal({ "ready" => true, "missing" => [] }, checklist(copy).fetch("curriculum"))
+  end
+
+  test "existing self-paced snapshots with module warnings only require assignment" do
+    publish_content
+    copy = copy_from("self_paced")
+    entry = { "key" => "module:#{@mod.id}", "label" => "#{@mod.name} release schedule" }
+    snapshot = copy.class_setup_snapshot.merge("setup_needed" => [ entry ])
+    copy.update!(class_setup_snapshot: snapshot)
+
+    refute_includes ClassTemplateCohortSetup.summary(copy).fetch(:setup_needed).pluck("key"), entry.fetch("key")
+    assert_equal({ "ready" => true, "missing" => [] }, checklist(copy).fetch("curriculum"))
+
+    copy.update!(content_defaults: { @mod.id.to_s => { "assigned" => false } })
+    summary = checklist(copy).fetch("curriculum")
+    assert_not summary.fetch("ready")
+    assert_equal [ { "id" => @mod.id, "name" => @mod.name } ], summary.fetch("missing")
   end
 
   test "real enrollment sends and school invitation redemption update the counts" do
@@ -185,6 +233,20 @@ class CohortSetupChecklistsTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def patch_after_school_lock(cohort)
+    changed = false
+    after_lock = lambda do |*, payload|
+      next if changed || !payload[:sql].match?(/FROM "schools".*FOR NO KEY UPDATE/)
+
+      changed = true
+      yield
+    end
+    ActiveSupport::Notifications.subscribed(after_lock, "sql.active_record") do
+      patch path(cohort), params: { dates: { "date:orientation" => @start.iso8601 } }, headers: auth, as: :json
+    end
+    assert changed, "Expected the request to acquire the school lock"
+  end
 
   def member(label, role, state: :active)
     user = User.create!(clerk_id: "checklist-#{label}", email: "checklist-#{label}@example.test", role: role == :observer ? :student : role)
