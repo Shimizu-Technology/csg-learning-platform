@@ -10130,6 +10130,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/learning_skip_dates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List learning skip dates and published schedule projections for the selected school or cohort. */
+        get: {
+            parameters: {
+                query?: {
+                    cohort_id?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description LearningSkipDatesIndexResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningSkipDatesIndexResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Apply reviewed school holiday and cohort skip-date changes under lock after verifying the preview fingerprint. */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description LearningSkipDatesApplyResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningSkipDatesApplyResponse"];
+                    };
+                };
+                /** @description LearningSkipDatesStaleError */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningSkipDatesStaleError"];
+                    };
+                };
+                /** @description LearningSkipDatesValidationError */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningSkipDatesValidationError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/learning_skip_dates/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview the schedule impact, conflicts, and deadline-shortening warnings of adding or removing learning skip dates. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description LearningSkipDatesPreviewResponse */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningSkipDatesPreviewResponse"];
+                    };
+                };
+                /** @description LearningSkipDatesValidationError */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LearningSkipDatesValidationError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -17265,6 +17386,196 @@ export interface components {
                 path: string;
                 updated_at: string;
             }[];
+        };
+        LearningSkipDateItem: {
+            id: number | null;
+            school_id: number;
+            cohort_id: number | null;
+            /** @enum {string} */
+            scope: "school" | "cohort";
+            /** Format: date */
+            skip_on: string;
+            label: string | null;
+            created_by_id?: number | null;
+            /** Format: date-time */
+            created_at?: string | null;
+        };
+        LearningSkipDateRequestedAdd: {
+            /** Format: date */
+            skip_on: string;
+            label: string | null;
+            cohort_id: number | null;
+            /** @enum {string} */
+            scope: "school" | "cohort";
+        };
+        LearningSkipDateSlotProjection: {
+            schedule_item_key: string;
+            release_day: number;
+            /** Format: date */
+            nominal_date: string;
+            /** Format: date */
+            previous_effective_date: string;
+            /** Format: date */
+            effective_date: string;
+            changed: boolean;
+            frozen: boolean;
+            /** Format: date-time */
+            frozen_at: string | null;
+        };
+        LearningSkipDateLessonProjection: {
+            schedule_item_key: string;
+            lesson_id: number;
+            title: string;
+            release_day: number;
+            /** Format: date */
+            nominal_date: string;
+            /** Format: date */
+            previous_effective_date: string;
+            /** Format: date */
+            effective_date: string;
+            changed: boolean;
+            frozen: boolean;
+            /** Format: date-time */
+            frozen_at: string | null;
+        };
+        LearningSkipDateWindowProjection: {
+            schedule_item_key: string;
+            week_number: number;
+            /** Format: date-time */
+            nominal_close_at: string;
+            /** Format: date-time */
+            previous_effective_close_at: string;
+            /** Format: date-time */
+            effective_close_at: string;
+            changed: boolean;
+            frozen: boolean;
+            /** Format: date-time */
+            frozen_at: string | null;
+            shortened: boolean;
+        };
+        LearningSkipDateModuleProjection: {
+            module_id: number;
+            module_name: string;
+            schedule_days: string;
+            /** Format: date */
+            nominal_start_date: string;
+            /** Format: date */
+            effective_first_slot_date: string | null;
+            /** Format: date */
+            effective_last_slot_date: string | null;
+            slots: components["schemas"]["LearningSkipDateSlotProjection"][];
+            lessons: components["schemas"]["LearningSkipDateLessonProjection"][];
+            submission_windows: components["schemas"]["LearningSkipDateWindowProjection"][];
+        };
+        LearningSkipDateConflict: {
+            code: string;
+            /** @enum {string} */
+            severity: "blocking" | "warning";
+            cohort_id: number;
+            cohort_name: string;
+            module_id: number | null;
+            lesson_id: number | null;
+            schedule_item_key: string | null;
+            date: string | null;
+            conflicting_date: string | null;
+            message: string;
+        };
+        LearningSkipDateShorteningWarning: {
+            cohort_id: number;
+            cohort_name: string;
+            module_id: number;
+            module_name: string;
+            week_number: number;
+            schedule_item_key: string;
+            /** Format: date-time */
+            previous_close_at: string;
+            /** Format: date-time */
+            proposed_close_at: string;
+            affected_learners_count: number;
+            message: string;
+        };
+        LearningSkipDateCohortProjection: {
+            cohort_id: number;
+            cohort_name: string;
+            course_delivery: string;
+            /** Format: date */
+            cohort_start_date: string | null;
+            /** Format: date */
+            cohort_end_date: string | null;
+            eligible: boolean;
+            ineligible_reason: string | null;
+            modules: components["schemas"]["LearningSkipDateModuleProjection"][];
+            conflicts: components["schemas"]["LearningSkipDateConflict"][];
+            shortening_warnings: components["schemas"]["LearningSkipDateShorteningWarning"][];
+            changed_items_count: number;
+            frozen_items_count: number;
+        };
+        LearningSkipDateSummary: {
+            affected_cohorts_count: number;
+            evaluated_cohorts_count: number;
+            changed_slots_count: number;
+            changed_lessons_count: number;
+            changed_windows_count: number;
+            frozen_items_count: number;
+            conflicts_count: number;
+            blocking_conflicts_count: number;
+            shortening_warnings_count: number;
+        };
+        LearningSkipDatesIndexResponse: {
+            feature_enabled: boolean;
+            school_time_zone: string;
+            /** Format: date */
+            today: string;
+            /** Format: date-time */
+            evaluated_at: string;
+            skip_dates: components["schemas"]["LearningSkipDateItem"][];
+            cohorts: components["schemas"]["LearningSkipDateCohortProjection"][];
+        };
+        LearningSkipDatesPreviewResponse: {
+            feature_enabled: boolean;
+            school_time_zone: string;
+            /** Format: date-time */
+            evaluated_at: string;
+            /** Format: date */
+            cutoff_date: string;
+            fingerprint: string;
+            can_apply: boolean;
+            requires_conflict_confirmation: boolean;
+            requires_shortening_confirmation: boolean;
+            requested_changes: {
+                add: components["schemas"]["LearningSkipDateRequestedAdd"][];
+                remove: components["schemas"]["LearningSkipDateItem"][];
+            };
+            resulting_skip_dates: components["schemas"]["LearningSkipDateItem"][];
+            summary: components["schemas"]["LearningSkipDateSummary"];
+            cohorts: components["schemas"]["LearningSkipDateCohortProjection"][];
+            conflicts: components["schemas"]["LearningSkipDateConflict"][];
+            shortening_warnings: components["schemas"]["LearningSkipDateShorteningWarning"][];
+        };
+        LearningSkipDatesApplyResponse: {
+            /** Format: date-time */
+            applied_at: string;
+            applied_adjustments_count: number;
+            feature_enabled: boolean;
+            school_time_zone: string;
+            /** Format: date */
+            today: string;
+            skip_dates: components["schemas"]["LearningSkipDateItem"][];
+            cohorts: components["schemas"]["LearningSkipDateCohortProjection"][];
+            summary: components["schemas"]["LearningSkipDateSummary"];
+            conflicts: components["schemas"]["LearningSkipDateConflict"][];
+            shortening_warnings: components["schemas"]["LearningSkipDateShorteningWarning"][];
+        };
+        LearningSkipDatesStaleError: {
+            error: string;
+            code: string;
+            preview?: components["schemas"]["LearningSkipDatesPreviewResponse"];
+        };
+        LearningSkipDatesValidationError: {
+            error: string;
+            code: string;
+            conflicts?: components["schemas"]["LearningSkipDateConflict"][];
+            shortening_warnings?: components["schemas"]["LearningSkipDateShorteningWarning"][];
         };
     };
     responses: {

@@ -428,6 +428,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.index ["user_id"], name: "index_cohort_instructor_assignments_on_user_id"
   end
 
+  create_table "cohort_learning_date_adjustments", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.string "schedule_item_key", limit: 128, null: false
+    t.string "nominal_value", limit: 64, null: false
+    t.string "effective_value", limit: 64, null: false
+    t.datetime "frozen_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["cohort_id", "schedule_item_key"], name: "idx_cohort_learning_date_adjustments_cohort_item", unique: true
+    t.index ["school_id", "cohort_id"], name: "idx_cohort_learning_date_adjustments_school_cohort"
+    t.check_constraint "effective_value::text <> ''::text", name: "chk_learning_date_adjustments_effective_nonempty"
+    t.check_constraint "nominal_value::text <> ''::text", name: "chk_learning_date_adjustments_nominal_nonempty"
+    t.check_constraint "schedule_item_key::text <> ''::text", name: "chk_learning_date_adjustments_key_nonempty"
+  end
+
   create_table "cohort_module_schedules", force: :cascade do |t|
     t.bigint "cohort_id", null: false
     t.datetime "created_at", null: false
@@ -1323,6 +1339,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.index ["school_id", "id"], name: "idx_learning_plans_school_id_id", unique: true
     t.check_constraint "pace_weeks IS NULL OR pace_weeks > 0", name: "learning_plans_pace_weeks_positive"
     t.check_constraint "source::text = ANY (ARRAY['staff'::character varying::text, 'learner_pace'::character varying::text])", name: "learning_plans_source_valid"
+  end
+
+  create_table "learning_skip_dates", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id"
+    t.date "skip_on", null: false
+    t.string "label", limit: 120
+    t.bigint "created_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "index_learning_skip_dates_on_created_by_id"
+    t.index ["school_id", "cohort_id", "skip_on"], name: "idx_learning_skip_dates_cohort_unique", unique: true, where: "(cohort_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id"], name: "idx_learning_skip_dates_school_cohort"
+    t.index ["school_id", "skip_on"], name: "idx_learning_skip_dates_school_unique", unique: true, where: "(cohort_id IS NULL)"
   end
 
   create_table "lesson_assignments", force: :cascade do |t|

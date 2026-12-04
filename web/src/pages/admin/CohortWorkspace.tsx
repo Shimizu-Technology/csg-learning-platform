@@ -7,6 +7,7 @@ import { CohortFilesPanel } from '../../components/admin/CohortFilesPanel'
 import { CohortHomePanel } from '../../components/admin/CohortHomePanel'
 import { CohortQuietWindowSettings } from '../../components/admin/CohortQuietWindowSettings'
 import { CohortScheduleManager } from '../../components/admin/CohortScheduleManager'
+import { LearningSkipDatesManager } from '../../components/admin/LearningSkipDatesManager'
 import { CohortSetupChecklist } from '../../components/admin/CohortSetupChecklist'
 import { CohortTeachingTeam } from '../../components/admin/CohortTeachingTeam'
 import { GithubSyncHealthPanel } from '../../components/admin/GithubSyncHealthPanel'
@@ -274,6 +275,9 @@ function Workspace({ cohortId }: { cohortId: number }) {
             {cohort.features?.attendance === true && homeLoading && <LoadingSpinner message="Checking attendance access…" fullScreen={false} />}
             {cohort.features?.attendance === true && homeError && <LoadError error={homeError} retry={retryHome} />}
             {cohort.features?.attendance === true && home?.permissions?.can_manage_schedule && <CohortAttendance key={cohort.id} cohortId={cohort.id} />}
+            {user?.is_admin && cohort.features?.learning_skip_dates === true && (
+              <LearningSkipDatesManager key={`skip-dates-${cohort.id}`} cohortId={cohort.id} />
+            )}
             {enabled('private_meetings') && <StaffPrivateMeetings key={`meetings-${cohort.id}`} cohortId={cohort.id} />}
           </div>
         )}

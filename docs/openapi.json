@@ -2764,10 +2764,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "accepted": { "const": true },
-                  "version": { "type": "string" }
+                  "accepted": {
+                    "const": true
+                  },
+                  "version": {
+                    "type": "string"
+                  }
                 },
-                "required": ["accepted", "version"]
+                "required": [
+                  "accepted",
+                  "version"
+                ]
               }
             }
           }
@@ -9567,6 +9574,95 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AttendanceNotifications"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/learning_skip_dates": {
+      "get": {
+        "summary": "List learning skip dates and published schedule projections for the selected school or cohort.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LearningSkipDatesIndexResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningSkipDatesIndexResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Apply reviewed school holiday and cohort skip-date changes under lock after verifying the preview fingerprint.",
+        "responses": {
+          "200": {
+            "description": "LearningSkipDatesApplyResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningSkipDatesApplyResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "LearningSkipDatesStaleError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningSkipDatesStaleError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "LearningSkipDatesValidationError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningSkipDatesValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/learning_skip_dates/preview": {
+      "post": {
+        "summary": "Preview the schedule impact, conflicts, and deadline-shortening warnings of adding or removing learning skip dates.",
+        "responses": {
+          "200": {
+            "description": "LearningSkipDatesPreviewResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningSkipDatesPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "LearningSkipDatesValidationError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LearningSkipDatesValidationError"
                 }
               }
             }
@@ -19221,25 +19317,41 @@
             "$ref": "#/components/schemas/ObserverAcknowledgement"
           }
         },
-        "required": ["observer_acknowledgement"],
+        "required": [
+          "observer_acknowledgement"
+        ],
         "additionalProperties": false
       },
       "ObserverAcknowledgement": {
         "type": "object",
         "properties": {
-          "version": { "type": "string" },
+          "version": {
+            "type": "string"
+          },
           "statements": {
             "type": "array",
             "minItems": 1,
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
-          "accepted": { "type": "boolean" },
+          "accepted": {
+            "type": "boolean"
+          },
           "accepted_at": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
-        "required": ["version", "statements", "accepted", "accepted_at"],
+        "required": [
+          "version",
+          "statements",
+          "accepted",
+          "accepted_at"
+        ],
         "additionalProperties": false
       },
       "MobilePushConfig": {
@@ -41642,6 +41754,798 @@
           "notifications"
         ],
         "additionalProperties": false
+      },
+      "LearningSkipDateItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "school_id",
+          "cohort_id",
+          "scope",
+          "skip_on",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "school_id": {
+            "type": "integer"
+          },
+          "cohort_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "school",
+              "cohort"
+            ]
+          },
+          "skip_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_by_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "LearningSkipDateRequestedAdd": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "skip_on",
+          "label",
+          "cohort_id",
+          "scope"
+        ],
+        "properties": {
+          "skip_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cohort_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "school",
+              "cohort"
+            ]
+          }
+        }
+      },
+      "LearningSkipDateSlotProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schedule_item_key",
+          "release_day",
+          "nominal_date",
+          "previous_effective_date",
+          "effective_date",
+          "changed",
+          "frozen",
+          "frozen_at"
+        ],
+        "properties": {
+          "schedule_item_key": {
+            "type": "string"
+          },
+          "release_day": {
+            "type": "integer"
+          },
+          "nominal_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "previous_effective_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "effective_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "frozen": {
+            "type": "boolean"
+          },
+          "frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "LearningSkipDateLessonProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schedule_item_key",
+          "lesson_id",
+          "title",
+          "release_day",
+          "nominal_date",
+          "previous_effective_date",
+          "effective_date",
+          "changed",
+          "frozen",
+          "frozen_at"
+        ],
+        "properties": {
+          "schedule_item_key": {
+            "type": "string"
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "release_day": {
+            "type": "integer"
+          },
+          "nominal_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "previous_effective_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "effective_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "frozen": {
+            "type": "boolean"
+          },
+          "frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "LearningSkipDateWindowProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schedule_item_key",
+          "week_number",
+          "nominal_close_at",
+          "previous_effective_close_at",
+          "effective_close_at",
+          "changed",
+          "frozen",
+          "frozen_at",
+          "shortened"
+        ],
+        "properties": {
+          "schedule_item_key": {
+            "type": "string"
+          },
+          "week_number": {
+            "type": "integer"
+          },
+          "nominal_close_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previous_effective_close_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "effective_close_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "frozen": {
+            "type": "boolean"
+          },
+          "frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "shortened": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LearningSkipDateModuleProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "module_id",
+          "module_name",
+          "schedule_days",
+          "nominal_start_date",
+          "effective_first_slot_date",
+          "effective_last_slot_date",
+          "slots",
+          "lessons",
+          "submission_windows"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "integer"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "schedule_days": {
+            "type": "string"
+          },
+          "nominal_start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "effective_first_slot_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "effective_last_slot_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateSlotProjection"
+            }
+          },
+          "lessons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateLessonProjection"
+            }
+          },
+          "submission_windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateWindowProjection"
+            }
+          }
+        }
+      },
+      "LearningSkipDateConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "severity",
+          "cohort_id",
+          "cohort_name",
+          "module_id",
+          "lesson_id",
+          "schedule_item_key",
+          "date",
+          "conflicting_date",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "blocking",
+              "warning"
+            ]
+          },
+          "cohort_id": {
+            "type": "integer"
+          },
+          "cohort_name": {
+            "type": "string"
+          },
+          "module_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lesson_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "schedule_item_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conflicting_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "LearningSkipDateShorteningWarning": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cohort_id",
+          "cohort_name",
+          "module_id",
+          "module_name",
+          "week_number",
+          "schedule_item_key",
+          "previous_close_at",
+          "proposed_close_at",
+          "affected_learners_count",
+          "message"
+        ],
+        "properties": {
+          "cohort_id": {
+            "type": "integer"
+          },
+          "cohort_name": {
+            "type": "string"
+          },
+          "module_id": {
+            "type": "integer"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "week_number": {
+            "type": "integer"
+          },
+          "schedule_item_key": {
+            "type": "string"
+          },
+          "previous_close_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "proposed_close_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "affected_learners_count": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "LearningSkipDateCohortProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cohort_id",
+          "cohort_name",
+          "course_delivery",
+          "cohort_start_date",
+          "cohort_end_date",
+          "eligible",
+          "ineligible_reason",
+          "modules",
+          "conflicts",
+          "shortening_warnings",
+          "changed_items_count",
+          "frozen_items_count"
+        ],
+        "properties": {
+          "cohort_id": {
+            "type": "integer"
+          },
+          "cohort_name": {
+            "type": "string"
+          },
+          "course_delivery": {
+            "type": "string"
+          },
+          "cohort_start_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "cohort_end_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "ineligible_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateModuleProjection"
+            }
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateConflict"
+            }
+          },
+          "shortening_warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateShorteningWarning"
+            }
+          },
+          "changed_items_count": {
+            "type": "integer"
+          },
+          "frozen_items_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "LearningSkipDateSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "affected_cohorts_count",
+          "evaluated_cohorts_count",
+          "changed_slots_count",
+          "changed_lessons_count",
+          "changed_windows_count",
+          "frozen_items_count",
+          "conflicts_count",
+          "blocking_conflicts_count",
+          "shortening_warnings_count"
+        ],
+        "properties": {
+          "affected_cohorts_count": {
+            "type": "integer"
+          },
+          "evaluated_cohorts_count": {
+            "type": "integer"
+          },
+          "changed_slots_count": {
+            "type": "integer"
+          },
+          "changed_lessons_count": {
+            "type": "integer"
+          },
+          "changed_windows_count": {
+            "type": "integer"
+          },
+          "frozen_items_count": {
+            "type": "integer"
+          },
+          "conflicts_count": {
+            "type": "integer"
+          },
+          "blocking_conflicts_count": {
+            "type": "integer"
+          },
+          "shortening_warnings_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "LearningSkipDatesIndexResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "feature_enabled",
+          "school_time_zone",
+          "today",
+          "evaluated_at",
+          "skip_dates",
+          "cohorts"
+        ],
+        "properties": {
+          "feature_enabled": {
+            "type": "boolean"
+          },
+          "school_time_zone": {
+            "type": "string"
+          },
+          "today": {
+            "type": "string",
+            "format": "date"
+          },
+          "evaluated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "skip_dates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateItem"
+            }
+          },
+          "cohorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateCohortProjection"
+            }
+          }
+        }
+      },
+      "LearningSkipDatesPreviewResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "feature_enabled",
+          "school_time_zone",
+          "evaluated_at",
+          "cutoff_date",
+          "fingerprint",
+          "can_apply",
+          "requires_conflict_confirmation",
+          "requires_shortening_confirmation",
+          "requested_changes",
+          "resulting_skip_dates",
+          "summary",
+          "cohorts",
+          "conflicts",
+          "shortening_warnings"
+        ],
+        "properties": {
+          "feature_enabled": {
+            "type": "boolean"
+          },
+          "school_time_zone": {
+            "type": "string"
+          },
+          "evaluated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cutoff_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "can_apply": {
+            "type": "boolean"
+          },
+          "requires_conflict_confirmation": {
+            "type": "boolean"
+          },
+          "requires_shortening_confirmation": {
+            "type": "boolean"
+          },
+          "requested_changes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "add",
+              "remove"
+            ],
+            "properties": {
+              "add": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LearningSkipDateRequestedAdd"
+                }
+              },
+              "remove": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LearningSkipDateItem"
+                }
+              }
+            }
+          },
+          "resulting_skip_dates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateItem"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/LearningSkipDateSummary"
+          },
+          "cohorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateCohortProjection"
+            }
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateConflict"
+            }
+          },
+          "shortening_warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateShorteningWarning"
+            }
+          }
+        }
+      },
+      "LearningSkipDatesApplyResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "applied_at",
+          "applied_adjustments_count",
+          "feature_enabled",
+          "school_time_zone",
+          "today",
+          "skip_dates",
+          "cohorts",
+          "summary",
+          "conflicts",
+          "shortening_warnings"
+        ],
+        "properties": {
+          "applied_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "applied_adjustments_count": {
+            "type": "integer"
+          },
+          "feature_enabled": {
+            "type": "boolean"
+          },
+          "school_time_zone": {
+            "type": "string"
+          },
+          "today": {
+            "type": "string",
+            "format": "date"
+          },
+          "skip_dates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateItem"
+            }
+          },
+          "cohorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateCohortProjection"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/LearningSkipDateSummary"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateConflict"
+            }
+          },
+          "shortening_warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateShorteningWarning"
+            }
+          }
+        }
+      },
+      "LearningSkipDatesStaleError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/LearningSkipDatesPreviewResponse"
+          }
+        }
+      },
+      "LearningSkipDatesValidationError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateConflict"
+            }
+          },
+          "shortening_warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LearningSkipDateShorteningWarning"
+            }
+          }
+        }
       }
     },
     "responses": {

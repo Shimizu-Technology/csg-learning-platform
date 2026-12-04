@@ -160,6 +160,16 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     assert Enrollment.exists?(@enrollment.id), "the refused destroy rolls back earlier dependent deletes"
   end
 
+  test "learning skip date creators block hard deletion" do
+    school = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
+    SchoolMembership.find_or_create_by!(school: school, user: @invite) { |m| m.role = "admin"; m.state = "active" }
+    LearningSkipDate.create!(school: school, skip_on: Date.current + 7, created_by: @invite)
+
+    assert_includes User.hard_delete_blocking_references, "learning_skip_dates.created_by_id"
+    assert_includes @invite.hard_delete_blockers, "learning_skip_dates.created_by_id"
+    assert_not @invite.safe_to_hard_delete?
+  end
+
   private
 
   def meeting_slot(instructor:)

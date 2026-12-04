@@ -1,0 +1,879 @@
+require "digest"
+require "json"
+
+# Batch loader, preview projector, fingerprint verifier, and locked publisher
+# for school-wide holidays and cohort-specific learning skip dates (B1-01a).
+class LearningSkipDateBatchService
+  class Error < StandardError
+    attr_reader :code, :status, :details
+
+    def initialize(message, code:, status: :unprocessable_entity, details: {})
+      super(message)
+      @code = code
+      @status = status
+      @details = details
+    end
+  end
+
+  class FeatureDisabledError < Error
+    def initialize(message = "Learning skip dates are turned off for this school.")
+      super(message, code: "feature_disabled", status: :forbidden, details: { feature: "learning_skip_dates" })
+    end
+  end
+
+  class StalePreviewError < Error
+    attr_reader :preview
+
+    def initialize(preview:, message: "Schedule data or skip dates changed since this preview was generated. Review the updated preview before applying.")
+      @preview = preview
+      super(message, code: "stale_preview", status: :conflict)
+    end
+  end
+
+  class PastDateLockedError < Error
+    def initialize(message = "Past skip dates that affected a cohort cannot be removed or edited.")
+      super(message, code: "past_skip_date_locked", status: :unprocessable_entity)
+    end
+  end
+
+  class BlockingConflictError < Error
+    def initialize(message = "Resolve blocking schedule order conflicts before applying skip dates.")
+      super(message, code: "impossible_order", status: :unprocessable_entity)
+    end
+  end
+
+  class ConfirmationRequiredError < Error; end
+  class ValidationError < Error
+    def initialize(message)
+      super(message, code: "invalid_skip_date", status: :unprocessable_entity)
+    end
+  end
+
+  def initialize(context:, now: Time.current)
+    @context = context
+    @now = now.utc
+    @school = School.find(context.school_id)
+    @school_time_zone = LearningCalendar.time_zone(school_id: @school.id)
+    @today = LearningCalendar.today(at: @now, school_id: @school.id)
+  end
+
+  def index(cohort_id: nil)
+    cohort = resolve_optional_cohort!(cohort_id)
+    feature_enabled = learning_skip_dates_enabled?
+    existing_skip_dates = load_school_skip_dates
+    visible_skip_dates = if cohort
+      existing_skip_dates.select { |row| row.cohort_id.nil? || row.cohort_id == cohort.id }
+    else
+      existing_skip_dates
+    end
+
+    cohorts = load_target_cohorts(scope_cohort: cohort, affected_cohort_ids: nil)
+    dataset = load_cohort_dataset(cohorts)
+    projections = build_published_projections(cohorts: cohorts, dataset: dataset)
+
+    {
+      feature_enabled: feature_enabled,
+      school_time_zone: @school_time_zone,
+      today: @today.iso8601,
+      evaluated_at: @now.iso8601,
+      skip_dates: visible_skip_dates.map { |row| serialize_skip_date(row) },
+      cohorts: projections
+    }
+  end
+
+  def preview(cohort_id: nil, add: [], remove_ids: [])
+    require_feature_enabled!
+    build_preview(cohort_id: cohort_id, add: add, remove_ids: remove_ids, evaluated_at: @now)
+  end
+
+  # Caller holds the school admin write lock (`with_school_admin_write`).
+  def apply!(cohort_id: nil, add: [], remove_ids: [], fingerprint:, cutoff_date: nil, confirm_conflicts: false, confirm_shortening: false, actor:)
+    setting = SchoolSetting.find_or_create_for_context!(@context)
+    setting.lock!
+    unless FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(setting, school_id: @school.id, school_slug: @school.slug))
+      raise FeatureDisabledError
+    end
+
+    scope_cohort = resolve_optional_cohort!(cohort_id)
+    normalized_add = normalize_adds(add, scope_cohort: scope_cohort)
+    normalized_remove_ids = normalize_remove_ids(remove_ids)
+
+    existing_skip_dates = load_school_skip_dates
+    removed_rows = resolve_removals!(existing_skip_dates, normalized_remove_ids, scope_cohort: scope_cohort)
+    affected_cohort_ids = affected_cohort_ids_for(scope_cohort: scope_cohort, adds: normalized_add, removed_rows: removed_rows)
+
+    lock_target_cohorts!(scope_cohort: scope_cohort, affected_cohort_ids: affected_cohort_ids)
+
+    commit_time = Time.current.utc
+    @today = LearningCalendar.today(at: commit_time, school_id: @school.id)
+
+    fresh_preview, raw_projections = build_preview_with_raw(
+      cohort_id: scope_cohort&.id,
+      add: add,
+      remove_ids: remove_ids,
+      evaluated_at: commit_time
+    )
+
+    if fingerprint.blank? ||
+        !secure_fingerprint_match?(fresh_preview[:fingerprint], fingerprint.to_s) ||
+        (cutoff_date.present? && fresh_preview[:cutoff_date] != cutoff_date.to_s)
+      raise StalePreviewError.new(preview: fresh_preview)
+    end
+
+    if fresh_preview[:summary][:blocking_conflicts_count].positive?
+      raise BlockingConflictError
+    end
+
+    if fresh_preview[:requires_conflict_confirmation] && !confirm_conflicts
+      raise ConfirmationRequiredError.new(
+        "Review and confirm schedule conflicts before applying.",
+        code: "conflict_confirmation_required",
+        details: { conflicts: fresh_preview[:conflicts] }
+      )
+    end
+
+    if fresh_preview[:requires_shortening_confirmation] && !confirm_shortening
+      raise ConfirmationRequiredError.new(
+        "Confirm shortened learner deadlines before applying.",
+        code: "shortening_confirmation_required",
+        details: { shortening_warnings: fresh_preview[:shortening_warnings] }
+      )
+    end
+
+    if normalized_remove_ids.any?
+      LearningSkipDate.where(school_id: @school.id, id: normalized_remove_ids).delete_all
+    end
+
+    if normalized_add.any?
+      timestamp = commit_time
+      rows_to_insert = normalized_add.map do |item|
+        {
+          school_id: @school.id,
+          cohort_id: item[:cohort_id],
+          skip_on: item[:skip_on],
+          label: item[:label],
+          created_by_id: actor.id,
+          created_at: timestamp,
+          updated_at: timestamp
+        }
+      end
+      LearningSkipDate.insert_all!(rows_to_insert)
+    end
+
+    adjustment_rows = []
+    raw_projections.each do |proj|
+      next unless proj[:eligible]
+
+      proj[:adjustments].each do |adj|
+        adjustment_rows << {
+          school_id: @school.id,
+          cohort_id: proj[:cohort_id],
+          schedule_item_key: adj[:schedule_item_key],
+          nominal_value: adj[:nominal_value],
+          effective_value: adj[:effective_value],
+          frozen_at: adj[:frozen_at],
+          created_at: commit_time,
+          updated_at: commit_time
+        }
+      end
+    end
+
+    if adjustment_rows.any?
+      CohortLearningDateAdjustment.upsert_all(
+        adjustment_rows,
+        unique_by: :idx_cohort_learning_date_adjustments_cohort_item,
+        update_only: %i[nominal_value effective_value frozen_at]
+      )
+    end
+
+    persisted_skip_dates = load_school_skip_dates
+    visible_skip_dates = if scope_cohort
+      persisted_skip_dates.select { |row| row.cohort_id.nil? || row.cohort_id == scope_cohort.id }
+    else
+      persisted_skip_dates
+    end
+
+    {
+      applied_at: commit_time.iso8601,
+      applied_adjustments_count: adjustment_rows.size,
+      feature_enabled: true,
+      school_time_zone: @school_time_zone,
+      today: @today.iso8601,
+      skip_dates: visible_skip_dates.map { |row| serialize_skip_date(row) },
+      cohorts: fresh_preview[:cohorts],
+      summary: fresh_preview[:summary],
+      conflicts: fresh_preview[:conflicts],
+      shortening_warnings: fresh_preview[:shortening_warnings]
+    }
+  end
+
+  private
+
+  def learning_skip_dates_enabled?
+    FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(SchoolSetting.for_context(@context), school_id: @school.id, school_slug: @school.slug))
+  end
+
+  def require_feature_enabled!
+    raise FeatureDisabledError unless learning_skip_dates_enabled?
+  end
+
+  def resolve_optional_cohort!(cohort_id)
+    return nil if cohort_id.blank?
+
+    @context.cohorts.find(cohort_id)
+  end
+
+  def load_school_skip_dates
+    LearningSkipDate.for_school(@school.id).ordered.to_a
+  end
+
+  def build_preview(cohort_id:, add:, remove_ids:, evaluated_at:)
+    preview_payload, _raw = build_preview_with_raw(
+      cohort_id: cohort_id,
+      add: add,
+      remove_ids: remove_ids,
+      evaluated_at: evaluated_at
+    )
+    preview_payload
+  end
+
+  def build_preview_with_raw(cohort_id:, add:, remove_ids:, evaluated_at:)
+    today = LearningCalendar.today(at: evaluated_at, school_id: @school.id)
+    scope_cohort = resolve_optional_cohort!(cohort_id)
+    normalized_add = normalize_adds(add, scope_cohort: scope_cohort, today: today)
+    normalized_remove_ids = normalize_remove_ids(remove_ids)
+
+    existing_skip_dates = load_school_skip_dates
+    removed_rows = resolve_removals!(existing_skip_dates, normalized_remove_ids, scope_cohort: scope_cohort)
+
+    validate_no_duplicate_adds!(existing_skip_dates, normalized_add, normalized_remove_ids)
+
+    affected_cohort_ids = affected_cohort_ids_for(scope_cohort: scope_cohort, adds: normalized_add, removed_rows: removed_rows)
+    cohorts = load_target_cohorts(scope_cohort: scope_cohort, affected_cohort_ids: affected_cohort_ids)
+    dataset = load_cohort_dataset(cohorts)
+
+    validate_no_past_affected_removals!(removed_rows, today: today, cohorts: cohorts, dataset: dataset)
+
+    resulting_skip_rows = build_resulting_skip_rows(existing_skip_dates, normalized_add, normalized_remove_ids)
+    projections = project_cohorts(
+      cohorts: cohorts,
+      dataset: dataset,
+      skip_dates_rows: resulting_skip_rows,
+      evaluated_at: evaluated_at
+    )
+
+    all_conflicts = projections.flat_map { |proj| proj[:conflicts] }
+    all_shortening = projections.flat_map { |proj| proj[:shortening_warnings] }
+    blocking_count = all_conflicts.count { |c| c[:severity] == "blocking" }
+    warning_conflicts_count = all_conflicts.count { |c| c[:severity] != "blocking" }
+
+    fingerprint = compute_fingerprint(
+      today: today,
+      existing_skip_dates: existing_skip_dates,
+      resulting_skip_rows: resulting_skip_rows,
+      cohorts: cohorts,
+      dataset: dataset,
+      projections: projections
+    )
+
+    visible_resulting = if scope_cohort
+      resulting_skip_rows.select { |row| row[:cohort_id].nil? || row[:cohort_id] == scope_cohort.id }
+    else
+      resulting_skip_rows
+    end
+
+    summary = {
+      affected_cohorts_count: projections.count { |p| p[:eligible] && p[:changed_items_count].positive? },
+      evaluated_cohorts_count: projections.size,
+      changed_slots_count: projections.sum { |p| p[:modules].sum { |m| m[:slots].count { |s| s[:changed] } } },
+      changed_lessons_count: projections.sum { |p| p[:modules].sum { |m| m[:lessons].count { |l| l[:changed] } } },
+      changed_windows_count: projections.sum { |p| p[:modules].sum { |m| m[:submission_windows].count { |w| w[:changed] } } },
+      frozen_items_count: projections.sum { |p| p[:frozen_items_count] },
+      conflicts_count: all_conflicts.size,
+      blocking_conflicts_count: blocking_count,
+      shortening_warnings_count: all_shortening.size
+    }
+
+    payload = {
+      feature_enabled: true,
+      school_time_zone: @school_time_zone,
+      evaluated_at: evaluated_at.iso8601,
+      cutoff_date: today.iso8601,
+      fingerprint: fingerprint,
+      can_apply: blocking_count.zero?,
+      requires_conflict_confirmation: blocking_count.zero? && warning_conflicts_count.positive?,
+      requires_shortening_confirmation: all_shortening.any?,
+      requested_changes: {
+        add: normalized_add.map { |item| { skip_on: item[:skip_on].iso8601, label: item[:label], cohort_id: item[:cohort_id], scope: item[:cohort_id].nil? ? "school" : "cohort" } },
+        remove: removed_rows.map { |row| serialize_skip_date(row) }
+      },
+      resulting_skip_dates: visible_resulting.map do |row|
+        {
+          id: row[:id],
+          school_id: @school.id,
+          cohort_id: row[:cohort_id],
+          scope: row[:cohort_id].nil? ? "school" : "cohort",
+          skip_on: row[:skip_on].iso8601,
+          label: row[:label]
+        }
+      end,
+      summary: summary,
+      cohorts: projections.map { |proj| serialize_cohort_projection(proj) },
+      conflicts: all_conflicts,
+      shortening_warnings: all_shortening
+    }
+
+    [ payload, projections ]
+  end
+
+  def normalize_adds(raw_adds, scope_cohort:, today: @today)
+    return [] if raw_adds.nil?
+    raise ValidationError, "add must be an array" unless raw_adds.is_a?(Array)
+
+    seen_in_request = Set.new
+    raw_adds.map do |raw|
+      item = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw.to_h
+      item = item.stringify_keys
+      raw_date = item["skip_on"].to_s.strip
+      raise ValidationError, "skip_on is required for every added skip date" if raw_date.blank?
+
+      parsed_date = begin
+        Date.iso8601(raw_date)
+      rescue ArgumentError
+        raise ValidationError, "skip_on '#{raw_date}' must be a valid YYYY-MM-DD date"
+      end
+
+      if parsed_date < today
+        raise ValidationError, "Cannot add a past skip date (#{parsed_date.iso8601}); dates must be on or after #{today.iso8601}."
+      end
+
+      item_cohort_id = item["cohort_id"].presence&.to_i
+      if scope_cohort
+        if item_cohort_id.present? && item_cohort_id != scope_cohort.id
+          raise ValidationError, "Added skip dates in a cohort request must target cohort #{scope_cohort.id}."
+        end
+        item_cohort_id = scope_cohort.id
+      elsif item_cohort_id.present?
+        @context.cohorts.find(item_cohort_id)
+      end
+
+      label = item["label"].to_s.strip.presence
+      if label && label.length > 120
+        raise ValidationError, "Skip date label must be 120 characters or fewer"
+      end
+
+      dedupe_key = [ item_cohort_id, parsed_date ]
+      unless seen_in_request.add?(dedupe_key)
+        raise ValidationError, "Duplicate skip date #{parsed_date.iso8601} in the same scope"
+      end
+
+      { cohort_id: item_cohort_id, skip_on: parsed_date, label: label }
+    end
+  end
+
+  def normalize_remove_ids(raw_ids)
+    return [] if raw_ids.nil?
+    raise ValidationError, "remove_ids must be an array" unless raw_ids.is_a?(Array)
+
+    raw_ids.map do |id|
+      parsed = Integer(id.to_s, 10, exception: false)
+      raise ValidationError, "remove_ids must contain integer IDs" unless parsed&.positive?
+
+      parsed
+    end.uniq
+  end
+
+  def resolve_removals!(existing_skip_dates, remove_ids, scope_cohort:)
+    return [] if remove_ids.empty?
+
+    by_id = existing_skip_dates.index_by(&:id)
+    remove_ids.map do |id|
+      row = by_id[id]
+      raise ActiveRecord::RecordNotFound, "Skip date #{id} was not found" unless row
+      if scope_cohort && row.cohort_id != scope_cohort.id
+        raise ValidationError, "Cohort-scoped removal cannot remove school-wide or other-cohort skip date #{id}."
+      end
+
+      row
+    end
+  end
+
+  def validate_no_duplicate_adds!(existing_skip_dates, adds, remove_ids)
+    remove_set = remove_ids.to_set
+    remaining_keys = existing_skip_dates
+      .reject { |row| remove_set.include?(row.id) }
+      .map { |row| [ row.cohort_id, row.skip_on ] }
+      .to_set
+
+    adds.each do |item|
+      if remaining_keys.include?([ item[:cohort_id], item[:skip_on] ])
+        scope_label = item[:cohort_id].nil? ? "school" : "cohort"
+        raise ValidationError, "#{item[:skip_on].iso8601} is already scheduled as a #{scope_label} skip date"
+      end
+    end
+  end
+
+  def validate_no_past_affected_removals!(removed_rows, today:, cohorts:, dataset:)
+    removed_rows.each do |row|
+      next if row.skip_on > today
+
+      relevant_cohorts = row.cohort_id ? cohorts.select { |c| c.id == row.cohort_id } : cohorts
+      affected = relevant_cohorts.any? do |cohort|
+        next false if cohort.self_paced? || cohort.personal_release? || cohort.alumni?
+
+        existing_adjs = dataset[:adjustments_by_cohort].fetch(cohort.id, {})
+        has_frozen = existing_adjs.values.any?(&:frozen?)
+        started_on_or_before = cohort.start_date.present? && cohort.start_date <= row.skip_on
+        has_frozen || started_on_or_before
+      end
+      if affected
+        raise PastDateLockedError, "Past skip date #{row.skip_on.iso8601} affected an existing cohort and cannot be removed."
+      end
+    end
+  end
+
+  def affected_cohort_ids_for(scope_cohort:, adds:, removed_rows:)
+    return [ scope_cohort.id ] if scope_cohort
+
+    school_wide_change = adds.any? { |a| a[:cohort_id].nil? } || removed_rows.any? { |r| r.cohort_id.nil? }
+    return nil if school_wide_change || (adds.empty? && removed_rows.empty?)
+
+    (adds.filter_map { |a| a[:cohort_id] } + removed_rows.filter_map(&:cohort_id)).uniq.sort
+  end
+
+  def load_target_cohorts(scope_cohort:, affected_cohort_ids:)
+    if scope_cohort
+      [ scope_cohort ]
+    elsif affected_cohort_ids
+      @context.cohorts.where(id: affected_cohort_ids).order(:id).to_a
+    else
+      @context.cohorts.where.not(status: Cohort.statuses.fetch("archived")).order(:id).to_a
+    end
+  end
+
+  def lock_target_cohorts!(scope_cohort:, affected_cohort_ids:)
+    scope = if scope_cohort
+      @context.cohorts.where(id: scope_cohort.id)
+    elsif affected_cohort_ids
+      @context.cohorts.where(id: affected_cohort_ids)
+    else
+      @context.cohorts.where.not(status: Cohort.statuses.fetch("archived"))
+    end
+    scope.order(:id).lock("FOR NO KEY UPDATE").load
+  end
+
+  def load_cohort_dataset(cohorts)
+    cohort_ids = cohorts.map(&:id)
+    curriculum_ids = cohorts.map(&:curriculum_id).uniq
+    return empty_dataset if cohort_ids.empty?
+
+    modules = CurriculumModule.where(curriculum_id: curriculum_ids)
+      .where(school_id: @school.id)
+      .order(:position, :id)
+      .to_a
+    modules_by_curriculum = modules.group_by(&:curriculum_id)
+    module_ids = modules.map(&:id)
+
+    lessons = if module_ids.any?
+      Lesson.where(module_id: module_ids, school_id: @school.id, archived_at: nil, published: true)
+        .order(:release_day, :position, :id)
+        .to_a
+    else
+      []
+    end
+    lessons_by_module = lessons.group_by(&:module_id)
+
+    schedules = CohortModuleSchedule.where(cohort_id: cohort_ids, school_id: @school.id).to_a
+    schedules_by_cohort_module = schedules.index_by { |s| [ s.cohort_id, s.module_id ] }
+
+    windows = CohortModuleSubmissionWindow.where(cohort_id: cohort_ids, school_id: @school.id)
+      .order(:week_number, :id)
+      .to_a
+    windows_by_cohort_module = windows.group_by { |w| [ w.cohort_id, w.module_id ] }
+
+    adjustments_by_cohort = CohortLearningDateLookup.for_cohorts(cohort_ids, school_id: @school.id)
+
+    enrollments_by_cohort = Enrollment.where(cohort_id: cohort_ids, school_id: @school.id)
+      .where(status: %i[active paused])
+      .pluck(:cohort_id, :id)
+      .group_by(&:first)
+      .transform_values { |pairs| pairs.map(&:last) }
+
+    module_overrides_by_cohort = Hash.new { |h, k| h[k] = [] }
+    ModuleAssignment.joins(:enrollment)
+      .where(enrollments: { cohort_id: cohort_ids, school_id: @school.id })
+      .where("module_assignments.unlock_date_override IS NOT NULL OR module_assignments.unlocked = TRUE")
+      .pluck("enrollments.cohort_id", :id, :enrollment_id, :module_id, :unlocked, :unlock_date_override)
+      .each do |cid, id, enrollment_id, module_id, unlocked, unlock_date_override|
+        module_overrides_by_cohort[cid] << LearningDateProjector::OverrideInput.new(
+          kind: :module,
+          enrollment_id: enrollment_id,
+          target_id: id,
+          module_id: module_id,
+          lesson_id: nil,
+          unlocked: unlocked,
+          unlock_date_override: unlock_date_override
+        )
+      end
+
+    lesson_overrides_by_cohort = Hash.new { |h, k| h[k] = [] }
+    LessonAssignment.joins(:enrollment, :lesson)
+      .where(enrollments: { cohort_id: cohort_ids, school_id: @school.id })
+      .where("lesson_assignments.unlock_date_override IS NOT NULL OR lesson_assignments.unlocked = TRUE")
+      .pluck("enrollments.cohort_id", :id, :enrollment_id, "lessons.module_id", :lesson_id, :unlocked, :unlock_date_override)
+      .each do |cid, id, enrollment_id, module_id, lesson_id, unlocked, unlock_date_override|
+        lesson_overrides_by_cohort[cid] << LearningDateProjector::OverrideInput.new(
+          kind: :lesson,
+          enrollment_id: enrollment_id,
+          target_id: id,
+          module_id: module_id,
+          lesson_id: lesson_id,
+          unlocked: unlocked,
+          unlock_date_override: unlock_date_override
+        )
+      end
+
+    submitted_lessons_by_cohort = Hash.new { |h, k| h[k] = Set.new }
+    Submission.joins(:enrollment, :content_block)
+      .where(enrollments: { cohort_id: cohort_ids, school_id: @school.id })
+      .distinct
+      .pluck("enrollments.cohort_id", "content_blocks.lesson_id")
+      .each { |cid, lid| submitted_lessons_by_cohort[cid].add(lid) }
+
+    extensions_by_cohort = Hash.new { |h, k| h[k] = [] }
+    LearnerExtension.joins(:enrollment)
+      .where(enrollments: { cohort_id: cohort_ids, school_id: @school.id }, removed_at: nil)
+      .pluck("enrollments.cohort_id", :enrollment_id, :scope, :module_id, :lesson_id, :week_number, :submissions_close_at)
+      .each do |cid, enrollment_id, scope, module_id, lesson_id, week_number, submissions_close_at|
+        extensions_by_cohort[cid] << LearningDateProjector::ExtensionInput.new(
+          enrollment_id: enrollment_id,
+          scope: scope,
+          module_id: module_id,
+          lesson_id: lesson_id,
+          week_number: week_number,
+          submissions_close_at: submissions_close_at.utc
+        )
+      end
+
+    {
+      modules_by_curriculum: modules_by_curriculum,
+      lessons_by_module: lessons_by_module,
+      schedules_by_cohort_module: schedules_by_cohort_module,
+      windows_by_cohort_module: windows_by_cohort_module,
+      adjustments_by_cohort: adjustments_by_cohort,
+      enrollments_by_cohort: enrollments_by_cohort,
+      module_overrides_by_cohort: module_overrides_by_cohort,
+      lesson_overrides_by_cohort: lesson_overrides_by_cohort,
+      submitted_lessons_by_cohort: submitted_lessons_by_cohort,
+      extensions_by_cohort: extensions_by_cohort
+    }
+  end
+
+  def empty_dataset
+    {
+      modules_by_curriculum: {},
+      lessons_by_module: {},
+      schedules_by_cohort_module: {},
+      windows_by_cohort_module: {},
+      adjustments_by_cohort: {},
+      enrollments_by_cohort: {},
+      module_overrides_by_cohort: {},
+      lesson_overrides_by_cohort: {},
+      submitted_lessons_by_cohort: {},
+      extensions_by_cohort: {}
+    }
+  end
+
+  def build_resulting_skip_rows(existing_skip_dates, adds, remove_ids)
+    remove_set = remove_ids.to_set
+    kept = existing_skip_dates.reject { |row| remove_set.include?(row.id) }.map do |row|
+      { id: row.id, cohort_id: row.cohort_id, skip_on: row.skip_on, label: row.label }
+    end
+    added = adds.map do |item|
+      { id: nil, cohort_id: item[:cohort_id], skip_on: item[:skip_on], label: item[:label] }
+    end
+    (kept + added).sort_by { |r| [ r[:skip_on], r[:cohort_id] || -1, r[:id] || Float::INFINITY ] }
+  end
+
+  def project_cohorts(cohorts:, dataset:, skip_dates_rows:, evaluated_at: @now)
+    normalized_rows = skip_dates_rows.map do |row|
+      if row.is_a?(LearningSkipDate)
+        { cohort_id: row.cohort_id, skip_on: row.skip_on }
+      else
+        { cohort_id: row[:cohort_id], skip_on: row[:skip_on] }
+      end
+    end
+    school_dates = normalized_rows.select { |r| r[:cohort_id].nil? }.map { |r| r[:skip_on] }
+    cohort_dates_map = normalized_rows.reject { |r| r[:cohort_id].nil? }.group_by { |r| r[:cohort_id] }
+
+    cohorts.map do |cohort|
+      cohort_skip_dates = school_dates + cohort_dates_map.fetch(cohort.id, []).map { |r| r[:skip_on] }
+      cohort_modules = assigned_modules_for_cohort(cohort, dataset)
+      module_inputs = cohort_modules.map do |mod|
+        schedule = dataset[:schedules_by_cohort_module][[ cohort.id, mod.id ]]
+        nominal_start = schedule&.start_date || mod.legacy_start_date_for(cohort)
+        mod_lessons = dataset[:lessons_by_module].fetch(mod.id, []).map do |lesson|
+          LearningDateProjector::LessonInput.new(
+            id: lesson.id,
+            module_id: mod.id,
+            title: lesson.title,
+            release_day: lesson.release_day,
+            position: lesson.position
+          )
+        end
+        mod_windows = dataset[:windows_by_cohort_module].fetch([ cohort.id, mod.id ], []).map do |w|
+          LearningDateProjector::WindowInput.new(
+            id: w.id,
+            module_id: mod.id,
+            week_number: w.week_number,
+            submissions_close_at: w.submissions_close_at
+          )
+        end
+        LearningDateProjector::ModuleInput.new(
+          id: mod.id,
+          name: mod.name,
+          position: mod.position,
+          schedule_days: mod.schedule_days,
+          day_offset: mod.day_offset,
+          nominal_start_date: nominal_start,
+          lessons: mod_lessons,
+          submission_windows: mod_windows
+        )
+      end
+
+      overrides = dataset[:module_overrides_by_cohort].fetch(cohort.id, []) +
+        dataset[:lesson_overrides_by_cohort].fetch(cohort.id, [])
+
+      LearningDateProjector.new(
+        cohort: cohort,
+        modules: module_inputs,
+        skip_dates: cohort_skip_dates,
+        existing_adjustments: dataset[:adjustments_by_cohort].fetch(cohort.id, {}),
+        school_time_zone: @school_time_zone,
+        evaluated_at: evaluated_at,
+        fixed_overrides: overrides,
+        submitted_lesson_ids: dataset[:submitted_lessons_by_cohort].fetch(cohort.id, Set.new),
+        learner_extensions: dataset[:extensions_by_cohort].fetch(cohort.id, []),
+        active_enrollment_ids: dataset[:enrollments_by_cohort].fetch(cohort.id, [])
+      ).call
+    end
+  end
+
+  def assigned_modules_for_cohort(cohort, dataset)
+    all_modules = dataset[:modules_by_curriculum].fetch(cohort.curriculum_id, [])
+    return all_modules if cohort.content_defaults.nil?
+
+    assigned_ids = cohort.content_defaults.each_with_object(Set.new) do |(mod_id, cfg), set|
+      set.add(mod_id.to_i) if cfg.is_a?(Hash) && cfg["assigned"]
+    end
+    all_modules.select { |mod| assigned_ids.include?(mod.id) }
+  end
+
+  def compute_fingerprint(today:, existing_skip_dates:, resulting_skip_rows:, cohorts:, dataset:, projections:)
+    canonical = {
+      school_id: @school.id,
+      school_time_zone: @school_time_zone,
+      cutoff_date: today.iso8601,
+      existing_skip_dates: existing_skip_dates.map { |r| [ r.id, r.cohort_id, r.skip_on.iso8601, r.label ] },
+      resulting_skip_dates: resulting_skip_rows.map { |r| [ r[:cohort_id], r[:skip_on].iso8601, r[:label] ] },
+      cohorts: cohorts.map do |cohort|
+        mods = assigned_modules_for_cohort(cohort, dataset)
+        {
+          id: cohort.id,
+          curriculum_id: cohort.curriculum_id,
+          start_date: cohort.start_date&.iso8601,
+          end_date: cohort.end_date&.iso8601,
+          course_delivery: cohort.course_delivery,
+          learner_pace_weeks: cohort.learner_pace_weeks,
+          status: cohort.status,
+          modules: mods.map do |m|
+            sched = dataset[:schedules_by_cohort_module][[ cohort.id, m.id ]]
+            [
+              m.id, m.schedule_days, m.day_offset,
+              (sched&.start_date || m.legacy_start_date_for(cohort)).iso8601,
+              dataset[:lessons_by_module].fetch(m.id, []).map { |l| [ l.id, l.release_day ] },
+              dataset[:windows_by_cohort_module].fetch([ cohort.id, m.id ], []).map { |w| [ w.id, w.week_number, w.submissions_close_at&.utc&.iso8601 ] }
+            ]
+          end,
+          existing_adjustments: dataset[:adjustments_by_cohort].fetch(cohort.id, {}).sort.map do |k, f|
+            [ k, f.nominal_value, f.effective_value, f.frozen_at&.utc&.iso8601 ]
+          end,
+          fixed_overrides: (
+            dataset[:module_overrides_by_cohort].fetch(cohort.id, []) +
+            dataset[:lesson_overrides_by_cohort].fetch(cohort.id, [])
+          ).map { |o| [ o.kind.to_s, o.target_id, o.module_id, o.lesson_id, o.unlocked, o.unlock_date_override&.iso8601 ] }.sort,
+          submitted_lesson_ids: dataset[:submitted_lessons_by_cohort].fetch(cohort.id, Set.new).to_a.sort,
+          learner_extensions: dataset[:extensions_by_cohort].fetch(cohort.id, [])
+            .map { |e| [ e.enrollment_id, e.scope, e.module_id, e.lesson_id, e.week_number, e.submissions_close_at.utc.iso8601 ] }.sort
+        }
+      end,
+      projected: projections.map do |proj|
+        {
+          cohort_id: proj[:cohort_id],
+          eligible: proj[:eligible],
+          adjustments: proj[:adjustments].map { |a| [ a[:schedule_item_key], a[:nominal_value], a[:effective_value], a[:frozen_at]&.utc&.iso8601 ] }.sort,
+          conflicts: proj[:conflicts].map { |c| [ c[:code], c[:severity], c[:schedule_item_key], c[:date], c[:conflicting_date] ] }.sort,
+          shortening_warnings: proj[:shortening_warnings].map { |w| [ w[:schedule_item_key], w[:previous_close_at], w[:proposed_close_at], w[:affected_learners_count] ] }.sort
+        }
+      end
+    }
+    Digest::SHA256.hexdigest(JSON.generate(canonical))
+  end
+
+  def secure_fingerprint_match?(expected, provided)
+    return false unless expected.bytesize == provided.bytesize
+
+    ActiveSupport::SecurityUtils.secure_compare(expected, provided)
+  end
+
+  def serialize_skip_date(row)
+    {
+      id: row.id,
+      school_id: row.school_id,
+      cohort_id: row.cohort_id,
+      scope: row.scope_kind,
+      skip_on: row.skip_on.iso8601,
+      label: row.label,
+      created_by_id: row.created_by_id,
+      created_at: row.created_at&.iso8601
+    }
+  end
+
+  def serialize_cohort_projection(proj)
+    proj.except(:adjustments)
+  end
+
+  def build_published_projections(cohorts:, dataset:)
+    cohorts.map do |cohort|
+      ineligible = if cohort.self_paced?
+        "self_paced"
+      elsif cohort.personal_release?
+        "personal_release"
+      elsif cohort.alumni?
+        "alumni"
+      end
+
+      if ineligible
+        next {
+          cohort_id: cohort.id,
+          cohort_name: cohort.name,
+          course_delivery: cohort.course_delivery,
+          cohort_start_date: cohort.start_date&.iso8601,
+          cohort_end_date: cohort.end_date&.iso8601,
+          eligible: false,
+          ineligible_reason: ineligible,
+          modules: [],
+          conflicts: [],
+          shortening_warnings: [],
+          changed_items_count: 0,
+          frozen_items_count: 0
+        }
+      end
+
+      existing = dataset[:adjustments_by_cohort].fetch(cohort.id, {})
+      cohort_modules = assigned_modules_for_cohort(cohort, dataset)
+      projected_modules = cohort_modules.map do |mod|
+        schedule = dataset[:schedules_by_cohort_module][[ cohort.id, mod.id ]]
+        nominal_start = schedule&.start_date || mod.legacy_start_date_for(cohort)
+        pattern = CurriculumModule::SCHEDULE_PATTERNS[mod.schedule_days] || CurriculumModule::SCHEDULE_PATTERNS["weekdays"]
+        first_day_index = pattern.min || 0
+        lessons_by_day = dataset[:lessons_by_module].fetch(mod.id, []).group_by(&:release_day)
+        release_days = lessons_by_day.keys.sort
+
+        slots = release_days.map do |release_day|
+          nominal_date = nominal_start + (release_day - first_day_index)
+          key = CohortLearningDateAdjustment.module_slot_key(mod.id, release_day)
+          fact = existing[key]
+          effective_date = fact ? fact.effective_date : nominal_date
+          {
+            schedule_item_key: key,
+            release_day: release_day,
+            nominal_date: nominal_date.iso8601,
+            previous_effective_date: effective_date.iso8601,
+            effective_date: effective_date.iso8601,
+            changed: effective_date != nominal_date,
+            frozen: fact&.frozen? || effective_date <= @today,
+            frozen_at: fact&.frozen_at&.utc&.iso8601
+          }
+        end
+
+        lessons = release_days.flat_map do |release_day|
+          nominal_date = nominal_start + (release_day - first_day_index)
+          slot_fact = existing[CohortLearningDateAdjustment.module_slot_key(mod.id, release_day)]
+          lessons_by_day.fetch(release_day).map do |lesson|
+            key = CohortLearningDateAdjustment.lesson_key(lesson.id)
+            fact = existing[key]
+            effective_date = fact ? fact.effective_date : (slot_fact ? slot_fact.effective_date : nominal_date)
+            {
+              schedule_item_key: key,
+              lesson_id: lesson.id,
+              title: lesson.title,
+              release_day: release_day,
+              nominal_date: nominal_date.iso8601,
+              previous_effective_date: effective_date.iso8601,
+              effective_date: effective_date.iso8601,
+              changed: effective_date != nominal_date,
+              frozen: fact&.frozen? || effective_date <= @today,
+              frozen_at: fact&.frozen_at&.utc&.iso8601
+            }
+          end
+        end
+
+        windows = dataset[:windows_by_cohort_module].fetch([ cohort.id, mod.id ], []).filter_map do |window|
+          next if window.submissions_close_at.blank?
+
+          key = CohortLearningDateAdjustment.week_close_key(mod.id, window.week_number)
+          fact = existing[key]
+          nominal_close = window.submissions_close_at.utc.change(usec: 0)
+          effective_close = fact ? fact.effective_time.change(usec: 0) : nominal_close
+          {
+            schedule_item_key: key,
+            week_number: window.week_number,
+            nominal_close_at: nominal_close.iso8601,
+            previous_effective_close_at: effective_close.iso8601,
+            effective_close_at: effective_close.iso8601,
+            changed: effective_close != nominal_close,
+            frozen: fact&.frozen? || effective_close <= @now,
+            frozen_at: fact&.frozen_at&.utc&.iso8601,
+            shortened: false
+          }
+        end
+
+        slot_dates = slots.map { |s| Date.iso8601(s[:effective_date]) }
+        {
+          module_id: mod.id,
+          module_name: mod.name,
+          schedule_days: mod.schedule_days,
+          nominal_start_date: nominal_start.iso8601,
+          effective_first_slot_date: slot_dates.min&.iso8601,
+          effective_last_slot_date: slot_dates.max&.iso8601,
+          slots: slots,
+          lessons: lessons,
+          submission_windows: windows
+        }
+      end
+
+      frozen_count = projected_modules.sum do |m|
+        m[:slots].count { |s| s[:frozen] } + m[:lessons].count { |l| l[:frozen] } + m[:submission_windows].count { |w| w[:frozen] }
+      end
+      changed_count = projected_modules.sum do |m|
+        m[:slots].count { |s| s[:changed] } + m[:lessons].count { |l| l[:changed] } + m[:submission_windows].count { |w| w[:changed] }
+      end
+
+      {
+        cohort_id: cohort.id,
+        cohort_name: cohort.name,
+        course_delivery: cohort.course_delivery,
+        cohort_start_date: cohort.start_date&.iso8601,
+        cohort_end_date: cohort.end_date&.iso8601,
+        eligible: true,
+        ineligible_reason: nil,
+        modules: projected_modules,
+        conflicts: [],
+        shortening_warnings: [],
+        changed_items_count: changed_count,
+        frozen_items_count: frozen_count
+      }
+    end
+  end
+end

@@ -1,0 +1,481 @@
+require "test_helper"
+require_relative "../support/query_counter"
+
+class LearningSkipDatesTest < ActionDispatch::IntegrationTest
+  include QueryCounter
+
+  setup do
+    @previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,alpha,beta"
+
+    @csg = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @alpha = School.create!(slug: "alpha", name: "Alpha Academy", time_zone: "America/Chicago")
+    @beta = School.create!(slug: "beta", name: "Beta Institute", time_zone: "Pacific/Guam")
+
+    @admin = User.create!(clerk_id: "b1_admin", email: "b1-admin@example.com", role: :admin)
+    @instructor = User.create!(clerk_id: "b1_instructor", email: "b1-instructor@example.com", role: :instructor)
+    @student = User.create!(clerk_id: "b1_student", email: "b1-student@example.com", role: :student)
+    @observer = User.create!(clerk_id: "b1_observer", email: "b1-observer@example.com", role: :student)
+    @beta_admin = User.create!(clerk_id: "b1_beta_admin", email: "b1-beta-admin@example.com", role: :admin)
+
+    SchoolMembership.create!(school: @csg, user: @admin, role: "admin", state: "active")
+    SchoolMembership.create!(school: @alpha, user: @admin, role: "admin", state: "active")
+    SchoolMembership.create!(school: @alpha, user: @instructor, role: "instructor", state: "active")
+    SchoolMembership.create!(school: @alpha, user: @student, role: "student", state: "active")
+    SchoolMembership.create!(school: @alpha, user: @observer, role: "observer", state: "active")
+    SchoolMembership.create!(school: @beta, user: @beta_admin, role: "admin", state: "active")
+    SchoolMembership.create!(school: @beta, user: @admin, role: "student", state: "active")
+
+    # Enable learning_skip_dates on Alpha only; CSG and Beta remain default-off.
+    SchoolSetting.create!(school_id: @alpha.id, features: { "learning_skip_dates" => true })
+
+    @curriculum = Curriculum.create!(name: "Alpha Core", school_id: @alpha.id)
+    @mod = CurriculumModule.create!(
+      curriculum: @curriculum, school_id: @alpha.id, name: "Foundations",
+      position: 0, day_offset: 0, schedule_days: "weekdays"
+    )
+    @lesson1 = Lesson.create!(curriculum_module: @mod, school_id: @alpha.id, curriculum_id: @curriculum.id, title: "Intro", position: 0, release_day: 0, published: true)
+    @lesson2 = Lesson.create!(curriculum_module: @mod, school_id: @alpha.id, curriculum_id: @curriculum.id, title: "Setup", position: 1, release_day: 1, published: true)
+    @lesson3 = Lesson.create!(curriculum_module: @mod, school_id: @alpha.id, curriculum_id: @curriculum.id, title: "Practice", position: 2, release_day: 2, published: true)
+
+    @cohort = Cohort.create!(
+      curriculum: @curriculum, school_id: @alpha.id, name: "Alpha Spring 2027",
+      start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 4, 30),
+      status: :upcoming, course_delivery: "program"
+    )
+    CohortModuleSchedule.create!(cohort: @cohort, curriculum_module: @mod, start_date: Date.new(2027, 3, 15), school_id: @alpha.id, curriculum_id: @curriculum.id)
+    # Tuesday 2027-03-16 17:00 America/Chicago (CDT = UTC-5) -> 22:00Z
+    @window = CohortModuleSubmissionWindow.create!(
+      cohort: @cohort, curriculum_module: @mod, week_number: 1,
+      submissions_close_at: Time.utc(2027, 3, 16, 22, 0, 0),
+      created_by: @admin, updated_by: @admin, school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+    @enrollment = Enrollment.create!(user: @student, cohort: @cohort, school_id: @alpha.id, curriculum_id: @curriculum.id)
+
+    @self_paced = Cohort.create!(
+      curriculum: @curriculum, school_id: @alpha.id, name: "Alpha Self-Paced",
+      start_date: Date.new(2027, 3, 15), status: :upcoming, course_delivery: "self_paced"
+    )
+
+    @beta_curriculum = Curriculum.create!(name: "Beta Core", school_id: @beta.id)
+    @beta_mod = CurriculumModule.create!(curriculum: @beta_curriculum, school_id: @beta.id, name: "Beta Mod", position: 0, day_offset: 0, schedule_days: "weekdays")
+    Lesson.create!(curriculum_module: @beta_mod, school_id: @beta.id, curriculum_id: @beta_curriculum.id, title: "Beta Lesson", position: 0, release_day: 0, published: true)
+    @beta_cohort = Cohort.create!(
+      curriculum: @beta_curriculum, school_id: @beta.id, name: "Beta Cohort",
+      start_date: Date.new(2027, 3, 15), status: :upcoming, course_delivery: "program"
+    )
+  end
+
+  teardown do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
+  end
+
+  test "feature switch is default-off, school-only, implicit-off for clients, rejects cohort overrides and legacy mode" do
+    assert_equal false, FeatureSwitches::DEFAULTS.fetch("learning_skip_dates")
+    assert_includes FeatureSwitches::SCHOOL_ONLY, "learning_skip_dates"
+    assert_includes FeatureSwitches::IMPLICIT_OFF_FOR_CLIENT, "learning_skip_dates"
+
+    # Off on CSG: implicit-off in client payloads and blocked from preview/apply
+    csg_features = FeatureSwitches.for_school_id(@csg.id)
+    assert_equal false, csg_features.fetch("learning_skip_dates")
+    assert_not FeatureSwitches.for_client(csg_features).key?("learning_skip_dates")
+
+    # On on Alpha: present in client payloads
+    alpha_features = FeatureSwitches.for_school_id(@alpha.id)
+    assert_equal true, alpha_features.fetch("learning_skip_dates")
+    assert_equal true, FeatureSwitches.for_client(alpha_features).fetch("learning_skip_dates")
+
+    # Reject cohort override via feature_settings
+    patch "/api/v1/cohorts/#{@cohort.id}/feature_settings",
+      headers: auth(@admin, "alpha"),
+      params: { features: { learning_skip_dates: false } },
+      as: :json
+    assert_response :unprocessable_entity
+
+    # Disabled CSG cannot preview or publish skip dates
+    post "/api/v1/learning_skip_dates/preview",
+      headers: auth(@admin, "csg"),
+      params: { add: [ { skip_on: "2027-03-15", label: "Holiday" } ] },
+      as: :json
+    assert_response :forbidden
+    assert_equal "feature_disabled", response.parsed_body["code"]
+
+    patch "/api/v1/learning_skip_dates",
+      headers: auth(@admin, "csg"),
+      params: { add: [ { skip_on: "2027-03-15" } ], fingerprint: "abc" },
+      as: :json
+    assert_response :forbidden
+    assert_equal "feature_disabled", response.parsed_body["code"]
+
+    # Legacy unscoped mode refuses enabling and refuses endpoints
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    patch "/api/v1/feature_settings",
+      headers: auth(@admin, nil),
+      params: { features: { learning_skip_dates: true } },
+      as: :json
+    assert_response :unprocessable_entity
+
+    get "/api/v1/learning_skip_dates", headers: auth(@admin, nil)
+    assert_response :forbidden
+    assert_equal "feature_disabled", response.parsed_body["code"]
+  end
+
+  test "enforces admin role and school boundaries" do
+    [ @student, @instructor, @observer ].each do |non_admin|
+      get "/api/v1/learning_skip_dates", headers: auth(non_admin, "alpha")
+      assert_response :forbidden
+
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(non_admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15" } ] },
+        as: :json
+      assert_response :forbidden
+    end
+
+    # Foreign cohort_id returns 404
+    get "/api/v1/learning_skip_dates",
+      headers: auth(@admin, "alpha"),
+      params: { cohort_id: @beta_cohort.id }
+    assert_response :not_found
+
+    post "/api/v1/learning_skip_dates/preview",
+      headers: auth(@admin, "alpha"),
+      params: { cohort_id: @beta_cohort.id, add: [ { skip_on: "2027-03-15" } ] },
+      as: :json
+    assert_response :not_found
+  end
+
+  test "B1.1 journey: duplicate scope counts once, single removal keeps union, final removal warns and reverts movable dates, switch-off preserves published facts" do
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      # Step 1: Add the same date at school scope AND cohort scope in one batch
+      add_payload = [
+        { skip_on: "2027-03-15", label: "School Holiday", cohort_id: nil },
+        { skip_on: "2027-03-15", label: "Cohort Skip", cohort_id: @cohort.id }
+      ]
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: add_payload },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+      assert preview["can_apply"]
+      cohort_proj = preview["cohorts"].find { |c| c["cohort_id"] == @cohort.id }
+      mod_proj = cohort_proj["modules"].sole
+      assert_equal "2027-03-15", mod_proj["nominal_start_date"]
+      assert_equal "2027-03-16", mod_proj["effective_first_slot_date"], "duplicate date counts once"
+      assert_equal "2027-03-17T22:00:00Z", mod_proj["submission_windows"].sole["effective_close_at"]
+
+      # Self-paced cohort is preserved ineligible
+      sp_proj = preview["cohorts"].find { |c| c["cohort_id"] == @self_paced.id }
+      assert_equal false, sp_proj["eligible"]
+      assert_equal "self_paced", sp_proj["ineligible_reason"]
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: add_payload, fingerprint: preview["fingerprint"], cutoff_date: preview["cutoff_date"] },
+        as: :json
+      assert_response :ok
+      applied = response.parsed_body
+      assert_equal 2, applied["skip_dates"].size
+      school_skip = applied["skip_dates"].find { |s| s["scope"] == "school" }
+      cohort_skip = applied["skip_dates"].find { |s| s["scope"] == "cohort" }
+
+      # Second school sees zero skip dates and zero adjustments
+      get "/api/v1/learning_skip_dates", headers: auth(@beta_admin, "beta")
+      assert_response :ok
+      assert_empty response.parsed_body["skip_dates"]
+      assert_empty CohortLearningDateLookup.for_cohort(@beta_cohort.id, school_id: @beta.id)
+
+      # Step 2: Remove cohort-scoped duplicate alone -> union unchanged
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ cohort_skip["id"] ] },
+        as: :json
+      assert_response :ok
+      dup_remove_preview = response.parsed_body
+      assert_equal 0, dup_remove_preview.dig("summary", "changed_slots_count")
+      assert_empty dup_remove_preview["shortening_warnings"]
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ cohort_skip["id"] ], fingerprint: dup_remove_preview["fingerprint"] },
+        as: :json
+      assert_response :ok
+      assert_equal 1, response.parsed_body["skip_dates"].size
+
+      # Step 3: Remove remaining school-scoped occurrence -> warns shortening
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ school_skip["id"] ] },
+        as: :json
+      assert_response :ok
+      revert_preview = response.parsed_body
+      assert revert_preview["requires_shortening_confirmation"]
+      assert_equal 1, revert_preview["shortening_warnings"].size
+
+      # Applying without confirmation is refused with 422
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ school_skip["id"] ], fingerprint: revert_preview["fingerprint"] },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "shortening_confirmation_required", response.parsed_body["code"]
+
+      # Confirming applies reversal and publishes nominal values
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ school_skip["id"] ], fingerprint: revert_preview["fingerprint"], confirm_shortening: true },
+        as: :json
+      assert_response :ok
+      assert_empty response.parsed_body["skip_dates"]
+      facts = CohortLearningDateLookup.for_cohort(@cohort.id, school_id: @alpha.id)
+      assert_equal "2027-03-15", facts.fetch("module:#{@mod.id}:slot:0").effective_value
+      assert_equal "2027-03-16T22:00:00Z", facts.fetch("module:#{@mod.id}:week:1:close").effective_value
+
+      # Step 4: Publish a new shift, then disable switch -> published facts stay readable, new edits refused
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15", label: "Spring Break" } ] },
+        as: :json
+      assert_response :ok
+      reapply_preview = response.parsed_body
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15", label: "Spring Break" } ], fingerprint: reapply_preview["fingerprint"] },
+        as: :json
+      assert_response :ok
+
+      SchoolSetting.find_by!(school_id: @alpha.id).update!(features: { "learning_skip_dates" => false })
+      get "/api/v1/learning_skip_dates", headers: auth(@admin, "alpha")
+      assert_response :ok
+      assert_equal false, response.parsed_body["feature_enabled"]
+      retained_mod = response.parsed_body["cohorts"].find { |c| c["cohort_id"] == @cohort.id }["modules"].sole
+      assert_equal "2027-03-16", retained_mod["effective_first_slot_date"]
+
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-17" } ] },
+        as: :json
+      assert_response :forbidden
+    end
+  end
+
+  test "stale preview refuses apply with 409 and publishes zero partial changes" do
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15", label: "Holiday" } ] },
+        as: :json
+      assert_response :ok
+      stale_fingerprint = response.parsed_body["fingerprint"]
+
+      # Underlying schedule changes after preview
+      @cohort.update!(end_date: Date.new(2027, 5, 15))
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15", label: "Holiday" } ], fingerprint: stale_fingerprint },
+        as: :json
+      assert_response :conflict
+      assert_equal "stale_preview", response.parsed_body["code"]
+      assert response.parsed_body["preview"]["fingerprint"].present?
+      assert_not_equal stale_fingerprint, response.parsed_body["preview"]["fingerprint"]
+      assert_equal 0, LearningSkipDate.count
+      assert_equal 0, CohortLearningDateAdjustment.count
+    end
+  end
+
+  test "B1.3 conflicts, open lesson preservation, past-date refusal, and Chicago/Guam date-line window" do
+    # Fixed learner override on 2027-03-16 + cohort end on 2027-03-17 so shifting lesson 3 crosses cohort end
+    @cohort.update!(end_date: Date.new(2027, 3, 17))
+    override = LessonAssignment.create!(
+      enrollment: @enrollment, lesson: @lesson2,
+      unlock_date_override: Date.new(2027, 3, 16), unlocked: false,
+      school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+
+    # Real Chicago/Guam date-line window: 2027-03-15 16:00 UTC is 11:00 CDT in Chicago (Mar 15)
+    # and 02:00 ChST in Guam (already Mar 16!).
+    # Lesson 1 (Mar 15) is already open in Chicago; Lesson 2 (Mar 16) is STILL tomorrow in Chicago and movable!
+    skip_id = nil
+    travel_to Time.utc(2027, 3, 15, 16, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-16", label: "Chicago Closure" } ] },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+      assert_equal "2027-03-15", preview["cutoff_date"]
+      mod_proj = preview["cohorts"].find { |c| c["cohort_id"] == @cohort.id }["modules"].sole
+
+      slot0, slot1, slot2 = mod_proj["slots"]
+      assert slot0["frozen"], "Mar 15 lesson is already open and frozen"
+      assert_equal "2027-03-15", slot0["effective_date"]
+      assert_not slot1["frozen"], "Mar 16 lesson is still movable in Chicago despite Guam being on Mar 16"
+      assert_equal "2027-03-17", slot1["effective_date"]
+      assert_equal "2027-03-18", slot2["effective_date"]
+
+      conflict_codes = preview["conflicts"].map { |c| c["code"] }
+      assert_includes conflict_codes, "fixed_override_conflict"
+      assert_includes conflict_codes, "beyond_cohort_end"
+      assert preview["requires_conflict_confirmation"]
+
+      # Apply without conflict confirmation refused
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-16", label: "Chicago Closure" } ], fingerprint: preview["fingerprint"] },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "conflict_confirmation_required", response.parsed_body["code"]
+
+      # Apply with confirmation publishes shift without altering fixed override or cohort.end_date
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-16", label: "Chicago Closure" } ], fingerprint: preview["fingerprint"], confirm_conflicts: true },
+        as: :json
+      assert_response :ok
+      assert_equal Date.new(2027, 3, 16), override.reload.unlock_date_override
+      assert_equal Date.new(2027, 3, 17), @cohort.reload.end_date
+
+      skip_id = response.parsed_body["skip_dates"].sole["id"]
+    end
+
+    # Travel past 2027-03-16 -> removing past affected skip date is refused
+    travel_to Time.utc(2027, 3, 18, 16, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ skip_id ] },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "past_skip_date_locked", response.parsed_body["code"]
+    end
+  end
+
+  test "crossing school-local midnight or disabling switch between preview and apply refuses without partial writes" do
+    fingerprint = nil
+    cutoff_date = nil
+    travel_to Time.utc(2027, 3, 15, 4, 30, 0) do # 2027-03-14 23:30 CDT in Chicago
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15", label: "Holiday" } ] },
+        as: :json
+      assert_response :ok
+      fingerprint = response.parsed_body["fingerprint"]
+      cutoff_date = response.parsed_body["cutoff_date"]
+      assert_equal "2027-03-14", cutoff_date
+    end
+
+    # Cross Chicago midnight (2027-03-15 05:30 UTC = 2027-03-15 00:30 CDT) -> Lesson 1 is now open!
+    travel_to Time.utc(2027, 3, 15, 5, 30, 0) do
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15", label: "Holiday" } ], fingerprint: fingerprint, cutoff_date: cutoff_date },
+        as: :json
+      assert_response :conflict
+      assert_equal "stale_preview", response.parsed_body["code"]
+      assert_equal 0, LearningSkipDate.count
+      assert_equal 0, CohortLearningDateAdjustment.count
+    end
+
+    # Preview again, then disable feature switch before apply -> 403 and zero writes
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15" } ] },
+        as: :json
+      assert_response :ok
+      fresh_fp = response.parsed_body["fingerprint"]
+
+      SchoolSetting.find_by!(school_id: @alpha.id).update!(features: { "learning_skip_dates" => false })
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15" } ], fingerprint: fresh_fp },
+        as: :json
+      assert_response :forbidden
+      assert_equal "feature_disabled", response.parsed_body["code"]
+      assert_equal 0, LearningSkipDate.count
+      assert_equal 0, CohortLearningDateAdjustment.count
+    end
+  end
+
+  test "impossible_order conflict blocks apply and leaves schedule intact" do
+    CohortLearningDateAdjustment.create!(
+      school_id: @alpha.id,
+      cohort_id: @cohort.id,
+      schedule_item_key: CohortLearningDateAdjustment.module_slot_key(@mod.id, 1),
+      nominal_value: "2027-03-16",
+      effective_value: "2027-03-16",
+      frozen_at: Time.utc(2027, 3, 16, 5, 0, 0)
+    )
+
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15" } ] },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+      assert_equal false, preview["can_apply"]
+      assert_equal 1, preview.dig("summary", "blocking_conflicts_count")
+      assert_includes preview["conflicts"].map { |c| c["code"] }, "impossible_order"
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15" } ], fingerprint: preview["fingerprint"], confirm_conflicts: true },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "impossible_order", response.parsed_body["code"]
+      assert_equal 0, LearningSkipDate.count
+    end
+  end
+
+  test "school-wide preview uses bounded constant queries as cohort count grows" do
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      # Warm schema caches
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-15" } ] },
+        as: :json
+      assert_response :ok
+
+      baseline_queries = count_queries do
+        post "/api/v1/learning_skip_dates/preview",
+          headers: auth(@admin, "alpha"),
+          params: { add: [ { skip_on: "2027-03-15" } ] },
+          as: :json
+      end
+      assert_response :ok
+
+      4.times do |i|
+        c = Cohort.create!(
+          curriculum: @curriculum, school_id: @alpha.id, name: "Extra Cohort #{i}",
+          start_date: Date.new(2027, 3, 15), status: :upcoming, course_delivery: "program"
+        )
+        CohortModuleSchedule.create!(cohort: c, curriculum_module: @mod, start_date: Date.new(2027, 3, 15), school_id: @alpha.id, curriculum_id: @curriculum.id)
+      end
+
+      expanded_queries = count_queries do
+        post "/api/v1/learning_skip_dates/preview",
+          headers: auth(@admin, "alpha"),
+          params: { add: [ { skip_on: "2027-03-15" } ] },
+          as: :json
+      end
+      assert_response :ok
+      assert_equal baseline_queries, expanded_queries, "preview query count must stay constant as cohorts grow"
+    end
+  end
+
+  private
+
+  def auth(user, slug)
+    token = "token_#{user.id}"
+    ClerkAuth.define_singleton_method(:verify) do |raw_token|
+      uid = raw_token.delete_prefix("token_").to_i
+      u = User.find(uid)
+      { "sub" => u.clerk_id, "email" => u.email }
+    end
+    headers = { "Authorization" => "Bearer #{token}" }
+    headers["X-School-Slug"] = slug if slug
+    headers
+  end
+end

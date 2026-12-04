@@ -35,12 +35,14 @@ class FeatureSwitches
     "voice_dictation" => false,
     "cohort_emails" => false,
     "calendar_subscriptions" => false,
-    "class_templates" => false
+    "class_templates" => false,
+    "learning_skip_dates" => false
   }.freeze
   # Switches a cohort only gets by opting in itself, with the school switch on:
   # a cohort that inherits gets Off even when the school default is On.
   COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates grade_progress_csv].freeze
-  SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions class_templates].freeze
+  # School-only switches cannot be overridden per cohort and require an activated school.
+  SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions class_templates learning_skip_dates].freeze
   KEYS = DEFAULTS.keys.freeze
 
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
@@ -67,7 +69,7 @@ class FeatureSwitches
 
   # Disabled opt-in switches added after the baseline stay implicit in existing
   # client payloads. The management endpoint still includes explicit defaults and overrides.
-  IMPLICIT_OFF_FOR_CLIENT = %w[certificates attendance cohort_emails calendar_subscriptions class_templates].freeze
+  IMPLICIT_OFF_FOR_CLIENT = %w[certificates attendance cohort_emails calendar_subscriptions class_templates learning_skip_dates].freeze
 
   def self.for_client(features, scoped_session: false)
     hidden = SERVER_ONLY + IMPLICIT_OFF_FOR_CLIENT.reject { |key| features[key] == true }
@@ -96,21 +98,18 @@ class FeatureSwitches
 
   def self.for_setting(setting, school_id: SchoolContext.current&.school_id, school_slug: SchoolContext.current&.school_slug)
     overrides = (setting&.features || {}).slice(*KEYS)
-    if overrides["cohort_emails"] == true
-      if school_slug.nil? && SchoolContext.enabled?
-        owner_id = school_id || setting.school_id
-        school_slug = School.where(id: owner_id).pick(:slug) if owner_id
-      end
-      overrides.delete("cohort_emails") unless SchoolContext.active_slugs.include?(school_slug)
-    end
     return DEFAULTS.merge(overrides.except(*SCHOOL_ONLY)) unless SchoolContext.enabled?
 
-    overrides.delete("class_templates") unless SchoolContext.active_slugs.include?(school_slug)
+    resolved_school_id = school_id || setting&.school_id
+    resolved_slug = school_slug
+    resolved_slug = School.where(id: resolved_school_id).pick(:slug) if resolved_slug.nil? && resolved_school_id
+    active_school = resolved_slug.present? && SchoolContext.active_slugs.include?(resolved_slug)
+    overrides = overrides.except("cohort_emails", "calendar_subscriptions", "class_templates", "learning_skip_dates") unless active_school
 
     # Keep deployment opt-ins as defaults for named schools. A saved school
     # override takes precedence during activation.
     enabled_slugs = ENV.fetch("VOICE_DICTATION_SCHOOL_SLUGS", "").split(",").map(&:strip)
-    voice_default = school_id == School::CSG_ID || enabled_slugs.include?(school_slug)
+    voice_default = resolved_school_id == School::CSG_ID || enabled_slugs.include?(resolved_slug)
     DEFAULTS.merge("voice_dictation" => voice_default).merge(overrides)
   end
 

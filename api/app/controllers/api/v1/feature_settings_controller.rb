@@ -44,6 +44,10 @@ module Api
         cohort_email_switch = CohortEmails::Gate::SWITCH
         cohort_email_requested = features.key?(cohort_email_switch)
         cohort_email_enabled = features.delete(cohort_email_switch)
+        if !SchoolContext.enabled? && (features.keys & FeatureSwitches::SCHOOL_ONLY).any? { |key| features[key] == true }
+          raise ArgumentError, "School-only features require an activated school"
+        end
+        FeatureSwitches::SCHOOL_ONLY.each { |key| features.delete(key) } unless SchoolContext.enabled?
         attendance_keys = cohort ? AttendanceSettings::COHORT_KEYS : AttendanceSettings::SCHOOL_KEYS
         attendance = params.permit(*attendance_keys).to_h
         if attendance_keys.any? { |key| params.key?(key) && !attendance.key?(key) }
