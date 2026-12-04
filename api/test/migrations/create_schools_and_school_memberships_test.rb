@@ -40,6 +40,8 @@ require Rails.root.join("db/migrate/20261205020000_create_cohort_email_dispatch_
 require Rails.root.join("db/migrate/20261205030000_create_cohort_email_schedule_revisions").to_s
 require Rails.root.join("db/migrate/20261205040000_create_cohort_email_trigger_events").to_s
 require Rails.root.join("db/migrate/20261205050000_create_cohort_email_occurrences").to_s
+require Rails.root.join("db/migrate/20261205060000_create_cohort_email_recipient_deliveries").to_s
+require Rails.root.join("db/migrate/20261205070000_create_cohort_email_attention_items").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
@@ -49,6 +51,8 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      CreateCohortEmailAttentionItems,
+      CreateCohortEmailRecipientDeliveries,
       CreateCohortEmailOccurrences,
       CreateCohortEmailTriggerEvents,
       CreateCohortEmailScheduleRevisions,

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_070000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -264,6 +264,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
     t.index ["edited_by_id"], name: "index_cohort_doc_revisions_on_edited_by_id"
   end
 
+  create_table "cohort_email_attention_items", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.string "dedupe_key", limit: 160, null: false
+    t.string "reason_code", limit: 64, null: false
+    t.bigint "schedule_revision_id"
+    t.bigint "occurrence_id"
+    t.bigint "recipient_delivery_id"
+    t.datetime "initial_notified_at"
+    t.datetime "pre_cutoff_notified_at"
+    t.datetime "at_cutoff_notified_at"
+    t.datetime "resolved_at"
+    t.bigint "resolved_by_id"
+    t.string "resolution_code", limit: 64
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["recipient_delivery_id"], name: "idx_cohort_email_attention_recipient_delivery", where: "(recipient_delivery_id IS NOT NULL)"
+    t.index ["resolved_by_id"], name: "idx_cohort_email_attention_resolved_by", where: "(resolved_by_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id", "created_at"], name: "idx_cohort_email_attention_school_open", where: "(resolved_at IS NULL)"
+    t.index ["school_id", "cohort_id", "dedupe_key"], name: "idx_cohort_email_attention_open_dedupe", unique: true, where: "(resolved_at IS NULL)"
+    t.index ["school_id", "id"], name: "idx_cohort_email_attention_pending_notify", where: "((resolved_at IS NULL) AND ((initial_notified_at IS NULL) OR (pre_cutoff_notified_at IS NULL) OR (at_cutoff_notified_at IS NULL)))"
+  end
+
   create_table "cohort_email_configurations", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "cohort_id", null: false
@@ -320,6 +343,50 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
   end
 
   create_table "cohort_email_order_sequences", force: :cascade do |t|
+  end
+
+  create_table "cohort_email_recipient_deliveries", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "occurrence_id", null: false
+    t.bigint "recipient_user_id"
+    t.string "recipient_key", limit: 80, null: false
+    t.string "variant_key", limit: 64
+    t.string "state", limit: 32, null: false
+    t.string "reason_code", limit: 64
+    t.datetime "next_eligible_at"
+    t.datetime "resolved_cutoff_at"
+    t.string "queue_lease_token", limit: 36
+    t.datetime "queue_lease_expires_at"
+    t.string "attempt_token", limit: 36
+    t.integer "attempt_number", default: 0, null: false
+    t.datetime "attempt_lease_expires_at"
+    t.datetime "first_attempted_at"
+    t.datetime "replay_deadline_at"
+    t.boolean "ever_ambiguous", default: false, null: false
+    t.datetime "settled_at"
+    t.boolean "scrubbed", default: false, null: false
+    t.jsonb "dispatch_timing", default: {}, null: false
+    t.string "provider_id", limit: 128
+    t.bigint "school_mail_delivery_id"
+    t.text "replay_body"
+    t.datetime "created_at"
+    t.datetime "updated_at"
+    t.index ["provider_id"], name: "idx_cohort_email_deliveries_provider_id", where: "(provider_id IS NOT NULL)"
+    t.index ["recipient_user_id"], name: "idx_cohort_email_deliveries_recipient_user", where: "(recipient_user_id IS NOT NULL)"
+    t.index ["school_id", "attempt_lease_expires_at", "id"], name: "idx_cohort_email_deliveries_expired_auth", where: "((state)::text = 'authorized'::text)"
+    t.index ["school_id", "id"], name: "idx_cohort_email_deliveries_school_id_id", unique: true
+    t.index ["school_id", "occurrence_id", "recipient_key"], name: "idx_cohort_email_deliveries_occ_recipient", unique: true
+    t.index ["school_id", "occurrence_id", "recipient_user_id"], name: "idx_cohort_email_deliveries_occ_user", unique: true, where: "(recipient_user_id IS NOT NULL)"
+    t.index ["school_id", "replay_deadline_at", "id"], name: "idx_cohort_email_deliveries_replay_deadline", where: "(replay_body IS NOT NULL)"
+    t.index ["school_id", "resolved_cutoff_at", "id"], name: "idx_cohort_email_deliveries_cutoff_expiry", where: "(((state)::text = ANY ((ARRAY['planned'::character varying, 'held'::character varying, 'retryable_uncertain'::character varying, 'review_required'::character varying])::text[])) AND (resolved_cutoff_at IS NOT NULL))"
+    t.index ["school_id", "resolved_cutoff_at", "next_eligible_at", "id"], name: "idx_cohort_email_deliveries_claimable", order: { next_eligible_at: "NULLS FIRST" }, where: "((state)::text = ANY ((ARRAY['planned'::character varying, 'held'::character varying, 'retryable_uncertain'::character varying])::text[]))"
+    t.check_constraint "(state::text <> ALL (ARRAY['accepted'::character varying, 'skipped'::character varying, 'failed'::character varying, 'uncertain'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[])) OR replay_body IS NULL", name: "chk_cohort_email_deliveries_terminal_no_replay"
+    t.check_constraint "NOT scrubbed OR recipient_user_id IS NULL AND variant_key IS NULL AND reason_code IS NULL AND provider_id IS NULL AND school_mail_delivery_id IS NULL AND replay_body IS NULL AND dispatch_timing = '{}'::jsonb AND next_eligible_at IS NULL AND resolved_cutoff_at IS NULL AND queue_lease_token IS NULL AND queue_lease_expires_at IS NULL AND attempt_token IS NULL AND attempt_lease_expires_at IS NULL AND attempt_number = 0 AND NOT ever_ambiguous AND first_attempted_at IS NULL AND replay_deadline_at IS NULL AND settled_at IS NULL AND created_at IS NULL AND updated_at IS NULL AND (state::text = ANY (ARRAY['accepted'::character varying, 'skipped'::character varying, 'failed'::character varying, 'uncertain'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[]))", name: "chk_cohort_email_deliveries_scrubbed_clean"
+    t.check_constraint "attempt_number >= 0", name: "chk_cohort_email_deliveries_attempt_number"
+    t.check_constraint "first_attempted_at IS NULL OR replay_deadline_at IS NOT NULL", name: "chk_cohort_email_deliveries_first_attempt_deadline"
+    t.check_constraint "replay_body IS NULL OR replay_deadline_at IS NOT NULL", name: "chk_cohort_email_deliveries_replay_has_deadline"
+    t.check_constraint "scrubbed OR created_at IS NOT NULL AND updated_at IS NOT NULL", name: "chk_cohort_email_deliveries_non_scrubbed_timestamps"
+    t.check_constraint "state::text = ANY (ARRAY['planned'::character varying, 'held'::character varying, 'retryable_uncertain'::character varying, 'review_required'::character varying, 'authorized'::character varying, 'accepted'::character varying, 'skipped'::character varying, 'failed'::character varying, 'uncertain'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[])", name: "chk_cohort_email_deliveries_state"
   end
 
   create_table "cohort_email_role_assignments", force: :cascade do |t|
@@ -2656,6 +2723,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
   add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
+  add_foreign_key "cohort_email_attention_items", "cohort_email_occurrences", column: ["school_id", "occurrence_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_attention_occurrence_school", on_delete: :restrict
+  add_foreign_key "cohort_email_attention_items", "cohort_email_recipient_deliveries", column: ["school_id", "recipient_delivery_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_attention_delivery_school", on_delete: :restrict
+  add_foreign_key "cohort_email_attention_items", "cohort_email_schedule_revisions", column: ["school_id", "schedule_revision_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_attention_revision_school", on_delete: :restrict
+  add_foreign_key "cohort_email_attention_items", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_attention_cohort_school", on_delete: :cascade
+  add_foreign_key "cohort_email_attention_items", "schools", name: "fk_cohort_email_attention_school"
+  add_foreign_key "cohort_email_attention_items", "users", column: "resolved_by_id", name: "fk_cohort_email_attention_resolved_by", on_delete: :restrict
   add_foreign_key "cohort_email_configurations", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_configurations_cohort_school", on_delete: :cascade
   add_foreign_key "cohort_email_configurations", "schools", name: "fk_cohort_email_configurations_school"
   add_foreign_key "cohort_email_dispatch_controls", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_dispatch_controls_cohort_school", on_delete: :cascade
@@ -2666,6 +2739,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
   add_foreign_key "cohort_email_occurrences", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_occurrences_cohort_school", on_delete: :restrict
   add_foreign_key "cohort_email_occurrences", "schools", name: "fk_cohort_email_occurrences_school"
   add_foreign_key "cohort_email_occurrences", "users", column: "created_by_id", name: "fk_cohort_email_occurrences_created_by", on_delete: :restrict
+  add_foreign_key "cohort_email_recipient_deliveries", "cohort_email_occurrences", column: ["school_id", "occurrence_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_deliveries_occurrence_school", on_delete: :restrict
+  add_foreign_key "cohort_email_recipient_deliveries", "school_mail_deliveries", name: "fk_cohort_email_deliveries_school_mail_delivery", on_delete: :nullify
+  add_foreign_key "cohort_email_recipient_deliveries", "schools", name: "fk_cohort_email_deliveries_school"
+  add_foreign_key "cohort_email_recipient_deliveries", "users", column: "recipient_user_id", name: "fk_cohort_email_deliveries_recipient_user", on_delete: :restrict
   add_foreign_key "cohort_email_role_assignments", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_role_assignments_cohort_school", on_delete: :cascade
   add_foreign_key "cohort_email_role_assignments", "school_memberships", column: ["school_id", "staff_user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_email_role_assignments_staff_membership", on_delete: :cascade
   add_foreign_key "cohort_email_role_assignments", "schools", name: "fk_cohort_email_role_assignments_school"

@@ -98,9 +98,12 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   COHORT_EMAIL_SCHEDULE_REVISIONS_VERSION = "20261205030000"
   COHORT_EMAIL_TRIGGER_EVENTS_VERSION = "20261205040000"
   COHORT_EMAIL_OCCURRENCES_VERSION = "20261205050000"
+  COHORT_EMAIL_RECIPIENT_DELIVERIES_VERSION = "20261205060000"
+  COHORT_EMAIL_ATTENTION_ITEMS_VERSION = "20261205070000"
 
   COHORT_EMAIL_HISTORY_VERSIONS = [
-    COHORT_EMAIL_SCHEDULE_REVISIONS_VERSION, COHORT_EMAIL_TRIGGER_EVENTS_VERSION, COHORT_EMAIL_OCCURRENCES_VERSION
+    COHORT_EMAIL_SCHEDULE_REVISIONS_VERSION, COHORT_EMAIL_TRIGGER_EVENTS_VERSION, COHORT_EMAIL_OCCURRENCES_VERSION,
+    COHORT_EMAIL_RECIPIENT_DELIVERIES_VERSION, COHORT_EMAIL_ATTENTION_ITEMS_VERSION
   ].freeze
 
   WAVE2_VERSIONS = %w[
@@ -131,9 +134,12 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     assert_migration_succeeds("runner", capture)
 
     relations = {
+      COHORT_EMAIL_DISPATCH_CONTROLS_VERSION => %w[cohort_email_dispatch_controls],
       COHORT_EMAIL_SCHEDULE_REVISIONS_VERSION => %w[cohort_email_order_sequences cohort_email_order_sequences_id_seq cohort_email_schedule_revisions],
       COHORT_EMAIL_TRIGGER_EVENTS_VERSION => %w[cohort_email_trigger_events],
-      COHORT_EMAIL_OCCURRENCES_VERSION => %w[cohort_email_occurrences]
+      COHORT_EMAIL_OCCURRENCES_VERSION => %w[cohort_email_occurrences],
+      COHORT_EMAIL_RECIPIENT_DELIVERIES_VERSION => %w[cohort_email_recipient_deliveries],
+      COHORT_EMAIL_ATTENTION_ITEMS_VERSION => %w[cohort_email_attention_items]
     }
     with_probe_database do |db|
       metadata = <<~SQL
@@ -144,14 +150,17 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_equal "0", db.exec("SELECT count(*) FROM cohort_email_order_sequences").getvalue(0, 0)
       assert_equal [ "1", "f", "f" ], db.exec("SELECT capture_seq, planned, scrubbed FROM cohort_email_trigger_events").values.sole
 
-      COHORT_EMAIL_HISTORY_VERSIONS.reverse_each do |version|
+      relations.keys.reverse_each do |version|
         assert_migration_succeeds("db:migrate:down", "VERSION=#{version}")
         relations.fetch(version).each do |relation|
           assert_nil db.exec_params("SELECT to_regclass($1)", [ relation ]).getvalue(0, 0)
         end
       end
 
-      COHORT_EMAIL_HISTORY_VERSIONS.each do |version|
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION}")
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION}")
+
+      relations.each_key do |version|
         assert_migration_succeeds("db:migrate:up", "VERSION=#{version}")
         relations.fetch(version).each do |relation|
           assert_equal relation, db.exec_params("SELECT to_regclass($1)", [ relation ]).getvalue(0, 0)
