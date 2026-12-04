@@ -318,6 +318,17 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     @school_settings.update!(features: {})
     get "/api/v1/class_templates", headers: auth
     assert_response :forbidden
+    template_path = "/api/v1/class_templates/#{template.fetch('id')}"
+    attributes = { name: "Disabled template", curriculum_id: @curriculum.id, defaults: @defaults }
+    assert_no_difference "ClassTemplate.count" do
+      post "/api/v1/class_templates", params: attributes, headers: auth, as: :json
+      assert_response :forbidden
+      patch template_path, params: attributes, headers: auth, as: :json
+      assert_response :forbidden
+      delete template_path, headers: auth
+      assert_response :forbidden
+    end
+    assert_nil ClassTemplate.find(template.fetch("id")).archived_at
     create_draft(template)
     assert_response :forbidden
     get "/api/v1/session", headers: auth(school: @legacy)
