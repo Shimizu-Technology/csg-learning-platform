@@ -4,14 +4,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { FeatureSettings } from './FeatureSettings'
 const api = vi.hoisted(() => ({ getFeatureSettings: vi.fn(), saveFeatureSettings: vi.fn() }))
+const useAuthContext = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/api', () => ({ api }))
-const authContext = vi.hoisted(() => vi.fn())
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: authContext }))
-const defaultAuth = { syncSession: vi.fn(), user: null }
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext }))
 let root: Root, container: HTMLDivElement
 const data = { features: { recordings: true }, defaults: { recordings: true }, overrides: {}, public_catalog_mode: 'automatic' }
 beforeEach(() => {
-  authContext.mockReturnValue(defaultAuth)
+  useAuthContext.mockReturnValue({ user: null, schoolSlug: null, syncSession: vi.fn() })
   api.getFeatureSettings.mockResolvedValue({ data }); api.saveFeatureSettings.mockResolvedValue({ data })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
@@ -24,9 +23,43 @@ it('saves school changes including public catalog preference', async () => {
   expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: false }, public_catalog_mode: 'automatic' }, undefined)
   expect(container.textContent).toContain('Features saved')
 })
+
+it('disables Class templates for school admins and omits it when saving other features', async () => {
+  useAuthContext.mockReturnValue({ user: { is_platform_owner: false }, schoolSlug: 'sample-school' })
+  api.getFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, class_templates: true } } })
+  await act(async () => root.render(<FeatureSettings />))
+
+  const templates = container.querySelector<HTMLSelectElement>('[aria-describedby=feature-help-class_templates]')!
+  expect(templates.disabled).toBe(true)
+  expect(templates.value).toBe('on')
+  expect(container.querySelector('#feature-help-class_templates')?.textContent).toBe('Not available for schools yet')
+
+  const recordings = container.querySelector<HTMLSelectElement>('[aria-describedby=feature-help-recordings]')!
+  await act(async () => { recordings.value = 'off'; recordings.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => container.querySelector('button')!.click())
+  expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: false }, public_catalog_mode: 'automatic' }, undefined)
+})
+
+it('lets the platform owner turn on Class templates', async () => {
+  const syncSession = vi.fn()
+  useAuthContext.mockReturnValue({ user: { is_platform_owner: true }, schoolSlug: 'sample-school', syncSession })
+  api.getFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, class_templates: false } } })
+  api.saveFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, class_templates: true } } })
+  await act(async () => root.render(<FeatureSettings />))
+
+  const templates = container.querySelector<HTMLSelectElement>('[aria-describedby=feature-help-class_templates]')!
+  expect(templates.disabled).toBe(false)
+  await act(async () => { templates.value = 'on'; templates.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => container.querySelector('button')!.click())
+  expect(api.saveFeatureSettings).toHaveBeenCalledWith({
+    features: { recordings: true, class_templates: true }, public_catalog_mode: 'automatic',
+  }, undefined)
+  expect(syncSession).toHaveBeenCalledOnce()
+})
+
 it.each([false, true])('disables Holidays for school admins and omits its saved value (%s)', async (enabled) => {
-  authContext.mockReturnValue({
-    ...defaultAuth, schoolSlug: 'alpha', user: { is_admin: true, is_platform_owner: false },
+  useAuthContext.mockReturnValue({
+    syncSession: vi.fn(), schoolSlug: 'alpha', user: { is_admin: true, is_platform_owner: false },
   })
   api.getFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, learning_skip_dates: enabled } } })
 
@@ -44,8 +77,8 @@ it.each([false, true])('disables Holidays for school admins and omits its saved 
 })
 
 it('lets the platform owner enable Holidays', async () => {
-  authContext.mockReturnValue({
-    ...defaultAuth, schoolSlug: 'alpha', user: { is_admin: true, is_platform_owner: true },
+  useAuthContext.mockReturnValue({
+    syncSession: vi.fn(), schoolSlug: 'alpha', user: { is_admin: true, is_platform_owner: true },
   })
   api.getFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, learning_skip_dates: false } } })
 

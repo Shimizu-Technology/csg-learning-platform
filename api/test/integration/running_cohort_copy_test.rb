@@ -389,6 +389,62 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "with class templates off, upcoming and completed cohorts can be cloned with the legacy response" do
+    @settings.update!(features: { "class_templates" => false })
+    @curriculum.modules.create!(name: "Source module", position: 0)
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      [ [ :upcoming, "2027-03-08", "2027-04-25", false ],
+        [ :completed, "2027-02-22", "2027-02-28", true ] ].each do |status, starts_on, ends_on, clone_curriculum|
+        @source.update!(status: status, start_date: starts_on, end_date: ends_on)
+        legacy = @input.slice(:name, :start_date).merge(client_request_id: "legacy-#{status}", clone_curriculum: clone_curriculum)
+
+        assert_difference "Curriculum.count", clone_curriculum ? 1 : 0 do
+          post path, params: legacy, headers: auth, as: :json
+          assert_response :created
+          validate_copy_request!
+        end
+
+        body = response.parsed_body
+        assert_equal %w[clone replayed], body.keys.sort
+        assert_equal false, body.fetch("replayed")
+        clone = body.fetch("clone")
+        assert_equal %w[curriculum_id end_date enrolled_count feature_overrides features id name start_date status], clone.keys.sort
+        assert_equal [ "upcoming", legacy.fetch(:start_date), 0 ], clone.values_at("status", "start_date", "enrolled_count")
+        assert_not clone.fetch("features").key?("class_templates")
+        draft = Cohort.find(clone.fetch("id"))
+        assert_nil draft.class_setup_snapshot
+        if clone_curriculum
+          assert_not_equal @curriculum.id, clone.fetch("curriculum_id")
+          assert_predicate draft.curriculum, :draft?
+          assert_equal "Source module", draft.curriculum.modules.sole.name
+        else
+          assert_equal @curriculum.id, clone.fetch("curriculum_id")
+        end
+      end
+    end
+  end
+
+  test "owner enabling class templates lets the school admin use the new copy path" do
+    previous_owner = ENV["PLATFORM_OWNER_USER_ID"]
+    @settings.update!(features: {})
+    owner = member("platform-owner", :admin)
+    ENV["PLATFORM_OWNER_USER_ID"] = owner.id.to_s
+    patch "/api/v1/feature_settings", params: { features: { class_templates: true } }, headers: auth(user: owner), as: :json
+    assert_response :ok
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      copy
+      assert_response :created
+      clone = response.parsed_body.fetch("clone")
+      assert_equal true, clone.fetch("features").fetch("class_templates")
+      assert_predicate clone.fetch("class_setup"), :present?
+      assert_predicate Cohort.find(clone.fetch("id")).class_setup_snapshot, :present?
+    end
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = previous_owner
+  end
+
   test "feature off rejects fresh copy options and still replays a completed copy" do
     travel_to Time.utc(2027, 3, 1, 18) do
       copy

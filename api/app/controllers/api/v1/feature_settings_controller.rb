@@ -43,11 +43,10 @@ module Api
         if !context && features.key?("class_templates")
           raise ArgumentError, "Class templates can only be configured for an active school"
         end
-        FeatureSwitches.validate!(features)
-        # Remove this rollout guard when #597 is complete.
-        if features["learning_skip_dates"] == true && !PlatformOwner.granted_to?(current_user)
-          return render_forbidden("Holidays isn't available for schools yet.", code: "feature_rollout_restricted")
+        if FeatureSwitches::OWNER_ENABLE_ONLY.any? { |key| features[key] == true } && !PlatformOwner.granted_to?(current_user)
+          return render_forbidden("Not available for schools yet.", code: "feature_rollout_restricted")
         end
+        FeatureSwitches.validate!(features)
 
         cohort_email_switch = CohortEmails::Gate::SWITCH
         cohort_email_requested = features.key?(cohort_email_switch)

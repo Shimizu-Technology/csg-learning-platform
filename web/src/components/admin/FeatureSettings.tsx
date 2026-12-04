@@ -26,6 +26,9 @@ export const COHORT_OPT_IN_SWITCHES = new Set([
 // School-only switches cannot be overridden per cohort and require an activated school.
 export const SCHOOL_ONLY_SWITCHES = new Set(['class_templates', 'learning_skip_dates'])
 
+// Keep in sync with the rollout gates in FeatureSwitches::OWNER_ENABLE_ONLY.
+const OWNER_ENABLE_ONLY_SWITCHES = new Set(['calendar_subscriptions', 'class_templates', 'learning_skip_dates'])
+
 export interface FeatureSwitchInfo {
   label: string
   description: string
@@ -250,8 +253,7 @@ export function FeatureSettings({
   onEffectiveChange?: (effective: Record<string, boolean>) => void
 }) {
   const { schoolSlug, syncSession, user } = useAuthContext()
-  // Remove this rollout guard when #597 is complete.
-  const holidaysRestricted = user?.is_platform_owner !== true
+  const ownerEnableRestricted = user?.is_platform_owner !== true
   const [data, setData] = useState<FeatureSettingsData | null>(null)
   const [values, setValues] = useState<Record<string, boolean | null>>({})
   const [mode, setMode] = useState('automatic')
@@ -334,7 +336,9 @@ export function FeatureSettings({
     setMessage('')
     try {
       const features = { ...values }
-      if (holidaysRestricted) delete features.learning_skip_dates
+      if (ownerEnableRestricted) {
+        for (const key of OWNER_ENABLE_ONLY_SWITCHES) delete features[key]
+      }
       const result = await api.saveFeatureSettings(
         { features, ...attendanceDraft, ...(!cohortId ? { public_catalog_mode: mode } : {}) },
         cohortId,
@@ -405,7 +409,7 @@ export function FeatureSettings({
                 <div className="grid gap-4 sm:grid-cols-2">
                   {group.keys.map((key) => {
                     if ((key === 'voice_dictation' || SCHOOL_ONLY_SWITCHES.has(key)) && (cohortId || !schoolSlug)) return null
-                    const unavailable = key === 'learning_skip_dates' && holidaysRestricted
+                    const unavailable = ownerEnableRestricted && OWNER_ENABLE_ONLY_SWITCHES.has(key)
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
                     const schoolOn = key === 'attendance' && cohortId

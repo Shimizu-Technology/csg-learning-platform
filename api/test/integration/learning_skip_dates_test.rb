@@ -134,7 +134,7 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
           patch "/api/v1/feature_settings", headers: auth(@admin, "alpha"), params: { features: features }, as: :json
           assert_response :forbidden
           assert_equal "feature_rollout_restricted", response.parsed_body["code"]
-          assert_equal "Holidays isn't available for schools yet.", response.parsed_body["error"]
+          assert_equal "Not available for schools yet.", response.parsed_body["error"]
         end
       end
     end

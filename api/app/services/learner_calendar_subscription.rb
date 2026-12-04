@@ -8,7 +8,7 @@ class LearnerCalendarSubscription
   end
 
   def status
-    return { available: false, active: false, generation: nil } unless eligible?
+    return unavailable_status unless feed_origin && eligible?
 
     subscription_status(latest)
   end
@@ -33,7 +33,7 @@ class LearnerCalendarSubscription
   def revoke(generation:)
     mutate(generation, allow_revoked_retry: true) do |link|
       link.update!(revoked_at: Time.current) if link && !link.revoked_at
-      subscription_status(link)
+      feed_origin ? subscription_status(link) : unavailable_status
     end
   end
 
@@ -73,15 +73,22 @@ class LearnerCalendarSubscription
     OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, scope)
   end
 
+  def unavailable_status
+    { available: false, active: false, generation: nil }
+  end
+
   def subscription_status(link)
     { available: true, active: link.present? && link.revoked_at.nil?, generation: version(link) }
   end
 
-  def mint
+  def feed_origin
     origin = ENV["CALENDAR_FEED_ORIGIN"].to_s.strip.delete_suffix("/")
-    unless origin.start_with?("https://") && FrontendUrlResolver.safe_origin?(origin) && URI.parse(origin).path.empty?
-      raise Unavailable
-    end
+    origin if origin.start_with?("https://") && FrontendUrlResolver.safe_origin?(origin) && URI.parse(origin).path.empty?
+  end
+
+  def mint
+    origin = feed_origin
+    raise Unavailable unless origin
 
     token = SecureRandom.urlsafe_base64(32)
     link = scope.create!(token_digest: Digest::SHA256.hexdigest(token))
