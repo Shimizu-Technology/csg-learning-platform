@@ -1282,6 +1282,15 @@ export const api = {
   archiveCohortEmailTemplate: (id: number) =>
     fetchApi<components['schemas']['CohortEmailTemplateVersion']>(`/api/v1/cohort_email_templates/${id}/archive`, { method: 'POST' }),
 
+  getCohortEmailConfiguration: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailConfiguration']>(`/api/v1/cohorts/${cohortId}/email_configuration`, {
+      cache: 'no-store', signal,
+    }),
+  saveCohortEmailConfiguration: (cohortId: number, data: components['schemas']['CohortEmailConfigurationUpdate']) =>
+    fetchApi<components['schemas']['CohortEmailConfiguration']>(`/api/v1/cohorts/${cohortId}/email_configuration`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
+
   /** The school's send hold, daily budgets and delivery failures (staff; W5-SIGNALS / W5-SEND-BUDGET). */
   getSchoolSending: () =>
     fetchApi<components['schemas']['SchoolSendingResponse']>('/api/v1/school_sending', { cache: 'no-store' }),

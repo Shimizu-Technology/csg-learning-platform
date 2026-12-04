@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { expect, it, vi } from 'vitest'
+import { api } from '../../../lib/api'
 import type { CohortDetail, CohortHome } from '../../../types/api'
 import { Communication } from './Communication'
 
@@ -28,6 +29,8 @@ it.each(['loading', 'unavailable', 'empty'] as const)(
               home={home}
               messages={false}
               announcements
+              cohortEmailEnabled={false}
+              canConfigureEmail={false}
               loading={state === 'loading'}
               error={state === 'unavailable' ? 'Updates unavailable' : null}
               onRetry={retry}
@@ -53,3 +56,39 @@ it.each(['loading', 'unavailable', 'empty'] as const)(
     }
   },
 )
+
+it('shows and loads email setup only when cohort email is enabled for the school', async () => {
+  const getDraft = vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data: null, error: 'Draft unavailable' })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const render = (enabled: boolean) => act(async () => root.render(
+    <MemoryRouter>
+      <Communication
+        cohort={{ id: 17 } as CohortDetail}
+        home={null}
+        messages={false}
+        announcements={false}
+        cohortEmailEnabled={enabled}
+        canConfigureEmail
+        loading={false}
+        error={null}
+        onRetry={vi.fn()}
+      />
+    </MemoryRouter>,
+  ))
+
+  try {
+    await render(false)
+    expect(host.textContent).not.toContain('Cohort email setup')
+    expect(getDraft).not.toHaveBeenCalled()
+
+    await render(true)
+    expect(host.textContent).toContain('Cohort email setup')
+    expect(getDraft).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    getDraft.mockRestore()
+  }
+})

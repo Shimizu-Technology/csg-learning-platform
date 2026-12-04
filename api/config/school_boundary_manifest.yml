@@ -5139,3 +5139,33 @@ api/v1/cohort_email_templates#archive:
     - "POST /api/v1/cohort_email_templates/:id/archive(.:format)"
   tests: ["test/integration/cohort_email_templates_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_email_configurations#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected enabled school and school admin or assigned instructor; options and draft come from the selected cohort."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_configuration(.:format)"
+  tests: ["test/integration/cohort_email_configurations_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/cohort_email_configurations#update:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin and enabled school; locks the cohort before storing a draft with same-school versions."
+  routes:
+    - "PATCH /api/v1/cohorts/:cohort_id/email_configuration(.:format)"
+  tests: ["test/integration/cohort_email_configurations_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject

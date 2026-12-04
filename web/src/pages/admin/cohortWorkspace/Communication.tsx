@@ -1,4 +1,5 @@
 import { ArrowRight, MessageSquareText } from 'lucide-react'
+import { CohortEmailSetupPanel } from '../../../components/admin/cohortEmails/CohortEmailSetupPanel'
 import { CohortChannels } from '../../../components/admin/CohortChannels'
 import { ReleaseCommunicationsPanel } from '../../../components/admin/ReleaseCommunicationsPanel'
 import { RecordLink } from '../../../components/shared/RecordLink'
@@ -14,6 +15,8 @@ export function Communication({
   onRetry,
   messages,
   announcements,
+  cohortEmailEnabled,
+  canConfigureEmail,
 }: {
   cohort: CohortDetail
   home: CohortHome | null
@@ -22,6 +25,8 @@ export function Communication({
   onRetry: () => void
   messages: boolean
   announcements: boolean
+  cohortEmailEnabled: boolean
+  canConfigureEmail: boolean
 }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -83,6 +88,11 @@ export function Communication({
             Manage updates <ArrowRight className="h-4 w-4" />
           </Link>
         </section>
+      )}
+      {cohortEmailEnabled && (
+        <div className="min-w-0 lg:col-span-2">
+          <CohortEmailSetupPanel cohortId={cohort.id} canEdit={canConfigureEmail} />
+        </div>
       )}
       <div className="min-w-0 lg:col-span-2">
         <ReleaseCommunicationsPanel cohortId={cohort.id} />

@@ -5,6 +5,168 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/cohorts/{cohort_id}/email_configuration": {
+      "get": {
+        "summary": "Read a cohort email draft",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cohort email configuration and setup feedback",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailConfiguration"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The school or role cannot access cohort email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Configuration storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Save a cohort email draft",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailConfigurationUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cohort email configuration and setup feedback",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailConfiguration"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The school or role cannot access cohort email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Configuration storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The draft changed after it was opened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid draft data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/calendar_subscription": {
       "get": {
         "operationId": "getLearnerCalendarSubscription",
@@ -9029,6 +9191,535 @@
       }
     },
     "schemas": {
+      "CohortEmailPhaseAnchor": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cohort_start",
+              "cohort_end",
+              "module_start",
+              "module_end",
+              "date",
+              "offset"
+            ]
+          },
+          "module_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "relative_to": {
+            "type": "string",
+            "enum": [
+              "cohort_start",
+              "cohort_end",
+              "phase_start",
+              "phase_end"
+            ]
+          },
+          "phase_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailPhaseBinding": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "start_anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CohortEmailPhaseAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_anchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CohortEmailPhaseAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_office_hour_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "progress_module_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailApprovedResource": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+          },
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "allowed_audiences": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "students",
+                "pending_students",
+                "staff"
+              ]
+            }
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "url",
+          "allowed_audiences"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailSequenceEntry": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+          },
+          "template_key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+          },
+          "template_version_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "variant_overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "template_key",
+          "template_version_id",
+          "variant_overrides"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailSequence": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "inherit",
+              "custom"
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailSequenceEntry"
+            }
+          },
+          "omitted_keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "entries",
+          "omitted_keys"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailSendWindow": {
+        "type": "object",
+        "properties": {
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday"
+              ]
+            }
+          },
+          "start_minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1439
+          },
+          "end_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "CohortEmailConfigurationTemplateOption": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "template_key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "cohort_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "selectable": {
+            "type": "boolean"
+          },
+          "recipient_local_send_window": {
+            "type": "boolean"
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+                },
+                "progress_filter": {
+                  "type": "string",
+                  "enum": [
+                    "not_started",
+                    "started"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "progress_filter",
+                "enabled"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "template_key",
+          "version",
+          "name",
+          "cohort_id",
+          "archived_at",
+          "selectable",
+          "recipient_local_send_window",
+          "variants"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailConfiguration": {
+        "type": "object",
+        "properties": {
+          "phase_bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CohortEmailPhaseBinding"
+            }
+          },
+          "class_schedule_override": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approved_resource_links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailApprovedResource"
+            }
+          },
+          "field_alias_bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "sequence_overrides": {
+            "$ref": "#/components/schemas/CohortEmailSequence"
+          },
+          "send_window_override": {
+            "$ref": "#/components/schemas/CohortEmailSendWindow"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "school_time_zone": {
+            "type": "string"
+          },
+          "inherited_send_window": {
+            "$ref": "#/components/schemas/CohortEmailSendWindow"
+          },
+          "validation_errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailTemplateIssue"
+            }
+          },
+          "resolved_phases": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "start_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                },
+                "end_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                }
+              },
+              "required": [
+                "start_date",
+                "end_date"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailConfigurationTemplateOption"
+            }
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "date"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "roles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "phase_bindings",
+          "class_schedule_override",
+          "approved_resource_links",
+          "field_alias_bindings",
+          "sequence_overrides",
+          "send_window_override",
+          "updated_at",
+          "school_time_zone",
+          "inherited_send_window",
+          "validation_errors",
+          "resolved_phases",
+          "templates",
+          "modules",
+          "sessions",
+          "roles"
+        ],
+        "additionalProperties": false
+      },
+      "CohortEmailConfigurationUpdate": {
+        "type": "object",
+        "properties": {
+          "cohort_email_configuration": {
+            "type": "object",
+            "properties": {
+              "phase_bindings": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CohortEmailPhaseBinding"
+                }
+              },
+              "class_schedule_override": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "approved_resource_links": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CohortEmailApprovedResource"
+                }
+              },
+              "field_alias_bindings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "sequence_overrides": {
+                "$ref": "#/components/schemas/CohortEmailSequence"
+              },
+              "send_window_override": {
+                "$ref": "#/components/schemas/CohortEmailSendWindow"
+              },
+              "updated_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "cohort_email_configuration"
+        ],
+        "additionalProperties": false
+      },
       "CalendarSubscriptionGeneration": {
         "type": "object",
         "additionalProperties": false,

@@ -264,6 +264,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
     t.index ["edited_by_id"], name: "index_cohort_doc_revisions_on_edited_by_id"
   end
 
+  create_table "cohort_email_configurations", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.jsonb "phase_bindings", default: {}, null: false
+    t.text "class_schedule_override"
+    t.jsonb "approved_resource_links", default: [], null: false
+    t.jsonb "field_alias_bindings", default: {}, null: false
+    t.jsonb "sequence_overrides", default: {}, null: false
+    t.jsonb "send_window_override", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "cohort_id"], name: "idx_cohort_email_configurations_school_cohort", unique: true
+  end
+
   create_table "cohort_email_template_versions", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "cohort_id"
@@ -451,8 +465,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
     t.index ["activated_event_id"], name: "index_cohort_setup_session_drafts_on_activated_event_id", unique: true
     t.index ["cohort_id"], name: "index_cohort_setup_session_drafts_on_cohort_id"
     t.index ["created_by_id"], name: "index_cohort_setup_session_drafts_on_created_by_id"
-    t.check_constraint "event_kind::text = ANY (ARRAY['live_class'::character varying, 'office_hours'::character varying]::text[])", name: "cohort_setup_session_kind"
-    t.check_constraint "recurrence::text = ANY (ARRAY['once'::character varying, 'weekly'::character varying]::text[])", name: "cohort_setup_session_recurrence"
+    t.check_constraint "event_kind::text = ANY (ARRAY['live_class'::character varying::text, 'office_hours'::character varying::text])", name: "cohort_setup_session_kind"
+    t.check_constraint "recurrence::text = ANY (ARRAY['once'::character varying::text, 'weekly'::character varying::text])", name: "cohort_setup_session_recurrence"
     t.check_constraint "starts_at IS NULL AND ends_at IS NULL OR starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at > starts_at", name: "cohort_setup_session_times"
   end
 
@@ -2501,6 +2515,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
   add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
+  add_foreign_key "cohort_email_configurations", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_configurations_cohort_school", on_delete: :cascade
+  add_foreign_key "cohort_email_configurations", "schools", name: "fk_cohort_email_configurations_school"
   add_foreign_key "cohort_email_template_versions", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_template_versions_cohort_school", on_delete: :cascade
   execute "ALTER TABLE \"cohort_email_template_versions\" ADD CONSTRAINT fk_cohort_email_template_versions_created_by_membership FOREIGN KEY (school_id, created_by_id) REFERENCES school_memberships(school_id, user_id) ON DELETE SET NULL (created_by_id)"
   add_foreign_key "cohort_email_template_versions", "schools", name: "fk_cohort_email_template_versions_school"
