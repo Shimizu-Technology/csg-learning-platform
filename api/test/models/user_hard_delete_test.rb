@@ -55,6 +55,24 @@ class UserHardDeleteTest < ActiveSupport::TestCase
       cohort = Cohort.create!(school_id: school.id, curriculum: curriculum, name: "Pause actor cohort", start_date: Date.current)
       CohortEmailDispatchControl.create!(school: school, cohort: cohort, paused_at: Time.current, paused_by: invite)
     },
+    "cohort_email_schedule_revisions.approved_by_id" => lambda { |invite|
+      cohort = cohort_email_history_cohort
+      CohortEmailScheduleRevision.create!(school_id: cohort.school_id, cohort: cohort, revision: 1,
+        draft_fingerprint: "a" * 64, activation_version: 1, approved_at: Time.current, approval_seq: 1,
+        epoch_first_approval_seq: 1, approved_by: invite)
+    },
+    "cohort_email_trigger_events.recipient_user_id" => lambda { |invite|
+      cohort = cohort_email_history_cohort
+      CohortEmailTriggerEvent.create!(school_id: cohort.school_id, cohort: cohort, recipient_user: invite,
+        recipient_key: "v1:#{"a" * 64}", source_key: "v1:#{"b" * 64}", kind: "first_enrollment",
+        occurred_at: Time.current, capture_seq: 1)
+    },
+    "cohort_email_occurrences.created_by_id" => lambda { |invite|
+      cohort = cohort_email_history_cohort
+      CohortEmailOccurrence.create!(school_id: cohort.school_id, cohort: cohort, created_by: invite,
+        template_key: "one_off", occurrence_key: "manual:request", source_kind: "manual", source_key: "request",
+        activation_version: 1, state: "planned")
+    },
     "cohort_email_role_assignments.staff_user_id" => lambda { |invite|
       school = School.create!(name: "Signer School", slug: "signer-school", time_zone: "UTC")
       curriculum = Curriculum.create!(school_id: school.id, name: "Signer curriculum")
@@ -167,6 +185,12 @@ class UserHardDeleteTest < ActiveSupport::TestCase
   end
 
   private
+
+  def cohort_email_history_cohort
+    school = School.create!(slug: "email-history-school", name: "Email History School", time_zone: "UTC")
+    curriculum = Curriculum.create!(school_id: school.id, name: "Email history curriculum")
+    Cohort.create!(school_id: school.id, curriculum: curriculum, name: "Email history cohort", start_date: Date.current)
+  end
 
   def meeting_slot(instructor:)
     config = PrivateMeetingConfig.find_by(cohort: @cohort) ||
