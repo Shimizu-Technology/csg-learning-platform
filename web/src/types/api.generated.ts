@@ -6351,7 +6351,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clone a cohort (admin only; no learner data) */
+        /** Copy a running cohort's setup or clone a cohort (admin only) */
         post: operations["clone_cohort"];
         delete?: never;
         options?: never;
@@ -15730,7 +15730,7 @@ export interface components {
                 template_key: string;
                 version: number;
                 name: string;
-            };
+            } | null;
             time_zone: string;
             setup_needed: {
                 key: string;
@@ -17664,6 +17664,16 @@ export interface operations {
                     /** Format: date */
                     start_date: string;
                     clone_curriculum: boolean;
+                } | {
+                    name: string;
+                    client_request_id: string;
+                    /** Format: date */
+                    start_date: string;
+                    /** Format: date */
+                    end_date?: string;
+                    staff_ids: number[];
+                    /** @constant */
+                    staff_confirmed: true;
                 };
             };
         };

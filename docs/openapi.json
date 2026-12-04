@@ -5751,7 +5751,7 @@
     },
     "/api/v1/cohorts/{id}/clone": {
       "post": {
-        "summary": "Clone a cohort (admin only; no learner data)",
+        "summary": "Copy a running cohort's setup or clone a cohort (admin only)",
         "operationId": "clone_cohort",
         "parameters": [
           {
@@ -5768,31 +5768,75 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "name",
-                  "client_request_id",
-                  "start_date",
-                  "clone_curriculum"
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "client_request_id",
+                      "start_date",
+                      "clone_curriculum"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "client_request_id": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9_-]{8,64}$"
+                      },
+                      "start_date": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "clone_curriculum": {
+                        "type": "boolean"
+                      }
+                    }
                   },
-                  "client_request_id": {
-                    "type": "string",
-                    "pattern": "^[a-zA-Z0-9_-]{8,64}$"
-                  },
-                  "start_date": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "clone_curriculum": {
-                    "type": "boolean"
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "client_request_id",
+                      "start_date",
+                      "staff_ids",
+                      "staff_confirmed"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "client_request_id": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9_-]{8,64}$"
+                      },
+                      "start_date": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "end_date": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "staff_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "staff_confirmed": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
                   }
-                }
+                ]
               }
             }
           }
@@ -35944,23 +35988,30 @@
         ],
         "properties": {
           "source": {
-            "type": "object",
-            "required": [
-              "template_key",
-              "version",
-              "name"
-            ],
-            "properties": {
-              "template_key": {
-                "type": "string"
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "template_key",
+                  "version",
+                  "name"
+                ],
+                "properties": {
+                  "template_key": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
               },
-              "version": {
-                "type": "integer"
-              },
-              "name": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            }
+            ]
           },
           "time_zone": {
             "type": "string"

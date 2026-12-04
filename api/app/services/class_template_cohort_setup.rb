@@ -12,14 +12,14 @@ class ClassTemplateCohortSetup
       .where.not(user_id: DataDeletionRequest.status_completed.select(:user_id))
   end
 
-  def self.summary(cohort)
+  def self.summary(cohort, chat_issues: nil)
     snapshot = cohort.class_setup_snapshot
     return unless snapshot
 
     workspace = Workspace.find_by(school_id: cohort.school_id, cohort_id: cohort.id)
     workspace_channels = workspace ? workspace.channels.where(school_id: cohort.school_id).ordered.to_a : []
     active_channels = workspace_channels.select(&:active?)
-    chat_issues = ClassTemplateChatProvisioner.review_issues(
+    chat_issues ||= ClassTemplateChatProvisioner.review_issues(
       cohort: cohort,
       workspace: workspace,
       channels: workspace ? workspace_channels : nil
@@ -55,6 +55,16 @@ class ClassTemplateCohortSetup
     "Class chat: #{issue.fetch('label')}"
   end
   private_class_method :chat_issue_needed_label
+
+  def self.parse_date(value, label)
+    return if value.nil? || value == ""
+
+    raise Date::Error unless value.is_a?(String) && /\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/.match?(value)
+
+    Date.iso8601(value)
+  rescue Date::Error
+    raise AuthoringCloneService::Invalid, "#{label} must be a valid calendar date"
+  end
 
   def initialize(template:, curriculum:, actor:, attributes:, context:)
     @template = template
@@ -107,32 +117,22 @@ class ClassTemplateCohortSetup
   private
 
   def requested_dates
-    start = parse_date(@attributes["start_date"], "Start date")
+    start = self.class.parse_date(@attributes["start_date"], "Start date")
     unless start && start > LearningCalendar.today(school_id: @context.school_id)
       raise AuthoringCloneService::Invalid, "Choose a future start date in the school calendar"
     end
 
-    finish = parse_date(@attributes["end_date"], "End date")
+    finish = self.class.parse_date(@attributes["end_date"], "End date")
     raise AuthoringCloneService::Invalid, "End date must be on or after the start date" if finish && finish < start
 
     overrides = mapping("dates", @defaults.fetch("date_inputs"))
     named = @defaults.fetch("date_inputs").to_h do |row|
       key, label = row.values_at("key", "label")
-      date = parse_date(overrides[key], label)
+      date = self.class.parse_date(overrides[key], label)
       needs_setup("date:#{key}", label) if date.nil? && row["required"]
       [ "date:#{key}", date ]
     end
     named.merge("start_date" => start, "end_date" => finish)
-  end
-
-  def parse_date(value, label)
-    return if value.nil? || value == ""
-
-    raise Date::Error unless value.is_a?(String) && /\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/.match?(value)
-
-    Date.iso8601(value)
-  rescue Date::Error
-    raise AuthoringCloneService::Invalid, "#{label} must be a valid calendar date"
   end
 
   def confirmed_staff

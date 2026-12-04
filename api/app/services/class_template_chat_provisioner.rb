@@ -33,13 +33,13 @@ class ClassTemplateChatProvisioner
 
     snapshot_chat = source_cohort.class_setup_snapshot&.dig("applied_defaults", "chat")
     has_snapshot_chat = snapshot_chat.is_a?(Array)
-    workspace = source_cohort.workspace
+    workspace = Workspace.find_by(cohort_id: source_cohort.id, school_id: source_cohort.school_id)
 
     unless workspace
       return Extraction.new(definitions: has_snapshot_chat ? snapshot_chat.deep_dup : [], issues: [])
     end
 
-    all_channels = workspace.channels.ordered.to_a
+    all_channels = workspace.channels.where(school_id: source_cohort.school_id).ordered.to_a
     channels_by_lower = all_channels.group_by { |channel| channel.name.downcase }
     definitions = []
     issues = []
