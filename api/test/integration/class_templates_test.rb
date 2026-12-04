@@ -27,16 +27,20 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     @mod = @curriculum.modules.create!(name: "Practice", position: 0, day_offset: 0, schedule_days: "tth")
     @excluded = @curriculum.modules.create!(name: "Optional work", position: 1, day_offset: 7, schedule_days: "daily")
     @defaults = {
-      course_delivery: "program", require_end_date: true,
-      date_inputs: [ { key: "orientation", label: "Orientation" } ],
-      modules: [ { module_id: @mod.id, assigned: true, start: { anchor: "start_date", offset_days: 1 } } ],
-      phases: [ { key: "practice", label: "Practice", start: { anchor: "module:#{@mod.id}:start" }, module_ids: [ @mod.id ] } ],
-      roles: [ { key: "teacher", label: "Lead instructor", user_id: @foreign_staff.id }, { key: "lead", label: "Program lead", title: "Program coordinator" } ],
+      course_delivery: "program", require_end_date: true, end: nil,
+      date_inputs: [ { key: "orientation", label: "Orientation", required: true } ],
+      modules: [ { module_id: @mod.id, name: @mod.name, assigned: true, release_pattern: @mod.schedule_days,
+        start: { anchor: "start_date", offset_days: 1 }, day_offset: @mod.day_offset } ],
+      phases: [ { key: "practice", label: "Practice", start: { anchor: "module:#{@mod.id}:start", offset_days: 0 }, end: nil, module_ids: [ @mod.id ] } ],
+      roles: [
+        { key: "teacher", label: "Lead instructor", required: true, user_id: @foreign_staff.id },
+        { key: "lead", label: "Program lead", required: true, title: "Program coordinator" }
+      ],
       chat: [ { key: "announcements", label: "Announcements", visibility: "cohort" }, { key: "staff", label: "Teaching team", visibility: "staff" } ],
       sessions: [
-        { event_kind: "live_class", title: "Practice live", recurrence: "weekly", date: { anchor: "phase:practice:start" },
+        { event_kind: "live_class", title: "Practice live", description: nil, recurrence: "weekly", date: { anchor: "phase:practice:start", offset_days: 0 },
           local_time: "10:00", duration_minutes: 90, meeting_url: "https://source.example.test", host_id: @foreign_staff.id },
-        { event_kind: "office_hours", title: "Office hours", recurrence: "once",
+        { event_kind: "office_hours", title: "Office hours", description: nil, recurrence: "once",
           date: { anchor: "date:orientation", offset_days: 1 }, local_time: "14:00", duration_minutes: 45 }
       ],
       meetings: { duration_minutes: 30, weeks: 4, host_id: @foreign_staff.id, meeting_url: "https://source.example.test" },
@@ -53,9 +57,11 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
 
   test "a pinned version creates a school-calendar draft, applies reusable defaults and stays empty" do
     first = create_template
+    OpenapiContract.validate_request!(request)
     patch "/api/v1/class_templates/#{first.fetch('id')}", params: { name: "Version two", curriculum_id: @curriculum.id,
       defaults: @defaults.deep_merge(attendance: { attendance_absence_threshold: 6 }) }, headers: auth, as: :json
     assert_response :created
+    OpenapiContract.validate_request!(request)
     second = response.parsed_body.fetch("template")
     assert_equal [ first.fetch("template_key"), 2 ], second.values_at("template_key", "version")
 
@@ -69,6 +75,7 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
         assert_difference [ "Cohort.count", "AuthoringClone.count" ], 1 do
           create_draft(first, name: "Practice class", start_date: "2027-03-09", staff: { teacher: @instructor.id, lead: @admin.id }, staff_confirmed: true)
           assert_response :created
+          OpenapiContract.validate_request!(request)
         end
       end
 
@@ -221,6 +228,7 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
         }, headers: auth, as: :json
       end
       assert_response :unprocessable_entity
+      OpenapiContract.validate_request!(request)
       assert_equal [ "Leave links out of reusable session text" ], response.parsed_body.fetch("errors")
     end
   end
@@ -263,6 +271,12 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
       defaults: @defaults }, headers: auth, as: :json
     version_two = response.parsed_body.fetch("template")
 
+    assert_no_difference "ClassTemplate.count" do
+      patch "/api/v1/class_templates/#{template.fetch('id')}", params: { name: "Stale version", curriculum_id: @curriculum.id,
+        defaults: @defaults }, headers: auth, as: :json
+      assert_response :conflict
+      OpenapiContract.validate_request!(request)
+    end
     delete "/api/v1/class_templates/#{template.fetch('id')}", headers: auth
     assert_response :conflict
     delete "/api/v1/class_templates/#{version_two.fetch('id')}", headers: auth
@@ -271,6 +285,32 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     assert_empty response.parsed_body.fetch("templates")
     create_draft(template)
     assert_response :unprocessable_entity
+  end
+
+  test "another school cannot version or archive a class template" do
+    template = create_template
+    path = "/api/v1/class_templates/#{template.fetch('id')}"
+
+    assert_no_difference "ClassTemplate.count" do
+      patch path, params: { name: "Foreign version", curriculum_id: @foreign_curriculum.id, defaults: @defaults },
+        headers: auth(school: @other), as: :json
+      assert_response :not_found
+      OpenapiContract.validate_request!(request)
+    end
+    delete path, headers: auth(school: @other)
+    assert_response :not_found
+    assert_nil ClassTemplate.find(template.fetch("id")).archived_at
+  end
+
+  test "rejects an invalid update without saving a new version" do
+    template = create_template
+    assert_no_difference "ClassTemplate.count" do
+      patch "/api/v1/class_templates/#{template.fetch('id')}", params: { name: "", curriculum_id: @curriculum.id,
+        defaults: @defaults }, headers: auth, as: :json
+      assert_response :unprocessable_entity
+      OpenapiContract.validate_request!(request)
+      assert_match(/Name can't be blank/, response.parsed_body.fetch("errors").first)
+    end
   end
 
   test "class templates default off, reject overrides, and leave ordinary creation and default chat in place" do
