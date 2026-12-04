@@ -43,13 +43,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the holder’s private deadline calendar */
+        /** Get the holder’s private learner calendar */
         get: operations["getPrivateCalendarFeed"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
-        /** Check the holder’s private deadline calendar */
+        /** Check the holder’s private learner calendar */
         head: operations["headPrivateCalendarFeed"];
         patch?: never;
         trace?: never;
