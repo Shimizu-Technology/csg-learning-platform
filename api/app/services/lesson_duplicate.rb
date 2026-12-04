@@ -14,7 +14,7 @@
 # Locks, after every hosted video key is checked in storage and in the order
 # Curriculum.lock_for_content! documents: the curriculum FOR SHARE (a move,
 # which takes it FOR UPDATE, finishes first or waits), then the lesson's
-# module FOR SHARE (the copy is inserted there), then the original lesson
+# module FOR NO KEY UPDATE (the copy is inserted there), then the original lesson
 # FOR SHARE (authors' saves wait, learners don't).
 #
 # Video keys are verified (and their transaction-scoped advisory locks taken)
@@ -73,7 +73,7 @@ class LessonDuplicate
       # Moves stay inside the curriculum and hold its lock, so the module read
       # after it is the one the lesson is in until this commits.
       module_id = lesson_scope.where(id: @lesson.id).pick(:module_id) || raise(ActiveRecord::RecordNotFound.new("Couldn't find Lesson", "Lesson", "id", @lesson.id))
-      module_scope.where(id: module_id).lock("FOR SHARE").pick(:id)
+      module_scope.where(id: module_id).lock("FOR NO KEY UPDATE").pick(:id)
       lesson_scope.where(id: @lesson.id).lock("FOR SHARE").pick(:id)
       @lesson.reload
       if @scoped

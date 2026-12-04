@@ -543,6 +543,36 @@ class FeatureSwitchesTest < ActionDispatch::IntegrationTest
     assert_not on_payload.dig("enrollments", 0, "cohort", "features").key?("github_reconciliation")
     assert_equal off_payload, on_payload
   end
+
+  test "unscoped for_setting with a CSG-owned row keeps main voice_dictation resolution" do
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    previous_voice = ENV["VOICE_DICTATION_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = School::CSG_SLUG
+    ENV.delete("VOICE_DICTATION_SCHOOL_SLUGS")
+
+    School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "Australia/Brisbane")
+    setting = SchoolSetting.current
+    setting.update!(school_id: School::CSG_ID, features: {})
+
+    unscoped = FeatureSwitches.for_setting(setting)
+    assert_equal false, unscoped.fetch("voice_dictation"),
+      "unscoped for_setting must not derive school_id from the setting row to default voice_dictation on"
+
+    scoped = FeatureSwitches.for_school_id(School::CSG_ID)
+    assert_equal true, scoped.fetch("voice_dictation"),
+      "scoped CSG resolution still defaults voice_dictation on"
+
+    # Unscoped resolution keeps learning_skip_dates off even when cohort_emails is enabled on the same row.
+    setting.update!(features: { "cohort_emails" => true, "learning_skip_dates" => true })
+    unscoped_with_emails = FeatureSwitches.for_setting(setting)
+    assert_equal true, unscoped_with_emails.fetch("cohort_emails")
+    assert_equal false, unscoped_with_emails.fetch("learning_skip_dates")
+    assert_equal false, unscoped_with_emails.fetch("voice_dictation")
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+    ENV["VOICE_DICTATION_SCHOOL_SLUGS"] = previous_voice
+  end
+
   private
 
   def as_user(user, &block)

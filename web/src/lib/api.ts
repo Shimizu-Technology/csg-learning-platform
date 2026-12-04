@@ -122,6 +122,9 @@ import type {
   GithubChecksResponse,
   CalendarSubscriptionStatus,
   CalendarSubscriptionLink,
+  LearningSkipDatesIndexResponse,
+  LearningSkipDatesPreviewResponse,
+  LearningSkipDatesApplyResponse,
 } from '../types/api';
 
 export interface GradingQueueParams {
@@ -279,6 +282,8 @@ export interface ApiResponse<T> {
   errorCompletionImpact?: components['schemas']['LessonCompletionImpact'];
   /** The move's impact now, with code impact_changed (POST /lessons/:id/move). */
   errorImpact?: components['schemas']['LessonMoveImpact'];
+  /** The refreshed skip-date preview when an apply returns 409 stale_preview. */
+  errorPreview?: LearningSkipDatesPreviewResponse;
   latestSubmissionId?: number;
   /** Items a batch grade skipped, when none could be graded (POST /submissions/batch_grade, 422). */
   errorSkipped?: components['schemas']['BatchGradeSkippedItem'][];
@@ -413,6 +418,7 @@ async function fetchApi<T>(
           errorBlockIds: Array.isArray(errorBody.block_ids) ? errorBody.block_ids.filter((id: unknown): id is number => typeof id === 'number') : undefined,
           errorCompletionImpact: errorBody.completion_impact,
           errorImpact: errorBody.impact && typeof errorBody.impact === 'object' ? errorBody.impact : undefined,
+          errorPreview: errorCode === 'stale_preview' && errorBody.preview && typeof errorBody.preview === 'object' ? errorBody.preview : undefined,
           status: response.status,
           errorKind: errorKindForStatus(response.status),
         };
@@ -868,6 +874,12 @@ export const api = {
   getFeatureSettings: (cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { cache: 'no-store' }),
   getFeatureSwitchChanges: (cohortId?: number) => fetchApi<FeatureSwitchChangesResponse>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings/changes` : '/api/v1/feature_settings/changes', { cache: 'no-store' }),
   saveFeatureSettings: (data: AttendanceSettings & { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
+  getLearningSkipDates: (cohortId?: number) =>
+    fetchApi<LearningSkipDatesIndexResponse>(cohortId ? `/api/v1/learning_skip_dates?cohort_id=${cohortId}` : '/api/v1/learning_skip_dates', { cache: 'no-store' }),
+  previewLearningSkipDates: (payload: { cohort_id?: number | null; add?: Array<{ skip_on: string; label?: string | null; cohort_id?: number | null }>; remove_ids?: number[] }) =>
+    fetchApi<LearningSkipDatesPreviewResponse>('/api/v1/learning_skip_dates/preview', { method: 'POST', body: JSON.stringify(payload) }),
+  applyLearningSkipDates: (payload: { cohort_id?: number | null; add?: Array<{ skip_on: string; label?: string | null; cohort_id?: number | null }>; remove_ids?: number[]; fingerprint: string; cutoff_date?: string; confirm_conflicts?: boolean; confirm_shortening?: boolean }) =>
+    fetchApi<LearningSkipDatesApplyResponse>('/api/v1/learning_skip_dates', { method: 'PATCH', body: JSON.stringify(payload) }),
   getSchoolIdentity: () => fetchApi<SchoolIdentityResponse>('/api/v1/school_identity', { cache: 'no-store' }),
   getSchools: () => fetchApi<components['schemas']['SchoolsResponse']>('/api/v1/schools', { cache: 'no-store' }),
   updateSchoolBrand: (id: number, school: SchoolBrandUpdate) => fetchApi<components['schemas']['SchoolResponse']>(`/api/v1/schools/${id}`, { method: 'PATCH', body: JSON.stringify({ school }) }),

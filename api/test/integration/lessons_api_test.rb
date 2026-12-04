@@ -394,6 +394,63 @@ class LessonsApiTest < ActionDispatch::IntegrationTest
     assert_equal true, default_lesson.required
   end
 
+  test "create_exercise verifies hosted video key once before inserting lesson and rejects missing storage objects cleanly" do
+    original_configured = S3Service.method(:configured?)
+    original_exists = S3Service.method(:object_exists?)
+    present_key = "content_videos/#{SecureRandom.uuid}/present.mp4"
+    missing_key = "content_videos/#{SecureRandom.uuid}/missing.mp4"
+    checked_keys = []
+
+    S3Service.define_singleton_method(:configured?) { true }
+    S3Service.define_singleton_method(:object_exists?) do |key|
+      checked_keys << key
+      key == present_key
+    end
+
+    assert_no_difference -> { Lesson.count } do
+      as_user(@admin) do
+        post "/api/v1/modules/#{@curriculum_module.id}/exercises",
+             params: {
+               title: "Missing video exercise",
+               release_day: 2,
+               instructions: "Missing object test.",
+               submission_type: "manual_complete",
+               s3_video_key: missing_key,
+               s3_video_content_type: "video/mp4",
+               s3_video_size: 512
+             },
+             headers: auth_headers,
+             as: :json
+      end
+    end
+    assert_response :unprocessable_entity
+    assert_includes response.parsed_body.fetch("errors"), "S3 video key was not found in storage"
+    assert_equal [ missing_key ], checked_keys
+
+    checked_keys.clear
+    assert_difference -> { Lesson.count }, 1 do
+      as_user(@admin) do
+        post "/api/v1/modules/#{@curriculum_module.id}/exercises",
+             params: {
+               title: "Present video exercise",
+               release_day: 2,
+               instructions: "Present object test.",
+               submission_type: "manual_complete",
+               s3_video_key: present_key,
+               s3_video_content_type: "video/mp4",
+               s3_video_size: 512
+             },
+             headers: auth_headers,
+             as: :json
+      end
+    end
+    assert_response :created
+    assert_equal [ present_key ], checked_keys, "verify_attachment must populate verified_s3_video_key so S3 is checked once"
+  ensure
+    S3Service.define_singleton_method(:configured?, original_configured)
+    S3Service.define_singleton_method(:object_exists?, original_exists)
+  end
+
   test "staff can change whether an exercise is required through the editor" do
     assert_equal true, @lesson.required
 

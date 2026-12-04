@@ -1,6 +1,7 @@
 class Lesson < ApplicationRecord
   include CurriculumOwnership
 
+  before_create :lock_parent_module_for_insert, prepend: true
   before_update :preserve_missing_paused_libraries
 
   def preserve_missing_paused_libraries
@@ -199,6 +200,17 @@ class Lesson < ApplicationRecord
 
   def detach_content_redirects
     ContentRedirect.where(new_lesson_id: id).update_all(new_lesson_id: nil)
+  end
+
+  # Serialize lesson inserts with parent-module readers (such as skip-date
+  # publish and lesson duplication) that hold CurriculumModule FOR SHARE.
+  # Follows Curriculum.lock_for_content! (after storage advisory locks and
+  # curriculum locks); FOR NO KEY UPDATE does not conflict with foreign-key
+  # FOR KEY SHARE checks.
+  def lock_parent_module_for_insert
+    return if module_id.blank?
+
+    CurriculumModule.where(id: module_id).lock("FOR NO KEY UPDATE").pick(:id)
   end
 
   def release_day_matches_module_schedule

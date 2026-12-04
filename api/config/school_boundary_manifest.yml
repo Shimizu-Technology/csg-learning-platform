@@ -2727,6 +2727,36 @@ api/v1/learning_plans#update:
   tests:
     - test/integration/school_grading_and_support_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/learning_skip_dates#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school admin + activated school context + context.cohorts"
+  routes:
+    - "GET /api/v1/learning_skip_dates(.:format)"
+  tests:
+    - test/integration/learning_skip_dates_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/learning_skip_dates#preview:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school admin + activated school feature gate + context.cohorts"
+  routes:
+    - "POST /api/v1/learning_skip_dates/preview(.:format)"
+  tests:
+    - test/integration/learning_skip_dates_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/learning_skip_dates#update:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + school admin + with_school_admin_write + activated school feature gate + context.cohorts"
+  routes:
+    - "PATCH /api/v1/learning_skip_dates(.:format)"
+  tests:
+    - test/integration/learning_skip_dates_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/lesson_assignments#create:
   observer: deny
   scope: school_scoped

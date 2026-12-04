@@ -1,10 +1,11 @@
-import { Building2, ClipboardList, History, KeyRound, Send, SlidersHorizontal } from 'lucide-react'
+import { Building2, CalendarOff, ClipboardList, History, KeyRound, Send, SlidersHorizontal } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { AgentPostingTokens } from '../../components/admin/AgentPostingTokens'
 import { EmailTemplateLibrary } from '../../components/admin/cohortEmails/EmailTemplateLibrary'
 import { SchoolEmailSettingsPanel } from '../../components/admin/cohortEmails/SchoolEmailSettingsPanel'
 import { FeatureSettings } from '../../components/admin/FeatureSettings'
 import { FeatureSwitchChanges } from '../../components/admin/FeatureSwitchChanges'
+import { LearningSkipDatesManager } from '../../components/admin/LearningSkipDatesManager'
 import { SchoolIdentityPreview } from '../../components/admin/SchoolIdentityPreview'
 import { SchoolSending } from '../../components/admin/SchoolSending'
 import { SegmentButton, SegmentedControl } from '../../components/ui/Choice'
@@ -13,7 +14,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { urlParsers, useUrlParam } from '../../lib/useUrlState'
 import { ClassTemplateLibrary } from './classTemplates/ClassTemplateLibrary'
 
-const SETTINGS_TAB = urlParsers.oneOf(['features', 'identity', 'changes', 'tokens', 'sending', 'class-templates'] as const, 'features')
+const SETTINGS_TAB = urlParsers.oneOf(['features', 'holidays', 'identity', 'changes', 'tokens', 'sending', 'class-templates'] as const, 'features')
 
 export function SchoolSettings() {
   const { schoolFeatures, schoolSlug, user } = useAuthContext()
@@ -58,6 +59,12 @@ export function SchoolSettings() {
           <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
           Feature switches
         </SegmentButton>
+        {schoolSlug && (
+          <SegmentButton dense selected={tab === 'holidays'} onClick={() => setTab('holidays')}>
+            <CalendarOff className="h-4 w-4" aria-hidden="true" />
+            Holidays
+          </SegmentButton>
+        )}
         <SegmentButton dense selected={tab === 'identity'} onClick={() => setTab('identity')}>
           <Building2 className="h-4 w-4" aria-hidden="true" />
           School identity
@@ -81,6 +88,7 @@ export function SchoolSettings() {
       </SegmentedControl>
 
       {tab === 'features' && <FeatureSettings />}
+      {tab === 'holidays' && schoolSlug && <LearningSkipDatesManager />}
       {tab === 'identity' && <SchoolIdentityPreview />}
       {tab === 'changes' && (
         <div className="space-y-4">
