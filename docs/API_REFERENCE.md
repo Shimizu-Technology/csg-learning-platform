@@ -879,6 +879,19 @@ The server authorizes the subscription against the same channel visibility rules
 | `PATCH` | `/api/v1/cohorts/:id/announcements` | Admin | Legacy JSON cohort notices; use `/announcements` for Phase 4 communication |
 | `PATCH` | `/api/v1/cohorts/:id/class_resources` | Admin | Update cohort resources |
 
+### Cohort email preview
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/cohorts/:cohort_id/email_preview` | School admin or assigned instructor | List eligible learners for a template or saved sequence entry |
+| `POST` | `/api/v1/cohorts/:cohort_id/email_preview` | School admin or assigned instructor | Render one learner's email preview |
+
+Use one `template_key` or `entry_key` as a query parameter for the picker and in the JSON preview request. The preview request also takes an integer `recipient_user_id`. A template key selects the current cohort version if one is available, then the current school version. A sequence entry selects its pinned version and saved variant overrides.
+
+Both operations require a selected school with cohort email enabled. A missing or unavailable recipient returns `404` with code `not_eligible_for_email`. An invalid template selection or progress scope returns `422` before recipient lookup. Unresolved merge fields also return `422`. Pending invitees need a current, sent, unexpired invitation and must be in the template's student logistics audience. Their previews contain no progress.
+
+The subject is escaped text. The body is escaped text with validated anchor markup. The response also includes a plain-text `signature` with the resolved signer name and title. Session links open the school-scoped learner dashboard. A template can use `{resource.<key>.link}` for a cohort resource approved for the learner's audience. The preview has no delivery side effects.
+
 ### Weekly submission windows
 
 | Method | Path | Auth | Description |

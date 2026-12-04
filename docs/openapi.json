@@ -5,6 +5,204 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/cohorts/{cohort_id}/email_preview": {
+      "get": {
+        "summary": "List eligible recipients for a cohort email template or sequence entry",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "template_key",
+            "in": "query",
+            "description": "Choose exactly one template or sequence entry key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entry_key",
+            "in": "query",
+            "description": "Choose exactly one template or sequence entry key.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Eligible learners in the selected cohort",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreviewRecipients"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The school or role cannot access cohort email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or eligible learner unavailable. Unavailable recipients share the same error and code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The template or a field could not be resolved safely",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreviewError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Authenticated rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRateLimitError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Preview storage is unavailable or the application is under maintenance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Preview a saved cohort email template or sequence entry for one eligible learner",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered email subject and body, with substitutions escaped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The school or role cannot access cohort email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or eligible learner unavailable. Unavailable recipients share the same error and code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The template or a field could not be resolved safely",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreviewError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Authenticated rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRateLimitError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Preview storage is unavailable or the application is under maintenance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/email_role_assignments": {
       "get": {
         "summary": "Read cohort email signers and signature previews",
@@ -9904,6 +10102,137 @@
                 }
               ]
             }
+          }
+        }
+      },
+      "CohortEmailPreviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "recipient_user_id"
+        ],
+        "properties": {
+          "recipient_user_id": {
+            "type": "integer"
+          },
+          "template_key": {
+            "type": "string"
+          },
+          "entry_key": {
+            "type": "string"
+          }
+        },
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "template_key"
+            ],
+            "properties": {
+              "template_key": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "entry_key"
+            ],
+            "properties": {
+              "entry_key": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CohortEmailPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "body",
+          "signature"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "HTML-escaped subject text."
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML-escaped body text with safe link markup."
+          },
+          "signature": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "title"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "CohortEmailPreviewRecipients": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "recipients"
+        ],
+        "properties": {
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "user_id",
+                "name",
+                "pending"
+              ],
+              "properties": {
+                "user_id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "pending": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CohortEmailPreviewError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
           }
         }
       },

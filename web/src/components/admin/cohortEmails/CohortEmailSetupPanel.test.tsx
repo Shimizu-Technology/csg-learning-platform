@@ -254,3 +254,34 @@ it('highlights an unavailable signer and preserves the draft when the signer rev
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(error)
   expect(control<HTMLSelectElement>('Mentor').value).toBe('42')
 })
+
+it('previews the selected saved email for an eligible learner and displays escaped copy', async () => {
+  const template = { id: 10, template_key: 'welcome', name: 'Welcome note', version: 1, cohort_id: null,
+    archived_at: null, selectable: true, variants: [], recipient_local_send_window: true }
+  vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({
+    data: { ...draft, templates: [template] },
+    error: null,
+  })
+  const learners = vi.spyOn(api, 'getCohortEmailPreviewRecipients').mockResolvedValue({
+    data: { recipients: [{ user_id: 9, name: 'Demo Ada', pending: true }] }, error: null,
+  })
+  const preview = vi.spyOn(api, 'previewCohortEmail').mockResolvedValue({
+    data: { subject: 'Hello &lt;Ada&gt;', body: '<img src=x onerror=alert(1)>See <a href="https://example.test/dashboard">class</a>',
+      signature: { name: 'Casey <Coach>', title: 'Lead instructor' } },
+    error: null,
+  })
+  await act(async () => root.render(
+    <MemoryRouter><CohortEmailSetupPanel cohortId={17} canEdit={false} /></MemoryRouter>,
+  ))
+  await select('Email to preview', 'template:welcome')
+  expect(learners).toHaveBeenCalledWith(17, { template_key: 'welcome' }, expect.any(AbortSignal))
+  expect(control<HTMLSelectElement>('Learner').textContent).toContain('Demo Ada (pending invitation)')
+  await select('Learner', '9')
+  await act(async () => button('Preview for learner').click())
+  expect(preview).toHaveBeenCalledWith(17, { template_key: 'welcome', recipient_user_id: 9 })
+  expect(host.textContent).toContain('Subject Hello <Ada>')
+  expect(host.textContent).toContain('Casey <Coach>')
+  expect(host.textContent).toContain('Lead instructor')
+  expect(host.querySelector('[aria-live="polite"] a')?.getAttribute('href')).toBe('https://example.test/dashboard')
+  expect(host.querySelector('[aria-live="polite"] img')).toBeNull()
+})

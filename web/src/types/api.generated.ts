@@ -1,5 +1,182 @@
 // Generated from docs/openapi.json. DO NOT EDIT. Run npm run api:generate in web/.
 export interface paths {
+    "/api/v1/cohorts/{cohort_id}/email_preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List eligible recipients for a cohort email template or sequence entry */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Choose exactly one template or sequence entry key. */
+                    template_key?: string;
+                    /** @description Choose exactly one template or sequence entry key. */
+                    entry_key?: string;
+                };
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Eligible learners in the selected cohort */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreviewRecipients"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The school or role cannot access cohort email */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort or eligible learner unavailable. Unavailable recipients share the same error and code. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The template or a field could not be resolved safely */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreviewError"];
+                    };
+                };
+                /** @description Authenticated rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiRateLimitError"];
+                    };
+                };
+                /** @description Preview storage is unavailable or the application is under maintenance */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Preview a saved cohort email template or sequence entry for one eligible learner */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailPreviewRequest"];
+                };
+            };
+            responses: {
+                /** @description Rendered email subject and body, with substitutions escaped */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreview"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The school or role cannot access cohort email */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort or eligible learner unavailable. Unavailable recipients share the same error and code. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The template or a field could not be resolved safely */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreviewError"];
+                    };
+                };
+                /** @description Authenticated rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiRateLimitError"];
+                    };
+                };
+                /** @description Preview storage is unavailable or the application is under maintenance */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/email_role_assignments": {
         parameters: {
             query?: never;
@@ -10052,6 +10229,37 @@ export interface components {
                     title_override?: string | null;
                 } | null;
             };
+        };
+        CohortEmailPreviewRequest: {
+            recipient_user_id: number;
+            template_key?: string;
+            entry_key?: string;
+        } & ({
+            template_key: string;
+        } | {
+            entry_key: string;
+        });
+        CohortEmailPreview: {
+            /** @description HTML-escaped subject text. */
+            subject: string;
+            /** @description HTML-escaped body text with safe link markup. */
+            body: string;
+            signature: {
+                name: string;
+                title: string | null;
+            };
+        };
+        CohortEmailPreviewRecipients: {
+            recipients: {
+                user_id: number;
+                name: string;
+                pending: boolean;
+            }[];
+        };
+        CohortEmailPreviewError: {
+            error: string;
+            code: string;
+            field?: string;
         };
         CohortEmailConfiguration: {
             phase_bindings: {

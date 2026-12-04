@@ -5143,7 +5143,7 @@ api/v1/cohort_email_configurations#show:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "Selected enabled school and school admin or assigned instructor; options and draft come from the selected cohort."
+  policy: "Selected school admin or assigned instructor on an enabled school, with an off-switch exception for the platform owner; options and draft come from the selected cohort."
   routes:
     - "GET /api/v1/cohorts/:cohort_id/email_configuration(.:format)"
   tests: ["test/integration/cohort_email_configurations_test.rb"]
@@ -5195,3 +5195,23 @@ api/v1/cohort_email_role_assignments#update:
     - *clerk_legacy_subject
     - lookup: "require_eligible_staff!: CohortEmails::SignerResolver.staff_for(cohort).where(id: ids)"
       guard: "The school-scoped cohort limits the lookup to available accounts with active admin memberships or active instructor memberships and a teaching assignment for this cohort."
+
+api/v1/cohort_email_previews#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school and school admin or assigned instructor; preview is limited to eligible learners in the cohort."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_preview(.:format)"
+  tests: ["test/integration/cohort_email_previews_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_previews#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school and school admin or assigned instructor; preview is limited to eligible learners in the cohort."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_preview(.:format)"
+  tests: ["test/integration/cohort_email_previews_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups

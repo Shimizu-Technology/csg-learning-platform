@@ -3,7 +3,6 @@ module CohortEmails
     DRAFT_PLACEHOLDER = /\{\{[^{}]*\}\}|\[(?:TODO|TBD|INSERT|PLACEHOLDER)\b[^\]]*\]|(?-i:\b(?:TODO|TBD)\b)/i
     MERGE_FIELD = /\{([^{}\r\n]*)\}/
     LITERAL_URL = %r{\b(?:[a-z][a-z\d+.-]*://|(?:javascript|data|file|mailto|tel):|www\.)\S+}i
-    RAW_MEETING_LINK = %r{\b(?:zoom\.us/j/|meet\.google\.com/|teams\.microsoft\.com/l/meetup-join|webex\.com/meet)}i
 
     def initialize(defaults, catalog: MergeFieldCatalog.new(defaults))
       @roles = defaults.roles
@@ -57,7 +56,7 @@ module CohortEmails
         error(path, "malformed_merge_field", "Put each merge field inside matching braces on one line.")
       end
 
-      if text.match?(RAW_MEETING_LINK)
+      if text.match?(MeetingLinks::JOIN_URL)
         error(path, "raw_meeting_link", "Use an in-app class or office-hours field instead of a meeting join URL.")
       elsif text.match?(LITERAL_URL)
         error(path, "unapproved_link", "Use an in-app link field. Public resource URLs require approval for the cohort audience.")

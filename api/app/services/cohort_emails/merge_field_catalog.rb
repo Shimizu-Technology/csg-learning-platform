@@ -14,6 +14,8 @@ module CohortEmails
     }.freeze
     PHASE_FIELDS = /\Aphase\.[a-z0-9][a-z0-9_-]{0,79}\.(?:start_date|end_date|session_link)\z/
 
+    RESOURCE_FIELDS = /\Aresource\.([a-z0-9][a-z0-9_-]{0,79})\.link\z/
+
     def initialize(defaults)
       @fields = BASIC_FIELDS.merge(PROGRESS_FIELDS)
 
@@ -30,7 +32,7 @@ module CohortEmails
     end
 
     def include?(field)
-      @fields.key?(field) || PHASE_FIELDS.match?(field)
+      @fields.key?(field) || PHASE_FIELDS.match?(field) || RESOURCE_FIELDS.match?(field)
     end
 
     def items

@@ -20,6 +20,13 @@ module CohortEmails
       validate_window!(send_window)
     end
 
+    def public_resource_url?(value)
+      return false unless text?(value, 2_048, /[[:space:][:cntrl:]\\]/) && !MeetingLinks::JOIN_URL.match?(value)
+
+      url = web_url(value)
+      url.is_a?(URI::HTTPS) && !url.userinfo && !private_links.include?(normalized_url(url))
+    end
+
     private
 
     def validate_links!(links)
@@ -73,13 +80,6 @@ module CohortEmails
       value.is_a?(String) && value.present? && value.size <= limit && !control_pattern.match?(value)
     end
 
-    def public_resource_url?(value)
-      return false unless text?(value, 2_048, /[[:space:][:cntrl:]\\]/) && !TemplateValidator::RAW_MEETING_LINK.match?(value)
-
-      url = web_url(value)
-      url.is_a?(URI::HTTPS) && !url.userinfo && !private_links.include?(normalized_url(url))
-    end
-
     def web_url(value)
       return unless value.is_a?(String)
 
@@ -90,7 +90,14 @@ module CohortEmails
     end
 
     def normalized_url(url)
-      [ url.scheme.downcase, url.host.downcase, url.port, url.path.sub(%r{/+\z}, "") ]
+      path = URI::DEFAULT_PARSER.unescape(url.path).b
+      segments = path.split("/").each_with_object([]) do |segment, normalized|
+        next if segment == "."
+
+        segment == ".." ? normalized.pop : normalized.push(segment)
+      end
+      port = url.port unless url.port.in?([ 80, 443 ])
+      [ url.host.downcase.delete_suffix("."), port, segments.join("/").sub(%r{/+\z}, "") ]
     end
 
     def private_links

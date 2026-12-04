@@ -1,0 +1,252 @@
+module CohortEmails
+  class Preview
+    class Unavailable < StandardError
+      attr_reader :code, :field
+
+      def initialize(message, code: "unresolved_preview_field", field: nil)
+        super(message)
+        @code = code
+        @field = field
+      end
+    end
+
+    def initialize(cohort, school:, context:, setting:, template_key:, entry_key:, now: Time.current)
+      @cohort = cohort
+      @school = school
+      @setting = setting
+      @now = now
+      @configuration = context.scope(CohortEmailConfiguration).find_or_initialize_by(cohort: cohort)
+      @resolver = TemplateResolver.new(cohort, setting: setting, configuration: @configuration)
+      @entry = select_entry(template_key, entry_key)
+      @template = @entry.fetch(:template)
+      @rules = @template.rules
+      @catalog = MergeFieldCatalog.new(@resolver)
+      @bindings = @configuration.persisted? ? @configuration.phase_bindings : @resolver.defaults_for_draft.fetch("phase_bindings")
+      @phases = PhaseBindingValidator.new(cohort, @bindings, context: context)
+      @school_features = FeatureSwitches.for_setting(setting, school_id: @school.id, school_slug: @school.slug)
+      @progress = PreviewProgress.new(@bindings, @phases, @rules, school_features: @school_features, now: now)
+      @signers = SignerResolver.new(cohort, school: @school, setting: setting)
+      @signatures = {}
+    end
+
+    def eligible_recipients(recipients)
+      candidates = recipients.select { |recipient| audience_includes?(recipient) }
+      return candidates unless audience_filter
+
+      candidates.each_slice(50).flat_map do |batch|
+        projections = @progress.projections(batch)
+        batch.select { |recipient| @progress.matches?(audience_filter, projections[recipient.enrollment.id]) }
+      end
+    end
+
+    def call(recipient)
+      return unless audience_includes?(recipient)
+
+      @recipient = recipient
+      @projection = @progress_counts = nil
+      return if audience_filter && !@progress.matches?(audience_filter, projection)
+
+      @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: recipient.pending ? "pending_students" : "students")
+      variant = selected_variant
+      subject, body = variant ? variant.values_at("subject", "body") : [ @template.subject, @template.body ]
+      sender = signer(@rules.fetch("signer_role_key"))
+      if (issue = sender.fetch(:issue))
+        raise Unavailable.new(issue.fetch(:message), code: issue.fetch(:code), field: "sender_name")
+      end
+
+      signature = sender.fetch(:signature)
+      signature.each_value { |value| @links.validate!(value, field: "signature") if value.present? }
+      { subject: render_text(subject, "subject"), body: render_text(body, "body"), signature: signature }
+    end
+
+    private
+
+    def select_entry(template_key, entry_key)
+      if [ template_key, entry_key ].count(&:nil?) != 1 || !PhaseBindingValidator.key?(template_key || entry_key)
+        raise Unavailable.new("Choose one template or sequence entry.", code: "invalid_preview_template")
+      end
+
+      if entry_key
+        entry = @resolver.resolved_entries(@resolver.sequence).find { |item| item[:key] == entry_key }
+      else
+        options = @resolver.template_options.select { |version| version.template_key == template_key }
+        entry = { template: options.find { |version| version.cohort_id == @cohort.id } || options.first, variant_overrides: {} }
+      end
+      return entry if entry&.dig(:template)
+
+      raise Unavailable.new("Choose an available template version for this cohort.", code: "invalid_preview_template")
+    end
+
+    def audience_includes?(recipient)
+      audience = @rules.fetch("audience")
+      return false unless audience["students"]
+      return true unless recipient.pending
+
+      audience["include_pending_students"] && @rules["category"] == "required_logistics" && !audience_filter &&
+        enabled_variants.empty? && (fields_in(@template.subject, @template.body) & MergeFieldCatalog::PROGRESS_FIELDS.keys).empty?
+    end
+
+    def audience_filter = @rules.dig("audience", "progress_filter")
+
+    def fields_in(*texts) = texts.flat_map { |text| text.scan(TemplateValidator::MERGE_FIELD).flatten }
+
+    def enabled_variants
+      @enabled_variants ||= @rules.fetch("variants").select do |variant|
+        @entry.fetch(:variant_overrides).fetch(variant.fetch("key"), variant.fetch("enabled"))
+      end
+    end
+
+    def selected_variant
+      enabled_variants.find { |variant| @progress.matches?(variant.fetch("progress_filter"), projection) }
+    end
+
+    def projection
+      @projection ||= @progress.projection(@recipient.enrollment) unless @recipient.pending
+    end
+
+    def signer(key)
+      @signatures[key] ||= @signers.resolve([ key ]).first
+    end
+
+    def render_text(text, part)
+      if text.match?(TemplateValidator::DRAFT_PLACEHOLDER) || text.gsub(TemplateValidator::MERGE_FIELD, "").match?(/[{}]/)
+        raise Unavailable.new("Replace unfinished or malformed placeholders in the #{part}.", field: part)
+      end
+
+      fields = fields_in(text).uniq.index_with { |field| resolve(field) }
+      merged = text.gsub(TemplateValidator::MERGE_FIELD) { fields.fetch(Regexp.last_match(1)) }
+      @links.validate!(merged, field: part)
+      controls = part == "subject" ? CohortEmailTemplateVersion::SUBJECT_CONTROL : CohortEmailTemplateVersion::BODY_CONTROL
+      if merged.match?(controls)
+        raise Unavailable.new("Remove unsupported control characters from the #{part}.", field: part)
+      end
+
+      escaped = CGI.escapeHTML(text)
+      # Field keys are restricted to the catalog's plain ASCII identifiers.
+      escaped.gsub(TemplateValidator::MERGE_FIELD) do
+        value = fields.fetch(Regexp.last_match(1))
+        safe = CGI.escapeHTML(value)
+        part == "body" && @links.link?(value) ? %(<a href="#{safe}">#{safe}</a>) : safe
+      end
+    end
+
+    def resolve(field)
+      unless @catalog.include?(field)
+        raise Unavailable.new("Choose a supported field in place of {#{field.truncate(100)}}.", field: "template")
+      end
+
+      resolved = field_value(field).presence
+      value = resolved || @rules.fetch("fields")[field].presence
+      unless value
+        raise Unavailable.new("Set a value or an explicit fallback for {#{field.truncate(100)}}.", field: field)
+      end
+
+      text = value.to_s
+      @links.validate!(text, field: field)
+      if protected_link_field?(field) && CGI.unescapeHTML(text).match?(PreviewLinks::URL) && resolved.nil?
+        raise Unavailable.new("Use the school’s own page for this link.", code: "unsafe_preview_link", field: field)
+      end
+      text
+    end
+
+    def field_value(field)
+      case field
+      when "first_name" then @recipient.enrollment.user.first_name
+      when "cohort_name" then @cohort.name
+      when "school_name" then SchoolBranding.for_school(@school).name
+      when "start_date" then format_date(start_date)
+      when "sign_in_link" then sign_in_link
+      when "first_lesson_link" then first_lesson_link
+      when "office_hours" then class_page if office_hours_enabled? && upcoming_office_hours?
+      when "class_schedule" then @configuration.class_schedule_override.presence || schedule_summary
+      when "live_class_link" then phase_session(@resolver.aliases[field], live_only: true)
+      when "live_start_date" then phase_date(@resolver.aliases[field], "start_date")
+      when "sender_name", "sender_title" then signature_value(@rules["signer_role_key"], field)
+      when *SchoolDefaults::ROLE_ALIASES.keys then signature_value(@resolver.aliases[field], field)
+      when *MergeFieldCatalog::PROGRESS_FIELDS.keys then progress_counts[field]
+      when MergeFieldCatalog::RESOURCE_FIELDS then @links.resource_link(Regexp.last_match(1))
+      when MergeFieldCatalog::PHASE_FIELDS
+        _, key, attribute = field.split(".")
+        attribute == "session_link" ? phase_session(key) : phase_date(key, attribute)
+      when /\Arole\.([a-z0-9_-]+)\.(name|title)\z/
+        signature_value(Regexp.last_match(1), Regexp.last_match(2))
+      end
+    end
+
+    def signature_value(key, field)
+      signer(key).dig(:signature, field.end_with?("title") ? :title : :name) if key
+    end
+
+    def phase_date(key, attribute)
+      @phase_result ||= @phases.call
+      return if @phase_result[:validation_errors].any? { |issue| issue[:path].start_with?("phase_bindings.#{key}.") && issue[:code] == "contradictory_dates" }
+
+      format_date(@phase_result.dig(:resolved_phases, key, attribute.to_sym))
+    end
+
+    def start_date
+      return @cohort.start_date unless @rules.dig("trigger", "kind") == "personal_start"
+
+      enrollment = @recipient.enrollment
+      enrollment.personal_start_on(@cohort) ||
+        enrollment.first_opened_at&.in_time_zone(LearningCalendar.time_zone(school_id: @school.id))&.to_date
+    end
+
+    def format_date(date) = date&.strftime("%B %-d, %Y")
+
+    # The learner dashboard selects this cohort and gates access through the
+    # normal school sign-in, invitation and community-policy flow.
+    def class_page = @links.app_link(class_path)
+
+    def class_path = "/dashboard?cohort_id=#{@cohort.id}"
+
+    def sign_in_link
+      destination = SchoolBranding.notification_path(class_path, @school.slug)
+      @links.app_link("/sign-in?#{URI.encode_www_form(redirect_url: destination)}")
+    end
+
+    def protected_link_field?(field)
+      field.in?(%w[sign_in_link first_lesson_link live_class_link office_hours]) || field.end_with?(".session_link")
+    end
+
+    def office_hours_enabled?
+      FeatureSwitches.enabled?(:office_hours, cohort: @cohort, school: @school_features)
+    end
+
+    def upcoming_office_hours?
+      @phases.sessions.values.any? do |session|
+        session.event_kind_office_hours? && session.upcoming_occurrences(limit: 1, from: @now).any?
+      end
+    end
+
+    def phase_session(key, live_only: false)
+      session = @phases.sessions[@bindings.dig(key, "session_office_hour_id")]
+      return unless office_hours_enabled? && session && (!live_only || session.event_kind_live_class?)
+
+      class_page
+    end
+
+    def schedule_summary
+      return unless office_hours_enabled?
+
+      PreviewSchedule.new(@cohort, sessions: @phases.sessions.values, school_features: @school_features, now: @now).summary
+    end
+
+    def first_lesson_link
+      return unless projection
+
+      lesson = @progress.released_lessons(projection).first
+      return unless lesson
+
+      path = RecordDestination.to_web_path(RecordDestination.build(kind: "lesson", id: lesson.id, context: { cohort_id: @cohort.id }))
+      @links.app_link(path)
+    end
+
+    def progress_counts
+      @progress_counts ||= begin
+        counts = @progress.released_lesson_counts(projection)
+        { "released_lessons_count" => counts.fetch(:total_lessons), "completed_lessons_count" => counts.fetch(:completed_lessons) }
+      end
+    end
+  end
+end

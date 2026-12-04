@@ -296,6 +296,8 @@ Rails.application.routes.draw do
         resource :learning_insights, only: :show, controller: "cohort_learning_insights"
         resource :quiet_window, only: [ :show, :update ], controller: "cohort_quiet_windows"
         resource :release_communications, only: :show, controller: "cohort_release_communications"
+        get "email_preview", to: "cohort_email_previews#index"
+        post "email_preview", to: "cohort_email_previews#create"
         get "email_configuration", to: "cohort_email_configurations#show"
         patch "email_configuration", to: "cohort_email_configurations#update"
         get "email_role_assignments", to: "cohort_email_role_assignments#show"

@@ -5,8 +5,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../lib/api'
 import { CohortWorkspace } from './CohortWorkspace'
-const state = vi.hoisted(() => ({ admin: false, features: {} as Record<string, boolean> }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: state.admin }, schoolFeatures: state.features }) }))
+const state = vi.hoisted(() => ({ admin: false, owner: false, schoolSlug: undefined as string | undefined, features: {} as Record<string, boolean> }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: state.admin, is_platform_owner: state.owner }, schoolSlug: state.schoolSlug, schoolFeatures: state.features }) }))
 vi.mock('../../lib/api', () => ({ api: {
   getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
@@ -102,4 +102,31 @@ it('keeps communication scope and hides disabled cohort tabs', async () => {
   expect(nav.textContent).not.toContain('Recordings'); expect(nav.textContent).not.toContain('Schedule'); expect(nav.textContent).not.toContain('Communication')
   expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe('Overview')
  } finally { act(() => root.unmount()); state.features = {} }
+})
+
+
+it.each([false, true])('hides email preview in a disabled school when platform owner is %s', async (owner) => {
+  state.admin = true
+  state.owner = owner
+  state.schoolSlug = 'example-school'
+  state.features = { class_channels: false, announcements: false, cohort_emails: false }
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=communication'],
+  })
+
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    const nav = container.querySelector('nav[aria-label="Cohort sections"]')
+    expect(nav?.querySelector('[aria-current="page"]')?.textContent).toBe('Overview')
+    expect(nav?.textContent).not.toContain('Communication')
+    expect(container.textContent).not.toContain('Preview email')
+  } finally {
+    act(() => root.unmount())
+    state.admin = false
+    state.owner = false
+    state.schoolSlug = undefined
+    state.features = {}
+  }
 })
