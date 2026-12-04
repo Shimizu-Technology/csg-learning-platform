@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../../lib/api'
+import type { components } from '../../../types/api.generated'
+import { CohortManagement } from '../CohortManagement'
+import { CreateClassTemplateCohort } from './CreateClassTemplateCohort'
+
+const { refreshCohorts } = vi.hoisted(() => ({ refreshCohorts: vi.fn(async () => {}) }))
+vi.mock('../../../contexts/AuthContext', () => ({
+  useAuthContext: () => ({ user: { is_admin: true }, schoolFeatures: { class_templates: true } }),
+}))
+vi.mock('../../../contexts/CohortContext', () => ({ useCohortContext: () => ({ refreshCohorts }) }))
+vi.mock('../../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }))
+
+const library: components['schemas']['ClassTemplateLibrary'] = {
+  time_zone: 'America/Chicago',
+  staff: [{ id: 8, name: 'Demo instructor', role: 'instructor' }],
+  templates: [{
+    id: 3, template_key: 'foundations', version: 2, name: 'Foundations template', curriculum_id: 1,
+    defaults: {
+      course_delivery: 'program', require_end_date: false, end: null,
+      date_inputs: [{ key: 'orientation', label: 'Orientation', required: true }],
+      roles: [{ key: 'teacher', label: 'Lead instructor', required: true }],
+      modules: [], phases: [], chat: [], sessions: [], meetings: null, attendance: {}, reminders: {}, checklist: [],
+    },
+  }],
+}
+const clone: components['schemas']['AuthoringCloneResult']['clone'] = {
+  id: 9, name: 'Demo cohort', enrolled_count: 0,
+  class_setup: {
+    source: { template_key: 'foundations', version: 2, name: 'Foundations template' },
+    time_zone: library.time_zone,
+    setup_needed: [{ key: 'date:orientation', label: 'Orientation date' }],
+    phases: [], sessions: [], meetings: null, attendance: {}, reminders: {},
+  },
+}
+
+let container: HTMLDivElement
+let root: Root
+const onClose = vi.fn()
+const onCloned = vi.fn(async () => {})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.spyOn(api, 'getClassTemplates').mockResolvedValue({ data: library, error: null, status: 200 })
+  vi.spyOn(api, 'createCohortFromTemplate').mockResolvedValue({ data: { clone, replayed: false }, error: null, status: 201 })
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+})
+
+const button = (label: string) => [...container.querySelectorAll('button')].find(element => element.textContent === label)!
+const setDatesAndName = () => {
+  container.querySelector<HTMLInputElement>('input[name="name"]')!.value = clone.name
+  container.querySelector<HTMLInputElement>('input[name="start_date"]')!.value = '2027-03-14'
+}
+const renderDialog = () => act(async () => root.render(
+  <MemoryRouter><CreateClassTemplateCohort onClose={onClose} onCloned={onCloned} /></MemoryRouter>,
+))
+
+it('requires a name and start date, then requires confirmation for selected staff', async () => {
+  await renderDialog()
+  const submit = button('Create draft cohort')
+  await act(async () => submit.click())
+  expect(api.createCohortFromTemplate).not.toHaveBeenCalled()
+
+  setDatesAndName()
+  const staff = [...container.querySelectorAll('select')].find(element => element.options[0].textContent === 'Assign later')!
+  await act(async () => {
+    staff.value = '8'
+    staff.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(submit.disabled).toBe(true)
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  await act(async () => submit.click())
+  expect(api.createCohortFromTemplate).toHaveBeenCalledWith(3, expect.objectContaining({
+    dates: {}, staff: { teacher: 8 }, staff_confirmed: true,
+  }))
+})
+
+it('focuses the create confirmation, shows remaining setup and can open the draft', async () => {
+  await renderDialog()
+  expect(container.textContent).toContain('Central Time (CT)')
+  setDatesAndName()
+  await act(async () => button('Create draft cohort').click())
+
+  expect(container.querySelector('h2')?.textContent).toBe('Draft cohort created')
+  expect(document.activeElement?.textContent).toBe('Demo cohort starts with an empty roster.')
+  expect(container.querySelector('h3')?.textContent).toBe('Still needed')
+  expect(container.querySelector('li')?.textContent).toBe('Orientation date')
+  expect(onClose).not.toHaveBeenCalled()
+  await act(async () => button('Open cohort').click())
+  expect(onCloned).toHaveBeenCalledWith(clone)
+})
+
+it.each(['close button', 'Escape', 'backdrop'])('refreshes the cohorts list after dismissing the confirmation with %s', async route => {
+  const getCohorts = vi.spyOn(api, 'getCohorts').mockResolvedValue({ data: { cohorts: [] }, error: null, status: 200 })
+  vi.spyOn(api, 'getCurricula').mockResolvedValue({ data: { curricula: [] }, error: null, status: 200 })
+  await act(async () => root.render(<MemoryRouter><CohortManagement /></MemoryRouter>))
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click())
+  await act(async () => button('Start from a class template').click())
+  setDatesAndName()
+  await act(async () => button('Create draft cohort').click())
+  expect(getCohorts).toHaveBeenCalledOnce()
+
+  await act(async () => {
+    if (route === 'close button') {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Close Draft cohort created"]')!.click()
+    } else if (route === 'Escape') {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    } else {
+      container.querySelector<HTMLDivElement>('[data-state="open"]')!.click()
+    }
+  })
+  expect(container.querySelector('[role="dialog"]')).toBeNull()
+  expect(getCohorts).toHaveBeenCalledTimes(2)
+  expect(refreshCohorts).toHaveBeenCalledOnce()
+})

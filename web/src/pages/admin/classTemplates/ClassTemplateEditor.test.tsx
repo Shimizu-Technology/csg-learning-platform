@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../../lib/api'
+import type { CurriculumResponse } from '../../../types/api'
+import type { components } from '../../../types/api.generated'
+import { ClassTemplateEditor } from './ClassTemplateEditor'
+
+const curriculum: CurriculumResponse['curriculum'] = {
+  id: 1, name: 'Foundations', description: null, total_weeks: null, status: 'active',
+  grading_scale: 'letter_abc_redo', updated_at: '2026-12-04', modules_count: 1,
+  archive_blocked: false, live_checkout_offerings: [], active_self_paced_learners: false,
+  modules: [{
+    id: 2, curriculum_id: 1, name: 'Practice', module_type: 'live_class', description: null,
+    position: 0, total_days: null, day_offset: 0, schedule_days: 'tth', updated_at: '2026-12-04',
+    scheduled_day_names: ['Tuesday', 'Thursday'], week_count: 1, lessons_count: 0,
+    archived_lessons_count: 0, lessons: [], submissions_count: 0, deletion_blocked: false,
+  }],
+}
+const template: components['schemas']['ClassTemplate'] = {
+  id: 3, template_key: 'foundations', version: 1, name: 'Foundations template', curriculum_id: 1,
+  defaults: {
+    course_delivery: 'program', require_end_date: false, end: { anchor: 'start_date', offset_days: 0 },
+    date_inputs: [], modules: [], phases: [], roles: [], chat: [], sessions: [], meetings: null,
+    attendance: {}, reminders: {}, checklist: [],
+  },
+}
+
+let container: HTMLDivElement
+let root: Root
+const onSaved = vi.fn()
+
+beforeEach(async () => {
+  onSaved.mockClear()
+  vi.spyOn(api, 'getCurriculum').mockResolvedValue({ data: { curriculum }, error: null, status: 200 })
+  vi.spyOn(api, 'saveClassTemplate').mockResolvedValue({ data: { template }, error: null, status: 201 })
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () => root.render(
+    <ClassTemplateEditor template={template} curricula={[curriculum]} onClose={vi.fn()} onSaved={onSaved} />,
+  ))
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+})
+
+const button = (label: string) => [...container.querySelectorAll('button')].find(element => element.textContent === label)!
+const setInput = (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+it('opens the section containing an invalid field and keeps the template unsaved', async () => {
+  expect(container.textContent).toContain('Practice · Tue/Thu')
+  expect(container.textContent).toContain('Staff and class chat')
+  await act(async () => button('Add draft session').click())
+  const title = [...container.querySelectorAll('label')].find(label => label.textContent === 'Session title')!
+  const section = title.closest('details')!
+  expect(section.open).toBe(false)
+  await act(async () => button('Save new version').click())
+  expect(section.open).toBe(true)
+  expect(title.querySelector('input')?.validity.valueMissing).toBe(true)
+  expect(api.saveClassTemplate).not.toHaveBeenCalled()
+  expect(onSaved).not.toHaveBeenCalled()
+})
+
+it('accepts a negative day offset after an incomplete number entry', async () => {
+  const offset = container.querySelector<HTMLInputElement>('input[type="number"][min="-3650"]')!
+  offset.closest('details')!.open = true
+  await setInput(offset, '-')
+  expect(offset.value).toBe('')
+  expect(offset.validity.valueMissing).toBe(true)
+
+  await setInput(offset, '-2')
+  await act(async () => button('Save new version').click())
+  expect(api.saveClassTemplate).toHaveBeenCalledWith(expect.objectContaining({
+    defaults: expect.objectContaining({ end: { anchor: 'start_date', offset_days: -2 } }),
+  }), template.id)
+  expect(onSaved).toHaveBeenCalledOnce()
+})

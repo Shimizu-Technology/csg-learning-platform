@@ -44,7 +44,9 @@ const COHORT_TYPES = [
 
 export function CohortManagement() {
   const [cloneSource, setCloneSource] = useState<CohortSummary | null>(null)
-  const { user } = useAuthContext()
+  const [startFromTemplate, setStartFromTemplate] = useState(false)
+  const { user, schoolFeatures } = useAuthContext()
+  const templatesEnabled = user?.is_admin && schoolFeatures?.class_templates === true
   const { refreshCohorts } = useCohortContext()
   const navigate = useNavigate()
   const location = useLocation()
@@ -132,6 +134,11 @@ export function CohortManagement() {
     }
   }
 
+  const closeTemplateCohort = async (created: boolean) => {
+    setStartFromTemplate(false)
+    if (created) await Promise.all([reload(), refreshCohorts()])
+  }
+
   if (loading && !lists) return <LoadingSpinner message="Loading cohorts..." />
 
   if (!lists) return <div className="app-page-wide"><LoadError error={loadError || 'Cohorts unavailable.'} retry={() => void reload()} /></div>
@@ -142,7 +149,10 @@ export function CohortManagement() {
         title="Cohorts"
         description={<>{cohorts.length === 1 ? '1 cohort' : `${cohorts.length} cohorts`} · {user?.is_admin ? 'Create, organize, and reopen every cohort.' : 'Open the cohorts you teach and see what needs attention.'}</>}
         actions={user?.is_admin ? <Button variant={showCreate ? 'secondary' : 'primary'} onClick={() => setShowCreate(true)}><Plus className="h-4 w-4" />New cohort</Button> : null}
-        menu={[{ key: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', icon: <RefreshCw aria-hidden="true" />, onSelect: () => void reload() }]}
+        menu={[
+          ...(templatesEnabled ? [{ key: 'class-template', label: 'Start from a class template', onSelect: () => setStartFromTemplate(true) }] : []),
+          { key: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', icon: <RefreshCw aria-hidden="true" />, onSelect: () => void reload() },
+        ]}
       />
 
       {showCreate && user?.is_admin && (
@@ -326,6 +336,10 @@ export function CohortManagement() {
           )}
         </div>
       )}
+      {templatesEnabled && startFromTemplate && <AuthoringCloneDialog kind="class_templates" onClose={draft => void closeTemplateCohort(Boolean(draft))} onCloned={async (draft) => {
+        await closeTemplateCohort(true)
+        navigate(cohortPath(draft.id))
+      }} />}
       {cloneSource && <AuthoringCloneDialog kind="cohorts" source={cloneSource} onClose={() => setCloneSource(null)} onCloned={async (copy) => {
         await refreshCohorts()
         setCloneSource(null)

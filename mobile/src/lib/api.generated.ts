@@ -6097,6 +6097,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/class_templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List current class templates and eligible staff in the selected school */
+        get: operations["listClassTemplates"];
+        put?: never;
+        /** Save a school class template */
+        post: operations["createClassTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/class_templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive a class template from the library */
+        delete: operations["archiveClassTemplate"];
+        options?: never;
+        head?: never;
+        /** Save a new version of a school class template */
+        patch: operations["versionClassTemplate"];
+        trace?: never;
+    };
+    "/api/v1/class_templates/{id}/cohorts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start an empty draft cohort from a class template version */
+        post: operations["createCohortFromTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/curricula/{id}/clone": {
         parameters: {
             query?: never;
@@ -15274,6 +15331,7 @@ export interface components {
                 start_date?: string;
                 /** Format: date */
                 end_date?: string | null;
+                class_setup?: components["schemas"]["ClassTemplateCohortSetup"];
                 enrolled_count?: number;
                 features?: {
                     [key: string]: boolean;
@@ -15282,6 +15340,161 @@ export interface components {
                     [key: string]: boolean | null;
                 };
             };
+        };
+        ClassTemplateDateBinding: {
+            anchor: string;
+            offset_days: number;
+        };
+        ClassTemplateDefaults: {
+            /** @enum {string} */
+            course_delivery: "program" | "guided" | "self_paced";
+            require_end_date: boolean;
+            end: components["schemas"]["ClassTemplateDateBinding"] | null;
+            date_inputs: {
+                key: string;
+                label: string;
+                required: boolean;
+            }[];
+            modules: {
+                module_id: number;
+                name: string;
+                assigned: boolean;
+                release_pattern: string;
+                start: components["schemas"]["ClassTemplateDateBinding"] | null;
+                day_offset: number;
+            }[];
+            phases: {
+                key: string;
+                label: string;
+                start: components["schemas"]["ClassTemplateDateBinding"] | null;
+                end: components["schemas"]["ClassTemplateDateBinding"] | null;
+                module_ids: number[];
+            }[];
+            roles: {
+                key: string;
+                label: string;
+                required: boolean;
+                title?: string;
+            }[];
+            chat: {
+                key: string;
+                label: string;
+                /** @enum {string} */
+                visibility: "cohort" | "staff";
+            }[];
+            sessions: {
+                /** @enum {string} */
+                event_kind: "live_class" | "office_hours";
+                title: string;
+                description: string | null;
+                /** @enum {string} */
+                recurrence: "once" | "weekly";
+                date: components["schemas"]["ClassTemplateDateBinding"] | null;
+                local_time: string;
+                duration_minutes: number;
+            }[];
+            meetings: {
+                duration_minutes?: number;
+                weeks?: number;
+                max_student_changes?: number;
+                reschedule_cutoff_hours?: number;
+            } | null;
+            attendance: {
+                attendance_absence_threshold?: number;
+                attendance_lates_per_absence?: number;
+            };
+            reminders: {
+                learner_nudges?: boolean;
+            };
+            checklist: {
+                key: string;
+                label: string;
+            }[];
+        };
+        ClassTemplate: {
+            id: number;
+            template_key: string;
+            version: number;
+            name: string;
+            curriculum_id: number;
+            defaults: components["schemas"]["ClassTemplateDefaults"];
+        };
+        ClassTemplateSaved: {
+            template: components["schemas"]["ClassTemplate"];
+        };
+        ClassTemplateWrite: {
+            name: string;
+            curriculum_id: number;
+            defaults: components["schemas"]["ClassTemplateDefaults"];
+        };
+        ClassTemplateLibrary: {
+            templates: components["schemas"]["ClassTemplate"][];
+            staff: {
+                id: number;
+                name: string;
+                /** @enum {string} */
+                role: "admin" | "instructor";
+            }[];
+            time_zone: string;
+        };
+        ClassTemplateCohortRequest: {
+            name: string;
+            client_request_id: string;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date?: string;
+            dates?: {
+                [key: string]: string;
+            };
+            staff?: {
+                [key: string]: number;
+            };
+            staff_confirmed?: boolean;
+        };
+        ClassTemplateCohortSetup: {
+            source: {
+                template_key: string;
+                version: number;
+                name: string;
+            };
+            time_zone: string;
+            setup_needed: {
+                key: string;
+                label: string;
+            }[];
+            phases: {
+                key: string;
+                label: string;
+                start_date: string | null;
+                end_date: string | null;
+            }[];
+            meetings: {
+                duration_minutes?: number;
+                weeks?: number;
+                max_student_changes?: number;
+                reschedule_cutoff_hours?: number;
+                timezone: string;
+            } | null;
+            attendance: {
+                attendance_absence_threshold?: number;
+                attendance_lates_per_absence?: number;
+            };
+            reminders: {
+                learner_nudges?: boolean;
+            };
+            sessions: {
+                /** @enum {string} */
+                event_kind: "live_class" | "office_hours";
+                title: string;
+                description: string | null;
+                /** @enum {string} */
+                recurrence: "once" | "weekly";
+                id: number;
+                starts_at: string | null;
+                ends_at: string | null;
+                activated_event_id: number | null;
+            }[];
         };
         /** @description The shared editor's per-person preferences (U-6.8). null means the person hasn't chosen on the server yet: clients use their default (Rich, Enter sends) or upload a choice they remembered locally. */
         EditorPreferences: {
@@ -16779,6 +16992,236 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CourseReceiptResponse"];
                 };
+            };
+        };
+    };
+    listClassTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Class template library */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassTemplateLibrary"];
+                };
+            };
+            /** @description School admin and enabled class templates required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createClassTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassTemplateWrite"];
+            };
+        };
+        responses: {
+            /** @description Template version saved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassTemplateSaved"];
+                };
+            };
+            /** @description School admin and enabled class templates required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Template or curriculum unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid template or cohort setup */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    archiveClassTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Archived */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description School admin and enabled class templates required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Template or curriculum unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Template version is stale */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    versionClassTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassTemplateWrite"];
+            };
+        };
+        responses: {
+            /** @description Template version saved */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassTemplateSaved"];
+                };
+            };
+            /** @description School admin and enabled class templates required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Template or curriculum unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Template version is stale */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid template or cohort setup */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createCohortFromTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassTemplateCohortRequest"];
+            };
+        };
+        responses: {
+            /** @description Previously created draft */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthoringCloneResult"];
+                };
+            };
+            /** @description Draft cohort created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthoringCloneResult"];
+                };
+            };
+            /** @description School admin and enabled class templates required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Template or curriculum unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Draft deleted, inputs changed, or another write was in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid template or cohort setup */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

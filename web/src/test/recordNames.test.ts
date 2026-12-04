@@ -47,6 +47,7 @@ const EXCEPTIONS: Record<string, RecordNameException> = {
   'src/components/admin/StudentLearningPlan.tsx lessonsById.get(id).module_name': 'Context line under a lesson in the plan draft',
   'src/components/admin/learningPlan/LessonPicker.tsx mod.name': 'Group heading in the lesson picker dialog',
   'src/components/admin/RecordingLessonPicker.tsx lessons[0].module_name': 'Group label for a recording attachment picker with unsaved selections',
+  'src/pages/admin/classTemplates/ClassTemplateEditor.tsx mod.name': 'Phase module checkbox label; navigating to the module would discard unsaved template edits',
   // Staff preview of the learner view: links here would leave the preview.
   'src/pages/admin/CohortStudentView.tsx data.cohort.name': { count: 3, reason: 'Preview shell' },
   'src/pages/admin/CohortStudentView.tsx selectedStudent.full_name': 'Preview shell',

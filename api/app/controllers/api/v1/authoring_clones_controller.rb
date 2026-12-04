@@ -14,7 +14,7 @@ module Api
           user: current_user,
           kind: params[:kind],
           source_id: params[:id],
-          attributes: params.permit(:name, :client_request_id, :curriculum_id, :position, :start_date, :clone_curriculum),
+          attributes: clone_attributes,
           context: current_school_context
         ).call
         record = result.record
@@ -26,6 +26,7 @@ module Api
           json.merge!(start_date: record.start_date, end_date: record.end_date, enrolled_count: 0,
             feature_overrides: record.settings.fetch("features", {}), features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: record, school: school_features)))
         end
+        json[:class_setup] = ClassTemplateCohortSetup.summary(record) if params[:kind] == "class_template"
         render json: { clone: json, replayed: result.replayed }, status: result.replayed ? :ok : :created
       rescue ActiveRecord::RecordNotFound
         raise unless current_school_context
@@ -38,6 +39,16 @@ module Api
         render json: { errors: [ error.message ] }, status: :conflict
       rescue ActiveRecord::RecordInvalid => error
         render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
+      end
+
+      private
+
+      def clone_attributes
+        if params[:kind] == "class_template"
+          params.slice(:name, :client_request_id, :start_date, :end_date, :dates, :staff, :staff_confirmed).to_unsafe_h
+        else
+          params.permit(:name, :client_request_id, :curriculum_id, :position, :start_date, :clone_curriculum)
+        end
       end
     end
   end

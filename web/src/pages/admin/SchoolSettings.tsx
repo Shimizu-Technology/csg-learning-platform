@@ -1,4 +1,4 @@
-import { Building2, History, KeyRound, Send, SlidersHorizontal } from 'lucide-react'
+import { Building2, ClipboardList, History, KeyRound, Send, SlidersHorizontal } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { AgentPostingTokens } from '../../components/admin/AgentPostingTokens'
 import { EmailTemplateLibrary } from '../../components/admin/cohortEmails/EmailTemplateLibrary'
@@ -11,12 +11,15 @@ import { SegmentButton, SegmentedControl } from '../../components/ui/Choice'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { urlParsers, useUrlParam } from '../../lib/useUrlState'
+import { ClassTemplateLibrary } from './classTemplates/ClassTemplateLibrary'
 
-const SETTINGS_TAB = urlParsers.oneOf(['features', 'identity', 'changes', 'tokens', 'sending'] as const, 'features')
+const SETTINGS_TAB = urlParsers.oneOf(['features', 'identity', 'changes', 'tokens', 'sending', 'class-templates'] as const, 'features')
 
 export function SchoolSettings() {
-  const { schoolSlug, user } = useAuthContext()
-  const [tab, setTab] = useUrlParam('tab', SETTINGS_TAB)
+  const { schoolFeatures, schoolSlug, user } = useAuthContext()
+  const [requestedTab, setTab] = useUrlParam('tab', SETTINGS_TAB)
+  const templatesEnabled = schoolFeatures?.class_templates === true
+  const tab = requestedTab === 'class-templates' && !templatesEnabled ? 'features' : requestedTab
   const [searchParams, setSearchParams] = useSearchParams()
   const rawCohortId = Number(searchParams.get('cohort_id'))
   const cohortId = Number.isInteger(rawCohortId) && rawCohortId > 0 ? rawCohortId : undefined
@@ -71,6 +74,10 @@ export function SchoolSettings() {
           <Send className="h-4 w-4" aria-hidden="true" />
           Sending
         </SegmentButton>
+        {templatesEnabled && <SegmentButton dense selected={tab === 'class-templates'} onClick={() => setTab('class-templates')}>
+          <ClipboardList className="h-4 w-4" aria-hidden="true" />
+          Class templates
+        </SegmentButton>}
       </SegmentedControl>
 
       {tab === 'features' && <FeatureSettings />}
@@ -99,6 +106,7 @@ export function SchoolSettings() {
           <SchoolSending />
         </div>
       )}
+      {tab === 'class-templates' && <ClassTemplateLibrary />}
     </div>
   )
 }

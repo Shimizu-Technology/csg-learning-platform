@@ -20,19 +20,34 @@ class AuthoringCloneService
     request_id = @attributes["client_request_id"].to_s
     raise Invalid, "client_request_id must be 8–64 letters, digits, hyphens or underscores" unless request_id.match?(/\A[a-zA-Z0-9_-]{8,64}\z/)
 
-    fingerprint = Digest::SHA256.hexdigest([ @kind, @source_id, @attributes.sort ].to_json)
+    options = @kind == "class_template" ? canonical_options(@attributes) : @attributes.sort
+    fingerprint = Digest::SHA256.hexdigest([ @kind, @source_id, options ].to_json)
     ApplicationRecord.transaction do
       connection = ApplicationRecord.connection
       connection.execute("SET LOCAL lock_timeout = '5s'")
       connection.execute("SET LOCAL statement_timeout = '30s'")
+      lock_template_school! if @kind == "class_template"
       lock_key = @scoped ? "authoring-clone:#{@context.school_id}:#{@user.id}:#{request_id}" : "authoring-clone:#{@user.id}:#{request_id}"
       connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(#{connection.quote(lock_key)}, 0))")
       if (receipt = find_receipt(request_id))
         raise Conflict, "This request ID was already used with different clone options" unless receipt.fingerprint == fingerprint
 
-        return Result.new(record: scoped_model(receipt.record_type).find(receipt.record_id), replayed: true)
+        record = scoped_model(receipt.record_type).find_by(id: receipt.record_id)
+        if !record && @kind == "class_template"
+          raise Conflict, "The draft created by this request has been deleted. Start a new submission."
+        end
+        raise ActiveRecord::RecordNotFound unless record
+
+        return Result.new(record: record, replayed: true)
       end
       raise Invalid, "Name is required" if @attributes["name"].to_s.strip.blank?
+      if @kind == "class_template" && !@attributes["name"].is_a?(String)
+        raise Invalid, "Choose a cohort name"
+      end
+
+      if @kind == "class_template"
+        next create_from_template(request_id, fingerprint)
+      end
 
       source = scoped_source_model(@kind).find(@source_id)
       curriculum_id = @kind == "curriculum" ? source.id : source.curriculum_id
@@ -92,6 +107,39 @@ class AuthoringCloneService
   end
 
   private
+
+  def canonical_options(value)
+    if value.is_a?(Hash)
+      value.keys.sort.to_h { |key| [ key, canonical_options(value.fetch(key)) ] }
+    elsif value.is_a?(Array)
+      value.map { |item| canonical_options(item) }
+    else
+      value
+    end
+  end
+
+  def lock_template_school!
+    ClassTemplateCohortSetup.require_enabled!(@context)
+    School.where(id: @context.school_id).lock("FOR NO KEY UPDATE").pick(:id)
+    ClassTemplateCohortSetup.require_enabled!(@context)
+    unless ClassTemplateCohortSetup.eligible_staff(@context).admin.exists?(id: @context.membership_id, user_id: @user.id)
+      raise SchoolContext::Denied
+    end
+  end
+
+  def create_from_template(request_id, fingerprint)
+    template = @context.scope(ClassTemplate).find(@source_id)
+    raise Invalid, "This class template has been archived" if template.head.archived_at?
+
+    curriculum = curriculum_scope.where.not(status: :archived).lock.find(template.curriculum_id)
+    record = ClassTemplateCohortSetup.new(template: template, curriculum: curriculum, actor: @user,
+      attributes: @attributes, context: @context).call
+    AuthoringClone.create!(
+      user: @user, school_id: @context.school_id, client_request_id: request_id,
+      fingerprint: fingerprint, record_type: "Cohort", record_id: record.id, definition_map: {}
+    )
+    Result.new(record: record, replayed: false)
+  end
 
   def find_receipt(request_id)
     if @scoped
@@ -193,7 +241,7 @@ class AuthoringCloneService
     defaults&.each_value do |value|
       value["unlock_date_override"] = (Date.iso8601(value["unlock_date_override"]) + days).iso8601 if value["unlock_date_override"].present?
     end
-    attributes = source.attributes.except("id", "created_at", "updated_at", "public_slug")
+    attributes = source.attributes.except("id", "created_at", "updated_at", "public_slug", "class_template_id", "class_setup_snapshot")
       .merge("name" => @attributes["name"].strip, "start_date" => start_date, "status" => "upcoming",
         "curriculum_id" => curriculum.id, "settings" => settings, "content_defaults" => defaults, "public_checkout_enabled" => false)
     %w[end_date guided_access_ends_on guided_support_ends_on].each { |key| attributes[key] = source[key] && source[key] + days }

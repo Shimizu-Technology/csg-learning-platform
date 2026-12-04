@@ -1,6 +1,6 @@
 require "json_schemer"
 
-# Validate documented responses across existing request regressions.
+# Validate documented responses and explicitly checked request bodies.
 module OpenapiContract
   DOCUMENT = JSON.parse(Rails.root.join("../docs/openapi.json").read)
   SCHEMER = JSONSchemer.schema(DOCUMENT)
@@ -13,7 +13,7 @@ module OpenapiContract
   ERROR_COVERED = Set.new
   COVERED = Set.new
   EXERCISED_SCHEMAS = Set.new
-  # Request-only schemas are not expected in validated responses.
+  # Request-only schemas without an explicit request check are exempt.
   SCHEMA_COVERAGE_EXCEPTIONS = %w[ProgressUpdateInput VideoProgressInput WatchProgressInput LessonBlockEditorInput LessonBlockInput AnnouncementCreateRequest LearningPlanUpdateRequest EditorPreferencesInput PersonalPaceUpdateRequest LearnerExtensionUpdateInput NudgePreferenceUpdateRequest CreateRecordingInput UpdateRecordingInput CohortSettingsInput CertificateNameRequest CertificateReasonRequest ExerciseCheckPolicyInput SubmissionGradeInput BatchGradeInput CohortFileCreateInput CohortFileUploadInput CohortLinkCreateInput CohortFileUpdateInput CohortFileVersionCreateInput CohortFolderRenameInput CohortDocCreateInput CohortDocUpdateInput CohortDocRestoreInput CohortFileReviewInput CohortFileCommentCreateInput CohortFileCohortCopyInput CurriculumFileUploadInput CurriculumLinkCreateInput CurriculumDocCreateInput CurriculumFileUpdateInput SchoolBrandUpdateRequest CohortEmailSettingsUpdate CalendarSubscriptionGeneration CohortEmailTemplateInput CohortEmailTemplateCreateRequest].freeze
 
   def self.observe(value, pointer)
@@ -47,16 +47,33 @@ module OpenapiContract
     schema = definition.dig("content", "application/json", "schema")
     return unless schema # Only explicitly documented bodyless responses skip validation.
 
-    errors = SCHEMER.ref(schema.fetch("$ref")).validate(body).to_a
+    validate_schema!(schema, body, label:)
+  end
+
+  def self.validate_request!(request)
+    label = "#{request.request_method} #{request.path} request body"
+    schema = operation_for(request)&.last&.dig("requestBody", "content", request.media_type, "schema")
+    raise Minitest::Assertion, "Undocumented OpenAPI #{label}" unless schema
+
+    validate_schema!(schema, JSON.parse(request.raw_post), label:)
+  end
+
+  def self.operation_for(request)
+    OPERATIONS.find { |verb, pattern, _| verb == request.request_method.downcase && pattern.match?(request.path) }
+  end
+
+  def self.validate_schema!(schema, body, label:)
+    ref = schema.fetch("$ref")
+    errors = SCHEMER.ref(ref).validate(body).to_a
     raise Minitest::Assertion, "OpenAPI #{label}: #{errors.map { |error| error.slice('data_pointer', 'type', 'details') }.inspect}" unless errors.empty?
 
-    EXERCISED_SCHEMAS.add(schema.fetch("$ref").delete_prefix("#/components/schemas/"))
-    observe(body, schema.fetch("$ref"))
+    EXERCISED_SCHEMAS.add(ref.delete_prefix("#/components/schemas/"))
+    observe(body, ref)
   end
 
   def process(method, path, **options)
     result = super
-    contract = OPERATIONS.find { |verb, pattern, _| verb == request.request_method.downcase && pattern.match?(request.path) }
+    contract = OpenapiContract.operation_for(request)
     # Successes must be documented; an error status an operation documents
     # itself (for example 409 on the curriculum copy) is validated against
     # that operation's schema rather than the shared error responses.

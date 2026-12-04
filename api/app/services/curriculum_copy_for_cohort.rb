@@ -183,7 +183,8 @@ class CurriculumCopyForCohort
     "interventions" => :keep,          # evidence_snapshot is a dated record; its links still resolve
     "enrollment_restarts" => :keep,    # snapshot of removed rows, never restored
     "curriculum_copies" => :keep,      # bookkeeping
-    "content_redirects" => :keep       # bookkeeping
+    "content_redirects" => :keep,      # bookkeeping
+    "class_templates" => :keep         # the school template stays on the source curriculum
   }.freeze
 
   class Blocked < StandardError

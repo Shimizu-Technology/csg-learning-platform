@@ -190,6 +190,8 @@ Rails.application.routes.draw do
       post "curricula/:id/clone", to: "authoring_clones#create", defaults: { kind: "curriculum" }
       post "modules/:id/clone", to: "authoring_clones#create", defaults: { kind: "module" }
       post "cohorts/:id/clone", to: "authoring_clones#create", defaults: { kind: "cohort" }
+      post "class_templates/:id/cohorts", to: "authoring_clones#create", defaults: { kind: "class_template" }
+      resources :class_templates, only: [ :index, :create, :update, :destroy ]
 
       # Curricula with nested modules
       resources :curricula, only: [ :index, :show, :create, :update, :destroy ] do
