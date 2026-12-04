@@ -2598,6 +2598,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
   add_foreign_key "cohort_instructor_assignments", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_instructor_assignments_user_membership", validate: false
   add_foreign_key "cohort_instructor_assignments", "users"
   add_foreign_key "cohort_instructor_assignments", "users", column: "edit_granted_by_id", name: "fk_cohort_instructor_assignments_edit_granted_by", on_delete: :nullify
+  add_foreign_key "cohort_learning_date_adjustments", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_learning_date_adjustments_cohort_school"
+  add_foreign_key "cohort_learning_date_adjustments", "schools"
   add_foreign_key "cohort_module_schedules", "cohorts"
   add_foreign_key "cohort_module_schedules", "cohorts", column: ["school_id", "curriculum_id", "cohort_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_cohort_module_schedules_cohort_school", deferrable: :immediate, validate: false
   add_foreign_key "cohort_module_schedules", "modules"
@@ -2758,6 +2760,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
   add_foreign_key "learning_plan_revisions", "users", column: "author_id"
   add_foreign_key "learning_plans", "enrollments"
   add_foreign_key "learning_plans", "enrollments", column: ["school_id", "enrollment_id"], primary_key: ["school_id", "id"], name: "fk_learning_plans_enrollment_school", validate: false
+  add_foreign_key "learning_skip_dates", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_learning_skip_dates_cohort_school"
+  add_foreign_key "learning_skip_dates", "school_memberships", column: ["school_id", "created_by_id"], primary_key: ["school_id", "user_id"], name: "fk_learning_skip_dates_created_by_membership"
+  add_foreign_key "learning_skip_dates", "schools"
+  add_foreign_key "learning_skip_dates", "users", column: "created_by_id"
   add_foreign_key "lesson_assignments", "enrollments"
   add_foreign_key "lesson_assignments", "enrollments", column: ["school_id", "curriculum_id", "enrollment_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_lesson_assignments_enrollment_school", deferrable: :immediate, validate: false
   add_foreign_key "lesson_assignments", "lessons"

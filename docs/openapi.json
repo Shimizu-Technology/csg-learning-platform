@@ -2764,17 +2764,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "accepted": {
-                    "const": true
-                  },
-                  "version": {
-                    "type": "string"
-                  }
+                  "accepted": { "const": true },
+                  "version": { "type": "string" }
                 },
-                "required": [
-                  "accepted",
-                  "version"
-                ]
+                "required": ["accepted", "version"]
               }
             }
           }
@@ -19317,41 +19310,25 @@
             "$ref": "#/components/schemas/ObserverAcknowledgement"
           }
         },
-        "required": [
-          "observer_acknowledgement"
-        ],
+        "required": ["observer_acknowledgement"],
         "additionalProperties": false
       },
       "ObserverAcknowledgement": {
         "type": "object",
         "properties": {
-          "version": {
-            "type": "string"
-          },
+          "version": { "type": "string" },
           "statements": {
             "type": "array",
             "minItems": 1,
-            "items": {
-              "type": "string"
-            }
+            "items": { "type": "string" }
           },
-          "accepted": {
-            "type": "boolean"
-          },
+          "accepted": { "type": "boolean" },
           "accepted_at": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "format": "date-time"
           }
         },
-        "required": [
-          "version",
-          "statements",
-          "accepted",
-          "accepted_at"
-        ],
+        "required": ["version", "statements", "accepted", "accepted_at"],
         "additionalProperties": false
       },
       "MobilePushConfig": {

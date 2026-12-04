@@ -161,7 +161,7 @@ class UserHardDeleteTest < ActiveSupport::TestCase
   end
 
   test "learning skip date creators block hard deletion" do
-    school = School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: School::CSG_TIME_ZONE)
+    school = School.create!(slug: "skip-delete-test", name: "Skip Delete School", time_zone: "America/Chicago")
     SchoolMembership.find_or_create_by!(school: school, user: @invite) { |m| m.role = "admin"; m.state = "active" }
     LearningSkipDate.create!(school: school, skip_on: Date.current + 7, created_by: @invite)
 

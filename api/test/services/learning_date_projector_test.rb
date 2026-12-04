@@ -116,7 +116,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
       modules: [ mod1, mod2 ],
       skip_dates: [ Date.new(2027, 3, 19), Date.new(2027, 3, 22) ], # Fri + Mon consecutive teaching days
       existing_adjustments: {},
-      school_time_zone: "Pacific/Guam",
+      school_time_zone: "Australia/Brisbane",
       evaluated_at: Time.utc(2027, 3, 1, 0, 0, 0)
     ).call
 
@@ -212,7 +212,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
       modules: [ mod ],
       skip_dates: [ Date.new(2027, 3, 15) ],
       existing_adjustments: {},
-      school_time_zone: "Pacific/Guam",
+      school_time_zone: "Australia/Brisbane",
       evaluated_at: Time.utc(2027, 3, 1, 0, 0, 0),
       fixed_overrides: [ override ]
     ).call
@@ -225,7 +225,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
 
   test "weekly close on a skip date shifts even when no lesson moved and shortening warns respecting extensions" do
     cohort = build_cohort(start_date: Date.new(2027, 3, 15))
-    # Close is Fri Mar 19 17:00 Pacific/Guam (UTC+10 -> 07:00Z)
+    # Close is Fri Mar 19 17:00 UTC+10 (07:00Z)
     nominal_close = Time.utc(2027, 3, 19, 7, 0, 0)
     mod = build_module(
       nominal_start_date: Date.new(2027, 3, 15),
@@ -238,7 +238,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
       modules: [ mod ],
       skip_dates: [ Date.new(2027, 3, 19) ],
       existing_adjustments: {},
-      school_time_zone: "Pacific/Guam",
+      school_time_zone: "Australia/Brisbane",
       evaluated_at: Time.utc(2027, 3, 1, 0, 0, 0)
     ).call
 
@@ -262,7 +262,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
       modules: [ mod ],
       skip_dates: [],
       existing_adjustments: { "module:10:week:1:close" => prior_fact },
-      school_time_zone: "Pacific/Guam",
+      school_time_zone: "Australia/Brisbane",
       evaluated_at: Time.utc(2027, 3, 1, 0, 0, 0),
       learner_extensions: [ ext ],
       active_enrollment_ids: [ 1, 2 ]
@@ -288,7 +288,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
         modules: [ build_module(lessons: [ build_lesson(id: 1, release_day: 0) ]) ],
         skip_dates: [ Date.new(2027, 3, 15) ],
         existing_adjustments: {},
-        school_time_zone: "Pacific/Guam",
+        school_time_zone: "Australia/Brisbane",
         evaluated_at: Time.utc(2027, 3, 1, 0, 0, 0)
       ).call
 
@@ -296,5 +296,147 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
       assert_equal expected_reason, result[:ineligible_reason]
       assert_empty result[:adjustments]
     end
+  end
+
+  test "unrelated holiday preserves legacy off-pattern release day when no movement occurs" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 15))
+    mod = build_module(
+      id: 10,
+      schedule_days: "mwf",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [
+        build_lesson(id: 1, release_day: 0), # Mon Mar 15
+        build_lesson(id: 2, release_day: 1), # Legacy off-pattern Tue Mar 16
+        build_lesson(id: 3, release_day: 2)  # Wed Mar 17
+      ]
+    )
+
+    result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod ],
+      skip_dates: [ Date.new(2027, 3, 18) ], # Unrelated Thu Mar 18
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
+    ).call
+
+    slots = result[:modules].sole[:slots]
+    assert_equal %w[2027-03-15 2027-03-16 2027-03-17], slots.map { |s| s[:effective_date] }
+    assert slots.none? { |s| s[:changed] }
+    assert_empty result[:adjustments]
+  end
+
+  test "unrelated holiday preserves exact instant of untouched Chicago fall-overlap weekly close" do
+    cohort = build_cohort(start_date: Date.new(2027, 11, 1), end_date: Date.new(2027, 12, 1))
+    # Sun Nov 7 2027 01:30 CST (second occurrence during America/Chicago fall-back overlap) = 07:30Z
+    authored_close = Time.utc(2027, 11, 7, 7, 30, 0)
+    mod = build_module(
+      id: 10,
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 11, 1),
+      lessons: [ build_lesson(id: 1, release_day: 0) ], # Mon Nov 1
+      submission_windows: [ build_window(id: 1, week_number: 1, submissions_close_at: authored_close) ]
+    )
+
+    result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod ],
+      skip_dates: [ Date.new(2027, 11, 10) ], # Unrelated Wed Nov 10
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 10, 15, 12, 0, 0)
+    ).call
+
+    window = result[:modules].sole[:submission_windows].sole
+    assert_equal "2027-11-07T07:30:00Z", window[:effective_close_at]
+    assert_not window[:changed]
+    assert_not window[:shortened]
+    assert_empty result[:shortening_warnings]
+    assert_empty result[:adjustments]
+  end
+
+  test "overlapping modules report blocking impossible_order conflict when a holiday inverts their start order" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 15))
+    mod1 = build_module(
+      id: 10, name: "Module 1", position: 0, schedule_days: "mwf",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [
+        build_lesson(id: 1, module_id: 10, release_day: 0), # Mon Mar 15
+        build_lesson(id: 2, module_id: 10, release_day: 2)  # Wed Mar 17
+      ]
+    )
+    mod2 = build_module(
+      id: 20, name: "Module 2", position: 1, schedule_days: "tth",
+      nominal_start_date: Date.new(2027, 3, 16),
+      lessons: [
+        build_lesson(id: 3, module_id: 20, release_day: 1), # Tue Mar 16
+        build_lesson(id: 4, module_id: 20, release_day: 3)  # Thu Mar 18
+      ]
+    )
+
+    result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod1, mod2 ],
+      skip_dates: [ Date.new(2027, 3, 15) ], # Mon Mar 15 -> Module 1 starts Wed Mar 17 while Module 2 starts Tue Mar 16
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
+    ).call
+
+    m1, m2 = result[:modules]
+    assert_equal "2027-03-17", m1[:effective_first_slot_date]
+    assert_equal "2027-03-16", m2[:effective_first_slot_date]
+    conflict = result[:conflicts].find { |c| c[:code] == "impossible_order" }
+    assert conflict, "expected impossible_order conflict when overlapping modules start out of order"
+    assert_equal "blocking", conflict[:severity]
+  end
+
+  test "empty module with authored week-one close includes and shifts close landing on skip date" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 15))
+    # Fri Mar 19 17:00 UTC+10 (07:00Z)
+    authored_close = Time.utc(2027, 3, 19, 7, 0, 0)
+    mod = build_module(
+      id: 10, name: "Orientation",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [],
+      submission_windows: [ build_window(id: 1, module_id: 10, week_number: 1, submissions_close_at: authored_close) ]
+    )
+
+    result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod ],
+      skip_dates: [ Date.new(2027, 3, 19) ],
+      existing_adjustments: {},
+      school_time_zone: "Australia/Brisbane",
+      evaluated_at: Time.utc(2027, 3, 1, 0, 0, 0)
+    ).call
+
+    projected_mod = result[:modules].sole
+    assert_equal 1, projected_mod[:submission_windows].size
+    window = projected_mod[:submission_windows].sole
+    assert_equal "2027-03-20T07:00:00Z", window[:effective_close_at]
+    assert window[:changed]
+    assert result[:adjustments].any? { |a| a[:schedule_item_key] == "module:10:week:1:close" && a[:effective_value] == "2027-03-20T07:00:00Z" }
+  end
+
+  test "CohortLearningDateLookup.effective_module_slot_bounds merges stored adjustments with nominal slots" do
+    tuesday_shifted = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:10:slot:1",
+      nominal_value: "2027-03-16",
+      effective_value: "2027-03-17",
+      frozen_at: nil
+    )
+
+    bounds = CohortLearningDateLookup.effective_module_slot_bounds(
+      module_id: 10,
+      adjustments: { "module:10:slot:1" => tuesday_shifted },
+      nominal_slots: {
+        0 => Date.new(2027, 3, 15), # Mon unchanged (not stored)
+        1 => Date.new(2027, 3, 16)  # Tue shifted to Wed (stored)
+      }
+    )
+
+    assert_equal Date.new(2027, 3, 15), bounds[:effective_first_slot_date]
+    assert_equal Date.new(2027, 3, 17), bounds[:effective_last_slot_date]
   end
 end

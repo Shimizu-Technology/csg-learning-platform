@@ -347,3 +347,72 @@ it('in cohort scope keeps inherited school holidays read-only while allowing coh
   expect(items[0].querySelector('button')).toBeNull()
   expect(items[1].querySelector('button')?.textContent).toContain('Remove')
 })
+
+it('shows previous_effective_date as the starting value for slot rows in removal previews', async () => {
+  apiMock.previewLearningSkipDates.mockResolvedValueOnce({
+    data: {
+      ...basePreview,
+      requested_changes: {
+        add: [],
+        remove: [baseIndex.skip_dates[0]],
+      },
+      cohorts: [
+        {
+          ...baseIndex.cohorts[0],
+          modules: [
+            {
+              ...baseIndex.cohorts[0].modules[0],
+              slots: [
+                {
+                  schedule_item_key: 'module:100:slot:1',
+                  release_day: 1,
+                  nominal_date: '2027-03-16',
+                  previous_effective_date: '2027-03-17',
+                  effective_date: '2027-03-16',
+                  changed: true,
+                  frozen: false,
+                  frozen_at: null,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    error: null,
+  })
+
+  await renderWithRouter(<LearningSkipDatesManager />)
+
+  const removeButton = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Remove'))!
+  await act(async () => removeButton.click())
+
+  const previewButton = [...container.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes('Preview schedule impact'),
+  )!
+  await act(async () => previewButton.click())
+
+  expect(container.textContent).toContain('Wed, Mar 17, 2027→Tue, Mar 16, 2027')
+  expect(container.textContent).not.toContain('Tue, Mar 16, 2027→Tue, Mar 16, 2027')
+})
+
+it('renders staged-date remove control as a 44px rounded-xl IconButton with a Lucide X icon', async () => {
+  await renderWithRouter(<LearningSkipDatesManager />)
+
+  const dateInput = container.querySelector<HTMLInputElement>('input[type=date]')!
+  await act(async () => setInputValue(dateInput, '2027-03-22'))
+
+  const addButton = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Add to batch'))!
+  await act(async () => addButton.click())
+
+  const removeStagedBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Remove staged 2027-03-22"]')
+  expect(removeStagedBtn).not.toBeNull()
+  expect(removeStagedBtn!.className).toContain('h-11')
+  expect(removeStagedBtn!.className).toContain('w-11')
+  expect(removeStagedBtn!.className).toContain('rounded-xl')
+  expect(removeStagedBtn!.querySelector('svg')).not.toBeNull()
+  expect(removeStagedBtn!.textContent?.trim()).toBe('')
+
+  await act(async () => removeStagedBtn!.click())
+  expect(container.querySelector('button[aria-label="Remove staged 2027-03-22"]')).toBeNull()
+})

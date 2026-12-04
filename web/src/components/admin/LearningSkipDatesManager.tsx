@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { AlertTriangle, CalendarOff, CheckCircle2, Eye, Lock, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, CalendarOff, CheckCircle2, Eye, Lock, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import type {
   LearningSkipDateCohortProjection,
@@ -8,7 +8,7 @@ import type {
   LearningSkipDatesPreviewResponse,
 } from '../../types/api'
 import { Badge } from '../ui/Badge'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '../ui/Button'
 import { RecordLink } from '../shared/RecordLink'
 
 interface StagedAdd {
@@ -152,7 +152,9 @@ function CohortProjectionCard({
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2 tabular-nums">
-                            <span className="text-ink-muted">{formatIsoDate(slot.nominal_date)}</span>
+                            <span className="text-ink-muted">
+                              {formatIsoDate(isPreview ? slot.previous_effective_date : slot.nominal_date)}
+                            </span>
                             <span aria-hidden="true" className="text-ink-muted">→</span>
                             <span className="font-semibold text-ink">{formatIsoDate(slot.effective_date)}</span>
                             {slot.frozen && <Badge tone="neutral">Frozen</Badge>}
@@ -524,20 +526,19 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
                     {stagedAdds.map((item) => (
                       <span
                         key={item.key}
-                        className="inline-flex items-center gap-2 rounded-xl border border-info-line bg-info-soft px-3 py-1.5 text-xs font-semibold text-info-ink"
+                        className="inline-flex items-center gap-1 rounded-xl border border-info-line bg-info-soft pl-3 pr-1 py-0.5 text-xs font-semibold text-info-ink"
                       >
                         <span>
                           {formatIsoDate(item.skip_on)}
                           {item.label ? ` · ${item.label}` : ''}
                         </span>
-                        <button
-                          type="button"
+                        <IconButton
+                          label={`Remove staged ${item.skip_on}`}
                           onClick={() => removeStagedAdd(item.key)}
-                          className="min-h-7 rounded-lg px-1.5 text-info-ink hover:bg-surface-raised/60"
-                          aria-label={`Remove staged ${item.skip_on}`}
+                          className="text-info-ink hover:bg-surface-raised/60 hover:text-info-ink"
                         >
-                          ×
-                        </button>
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </IconButton>
                       </span>
                     ))}
                   </div>

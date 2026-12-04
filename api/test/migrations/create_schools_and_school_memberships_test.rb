@@ -31,6 +31,7 @@ require Rails.root.join("db/migrate/20261204010100_add_cohort_email_settings").t
 require Rails.root.join("db/migrate/20261204010200_create_cohort_email_template_versions").to_s
 require Rails.root.join("db/migrate/20261204010300_create_cohort_email_configurations").to_s
 require Rails.root.join("db/migrate/20261204030100_create_class_templates").to_s
+require Rails.root.join("db/migrate/20261204120000_create_learning_skip_dates_and_adjustments").to_s
 require Rails.root.join("db/migrate/20261204132100_create_calendar_subscriptions").to_s
 require Rails.root.join("db/migrate/20261204152000_validate_cohorts_class_template_foreign_key").to_s
 require Rails.root.join("db/migrate/20261205010300_create_cohort_email_role_assignments").to_s
@@ -46,6 +47,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
       CreateCohortEmailRoleAssignments,
       ValidateCohortsClassTemplateForeignKey,
       CreateCalendarSubscriptions,
+      CreateLearningSkipDatesAndAdjustments,
       CreateClassTemplates,
       CreateCohortEmailConfigurations,
       CreateCohortEmailTemplateVersions,

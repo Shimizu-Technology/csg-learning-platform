@@ -81,7 +81,14 @@ class LearningDateProjector
       release_days = lessons_by_day.keys.sort
 
       if release_days.empty?
-        projected_modules << empty_module_projection(mod)
+        projected_windows = project_submission_windows(
+          mod: mod,
+          projected_slots: [],
+          adjustments: adjustments,
+          conflicts: conflicts,
+          shortening_warnings: shortening_warnings
+        )
+        projected_modules << empty_module_projection(mod, submission_windows: projected_windows)
         next
       end
 
@@ -138,18 +145,22 @@ class LearningDateProjector
             (last_occupied_date.nil? && cross_module_floor) ? cross_module_floor + 1 : nil
           ].compact.max
 
-          effective_date = next_eligible_date(min_date, pattern)
-          if effective_date.nil?
-            effective_date = min_date
-            conflicts << build_conflict(
-              code: "impossible_order",
-              severity: "blocking",
-              module_id: mod.id,
-              schedule_item_key: slot_key,
-              date: min_date.iso8601,
-              conflicting_date: nil,
-              message: "No eligible teaching day is available for #{mod.name} slot #{release_day} on or after #{min_date.iso8601}."
-            )
+          if min_date == nominal_date && !@skip_dates.include?(nominal_date)
+            effective_date = nominal_date
+          else
+            effective_date = next_eligible_date(min_date, pattern)
+            if effective_date.nil?
+              effective_date = min_date
+              conflicts << build_conflict(
+                code: "impossible_order",
+                severity: "blocking",
+                module_id: mod.id,
+                schedule_item_key: slot_key,
+                date: min_date.iso8601,
+                conflicting_date: nil,
+                message: "No eligible teaching day is available for #{mod.name} slot #{release_day} on or after #{min_date.iso8601}."
+              )
+            end
           end
         end
 
@@ -228,10 +239,16 @@ class LearningDateProjector
         end
       end
 
+      effective_dates = projected_slots.map { |s| Date.iso8601(s[:effective_date]) }
       slot_projections_by_module[mod.id] = projected_slots
       prior_module_spans << {
+        module_id: mod.id,
+        module_name: mod.name,
+        first_slot_key: projected_slots.first[:schedule_item_key],
+        nominal_first_date: nominal_first_date,
         nominal_last_date: nominal_last_date,
-        effective_last_date: projected_slots.map { |s| Date.iso8601(s[:effective_date]) }.max
+        effective_first_date: effective_dates.min,
+        effective_last_date: effective_dates.max
       }
 
       projected_windows = project_submission_windows(
@@ -242,7 +259,6 @@ class LearningDateProjector
         shortening_warnings: shortening_warnings
       )
 
-      effective_dates = projected_slots.map { |s| Date.iso8601(s[:effective_date]) }
       projected_modules << {
         module_id: mod.id,
         module_name: mod.name,
@@ -255,6 +271,11 @@ class LearningDateProjector
         submission_windows: projected_windows
       }
     end
+
+    collect_cross_module_order_conflicts(
+      module_spans: prior_module_spans,
+      conflicts: conflicts
+    )
 
     collect_fixed_override_conflicts(
       conflicts: conflicts,
@@ -305,7 +326,7 @@ class LearningDateProjector
     nil
   end
 
-  def empty_module_projection(mod)
+  def empty_module_projection(mod, submission_windows: [])
     {
       module_id: mod.id,
       module_name: mod.name,
@@ -315,8 +336,51 @@ class LearningDateProjector
       effective_last_slot_date: nil,
       slots: [],
       lessons: [],
-      submission_windows: []
+      submission_windows: submission_windows
     }
+  end
+
+  def collect_cross_module_order_conflicts(module_spans:, conflicts:)
+    existing_impossible_keys = conflicts
+      .select { |c| c[:code] == "impossible_order" }
+      .map { |c| c[:schedule_item_key] }
+      .to_set
+    seen_pairs = Set.new
+
+    module_spans.each do |earlier|
+      module_spans.each do |later|
+        next if earlier[:module_id] == later[:module_id]
+
+        if earlier[:nominal_last_date] < later[:nominal_first_date]
+          next unless earlier[:effective_last_date] >= later[:effective_first_date]
+          next if existing_impossible_keys.include?(later[:first_slot_key])
+          next unless seen_pairs.add?([ :disjoint, earlier[:module_id], later[:module_id] ])
+
+          conflicts << build_conflict(
+            code: "impossible_order",
+            severity: "blocking",
+            module_id: later[:module_id],
+            schedule_item_key: later[:first_slot_key],
+            date: later[:effective_first_date].iso8601,
+            conflicting_date: earlier[:effective_last_date].iso8601,
+            message: "#{later[:module_name]} starts on #{later[:effective_first_date].iso8601}, which conflicts with #{earlier[:module_name]} finishing on #{earlier[:effective_last_date].iso8601}."
+          )
+        elsif earlier[:nominal_first_date] < later[:nominal_first_date]
+          next unless earlier[:effective_first_date] >= later[:effective_first_date]
+          next unless seen_pairs.add?([ :start_order, earlier[:module_id], later[:module_id] ])
+
+          conflicts << build_conflict(
+            code: "impossible_order",
+            severity: "blocking",
+            module_id: earlier[:module_id],
+            schedule_item_key: earlier[:first_slot_key],
+            date: earlier[:effective_first_date].iso8601,
+            conflicting_date: later[:effective_first_date].iso8601,
+            message: "#{earlier[:module_name]} moves its first slot to #{earlier[:effective_first_date].iso8601}, which is no longer before #{later[:module_name]} starting on #{later[:effective_first_date].iso8601}."
+          )
+        end
+      end
+    end
   end
 
   def next_eligible_date(start_date, pattern)
@@ -365,12 +429,17 @@ class LearningDateProjector
           advanced += 1
         end
 
-        effective_close_at, dst_issue = resolve_local_wall_time(
-          date: target_date,
-          hour: nominal_local.hour,
-          min: nominal_local.min,
-          sec: nominal_local.sec
-        )
+        if target_date == nominal_local.to_date
+          effective_close_at = nominal_close_at
+          dst_issue = nil
+        else
+          effective_close_at, dst_issue = resolve_local_wall_time(
+            date: target_date,
+            hour: nominal_local.hour,
+            min: nominal_local.min,
+            sec: nominal_local.sec
+          )
+        end
 
         if dst_issue == :gap
           conflicts << build_conflict(
