@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, useRef, type FormEvent } from 'react'
 import { AlertCircle, Mail } from 'lucide-react'
 import { api } from '../../../lib/api'
 import { Button } from '../../ui/Button'
@@ -10,10 +10,12 @@ import { CohortEmailSigners } from './CohortEmailSigners'
 
 import type { EmailConfiguration } from './configurationFields'
 
-export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = canEdit }: {
+export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = canEdit, refreshKey = 0, onDraftSaved }: {
   cohortId: number
   canEdit: boolean
   canManageSigners?: boolean
+  refreshKey?: number
+  onDraftSaved?: () => void
 }) {
   const [draft, setDraft] = useState<EmailConfiguration | null>(null)
   const [error, setError] = useState('')
@@ -22,20 +24,22 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
   const [saving, setSaving] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [dirty, setDirty] = useState(false)
+  const dirtyRef = useRef(false)
 
   useEffect(() => {
     const request = new AbortController()
     void api.getCohortEmailConfiguration(cohortId, request.signal).then((result) => {
       if (request.signal.aborted) return
-      if (result.data) setDraft(result.data)
+      if (result.data) setDraft((current) => current && dirtyRef.current ? current : result.data)
       else if (result.errorCode === 'cohort_email_unavailable') setHidden(true)
       else setError(result.error || 'Could not open the cohort email draft.')
     })
     return () => request.abort()
-  }, [cohortId, loadAttempt])
+  }, [cohortId, loadAttempt, refreshKey])
 
   function change(fields: Partial<EmailConfiguration>) {
     setDraft((current) => current && { ...current, ...fields })
+    dirtyRef.current = true
     setDirty(true)
     setFeedback('')
   }
@@ -61,7 +65,9 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
       return
     }
     setDraft(result.data)
+    dirtyRef.current = false
     setDirty(false)
+    onDraftSaved?.()
     setFeedback(result.data.validation_errors.length ? 'Draft saved with setup errors.' : 'Draft saved.')
   }
 
@@ -82,7 +88,7 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
           <Button variant="secondary" onClick={() => { setError(''); setLoadAttempt((attempt) => attempt + 1) }}>Retry</Button>
         </div>
       ) : <p role="status" className="text-sm text-ink-muted">Loading email draft…</p>)}
-      {canManageSigners && (draft || !canEdit) && <CohortEmailSigners key={cohortId} cohortId={cohortId} />}
+      {canManageSigners && (draft || !canEdit) && <CohortEmailSigners key={cohortId} cohortId={cohortId} onSaved={onDraftSaved} />}
       {draft && (
         <form className="space-y-5" onSubmit={(event) => void save(event)}>
           {draft.validation_errors.length > 0 && (

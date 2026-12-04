@@ -26,6 +26,11 @@ module CohortEmails
     private
 
     def enrollments
+      fields = [ "enrollments.*", "school_memberships.state AS preview_membership_state" ]
+      if SchoolMembership.column_names.include?("optional_cohort_email_enabled")
+        fields << "school_memberships.optional_cohort_email_enabled AS email_membership_preference"
+      end
+
       Enrollment.for_school(context: @context).active(at: @now)
         .where(cohort_id: @cohort.id, curriculum_id: @cohort.curriculum_id)
         .joins(<<~SQL.squish)
@@ -42,7 +47,7 @@ module CohortEmails
         SQL
         .eager_load(:user).merge(User.not_archived).where("BTRIM(users.email) <> ''")
         .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
-        .select("enrollments.*", "school_memberships.state AS preview_membership_state")
+        .select(*fields)
     end
 
     def recipient(enrollment)

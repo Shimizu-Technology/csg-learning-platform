@@ -9982,6 +9982,207 @@
           }
         }
       }
+    },
+    "/api/v1/cohorts/{cohort_id}/email_timeline": {
+      "get": {
+        "summary": "Read the cohort email timeline",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cohort email timeline and current review state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTimeline"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The selected school or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The cohort is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/email_schedule/approve": {
+      "post": {
+        "summary": "Approve the reviewed cohort email schedule",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailScheduleApproval"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cohort email timeline and current review state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTimeline"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The selected school or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The cohort is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The reviewed draft, template or activation changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Activation or schedule validation prevents the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/email_schedule/template": {
+      "patch": {
+        "summary": "Adopt a newer version for a cohort email draft entry",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailTemplateAdoption"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cohort email timeline and current review state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTimeline"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The selected school or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The cohort is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The reviewed draft, template or activation changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Activation or schedule validation prevents the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -42288,6 +42489,683 @@
           "notifications"
         ],
         "additionalProperties": false
+      },
+      "CohortEmailTimeline": {
+        "type": "object",
+        "properties": {
+          "activation_version": {
+            "type": "integer"
+          },
+          "draft_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cohort_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "cohort_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "school_time_zone": {
+            "type": "string"
+          },
+          "send_window": {
+            "$ref": "#/components/schemas/CohortEmailSendWindow"
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "start_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                },
+                "end_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "start_date",
+                "end_date"
+              ]
+            }
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "template": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "trigger": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "manual",
+                            "first_enrollment",
+                            "date_offset",
+                            "previous_weekday",
+                            "next_weekday",
+                            "phase_weekday",
+                            "personal_start",
+                            "certificate_issued",
+                            "first_eligible_day",
+                            "phase_week_end"
+                          ]
+                        },
+                        "anchor": {
+                          "type": "string"
+                        },
+                        "phase_key": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "type": "string"
+                        },
+                        "week": {
+                          "type": "integer"
+                        },
+                        "offset_days": {
+                          "type": "integer"
+                        },
+                        "event": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "cutoff_rule": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "manual",
+                            "first_enrollment",
+                            "date_offset",
+                            "previous_weekday",
+                            "next_weekday",
+                            "phase_weekday",
+                            "personal_start",
+                            "certificate_issued",
+                            "first_eligible_day",
+                            "phase_week_end"
+                          ]
+                        },
+                        "anchor": {
+                          "type": "string"
+                        },
+                        "phase_key": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "type": "string"
+                        },
+                        "week": {
+                          "type": "integer"
+                        },
+                        "offset_days": {
+                          "type": "integer"
+                        },
+                        "event": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "category": {
+                      "type": "string",
+                      "enum": [
+                        "optional",
+                        "required_logistics"
+                      ]
+                    },
+                    "audience_rule": {
+                      "type": "object",
+                      "properties": {
+                        "students": {
+                          "type": "boolean"
+                        },
+                        "staff": {
+                          "type": "boolean"
+                        },
+                        "include_pending_students": {
+                          "type": "boolean"
+                        },
+                        "progress_filter": {
+                          "type": ["string", "null"]
+                        },
+                        "threshold_percent": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "students",
+                        "staff",
+                        "include_pending_students"
+                      ]
+                    },
+                    "recipient_local": {
+                      "type": "boolean"
+                    },
+                    "variant_keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "version"
+                  ]
+                },
+                "newer_template": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "trigger": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "manual",
+                            "first_enrollment",
+                            "date_offset",
+                            "previous_weekday",
+                            "next_weekday",
+                            "phase_weekday",
+                            "personal_start",
+                            "certificate_issued",
+                            "first_eligible_day",
+                            "phase_week_end"
+                          ]
+                        },
+                        "anchor": {
+                          "type": "string"
+                        },
+                        "phase_key": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "type": "string"
+                        },
+                        "week": {
+                          "type": "integer"
+                        },
+                        "offset_days": {
+                          "type": "integer"
+                        },
+                        "event": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "cutoff_rule": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "manual",
+                            "first_enrollment",
+                            "date_offset",
+                            "previous_weekday",
+                            "next_weekday",
+                            "phase_weekday",
+                            "personal_start",
+                            "certificate_issued",
+                            "first_eligible_day",
+                            "phase_week_end"
+                          ]
+                        },
+                        "anchor": {
+                          "type": "string"
+                        },
+                        "phase_key": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "type": "string"
+                        },
+                        "week": {
+                          "type": "integer"
+                        },
+                        "offset_days": {
+                          "type": "integer"
+                        },
+                        "event": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "category": {
+                      "type": "string",
+                      "enum": [
+                        "optional",
+                        "required_logistics"
+                      ]
+                    },
+                    "audience_rule": {
+                      "type": "object",
+                      "properties": {
+                        "students": {
+                          "type": "boolean"
+                        },
+                        "staff": {
+                          "type": "boolean"
+                        },
+                        "include_pending_students": {
+                          "type": "boolean"
+                        },
+                        "progress_filter": {
+                          "type": ["string", "null"]
+                        },
+                        "threshold_percent": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "students",
+                        "staff",
+                        "include_pending_students"
+                      ]
+                    },
+                    "recipient_local": {
+                      "type": "boolean"
+                    },
+                    "variant_keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "version"
+                  ]
+                },
+                "trigger": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "manual",
+                        "first_enrollment",
+                        "date_offset",
+                        "previous_weekday",
+                        "next_weekday",
+                        "phase_weekday",
+                        "personal_start",
+                        "certificate_issued",
+                        "first_eligible_day",
+                        "phase_week_end"
+                      ]
+                    },
+                    "anchor": {
+                      "type": "string"
+                    },
+                    "phase_key": {
+                      "type": "string"
+                    },
+                    "weekday": {
+                      "type": "string"
+                    },
+                    "week": {
+                      "type": "integer"
+                    },
+                    "offset_days": {
+                      "type": "integer"
+                    },
+                    "event": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                },
+                "cutoff": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                },
+                "recipient_local": {
+                  "type": "boolean"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "optional",
+                    "required_logistics"
+                  ]
+                },
+                "variants": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "string",
+                        "enum": [
+                          "date_shift",
+                          "no_eligible_tick"
+                        ]
+                      },
+                      "zone": {
+                        "type": "string"
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "school_date": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "recipient_date": {
+                        "type": "string",
+                        "format": "date"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "zone",
+                      "count"
+                    ]
+                  }
+                },
+                "audience": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "students": {
+                      "type": "integer"
+                    },
+                    "pending_students": {
+                      "type": "integer"
+                    },
+                    "staff": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "students",
+                    "pending_students",
+                    "staff"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "template",
+                "newer_template",
+                "trigger",
+                "date",
+                "cutoff",
+                "recipient_local",
+                "warnings",
+                "audience"
+              ]
+            }
+          },
+          "validation_errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailTemplateIssue"
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "added",
+                    "removed",
+                    "changed"
+                  ]
+                },
+                "previous_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                },
+                "previous_version": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "kind",
+                "previous_date",
+                "date",
+                "previous_version",
+                "version"
+              ]
+            }
+          },
+          "needs_reapproval": {
+            "type": "boolean"
+          },
+          "can_approve": {
+            "type": "boolean"
+          },
+          "last_approval": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "revision": {
+                "type": "integer"
+              },
+              "approved_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "approved_by_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "active": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "revision",
+              "approved_at",
+              "approved_by_id",
+              "active"
+            ]
+          }
+        },
+        "required": [
+          "activation_version",
+          "draft_fingerprint",
+          "cohort_start",
+          "cohort_end",
+          "school_time_zone",
+          "send_window",
+          "phases",
+          "entries",
+          "validation_errors",
+          "changes",
+          "needs_reapproval",
+          "can_approve",
+          "last_approval"
+        ]
+      },
+      "CohortEmailScheduleApproval": {
+        "type": "object",
+        "properties": {
+          "draft_fingerprint": {
+            "type": "string"
+          },
+          "activation_version": {
+            "type": "integer"
+          },
+          "acknowledge_date_shift_warnings": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "draft_fingerprint",
+          "activation_version"
+        ]
+      },
+      "CohortEmailTemplateAdoption": {
+        "type": "object",
+        "properties": {
+          "draft_fingerprint": {
+            "type": "string"
+          },
+          "activation_version": {
+            "type": "integer"
+          },
+          "entry_key": {
+            "type": "string"
+          },
+          "template_version_id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft_fingerprint",
+          "activation_version",
+          "entry_key",
+          "template_version_id"
+        ]
       }
     },
     "responses": {

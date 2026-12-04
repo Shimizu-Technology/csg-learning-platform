@@ -5305,3 +5305,33 @@ api/v1/cohort_email_test_sends#create:
     - "POST /api/v1/cohorts/:cohort_id/email_test_send(.:format)"
   tests: ["test/integration/cohort_email_test_sends_test.rb"]
   reviewed_lookups: *cohort_email_test_lookups
+
+api/v1/cohort_email_schedules#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "School admin or assigned instructor in an enabled school. Audience estimates contain no learner identities."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_timeline(.:format)"
+  tests: ["test/integration/cohort_email_schedules_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_schedules#approve:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only. Rechecks activation, signer authority and the reviewed draft inside the cohort approval fence."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_schedule/approve(.:format)"
+  tests: ["test/integration/cohort_email_schedules_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_schedules#adopt_template:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only. The replacement must be a newer version of the draft entry's template in the same school and scope."
+  routes:
+    - "PATCH /api/v1/cohorts/:cohort_id/email_schedule/template(.:format)"
+  tests: ["test/integration/cohort_email_schedules_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups

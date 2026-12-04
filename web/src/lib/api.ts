@@ -1308,6 +1308,19 @@ export const api = {
       method: 'POST', cache: 'no-store', body: JSON.stringify(data),
     }),
 
+  getCohortEmailTimeline: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailTimeline']>(`/api/v1/cohorts/${cohortId}/email_timeline`, {
+      cache: 'no-store', signal,
+    }),
+  approveCohortEmailSchedule: (cohortId: number, data: components['schemas']['CohortEmailScheduleApproval']) =>
+    fetchApi<components['schemas']['CohortEmailTimeline']>(`/api/v1/cohorts/${cohortId}/email_schedule/approve`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  adoptCohortEmailTemplate: (cohortId: number, data: components['schemas']['CohortEmailTemplateAdoption']) =>
+    fetchApi<components['schemas']['CohortEmailTimeline']>(`/api/v1/cohorts/${cohortId}/email_schedule/template`, {
+      method: 'PATCH', body: JSON.stringify(data),
+    }),
+
   getCohortEmailRoleAssignments: (cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortEmailRoleAssignments']>(`/api/v1/cohorts/${cohortId}/email_role_assignments`, {
       cache: 'no-store', signal,

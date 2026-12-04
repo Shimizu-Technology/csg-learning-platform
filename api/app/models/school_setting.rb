@@ -14,6 +14,7 @@ class SchoolSetting < ApplicationRecord
   validates :review_response_time, presence: true, length: { maximum: 200 }
 
   normalizes :cohort_email_reply_to, with: ->(value) { value.strip.presence }
+  before_update :advance_cohort_email_activation, if: :will_save_change_to_features?
   around_save :silence_unprepared_reply_to_sql, if: -> { has_attribute?(:cohort_email_reply_to) && will_save_change_to_cohort_email_reply_to? }
 
   validate do
@@ -100,6 +101,13 @@ class SchoolSetting < ApplicationRecord
   end
 
   private
+
+  def advance_cohort_email_activation
+    return unless has_attribute?(:cohort_email_activation_version)
+    return unless features_in_database.to_h[CohortEmails::Gate::SWITCH] == true && features.to_h[CohortEmails::Gate::SWITCH] != true
+
+    self.cohort_email_activation_version += 1
+  end
 
   def silence_unprepared_reply_to_sql
     logger = self.class.logger
