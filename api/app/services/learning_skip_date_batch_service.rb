@@ -505,7 +505,7 @@ class LearningSkipDateBatchService
         next false if row.cohort_id.present? && adj.cohort_id != row.cohort_id
         next false unless adj.caused_by_skip_dates.include?(row.skip_on)
 
-        adjustment_original_effect_in_past?(adj, today: today, evaluated_at: evaluated_at)
+        row.skip_on < today || adjustment_original_effect_in_past?(adj, today: today, evaluated_at: evaluated_at)
       end
       if affected
         raise PastDateLockedError, "Past skip date #{row.skip_on.iso8601} affected an existing cohort and cannot be removed."

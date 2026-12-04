@@ -608,4 +608,287 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
     assert_equal "2027-03-12", reverted_by_key.fetch("module:21:slot:4")[:effective_value]
     assert_equal [], reverted_by_key.fetch("module:21:slot:4")[:caused_by_skip_dates]
   end
+
+  test "past causes are append-only while future causes still clear or replace on re-projection" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 8))
+    # Nominal close is Sat Mar 13 17:00 CST (23:00Z), previously shifted to Thu Mar 18 17:00 CDT (22:00Z)
+    # by a past cause (Mar 12), another past cause (Mar 16), and a future cause (Mar 20).
+    nominal_close = Time.utc(2027, 3, 13, 23, 0, 0)
+    existing_close = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:30:week:1:close",
+      nominal_value: nominal_close.iso8601,
+      effective_value: "2027-03-18T22:00:00Z",
+      frozen_at: nil,
+      caused_by_skip_dates: [ Date.new(2027, 3, 12), Date.new(2027, 3, 16), Date.new(2027, 3, 20) ]
+    )
+    existing_slot = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:30:slot:4",
+      nominal_value: "2027-03-19",
+      effective_value: "2027-03-22",
+      frozen_at: nil,
+      caused_by_skip_dates: [ Date.new(2027, 3, 16), Date.new(2027, 3, 19) ]
+    )
+    existing_lesson = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "lesson:301",
+      nominal_value: "2027-03-19",
+      effective_value: "2027-03-22",
+      frozen_at: nil,
+      caused_by_skip_dates: [ Date.new(2027, 3, 16), Date.new(2027, 3, 19) ]
+    )
+    mod = build_module(
+      id: 30, name: "Mixed Past/Future",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [ build_lesson(id: 301, module_id: 30, title: "Next Fri", release_day: 4) ],
+      submission_windows: [ build_window(id: 302, module_id: 30, week_number: 1, submissions_close_at: nominal_close) ]
+    )
+
+    # On Wed Mar 17 10:00 CDT (15:00Z), removing all future holidays returns both slot/lesson and close to nominal,
+    # clears future causes (Mar 19, Mar 20), and retains past causes strictly before today (Mar 12, Mar 16).
+    result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod ],
+      skip_dates: [],
+      existing_adjustments: {
+        "module:30:week:1:close" => existing_close,
+        "module:30:slot:4" => existing_slot,
+        "lesson:301" => existing_lesson
+      },
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 17, 15, 0, 0)
+    ).call
+
+    by_key = result[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal nominal_close.iso8601, by_key.fetch("module:30:week:1:close")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 12), Date.new(2027, 3, 16) ], by_key.fetch("module:30:week:1:close")[:caused_by_skip_dates]
+    assert_equal "2027-03-19", by_key.fetch("module:30:slot:4")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 16) ], by_key.fetch("module:30:slot:4")[:caused_by_skip_dates]
+    assert_equal "2027-03-19", by_key.fetch("lesson:301")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 16) ], by_key.fetch("lesson:301")[:caused_by_skip_dates]
+  end
+
+  test "cross-module inheritance does not over-attribute holidays that did not change the downstream date" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 4, 30))
+
+    # Module 1 (weekdays): Tuesday Mar 16 slot moves to Thursday Mar 18 because of Tue Mar 16 + Wed Mar 17 holidays.
+    # Module 2 (mwf): nominal Wednesday Mar 17 slot moves to Friday Mar 19, and Fri Mar 19 cascades to Mon Mar 22.
+    # With only Wednesday Mar 17 blocked, Module 2's Wednesday slot still moves to Friday Mar 19 (and Fri -> Mon Mar 22),
+    # so Tuesday Mar 16 must not be recorded on Module 2.
+    mod1 = build_module(
+      id: 40, name: "Daily Foundations", position: 0,
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [ build_lesson(id: 401, module_id: 40, title: "Tuesday Daily", release_day: 1) ]
+    )
+    mod2 = build_module(
+      id: 41, name: "MWF Followup", position: 1,
+      schedule_days: "mwf",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [
+        build_lesson(id: 411, module_id: 41, title: "Wednesday MWF", release_day: 2),
+        build_lesson(id: 412, module_id: 41, title: "Friday MWF", release_day: 4)
+      ],
+      submission_windows: [ build_window(id: 413, module_id: 41, week_number: 1, submissions_close_at: Time.utc(2027, 3, 20, 22, 0, 0)) ]
+    )
+
+    result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod1, mod2 ],
+      skip_dates: [ Date.new(2027, 3, 16), Date.new(2027, 3, 17) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
+    ).call
+
+    by_key = result[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal "2027-03-18", by_key.fetch("module:40:slot:1")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 16), Date.new(2027, 3, 17) ], by_key.fetch("module:40:slot:1")[:caused_by_skip_dates]
+
+    assert_equal "2027-03-19", by_key.fetch("module:41:slot:2")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 17) ], by_key.fetch("module:41:slot:2")[:caused_by_skip_dates]
+    assert_equal [ Date.new(2027, 3, 17) ], by_key.fetch("lesson:411")[:caused_by_skip_dates]
+
+    assert_equal "2027-03-22", by_key.fetch("module:41:slot:4")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 17) ], by_key.fetch("module:41:slot:4")[:caused_by_skip_dates]
+    assert_equal [ Date.new(2027, 3, 17) ], by_key.fetch("module:41:week:1:close")[:caused_by_skip_dates]
+  end
+
+  test "cross-module attribution drops redundant upstream tie-causes while preserving overdetermined causes" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 4, 30))
+
+    # Case A: Asymmetric redundant causes across two tied parallel prior modules.
+    # Mod A (mwf, Mon 15 -> Fri 19 via Mon 15 + Wed 17) and Mod B (weekdays, Mon 15 -> Fri 19 via Mon..Thu)
+    # both reach Fri 19 without interfering with each other. Mod C (weekdays, Tue 16 -> Mon 22) inherits from both:
+    # removing Tue 16 or Thu 18 still leaves Mod A at Fri 19 and Mod C at Mon 22, while removing Mon 15 or Wed 17
+    # moves Mod C to Fri 19. Only Mon 15 and Wed 17 changed Mod C.
+    mod_a = build_module(
+      id: 50, name: "Mod A", position: 0, schedule_days: "mwf",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [ build_lesson(id: 501, module_id: 50, release_day: 0) ]
+    )
+    mod_b = build_module(
+      id: 51, name: "Mod B", position: 1, schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [ build_lesson(id: 511, module_id: 51, release_day: 0) ]
+    )
+    mod_c = build_module(
+      id: 52, name: "Mod C", position: 2, schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [ build_lesson(id: 521, module_id: 52, release_day: 1) ]
+    )
+    asym = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod_a, mod_b, mod_c ],
+      skip_dates: [ Date.new(2027, 3, 15), Date.new(2027, 3, 16), Date.new(2027, 3, 17), Date.new(2027, 3, 18) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
+    ).call
+    assert_empty asym[:conflicts]
+    asym_by_key = asym[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal "2027-03-22", asym_by_key.fetch("module:52:slot:1")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 15), Date.new(2027, 3, 17) ], asym_by_key.fetch("module:52:slot:1")[:caused_by_skip_dates]
+
+    # Case B: Symmetric overdetermination (neither Mon 15 nor Tue 16 is a direct skip of MWF Mod 2,
+    # and either alone moves Mod 2 Wed 17 -> Fri 19). Both causes stay recorded rather than erasing causes to [].
+    mod_d = build_module(
+      id: 53, name: "Mod D", position: 0, schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [
+        build_lesson(id: 531, module_id: 53, release_day: 0),
+        build_lesson(id: 532, module_id: 53, release_day: 1)
+      ]
+    )
+    mod_e = build_module(
+      id: 54, name: "Mod E", position: 1, schedule_days: "mwf",
+      nominal_start_date: Date.new(2027, 3, 15),
+      lessons: [ build_lesson(id: 541, module_id: 54, release_day: 2) ]
+    )
+    overdet = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ mod_d, mod_e ],
+      skip_dates: [ Date.new(2027, 3, 15), Date.new(2027, 3, 16) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
+    ).call
+    overdet_by_key = overdet[:adjustments].index_by { |a| a[:schedule_item_key] }
+    assert_equal "2027-03-19", overdet_by_key.fetch("module:54:slot:2")[:effective_value]
+    assert_equal [ Date.new(2027, 3, 15), Date.new(2027, 3, 16) ], overdet_by_key.fetch("module:54:slot:2")[:caused_by_skip_dates]
+  end
+
+  test "shifted Chicago weekly closes landing in DST spring-forward gap resolve to first valid instant with dst_gap warning and exact causes" do
+    cohort = build_cohort(start_date: Date.new(2027, 3, 8), end_date: Date.new(2027, 4, 30))
+    # Nominal close: Sat 2027-03-13 02:30:00 CST (UTC-6) = 2027-03-13T08:30:00Z.
+    # America/Chicago springs forward on Sun 2027-03-14 from 02:00 CST to 03:00 CDT (08:00:00Z).
+    nominal_close = Time.utc(2027, 3, 13, 8, 30, 0)
+
+    # 1. Direct holiday on Saturday Mar 13 shifts the close +1 day into Sunday's 02:00-03:00 gap.
+    direct_mod = build_module(
+      id: 60, name: "Spring Gap Direct",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 8),
+      lessons: [ build_lesson(id: 601, module_id: 60, release_day: 0) ],
+      submission_windows: [ build_window(id: 602, module_id: 60, week_number: 1, submissions_close_at: nominal_close) ]
+    )
+    direct_result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ direct_mod ],
+      skip_dates: [ Date.new(2027, 3, 13) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
+    ).call
+
+    direct_window = direct_result[:modules].sole[:submission_windows].sole
+    assert_equal "2027-03-14T08:00:00Z", direct_window[:effective_close_at]
+    assert direct_window[:changed]
+    assert_not direct_window[:shortened]
+    direct_adj = direct_result[:adjustments].find { |a| a[:schedule_item_key] == "module:60:week:1:close" }
+    assert_equal "2027-03-14T08:00:00Z", direct_adj[:effective_value]
+    assert_equal [ Date.new(2027, 3, 13) ], direct_adj[:caused_by_skip_dates]
+    gap_conflict = direct_result[:conflicts].find { |c| c[:code] == "dst_gap" }
+    assert gap_conflict
+    assert_equal "warning", gap_conflict[:severity]
+    assert_equal "2027-03-14", gap_conflict[:date]
+    assert_equal "2027-03-14T08:00:00Z", gap_conflict[:conflicting_date]
+
+    # 2. Lesson shift delay (+1 day from Thu Mar 11 -> Fri Mar 12) pushes Sat 02:30 CST close into the same Sun gap.
+    delayed_mod = build_module(
+      id: 61, name: "Spring Gap Delayed",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 3, 8),
+      lessons: [ build_lesson(id: 611, module_id: 61, release_day: 3) ], # Thu Mar 11
+      submission_windows: [ build_window(id: 612, module_id: 61, week_number: 1, submissions_close_at: nominal_close) ]
+    )
+    delayed_result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ delayed_mod ],
+      skip_dates: [ Date.new(2027, 3, 11) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
+    ).call
+
+    delayed_adj = delayed_result[:adjustments].find { |a| a[:schedule_item_key] == "module:61:week:1:close" }
+    assert_equal "2027-03-14T08:00:00Z", delayed_adj[:effective_value]
+    assert_equal [ Date.new(2027, 3, 11) ], delayed_adj[:caused_by_skip_dates]
+    assert_equal 1, delayed_result[:conflicts].count { |c| c[:code] == "dst_gap" }
+  end
+
+  test "shifted Chicago weekly closes landing in DST fall-back overlap resolve to earlier instant with exact causes" do
+    cohort = build_cohort(start_date: Date.new(2027, 11, 1), end_date: Date.new(2027, 12, 15))
+    # America/Chicago falls back on Sun 2027-11-07 (01:00-02:00 occurs twice: CDT UTC-5 then CST UTC-6).
+    # Earlier instant for 01:30 on 2027-11-07 is 01:30 CDT = 2027-11-07T06:30:00Z.
+
+    # 1. Direct holiday on Saturday Nov 6 shifts Sat 2027-11-06 01:30 CDT (06:30Z) onto Sun Nov 7 01:30 overlap.
+    sat_close = Time.utc(2027, 11, 6, 6, 30, 0)
+    direct_mod = build_module(
+      id: 70, name: "Fall Overlap Direct",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 11, 1),
+      lessons: [ build_lesson(id: 701, module_id: 70, release_day: 0) ],
+      submission_windows: [ build_window(id: 702, module_id: 70, week_number: 1, submissions_close_at: sat_close) ]
+    )
+    direct_result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ direct_mod ],
+      skip_dates: [ Date.new(2027, 11, 6) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 10, 15, 12, 0, 0)
+    ).call
+
+    direct_window = direct_result[:modules].sole[:submission_windows].sole
+    assert_equal "2027-11-07T06:30:00Z", direct_window[:effective_close_at]
+    assert direct_window[:changed]
+    assert_not direct_window[:shortened]
+    assert_empty direct_result[:conflicts]
+    direct_adj = direct_result[:adjustments].find { |a| a[:schedule_item_key] == "module:70:week:1:close" }
+    assert_equal "2027-11-07T06:30:00Z", direct_adj[:effective_value]
+    assert_equal [ Date.new(2027, 11, 6) ], direct_adj[:caused_by_skip_dates]
+
+    # 2. Lesson shift delay (+3 days from Fri Nov 5 -> Mon Nov 8) pushes Thu Nov 4 01:30 CDT (06:30Z) close onto Sun Nov 7 overlap.
+    thu_close = Time.utc(2027, 11, 4, 6, 30, 0)
+    delayed_mod = build_module(
+      id: 71, name: "Fall Overlap Delayed",
+      schedule_days: "weekdays",
+      nominal_start_date: Date.new(2027, 11, 1),
+      lessons: [ build_lesson(id: 711, module_id: 71, release_day: 4) ], # Fri Nov 5
+      submission_windows: [ build_window(id: 712, module_id: 71, week_number: 1, submissions_close_at: thu_close) ]
+    )
+    delayed_result = LearningDateProjector.new(
+      cohort: cohort,
+      modules: [ delayed_mod ],
+      skip_dates: [ Date.new(2027, 11, 5) ],
+      existing_adjustments: {},
+      school_time_zone: "America/Chicago",
+      evaluated_at: Time.utc(2027, 10, 15, 12, 0, 0)
+    ).call
+
+    assert_empty delayed_result[:conflicts]
+    delayed_adj = delayed_result[:adjustments].find { |a| a[:schedule_item_key] == "module:71:week:1:close" }
+    assert_equal "2027-11-07T06:30:00Z", delayed_adj[:effective_value]
+    assert_equal [ Date.new(2027, 11, 5) ], delayed_adj[:caused_by_skip_dates]
+  end
 end
