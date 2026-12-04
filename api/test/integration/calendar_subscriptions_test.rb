@@ -13,9 +13,10 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     @verify = ClerkAuth.method(:verify)
     ClerkAuth.define_singleton_method(:verify) { |token| { "sub" => token, "iss" => "https://test.clerk.invalid" } }
 
-    @legacy = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    @legacy = School.csg
     @school = School.create!(slug: "calendar-school", name: "Calendar School", time_zone: "America/Chicago")
-    @other = School.create!(slug: "calendar-other", name: "Other Calendar School", time_zone: "Pacific/Guam")
+    @other = School.create!(slug: "calendar-other", name: "Other Calendar School", time_zone: "Asia/Tokyo")
     ENV.update("ACTIVE_SCHOOL_SLUGS" => [ @legacy, @school, @other ].map(&:slug).join(","),
       "CALENDAR_FEED_ORIGIN" => "https://calendar-api.example.test", "PUBLIC_FRONTEND_URL" => "https://class.example.test")
     @settings = SchoolSetting.create!(school_id: @school.id, features: { "calendar_subscriptions" => true })

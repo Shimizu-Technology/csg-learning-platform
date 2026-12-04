@@ -83,7 +83,7 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     nonce = CableTokenNonce.create!(user: @invite, nonce: SecureRandom.hex(8), expires_at: 1.minute.from_now)
     assignment = @cohort.cohort_instructor_assignments.create!(user: @invite)
     notification = Notification.create!(user: @invite, notifiable: @cohort, notification_type: :system, title: "Welcome", path: "/")
-    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    school = School.create!(slug: "calendar-cleanup", name: "Calendar cleanup", time_zone: "America/Chicago")
     calendar = CalendarSubscription.create!(user: @invite, school: school, token_digest: SecureRandom.hex(32), revoked_at: Time.current)
 
     assert_empty @invite.hard_delete_blockers
