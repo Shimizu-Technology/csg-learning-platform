@@ -45,7 +45,7 @@ class PrivateCalendarRefresh
     return if enrollments.empty?
 
     versions = enrollments.map { |row| [ row.id, row.status, row.curriculum_id, row.updated_at ] }
-    [ access, versions, CalendarDeadlineFeed.new(access, enrollments, at: @at).events ]
+    [ access, versions, LearnerCalendarFeed.new(access, enrollments, at: @at).events ]
   end
 
   def entitled?(enrollment_versions: nil)

@@ -102,10 +102,20 @@ ActionDispatch::Integration::Session.prepend(OpenapiContract)
 # Run serially when checking the whole inventory so observations stay in-process.
 if ENV["OPENAPI_COVERAGE"] == "1"
   Minitest.after_run do
-    expected = OpenapiContract::OPERATIONS.flat_map do |verb, pattern, operation|
+    path = ENV["OPENAPI_COVERAGE_PATH"]
+    operations = OpenapiContract::OPERATIONS
+    if path
+      operations = operations.select { |_, pattern, _| pattern.match?(path) }
+      abort "Unknown OpenAPI coverage path: #{path}" if operations.empty?
+    end
+    expected = operations.flat_map do |verb, pattern, operation|
       operation.fetch("responses").keys.map { |status| [ verb, pattern.source, status ] }
     end
     missing = expected - OpenapiContract::COVERED.to_a
+    if path
+      abort "Untested OpenAPI responses: #{missing.inspect}" unless missing.empty?
+      next
+    end
     unexercised = OpenapiContract::DOCUMENT.fetch("components").fetch("schemas").keys -
       OpenapiContract::EXERCISED_SCHEMAS.to_a - OpenapiContract::SCHEMA_COVERAGE_EXCEPTIONS
     missing_errors = OpenapiContract::DOCUMENT.fetch("x-shared-error-responses").keys - OpenapiContract::ERROR_COVERED.to_a

@@ -60,6 +60,24 @@ class OfficeHour < ApplicationRecord
     occurrences
   end
 
+  def each_occurrence_in(window)
+    return unless active? && starts_at && ends_at
+
+    if recurrence_once?
+      yield 0, starts_at, ends_at if starts_at <= window.end && ends_at >= window.begin
+      return
+    end
+
+    duration = duration_seconds.seconds
+    # Seek from the earliest possible overlapping start, including long sessions.
+    ordinal, start = next_weekly_start(window.begin - duration, duration: 0.seconds)
+    while start <= window.end
+      yield ordinal, start, start + duration
+      ordinal += 1
+      start = weekly_start_at(ordinal)
+    end
+  end
+
   def attendance_recorded?
     # The foreign key points to the event even if an earlier move left marks in another cohort.
     AttendanceRecord.exists?(office_hour_id: id)
@@ -86,11 +104,10 @@ class OfficeHour < ApplicationRecord
 
   private
 
-  def next_weekly_start(from)
+  def next_weekly_start(from, duration: duration_seconds.seconds)
     zone = Time.find_zone!(timezone)
     anchor_local = starts_at.in_time_zone(zone)
     from_local = from.in_time_zone(zone)
-    duration = duration_seconds.seconds
     week_offset = if anchor_local >= from_local
       0
     else
