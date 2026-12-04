@@ -87,12 +87,14 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     assert_equal true, alpha_features.fetch("learning_skip_dates")
     assert_equal true, FeatureSwitches.for_client(alpha_features).fetch("learning_skip_dates")
 
-    # Reject cohort override via feature_settings
-    patch "/api/v1/cohorts/#{@cohort.id}/feature_settings",
-      headers: auth(@admin, "alpha"),
-      params: { features: { learning_skip_dates: false } },
-      as: :json
-    assert_response :unprocessable_entity
+    # Reject cohort overrides even when the request attempts to enable the feature.
+    [ false, true ].each do |enabled|
+      patch "/api/v1/cohorts/#{@cohort.id}/feature_settings",
+        headers: auth(@admin, "alpha"),
+        params: { features: { learning_skip_dates: enabled } },
+        as: :json
+      assert_response :unprocessable_entity
+    end
 
     # Disabled CSG cannot preview or publish skip dates
     post "/api/v1/learning_skip_dates/preview",
@@ -120,6 +122,43 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     get "/api/v1/learning_skip_dates", headers: auth(@admin, nil)
     assert_response :forbidden
     assert_equal "feature_disabled", response.parsed_body["code"]
+  end
+
+  test "school admins cannot enable learning skip dates or save other changes in the same request" do
+    settings = SchoolSetting.find_by!(school_id: @alpha.id)
+    settings.update!(features: { "learning_skip_dates" => false, "announcements" => true })
+
+    [ { learning_skip_dates: true }, { learning_skip_dates: true, announcements: false } ].each do |features|
+      assert_no_changes -> { settings.reload.attributes } do
+        assert_no_difference "FeatureSwitchChange.count" do
+          patch "/api/v1/feature_settings", headers: auth(@admin, "alpha"), params: { features: features }, as: :json
+          assert_response :forbidden
+          assert_equal "feature_rollout_restricted", response.parsed_body["code"]
+          assert_equal "Holidays isn't available for schools yet.", response.parsed_body["error"]
+        end
+      end
+    end
+  end
+
+  test "school admins can disable learning skip dates alongside other features" do
+    patch "/api/v1/feature_settings", headers: auth(@admin, "alpha"),
+      params: { features: { learning_skip_dates: false, announcements: false } }, as: :json
+
+    assert_response :ok
+    assert_equal [ false, false ], FeatureSwitches.for_school_id(@alpha.id).values_at("learning_skip_dates", "announcements")
+  end
+
+  test "the platform owner can enable learning skip dates" do
+    previous_owner = ENV["PLATFORM_OWNER_USER_ID"]
+    ENV["PLATFORM_OWNER_USER_ID"] = @beta_admin.id.to_s
+
+    patch "/api/v1/feature_settings", headers: auth(@beta_admin, "beta"),
+      params: { features: { learning_skip_dates: true } }, as: :json
+
+    assert_response :ok
+    assert_equal true, FeatureSwitches.for_school_id(@beta.id).fetch("learning_skip_dates")
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = previous_owner
   end
 
   test "unrelated feature settings save preserves learning_skip_dates enabled state" do

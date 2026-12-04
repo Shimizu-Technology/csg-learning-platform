@@ -249,7 +249,9 @@ export function FeatureSettings({
   showReviewResponse?: boolean
   onEffectiveChange?: (effective: Record<string, boolean>) => void
 }) {
-  const { schoolSlug, syncSession } = useAuthContext()
+  const { schoolSlug, syncSession, user } = useAuthContext()
+  // Remove this rollout guard when #597 is complete.
+  const holidaysRestricted = user?.is_platform_owner !== true
   const [data, setData] = useState<FeatureSettingsData | null>(null)
   const [values, setValues] = useState<Record<string, boolean | null>>({})
   const [mode, setMode] = useState('automatic')
@@ -331,8 +333,10 @@ export function FeatureSettings({
     setSaving(true)
     setMessage('')
     try {
+      const features = { ...values }
+      if (holidaysRestricted) delete features.learning_skip_dates
       const result = await api.saveFeatureSettings(
-        { features: values, ...attendanceDraft, ...(!cohortId ? { public_catalog_mode: mode } : {}) },
+        { features, ...attendanceDraft, ...(!cohortId ? { public_catalog_mode: mode } : {}) },
         cohortId,
       )
       if (result.data) {
@@ -401,6 +405,7 @@ export function FeatureSettings({
                 <div className="grid gap-4 sm:grid-cols-2">
                   {group.keys.map((key) => {
                     if ((key === 'voice_dictation' || SCHOOL_ONLY_SWITCHES.has(key)) && (cohortId || !schoolSlug)) return null
+                    const unavailable = key === 'learning_skip_dates' && holidaysRestricted
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
                     const schoolOn = key === 'attendance' && cohortId
@@ -425,7 +430,7 @@ export function FeatureSettings({
                           </span>
                         </span>
                         <select
-                          disabled={saving}
+                          disabled={saving || unavailable}
                           aria-describedby={descriptionId}
                           className="min-h-11 rounded-xl border border-line bg-surface-raised px-3 font-normal text-ink"
                           value={values[key] == null ? 'inherit' : values[key] ? 'on' : 'off'}
@@ -445,7 +450,7 @@ export function FeatureSettings({
                           <option value="off">Off</option>
                         </select>
                         <span id={descriptionId} className="text-xs font-normal leading-5 text-ink-secondary">
-                          {meta.description}
+                          {unavailable ? 'Not available for schools yet' : meta.description}
                           {cohortId && COHORT_OPT_IN_SWITCHES.has(key) && !schoolOn && (
                             <> Turn on at the school level first so this cohort can use it.</>
                           )}

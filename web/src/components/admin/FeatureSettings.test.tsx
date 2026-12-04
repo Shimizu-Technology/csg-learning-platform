@@ -5,9 +5,13 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { FeatureSettings } from './FeatureSettings'
 const api = vi.hoisted(() => ({ getFeatureSettings: vi.fn(), saveFeatureSettings: vi.fn() }))
 vi.mock('../../lib/api', () => ({ api }))
+const authContext = vi.hoisted(() => vi.fn())
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: authContext }))
+const defaultAuth = { syncSession: vi.fn(), user: null }
 let root: Root, container: HTMLDivElement
 const data = { features: { recordings: true }, defaults: { recordings: true }, overrides: {}, public_catalog_mode: 'automatic' }
 beforeEach(() => {
+  authContext.mockReturnValue(defaultAuth)
   api.getFeatureSettings.mockResolvedValue({ data }); api.saveFeatureSettings.mockResolvedValue({ data })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
@@ -20,6 +24,43 @@ it('saves school changes including public catalog preference', async () => {
   expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: false }, public_catalog_mode: 'automatic' }, undefined)
   expect(container.textContent).toContain('Features saved')
 })
+it.each([false, true])('disables Holidays for school admins and omits its saved value (%s)', async (enabled) => {
+  authContext.mockReturnValue({
+    ...defaultAuth, schoolSlug: 'alpha', user: { is_admin: true, is_platform_owner: false },
+  })
+  api.getFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, learning_skip_dates: enabled } } })
+
+  await act(async () => root.render(<FeatureSettings />))
+
+  const holiday = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-learning_skip_dates]')!
+  expect(holiday.disabled).toBe(true)
+  expect(holiday.value).toBe(enabled ? 'on' : 'off')
+  expect(container.querySelector('#feature-help-learning_skip_dates')?.textContent).toBe('Not available for schools yet')
+  const recordings = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-recordings]')!
+  await act(async () => { recordings.value = 'off'; recordings.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => container.querySelector('button')!.click())
+
+  expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: false }, public_catalog_mode: 'automatic' }, undefined)
+})
+
+it('lets the platform owner enable Holidays', async () => {
+  authContext.mockReturnValue({
+    ...defaultAuth, schoolSlug: 'alpha', user: { is_admin: true, is_platform_owner: true },
+  })
+  api.getFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, learning_skip_dates: false } } })
+
+  await act(async () => root.render(<FeatureSettings />))
+
+  const holiday = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-learning_skip_dates]')!
+  expect(holiday.disabled).toBe(false)
+  await act(async () => { holiday.value = 'on'; holiday.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => container.querySelector('button')!.click())
+
+  expect(api.saveFeatureSettings).toHaveBeenCalledWith({
+    features: { recordings: true, learning_skip_dates: true }, public_catalog_mode: 'automatic',
+  }, undefined)
+})
+
 it('shows inherited values and persists explicit cohort overrides', async () => {
   await act(async () => root.render(<FeatureSettings cohortId={12} />))
   expect(container.textContent).toContain('Inherit → On')
