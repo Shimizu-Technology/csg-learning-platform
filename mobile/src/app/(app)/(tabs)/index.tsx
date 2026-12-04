@@ -189,7 +189,7 @@ export default function TodayScreen() {
                   onPress={() => void openWeb('/courses', `${brand.appUrl}/courses`)}
                 />
               )}
-              <EmailSupportButton onPress={() => emailSupport(`${brand.productName} enrollment help`)} />
+              <EmailSupportButton supportEmail={brand.supportEmail} onPress={() => emailSupport(`${brand.productName} enrollment help`)} />
             </View>
           )}
         </ScrollView>

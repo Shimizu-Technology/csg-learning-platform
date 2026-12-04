@@ -118,7 +118,7 @@ export function CommunityStandardsGate({ policy, onAccept, onSwitchSchool, onSig
           label={saving ? 'Saving…' : 'Agree and continue'}
           style={styles.accept}
         />
-        <EmailSupportButton onPress={emailSupport} />
+        <EmailSupportButton supportEmail={brand.supportEmail} onPress={emailSupport} />
       </ScrollView>
     </SafeAreaView>
   );

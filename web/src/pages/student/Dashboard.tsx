@@ -221,7 +221,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
         icon={BookOpen}
         title="No course yet"
         description={`Choose a course or contact ${brand.schoolName} for help getting started.`}
-        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<EmailSupportButton href={mailtoHref(brand.supportEmail)} /></>}
+        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<EmailSupportButton supportEmail={brand.supportEmail} href={mailtoHref(brand.supportEmail)} /></>}
       />
     )
   }

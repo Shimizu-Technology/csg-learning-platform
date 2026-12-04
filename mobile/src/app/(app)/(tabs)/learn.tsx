@@ -130,7 +130,7 @@ export default function LearnScreen() {
                 <RefreshCw color={c.text.strong} size={17} />
                 <Text style={styles.supportButtonText}>Refresh status</Text>
               </Pressable>
-              <EmailSupportButton onPress={() => void Linking.openURL(`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} enrollment help`)}`).catch(() => Alert.alert('Contact support', `Email ${brand.supportEmail} for help.`))} />
+              <EmailSupportButton supportEmail={brand.supportEmail} onPress={() => void Linking.openURL(`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} enrollment help`)}`).catch(() => Alert.alert('Contact support', `Email ${brand.supportEmail} for help.`))} />
             </View>
           </LearningCard>
         </ScrollView>

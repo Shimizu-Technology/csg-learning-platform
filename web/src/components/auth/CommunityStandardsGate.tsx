@@ -135,7 +135,7 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
             </div>
           </section>
           <div className="mt-5 flex justify-center">
-            <EmailSupportButton href={mailtoHref(brand.supportEmail)} />
+            <EmailSupportButton supportEmail={brand.supportEmail} shape="brand" href={mailtoHref(brand.supportEmail)} />
           </div>
         </div>
       </main>

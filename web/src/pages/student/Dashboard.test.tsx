@@ -143,6 +143,7 @@ describe('Dashboard alumni preview', () => {
       const support = container.querySelector('a[aria-label="Email support"]')
       expect(support?.textContent).toBe('Email support')
       expect(support?.getAttribute('href')).toBe('mailto:configured-support@example.com')
+      expect(support?.nextElementSibling?.textContent).toBe('configured-support@example.com')
       expect(container.textContent).not.toContain('Confirming your enrollment in Python')
     } finally {
       getDashboard.mockRestore()

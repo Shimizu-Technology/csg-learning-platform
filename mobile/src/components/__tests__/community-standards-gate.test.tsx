@@ -110,6 +110,7 @@ describe('CommunityStandardsGate', () => {
     const screen = render(<CommunityStandardsGate policy={policy} onAccept={jest.fn()} />);
 
     fireEvent.press(screen.getByRole('link', { name: 'Email support' }));
+    expect(screen.getByText(supportEmail)).toHaveProp('selectable', true);
     expect(openUrl).toHaveBeenCalledWith(`mailto:${supportEmail}`);
   });
 

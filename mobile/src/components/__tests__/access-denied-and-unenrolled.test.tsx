@@ -255,6 +255,7 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
     fireEvent.press(screen.getByText('Browse courses on the web'));
     await waitFor(() => expect(mockOpenWeb).toHaveBeenCalledWith(expect.anything(), '/courses'));
     expect(screen.getByText('Email support')).toBeTruthy();
+    expect(screen.getByText('codeschoolofguam@gmail.com')).toHaveProp('selectable', true);
   });
 
   it('shows no web purchase prompts or catalog links on iOS (App Store Guideline 3.1.1)', async () => {
@@ -296,6 +297,12 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
   it('refreshes accessible cohorts when tapping Refresh status on unenrolled Learn', async () => {
     const screen = renderLearn();
     expect(screen.getByText('No course yet')).toBeTruthy();
+    expect(screen.getByText('Email support')).toBeTruthy();
+    expect(screen.getByText('codeschoolofguam@gmail.com')).toHaveProp('selectable', true);
+    const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    fireEvent.press(screen.getByRole('link', { name: 'Email support' }));
+    expect(openUrl).toHaveBeenCalledWith('mailto:codeschoolofguam@gmail.com?subject=CSG%20Learn%20enrollment%20help');
+    openUrl.mockRestore();
     fireEvent.press(screen.getByText('Refresh status'));
     await waitFor(() => expect(mockCohortRefresh).toHaveBeenCalledTimes(1));
   });

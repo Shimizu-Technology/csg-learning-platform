@@ -51,6 +51,8 @@ describe('CommunityStandardsGate', () => {
       const support = container.querySelector(`a[href="mailto:${supportEmail}"]`)
       expect(support?.textContent).toBe('Email support')
       expect(support?.getAttribute('aria-label')).toBe('Email support')
+      expect(support?.classList.contains('rounded-md')).toBe(true)
+      expect(support?.nextElementSibling?.textContent).toBe(supportEmail)
     } finally {
       act(() => root.unmount())
       resetSchoolBrand()
