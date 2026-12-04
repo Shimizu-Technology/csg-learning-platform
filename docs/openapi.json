@@ -2032,7 +2032,7 @@
         },
         "responses": {
           "200": {
-            "description": "Authoring feedback without saving",
+            "description": "Structural and content feedback, including non-blocking warnings, without saving",
             "content": {
               "application/json": {
                 "schema": {
@@ -2047,6 +2047,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CohortEmailTemplateVersion"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The base version is missing or differs from the latest saved version for this template. The error code is stale_resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -18424,6 +18434,11 @@
           },
           "template_key": {
             "type": "string"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Required when saving a revision to an existing template key. Use the version loaded into the editor."
           },
           "cohort_id": {
             "type": "integer"

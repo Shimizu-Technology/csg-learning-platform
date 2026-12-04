@@ -5053,8 +5053,9 @@ api/v1/cohort_email_templates#index:
     - &school_email_selected_cohort
       lookup: "selected_templates: current_school_context.cohorts.find(cohort_id)"
       guard: The selected school owns the cohort. Instructors also need an assignment.
-    - *clerk_attach_subject
-    - *clerk_attach_subject
+    - &school_email_clerk_attach_subject
+      <<: *clerk_attach_subject
+      occurrences: 2
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -5070,8 +5071,7 @@ api/v1/cohort_email_templates#create:
   tests: ["test/integration/cohort_email_templates_test.rb"]
   reviewed_lookups:
     - *school_email_selected_cohort
-    - *clerk_attach_subject
-    - *clerk_attach_subject
+    - *school_email_clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user

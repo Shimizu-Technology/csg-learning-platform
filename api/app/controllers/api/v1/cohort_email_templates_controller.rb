@@ -17,6 +17,10 @@ module Api
         render json: { error: error.message }, status: :unprocessable_entity
       end
 
+      rescue_from ActiveRecord::StaleObjectError do
+        render_stale_resource("This email template")
+      end
+
       def index
         setting = current_school_setting
         require_enabled!(setting)
@@ -36,18 +40,23 @@ module Api
           setting = current_school_setting
           require_enabled!(setting)
           version = build_version(selected_templates(template_input), 1)
-          validate_record!(version)
-          return render json: validation_payload(validator_for(setting).call(version))
+          version.valid?
+          feedback = validator_for(setting).call(version)
+          feedback[:validation_errors].concat(structural_issues(version))
+          return render json: feedback
         end
 
         result = with_library_write do |setting|
           scope = selected_templates(template_input)
-          version = build_version(scope, next_version(scope))
-          validate_record!(version)
-          issues = validator_for(setting).call(version)
+          latest = scope.where(template_key: template_key).order(version: :desc).first
+          if latest && template_input[:base_version] != latest.version
+            raise ActiveRecord::StaleObjectError.new(latest, "update")
+          end
+
+          version = build_version(scope, latest ? latest.version + 1 : 1)
           version.save!
           record_template_change("cohort_email.template_saved", version)
-          package(version, issues)
+          package(version, validator_for(setting).call(version))
         end
         render json: result, status: :created
       end
@@ -141,10 +150,6 @@ module Api
         end
       end
 
-      def next_version(scope)
-        (scope.where(template_key: template_key).maximum(:version) || 0) + 1
-      end
-
       def build_version(scope, number)
         content = %i[name subject body].to_h do |key|
           value = template_input[key]
@@ -158,8 +163,11 @@ module Api
         scope.new(**content, rules: rules, template_key: template_key, version: number, created_by: current_user)
       end
 
-      def validate_record!(version)
-        raise ActiveRecord::RecordInvalid.new(version) unless version.valid?
+      def structural_issues(version)
+        version.errors.map do |issue|
+          message = issue.attribute == :rules ? issue.message.capitalize : issue.full_message
+          { path: issue.attribute.to_s, code: "invalid_structure", message: "#{message}." }
+        end
       end
 
       def school_defaults(setting)
@@ -170,12 +178,8 @@ module Api
         CohortEmails::TemplateValidator.new(school_defaults(setting))
       end
 
-      def package(template, issues)
-        template.as_json(only: %i[id template_key version name subject body rules cohort_id archived_at created_at]).merge(validation_payload(issues))
-      end
-
-      def validation_payload(issues)
-        { validation_errors: issues, warnings: [] }
+      def package(template, feedback)
+        template.as_json(only: %i[id template_key version name subject body rules cohort_id archived_at created_at]).merge(feedback)
       end
 
       def record_template_change(action, version)

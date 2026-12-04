@@ -76,13 +76,15 @@ class SchoolBoundaryTest < ActiveSupport::TestCase
   test "request-derived model lookups match the reviewed inventory" do
     lookups = controller_lookups
     manifest.each do |key, entry|
-      reviewed = entry.fetch("reviewed_lookups")
-      reviewed.each do |lookup|
+      reviewed = entry.fetch("reviewed_lookups").flat_map do |lookup|
         assert_kind_of Hash, lookup, "Invalid reviewed lookup for #{key}"
         assert_present_string lookup["guard"], "Missing guard note for #{key}: #{lookup['lookup']}"
+        occurrences = lookup.fetch("occurrences", 1)
+        assert occurrences.is_a?(Integer) && occurrences.positive?, "Invalid lookup count for #{key}: #{lookup['lookup']}"
+        [ lookup.fetch("lookup") ] * occurrences
       end
       assert_inventory_matches "reviewed lookups for #{key}",
-        lookups.fetch(key, []), reviewed.pluck("lookup")
+        lookups.fetch(key, []), reviewed
     end
   end
 

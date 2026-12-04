@@ -6,11 +6,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({ role: 'instructor', signedIn: true, platformOwner: false, schoolSlug: undefined as string | undefined }))
 vi.mock('./contexts/AuthContext', () => ({ useAuthContext: () => ({
   isSignedIn: state.signedIn, isLoading: false, enrollments: [], schoolSlug: state.schoolSlug,
-  user: { id: 1, full_name: 'Staff', role: state.role, is_staff: state.role !== 'student', is_admin: state.role === 'admin', is_platform_owner: state.platformOwner },
+  user: {
+    id: 1, full_name: 'Staff', role: state.role, is_staff: ['admin', 'instructor'].includes(state.role),
+    is_admin: state.role === 'admin', is_platform_owner: state.platformOwner,
+    observer_acknowledgement: state.role === 'observer' ? { accepted: true } : undefined,
+  },
 }) }))
 vi.mock('./contexts/UploadContext', () => ({ UploadProvider: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('./components/shared/AccountMenu', () => ({ AccountMenu: () => null }))
 vi.mock('./components/shared/CommandPalette', () => ({ CommandPalette: () => null }))
+vi.mock('./pages/observer/ObserverWorkspace', () => ({ ObserverWorkspace: () => <p>Observer workspace</p> }))
 vi.mock('./lib/realtime', () => ({ subscribeToUserMessages: async () => () => {} }))
 vi.mock('./lib/api', () => ({ api: {
   getNotifications: async () => ({ data: { unread_count: 0 } }),
@@ -207,4 +212,14 @@ it('opens school email settings for a platform owner with a selected school and 
   await act(async () => root.render(<App />))
   expect(container.textContent).toContain('No access')
   expect(container.textContent).not.toContain('Private safety review')
+})
+
+it('keeps a platform owner with an observer membership in the observer workspace', async () => {
+  state.role = 'observer'
+  state.platformOwner = true
+  state.schoolSlug = 'sample-school'
+  window.history.replaceState({}, '', '/admin/settings?tab=sending')
+  await act(async () => root.render(<App />))
+  await vi.waitFor(() => expect(container.textContent).toContain('Observer workspace'))
+  expect(container.textContent).not.toContain('School settings page')
 })

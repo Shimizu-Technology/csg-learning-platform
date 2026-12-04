@@ -177,7 +177,9 @@ export function EmailTemplateTiming({ rules, onChange }: {
     <fieldset className="space-y-3 rounded-2xl border border-line p-4">
       <legend className="px-1 text-sm font-semibold text-ink">Timing</legend>
       <div className="grid gap-3 sm:grid-cols-2">
-        <TriggerFields trigger={rules.trigger} onChange={trigger => onChange({ trigger })} />
+        <TriggerFields trigger={rules.trigger} onChange={trigger => onChange(trigger.kind === 'manual'
+          ? { trigger, late_joiner_policy: 'skip', validity: { kind: 'first_eligible_day' } }
+          : { trigger })} />
         {rules.trigger.kind !== 'manual' && (
           <>
             <label className={LABEL}>

@@ -21,7 +21,8 @@ class CohortEmailTemplateVersion < ApplicationRecord
   # The newest version controls library visibility. Archiving it never
   # promotes older copy or removes a row an approved schedule can reference.
   def self.latest_active
-    latest_ids = except(:order).select(Arel.sql("DISTINCT ON (template_key) id")).order(:template_key, version: :desc)
+    latest_ids = except(:order).select(Arel.sql("DISTINCT ON (school_id, cohort_id, template_key) id"))
+      .order(:school_id, :cohort_id, :template_key, version: :desc)
     where(id: latest_ids, archived_at: nil).order(:template_key)
   end
 

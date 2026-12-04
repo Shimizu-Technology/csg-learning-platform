@@ -121,7 +121,7 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             <UserRound className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             Profile and settings
           </Link>
-          {schoolSlug && user?.is_platform_owner && !user.is_admin && (
+          {schoolSlug && user?.is_platform_owner && !user.is_admin && user.role !== 'observer' && (
             <Link role="menuitem" to="/admin/settings?tab=sending" onClick={close} className={itemClass}>
               <Building2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
               School email settings

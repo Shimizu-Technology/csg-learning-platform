@@ -126,7 +126,8 @@ export function SchoolEmailAuthoringDefaults({ defaults, onSaved }: { defaults: 
               {Object.entries({ ...ROLE_ALIASES, ...PHASE_ALIASES }).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
             </select>
           </label>
-          <AliasForm key={aliasKey} aliasKey={aliasKey} defaults={defaults} saving={saving} onSave={save} />
+          <AliasForm key={`${aliasKey}:${defaults.field_alias_bindings[aliasKey] ?? ''}`}
+            aliasKey={aliasKey} defaults={defaults} saving={saving} onSave={save} />
         </div>
       </div>
       {status && <p role="status" className="pb-3 text-sm text-success-ink">{status}</p>}

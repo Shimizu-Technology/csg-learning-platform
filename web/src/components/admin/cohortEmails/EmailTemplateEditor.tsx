@@ -11,8 +11,8 @@ type Copy = { subject: string; body: string }
 type Variant = TemplateRules['variants'][number]
 type Audience = TemplateRules['audience']
 
-function CopyFields({ copy, fields, prefix = '', onChange }: {
-  copy: Copy; fields: MergeFields; prefix?: string; onChange: (change: Partial<Copy>) => void
+function CopyFields({ copy, fields, subjectLabel = 'Subject', bodyLabel = 'Body', onChange }: {
+  copy: Copy; fields: MergeFields; subjectLabel?: string; bodyLabel?: string; onChange: (change: Partial<Copy>) => void
 }) {
   const [field, setField] = useState('')
   const subject = useRef<HTMLInputElement>(null)
@@ -37,12 +37,12 @@ function CopyFields({ copy, fields, prefix = '', onChange }: {
   return (
     <div className="min-w-0 space-y-3">
       <label className={LABEL}>
-        <span>{prefix}Subject</span>
+        <span>{subjectLabel}</span>
         <input ref={subject} className={CONTROL} required maxLength={300} value={copy.subject}
           onChange={event => onChange({ subject: event.target.value })} />
       </label>
       <label className={LABEL}>
-        <span>{prefix}Body</span>
+        <span>{bodyLabel}</span>
         <textarea ref={body} className={`${CONTROL} min-h-28 resize-y py-2`} required maxLength={40000} value={copy.body}
           onChange={event => onChange({ body: event.target.value })} />
       </label>
@@ -170,7 +170,7 @@ function Variants({ variants, fields, onChange }: {
               <input type="checkbox" className="size-4" checked={variant.enabled} onChange={event => update({ enabled: event.target.checked })} />
               Use this variant
             </label>
-            <CopyFields copy={variant} fields={fields} prefix="Variant " onChange={update} />
+            <CopyFields copy={variant} fields={fields} subjectLabel="Variant subject" bodyLabel="Variant body" onChange={update} />
             <Category value={variant.category} onChange={category => update({ category })} />
             <Button size="sm" variant="quiet" onClick={() => onChange(variants.filter(item => item.key !== variant.key))}>Remove variant</Button>
           </fieldset>
@@ -219,7 +219,7 @@ function FallbackFields({ values, fields, onChange }: {
   )
 }
 
-function IssueList({ issues }: { issues: TemplateIssue[] }) {
+function IssueList({ issues, warning = false }: { issues: TemplateIssue[]; warning?: boolean }) {
   if (issues.length === 0) return null
 
   const label = (path: string) => {
@@ -230,9 +230,10 @@ function IssueList({ issues }: { issues: TemplateIssue[] }) {
     return null
   }
 
+  const tone = warning ? 'border-warning-line bg-warning-soft text-warning-ink' : 'border-danger-line bg-danger-soft text-danger-ink'
   return (
-    <div role="status" className="space-y-1 rounded-xl border border-danger-line bg-danger-soft p-3 text-sm text-danger-ink">
-      <p className="font-semibold">Fix before using this template in an email schedule</p>
+    <div role="status" className={`space-y-1 rounded-xl border p-3 text-sm ${tone}`}>
+      <p className="font-semibold">{warning ? 'Scheduling warning' : 'Fix before using this template in an email schedule'}</p>
       <ul className="list-disc space-y-1 pl-5">
         {issues.map(issue => (
           <li key={`${issue.path}-${issue.code}-${issue.message}`} className="break-words">
@@ -250,7 +251,10 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
 }) {
   const heading = useId()
   const [entry, setEntry] = useState(() => initialTemplate(version))
-  const [issues, setIssues] = useState(version?.validation_errors ?? [])
+  const [feedback, setFeedback] = useState({
+    validation_errors: version?.validation_errors ?? [],
+    warnings: version?.warnings ?? [],
+  })
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -267,7 +271,7 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
         },
       }
       const result = await api.validateCohortEmailTemplate(data, cancellation.signal)
-      if (!cancellation.signal.aborted && result.data) setIssues(result.data.validation_errors)
+      if (!cancellation.signal.aborted && result.data) setFeedback(result.data)
     }, 400)
 
     return () => {
@@ -283,7 +287,7 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
     setSaving(true)
     setError('')
     try {
-      const result = await api.saveCohortEmailTemplate({ ...entry, template_key: version?.template_key })
+      const result = await api.saveCohortEmailTemplate({ ...entry, template_key: version?.template_key, base_version: version?.version })
       if (result.data) onSaved(result.data)
       else setError(result.error || 'Could not save the template. Try again.')
     } finally {
@@ -313,7 +317,8 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
           <Category value={entry.rules.category} onChange={category => patchRules({ category })} />
         </div>
         <CopyFields copy={entry} fields={fields} onChange={copy => setEntry(current => ({ ...current, ...copy }))} />
-        <IssueList issues={issues} />
+        <IssueList issues={feedback.validation_errors} />
+        <IssueList issues={feedback.warnings} warning />
         <EmailTemplateTiming rules={entry.rules} onChange={patchRules} />
         <AudienceFields rules={entry.rules} onChange={patchRules} />
         <Variants variants={entry.rules.variants} fields={fields} onChange={variants => patchRules({ variants })} />

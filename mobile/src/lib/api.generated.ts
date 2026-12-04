@@ -2137,7 +2137,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Authoring feedback without saving */
+                /** @description Structural and content feedback, including non-blocking warnings, without saving */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -2153,6 +2153,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["CohortEmailTemplateVersion"];
+                    };
+                };
+                /** @description The base version is missing or differs from the latest saved version for this template. The error code is stale_resource. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
                     };
                 };
             };
@@ -11713,6 +11722,8 @@ export interface components {
             subject: string;
             body: string;
             template_key?: string;
+            /** @description Required when saving a revision to an existing template key. Use the version loaded into the editor. */
+            base_version?: number;
             cohort_id?: number;
             /** @description Unspecified top-level rules use template defaults. Keys and values follow CohortEmailTemplateRules. */
             rules?: {

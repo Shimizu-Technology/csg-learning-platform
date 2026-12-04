@@ -5,7 +5,11 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AccountMenu } from './AccountMenu'
 
-const auth = vi.hoisted(() => ({ schools: undefined as Array<{ slug: string; name?: string }> | undefined }))
+const auth = vi.hoisted(() => ({
+  schools: undefined as Array<{ slug: string; name?: string }> | undefined,
+  schoolSlug: undefined as string | undefined,
+  user: undefined as { role: string; is_platform_owner: boolean; is_admin: boolean } | undefined,
+}))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => auth }))
 vi.mock('@clerk/clerk-react', () => ({
   useClerk: () => ({ signOut: vi.fn(), openUserProfile: vi.fn() }),
@@ -14,7 +18,11 @@ vi.mock('@clerk/clerk-react', () => ({
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn() }) }))
 vi.mock('../../lib/theme', () => ({ useTheme: () => ({ theme: 'light', preference: 'system', setPreference: vi.fn() }) }))
 
-afterEach(() => { auth.schools = undefined })
+afterEach(() => {
+  auth.schools = undefined
+  auth.schoolSlug = undefined
+  auth.user = undefined
+})
 
 // Snapshot captured from main (92642b5f). Normalize React's instance-specific IDs.
 it.each([undefined, [{ slug: 'csg' }]])('preserves the CSG account menu with memberships %j', (schools) => {
@@ -51,5 +59,19 @@ it('offers the school switch for two memberships and returns focus after cancel'
   } finally {
     act(() => root.unmount())
     wrapper.remove()
+  }
+})
+
+it.each([['instructor', true], ['observer', false]] as const)('checks school email settings visibility for a platform owner with the %s role', (role, allowed) => {
+  auth.schoolSlug = 'demo'
+  auth.user = { role, is_platform_owner: true, is_admin: false }
+  const wrapper = document.createElement('div')
+  const root = createRoot(wrapper)
+  try {
+    act(() => root.render(<MemoryRouter><AccountMenu name="QA User" role={role} /></MemoryRouter>))
+    act(() => wrapper.querySelector('button')?.click())
+    expect(Boolean(wrapper.querySelector('a[href="/admin/settings?tab=sending"]'))).toBe(allowed)
+  } finally {
+    act(() => root.unmount())
   }
 })

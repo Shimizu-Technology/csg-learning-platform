@@ -132,6 +132,7 @@ export function HomeRoute() {
 
 function AppRoutes() {
   const { user, schoolSlug } = useAuthContext()
+  const canOpenSettingsAsPlatformOwner = schoolSlug && user?.is_platform_owner && user.role !== 'observer'
   const schoolSettings = <SuspendedRoute><SchoolSettings /></SuspendedRoute>
   return (
     <>
@@ -211,7 +212,7 @@ function AppRoutes() {
               <Route path="/admin/recovery-plans/:id" element={<SuspendedRoute><RecoveryPlanRecord /></SuspendedRoute>} />
             </Route>
 
-            <Route path="/admin/settings" element={user?.is_platform_owner && schoolSlug
+            <Route path="/admin/settings" element={canOpenSettingsAsPlatformOwner
               ? schoolSettings
               : <ProtectedRoute requiredRole="admin">{schoolSettings}</ProtectedRoute>} />
 
