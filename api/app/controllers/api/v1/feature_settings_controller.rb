@@ -33,6 +33,10 @@ module Api
         if cohort && features.keys.intersect?(FeatureSwitches::SCHOOL_ONLY)
           raise ArgumentError, "School-only features cannot be overridden for a cohort"
         end
+        context = current_school_context
+        if !context && features.delete("calendar_subscriptions") == true
+          raise ArgumentError, "School-only features require an activated school"
+        end
         FeatureSwitches.validate!(features)
         cohort_email_switch = CohortEmails::Gate::SWITCH
         cohort_email_requested = features.key?(cohort_email_switch)
@@ -43,7 +47,6 @@ module Api
           raise ArgumentError, "Attendance settings must be scalar values"
         end
         AttendanceSettings.validate!(attendance)
-        context = current_school_context
         result = SchoolSetting.transaction do
           record = cohort || SchoolSetting.find_or_create_for_context!(context)
           record.with_lock do
@@ -59,7 +62,9 @@ module Api
               mode = params[:public_catalog_mode] || record.public_catalog_mode
               stored = record.features.to_h
               if params.key?(:features)
-                stored = stored.slice(SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY, cohort_email_switch, *AttendanceSettings::SCHOOL_KEYS).merge(features.compact)
+                retained = [ SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY, *AttendanceSettings::SCHOOL_KEYS ]
+                retained += FeatureSwitches::SCHOOL_ONLY - features.keys
+                stored = stored.slice(*retained).merge(features.compact)
               end
               if cohort_email_requested
                 CohortEmails::Gate.validate_switch_change!(cohort_email_enabled, context: context, setting: record, actor: current_user)

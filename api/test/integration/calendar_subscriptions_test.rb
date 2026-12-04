@@ -1,0 +1,626 @@
+require "test_helper"
+require "minitest/mock"
+require_relative "../support/query_counter"
+
+class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
+  include QueryCounter
+
+  MANAGEMENT = CalendarFeedIngress::MANAGEMENT_PATH
+  FEED = CalendarFeedIngress::FEED_PATH
+
+  setup do
+    @environment = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "CALENDAR_FEED_ORIGIN", "PUBLIC_FRONTEND_URL")
+    @verify = ClerkAuth.method(:verify)
+    ClerkAuth.define_singleton_method(:verify) { |token| { "sub" => token, "iss" => "https://test.clerk.invalid" } }
+
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    @legacy = School.csg
+    @school = School.create!(slug: "calendar-school", name: "Calendar School", time_zone: "America/Chicago")
+    @other = School.create!(slug: "calendar-other", name: "Other Calendar School", time_zone: "Asia/Tokyo")
+    ENV.update("ACTIVE_SCHOOL_SLUGS" => [ @legacy, @school, @other ].map(&:slug).join(","),
+      "CALENDAR_FEED_ORIGIN" => "https://calendar-api.example.test", "PUBLIC_FRONTEND_URL" => "https://class.example.test")
+    @settings = SchoolSetting.create!(school_id: @school.id, features: { "calendar_subscriptions" => true })
+    SchoolSetting.create!(school_id: @other.id, features: { "calendar_subscriptions" => true })
+    @learner = person("calendar-learner", :admin)
+    @admin = person("calendar-admin", :admin)
+    @membership = membership(@learner, @school)
+    membership(@learner, @other, role: :admin)
+    membership(@learner, @legacy)
+    membership(@admin, @school, role: :admin)
+    @cohort, @enrollment, @window, @lesson = cohort_deadline(@school, "Foundations", user: @learner)
+  end
+
+  teardown do
+    %w[ACTIVE_SCHOOL_SLUGS CALENDAR_FEED_ORIGIN PUBLIC_FRONTEND_URL].each { |key| ENV[key] = @environment[key] }
+    ClerkAuth.define_singleton_method(:verify, @verify)
+  end
+
+  test "only a successful current-generation issue or rotation reveals a URL" do
+    get MANAGEMENT
+    assert_response :unauthorized
+    assert_private
+    initial = status.fetch("generation")
+    issued = mutate(:post, generation: initial)
+    assert_response :created
+    assert_private
+    assert_match(%r{\Ahttps://calendar-api\.example\.test/api/v1/calendar/feed\.ics\?token=[\w-]{43}\z}, issued.fetch("url"))
+    token = URI.decode_www_form(URI(issued.fetch("url")).query).to_h.fetch("token")
+    assert_equal Digest::SHA256.hexdigest(token), CalendarSubscription.last.token_digest
+
+    refute status.key?("url")
+    assert_equal({ "error" => "Calendar subscription changed" }, mutate(:post, generation: initial))
+    assert_response :conflict
+    mutate(:post, path: "#{MANAGEMENT}/rotate", generation: initial)
+    assert_response :conflict
+
+    rotated = mutate(:post, path: "#{MANAGEMENT}/rotate", generation: issued.fetch("generation"))
+    assert_response :created
+    feed(rotated.fetch("url"))
+    assert_response :ok
+    replacement_body = response.body
+    feed(issued.fetch("url"))
+    assert_denial
+
+    mutate(:delete, generation: issued.fetch("generation"))
+    assert_response :conflict
+    feed(rotated.fetch("url"))
+    assert_equal replacement_body, response.body
+
+    2.times do
+      assert_equal false, mutate(:delete, generation: rotated.fetch("generation")).fetch("active")
+      assert_response :ok
+    end
+    mutate(:post, generation: rotated.fetch("generation"))
+    assert_response :conflict
+    feed(rotated.fetch("url"))
+    assert_denial
+    head URI(rotated.fetch("url")).request_uri
+    assert_response :not_found
+    assert_private
+    assert_empty response.body
+  end
+
+  test "management uses the selected membership role and never trusts a supplied holder or school" do
+    assert_equal false, status(slug: @other.slug).fetch("available")
+    get MANAGEMENT, headers: auth(slug: "foreign-school")
+    assert_response :forbidden
+    initial = status.fetch("generation")
+    post MANAGEMENT, params: { generation: initial, school_id: @other.id, user_id: @admin.id }, headers: auth, as: :json
+    assert_response :created
+    assert_equal [ [ @school.id, @learner.id ] ], CalendarSubscription.pluck(:school_id, :user_id)
+
+    observer = person("calendar-observer", :student)
+    membership(observer, @school, role: :observer)
+    get MANAGEMENT, headers: auth(user: observer)
+    assert_response :forbidden
+  end
+
+  test "calendar route variants reject format suffixes with private headers" do
+    generation = status.fetch("generation")
+    headers = auth.merge("If-None-Match" => "*", "If-Modified-Since" => 1.day.from_now.httpdate)
+
+    assert_no_difference "CalendarSubscription.count" do
+      [ [ :get, MANAGEMENT ], [ :post, MANAGEMENT ], [ :delete, MANAGEMENT ],
+        [ :post, "#{MANAGEMENT}/rotate" ] ].each do |method, path|
+        public_send(method, "#{path}.json", params: { generation: generation }, headers: headers, as: :json)
+        assert_equal 404, response.status
+        assert_private
+      end
+    end
+
+    [ "#{FEED}.json", FEED.sub(".ics", ".json") ].each do |path|
+      feed("#{path}?token=#{SecureRandom.urlsafe_base64(32)}", headers: headers)
+      assert_response :not_found
+      assert_private
+    end
+  end
+
+  test "failed rotation leaves the existing link valid" do
+    existing = issue
+    ENV["CALENDAR_FEED_ORIGIN"] = "http://calendar-api.example.test"
+    mutate(:post, path: "#{MANAGEMENT}/rotate", generation: existing.fetch("generation"))
+    assert_response :not_found
+    assert_equal existing.fetch("generation"), status.fetch("generation")
+    feed(existing.fetch("url"))
+    assert_response :ok
+    assert_equal 1, CalendarSubscription.active.where(user: @learner).count
+  end
+
+  test "the feed projects assigned work with stable IDs across date edits and rotation" do
+    _other_cohort, _other_enrollment, foreign, = cohort_deadline(@other, "Foreign private", user: @learner)
+    _unrelated, _other_student, unrelated, = cohort_deadline(@school, "Unrelated private", user: @admin)
+    _distant_cohort, _distant_enrollment, distant, = cohort_deadline(@school, "Out of window", user: @learner, at: 370.days.from_now)
+    _unassigned_cohort, _unassigned_enrollment, unassigned, = cohort_deadline(@school, "Unassigned private", user: @learner, assigned: false)
+    issued = issue
+    feed(issued.fetch("url"), headers: auth(slug: @other.slug).merge("If-None-Match" => "*", "If-Modified-Since" => 1.day.from_now.httpdate))
+    assert_response :ok
+    assert_private
+    assert_equal "text/calendar; charset=utf-8", response.headers["Content-Type"]
+
+    body = response.body
+    assert_equal 1, body.scan("BEGIN:VEVENT").size
+    assert_includes body, "Foundations · Week 1 submissions due"
+    assert_includes body, "URL:https://class.example.test/cohorts/#{@cohort.id}?school_slug=#{@school.slug}"
+    [ foreign, unrelated, distant, unassigned ].each do |window|
+      refute_includes body, window.curriculum_module.name
+    end
+    refute_match(/(?<!\r)\n/, body)
+    uid = event_uid(body)
+
+    @window.update!(submissions_close_at: 3.days.from_now)
+    rotated = mutate(:post, path: "#{MANAGEMENT}/rotate", generation: issued.fetch("generation"))
+    feed(rotated.fetch("url"))
+    assert_response :ok
+    assert_equal uid, event_uid(response.body)
+    assert_includes response.body, "DTSTART:#{@window.submissions_close_at.utc.strftime('%Y%m%dT%H%M%SZ')}"
+    head URI(rotated.fetch("url")).request_uri
+    assert_response :ok
+    assert_private
+    assert_empty response.body
+  end
+
+  test "hostile text is escaped and folded without splitting UTF-8" do
+    @window.curriculum_module.update!(name: "学" * 36 + "\r\nATTENDEE:intruder,here;now\\later")
+    feed(issue.fetch("url"))
+    assert_response :ok
+    assert response.body.valid_encoding?
+    assert response.body.split("\r\n").all? { |line| line.bytesize <= 75 }
+    unfolded = response.body.gsub("\r\n ", "")
+    assert_includes unfolded, "学" * 36 + '\nATTENDEE:intruder\,here\;now\\\\later'
+    refute_includes unfolded, "\r\nATTENDEE:"
+  end
+
+  test "the feed includes both window endpoints and omits events just outside them" do
+    travel_to(Time.current) do
+      first = 30.days.ago
+      last = 366.days.from_now
+      @window.update!(submissions_close_at: first)
+      cohort_deadline(@school, "Last day", user: @learner, at: last)
+      cohort_deadline(@school, "Too old", user: @learner, at: first - 1.second)
+      cohort_deadline(@school, "Too far ahead", user: @learner, at: last + 1.second)
+
+      feed(issue.fetch("url"))
+      assert_response :ok
+      assert_equal [ last, first ].map { |at| at.utc.strftime("%Y%m%dT%H%M%SZ") },
+        response.body.scan(/^DTSTART:(.*)\r$/).flatten
+    end
+  end
+
+  test "the deadline projection caps events after ordering by proximity" do
+    now = Time.current
+    access = CalendarSubscriptionAccess.new(@membership)
+    projection = CalendarDeadlineFeed.new(access, [ @enrollment ], at: now)
+    events = 1.upto(1_001).map do |offset|
+      CalendarDeadlineFeed::Event.new(uid: offset.to_s, starts_at: now + offset, changed_at: now, title: "Deadline", url: nil)
+    end
+
+    projection.stub(:deadlines, events.reverse) do
+      assert_equal events.first(1_000), projection.events
+    end
+  end
+
+  test "the paused enrollment feed only includes lessons in the frozen library" do
+    mod = @window.curriculum_module
+    mod.update!(total_days: 14)
+    later_lesson = mod.lessons.create!(title: "Later work", release_day: 8)
+    later_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+    @cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 2, submissions_close_at: 4.days.from_now)
+    url = issue.fetch("url")
+
+    @enrollment.update!(status: :paused)
+    assert_equal [ @lesson.id ], @enrollment.reload.paused_lesson_ids
+    assert_equal @enrollment.paused_at, @enrollment.paused_library_cutoff_at
+    later_lesson.update!(published: true)
+
+    feed(url)
+    assert_response :ok
+    assert_equal [ "Foundations · Week 1 submissions due" ], response.body.scan(/^SUMMARY:(.*)\r$/).flatten
+
+    @enrollment.update!(status: :active)
+    feed(url)
+    assert_response :ok
+    assert_includes response.body, "SUMMARY:Foundations · Week 2 submissions due"
+  end
+
+  test "effective personal lesson extensions do not disclose another learner's dates" do
+    second_lesson = @window.curriculum_module.lessons.create!(title: "Other work", release_day: 1, published: true)
+    second_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+    exception = LearnerExtension.create!(enrollment: @enrollment, scope: :lesson, lesson: @lesson,
+      granted_by: @admin, granted_at: Time.current, reason: "Test extension", submissions_close_at: 4.days.from_now)
+    second_learner = person("calendar-classmate", :student)
+    membership(second_learner, @school)
+    second_enrollment = @cohort.enrollments.create!(user: second_learner, school_id: @school.id, curriculum_id: @cohort.curriculum_id)
+    ModuleAssignment.find_or_create_by!(enrollment: second_enrollment, curriculum_module: @window.curriculum_module)
+    LearnerExtension.create!(enrollment: second_enrollment, scope: :lesson, lesson: @lesson,
+      granted_by: @admin, granted_at: Time.current, reason: "Test extension", submissions_close_at: 12.days.from_now)
+
+    url = issue.fetch("url")
+    feed(url)
+    assert_response :ok
+    assert_equal 2, response.body.scan("BEGIN:VEVENT").size
+    assert_includes response.body, "SUMMARY:Practice due"
+    assert_includes response.body, "DTSTART:#{exception.submissions_close_at.utc.strftime('%Y%m%dT%H%M%SZ')}"
+    refute_includes response.body, 12.days.from_now.utc.strftime("%Y%m%dT%H%M")
+
+    exception.update!(removed_at: Time.current)
+    feed(url)
+    assert_response :ok
+    assert_equal 1, response.body.scan("BEGIN:VEVENT").size
+  end
+
+  test "eligibility loss removes only affected cohorts and an entitled empty feed succeeds" do
+    _cohort, second, = cohort_deadline(@school, "Second cohort", user: @learner, assigned: false)
+    url = issue.fetch("url")
+    @enrollment.update!(status: :dropped)
+    feed(url)
+    assert_response :ok
+    refute_includes response.body, "BEGIN:VEVENT"
+    second.update!(access_expires_at: 1.minute.ago)
+    feed(url)
+    assert_denial
+  end
+
+  test "a lesson extension updates the firm personal-plan deadline in place" do
+    @cohort.update!(course_delivery: "guided", learner_pace_weeks: [ 3, 6 ])
+    @lesson.update!(lesson_type: :project)
+    plan = @enrollment.create_learning_plan!(title: "Personal plan", active: true, source: "learner_pace",
+      pace_weeks: 3, target_date: 10.days.from_now.to_date)
+    url = issue.fetch("url")
+    feed(url)
+    assert_response :ok
+    uid = event_uid(response.body)
+    assert uid
+    previous_revision = response.body[/LAST-MODIFIED:(.*)\r$/, 1]
+
+    travel 2.seconds do
+      extension = LearnerExtension.create!(enrollment: @enrollment, scope: :lesson, lesson: @lesson,
+        granted_by: @admin, granted_at: Time.current, reason: "Test extension",
+        submissions_close_at: (plan.target_date + 2).in_time_zone(@school.time_zone).end_of_day)
+
+      feed(url)
+      assert_response :ok
+      assert_equal uid, event_uid(response.body)
+      assert_operator response.body[/LAST-MODIFIED:(.*)\r$/, 1], :>, previous_revision
+      assert_includes response.body, "DTSTART:#{extension.submissions_close_at.utc.strftime('%Y%m%dT%H%M%SZ')}"
+    end
+  end
+
+  test "refresh queries stay flat as the holder gains more authorized deadlines" do
+    url = issue.fetch("url")
+    baseline = count_queries { feed(url) }
+    assert_response :ok
+    4.times { |index| cohort_deadline(@school, "Added module #{index}", user: @learner) }
+
+    assert_equal baseline, count_queries { feed(url) }
+    assert_response :ok
+    assert_equal 5, response.body.scan("BEGIN:VEVENT").size
+  end
+
+  test "partial uniqueness keeps one active learner link and one active staff link per cohort" do
+    active = CalendarSubscription.create!(school: @school, user: @learner, token_digest: SecureRandom.hex(32))
+    staff = CalendarSubscription.create!(school: @school, user: @learner, cohort: @cohort, token_digest: SecureRandom.hex(32))
+    [ active, staff ].each do |link|
+      assert_raises ActiveRecord::RecordNotUnique do
+        CalendarSubscription.transaction(requires_new: true) do
+          CalendarSubscription.create!(school: @school, user: @learner, cohort_id: link.cohort_id, token_digest: SecureRandom.hex(32))
+        end
+      end
+      link.update!(revoked_at: Time.current)
+      assert CalendarSubscription.create!(school: @school, user: @learner, cohort_id: link.cohort_id, token_digest: SecureRandom.hex(32))
+    end
+  end
+
+  test "unknown, invalid, revoked, disabled and deletion-blocked credentials have identical responses" do
+    unknown = "#{FEED}?token=#{SecureRandom.urlsafe_base64(32)}"
+    feed(unknown)
+    expected = denial_fingerprint
+    issued = issue
+    url = issued.fetch("url")
+    @settings.update!(features: {})
+    [ url, "#{FEED}?token=bad", "#{URI(url).request_uri}&token=duplicate" ].each do |candidate|
+      feed(candidate)
+      assert_equal expected, denial_fingerprint
+    end
+
+    @settings.update!(features: { "calendar_subscriptions" => true })
+    mutate(:delete, generation: issued.fetch("generation"))
+    feed(url)
+    assert_equal expected, denial_fingerprint
+
+    replacement = issue.fetch("url")
+    DataDeletionRequest.insert!({ user_id: @learner.id, status: :completed }) # Historical exclusion check.
+    feed(replacement)
+    assert_equal expected, denial_fingerprint
+  end
+
+  test "the signed-in deletion request revokes every school and blocking states prevent issue or rotate" do
+    other_cohort, = cohort_deadline(@other, "Other deadline", user: @learner)
+    existing = issue
+    staff = CalendarSubscription.create!(school: @other, cohort: other_cohort, user: @learner, token_digest: SecureRandom.hex(32))
+    other = CalendarSubscription.create!(school: @other, user: @learner, token_digest: SecureRandom.hex(32))
+
+    post "/api/v1/data_deletion_requests", headers: auth.except("X-School-Slug")
+    assert_response :created
+    request = @learner.data_deletion_requests.first!
+    assert staff.reload.revoked_at
+    assert other.reload.revoked_at
+
+    %i[pending processing completed].each do |state|
+      request.update!(status: state, retention_note: "Completed") unless request.status == state.to_s
+      assert_equal false, status.fetch("available")
+      mutate(:post, generation: existing.fetch("generation"))
+      assert_response :not_found
+      mutate(:post, path: "#{MANAGEMENT}/rotate", generation: existing.fetch("generation"))
+      assert_response :not_found
+      mutate(:delete, generation: existing.fetch("generation"))
+      assert_response :not_found
+      feed(existing.fetch("url"))
+      assert_denial
+      # Completion also cleans a historical or otherwise out-of-band link.
+      other.update_column(:revoked_at, nil) if state == :processing
+    end
+    assert other.reload.revoked_at
+  end
+
+  test "a decline allows only a newly issued bearer and a rolled back request leaves the old one active" do
+    existing = issue
+    request = nil
+    DataDeletionRequest.transaction(requires_new: true) do
+      request = @learner.data_deletion_requests.create!
+      assert_empty @learner.calendar_subscriptions.active
+      raise ActiveRecord::Rollback
+    end
+    refute request.persisted?
+    feed(existing.fetch("url"))
+    assert_response :ok
+
+    request = @learner.data_deletion_requests.create!(status: :processing)
+    request.update!(status: :declined, retention_note: "Declined")
+    fresh = issue
+    feed(existing.fetch("url"))
+    assert_denial
+    feed(fresh.fetch("url"))
+    assert_response :ok
+  end
+
+  test "school directory revocation is local to the school and stays revoked after access is restored" do
+    @other.school_memberships.find_by!(user: @learner).update!(role: :student)
+    cohort_deadline(@other, "Other deadline", user: @learner)
+    old = issue.fetch("url")
+    other = issue(slug: @other.slug).fetch("url")
+    directory = SchoolDirectory.new(SchoolContext.resolve(user: @admin, selector: @school.slug))
+
+    directory.revoke(@learner.id)
+    assert @learner.calendar_subscriptions.find_by!(school: @school).revoked_at
+    directory.restore(@learner.id)
+    @membership.reload.update!(state: :active)
+    feed(old)
+    assert_denial
+    feed(other)
+    assert_response :ok
+  end
+
+  test "school directory role changes revoke the learner link only in that school" do
+    @other.school_memberships.find_by!(user: @learner).update!(role: :student)
+    cohort_deadline(@other, "Other deadline", user: @learner)
+    old = issue.fetch("url")
+    other = issue(slug: @other.slug).fetch("url")
+    directory = SchoolDirectory.new(SchoolContext.resolve(user: @admin, selector: @school.slug))
+
+    directory.update(@learner.id, role: "instructor")
+    assert @membership.reload.instructor?
+    assert @learner.calendar_subscriptions.find_by!(school: @school).revoked_at
+    directory.update(@learner.id, role: "student")
+    feed(old)
+    assert_denial
+    feed(other)
+    assert_response :ok
+  end
+
+  test "archiving the account revokes subscriptions in every school" do
+    @other.school_memberships.find_by!(user: @learner).update!(role: :student)
+    cohort_deadline(@other, "Other deadline", user: @learner)
+    urls = [ issue.fetch("url"), issue(slug: @other.slug).fetch("url") ]
+
+    @learner.archive!
+    assert_empty @learner.calendar_subscriptions.active
+    @learner.unarchive!
+    urls.each do |url|
+      feed(url)
+      assert_denial
+    end
+  end
+
+  test "unrelated school settings retain calendar subscriptions and explicit values can turn them off" do
+    headers = auth(user: @admin)
+    url = issue.fetch("url")
+    patch "/api/v1/feature_settings", params: { features: { recordings: false } }, headers: headers, as: :json
+    assert_response :ok
+    assert_equal true, @settings.reload.features.fetch("calendar_subscriptions")
+    assert_equal false, @settings.features.fetch("recordings")
+    feed(url)
+    assert_response :ok
+
+    [ false, nil ].each do |value|
+      @settings.update!(features: @settings.features.merge("calendar_subscriptions" => true))
+      patch "/api/v1/feature_settings", params: { features: { calendar_subscriptions: value } }, headers: headers, as: :json
+      assert_response :ok
+      assert_equal false, response.parsed_body.dig("features", "calendar_subscriptions")
+      expected = value.nil? ? {} : { "calendar_subscriptions" => value }
+      assert_equal expected, @settings.reload.features.slice("calendar_subscriptions")
+    end
+  end
+
+  test "disabled and legacy school contexts preserve ordinary feature payloads and have no feed" do
+    cohort_deadline(@legacy, "Legacy work", user: @learner)
+    @settings.update!(features: {})
+    assert_equal({ "available" => false, "active" => false, "generation" => nil }, status(slug: @legacy.slug))
+    assert_equal false, status.fetch("available")
+    refute FeatureSwitches.for_client(FeatureSwitches::DEFAULTS).key?("calendar_subscriptions")
+
+    patch "/api/v1/cohorts/#{@cohort.id}/feature_settings", params: { features: { calendar_subscriptions: true } }, headers: auth(user: @admin), as: :json
+    assert_response :unprocessable_entity
+    @cohort.update!(settings: { features: { calendar_subscriptions: true } })
+    assert_equal false, status.fetch("available")
+    assert_equal false, FeatureSwitches.for(cohort: @cohort, school: FeatureSwitches::DEFAULTS).fetch("calendar_subscriptions")
+
+    legacy_token = SecureRandom.urlsafe_base64(32)
+    CalendarSubscription.create!(school: @legacy, user: @learner, token_digest: Digest::SHA256.hexdigest(legacy_token))
+    feed("#{FEED}?token=#{legacy_token}")
+    assert_denial
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    assert_equal false, status(slug: nil).fetch("available")
+    feed("#{FEED}?token=#{legacy_token}")
+    assert_denial
+  end
+
+  test "IP and digest limits apply before database reads without disclosing validity" do
+    url = issue.fetch("url")
+    unknown = "#{FEED}?token=#{SecureRandom.urlsafe_base64(32)}"
+    3.times do |index|
+      feed(url, headers: provider_ip(index))
+      assert_response :ok
+    end
+    miss_queries = capture_queries { feed(unknown) }
+    assert_denial
+    assert_equal 1, miss_queries.size
+    assert_includes miss_queries.first, "calendar_subscriptions"
+    assert_empty capture_queries { feed("#{FEED}?token=invalid") }
+    assert_denial
+
+    9.times { feed(url) }
+    11.times { feed(unknown) }
+    throttles = [ url, unknown ].map do |candidate|
+      assert_empty capture_queries { feed(candidate, headers: provider_ip(9)) }
+      assert_response :too_many_requests
+      assert_private
+      [ response.body, response.headers["Retry-After"] ]
+    end
+    assert_equal throttles.first, throttles.last
+    head URI(url).request_uri
+    assert_response :too_many_requests
+    assert_private
+    assert_empty response.body
+
+    ApiRateLimits::STORE.clear
+    120.times { feed("#{FEED}?malformed", headers: provider_ip(1)) }
+    assert_empty capture_queries { feed(url, headers: provider_ip(1)) }
+    assert_response :too_many_requests
+    feed(url, headers: provider_ip(2))
+    assert_response :ok
+
+    120.times { ApiRateLimits.rate_limit_exceeded?(:calendar_feed_ip, key: "203.0.113.9") }
+    feed(url, headers: provider_ip(3).merge("REMOTE_ADDR" => "203.0.113.9"))
+    assert_response :too_many_requests
+  end
+
+  test "the bearer is scrubbed before request logging and cache instrumentation" do
+    log = StringIO.new
+    logger = ActiveSupport::Logger.new(log)
+    details = []
+    capture = lambda do |*args|
+      request = args.last[:request]
+      details << [ request.original_fullpath, request.query_string, request.env["REQUEST_URI"] ] if request
+    end
+    cache_keys = []
+    cache_capture = ->(*args) { cache_keys << args.last[:key] }
+    Rails.logger.broadcast_to(logger)
+    ActiveSupport::Notifications.subscribed(capture, "start_processing.action_controller") do
+      ActiveSupport::Notifications.subscribed(cache_capture, "cache_increment.active_support") do
+        url = issue.fetch("url")
+        token = URI.decode_www_form(URI(url).query).to_h.fetch("token")
+        feed(url)
+        assert_response :ok
+        feed("#{URI(url).request_uri}&token=invalid")
+        assert_denial
+        refute_includes log.string, token
+        refute_includes details.flatten.join(" "), token
+        refute_includes cache_keys.join(" "), token
+        assert_includes cache_keys.join(" "), Digest::SHA256.hexdigest(token)
+        assert_includes log.string, FEED
+      end
+    end
+  ensure
+    Rails.logger.stop_broadcasting_to(logger) if logger
+  end
+
+  private
+
+  def person(name, role)
+    User.create!(clerk_id: name, email: "#{name}@example.test", role: role).tap do |user|
+      user.clerk_identities.create!(issuer: "https://test.clerk.invalid", clerk_user_id: user.clerk_id)
+    end
+  end
+
+  def membership(user, school, role: :student)
+    school.school_memberships.create!(user: user, role: role, state: :active)
+  end
+
+  def cohort_deadline(school, name, user:, at: 2.days.from_now, assigned: true)
+    curriculum = Curriculum.create!(school_id: school.id, name: name)
+    mod = curriculum.modules.create!(name: name, school_id: school.id, total_days: 7)
+    lesson = mod.lessons.create!(title: "Practice", release_day: 0, published: true)
+    lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+    cohort = Cohort.create!(name: name, school_id: school.id, curriculum: curriculum, start_date: 7.days.ago.to_date, status: :active)
+    enrollment = cohort.enrollments.create!(user: user, school_id: school.id, curriculum_id: curriculum.id)
+    if assigned
+      ModuleAssignment.find_or_create_by!(enrollment: enrollment, curriculum_module: mod)
+    else
+      enrollment.module_assignments.delete_all
+    end
+    window = cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 1, submissions_close_at: at)
+    [ cohort, enrollment, window, lesson ]
+  end
+
+  def auth(user: @learner, slug: @school.slug)
+    { "Authorization" => "Bearer #{user.clerk_id}", "X-School-Slug" => slug }.compact
+  end
+
+  def status(slug: @school.slug)
+    get MANAGEMENT, headers: auth(slug: slug)
+    assert_response :ok
+    response.parsed_body
+  end
+
+  def issue(slug: @school.slug)
+    result = mutate(:post, generation: status(slug: slug).fetch("generation"), slug: slug)
+    assert_response :created
+    result
+  end
+
+  def mutate(method, generation:, path: MANAGEMENT, slug: @school.slug)
+    public_send(method, path, params: { generation: generation }, headers: auth(slug: slug), as: :json)
+    response.parsed_body
+  end
+
+  def feed(url, headers: {})
+    get(url.start_with?("/") ? url : URI(url).request_uri, headers: headers)
+  end
+
+  def assert_private
+    assert_equal "private, no-store", response.headers["Cache-Control"]
+    assert_equal "no-referrer", response.headers["Referrer-Policy"]
+    assert_equal "nosniff", response.headers["X-Content-Type-Options"]
+    %w[ETag Last-Modified Location].each { |header| assert_nil response.headers[header] }
+  end
+
+  def assert_denial
+    assert_response :not_found
+    assert_equal({ "error" => "Not found" }, response.parsed_body)
+    assert_private
+  end
+
+  def denial_fingerprint
+    assert_denial
+    [ response.status, response.body, response.headers.slice("Content-Type", "Cache-Control", "Referrer-Policy", "X-Content-Type-Options") ]
+  end
+
+  def event_uid(body)
+    body.gsub("\r\n ", "")[/^UID:(.*)\r$/, 1]
+  end
+
+  def provider_ip(index)
+    { "X-Forwarded-For" => "198.51.100.#{index + 1}" }
+  end
+end

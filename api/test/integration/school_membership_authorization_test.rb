@@ -1309,7 +1309,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     by_school_id = FeatureSwitches.for_school_id(@csg.id)
     FeatureSwitches::KEYS.each do |key|
       expected = overrides.fetch(key)
-      legacy_value = FeatureSwitches::SCHOOL_ONLY.include?(key) ? false : expected
+      legacy_value = FeatureSwitches::SCHOOL_ONLY.include?(key) ? FeatureSwitches::DEFAULTS.fetch(key) : expected
       assert_equal legacy_value, legacy.fetch(key), key
       assert_equal expected, scoped.fetch(key), key
       assert_equal expected, by_school_id.fetch(key), key

@@ -1,5 +1,59 @@
 // Generated from docs/openapi.json. DO NOT EDIT. Run npm run api:generate in web/.
 export interface paths {
+    "/api/v1/calendar_subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the selected school’s learner subscription status */
+        get: operations["getLearnerCalendarSubscription"];
+        put?: never;
+        /** Issue a private deadline link */
+        post: operations["issueLearnerCalendarSubscription"];
+        /** Revoke the current private deadline link */
+        delete: operations["revokeLearnerCalendarSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar_subscription/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace the current private deadline link */
+        post: operations["rotateLearnerCalendarSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/feed.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the holder’s private deadline calendar */
+        get: operations["getPrivateCalendarFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /** Check the holder’s private deadline calendar */
+        head: operations["headPrivateCalendarFeed"];
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/schools/{id}/observer_invitations": {
         parameters: {
             query?: never;
@@ -9392,6 +9446,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CalendarSubscriptionGeneration: {
+            /** @description Opaque generation from the current status or write response. */
+            generation: string;
+        };
+        CalendarSubscriptionStatus: {
+            available: boolean;
+            active: boolean;
+            /** @description Opaque generation from the current status or write response. */
+            generation: string | null;
+        };
+        CalendarSubscriptionLink: {
+            /** @constant */
+            available: true;
+            /** @constant */
+            active: true;
+            /** @description Opaque generation from the current status or write response. */
+            generation: string;
+            /**
+             * Format: uri
+             * @description Private HTTPS feed URL returned once after issue or rotation.
+             */
+            url: string;
+        };
+        CalendarSubscriptionError: {
+            error: string;
+        };
+        CalendarFeedThrottle: {
+            error: string;
+            retry_after: number;
+        };
         ObserverInvitationResponse: {
             message: string;
         };
@@ -16059,11 +16143,294 @@ export interface components {
     };
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        CalendarPrivateCacheControl: "private, no-store";
+        CalendarNoReferrer: "no-referrer";
+        CalendarNosniff: "nosniff";
+        CalendarRetryAfter: number;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getLearnerCalendarSubscription: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the account has multiple active schools. */
+                "X-School-Slug"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current subscription status and generation */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionStatus"];
+                };
+            };
+        };
+    };
+    issueLearnerCalendarSubscription: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the account has multiple active schools. */
+                "X-School-Slug"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarSubscriptionGeneration"];
+            };
+        };
+        responses: {
+            /** @description Current subscription status and generation with the private URL shown once */
+            201: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionLink"];
+                };
+            };
+            /** @description Subscription unavailable */
+            404: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionError"];
+                };
+            };
+            /** @description Subscription generation is stale */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionError"];
+                };
+            };
+        };
+    };
+    revokeLearnerCalendarSubscription: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the account has multiple active schools. */
+                "X-School-Slug"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarSubscriptionGeneration"];
+            };
+        };
+        responses: {
+            /** @description Current subscription status and generation */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionStatus"];
+                };
+            };
+            /** @description Subscription unavailable */
+            404: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionError"];
+                };
+            };
+            /** @description Subscription generation is stale */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionError"];
+                };
+            };
+        };
+    };
+    rotateLearnerCalendarSubscription: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the account has multiple active schools. */
+                "X-School-Slug"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarSubscriptionGeneration"];
+            };
+        };
+        responses: {
+            /** @description Current subscription status and generation with the private URL shown once */
+            201: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionLink"];
+                };
+            };
+            /** @description Subscription unavailable */
+            404: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionError"];
+                };
+            };
+            /** @description Subscription generation is stale */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionError"];
+                };
+            };
+        };
+    };
+    getPrivateCalendarFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private iCalendar snapshot */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/calendar": string;
+                };
+            };
+            /** @description Calendar unavailable */
+            404: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSubscriptionError"];
+                };
+            };
+            /** @description Request limit exceeded */
+            429: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    "Retry-After": components["headers"]["CalendarRetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarFeedThrottle"];
+                };
+            };
+        };
+    };
+    headPrivateCalendarFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Private iCalendar snapshot headers */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Calendar unavailable */
+            404: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request limit exceeded */
+            429: {
+                headers: {
+                    "Cache-Control": components["headers"]["CalendarPrivateCacheControl"];
+                    "Referrer-Policy": components["headers"]["CalendarNoReferrer"];
+                    "X-Content-Type-Options": components["headers"]["CalendarNosniff"];
+                    "Retry-After": components["headers"]["CalendarRetryAfter"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     createPlatformObserverInvitation: {
         parameters: {
             query?: never;

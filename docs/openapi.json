@@ -5,6 +5,469 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/calendar_subscription": {
+      "get": {
+        "operationId": "getLearnerCalendarSubscription",
+        "summary": "Read the selected school\u2019s learner subscription status",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current subscription status and generation",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "issueLearnerCalendarSubscription",
+        "summary": "Issue a private deadline link",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarSubscriptionGeneration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Current subscription status and generation with the private URL shown once",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Subscription unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription generation is stale",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeLearnerCalendarSubscription",
+        "summary": "Revoke the current private deadline link",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarSubscriptionGeneration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current subscription status and generation",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Subscription unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription generation is stale",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar_subscription/rotate": {
+      "post": {
+        "operationId": "rotateLearnerCalendarSubscription",
+        "summary": "Replace the current private deadline link",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarSubscriptionGeneration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Current subscription status and generation with the private URL shown once",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Subscription unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription generation is stale",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calendar/feed.ics": {
+      "get": {
+        "operationId": "getPrivateCalendarFeed",
+        "summary": "Get the holder\u2019s private deadline calendar",
+        "security": [
+          {
+            "calendarFeedToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private iCalendar snapshot",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "text/calendar": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Calendar unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request limit exceeded",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/CalendarRetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarFeedThrottle"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
+        "operationId": "headPrivateCalendarFeed",
+        "summary": "Check the holder\u2019s private deadline calendar",
+        "security": [
+          {
+            "calendarFeedToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private iCalendar snapshot headers",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            }
+          },
+          "404": {
+            "description": "Calendar unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            }
+          },
+          "429": {
+            "description": "Request limit exceeded",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/CalendarRetryAfter"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/schools/{id}/observer_invitations": {
       "post": {
         "operationId": "createPlatformObserverInvitation",
@@ -8226,7 +8689,142 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "calendarClerkBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "calendarFeedToken": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "token",
+        "description": "Private feed credential supplied by successful issue or rotation."
+      }
+    },
+    "headers": {
+      "CalendarPrivateCacheControl": {
+        "schema": {
+          "type": "string",
+          "const": "private, no-store"
+        }
+      },
+      "CalendarNoReferrer": {
+        "schema": {
+          "type": "string",
+          "const": "no-referrer"
+        }
+      },
+      "CalendarNosniff": {
+        "schema": {
+          "type": "string",
+          "const": "nosniff"
+        }
+      },
+      "CalendarRetryAfter": {
+        "schema": {
+          "type": "integer"
+        }
+      }
+    },
     "schemas": {
+      "CalendarSubscriptionGeneration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generation"
+        ],
+        "properties": {
+          "generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Opaque generation from the current status or write response."
+          }
+        }
+      },
+      "CalendarSubscriptionStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "available",
+          "active",
+          "generation"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "generation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Opaque generation from the current status or write response."
+          }
+        }
+      },
+      "CalendarSubscriptionLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "available",
+          "active",
+          "generation",
+          "url"
+        ],
+        "properties": {
+          "available": {
+            "const": true,
+            "type": "boolean"
+          },
+          "active": {
+            "const": true,
+            "type": "boolean"
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Opaque generation from the current status or write response."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Private HTTPS feed URL returned once after issue or rotation."
+          }
+        }
+      },
+      "CalendarSubscriptionError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "CalendarFeedThrottle": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "retry_after"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "retry_after": {
+            "type": "integer"
+          }
+        }
+      },
       "ObserverInvitationResponse": {
         "type": "object",
         "required": [

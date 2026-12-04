@@ -14,11 +14,23 @@ class DataDeletionRequest < ApplicationRecord
   validates :retention_note, length: { maximum: 2000 }
   validate :valid_status_transition, on: :update
   validate :resolution_note_present
+  around_save :apply_calendar_revocation, if: -> { new_record? || will_save_change_to_status? }
 
   scope :recent_first, -> { order(created_at: :desc, id: :desc) }
   scope :excluding_from_grade_exports, -> { where(status: %i[pending processing completed]) }
 
   private
+
+  def apply_calendar_revocation
+    User.lock("FOR NO KEY UPDATE").find(user_id)
+    if persisted? && self.class.uncached { self.class.where(id: id).pick(:status) } != status_in_database
+      errors.add(:status, "changed while this request was being updated")
+      raise ActiveRecord::RecordInvalid, self
+    end
+
+    yield
+    CalendarSubscription.revoke_all_for_user!(user_id) unless status_declined?
+  end
 
   def valid_status_transition
     return unless will_save_change_to_status?

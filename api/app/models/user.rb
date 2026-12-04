@@ -74,6 +74,7 @@ class User < ApplicationRecord
   has_many :content_reports, foreign_key: :reporter_id, dependent: :restrict_with_exception, inverse_of: :reporter
   has_many :reports_received, class_name: "ContentReport", foreign_key: :reported_user_id, dependent: :restrict_with_exception, inverse_of: :reported_user
   has_many :data_deletion_requests, dependent: :restrict_with_exception
+  has_many :calendar_subscriptions, dependent: :delete_all
   has_many :created_office_hours, class_name: "OfficeHour", foreign_key: :created_by_id, dependent: :nullify
   has_many :instructed_private_meeting_configs, class_name: "PrivateMeetingConfig", foreign_key: :instructor_id, dependent: :restrict_with_error
   has_many :student_private_meeting_bookings, class_name: "PrivateMeetingBooking", foreign_key: :student_id, dependent: :restrict_with_error
@@ -210,6 +211,7 @@ class User < ApplicationRecord
   def archive!
     transaction do
       update!(archived_at: Time.current)
+      CalendarSubscription.revoke_all_for_user!(id)
       mobile_push_tokens.destroy_all
       push_subscriptions.destroy_all
       archive_or_detach_direct_conversations!
@@ -241,6 +243,7 @@ class User < ApplicationRecord
     user_blocks.blocked_user_id
     user_blocks.blocker_id
     workspace_memberships.user_id
+    calendar_subscriptions.user_id
   ].freeze
 
   # Every "table.column" with a foreign key into users, read from the database

@@ -354,6 +354,10 @@ Rails.application.routes.draw do
 
       # Enrollments with access overrides
       get "certificates/:code", to: "certificates#show"
+      get "calendar/feed.ics", to: "calendar_feeds#show", format: false
+      resource :calendar_subscription, only: [ :show, :create, :destroy ], format: false do
+        post :rotate
+      end
       resources :enrollments, only: [ :show, :update, :destroy ] do
         resource :certificate, only: [ :show, :update ], controller: "enrollment_certificates" do
           post :revoke

@@ -292,6 +292,56 @@ api/v1/cable_tokens#create:
     - test/integration/school_communications_boundary_test.rb
     - test/channels/school_realtime_isolation_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/calendar_feeds#show:
+  observer: deny
+  scope: public
+  school_path: membership
+  policy: "CalendarFeedIngress applies IP and digest throttles before PrivateCalendarRefresh authorizes each snapshot against the holder's current school and enrollment"
+  routes:
+    - "GET /api/v1/calendar/feed.ics"
+  tests:
+    - test/integration/calendar_subscriptions_test.rb
+  reviewed_lookups: []
+api/v1/calendar_subscriptions#create:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  routes:
+    - "POST /api/v1/calendar_subscription"
+  tests:
+    - test/integration/calendar_subscriptions_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/calendar_subscriptions#destroy:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  routes:
+    - "DELETE /api/v1/calendar_subscription"
+  tests:
+    - test/integration/calendar_subscriptions_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/calendar_subscriptions#rotate:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  routes:
+    - "POST /api/v1/calendar_subscription/rotate"
+  tests:
+    - test/integration/calendar_subscriptions_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/calendar_subscriptions#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  routes:
+    - "GET /api/v1/calendar_subscription"
+  tests:
+    - test/integration/calendar_subscriptions_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/certificates#show:
   observer: deny
   scope: public

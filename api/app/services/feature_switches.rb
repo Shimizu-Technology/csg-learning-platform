@@ -33,12 +33,13 @@ class FeatureSwitches
     "grade_progress_csv" => false,
     "attendance" => false,
     "voice_dictation" => false,
-    "cohort_emails" => false
+    "cohort_emails" => false,
+    "calendar_subscriptions" => false
   }.freeze
   # Switches a cohort only gets by opting in itself, with the school switch on:
   # a cohort that inherits gets Off even when the school default is On.
   COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates grade_progress_csv].freeze
-  SCHOOL_ONLY = %w[voice_dictation cohort_emails].freeze
+  SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions].freeze
   KEYS = DEFAULTS.keys.freeze
 
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
@@ -65,7 +66,7 @@ class FeatureSwitches
 
   # Disabled opt-in switches added after the baseline stay implicit in existing
   # client payloads. The management endpoint still includes explicit defaults and overrides.
-  IMPLICIT_OFF_FOR_CLIENT = %w[certificates attendance cohort_emails].freeze
+  IMPLICIT_OFF_FOR_CLIENT = %w[certificates attendance cohort_emails calendar_subscriptions].freeze
 
   def self.for_client(features, scoped_session: false)
     hidden = SERVER_ONLY + IMPLICIT_OFF_FOR_CLIENT.reject { |key| features[key] == true }
@@ -101,7 +102,7 @@ class FeatureSwitches
       end
       overrides.delete("cohort_emails") unless SchoolContext.active_slugs.include?(school_slug)
     end
-    return DEFAULTS.merge(overrides.except("voice_dictation")) unless SchoolContext.enabled?
+    return DEFAULTS.merge(overrides.except(*SCHOOL_ONLY)) unless SchoolContext.enabled?
 
     # Keep deployment opt-ins as defaults for named schools. A saved school
     # override takes precedence during activation.

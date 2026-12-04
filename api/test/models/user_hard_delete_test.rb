@@ -83,6 +83,8 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     nonce = CableTokenNonce.create!(user: @invite, nonce: SecureRandom.hex(8), expires_at: 1.minute.from_now)
     assignment = @cohort.cohort_instructor_assignments.create!(user: @invite)
     notification = Notification.create!(user: @invite, notifiable: @cohort, notification_type: :system, title: "Welcome", path: "/")
+    school = School.create!(slug: "calendar-cleanup", name: "Calendar cleanup", time_zone: "America/Chicago")
+    calendar = CalendarSubscription.create!(user: @invite, school: school, token_digest: SecureRandom.hex(32), revoked_at: Time.current)
 
     assert_empty @invite.hard_delete_blockers
     assert @invite.safe_to_hard_delete?
@@ -92,6 +94,7 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     assert_not CableTokenNonce.exists?(nonce.id)
     assert_not CohortInstructorAssignment.exists?(assignment.id)
     assert_not Notification.exists?(notification.id)
+    assert_not CalendarSubscription.exists?(calendar.id)
   end
 
   UNASSOCIATED_REFERENCES.each do |reference, build|
