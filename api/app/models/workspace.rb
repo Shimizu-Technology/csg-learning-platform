@@ -188,7 +188,7 @@ class Workspace < ApplicationRecord
     end
   end
 
-  def self.find_or_create_for_cohort!(cohort, context: nil)
+  def self.find_or_create_for_cohort!(cohort, context: nil, default_channels: true)
     context_sid = SchoolRecipients.school_id_for(context)
     raise SchoolContext::Denied if context_sid && cohort.school_id != context_sid
 
@@ -197,14 +197,17 @@ class Workspace < ApplicationRecord
     if enforce_school && sid
       # Serialize provisioning with channel and DM requests and the backfill.
       return cohort.with_lock("FOR NO KEY UPDATE") do
-        workspace = cohort.workspace || create_cohort_workspace!(cohort, sid)
+        workspace = cohort.workspace || create_cohort_workspace!(cohort, sid, default_channels: default_channels)
         raise SchoolContext::Denied unless workspace.school_id == sid
 
+        cohort.association(:workspace).target = workspace
         workspace
       end
     end
 
-    cohort.workspace || create_cohort_workspace!(cohort, sid)
+    workspace = cohort.workspace || create_cohort_workspace!(cohort, sid, default_channels: default_channels)
+    cohort.association(:workspace).target = workspace
+    workspace
   rescue ActiveRecord::RecordNotUnique
     workspace = cohort.reload.workspace
     raise unless workspace
@@ -213,7 +216,7 @@ class Workspace < ApplicationRecord
     workspace
   end
 
-  def self.create_cohort_workspace!(cohort, sid)
+  def self.create_cohort_workspace!(cohort, sid, default_channels: true)
     transaction(requires_new: true) do
       attributes = {
         cohort: cohort,
@@ -225,7 +228,8 @@ class Workspace < ApplicationRecord
       }
       attributes[:school_id] = sid if sid
       workspace = create!(attributes)
-      workspace.ensure_default_channels!
+      has_template_setup = cohort.has_attribute?(:class_setup_snapshot) && cohort[:class_setup_snapshot].present?
+      workspace.ensure_default_channels! if default_channels && !has_template_setup
       workspace
     end
   end

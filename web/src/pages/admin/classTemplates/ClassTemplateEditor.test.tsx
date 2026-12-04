@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../../lib/api'
 import type { CurriculumResponse } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { ClassTemplateEditor } from './ClassTemplateEditor'
+
+vi.mock('../../../contexts/AuthContext', () => ({
+  useAuthContext: () => ({ user: { is_admin: true }, schoolFeatures: { class_templates: true } }),
+}))
+
+function LocationProbe() {
+  const location = useLocation()
+  return <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+}
 
 const curriculum: CurriculumResponse['curriculum'] = {
   id: 1, name: 'Foundations', description: null, total_weeks: null, status: 'active',
@@ -39,7 +49,10 @@ beforeEach(async () => {
   document.body.append(container)
   root = createRoot(container)
   await act(async () => root.render(
-    <ClassTemplateEditor template={template} curricula={[curriculum]} onClose={vi.fn()} onSaved={onSaved} />,
+    <MemoryRouter initialEntries={['/admin/settings?tab=class-templates']}>
+      <LocationProbe />
+      <ClassTemplateEditor template={template} curricula={[curriculum]} onClose={vi.fn()} onSaved={onSaved} />
+    </MemoryRouter>,
   ))
 })
 
@@ -82,4 +95,47 @@ it('accepts a negative day offset after an incomplete number entry', async () =>
     defaults: expect.objectContaining({ end: { anchor: 'start_date', offset_days: -2 } }),
   }), template.id)
   expect(onSaved).toHaveBeenCalledOnce()
+})
+
+it('warns when duplicate Class chat conversation names are entered', async () => {
+  await act(async () => button('Add chat definition').click())
+  await act(async () => button('Add chat definition').click())
+  const labelInputs = [...container.querySelectorAll<HTMLInputElement>('fieldset legend')]
+    .filter(legend => legend.textContent === 'Chat definition')
+    .map(legend => legend.parentElement!.querySelector<HTMLInputElement>('input')!)
+  expect(labelInputs).toHaveLength(2)
+
+  await setInput(labelInputs[0], 'Announcements')
+  await setInput(labelInputs[1], 'announcements')
+  expect(container.textContent).toContain('Duplicate conversation name: Announcements')
+})
+
+it('renders module names as RecordLinks outside the checkbox label and guards unsaved edits on click', async () => {
+  const moduleLink = container.querySelector<HTMLAnchorElement>('a[data-record-link="module"]')!
+  expect(moduleLink.textContent).toBe('Practice')
+  expect(moduleLink.getAttribute('href')).toBe('/admin/modules/2?return_to=%2Fadmin%2Fsettings%3Ftab%3Dclass-templates')
+  expect(moduleLink.closest('label')).toBeNull()
+
+  const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Include Practice"]')!
+  expect(checkbox.checked).toBe(false)
+  await act(async () => checkbox.click())
+  expect(checkbox.checked).toBe(true)
+
+  // Editor is now dirty; clicking the module link must prompt before leaving.
+  const activeDialogTitles = () => [...document.body.querySelectorAll('[role="dialog"] h2')].map(el => el.textContent)
+  const activeDialogButton = (label: string) =>
+    [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(el => el.textContent === label)!
+
+  await act(async () => moduleLink.click())
+  expect(activeDialogTitles()).toContain('Leave without saving?')
+  expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/admin/settings?tab=class-templates')
+
+  await act(async () => activeDialogButton('Keep editing').click())
+  expect(activeDialogTitles()).not.toContain('Leave without saving?')
+  expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/admin/settings?tab=class-templates')
+
+  await act(async () => moduleLink.click())
+  expect(activeDialogTitles()).toContain('Leave without saving?')
+  await act(async () => activeDialogButton('Discard changes and leave').click())
+  expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/admin/modules/2?return_to=%2Fadmin%2Fsettings%3Ftab%3Dclass-templates')
 })

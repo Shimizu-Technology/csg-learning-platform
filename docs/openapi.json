@@ -35248,7 +35248,8 @@
           "meetings",
           "attendance",
           "reminders",
-          "sessions"
+          "sessions",
+          "chat"
         ],
         "properties": {
           "source": {
@@ -35460,6 +35461,71 @@
                       "type": "null"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "chat": {
+            "type": "object",
+            "required": [
+              "channels",
+              "issues"
+            ],
+            "properties": {
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "visibility",
+                    "position"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "visibility": {
+                      "type": "string",
+                      "enum": [
+                        "cohort",
+                        "staff_only"
+                      ]
+                    },
+                    "position": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "key",
+                    "label",
+                    "reason"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             }

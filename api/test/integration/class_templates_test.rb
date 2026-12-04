@@ -71,11 +71,13 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     assert_equal "no-store", response.headers.fetch("Cache-Control")
 
     travel_to Time.utc(2027, 3, 9, 4, 30) do # Chicago is still March 8.
-      assert_no_difference [ "Enrollment.count", "OfficeHour.count", "PrivateMeetingConfig.count", "Channel.count" ] do
-        assert_difference [ "Cohort.count", "AuthoringClone.count" ], 1 do
-          create_draft(first, name: "Practice class", start_date: "2027-03-09", staff: { teacher: @instructor.id, lead: @admin.id }, staff_confirmed: true)
-          assert_response :created
-          OpenapiContract.validate_request!(request)
+      assert_no_difference [ "Enrollment.count", "OfficeHour.count", "PrivateMeetingConfig.count" ] do
+        assert_difference [ "Cohort.count", "AuthoringClone.count", "Workspace.count" ], 1 do
+          assert_difference "Channel.count", 2 do
+            create_draft(first, name: "Practice class", start_date: "2027-03-09", staff: { teacher: @instructor.id, lead: @admin.id }, staff_confirmed: true)
+            assert_response :created
+            OpenapiContract.validate_request!(request)
+          end
         end
       end
 
@@ -84,7 +86,10 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
       assert_equal [ "program", "upcoming", false, first.fetch("id") ],
         [ cohort.course_delivery, cohort.status, cohort.public_checkout_enabled?, cohort.class_template_id ]
       assert_empty cohort.enrollments
-      assert_nil cohort.workspace
+      assert_not_nil cohort.workspace
+      assert_equal [ "Announcements", "Teaching team" ], cohort.workspace.channels.ordered.pluck(:name)
+      assert_equal %w[cohort staff_only], cohort.workspace.channels.ordered.pluck(:visibility)
+      assert_not cohort.workspace.channels.exists?(name: "Class Chat")
       assert_equal [ @instructor.id ], cohort.instructors.ids
       assert_equal [ @mod.id.to_s ], cohort.content_defaults.keys
       assert_equal Date.new(2027, 3, 16), cohort.cohort_module_schedules.first.start_date
@@ -106,6 +111,9 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
       setup = body.fetch("class_setup")
       assert_equal %w[date:orientation end_date session:1], setup.fetch("setup_needed").pluck("key")
       assert_equal "2027-03-16", setup.dig("phases", 0, "start_date")
+      assert_equal [ "Announcements", "Teaching team" ], setup.dig("chat", "channels").pluck("name")
+      assert_equal %w[cohort staff_only], setup.dig("chat", "channels").pluck("visibility")
+      assert_empty setup.dig("chat", "issues")
       live, office = cohort.cohort_setup_session_drafts.order(:id)
       assert_equal [ "live_class", "weekly", Time.utc(2027, 3, 16, 15), Time.utc(2027, 3, 16, 16, 30) ],
         [ live.event_kind, live.recurrence, live.starts_at, live.ends_at ]
@@ -120,11 +128,12 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     assert_response :created
     cohort_id = response.parsed_body.dig("clone", "id")
 
-    assert_no_difference [ "Cohort.count", "AuthoringClone.count", "CohortSetupSessionDraft.count" ] do
+    assert_no_difference [ "Cohort.count", "AuthoringClone.count", "CohortSetupSessionDraft.count", "Workspace.count", "Channel.count" ] do
       create_draft(template, staff: { lead: @admin.id, teacher: @instructor.id }, staff_confirmed: true)
       assert_response :ok
       assert_equal true, response.parsed_body.fetch("replayed")
       assert_equal cohort_id, response.parsed_body.dig("clone", "id")
+      assert_equal [ "Announcements", "Teaching team" ], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("name")
       create_draft(template, **options, name: "Different")
       assert_response :conflict
     end
@@ -132,6 +141,8 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     delete "/api/v1/cohorts/#{cohort_id}", headers: auth
     assert_response :no_content
     assert_not CohortSetupSessionDraft.exists?(cohort_id: cohort_id)
+    assert_not Workspace.exists?(cohort_id: cohort_id)
+    assert_not Channel.exists?(cohort_id: cohort_id)
     assert_no_difference [ "Cohort.count", "AuthoringClone.count" ] do
       create_draft(template, **options)
       assert_response :conflict
@@ -350,6 +361,272 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     assert_equal true, response.parsed_body.dig("features", "class_templates")
   end
 
+  test "learners see only learner-visible conversations while staff see staff-only conversations too" do
+    defaults = @defaults.merge(chat: [
+      { key: "announcements", label: "Class announcements", visibility: "cohort" },
+      { key: "questions", label: "Questions", visibility: "cohort" },
+      { key: "staff", label: "Instructor lounge", visibility: "staff" }
+    ])
+    template = create_template(defaults:)
+    create_draft(template, name: "Visibility cohort", staff: { teacher: @instructor.id, lead: @admin.id }, staff_confirmed: true)
+    assert_response :created
+    cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    learner_channel = cohort.workspace.channels.find_by!(name: "Class announcements")
+    staff_channel = cohort.workspace.channels.find_by!(name: "Instructor lounge")
+
+    SchoolCommunityPolicy.create!(
+      school: @school, version: "2026-12-01",
+      privacy_url: "https://template-school.example.test/privacy",
+      terms_url: "https://template-school.example.test/terms",
+      deletion_url: "https://template-school.example.test/account-deletion"
+    )
+    student = member(@school, :student, "learner")
+    unassigned_instructor = member(@school, :instructor, "unassigned")
+    observer = member(@school, :observer, "observer")
+    cohort.enrollments.create!(school_id: @school.id, user: student, status: :active)
+
+    [ @admin, @instructor, student ].each do |participant|
+      post "/api/v1/community_policy/accept", params: { accepted: true, version: "2026-12-01" },
+        headers: auth(user: participant), as: :json
+      assert_response :ok
+    end
+
+    post "/api/v1/channels/#{staff_channel.id}/messages", params: { body: "Confidential staff planning note" },
+      headers: auth(user: @admin), as: :json
+    assert_response :created
+
+    get "/api/v1/channels", headers: auth(user: student)
+    assert_response :ok
+    assert_equal [ "Class announcements", "Questions" ], response.parsed_body.fetch("channels").pluck("name")
+
+    post "/api/v1/channels/#{learner_channel.id}/messages", params: { body: "Hello classmates" },
+      headers: auth(user: student), as: :json
+    assert_response :created
+
+    get "/api/v1/channels/#{staff_channel.id}", headers: auth(user: student)
+    assert_response :forbidden
+
+    post "/api/v1/channels/#{staff_channel.id}/messages", params: { body: "Should be blocked" },
+      headers: auth(user: student), as: :json
+    assert_response :forbidden
+
+    get "/api/v1/messages/search", params: { q: "Confidential" }, headers: auth(user: student)
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("results")
+
+    [ @admin, @instructor ].each do |staff_member|
+      get "/api/v1/channels", headers: auth(user: staff_member)
+      assert_response :ok
+      assert_equal [ "Class announcements", "Questions", "Instructor lounge" ], response.parsed_body.fetch("channels").pluck("name")
+      get "/api/v1/channels/#{staff_channel.id}", headers: auth(user: staff_member)
+      assert_response :ok
+    end
+
+    get "/api/v1/channels", headers: auth(user: unassigned_instructor)
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("channels")
+
+    get "/api/v1/channels", headers: auth(user: observer)
+    assert_response :forbidden
+    get "/api/v1/channels/#{staff_channel.id}", headers: auth(user: observer)
+    assert_response :forbidden
+
+    get "/api/v1/channels", headers: auth(school: @other, user: @admin)
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("channels")
+  end
+
+  test "flags missing and conflicting chat defaults in template setup instead of silently skipping" do
+    missing_template = create_template(defaults: @defaults.merge(chat: []))
+    create_draft(missing_template, client_request_id: "missing-chat-draft", name: "No chat draft")
+    assert_response :created
+    OpenapiContract.validate_request!(request)
+    missing_setup = response.parsed_body.dig("clone", "class_setup")
+    assert_empty missing_setup.dig("chat", "channels")
+    assert_equal [ "missing_defaults" ], missing_setup.dig("chat", "issues").pluck("code")
+    assert_includes missing_setup.fetch("setup_needed").pluck("key"), "chat:missing"
+
+    conflict_template = create_template(defaults: @defaults.merge(chat: [
+      { key: "team-a", label: "Team", visibility: "cohort" },
+      { key: "team-b", label: "Team", visibility: "staff" },
+      { key: "qa-1", label: "Q&A", visibility: "cohort" },
+      { key: "qa-2", label: "Q&A", visibility: "cohort" },
+      { key: "staff", label: "Mentors", visibility: "staff" }
+    ]))
+    create_draft(conflict_template, client_request_id: "conflict-chat-draft", name: "Conflict chat draft")
+    assert_response :created
+    OpenapiContract.validate_request!(request)
+    conflict_setup = response.parsed_body.dig("clone", "class_setup")
+    conflict_cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    assert_not conflict_cohort.class_setup_snapshot.key?("chat_issues")
+    assert_equal %w[applied_defaults confirmed_staff dates meetings setup_needed source time_zone],
+      conflict_cohort.class_setup_snapshot.keys.sort
+    assert_equal [ "Q&A", "Mentors" ], conflict_setup.dig("chat", "channels").pluck("name")
+    assert_equal %w[cohort staff_only], conflict_setup.dig("chat", "channels").pluck("visibility")
+    assert_equal %w[duplicate_name_visibility_conflict duplicate_name], conflict_setup.dig("chat", "issues").pluck("code")
+    assert_includes conflict_setup.fetch("setup_needed").pluck("key"), "chat:conflict:team-a"
+    assert_includes conflict_setup.fetch("setup_needed").pluck("key"), "chat:duplicate:qa-2"
+
+    # Replaying leaves the exact same conversations and review issues without duplicates.
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(conflict_template, client_request_id: "conflict-chat-draft", name: "Conflict chat draft")
+      assert_response :ok
+      assert_equal true, response.parsed_body.fetch("replayed")
+      assert_equal [ "Q&A", "Mentors" ], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("name")
+      assert_equal %w[duplicate_name_visibility_conflict duplicate_name],
+        response.parsed_body.dig("clone", "class_setup", "chat", "issues").pluck("code")
+    end
+  end
+
+  test "ordinary cohort creation retains its single default conversation even when class templates are enabled" do
+    post "/api/v1/cohorts", params: {
+      name: "Standard cohort", curriculum_id: @curriculum.id,
+      start_date: (LearningCalendar.today(school_id: @school.id) + 15).iso8601
+    }, headers: auth, as: :json
+    assert_response :created
+
+    cohort = Cohort.find(response.parsed_body.dig("cohort", "id"))
+    assert_equal [ "Class Chat" ], cohort.workspace.channels.pluck(:name)
+    assert_equal [ "cohort" ], cohort.workspace.channels.pluck(:visibility)
+  end
+
+  test "self-paced drafts report peer-space review issue without flipping opt-in while guided drafts allow learner access" do
+    SchoolCommunityPolicy.create!(
+      school: @school, version: "2026-12-01",
+      privacy_url: "https://template-school.example.test/privacy",
+      terms_url: "https://template-school.example.test/terms",
+      deletion_url: "https://template-school.example.test/account-deletion"
+    )
+    guided_student = member(@school, :student, "guided-learner")
+    self_paced_student = member(@school, :student, "self-paced-learner")
+    [ guided_student, self_paced_student ].each do |participant|
+      post "/api/v1/community_policy/accept", params: { accepted: true, version: "2026-12-01" },
+        headers: auth(user: participant), as: :json
+      assert_response :ok
+    end
+
+    base = @defaults.merge(sessions: [], meetings: nil, roles: [], date_inputs: [], require_end_date: false)
+    guided_template = create_template(defaults: base.merge(course_delivery: "guided"))
+    create_draft(guided_template, client_request_id: "guided-chat-draft", name: "Guided Chat Draft")
+    assert_response :created
+    guided_setup = response.parsed_body.dig("clone", "class_setup")
+    assert_empty guided_setup.dig("chat", "issues")
+    guided_cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    guided_cohort.enrollments.create!(school_id: @school.id, user: guided_student, status: :active)
+    guided_channel = guided_cohort.workspace.channels.find_by!(name: "Announcements")
+
+    get "/api/v1/channels", headers: auth(user: guided_student)
+    assert_response :ok
+    assert_equal [ "Announcements" ], response.parsed_body.fetch("channels").pluck("name")
+    get "/api/v1/channels/#{guided_channel.id}", headers: auth(user: guided_student)
+    assert_response :ok
+
+    self_paced_template = create_template(defaults: base.merge(course_delivery: "self_paced"))
+    create_draft(self_paced_template, client_request_id: "self-paced-chat-draft", name: "Self-paced Chat Draft")
+    assert_response :created
+    OpenapiContract.validate_request!(request)
+    self_paced_setup = response.parsed_body.dig("clone", "class_setup")
+    assert_equal [ "self_paced_peer_space_disabled" ], self_paced_setup.dig("chat", "issues").pluck("code")
+    assert_includes self_paced_setup.fetch("setup_needed").pluck("key"), "chat:self_paced_peer_space"
+
+    self_paced_cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    assert_nil self_paced_cohort.settings.dig("features", "self_paced_peer_space")
+    assert_not self_paced_cohort.class_setup_snapshot.key?("chat_issues")
+    self_paced_cohort.enrollments.create!(school_id: @school.id, user: self_paced_student, status: :active)
+    self_paced_channel = self_paced_cohort.workspace.channels.find_by!(name: "Announcements")
+    self_paced_staff_channel = self_paced_cohort.workspace.channels.find_by!(name: "Teaching team")
+
+    get "/api/v1/channels", headers: auth(user: self_paced_student)
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("channels")
+    get "/api/v1/channels/#{self_paced_channel.id}", headers: auth(user: self_paced_student)
+    assert_response :forbidden
+
+    @school_settings.update!(features: @school_settings.features.merge("self_paced_peer_space" => true))
+    self_paced_cohort.update!(settings: self_paced_cohort.settings.deep_merge("features" => { "self_paced_peer_space" => true }))
+
+    get "/api/v1/channels", headers: auth(user: self_paced_student)
+    assert_response :ok
+    assert_equal [ "Announcements" ], response.parsed_body.fetch("channels").pluck("name")
+    get "/api/v1/channels/#{self_paced_channel.id}", headers: auth(user: self_paced_student)
+    assert_response :ok
+    get "/api/v1/channels/#{self_paced_staff_channel.id}", headers: auth(user: self_paced_student)
+    assert_response :forbidden
+    assert_empty ClassTemplateCohortSetup.summary(self_paced_cohort).dig(:chat, :issues)
+  end
+
+  test "replaying a draft whose Class chat conversations are missing returns the same cohort and not_provisioned without creating anything" do
+    template = create_template
+    create_draft(template, client_request_id: "missing-chat-replay", name: "Missing Chat Draft")
+    assert_response :created
+    cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+
+    # Simulate a draft whose workspace has not been provisioned yet.
+    cohort.workspace.destroy!
+    assert_nil cohort.reload.workspace
+
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(template, client_request_id: "missing-chat-replay", name: "Missing Chat Draft")
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+    end
+
+    assert_equal true, response.parsed_body.fetch("replayed")
+    assert_equal cohort.id, response.parsed_body.dig("clone", "id")
+    assert_nil cohort.reload.workspace
+    assert_empty response.parsed_body.dig("clone", "class_setup", "chat", "channels")
+    assert_equal [ "not_provisioned" ], response.parsed_body.dig("clone", "class_setup", "chat", "issues").pluck("code")
+    assert_includes response.parsed_body.dig("clone", "class_setup", "setup_needed").pluck("key"), "chat:not_provisioned"
+
+    # Even if an empty workspace exists (for example after a DM recipient lookup), replay still creates no channels and reports not_provisioned.
+    assert_difference "Workspace.count", 1 do
+      assert_no_difference "Channel.count" do
+        get "/api/v1/direct_conversations/available_users", params: { cohort_id: cohort.id }, headers: auth
+        assert_response :ok
+      end
+    end
+
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(template, client_request_id: "missing-chat-replay", name: "Missing Chat Draft")
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+    end
+
+    assert_equal true, response.parsed_body.fetch("replayed")
+    assert_equal cohort.id, response.parsed_body.dig("clone", "id")
+    assert_equal 0, cohort.reload.workspace.channels.count
+    assert_empty response.parsed_body.dig("clone", "class_setup", "chat", "channels")
+    assert_equal [ "not_provisioned" ], response.parsed_body.dig("clone", "class_setup", "chat", "issues").pluck("code")
+    assert_includes response.parsed_body.dig("clone", "class_setup", "setup_needed").pluck("key"), "chat:not_provisioned"
+  end
+
+  test "replaying after an admin archives a provisioned channel keeps it archived and reports archived_conflict" do
+    template = create_template
+    create_draft(template, client_request_id: "archived-channel-replay", name: "Archived Channel Draft")
+    assert_response :created
+    cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    teaching_team = cohort.workspace.channels.find_by!(name: "Teaching team")
+
+    delete "/api/v1/channels/#{teaching_team.id}", headers: auth
+    assert_response :ok
+    assert_equal "archived", teaching_team.reload.status
+
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(template, client_request_id: "archived-channel-replay", name: "Archived Channel Draft")
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+    end
+
+    assert_equal true, response.parsed_body.fetch("replayed")
+    assert_equal cohort.id, response.parsed_body.dig("clone", "id")
+    assert_equal "archived", teaching_team.reload.status
+    assert_equal [ "Announcements" ], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("name")
+    issues = response.parsed_body.dig("clone", "class_setup", "chat", "issues")
+    assert_equal [ "archived_conflict" ], issues.pluck("code")
+    assert_equal [ "Teaching team" ], issues.pluck("label")
+    assert_includes response.parsed_body.dig("clone", "class_setup", "setup_needed").pluck("key"), "chat:conflict:staff"
+  end
+
   private
 
   def member(school, role, key, state: :active)
@@ -389,7 +666,13 @@ class ClassTemplatesConcurrencyTest < ActiveSupport::TestCase
     @curriculum = Curriculum.create!(school_id: @school.id, name: "Draft Race Curriculum")
     @template = ClassTemplate.create!(school: @school, curriculum: @curriculum, created_by: @actor,
       template_key: SecureRandom.uuid, version: 1, name: "Draft Race Setup",
-      defaults: ClassTemplateDefaults.new({ "course_delivery" => "guided" }, modules: []).call)
+      defaults: ClassTemplateDefaults.new({
+        "course_delivery" => "guided",
+        "chat" => [
+          { "key" => "general", "label" => "Announcements", "visibility" => "cohort" },
+          { "key" => "staff", "label" => "Teaching team", "visibility" => "staff" }
+        ]
+      }, modules: []).call)
     @options = { "client_request_id" => "concurrent-template-draft", "name" => "Concurrent draft",
       "start_date" => (LearningCalendar.today(school_id: @school.id) + 30).iso8601 }
   end
@@ -437,5 +720,9 @@ class ClassTemplatesConcurrencyTest < ActiveSupport::TestCase
     assert_equal 1, results.map { |result| result.record.id }.uniq.size
     assert_equal 1, Cohort.where(school_id: @school.id, class_template_id: @template.id).count
     assert_equal 1, AuthoringClone.where(school_id: @school.id, client_request_id: @options.fetch("client_request_id")).count
+    cohort = Cohort.find_by!(school_id: @school.id, class_template_id: @template.id)
+    assert_equal 1, Workspace.where(cohort_id: cohort.id).count
+    assert_equal [ "Announcements", "Teaching team" ], cohort.workspace.channels.ordered.pluck(:name)
+    assert_equal %w[cohort staff_only], cohort.workspace.channels.ordered.pluck(:visibility)
   end
 end

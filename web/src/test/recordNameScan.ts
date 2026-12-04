@@ -20,8 +20,10 @@ const NAME_PROPS = new Set(['cohort_name', 'lesson_title', 'module_name', 'modul
 const RECEIVER_NAMES: Array<[RegExp, Set<string>]> = [
   [/^(cohort|selectedCohort)$/, new Set(['name'])],
   [/^(mod|module)$/, new Set(['name', 'title'])],
+  [/^row$/, new Set(['name'])],
   [/^(lesson|next_lesson|prev_lesson|nextLesson)$/, new Set(['title'])],
   [/^(student|learner|selectedStudent)$/, new Set(['full_name'])],
+  [/^(channel|selectedChannel)$/, new Set(['name'])],
 ]
 
 const LINKS = new Set(['RecordLink', 'Link', 'LinkButton', 'PreviewLink', 'NavLink', 'a'])

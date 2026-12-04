@@ -1,8 +1,11 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/shared/Modal'
+import { RecordLink } from '../../../components/shared/RecordLink'
 import { api } from '../../../lib/api'
 import { humanize } from '../../../lib/glossary'
+import { useGuardedLinkClick, useLeaveGuard } from '../../../lib/useLeaveGuard'
 import type { CurriculumSummary } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { DeliveryChoice } from '../cohortSettings/DeliveryChoice'
@@ -32,6 +35,7 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
   onSaved: () => void
 }) {
   const curriculumInputId = useId()
+  const moduleInputPrefix = useId()
   const [name, setName] = useState(template?.name || '')
   const [curriculum, setCurriculum] = useState(template?.curriculum_id || 0)
   const [defaults, setDefaults] = useState(template?.defaults ?? EMPTY_DEFAULTS)
@@ -39,6 +43,32 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
   const [moduleAttempt, setModuleAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [askingLeave, setAskingLeave] = useState(false)
+  const leaveAnswer = useRef<((leave: boolean) => void) | null>(null)
+  const initialSnapshot = useRef(JSON.stringify({
+    name: template?.name || '',
+    curriculum: template?.curriculum_id || 0,
+    defaults: template?.defaults ?? EMPTY_DEFAULTS,
+  }))
+  const dirty = !saving && JSON.stringify({ name, curriculum, defaults }) !== initialSnapshot.current
+  const finishLeave = (leave: boolean) => {
+    leaveAnswer.current?.(leave)
+    leaveAnswer.current = null
+    setAskingLeave(false)
+  }
+  const { confirmLeave, release } = useLeaveGuard({
+    dirty,
+    confirm: () => new Promise<boolean>((resolve) => {
+      leaveAnswer.current?.(false)
+      leaveAnswer.current = resolve
+      setAskingLeave(true)
+    }),
+  })
+  const guardLeave = useGuardedLinkClick(() => confirmLeave())
+  useEffect(() => {
+    if (!dirty && leaveAnswer.current) finishLeave(false)
+  }, [dirty])
+  useEffect(() => () => leaveAnswer.current?.(false), [])
   const loaded = catalog?.curriculum === curriculum
   const modules = loaded ? catalog.modules : []
   const activeModules = modules.map(mod => defaults.modules.find(row => row.module_id === mod.id) ?? {
@@ -46,6 +76,17 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
     release_pattern: mod.schedule_days || '', day_offset: 0, start: null,
   })
   const update = <Key extends keyof Defaults>(key: Key, value: Defaults[Key]) => setDefaults(current => ({ ...current, [key]: value }))
+  const duplicateChatLabels = (() => {
+    const counts = new Map<string, { label: string; count: number }>()
+    for (const row of defaults.chat) {
+      const label = row.label.trim()
+      if (!label) continue
+      const key = label.toLowerCase()
+      const current = counts.get(key)
+      counts.set(key, { label: current?.label ?? label, count: (current?.count ?? 0) + 1 })
+    }
+    return [...counts.values()].filter(entry => entry.count > 1).map(entry => entry.label)
+  })()
   const anchors = [
     { key: 'start_date', label: 'Cohort start' }, { key: 'end_date', label: 'Cohort end' },
     ...defaults.date_inputs.filter(row => row.key).map(row => ({ key: `date:${row.key}`, label: row.label || row.key })),
@@ -80,8 +121,12 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
     setError('')
     try {
       const result = await api.saveClassTemplate({ name: name.trim(), curriculum_id: curriculum, defaults: { ...defaults, modules: activeModules } }, template?.id)
-      if (result.data) onSaved()
-      else setError(result.error || 'Could not save the template.')
+      if (result.data) {
+        release()
+        onSaved()
+      } else {
+        setError(result.error || 'Could not save the template.')
+      }
     } finally {
       setSaving(false)
     }
@@ -123,8 +168,30 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
             </div>}
             {activeModules.map((row, index) => {
               const set = (next: typeof row) => update('modules', activeModules.map((item, i) => i === index ? next : item))
-              return <div key={row.module_id} className="rounded-xl border border-line p-3">
-                <Check checked={row.assigned} setChecked={value => set({ ...row, assigned: value })}>{row.name} · {humanize(row.release_pattern, releasePatternLabels)}</Check>
+              const checkboxId = `${moduleInputPrefix}-${row.module_id}`
+              return <div key={row.module_id} className="space-y-2 rounded-xl border border-line p-3">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-ink-secondary">
+                  <label htmlFor={checkboxId} className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center sm:min-w-0">
+                    <input
+                      id={checkboxId}
+                      type="checkbox"
+                      aria-label={`Include ${row.name}`}
+                      className="size-4 shrink-0"
+                      checked={row.assigned}
+                      onChange={event => set({ ...row, assigned: event.target.checked })}
+                    />
+                  </label>
+                  <RecordLink
+                    record={{ type: 'module', id: row.module_id }}
+                    variant="plain"
+                    touchTarget
+                    onClick={guardLeave}
+                    className="min-w-0 break-words font-semibold text-ink"
+                  >
+                    {row.name}
+                  </RecordLink>
+                  <span>{' · '}{humanize(row.release_pattern, releasePatternLabels)}</span>
+                </div>
                 {row.assigned && <DateBinding label="Module start" empty="Curriculum offset" anchors={anchors.filter(anchor => !anchor.key.startsWith(`module:${row.module_id}:`))} value={row.start} setValue={value => set({ ...row, start: value })} />}
               </div>
             })}
@@ -161,6 +228,11 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
                   <option value="cohort">Learners and staff</option><option value="staff">Staff only</option>
                 </select></label></>}
             </Rows>
+            {duplicateChatLabels.length > 0 && (
+              <p role="status" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-warning-ink">
+                Duplicate conversation {duplicateChatLabels.length === 1 ? 'name' : 'names'}: {duplicateChatLabels.join(', ')}. Conflicting defaults are flagged for review during cohort setup.
+              </p>
+            )}
           </Section>
 
           <Section title="Sessions and Meetings" detail="Session times use the school time zone. Draft sessions require current joining details before learners can see them.">
@@ -210,6 +282,21 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
           <Button variant="secondary" disabled={saving} onClick={onClose}>Cancel</Button>
         </div>
       </form>
+      {askingLeave && createPortal(
+        <Modal
+          open
+          onClose={() => finishLeave(false)}
+          title="Leave without saving?"
+          subtitle="Your unsaved changes will be discarded."
+          footer={
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => finishLeave(false)}>Keep editing</Button>
+              <Button variant="danger" onClick={() => finishLeave(true)}>Discard changes and leave</Button>
+            </div>
+          }
+        />,
+        document.body,
+      )}
     </Modal>
   )
 }

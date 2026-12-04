@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Modal } from '../../../components/shared/Modal'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
+import { RecordLink } from '../../../components/shared/RecordLink'
 import { Button } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
 import { formatDateTimeRange, formatShortDate } from '../../../lib/format'
@@ -30,7 +31,16 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
   const [saving, setSaving] = useState(false)
   const [created, setCreated] = useState<Clone | null>(null)
   const resultSummary = useRef<HTMLParagraphElement>(null)
+  const submissionsByTemplate = useRef(new Map<number, { signature: string; id: string }>())
   const template = library?.templates.find(item => item.id === templateId)
+
+  function getClientRequestId(forTemplateId: number, signature: string) {
+    const existing = submissionsByTemplate.current.get(forTemplateId)
+    if (existing?.signature === signature) return existing.id
+    const next = { signature, id: crypto.randomUUID() }
+    submissionsByTemplate.current.set(forTemplateId, next)
+    return next.id
+  }
 
   useEffect(() => {
     let active = true
@@ -55,7 +65,7 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
       {created ? (
         <div className="space-y-5">
           <p ref={resultSummary} tabIndex={-1} className="text-sm text-ink-secondary"><strong className="break-words">{created.name}</strong> starts with an empty roster.</p>
-          {created.class_setup && <DraftSetupSummary setup={created.class_setup} />}
+          {created.class_setup && <DraftSetupSummary cohortId={created.id} cohortName={created.name} setup={created.class_setup} />}
           <Button onClick={() => void onCloned(created)}>Open cohort</Button>
         </div>
       ) : !library ? (
@@ -76,18 +86,65 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
               {library.templates.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}
             </select>
           </div>
-          <TemplateCohortForm key={template.id} template={template} library={library} saving={saving} setSaving={setSaving} onCreated={setCreated} onClose={onClose} />
+          <TemplateCohortForm
+            key={template.id}
+            template={template}
+            library={library}
+            saving={saving}
+            setSaving={setSaving}
+            getClientRequestId={getClientRequestId}
+            onCreated={setCreated}
+            onClose={onClose}
+          />
         </div>
       )}
     </Modal>
   )
 }
 
-function TemplateCohortForm({ template, library, saving, setSaving, onCreated, onClose }: {
+function findChatPreviewIssues(chat: Defaults['chat'], courseDelivery: Defaults['course_delivery']): string[] {
+  if (chat.length === 0) {
+    return ['No Class chat conversations are configured on this template. Missing defaults will be flagged for review.']
+  }
+
+  const groups = new Map<string, Defaults['chat']>()
+  for (const row of chat) {
+    const label = row.label.trim()
+    if (!label) continue
+    const key = label.toLowerCase()
+    groups.set(key, [...(groups.get(key) ?? []), row])
+  }
+
+  const warnings: string[] = []
+  let hasSurvivingLearnerChannel = false
+  for (const entries of groups.values()) {
+    const label = entries[0].label.trim()
+    const visibilities = new Set(entries.map(item => item.visibility))
+    if (entries.length > 1) {
+      if (visibilities.size > 1) {
+        warnings.push(`Multiple conversations are configured as "${label}" with conflicting visibility settings and will be flagged for review.`)
+        continue
+      }
+      warnings.push(`Duplicate conversation name "${label}" will create one conversation and be flagged for review.`)
+    }
+    if (visibilities.has('cohort')) {
+      hasSurvivingLearnerChannel = true
+    }
+  }
+  if (courseDelivery === 'self_paced' && hasSurvivingLearnerChannel) {
+    warnings.push("Learners can't see Class chat until peer space is turned on in cohort settings for this self-paced cohort.")
+  }
+  return warnings
+}
+
+type Defaults = Template['defaults']
+
+function TemplateCohortForm({ template, library, saving, setSaving, getClientRequestId, onCreated, onClose }: {
   template: Template
   library: Library
   saving: boolean
   setSaving: (saving: boolean) => void
+  getClientRequestId: (templateId: number, signature: string) => string
   onCreated: (cohort: Clone) => void
   onClose: () => void
 }) {
@@ -95,10 +152,10 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
   const [error, setError] = useState('')
   const [staff, setStaff] = useState<Record<string, number>>({})
   const [confirmed, setConfirmed] = useState(false)
-  const submission = useRef<{ signature: string; id: string } | null>(null)
   const inFlight = useRef(false)
   const defaults = template.defaults
   const hasStaff = Object.values(staff).some(Boolean)
+  const chatPreviewIssues = findChatPreviewIssues(defaults.chat, defaults.course_delivery)
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -117,13 +174,12 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
       staff: Object.fromEntries(Object.entries(staff).filter(([, id]) => id)),
       staff_confirmed: confirmed,
     }
-    const signature = JSON.stringify(options)
-    if (submission.current?.signature !== signature) submission.current = { signature, id: crypto.randomUUID() }
+    const clientRequestId = getClientRequestId(template.id, JSON.stringify(options))
     inFlight.current = true
     setSaving(true)
     setError('')
     try {
-      const result = await api.createCohortFromTemplate(template.id, { ...options, client_request_id: submission.current.id })
+      const result = await api.createCohortFromTemplate(template.id, { ...options, client_request_id: clientRequestId })
       if (result.data) onCreated(result.data.clone)
       else setError(result.error || 'Could not create the draft cohort. Try again.')
     } finally {
@@ -172,6 +228,24 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
             I confirm the selected staff for this cohort
           </label>}
         </div>}
+        <div className="space-y-2 rounded-xl border border-line p-3">
+          <h3 className="text-sm font-bold text-ink">Class chat</h3>
+          {defaults.chat.length > 0 && (
+            <ul className="space-y-1 text-sm text-ink-secondary">
+              {defaults.chat.map(row => (
+                <li key={row.key} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 break-words font-medium text-ink">{row.label}</span>
+                  <span className="text-xs">{row.visibility === 'staff' ? 'Staff only' : 'Learners and staff'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {chatPreviewIssues.length > 0 && (
+            <ul role="status" className="list-disc space-y-1 rounded-xl border border-warning-line bg-warning-soft py-2.5 pr-3 pl-7 text-xs text-warning-ink">
+              {chatPreviewIssues.map(issue => <li key={issue} className="break-words">{issue}</li>)}
+            </ul>
+          )}
+        </div>
       </fieldset>
       <div className="flex flex-wrap gap-2">
         <Button disabled={saving || (hasStaff && !confirmed)} type="submit">{saving ? 'Creating…' : 'Create draft cohort'}</Button>
@@ -181,7 +255,7 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
   )
 }
 
-function DraftSetupSummary({ setup }: { setup: DraftSetup }) {
+function DraftSetupSummary({ cohortId, cohortName, setup }: { cohortId: number; cohortName: string; setup: DraftSetup }) {
   return (
     <div className="space-y-4 text-sm text-ink-secondary">
       <p>From <strong className="break-words">{setup.source.name}</strong>, version {setup.source.version}.</p>
@@ -203,6 +277,55 @@ function DraftSetupSummary({ setup }: { setup: DraftSetup }) {
           <p>{session.starts_at && session.ends_at ? formatDateTimeRange(session.starts_at, session.ends_at, 'Date and time needed', setup.time_zone) : 'Date and time needed'}</p>
         </li>)}</ul>
       </div>}
+      {setup.chat && (setup.chat.channels.length > 0 || setup.chat.issues.length > 0) && (
+        <div className="space-y-2">
+          <h3 className="font-bold text-ink">Class chat</h3>
+          {setup.chat.channels.length > 0 && (
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {setup.chat.channels.map(channel => (
+                <li key={channel.id} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-3 py-1">
+                  <RecordLink
+                    record={{ type: 'channel', id: channel.id, view: 'record' }}
+                    returnLabel={cohortName}
+                    variant="plain"
+                    touchTarget
+                    className="min-w-0 break-words font-semibold text-ink"
+                  >
+                    {channel.name}
+                  </RecordLink>
+                  <span className="text-xs font-medium text-ink-secondary">
+                    {channel.visibility === 'staff_only' ? 'Staff only' : 'Learners and staff'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {setup.chat.issues.length > 0 && (
+            <div role="status" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-warning-ink">
+              <p className="font-semibold">Class chat needs review</p>
+              <ul className="mt-1 list-disc space-y-1 break-words pl-5">
+                {setup.chat.issues.map(issue => (
+                  <li key={issue.key}>
+                    <span>{issue.reason}</span>
+                    {issue.code === 'self_paced_peer_space_disabled' && (
+                      <span className="block">
+                        <RecordLink
+                          record={{ type: 'cohort', id: cohortId, tab: 'settings' }}
+                          variant="app"
+                          touchTarget
+                          className="font-semibold"
+                        >
+                          Open cohort settings
+                        </RecordLink>
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
       {setup.meetings && <p><strong className="text-ink">Meetings</strong> · {setup.meetings.duration_minutes ? `${setup.meetings.duration_minutes} min · ` : ''}{setup.meetings.weeks ? `${setup.meetings.weeks} weeks · ` : ''}Host needed</p>}
       {setup.attendance.attendance_absence_threshold !== undefined &&
         <p><strong className="text-ink">Attendance</strong> · Absence threshold {setup.attendance.attendance_absence_threshold}</p>}
