@@ -465,8 +465,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
     t.index ["activated_event_id"], name: "index_cohort_setup_session_drafts_on_activated_event_id", unique: true
     t.index ["cohort_id"], name: "index_cohort_setup_session_drafts_on_cohort_id"
     t.index ["created_by_id"], name: "index_cohort_setup_session_drafts_on_created_by_id"
-    t.check_constraint "event_kind::text = ANY (ARRAY['live_class'::character varying, 'office_hours'::character varying]::text[])", name: "cohort_setup_session_kind"
-    t.check_constraint "recurrence::text = ANY (ARRAY['once'::character varying, 'weekly'::character varying]::text[])", name: "cohort_setup_session_recurrence"
+    t.check_constraint "event_kind::text = ANY (ARRAY['live_class'::character varying::text, 'office_hours'::character varying::text])", name: "cohort_setup_session_kind"
+    t.check_constraint "recurrence::text = ANY (ARRAY['once'::character varying::text, 'weekly'::character varying::text])", name: "cohort_setup_session_recurrence"
     t.check_constraint "starts_at IS NULL AND ends_at IS NULL OR starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at > starts_at", name: "cohort_setup_session_times"
   end
 

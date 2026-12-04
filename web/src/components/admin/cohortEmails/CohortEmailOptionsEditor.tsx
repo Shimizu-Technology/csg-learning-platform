@@ -22,7 +22,8 @@ function formatTime(minutes: number | undefined) {
 function parseTime(value: string) {
   if (!value) return undefined
   const [hour, minute] = value.split(':').map(Number)
-  return hour * 60 + minute
+  const minutes = hour * 60 + minute
+  return Number.isFinite(minutes) ? minutes : undefined
 }
 
 export function CohortEmailOptionsEditor({

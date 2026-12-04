@@ -30,9 +30,9 @@ module CohortEmails
       when *COHORT_ANCHORS
         anchor.keys == [ "kind" ]
       when *MODULE_ANCHORS
-        anchor.keys.sort == %w[kind module_id] && (anchor["module_id"].nil? || id?(anchor["module_id"]))
+        (anchor.keys - %w[kind module_id]).empty? && (anchor["module_id"].nil? || id?(anchor["module_id"]))
       when "date"
-        anchor.keys.sort == %w[date kind] && (anchor["date"].nil? ||
+        (anchor.keys - %w[kind date]).empty? && (anchor["date"].nil? ||
           (anchor["date"].is_a?(String) && anchor["date"].match?(/\A\d{4}-\d{2}-\d{2}\z/)))
       when "offset"
         day = anchor["days"]
@@ -227,13 +227,13 @@ module CohortEmails
       end
 
       start = @cohort.module_schedule_for(mod, context: @context)&.start_date || mod.legacy_start_date_for(@cohort)
-      return start unless ending || mod.total_days
+      return start unless ending
 
       teaching_days = mod.total_days || mod.week_count * 7
       last_slot = (0...teaching_days).reverse_each.find { |day| mod.valid_release_day?(day) }
       return unless last_slot
 
-      ending ? start + mod.calendar_offset_for(last_slot) : start
+      start + mod.calendar_offset_for(last_slot)
     end
 
     def issue(key, field, code, message)

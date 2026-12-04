@@ -3,10 +3,10 @@ module Api
     class CohortEmailConfigurationsController < ApplicationController
       self.school_access = :required
 
-      include AuthenticatedRateLimits
       include CohortSchoolBoundary
 
       before_action :authenticate_user!
+      include AuthenticatedRateLimits
       before_action :require_configuration_access!
       before_action :require_storage!
 

@@ -142,6 +142,78 @@ class CohortEmailConfigurationsTest < ActionDispatch::IntegrationTest
     assert_equal "2026-12-13", response.parsed_body.dig("resolved_phases", "reversed", "end_date")
   end
 
+  test "incomplete date and module anchors save and reload as setup errors" do
+    %i[date module_start module_end].each do |kind|
+      value_key = kind == :date ? :date : :module_id
+      anchors = [ { kind: kind.to_s }, { kind: kind.to_s, value_key => nil } ]
+      anchors.each do |anchor|
+        update_draft(phase_bindings: { "live" => { label: "Live", start_anchor: anchor } })
+        assert_response :ok
+        saved = response.parsed_body
+        show_draft
+        assert_response :ok
+
+        [ saved, response.parsed_body ].each do |draft|
+          assert_equal anchor.stringify_keys, draft.dig("phase_bindings", "live", "start_anchor")
+          assert_nil draft.dig("resolved_phases", "live", "start_date")
+          assert_equal [ [ "phase_bindings.live.start_anchor", "unresolved_anchor" ] ],
+            draft.fetch("validation_errors").map { |issue| issue.values_at("path", "code") }
+        end
+      end
+    end
+  end
+
+  test "GET and PATCH inherit the school sequence on a row with default overrides" do
+    template = create_template("welcome")
+    set_sequence_defaults(entry("welcome", template))
+    configuration = CohortEmailConfiguration.create!(cohort: @cohort, school: @school)
+    assert_equal({}, configuration.reload.sequence_overrides)
+
+    show_draft
+    assert_response :ok
+    expected = sequence(entry("welcome", template)).deep_stringify_keys
+    assert_equal expected, response.parsed_body.fetch("sequence_overrides")
+
+    update_draft(class_schedule_override: "New schedule", updated_at: response.parsed_body.fetch("updated_at"))
+    assert_response :ok
+    assert_equal expected, response.parsed_body.fetch("sequence_overrides")
+    assert_equal expected, configuration.reload.sequence_overrides
+    assert_equal "New schedule", configuration.class_schedule_override
+  end
+
+  test "resources block normalized join URLs across the school" do
+    starts = Time.utc(2026, 12, 8, 16)
+    live = @cohort.office_hours.create!(school_id: @school.id, title: "Class", event_kind: :live_class,
+      starts_at: starts, ends_at: starts + 1.hour, meeting_url: "https://links.example.test/live")
+    office = @second.office_hours.create!(school_id: @school.id, title: "Office hours",
+      starts_at: starts, ends_at: starts + 1.hour, meeting_url: "https://links.example.test/office")
+    foreign = @foreign.office_hours.create!(school_id: @other.id, title: "Other school",
+      starts_at: starts, ends_at: starts + 1.hour, meeting_url: "https://links.example.test/foreign")
+    student = create_user("meeting-student", @school => :student)
+    enrollment = Enrollment.create!(cohort: @second, user: student)
+    meeting_config = @second.create_private_meeting_config!(instructor: @admin, duration_minutes: 30)
+    meeting_url = "https://LINKS.example.test/private/?original=1#room"
+    travel_to(starts - 1.day) do
+      slot = meeting_config.private_meeting_slots.create!(instructor: @admin, starts_at: starts, ends_at: starts + 30.minutes)
+      PrivateMeetingBooking.create!(private_meeting_slot: slot, cohort: @second, enrollment: enrollment, instructor: @admin,
+        student: student, starts_at: slot.starts_at, ends_at: slot.ends_at, week_number: 1,
+        zoom_url: meeting_url)
+    end
+    link = { key: "notes", label: "Notes", allowed_audiences: [ "staff" ] }
+
+    [ live.meeting_url.sub("https://links", "HTTPS://LiNkS"), "#{live.meeting_url}/",
+      "#{live.meeting_url}?extra=1", "#{live.meeting_url}#extra", office.meeting_url, meeting_url,
+      "https://links.example.test/private" ].each do |url|
+      update_draft(approved_resource_links: [ link.merge(url: url) ])
+      assert_response :unprocessable_entity, url
+      assert_match "Use a session field", response.parsed_body.fetch("error")
+    end
+
+    update_draft(approved_resource_links: [ link.merge(url: foreign.meeting_url) ])
+    assert_response :ok
+    assert_equal foreign.meeting_url, response.parsed_body.fetch("approved_resource_links").sole.fetch("url")
+  end
+
   test "malformed settings unsafe URLs and foreign template versions cannot be saved" do
     foreign = create_template("foreign", cohort: @foreign)
     other_cohort_version = create_template("other-cohort", cohort: @second)

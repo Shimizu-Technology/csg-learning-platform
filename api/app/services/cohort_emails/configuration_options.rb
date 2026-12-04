@@ -34,7 +34,7 @@ module CohortEmails
         unless key?(link["key"]) && text?(link["label"], 120, CohortEmailTemplateVersion::SUBJECT_CONTROL)
           raise ArgumentError, "Each resource needs a valid key and label"
         end
-        unless valid_url?(link["url"]) && !private_links.include?(link["url"])
+        unless public_resource_url?(link["url"])
           raise ArgumentError, "Resources need public HTTPS URLs. Use a session field for joining a class or meeting."
         end
         audiences = link["allowed_audiences"]
@@ -73,19 +73,34 @@ module CohortEmails
       value.is_a?(String) && value.present? && value.size <= limit && !control_pattern.match?(value)
     end
 
-    def valid_url?(value)
-      return false unless text?(value, 2_048, /[[:space:][:cntrl:]\\]/)
+    def public_resource_url?(value)
+      return false unless text?(value, 2_048, /[[:space:][:cntrl:]\\]/) && !TemplateValidator::RAW_MEETING_LINK.match?(value)
+
+      url = web_url(value)
+      url.is_a?(URI::HTTPS) && !url.userinfo && !private_links.include?(normalized_url(url))
+    end
+
+    def web_url(value)
+      return unless value.is_a?(String)
 
       url = URI.parse(value)
-      url.is_a?(URI::HTTPS) && url.host.present? && !url.userinfo && !TemplateValidator::RAW_MEETING_LINK.match?(value)
+      url if url.is_a?(URI::HTTP) && url.host.present?
     rescue URI::InvalidURIError
-      false
+      nil
+    end
+
+    def normalized_url(url)
+      [ url.scheme.downcase, url.host.downcase, url.port, url.path.sub(%r{/+\z}, "") ]
     end
 
     def private_links
-      @private_links ||= if @cohort
-        scope = { school_id: @cohort.school_id, cohort_id: @cohort.id }
-        (OfficeHour.where(scope).pluck(:meeting_url) + PrivateMeetingBooking.where(scope).pluck(:zoom_url)).compact.to_set
+      @private_links ||= if @cohort&.school_id
+        scope = { school_id: @cohort.school_id }
+        urls = OfficeHour.where(scope).pluck(:meeting_url) + PrivateMeetingBooking.where(scope).pluck(:zoom_url)
+        urls.filter_map do |value|
+          url = web_url(value)
+          normalized_url(url) if url
+        end.to_set
       else
         Set.new
       end

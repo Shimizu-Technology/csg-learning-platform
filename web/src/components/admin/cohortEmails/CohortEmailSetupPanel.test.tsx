@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../../lib/api'
+import { CohortEmailOptionsEditor } from './CohortEmailOptionsEditor'
+import { CohortEmailSetupPanel } from './CohortEmailSetupPanel'
+import type { EmailConfiguration } from './configurationFields'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const draft: EmailConfiguration = {
+  phase_bindings: { live: { label: 'Live' } },
+  class_schedule_override: null,
+  approved_resource_links: [],
+  field_alias_bindings: {},
+  sequence_overrides: { mode: 'inherit', entries: [], omitted_keys: [] },
+  send_window_override: {},
+  updated_at: null,
+  school_time_zone: 'America/Chicago',
+  inherited_send_window: { weekdays: ['monday'], start_minute: 540, end_minute: 600 },
+  validation_errors: [],
+  resolved_phases: {},
+  templates: [],
+  modules: [],
+  sessions: [],
+  roles: {},
+}
+const savedAt = '2026-12-04T00:00:00.000000Z'
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.restoreAllMocks()
+})
+
+function control<T extends HTMLInputElement | HTMLSelectElement>(name: string) {
+  const label = [...host.querySelectorAll('label')].find((element) => (
+    element.firstElementChild?.matches('span') ? element.firstElementChild.textContent : element.textContent?.trim()
+  ) === name)
+  return label!.control as T
+}
+
+async function select(name: string, value: string) {
+  await act(async () => {
+    const field = control<HTMLSelectElement>(name)
+    field.value = value
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+async function type(field: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+function button(name: string) {
+  return [...host.querySelectorAll('button')].find((element) => (
+    element.getAttribute('aria-label') ?? element.textContent?.trim()
+  ) === name)!
+}
+
+async function openDraft(data: EmailConfiguration = draft, responseFields: Partial<EmailConfiguration> = {}) {
+  vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data, error: null })
+  const save = vi.spyOn(api, 'saveCohortEmailConfiguration').mockImplementation(async (_id, { cohort_email_configuration }) => ({
+    data: { ...data, ...cohort_email_configuration, updated_at: savedAt, ...responseFields },
+    error: null,
+  }))
+  await act(async () => root.render(<CohortEmailSetupPanel cohortId={17} canEdit />))
+  return save
+}
+
+it.each([
+  ['date', 'date'],
+  ['module_start', 'module_id'],
+  ['module_end', 'module_id'],
+] as const)('saves an incomplete %s anchor and shows its setup error', async (kind, valueKey) => {
+  const message = 'Choose a date that can be resolved for Live.'
+  const save = await openDraft(draft, {
+    validation_errors: [{ path: 'phase_bindings.live.start_anchor', code: 'unresolved_anchor', message }],
+  })
+
+  await select('Start date', kind)
+  await act(async () => button('Save draft').click())
+
+  expect(save).toHaveBeenCalledExactlyOnceWith(17, expect.objectContaining({
+    cohort_email_configuration: expect.objectContaining({
+      phase_bindings: { live: { label: 'Live', start_anchor: { kind, [valueKey]: null } } },
+    }),
+  }))
+  expect(control<HTMLSelectElement>('Start date').value).toBe(kind)
+  expect(host.textContent).toContain('Draft saved with setup errors.')
+  expect(host.querySelector('[role="status"] li')?.textContent).toBe(message)
+  expect(button('Save draft').disabled).toBe(true)
+})
+
+it('adds, replaces and omits entries while keeping inherited entry keys stable', async () => {
+  const templates = ['welcome', 'reminder', 'replacement', 'follow-up'].map((key, index) => ({
+    id: index + 1, template_key: key, name: key, version: 1, cohort_id: null, archived_at: null,
+    selectable: true, variants: [], recipient_local_send_window: true,
+  }))
+  const entry = (key: string, template: typeof templates[number]) => ({
+    key, template_key: template.template_key, template_version_id: template.id, variant_overrides: {},
+  })
+  const save = await openDraft({
+    ...draft, templates,
+    sequence_overrides: {
+      mode: 'inherit', entries: [entry('first', templates[0]), entry('omit-me', templates[1])], omitted_keys: [],
+    },
+  })
+
+  await select('Email 1', '3')
+  await act(async () => button('Omit email 2').click())
+  await select('Template to add', '4')
+  await act(async () => button('Add email').click())
+  await act(async () => button('Save draft').click())
+
+  expect(save.mock.calls[0][1].cohort_email_configuration.sequence_overrides).toEqual({
+    mode: 'inherit', entries: [entry('first', templates[2]), entry('follow-up', templates[3])], omitted_keys: ['omit-me'],
+  })
+  expect(host.textContent).toContain('Draft saved.')
+})
+
+it('keeps invalid and cleared day counts out of the saved number field', async () => {
+  const save = await openDraft()
+  await select('Start date', 'offset')
+  const days = control<HTMLInputElement>('Days before (−) or after (+)')
+
+  await type(days, '1.5')
+  expect(days.value).toBe('')
+  const valueAsNumber = vi.spyOn(days, 'valueAsNumber', 'get').mockReturnValue(Number.NaN)
+  await type(days, '2')
+  expect(days.value).toBe('')
+  valueAsNumber.mockRestore()
+  await type(days, '4')
+  expect(days.value).toBe('4')
+  await type(days, '')
+  await act(async () => button('Save draft').click())
+
+  expect(save.mock.calls[0][1].cohort_email_configuration.phase_bindings?.live.start_anchor).toEqual({
+    kind: 'offset', relative_to: 'cohort_start', days: null,
+  })
+  expect(control<HTMLInputElement>('Days before (−) or after (+)').value).toBe('')
+})
+
+it('keeps a malformed time out of the draft', async () => {
+  const onChange = vi.fn()
+  const window = draft.inherited_send_window
+  await act(async () => root.render(<CohortEmailOptionsEditor draft={{ ...draft, send_window_override: window }} onChange={onChange} />))
+  const from = control<HTMLInputElement>('From')
+  // Bypass native sanitization to exercise a malformed value reaching the parser.
+  from.type = 'text'
+  await type(from, '09:invalid')
+  expect(onChange).toHaveBeenLastCalledWith({ send_window_override: { ...window, start_minute: undefined } })
+})
+
+it('saves a resource with only its selected audience', async () => {
+  const save = await openDraft()
+  await act(async () => button('Add resource').click())
+  await type(control('Resource name'), 'Handbook')
+  await type(control('Resource URL'), 'https://example.test/handbook')
+  await act(async () => control<HTMLInputElement>('Staff').click())
+  await act(async () => button('Save draft').click())
+
+  expect(save.mock.calls[0][1].cohort_email_configuration.approved_resource_links).toEqual([{
+    key: expect.any(String), label: 'Handbook', url: 'https://example.test/handbook', allowed_audiences: ['staff'],
+  }])
+  expect(control<HTMLInputElement>('Staff').checked).toBe(true)
+  expect(control<HTMLInputElement>('Students').checked).toBe(false)
+  expect(control<HTMLInputElement>('Pending students').checked).toBe(false)
+})

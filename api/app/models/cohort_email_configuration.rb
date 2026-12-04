@@ -4,6 +4,7 @@ class CohortEmailConfiguration < ApplicationRecord
 
   validate :validate_scope
   validate :validate_configuration
+  validate :validate_sequence_overrides
 
   def approved_resource_urls_for(audience:)
     approved_resource_links.filter_map do |link|
@@ -43,5 +44,11 @@ class CohortEmailConfiguration < ApplicationRecord
     )
   rescue ArgumentError => error
     errors.add(:base, error.message)
+  end
+
+  def validate_sequence_overrides
+    CohortEmails::TemplateResolver.validate_shape!(sequence_overrides) unless sequence_overrides == {}
+  rescue ArgumentError => error
+    errors.add(:sequence_overrides, error.message)
   end
 end

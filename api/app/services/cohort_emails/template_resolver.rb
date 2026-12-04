@@ -3,6 +3,30 @@ module CohortEmails
     SEQUENCE_KEYS = %w[mode entries omitted_keys].freeze
     ENTRY_KEYS = %w[key template_key template_version_id variant_overrides].freeze
 
+    def self.validate_shape!(input)
+      if input.is_a?(Hash) && input.keys.sort == SEQUENCE_KEYS.sort && %w[inherit custom].include?(input["mode"])
+        entries, omitted = input.values_at("entries", "omitted_keys")
+        if entries.is_a?(Array) && entries.size <= 100 && entries.all? { |entry| valid_entry?(entry) } &&
+            entries.pluck("key").uniq.size == entries.size && omitted.is_a?(Array) && omitted.size <= 100 &&
+            omitted.all? { |key| PhaseBindingValidator.key?(key) } && omitted.uniq == omitted &&
+            (entries.pluck("key") & omitted).empty?
+          return
+        end
+      end
+
+      raise ArgumentError, "Choose distinct sequence entries, template versions and omissions"
+    end
+
+    def self.valid_entry?(entry)
+      return false unless entry.is_a?(Hash) && entry.keys.sort == ENTRY_KEYS.sort
+
+      variants = entry["variant_overrides"]
+      PhaseBindingValidator.key?(entry["key"]) && PhaseBindingValidator.key?(entry["template_key"]) &&
+        PhaseBindingValidator.id?(entry["template_version_id"]) && variants.is_a?(Hash) &&
+        variants.values.all? { |enabled| [ true, false ].include?(enabled) }
+    end
+    private_class_method :valid_entry?
+
     # A class template can supply selected versions and defaults through the
     # same contract without requiring its table or associations to be present.
     def initialize(cohort, setting:, configuration:, class_defaults: {})
@@ -38,13 +62,14 @@ module CohortEmails
     end
 
     def sequence
-      return @configuration.sequence_overrides if @configuration.persisted?
+      stored = @configuration.sequence_overrides
+      return stored if @configuration.persisted? && stored.is_a?(Hash) && stored.key?("entries")
 
       { "mode" => "inherit", "entries" => default_entries, "omitted_keys" => [] }
     end
 
     def pin_sequence(input)
-      validate_sequence!(input)
+      self.class.validate_shape!(input)
       selected = input.fetch("entries")
       omitted = input.fetch("omitted_keys")
       inherited = sequence.fetch("entries")
@@ -98,26 +123,6 @@ module CohortEmails
 
     def active_version(key, cohort_id:)
       template_options.find { |version| version.template_key == key && version.cohort_id == cohort_id }
-    end
-
-    def validate_sequence!(input)
-      if input.is_a?(Hash) && input.keys.sort == SEQUENCE_KEYS.sort && %w[inherit custom].include?(input["mode"])
-        entries, omitted = input.values_at("entries", "omitted_keys")
-        if entries.is_a?(Array) && entries.size <= 100 && entries.all? { |entry| valid_entry?(entry) } &&
-            entries.pluck("key").uniq.size == entries.size && omitted.is_a?(Array) && omitted.size <= 100 &&
-            omitted.all? { |key| PhaseBindingValidator.key?(key) } && omitted.uniq == omitted &&
-            (entries.pluck("key") & omitted).empty?
-          return
-        end
-      end
-
-      raise ArgumentError, "Choose distinct sequence entries, template versions and omissions"
-    end
-
-    def valid_entry?(entry)
-      entry.is_a?(Hash) && entry.keys.sort == ENTRY_KEYS.sort &&
-        PhaseBindingValidator.key?(entry["key"]) && PhaseBindingValidator.key?(entry["template_key"]) &&
-        PhaseBindingValidator.id?(entry["template_version_id"]) && entry["variant_overrides"].is_a?(Hash)
     end
 
     def validate_pin!(entry, version)

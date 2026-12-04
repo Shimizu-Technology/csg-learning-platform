@@ -34,7 +34,17 @@ function AnchorEditor({
         <span>{label}</span>
         <select className={configControl} value={value?.kind ?? ''} onChange={(event) => {
           const kind = event.target.value as Anchor['kind'] | ''
-          onChange(kind === 'offset' ? { kind, relative_to: 'cohort_start', days: 0 } : kind ? { kind } : null)
+          switch (kind) {
+            case 'offset':
+              return onChange({ kind, relative_to: 'cohort_start', days: 0 })
+            case 'date':
+              return onChange({ kind, date: null })
+            case 'module_start':
+            case 'module_end':
+              return onChange({ kind, module_id: null })
+            default:
+              return onChange(kind ? { kind } : null)
+          }
         }}>
           <option value="">No date selected</option>
           {Object.entries(anchorLabels).map(([kind, name]) => <option value={kind} key={kind}>{name}</option>)}
@@ -87,7 +97,8 @@ function AnchorEditor({
           <label className={configLabel}>
             <span>Days before (−) or after (+)</span>
             <input className={configControl} type="number" min={-3650} max={3650} value={value.days ?? ''} onChange={(event) => {
-              onChange({ ...value, days: event.target.value === '' ? null : event.target.valueAsNumber })
+              const days = event.target.valueAsNumber
+              onChange({ ...value, days: Number.isInteger(days) ? days : null })
             }} />
           </label>
         </>
