@@ -79,6 +79,10 @@ api/test/integration/bulk_optional_extras_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/cohort_email_schedules_test.rb:
+  count: 2
+  signature: 05eb28b6e9735579fd389259a3d4ea90fdf55dc2462ab223bc4ead09f837150f
+  reason: Synthetic fixture exercising the school and recipient calendar date difference.
 api/test/integration/cohort_grade_progress_export_test.rb:
   count: 3
   signature: 22f15ed6c2c4c1a7c87dbcc6fcfd7b5e78d957c910ee6491371f55350f178f71
@@ -447,6 +451,10 @@ web/src/components/admin/UxAdminOps.test.tsx:
   count: 1
   signature: 721334b36ef5c7b0e22fe8f3e351a013c76a08cf3c16ddaa6a47efd66da73a7e
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+web/src/components/admin/cohortEmails/CohortEmailTimeline.test.tsx:
+  count: 1
+  signature: a31d22c9e396283808e5f040e53988b430f3f40a58b6275085cd57befb3744c7
+  reason: Synthetic fixture exercising the school and recipient calendar date difference.
 web/src/components/student/LessonExperience.test.tsx:
   count: 1
   signature: b8cf5c7c205fdf25ca04d6dc6ecd45ad3ea07734dcd8f84d224e41b904a64486

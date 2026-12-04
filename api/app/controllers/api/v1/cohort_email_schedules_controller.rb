@@ -1,0 +1,69 @@
+module Api
+  module V1
+    class CohortEmailSchedulesController < ApplicationController
+      self.school_access = :required
+
+      before_action :authenticate_user!
+      include AuthenticatedRateLimits
+      before_action :require_schedule_access!
+      before_action :require_storage!
+
+      rescue_from ActiveRecord::RecordNotFound do
+        render json: { error: "Cohort not found" }, status: :not_found
+      end
+
+      rescue_from CohortEmails::ScheduleApprover::Conflict do |error|
+        status = error.is_a?(CohortEmails::ScheduleApprover::Unavailable) ? :unprocessable_entity : :conflict
+        render json: { error: error.message, code: error.code }, status: status
+      end
+
+      rescue_from ActiveRecord::RecordInvalid do |error|
+        render json: { error: error.message, code: "schedule_invalid" }, status: :unprocessable_entity
+      end
+
+      def show
+        school = School.find(current_school_context.school_id)
+        setting = current_school_setting
+        unless setting && CohortEmails::Gate.new(school, setting).enabled?
+          raise SchoolContext::Denied.new("Cohort email is off or unavailable", code: "cohort_email_unavailable")
+        end
+
+        cohort = StaffCohortScope.new(current_user, context: current_school_context).visible_cohorts.find(params[:cohort_id])
+        render json: CohortEmails::TimelineBuilder.new(cohort, school:, setting:, context: current_school_context,
+          admin: current_school_admin?).call
+      end
+
+      def approve
+        render json: approver.approve!(fingerprint: params[:draft_fingerprint], activation_version: params[:activation_version],
+          acknowledge: params[:acknowledge_date_shift_warnings])
+      end
+
+      def adopt_template
+        render json: approver.adopt_template!(fingerprint: params[:draft_fingerprint], activation_version: params[:activation_version],
+          entry_key: params[:entry_key], version_id: params[:template_version_id])
+      end
+
+      private
+
+      def require_schedule_access!
+        response.headers["Cache-Control"] = "private, no-store"
+        CohortEmails::Gate.require_active_school!(current_school_context)
+        action_name == "show" ? require_staff! : require_admin!
+      end
+
+      def require_storage!
+        return if [ CohortEmailScheduleRevision, CohortEmailConfiguration, CohortEmailTemplateVersion,
+          CohortEmailRoleAssignment ].all?(&:table_exists?) &&
+          SchoolSetting.column_names.include?("cohort_email_activation_version") &&
+          SchoolMembership.column_names.include?("optional_cohort_email_enabled")
+
+        render json: { error: "The email timeline is unavailable", code: "school_settings_unavailable" },
+          status: :service_unavailable
+      end
+
+      def approver
+        CohortEmails::ScheduleApprover.new(params[:cohort_id], actor: current_user, context: current_school_context)
+      end
+    end
+  end
+end

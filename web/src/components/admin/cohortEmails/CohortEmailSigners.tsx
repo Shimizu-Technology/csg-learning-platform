@@ -80,7 +80,7 @@ function SignerRow({ role, staff, draft, onChange }: {
   )
 }
 
-export function CohortEmailSigners({ cohortId }: { cohortId: number }) {
+export function CohortEmailSigners({ cohortId, onSaved }: { cohortId: number; onSaved?: () => void }) {
   const [data, setData] = useState<Signers | null>(null)
   const [draft, setDraft] = useState(new Map<string, Selection>())
   const [attempt, setAttempt] = useState(0)
@@ -119,6 +119,7 @@ export function CohortEmailSigners({ cohortId }: { cohortId: number }) {
     setData(result.data)
     setDraft(new Map())
     setSaved(true)
+    onSaved?.()
   }
 
   return (

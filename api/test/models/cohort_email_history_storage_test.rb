@@ -24,6 +24,15 @@ class CohortEmailHistoryStorageTest < ActiveSupport::TestCase
     end
   end
 
+  test "approval must match the current activation and have no supersession" do
+    revision = CohortEmailScheduleRevision.create!(revision_attributes.merge(activation_version: 2))
+    assert revision.current_activation?(2)
+    refute revision.current_activation?(3)
+
+    revision.update!(superseded_at: @now)
+    refute revision.current_activation?(2)
+  end
+
   test "revision checks reject nonpositive numbers and order values" do
     %i[revision approval_seq epoch_first_approval_seq].each do |column|
       assert_db_error(ActiveRecord::StatementInvalid, "chk_cohort_email_sched_rev_#{column}") do

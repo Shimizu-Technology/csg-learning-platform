@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { ArrowRight, MessageSquareText } from 'lucide-react'
+import { CohortEmailTimeline } from '../../../components/admin/cohortEmails/CohortEmailTimeline'
 import { CohortEmailSetupPanel } from '../../../components/admin/cohortEmails/CohortEmailSetupPanel'
 import { CohortChannels } from '../../../components/admin/CohortChannels'
 import { ReleaseCommunicationsPanel } from '../../../components/admin/ReleaseCommunicationsPanel'
@@ -30,6 +32,9 @@ export function Communication({
   canConfigureEmail: boolean
   canManageEmailSigners?: boolean
 }) {
+  const [timelineVersion, setTimelineVersion] = useState(0)
+  const [setupVersion, setSetupVersion] = useState(0)
+
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       {messages && (
@@ -92,8 +97,11 @@ export function Communication({
         </section>
       )}
       {cohortEmailEnabled && (
-        <div className="min-w-0 lg:col-span-2">
-          <CohortEmailSetupPanel key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners} />
+        <div className="min-w-0 space-y-4 lg:col-span-2">
+          <CohortEmailTimeline key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} refreshKey={timelineVersion}
+            onTemplateAdopted={() => setSetupVersion((version) => version + 1)} />
+          <CohortEmailSetupPanel key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
+            refreshKey={setupVersion} onDraftSaved={() => setTimelineVersion((version) => version + 1)} />
         </div>
       )}
       <div className="min-w-0 lg:col-span-2">

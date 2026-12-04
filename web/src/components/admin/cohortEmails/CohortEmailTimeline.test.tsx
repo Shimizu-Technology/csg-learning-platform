@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../../lib/api'
+import type { components } from '../../../types/api.generated'
+import { CohortEmailTimeline } from './CohortEmailTimeline'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+type Timeline = components['schemas']['CohortEmailTimeline']
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+const localDate = (date: string) => dateFormat.format(new Date(`${date}T00:00:00Z`))
+const baseline: Timeline = {
+  activation_version: 3, draft_fingerprint: 'review-1', cohort_start: '2027-03-15', cohort_end: '2027-04-15',
+  school_time_zone: 'America/Chicago', send_window: { weekdays: ['monday'], start_minute: 540, end_minute: 600 },
+  inactivity_reminder_overlap: false,
+  phases: [{ key: 'live', label: 'Live classes', start_date: '2027-03-15', end_date: '2027-03-26' }],
+  entries: [{
+    key: 'welcome', template: { id: 11, name: 'Welcome to class', version: 1, subject: 'Welcome to class', body: 'Previous copy' },
+    newer_template: { id: 12, name: 'Welcome to class', version: 2, subject: 'Class starts soon', body: 'New copy',
+      audience_rule: { students: true, staff: false, include_pending_students: false, progress_filter: 'not_started' } },
+    date: '2027-03-15', cutoff: '2027-03-25', trigger: { kind: 'date_offset', anchor: 'phase_start', phase_key: 'live', offset_days: 0 },
+    recipient_local: true, audience: { students: 20, pending_students: 1, staff: 0 }, warnings: [],
+  }],
+  needs_reapproval: false, can_approve: true, changes: [], validation_errors: [], last_approval: null,
+}
+
+let host: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.restoreAllMocks()
+})
+
+function mount(canEdit = true, refreshKey = 0) {
+  return act(async () => root.render(<CohortEmailTimeline cohortId={7} canEdit={canEdit} refreshKey={refreshKey} />))
+}
+function button(label: string) {
+  return Array.from(host.querySelectorAll('button')).find((control) => control.textContent === label)
+}
+async function click(label: string) {
+  const control = button(label)
+  expect(control).toBeDefined()
+  await act(async () => control!.click())
+}
+
+it('compares the versions and adopts explicitly before approving the updated review', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: baseline, error: null })
+  const current = baseline.entries[0]
+  const updated: Timeline = {
+    ...baseline,
+    draft_fingerprint: 'review-2',
+    entries: [{ ...current, template: current.newer_template, newer_template: null }],
+    changes: [{ key: 'welcome', name: 'Welcome to class', kind: 'changed', previous_date: current.date,
+      date: current.date, previous_version: 1, version: 2 }],
+  }
+  const adopt = vi.spyOn(api, 'adoptCohortEmailTemplate').mockResolvedValue({ data: updated, error: null })
+  const approve = vi.spyOn(api, 'approveCohortEmailSchedule').mockResolvedValue({
+    error: null,
+    data: { ...updated, changes: [], can_approve: false,
+      last_approval: { revision: 1, approved_by_id: 6, approved_at: '2027-03-10T12:00:00Z', active: true } },
+  })
+  await mount()
+  expect(host.textContent).toContain('20 learners · 1 pending')
+  expect(host.textContent).toContain('On Live classes start')
+  expect(host.textContent).toContain(`End of ${localDate('2027-03-25')}`)
+  await click('Compare version 2')
+  expect(host.textContent).toContain('Previous copy')
+  expect(host.textContent).toContain('New copy')
+  expect(host.textContent).toContain('Hasn’t started')
+  expect(adopt).not.toHaveBeenCalled()
+  await click('Adopt version 2')
+  expect(adopt).toHaveBeenCalledWith(7, { draft_fingerprint: 'review-1', activation_version: 3, entry_key: 'welcome', template_version_id: 12 })
+  expect(host.textContent).toContain('Review the updated timeline')
+  expect(host.textContent).toContain('v1 → v2')
+  await click('Approve reviewed schedule')
+  expect(approve).toHaveBeenCalledWith(7, { draft_fingerprint: 'review-2', activation_version: 3, acknowledge_date_shift_warnings: false })
+  expect(host.textContent).toContain('Revision 1 approved')
+  expect(button('Approve reviewed schedule')).toBeUndefined()
+})
+
+it('blocks a stale approval until the admin reloads and reviews the new timeline', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline')
+    .mockResolvedValueOnce({ data: baseline, error: null })
+    .mockResolvedValueOnce({ data: { ...baseline, draft_fingerprint: 'review-2' }, error: null })
+  const approve = vi.spyOn(api, 'approveCohortEmailSchedule').mockResolvedValue({
+    data: null, error: 'The schedule changed. Review the current timeline before continuing.', status: 409, errorCode: 'draft_changed',
+  })
+  await mount()
+  await click('Approve reviewed schedule')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('The schedule changed')
+  expect(button('Approve reviewed schedule')?.disabled).toBe(true)
+  await click('Review latest timeline')
+  expect(approve).toHaveBeenCalledTimes(1)
+  expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+})
+
+it('shows instructor estimates without adoption or approval actions', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: baseline, error: null })
+  await mount(false)
+  expect(host.textContent).toContain('Read only')
+  expect(host.textContent).toContain('20 learners · 1 pending')
+  expect(button('Approve reviewed schedule')).toBeUndefined()
+  expect(button('Compare version 2')).toBeUndefined()
+})
+
+it('requires acknowledgment for the displayed date differences', async () => {
+  const entry = baseline.entries[0]
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: { ...baseline, entries: [{ ...entry, warnings: [{ code: 'date_shift', count: 2, zone: 'Pacific/Guam',
+      recipient_date: '2027-03-15', school_date: '2027-03-14' }] }] },
+    error: null,
+  })
+  await mount()
+  expect(host.textContent).toContain(`${localDate('2027-03-15')} locally · ${localDate('2027-03-14')} at school`)
+  expect(button('Approve reviewed schedule')?.disabled).toBe(true)
+  await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')?.click())
+  expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+})
+
+it('explains session crossings without repeating dates and requires acknowledgment', async () => {
+  const entry = baseline.entries[0]
+  const schoolTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone: 'America/Chicago' })
+  const recipientTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone: 'America/New_York' })
+  const session = '2027-03-15T15:00:00Z'
+  const schoolSend = '2027-03-15T16:00:00Z'
+  const recipientSend = '2027-03-15T14:00:00Z'
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: { ...baseline, entries: [{ ...entry, warnings: [{
+      code: 'recipient_before_session', count: 1, zone: 'America/New_York',
+      session_at: session, school_send_at: schoolSend, recipient_send_at: recipientSend,
+    }] }] },
+    error: null,
+  })
+  await mount()
+  expect(host.textContent).toContain('1 in America/New_York · The local send is before the session starts.')
+  expect(host.textContent).toContain(`Recipient send at ${recipientTime.format(new Date(recipientSend))} local time`)
+  expect(host.textContent).toContain(`school send at ${schoolTime.format(new Date(schoolSend))}`)
+  expect(host.textContent).toContain(`session start at ${schoolTime.format(new Date(session))} school time`)
+  expect(host.textContent).not.toContain('locally')
+  expect(button('Approve reviewed schedule')?.disabled).toBe(true)
+  await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')?.click())
+  expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+})
+
+it.each([false, true])('shows the inactivity reminder notice only when overlap is %s and leaves approval available', async (overlap) => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: { ...baseline, inactivity_reminder_overlap: overlap },
+    error: null,
+  })
+  await mount()
+  expect(host.textContent!.includes('Inactivity reminders and the progress follow-up email both run. Each keeps its own settings and copy.')).toBe(overlap)
+  expect(host.querySelector('input[type=checkbox]')).toBeNull()
+  expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+})
+
+it.each([
+  [0, 'On the day of purchase fulfillment'],
+  [1, '1 day after purchase fulfillment'],
+  [2, '2 days after purchase fulfillment'],
+])('labels a personal start offset of %s days', async (offset_days, label) => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: { ...baseline, entries: [{
+      ...baseline.entries[0],
+      date: null,
+      trigger: { kind: 'personal_start', event: 'purchase_fulfillment', offset_days },
+    }] },
+    error: null,
+  })
+  await mount()
+  expect(host.textContent).toContain(label)
+  expect(host.textContent).toContain('Event based')
+})
+
+it('shows date unresolved when a fixed email is missing its date', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: { ...baseline, entries: [{ ...baseline.entries[0], date: null }] },
+    error: null,
+  })
+  await mount()
+  expect(host.textContent).toContain('Date unresolved')
+  expect(host.textContent).not.toContain('Event based')
+})
+
+it('ignores a timeline response started before a successful approval', async () => {
+  let finishEarlierRead!: (result: Awaited<ReturnType<typeof api.getCohortEmailTimeline>>) => void
+  vi.spyOn(api, 'getCohortEmailTimeline')
+    .mockResolvedValueOnce({ data: baseline, error: null })
+    .mockImplementationOnce(() => new Promise((resolve) => { finishEarlierRead = resolve }))
+  const approved: Timeline = { ...baseline, can_approve: false,
+    last_approval: { revision: 1, approved_by_id: 6, approved_at: '2027-03-10T12:00:00Z', active: true } }
+  vi.spyOn(api, 'approveCohortEmailSchedule').mockResolvedValue({ data: approved, error: null })
+  await mount()
+  await mount(true, 1)
+  await click('Approve reviewed schedule')
+  await act(async () => finishEarlierRead({ data: baseline, error: null }))
+
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('Revision 1 approved.')
+  expect(button('Approve reviewed schedule')).toBeUndefined()
+})
+
+it('keeps approval feedback for a current revision and clears it when a draft save needs reapproval', async () => {
+  const revision = { revision: 1, approved_by_id: 6, approved_at: '2027-03-10T12:00:00Z', active: true }
+  const approved: Timeline = { ...baseline, can_approve: false, last_approval: revision }
+  vi.spyOn(api, 'getCohortEmailTimeline')
+    .mockResolvedValueOnce({ data: baseline, error: null })
+    .mockResolvedValueOnce({ data: approved, error: null })
+    .mockResolvedValueOnce({ data: { ...baseline, needs_reapproval: true, last_approval: { ...revision, active: false } }, error: null })
+  vi.spyOn(api, 'approveCohortEmailSchedule').mockResolvedValue({ data: approved, error: null })
+  await mount()
+  await click('Approve reviewed schedule')
+  await mount(true, 1)
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('Revision 1 approved.')
+
+  await mount(true, 2)
+  expect(host.textContent).toContain('Needs reapproval')
+  expect(host.querySelector('[role="status"]')).toBeNull()
+})
+
+it('keeps the existing surface for a school with the feature off', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: null, error: 'Cohort email is off or unavailable', errorCode: 'cohort_email_unavailable', status: 403,
+  })
+  await mount()
+  expect(host.textContent).toBe('')
+})
