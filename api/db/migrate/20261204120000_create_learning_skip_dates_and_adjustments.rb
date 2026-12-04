@@ -31,7 +31,7 @@ class CreateLearningSkipDatesAndAdjustments < ActiveRecord::Migration[8.1]
       t.string :schedule_item_key, null: false, limit: 128
       t.string :nominal_value, null: false, limit: 64
       t.string :effective_value, null: false, limit: 64
-      t.date :caused_by_skip_dates, array: true, null: false, default: []
+      t.jsonb :causes, null: false, default: []
       t.datetime :frozen_at
       t.timestamps
 
@@ -39,10 +39,12 @@ class CreateLearningSkipDatesAndAdjustments < ActiveRecord::Migration[8.1]
         name: "idx_cohort_learning_date_adjustments_cohort_item"
       t.index %i[school_id cohort_id],
         name: "idx_cohort_learning_date_adjustments_school_cohort"
+      t.index :causes, using: :gin,
+        name: "idx_cohort_learning_date_adjustments_causes"
       t.check_constraint "schedule_item_key <> ''", name: "chk_learning_date_adjustments_key_nonempty"
       t.check_constraint "nominal_value <> ''", name: "chk_learning_date_adjustments_nominal_nonempty"
       t.check_constraint "effective_value <> ''", name: "chk_learning_date_adjustments_effective_nonempty"
-      t.check_constraint "array_position(caused_by_skip_dates, NULL) IS NULL", name: "chk_learning_date_adjustments_causes_no_nulls"
+      t.check_constraint "jsonb_typeof(causes) = 'array'", name: "chk_learning_date_adjustments_causes_array"
     end
 
     add_foreign_key :cohort_learning_date_adjustments, :schools

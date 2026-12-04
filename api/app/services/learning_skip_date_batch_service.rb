@@ -208,6 +208,7 @@ class LearningSkipDateBatchService
       LearningSkipDate.where(school_id: @school.id, id: normalized_remove_ids).delete_all
     end
 
+    inserted_ids_by_scope_date = Hash.new { |h, k| h[k] = [] }
     if normalized_add.any?
       timestamp = commit_time
       rows_to_insert = normalized_add.map do |item|
@@ -221,7 +222,12 @@ class LearningSkipDateBatchService
           updated_at: timestamp
         }
       end
-      LearningSkipDate.insert_all!(rows_to_insert)
+      inserted = LearningSkipDate.insert_all!(rows_to_insert, returning: %i[id cohort_id skip_on])
+      inserted.rows.each do |id, item_cohort_id, skip_on|
+        cid = item_cohort_id.nil? ? nil : item_cohort_id.to_i
+        date_str = skip_on.is_a?(Date) ? skip_on.iso8601 : skip_on.to_s
+        inserted_ids_by_scope_date[[ cid, date_str ]] << id.to_i
+      end
     end
 
     adjustment_rows = []
@@ -229,13 +235,18 @@ class LearningSkipDateBatchService
       next unless proj[:eligible]
 
       proj[:adjustments].each do |adj|
+        resolved_causes = resolve_persisted_causes(
+          adj[:causes],
+          cohort_id: proj[:cohort_id],
+          inserted_ids_by_scope_date: inserted_ids_by_scope_date
+        )
         adjustment_rows << {
           school_id: @school.id,
           cohort_id: proj[:cohort_id],
           schedule_item_key: adj[:schedule_item_key],
           nominal_value: adj[:nominal_value],
           effective_value: adj[:effective_value],
-          caused_by_skip_dates: Array(adj[:caused_by_skip_dates]),
+          causes: resolved_causes,
           frozen_at: adj[:frozen_at],
           created_at: commit_time,
           updated_at: commit_time
@@ -247,7 +258,7 @@ class LearningSkipDateBatchService
       CohortLearningDateAdjustment.upsert_all(
         adjustment_rows,
         unique_by: :idx_cohort_learning_date_adjustments_cohort_item,
-        update_only: %i[nominal_value effective_value caused_by_skip_dates frozen_at]
+        update_only: %i[nominal_value effective_value causes frozen_at]
       )
     end
 
@@ -325,7 +336,6 @@ class LearningSkipDateBatchService
 
     validate_no_past_affected_removals!(
       removed_rows,
-      today: today,
       evaluated_at: evaluated_at
     )
 
@@ -488,56 +498,86 @@ class LearningSkipDateBatchService
     end
   end
 
-  def validate_no_past_affected_removals!(removed_rows, today:, evaluated_at:)
-    past_removals = removed_rows.select { |row| row.skip_on <= today }
-    return if past_removals.empty?
+  def validate_no_past_affected_removals!(removed_rows, evaluated_at:)
+    return if removed_rows.empty?
 
-    past_dates = past_removals.map(&:skip_on).uniq
-    candidates = CohortLearningDateAdjustment
-      .where(school_id: @school.id)
-      .where("caused_by_skip_dates && ARRAY[?]::date[]", past_dates)
-      .select(:cohort_id, :schedule_item_key, :nominal_value, :effective_value, :frozen_at, :caused_by_skip_dates)
-      .to_a
+    removed_ids = removed_rows.map(&:id)
+    base = CohortLearningDateAdjustment.where(school_id: @school.id)
+    candidates = removed_ids
+      .map { |id| base.where("cohort_learning_date_adjustments.causes @> ?::jsonb", [ { skip_date_id: id } ].to_json) }
+      .reduce(:or)
+      .pluck(:causes)
     return if candidates.empty?
 
-    past_removals.each do |row|
-      affected = candidates.any? do |adj|
-        next false if row.cohort_id.present? && adj.cohort_id != row.cohort_id
-        next false unless adj.caused_by_skip_dates.include?(row.skip_on)
+    removed_id_set = removed_ids.to_set
+    locked_ids = Set.new
+    candidates.each do |causes|
+      Array(causes).each do |entry|
+        skip_date_id = entry["skip_date_id"]
+        next unless removed_id_set.include?(skip_date_id)
+        next unless CohortLearningDateAdjustment.cause_in_effect?(entry, at: evaluated_at)
 
-        row.skip_on < today || adjustment_original_effect_in_past?(adj, today: today, evaluated_at: evaluated_at)
+        locked_ids.add(skip_date_id)
       end
-      if affected
+    end
+
+    removed_rows.each do |row|
+      if locked_ids.include?(row.id)
         raise PastDateLockedError, "Past skip date #{row.skip_on.iso8601} affected an existing cohort and cannot be removed."
       end
     end
   end
 
-  def adjustment_original_effect_in_past?(adj, today:, evaluated_at:)
-    return true if adj.frozen_at.present?
+  def resolve_persisted_causes(raw_causes, cohort_id:, inserted_ids_by_scope_date:)
+    resolved = []
+    Array(raw_causes).each do |entry|
+      date_str = entry.fetch("date")
+      effect_at = entry.fetch("effect_at")
+      if entry["skip_date_id"].present?
+        resolved << {
+          "skip_date_id" => entry["skip_date_id"].to_i,
+          "date" => date_str,
+          "effect_at" => effect_at
+        }
+      else
+        matching_ids = inserted_ids_by_scope_date[[ nil, date_str ]] +
+          inserted_ids_by_scope_date[[ cohort_id, date_str ]]
+        if matching_ids.empty?
+          raise Error.new(
+            "Could not resolve skip_date_id for cause on #{date_str}.",
+            code: "invalid_skip_date",
+            status: :internal_server_error
+          )
+        end
 
-    if adj.parsed_key&.dig(:kind) == :week_close
-      adj.nominal_time <= evaluated_at || adj.effective_time <= evaluated_at
-    else
-      adj.nominal_date <= today || adj.effective_date <= today
+        matching_ids.each do |inserted_id|
+          resolved << {
+            "skip_date_id" => inserted_id,
+            "date" => date_str,
+            "effect_at" => effect_at
+          }
+        end
+      end
     end
-  rescue ArgumentError
-    false
+
+    CohortLearningDateAdjustment.canonicalize_causes(resolved)
   end
 
   def partition_skip_dates(skip_dates_rows)
-    school_dates = []
-    cohort_dates_map = Hash.new { |h, k| h[k] = [] }
+    school_inputs = []
+    cohort_inputs_map = Hash.new { |h, k| h[k] = [] }
     skip_dates_rows.each do |row|
+      id = row.is_a?(LearningSkipDate) ? row.id : row[:id]
       cid = row.is_a?(LearningSkipDate) ? row.cohort_id : row[:cohort_id]
       skip_on = row.is_a?(LearningSkipDate) ? row.skip_on : row[:skip_on]
+      input = LearningDateProjector::SkipDateInput.new(id: id, cohort_id: cid, skip_on: skip_on)
       if cid.nil?
-        school_dates << skip_on
+        school_inputs << input
       else
-        cohort_dates_map[cid] << skip_on
+        cohort_inputs_map[cid] << input
       end
     end
-    [ school_dates, cohort_dates_map ]
+    [ school_inputs, cohort_inputs_map ]
   end
 
   def affected_cohort_ids_for(scope_cohort:, adds:, removed_rows:)
@@ -746,10 +786,10 @@ class LearningSkipDateBatchService
   end
 
   def project_cohorts(cohorts:, dataset:, skip_dates_rows:, evaluated_at: @now)
-    school_dates, cohort_dates_map = partition_skip_dates(skip_dates_rows)
+    school_inputs, cohort_inputs_map = partition_skip_dates(skip_dates_rows)
 
     cohorts.map do |cohort|
-      cohort_skip_dates = school_dates + cohort_dates_map.fetch(cohort.id, [])
+      cohort_skip_inputs = school_inputs + cohort_inputs_map.fetch(cohort.id, [])
       module_inputs = build_module_inputs_for_cohort(cohort, dataset)
 
       overrides = dataset[:module_overrides_by_cohort].fetch(cohort.id, []) +
@@ -758,7 +798,7 @@ class LearningSkipDateBatchService
       LearningDateProjector.new(
         cohort: cohort,
         modules: module_inputs,
-        skip_dates: cohort_skip_dates,
+        skip_dates: cohort_skip_inputs,
         existing_adjustments: dataset[:adjustments_by_cohort].fetch(cohort.id, {}),
         school_time_zone: @school_time_zone,
         evaluated_at: evaluated_at,
@@ -841,7 +881,7 @@ class LearningSkipDateBatchService
             ]
           end,
           existing_adjustments: dataset[:adjustments_by_cohort].fetch(cohort.id, {}).sort.map do |k, f|
-            [ k, f.nominal_value, f.effective_value, f.frozen_at&.utc&.iso8601, f.caused_by_skip_dates.map(&:iso8601) ]
+            [ k, f.nominal_value, f.effective_value, f.frozen_at&.utc&.iso8601, canonical_causes_for_fingerprint(f.causes) ]
           end,
           fixed_overrides: (
             dataset[:module_overrides_by_cohort].fetch(cohort.id, []) +
@@ -859,7 +899,7 @@ class LearningSkipDateBatchService
           cohort_id: proj[:cohort_id],
           eligible: proj[:eligible],
           adjustments: proj[:adjustments]
-            .map { |a| [ a[:schedule_item_key], a[:nominal_value], a[:effective_value], a[:frozen_at]&.utc&.iso8601, Array(a[:caused_by_skip_dates]).map(&:iso8601) ] }
+            .map { |a| [ a[:schedule_item_key], a[:nominal_value], a[:effective_value], a[:frozen_at]&.utc&.iso8601, canonical_causes_for_fingerprint(a[:causes]) ] }
             .sort_by { |tuple| total_sort_key(tuple) },
           conflicts: proj[:conflicts]
             .map { |c| [ c[:code], c[:severity], c[:module_id], c[:lesson_id], c[:schedule_item_key], c[:date], c[:conflicting_date] ] }
@@ -871,6 +911,12 @@ class LearningSkipDateBatchService
       end
     }
     Digest::SHA256.hexdigest(JSON.generate(canonical))
+  end
+
+  def canonical_causes_for_fingerprint(causes)
+    Array(causes)
+      .map { |c| [ c["skip_date_id"], c["date"].to_s, c["effect_at"].to_s ] }
+      .sort_by { |tuple| total_sort_key(tuple) }
   end
 
   def total_sort_key(tuple)
