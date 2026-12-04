@@ -131,7 +131,9 @@ export function HomeRoute() {
 }
 
 function AppRoutes() {
-  const { user } = useAuthContext()
+  const { user, schoolSlug } = useAuthContext()
+  const canOpenSettingsAsPlatformOwner = schoolSlug && user?.is_platform_owner && user.role !== 'observer'
+  const schoolSettings = <SuspendedRoute><SchoolSettings /></SuspendedRoute>
   return (
     <>
       <PostHogPageView />
@@ -210,9 +212,12 @@ function AppRoutes() {
               <Route path="/admin/recovery-plans/:id" element={<SuspendedRoute><RecoveryPlanRecord /></SuspendedRoute>} />
             </Route>
 
+            <Route path="/admin/settings" element={canOpenSettingsAsPlatformOwner
+              ? schoolSettings
+              : <ProtectedRoute requiredRole="admin">{schoolSettings}</ProtectedRoute>} />
+
             {/* Admin-only routes */}
             <Route element={<ProtectedRoute requiredRole="admin" />}>
-              <Route path="/admin/settings" element={<SuspendedRoute><SchoolSettings /></SuspendedRoute>} />
               <Route path="/admin/content/submission-audit" element={<SuspendedRoute><SubmissionAudit /></SuspendedRoute>} />
               <Route path="/admin/activity" element={<SuspendedRoute><AdminActivity /></SuspendedRoute>} />
               <Route path="/admin/moderation" element={<SuspendedRoute><Moderation /></SuspendedRoute>} />

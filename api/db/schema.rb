@@ -245,6 +245,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
     t.index ["edited_by_id"], name: "index_cohort_doc_revisions_on_edited_by_id"
   end
 
+  create_table "cohort_email_template_versions", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id"
+    t.string "template_key", limit: 80, null: false
+    t.integer "version", null: false
+    t.string "name", limit: 120, null: false
+    t.string "subject", limit: 300, null: false
+    t.text "body", null: false
+    t.jsonb "rules", default: {}, null: false
+    t.bigint "created_by_id"
+    t.datetime "archived_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "idx_cohort_email_tmpl_created_by", where: "(created_by_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id", "template_key", "version"], name: "idx_cohort_email_tmpl_cohort_version", unique: true, where: "(cohort_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id", "template_key"], name: "idx_cohort_email_tmpl_school_cohort_active", where: "(archived_at IS NULL)"
+    t.index ["school_id", "id"], name: "idx_cohort_email_tmpl_school_id_id", unique: true
+    t.index ["school_id", "template_key", "version"], name: "idx_cohort_email_tmpl_library_version", unique: true, where: "(cohort_id IS NULL)"
+    t.check_constraint "btrim(body) <> ''::text", name: "chk_cohort_email_tmpl_body"
+    t.check_constraint "btrim(name::text) <> ''::text", name: "chk_cohort_email_tmpl_name"
+    t.check_constraint "btrim(subject::text) <> ''::text", name: "chk_cohort_email_tmpl_subject"
+    t.check_constraint "jsonb_typeof(rules) = 'object'::text", name: "chk_cohort_email_tmpl_rules"
+    t.check_constraint "template_key::text ~ '^[a-z0-9][a-z0-9_-]{0,79}$'::text", name: "chk_cohort_email_tmpl_key"
+    t.check_constraint "version > 0", name: "chk_cohort_email_tmpl_version"
+  end
+
   create_table "cohort_file_comments", force: :cascade do |t|
     t.bigint "cohort_file_id", null: false
     t.bigint "user_id", null: false
@@ -2428,6 +2454,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
   add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
+  add_foreign_key "cohort_email_template_versions", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_template_versions_cohort_school", on_delete: :cascade
+  execute "ALTER TABLE \"cohort_email_template_versions\" ADD CONSTRAINT fk_cohort_email_template_versions_created_by_membership FOREIGN KEY (school_id, created_by_id) REFERENCES school_memberships(school_id, user_id) ON DELETE SET NULL (created_by_id)"
+  add_foreign_key "cohort_email_template_versions", "schools", name: "fk_cohort_email_template_versions_school"
+  add_foreign_key "cohort_email_template_versions", "users", column: "created_by_id", name: "fk_cohort_email_template_versions_created_by", on_delete: :nullify
   add_foreign_key "cohort_file_comments", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_file_comments_cohort_file_school", validate: false
   add_foreign_key "cohort_file_comments", "cohort_files", on_delete: :cascade
   add_foreign_key "cohort_file_comments", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_file_comments_user_membership", validate: false

@@ -5041,3 +5041,48 @@ resend_mail_webhook_endpoint#call:
   tests:
     - test/integration/resend_mail_webhook_test.rb
   reviewed_lookups: []
+api/v1/cohort_email_templates#index:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Selected enabled school and school admin or platform owner; cohort reads also allow assigned instructors."
+  routes:
+    - "GET /api/v1/cohort_email_templates(.:format)"
+  tests: ["test/integration/cohort_email_templates_test.rb"]
+  reviewed_lookups:
+    - &school_email_selected_cohort
+      lookup: "selected_templates: current_school_context.cohorts.find(cohort_id)"
+      guard: The selected school owns the cohort. Instructors also need an assignment.
+    - &school_email_clerk_attach_subject
+      <<: *clerk_attach_subject
+      occurrences: 2
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/cohort_email_templates#create:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Selected enabled school and school admin or platform owner; creates a version in the selected school or its owned cohort."
+  routes:
+    - "POST /api/v1/cohort_email_templates(.:format)"
+  tests: ["test/integration/cohort_email_templates_test.rb"]
+  reviewed_lookups:
+    - *school_email_selected_cohort
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/cohort_email_templates#archive:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Selected enabled school and school admin or platform owner; archives only a version owned by the school."
+  routes:
+    - "POST /api/v1/cohort_email_templates/:id/archive(.:format)"
+  tests: ["test/integration/cohort_email_templates_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups

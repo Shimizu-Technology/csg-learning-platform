@@ -2091,6 +2091,134 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/cohort_email_templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List email templates in the selected school or cohort */
+        get: {
+            parameters: {
+                query?: {
+                    cohort_id?: number;
+                    history?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Templates and school authoring options */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTemplateLibrary"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Save or validate a new email template version */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailTemplateCreateRequest"];
+                };
+            };
+            responses: {
+                /** @description Structural and content feedback, including non-blocking warnings, without saving */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTemplateValidation"];
+                    };
+                };
+                /** @description Created template version */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTemplateVersion"];
+                    };
+                };
+                /** @description The base version is missing or differs from the latest saved version for this template. The error code is stale_resource. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohort_email_templates/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive the latest template version */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Archived template version */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTemplateVersion"];
+                    };
+                };
+                /** @description The requested version is older than the latest version in the same template scope. The error code is stale_resource. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/feature_settings": {
         parameters: {
             query?: never;
@@ -11495,6 +11623,7 @@ export interface components {
             reply_to_configured: boolean;
             can_enable: boolean;
             sender_ready: boolean;
+            defaults?: components["schemas"]["CohortEmailSchoolDefaults"];
             /**
              * Format: email
              * @description An existing school support address offered to the platform owner for confirmation.
@@ -11504,11 +11633,139 @@ export interface components {
         CohortEmailSettingsUpdate: {
             /** @description Only the platform owner can turn on cohort email. */
             enabled?: boolean;
+            defaults?: {
+                roles?: {
+                    [key: string]: {
+                        label: string;
+                        title?: string;
+                    };
+                };
+                field_alias_bindings?: {
+                    [key: string]: string | null;
+                };
+            };
             /**
              * Format: email
              * @description Reply-To address confirmed by the platform owner.
              */
             cohort_email_reply_to?: string;
+        };
+        CohortEmailSchoolDefaults: {
+            roles: {
+                [key: string]: {
+                    label: string;
+                    title?: string;
+                };
+            };
+            field_alias_bindings: {
+                [key: string]: string;
+            };
+        };
+        CohortEmailTemplateIssue: {
+            path: string;
+            code: string;
+            message: string;
+        };
+        CohortEmailTemplateValidation: {
+            validation_errors: components["schemas"]["CohortEmailTemplateIssue"][];
+            warnings: components["schemas"]["CohortEmailTemplateIssue"][];
+        };
+        CohortEmailTemplateRules: {
+            trigger: {
+                /** @enum {string} */
+                kind: "manual" | "first_enrollment" | "date_offset" | "previous_weekday" | "next_weekday" | "phase_weekday" | "personal_start" | "certificate_issued";
+                /** @enum {string} */
+                anchor?: "cohort_start" | "cohort_end" | "phase_start" | "phase_end";
+                phase_key?: string;
+                offset_days?: number;
+                /** @enum {string} */
+                weekday?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+                week?: number;
+                /** @enum {string} */
+                event?: "purchase_fulfillment" | "first_course_open";
+            };
+            signer_role_key: string;
+            /** @enum {string} */
+            category: "required_logistics" | "optional";
+            variants: {
+                key: string;
+                /** @enum {string} */
+                progress_filter: "not_started" | "started";
+                enabled: boolean;
+                /** @enum {string} */
+                category: "required_logistics" | "optional";
+                subject: string;
+                body: string;
+            }[];
+            audience: {
+                students: boolean;
+                staff: boolean;
+                include_pending_students: boolean;
+                /** @enum {string} */
+                progress_filter?: "not_started" | "started" | "below_threshold";
+                threshold_percent?: number;
+            };
+            progress_scope: {
+                /** @enum {string} */
+                kind: "cohort" | "phase";
+                phase_key?: string;
+            };
+            /** @enum {string} */
+            late_joiner_policy: "skip" | "catch_up";
+            validity: {
+                /** @enum {string} */
+                kind: "first_eligible_day" | "date_offset" | "phase_week_end";
+                /** @enum {string} */
+                anchor?: "cohort_start" | "cohort_end" | "phase_start" | "phase_end";
+                phase_key?: string;
+                offset_days?: number;
+                week?: number;
+            };
+            fields: {
+                [key: string]: string;
+            };
+            recipient_local_send_window: boolean;
+        };
+        CohortEmailTemplateInput: {
+            name: string;
+            subject: string;
+            body: string;
+            template_key?: string;
+            /** @description Required when saving a revision to an existing template key. Use the version loaded into the editor. */
+            base_version?: number;
+            cohort_id?: number;
+            /** @description Unspecified top-level rules use template defaults. Keys and values follow CohortEmailTemplateRules. */
+            rules?: {
+                [key: string]: unknown;
+            };
+            validate_only?: boolean;
+        };
+        CohortEmailTemplateCreateRequest: {
+            cohort_email_template: components["schemas"]["CohortEmailTemplateInput"];
+        };
+        CohortEmailTemplateVersion: {
+            id: number;
+            template_key: string;
+            version: number;
+            name: string;
+            subject: string;
+            body: string;
+            rules: components["schemas"]["CohortEmailTemplateRules"];
+            cohort_id: number | null;
+            /** Format: date-time */
+            archived_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            validation_errors: components["schemas"]["CohortEmailTemplateIssue"][];
+            warnings: components["schemas"]["CohortEmailTemplateIssue"][];
+        };
+        CohortEmailTemplateLibrary: {
+            templates: components["schemas"]["CohortEmailTemplateVersion"][];
+            school_defaults: components["schemas"]["CohortEmailSchoolDefaults"];
+            merge_field_catalog: {
+                key: string;
+                label: string;
+            }[];
         };
         SchoolSending: {
             /** @description True when the school is in ACTIVE_SCHOOL_SLUGS. Otherwise sends are counted but never refused. */

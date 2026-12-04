@@ -5,6 +5,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      include CohortSchoolBoundary
       before_action :require_settings_access!
       before_action :require_settings_storage!
 
@@ -13,6 +14,8 @@ module Api
       end
 
       def update
+        return update_defaults if params.key?(:defaults)
+
         if params.key?(:cohort_email_reply_to)
           CohortEmails::Gate.require_owner!(current_user)
           address = params[:cohort_email_reply_to]
@@ -56,6 +59,35 @@ module Api
 
         render json: { error: "Cohort email settings are unavailable", code: "school_settings_unavailable" },
           status: :service_unavailable
+      end
+
+      def update_defaults
+        if params.key?(:enabled) || params.key?(:cohort_email_reply_to)
+          raise ArgumentError, "Save email authoring defaults separately from email activation settings"
+        end
+
+        updates = params[:defaults]
+        updates = updates.to_unsafe_h.to_h if updates.is_a?(ActionController::Parameters)
+        result = with_school_membership_lock(current_school_context.role) do
+          setting = current_school_setting
+          unless setting&.persisted?
+            raise SchoolContext::Denied.new("Cohort email is off or unavailable", code: "cohort_email_unavailable")
+          end
+          setting.with_lock("FOR NO KEY UPDATE") do
+            unless CohortEmails::Gate.new(school, setting).enabled?
+              raise SchoolContext::Denied.new("Cohort email is off or unavailable", code: "cohort_email_unavailable")
+            end
+
+            update = CohortEmails::SchoolDefaults.new(setting.cohort_email_defaults).apply(updates)
+            if update != setting.cohort_email_defaults
+              setting.update!(cohort_email_defaults: update)
+              SchoolAuditLedger.record!(school_id: school.id, action: "cohort_email.defaults_updated",
+                subject_type: "SchoolSetting", subject_id: setting.id)
+            end
+            payload(setting).merge(defaults: CohortEmails::SchoolDefaults.new(setting.cohort_email_defaults).as_json)
+          end
+        end
+        render json: result
       end
 
       def platform_owner? = PlatformOwner.granted_to?(current_user)
