@@ -144,6 +144,7 @@ it('shows an empty state when Schedule setup is the only enabled section and has
 })
 
 async function withScheduleWorkspace(check: (container: HTMLDivElement) => void | Promise<void>) {
+  state.schoolSlug = 'example-school'
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
@@ -156,6 +157,7 @@ async function withScheduleWorkspace(check: (container: HTMLDivElement) => void 
   } finally {
     await act(async () => root.unmount())
     container.remove()
+    state.schoolSlug = undefined
     state.features = {}
   }
 }
