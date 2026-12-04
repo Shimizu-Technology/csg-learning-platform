@@ -9,9 +9,10 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
       { "sub" => token, "email" => user.email, "iss" => "https://test.clerk.invalid" }
     end
 
-    @legacy = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    @legacy = School.csg
     @school = School.create!(slug: "template-school", name: "Template School", time_zone: "America/Chicago")
-    @other = School.create!(slug: "other-template-school", name: "Other Template School", time_zone: "Pacific/Guam")
+    @other = School.create!(slug: "other-template-school", name: "Other Template School", time_zone: "Australia/Brisbane")
     ENV["ACTIVE_SCHOOL_SLUGS"] = [ @legacy.slug, @school.slug, @other.slug ].join(",")
     @admin = member(@school, :admin, "admin")
     @other.school_memberships.create!(user: @admin, role: :admin, state: :active)
@@ -274,7 +275,7 @@ class ClassTemplatesConcurrencyTest < ActiveSupport::TestCase
   setup do
     @previous_activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     ENV["ACTIVE_SCHOOL_SLUGS"] = "draft-race-school"
-    @school = School.create!(slug: "draft-race-school", name: "Draft Race School", time_zone: "Pacific/Guam")
+    @school = School.create!(slug: "draft-race-school", name: "Draft Race School", time_zone: "Australia/Brisbane")
     @actor = User.create!(email: "draft-race-admin@example.test", clerk_id: "draft-race-admin", role: :admin)
     @school.school_memberships.create!(user: @actor, role: :admin, state: :active)
     SchoolSetting.create!(school_id: @school.id, features: { "class_templates" => true })

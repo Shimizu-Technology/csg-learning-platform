@@ -31,6 +31,7 @@ require Rails.root.join("db/migrate/20261203010000_create_observer_acknowledgeme
 require Rails.root.join("db/migrate/20261203020000_create_attendance_records").to_s
 require Rails.root.join("db/migrate/20261204010100_add_cohort_email_settings").to_s
 require Rails.root.join("db/migrate/20261204010200_create_cohort_email_template_versions").to_s
+require Rails.root.join("db/migrate/20261204030100_create_class_templates").to_s
 require Rails.root.join("db/migrate/20261204132100_create_calendar_subscriptions").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
@@ -92,6 +93,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   def roll_back_school_ownership
     [
       CreateCalendarSubscriptions,
+      CreateClassTemplates,
       CreateCohortEmailTemplateVersions,
       AddCohortEmailSettings,
       CreateAttendanceRecords,

@@ -1,5 +1,7 @@
 class CreateClassTemplates < ActiveRecord::Migration[8.1]
-  def change
+  def up
+    set_timeouts
+
     create_table :class_templates do |t|
       t.references :school, null: false, foreign_key: true, index: false
       t.references :curriculum, null: false
@@ -40,5 +42,23 @@ class CreateClassTemplates < ActiveRecord::Migration[8.1]
         name: "cohort_setup_session_times"
     end
     add_foreign_key :cohort_setup_session_drafts, :cohorts, column: %i[school_id cohort_id], primary_key: %i[school_id id], on_delete: :cascade
+  end
+
+  def down
+    set_timeouts
+
+    drop_table :cohort_setup_session_drafts
+    remove_foreign_key :cohorts, :class_templates, column: %i[school_id class_template_id]
+    remove_check_constraint :cohorts, name: "class_template_cohort_school_required"
+    remove_column :cohorts, :class_setup_snapshot
+    remove_reference :cohorts, :class_template
+    drop_table :class_templates
+  end
+
+  private
+
+  def set_timeouts
+    execute "SET LOCAL lock_timeout = '2s'"
+    execute "SET LOCAL statement_timeout = '30s'"
   end
 end
