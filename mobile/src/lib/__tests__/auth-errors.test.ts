@@ -6,8 +6,8 @@ describe('authErrorMessage', () => {
       .toBe('That password is not correct. Please try again.');
   });
 
-  it('uses Clerk detail for an unmapped error and falls back safely', () => {
-    expect(authErrorMessage({ longMessage: 'Clerk detail' }, 'fallback')).toBe('Clerk detail');
+  it('keeps unknown Clerk details out of the UI', () => {
+    expect(authErrorMessage({ longMessage: 'Clerk detail' }, 'fallback')).toBe('fallback');
     expect(authErrorMessage(null, 'fallback')).toBe('fallback');
   });
 });

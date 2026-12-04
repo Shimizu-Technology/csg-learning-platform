@@ -1,8 +1,6 @@
 import { brand } from './brand'
 interface ClerkErrorShape {
   code?: string;
-  message?: string;
-  longMessage?: string;
   errors?: ClerkErrorShape[];
 }
 
@@ -23,9 +21,8 @@ function errorShape(error: unknown): ClerkErrorShape | null {
 export function authErrorMessage(error: unknown, fallback: string) {
   const outer = errorShape(error);
   const clerkError = outer?.errors?.[0] ?? outer;
-  if (!clerkError) return fallback;
-  if (clerkError.code && FRIENDLY_MESSAGES[clerkError.code]) return FRIENDLY_MESSAGES[clerkError.code];
-  return clerkError.longMessage || clerkError.message || fallback;
+  const code = clerkError?.code;
+  return code && Object.hasOwn(FRIENDLY_MESSAGES, code) ? FRIENDLY_MESSAGES[code] : fallback;
 }
 
 export function isAuthCancellation(error: unknown) {

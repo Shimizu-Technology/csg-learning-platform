@@ -2,7 +2,12 @@ import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
-jest.mock('@clerk/expo', () => ({ useSignIn: () => ({ signIn: {}, errors: { fields: {}, global: null }, fetchStatus: 'idle' }), useSSO: () => ({ startSSOFlow: jest.fn() }) }));
+const mockSignInState = {
+  signIn: { reload: jest.fn(), finalize: jest.fn(), status: null as string | null, createdSessionId: null as string | null },
+  errors: { fields: {}, global: null as { message: string }[] | null },
+  fetchStatus: 'idle',
+};
+jest.mock('@clerk/expo', () => ({ useSignIn: () => mockSignInState, useSSO: () => ({ startSSOFlow: jest.fn() }) }));
 jest.mock('expo-auth-session', () => ({ makeRedirectUri: () => 'csgconnect://oauth-callback' }));
 jest.mock('expo-web-browser', () => ({ maybeCompleteAuthSession: jest.fn() }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
@@ -36,4 +41,24 @@ describe('sign-in invitation help', () => {
 
     await waitFor(() => expect(screen.getByText('No email app opened. Email support@shimizu-technology.com and ask for a new invitation.')).toBeTruthy());
   });
+});
+
+it('opens a fresh screen after sign-out when Clerk still holds the previous attempt and error', () => {
+  const priorScreen = render(<SignIn />);
+  priorScreen.unmount();
+  const staleError = 'We were unable to complete a GET request for this Client. No sign in attempt was found. Please try again.';
+  mockSignInState.signIn.status = 'complete';
+  mockSignInState.signIn.createdSessionId = 'previous-session';
+  mockSignInState.errors.global = [{ message: staleError }];
+  try {
+    const screen = render(<SignIn />);
+    expect(screen.getByText('Welcome back')).toBeTruthy();
+    expect(screen.queryByText(staleError)).toBeNull();
+    expect(mockSignInState.signIn.reload).not.toHaveBeenCalled();
+    expect(mockSignInState.signIn.finalize).not.toHaveBeenCalled();
+  } finally {
+    mockSignInState.errors.global = null;
+    mockSignInState.signIn.status = null;
+    mockSignInState.signIn.createdSessionId = null;
+  }
 });

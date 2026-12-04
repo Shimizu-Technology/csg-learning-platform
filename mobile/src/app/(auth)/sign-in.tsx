@@ -16,7 +16,7 @@ import {
   MailOpen,
   ShieldCheck,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -51,7 +51,7 @@ type VerificationStrategy = 'email_code' | 'phone_code' | 'totp';
 export default function SignIn() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
-  const { signIn, errors, fetchStatus } = useSignIn();
+  const { signIn, fetchStatus } = useSignIn();
   const { startSSOFlow } = useSSO();
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState<AuthStep>('methods');
@@ -65,9 +65,12 @@ export default function SignIn() {
   const [supportFallback, setSupportFallback] = useState(false);
   const [verificationStrategy, setVerificationStrategy] = useState<VerificationStrategy>('email_code');
 
+  const pendingOAuth = useRef<AbortController | null>(null);
+
+  useEffect(() => () => pendingOAuth.current?.abort(), []);
+
+  // Clerk's hook errors can outlive this screen. Each action owns its own error.
   const loading = socialLoading || fetchStatus === 'fetching';
-  const fieldError = errors.fields.identifier ?? errors.fields.password ?? errors.fields.code;
-  const visibleError = message ?? fieldError?.longMessage ?? fieldError?.message ?? errors.global?.[0]?.message ?? null;
   const emailValue = email.trim().toLowerCase();
 
   const heading = useMemo(() => {
@@ -126,6 +129,9 @@ export default function SignIn() {
   }
 
   async function handleGoogleSignIn() {
+    pendingOAuth.current?.abort();
+    const attempt = new AbortController();
+    pendingOAuth.current = attempt;
     setSocialLoading(true);
     setMessage(null);
     try {
@@ -133,6 +139,8 @@ export default function SignIn() {
         strategy: 'oauth_google',
         redirectUrl: OAUTH_REDIRECT_URL,
       });
+
+      if (attempt.signal.aborted) return;
 
       if (result.createdSessionId && result.setActive) {
         await result.setActive({ session: result.createdSessionId });
@@ -143,11 +151,14 @@ export default function SignIn() {
         setMessage('Google sign-in did not finish. Please try again or use your email and password.');
       }
     } catch (error) {
-      if (!isAuthCancellation(error)) {
+      if (!attempt.signal.aborted && !isAuthCancellation(error)) {
         setMessage(authErrorMessage(error, 'Google sign-in is unavailable right now. Please try again or use email.'));
       }
     } finally {
-      setSocialLoading(false);
+      if (!attempt.signal.aborted) {
+        pendingOAuth.current = null;
+        setSocialLoading(false);
+      }
     }
   }
 
@@ -306,10 +317,10 @@ export default function SignIn() {
             <Text style={styles.cardTitle}>{heading}</Text>
             <Text style={styles.cardCopy}>{description}</Text>
 
-            {visibleError && (
+            {message && (
               <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
                 <AlertCircle color={c.status.danger.fg} size={18} />
-                <Text style={styles.errorText}>{visibleError}</Text>
+                <Text style={styles.errorText}>{message}</Text>
               </View>
             )}
 

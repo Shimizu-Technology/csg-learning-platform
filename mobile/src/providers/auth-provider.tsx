@@ -40,7 +40,11 @@ export function ClerkAuthProvider({ children }: PropsWithChildren) {
     subject: userId ?? null,
     demo: false,
     getToken: stableGetToken,
-    signOut: async () => { await clerk.signOut(); },
+    signOut: async () => {
+      await clerk.signOut();
+      clerk.client?.resetSignIn();
+      clerk.client?.resetSignUp();
+    },
   }), [clerk, isLoaded, isSignedIn, stableGetToken, userId]);
   return <CsgAuthContext.Provider value={value}>{children}</CsgAuthContext.Provider>;
 }
