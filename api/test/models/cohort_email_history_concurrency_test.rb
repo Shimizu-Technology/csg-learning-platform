@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 require_relative "../support/row_lock_race_helpers"
 
 class CohortEmailHistoryConcurrencyTest < ActiveSupport::TestCase
@@ -45,6 +46,26 @@ class CohortEmailHistoryConcurrencyTest < ActiveSupport::TestCase
 
     assert_instance_of ActiveRecord::RecordNotUnique, Timeout.timeout(30) { contender.value }
     assert_equal [ first.id ], CohortEmailScheduleRevision.active.where(cohort_id: @cohort.id).pluck(:id)
+  end
+
+  test "history committed after the deletion check prevents dependent cleanup" do
+    workspace = Workspace.find_or_create_for_cohort!(@cohort)
+    revision_id = nil
+    check_before_concurrent_insert = lambda do
+      revision_id = on_second_connection { CohortEmailScheduleRevision.create!(revision_attributes(number: 1)).id }
+      false
+    end
+
+    Cohort.transaction do
+      @cohort.stub(:deletion_history?, check_before_concurrent_insert) do
+        assert_equal false, @cohort.destroy
+      end
+      assert @cohort.errors.of_kind?(:base, :retained_history)
+      assert_equal workspace.id, @cohort.workspace.id
+      assert_not_empty @cohort.channels
+      assert Cohort.exists?(@cohort.id)
+      assert CohortEmailScheduleRevision.exists?(revision_id)
+    end
   end
 
   test "concurrent confirmations return the same occurrence and leave the losing transaction usable" do
