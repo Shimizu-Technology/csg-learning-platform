@@ -1295,7 +1295,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "CSG retains feature overrides and honors activation-only settings" do
+  test "CSG retains feature overrides and gates activation-only school switches" do
     overrides = FeatureSwitches::DEFAULTS.transform_values { |value| !value }
     SchoolSetting.current.update!(school_id: @csg.id, features: overrides)
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
@@ -1305,7 +1305,7 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     csg = SchoolContext.resolve(user: @admin, selector: "csg")
     get "/api/v1/feature_settings", headers: auth(@admin, "csg")
     assert_response :ok
-    scoped = FeatureSwitches.for_setting(SchoolSetting.for_context(csg))
+    scoped = SchoolContext::Request.set(context: csg) { FeatureSwitches.for_setting(SchoolSetting.for_context(csg)) }
     by_school_id = FeatureSwitches.for_school_id(@csg.id)
     FeatureSwitches::KEYS.each do |key|
       expected = overrides.fetch(key)
