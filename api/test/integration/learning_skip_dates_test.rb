@@ -539,6 +539,21 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
       )
       assert_equal Date.new(2027, 3, 15), bounds[:effective_first_slot_date]
       assert_equal Date.new(2027, 3, 17), bounds[:effective_last_slot_date]
+
+      by_id_bounds = CohortLearningDateLookup.effective_module_slot_bounds(
+        module_id: @mod.id,
+        cohort: @cohort,
+        adjustments: facts
+      )
+      assert_equal bounds, by_id_bounds
+
+      assert_raises(ArgumentError) do
+        CohortLearningDateLookup.effective_module_slot_bounds(module_id: @mod.id, adjustments: facts)
+      end
+
+      assert_raises(ArgumentError) do
+        CohortLearningDateLookup.effective_module_slot_bounds(module_id: -1, cohort: @cohort, adjustments: facts)
+      end
     end
   end
 
@@ -587,6 +602,106 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
       assert_equal "past_skip_date_locked", response.parsed_body["code"]
       assert LearningSkipDate.exists?(skip_id)
     end
+  end
+
+  test "archived cohort from an earlier term with frozen facts does not block removing an unrelated past holiday" do
+    march_skip_id = nil
+    july_skip_id = nil
+
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-16", label: "Spring Holiday" },
+            { skip_on: "2027-07-04", label: "July Holiday" }
+          ]
+        },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-16", label: "Spring Holiday" },
+            { skip_on: "2027-07-04", label: "July Holiday" }
+          ],
+          fingerprint: preview["fingerprint"]
+        },
+        as: :json
+      assert_response :ok
+      by_date = response.parsed_body["skip_dates"].index_by { |row| row["skip_on"] }
+      march_skip_id = by_date.fetch("2027-03-16").fetch("id")
+      july_skip_id = by_date.fetch("2027-07-04").fetch("id")
+    end
+
+    # Materialize frozen_at on @cohort's March adjustments in April before archiving @cohort.
+    travel_to Time.utc(2027, 4, 15, 12, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-09-06", label: "Autumn Holiday" } ] },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-09-06", label: "Autumn Holiday" } ], fingerprint: preview["fingerprint"] },
+        as: :json
+      assert_response :ok
+    end
+
+    assert CohortLearningDateAdjustment.where(cohort_id: @cohort.id).where.not(frozen_at: nil).exists?
+    @cohort.update!(status: :archived)
+    @self_paced.update!(status: :archived)
+
+    # In August, removing the unused July holiday succeeds, while removing the March holiday that shifted @cohort is still refused.
+    travel_to Time.utc(2027, 8, 1, 12, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ july_skip_id ] },
+        as: :json
+      assert_response :ok
+      remove_preview = response.parsed_body
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ july_skip_id ], fingerprint: remove_preview["fingerprint"] },
+        as: :json
+      assert_response :ok
+      assert_not LearningSkipDate.exists?(july_skip_id)
+      assert LearningSkipDate.exists?(march_skip_id)
+
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ march_skip_id ] },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "past_skip_date_locked", response.parsed_body["code"]
+    end
+  end
+
+  test "apply renders 409 busy when lock acquisition retries are exhausted" do
+    original_new = LearningSkipDateBatchService.method(:new)
+    LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|
+      service = original_new.call(**kwargs)
+      service.define_singleton_method(:lock_batch_resources!) { |**_lock_kwargs| raise LearningSkipDateBatchService::LockRetryNeeded }
+      service
+    end
+
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-16", label: "Spring Holiday" } ], fingerprint: "any" },
+        as: :json
+      assert_response :conflict
+      assert_equal "busy", response.parsed_body["code"]
+      assert_equal 0, LearningSkipDate.count
+    end
+  ensure
+    LearningSkipDateBatchService.define_singleton_method(:new, original_new) if original_new
   end
 
   private

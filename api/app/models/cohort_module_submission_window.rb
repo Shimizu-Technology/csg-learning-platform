@@ -7,6 +7,8 @@ class CohortModuleSubmissionWindow < ApplicationRecord
   belongs_to :created_by, class_name: "User", optional: true
   belongs_to :updated_by, class_name: "User", optional: true
 
+  before_create :lock_parent_cohort_for_insert, prepend: true
+
   validates :week_number, numericality: { only_integer: true, greater_than: 0 }
   validates :week_number, uniqueness: { scope: [ :cohort_id, :module_id ] }
   validate :week_number_within_module
@@ -27,6 +29,12 @@ class CohortModuleSubmissionWindow < ApplicationRecord
   end
 
   private
+
+  def lock_parent_cohort_for_insert
+    return if cohort_id.blank?
+
+    Cohort.where(id: cohort_id).lock("FOR NO KEY UPDATE").pick(:id)
+  end
 
   def week_number_within_module
     return if week_number.blank? || curriculum_module.blank?

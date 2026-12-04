@@ -59,8 +59,12 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
     finish_test_threads(@threads)
+    ContentRedirect.where(school_id: @school&.id).delete_all
+    CurriculumCopy.where(school_id: @school&.id).delete_all
+    ActivityEvent.where(cohort_id: Cohort.where(school_id: @school&.id).select(:id)).delete_all
     CohortLearningDateAdjustment.where(school_id: @school&.id).delete_all
     LearningSkipDate.where(school_id: @school&.id).delete_all
+    CohortModuleSubmissionWindow.where(school_id: @school&.id).delete_all
     CohortModuleSchedule.where(school_id: @school&.id).delete_all
     Cohort.where(school_id: @school&.id).delete_all
     Lesson.where(school_id: @school&.id).delete_all
@@ -87,7 +91,7 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
     release = Queue.new
 
     lesson_writer = Thread.new do
-      ActiveRecord::Base.with_connection do |connection|
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         # Mirrors Api::V1::LessonsController#update (`@lesson.with_lock`)
         lesson = Lesson.find(@lesson1.id)
         lesson.with_lock do
@@ -102,7 +106,7 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
     holder_pid = Timeout.timeout(10) { holding.pop }
 
     applier = Thread.new do
-      ActiveRecord::Base.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
         begin
           School.find(@school.id).with_lock("FOR NO KEY UPDATE") do
@@ -146,7 +150,7 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
     release_apply = Queue.new
 
     applier = Thread.new do
-      ActiveRecord::Base.with_connection do |connection|
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
         apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
         service = LearningSkipDateBatchService.new(context: apply_context)
         service.define_singleton_method(:compute_fingerprint) do |**kwargs|
@@ -171,7 +175,7 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
     applier_pid = Timeout.timeout(10) { after_fingerprint.pop }
 
     lesson_writer = Thread.new do
-      ActiveRecord::Base.with_connection do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         lesson = Lesson.find(@lesson1.id)
         lesson.with_lock do
           lesson.update!(release_day: 2)
@@ -189,5 +193,454 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
     assert_equal :updated, Timeout.timeout(30) { lesson_writer.value }
     assert_equal 1, LearningSkipDate.where(school_id: @school.id).count
     assert_equal 2, @lesson1.reload.release_day
+  end
+
+  test "apply holds module lock across fingerprint verification so concurrent lesson insert into a new slot cannot slip through" do
+    add_payload = [ { "skip_on" => @future_monday.iso8601, "label" => "Holiday" } ]
+
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    preview = LearningSkipDateBatchService.new(context: context).preview(add: add_payload)
+
+    after_fingerprint = Queue.new
+    release_apply = Queue.new
+
+    applier = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+        apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
+        service = LearningSkipDateBatchService.new(context: apply_context)
+        service.define_singleton_method(:compute_fingerprint) do |**kwargs|
+          fp = super(**kwargs)
+          after_fingerprint << connection.select_value("SELECT pg_backend_pid()").to_i
+          release_apply.pop
+          fp
+        end
+
+        School.find(@school.id).with_lock("FOR NO KEY UPDATE") do
+          service.apply!(
+            add: add_payload,
+            fingerprint: preview[:fingerprint],
+            cutoff_date: preview[:cutoff_date],
+            actor: @admin
+          )
+        end
+      end
+      :applied
+    end
+    @threads << applier
+    applier_pid = Timeout.timeout(10) { after_fingerprint.pop }
+
+    # Mirrors LessonsController#create inserting a published lesson into a brand-new slot (release_day 2).
+    lesson_creator = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        mod = CurriculumModule.find(@mod.id)
+        mod.all_lessons.create!(
+          title: "Inserted Slot",
+          position: 0,
+          release_day: 2,
+          published: true
+        )
+      end
+      :created
+    end
+    @threads << lesson_creator
+
+    wait_for_lock_waiters(applier_pid, workers: [ lesson_creator ])
+    release_apply << true
+
+    assert_equal :applied, Timeout.timeout(30) { applier.value }
+    assert_equal :created, Timeout.timeout(30) { lesson_creator.value }
+    assert_equal 1, LearningSkipDate.where(school_id: @school.id).count
+    assert Lesson.where(module_id: @mod.id, release_day: 2).exists?
+  end
+
+  test "apply waits on concurrent lesson insert lock and refuses as stale with zero writes" do
+    add_payload = [ { "skip_on" => @future_monday.iso8601, "label" => "Holiday" } ]
+
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    preview = LearningSkipDateBatchService.new(context: context).preview(add: add_payload)
+
+    holding = Queue.new
+    release = Queue.new
+
+    lesson_creator = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+        ApplicationRecord.transaction do
+          mod = CurriculumModule.find(@mod.id)
+          mod.all_lessons.create!(
+            title: "Inserted Slot Before Apply",
+            position: 0,
+            release_day: 2,
+            published: true
+          )
+          holding << connection.select_value("SELECT pg_backend_pid()").to_i
+          release.pop
+        end
+      end
+      :created
+    end
+    @threads << lesson_creator
+    holder_pid = Timeout.timeout(10) { holding.pop }
+
+    applier = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
+        begin
+          School.find(@school.id).with_lock("FOR NO KEY UPDATE") do
+            LearningSkipDateBatchService.new(context: apply_context).apply!(
+              add: add_payload,
+              fingerprint: preview[:fingerprint],
+              cutoff_date: preview[:cutoff_date],
+              actor: @admin
+            )
+          end
+          :applied
+        rescue LearningSkipDateBatchService::StalePreviewError => e
+          e
+        end
+      end
+    end
+    @threads << applier
+
+    wait_for_lock_waiters(holder_pid, workers: [ applier ])
+    release << true
+
+    assert_equal :created, Timeout.timeout(30) { lesson_creator.value }
+    apply_result = Timeout.timeout(30) { applier.value }
+
+    assert_instance_of LearningSkipDateBatchService::StalePreviewError, apply_result
+    assert_equal 0, LearningSkipDate.where(school_id: @school.id).count
+    assert_equal 0, CohortLearningDateAdjustment.where(school_id: @school.id).count
+    slot_days = apply_result.preview[:cohorts].first[:modules].first[:slots].map { |s| s[:release_day] }
+    assert_includes slot_days, 2, "fresh preview in stale response must include the newly inserted slot"
+  end
+
+  test "apply holds cohort lock across fingerprint verification so concurrent CohortModuleSchedule insert cannot slip through" do
+    cohort_c = Cohort.create!(
+      curriculum: @curriculum, school_id: @school.id, name: "Cohort C",
+      start_date: @future_monday, end_date: @future_monday + 45,
+      status: :upcoming, course_delivery: "program"
+    )
+    add_payload = [ { "skip_on" => @future_monday.iso8601, "label" => "Holiday" } ]
+
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    preview = LearningSkipDateBatchService.new(context: context).preview(add: add_payload)
+
+    after_fingerprint = Queue.new
+    release_apply = Queue.new
+
+    applier = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+        apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
+        service = LearningSkipDateBatchService.new(context: apply_context)
+        service.define_singleton_method(:compute_fingerprint) do |**kwargs|
+          fp = super(**kwargs)
+          after_fingerprint << connection.select_value("SELECT pg_backend_pid()").to_i
+          release_apply.pop
+          fp
+        end
+
+        School.find(@school.id).with_lock("FOR NO KEY UPDATE") do
+          service.apply!(
+            add: add_payload,
+            fingerprint: preview[:fingerprint],
+            cutoff_date: preview[:cutoff_date],
+            actor: @admin
+          )
+        end
+      end
+      :applied
+    end
+    @threads << applier
+    applier_pid = Timeout.timeout(10) { after_fingerprint.pop }
+
+    schedule_creator = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        CohortModuleSchedule.create!(
+          cohort_id: cohort_c.id,
+          module_id: @mod.id,
+          start_date: @future_monday + 7,
+          school_id: @school.id,
+          curriculum_id: @curriculum.id
+        )
+      end
+      :created
+    end
+    @threads << schedule_creator
+
+    wait_for_lock_waiters(applier_pid, workers: [ schedule_creator ])
+    release_apply << true
+
+    assert_equal :applied, Timeout.timeout(30) { applier.value }
+    assert_equal :created, Timeout.timeout(30) { schedule_creator.value }
+  end
+
+  test "apply with Rails query caching enabled refuses as stale after a concurrent curriculum copy instead of writing old-curriculum adjustments" do
+    add_payload = [ { "skip_on" => @future_monday.iso8601, "label" => "Holiday" } ]
+
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    preview = LearningSkipDateBatchService.new(context: context).preview(cohort_id: @cohort_a.id, add: add_payload)
+
+    cohort_read = Queue.new
+    copy_done = Queue.new
+
+    applier = Thread.new do
+      my_thread = Thread.current
+      paused_once = false
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        ActiveRecord::Base.cache do
+          apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
+          # Mirror an HTTP request where the cohort row is read under Rails QueryCache before locks are taken.
+          apply_context.cohorts.find(@cohort_a.id)
+
+          callback = lambda do |*, payload|
+            next unless Thread.current == my_thread
+            next if paused_once
+            sql = payload[:sql].to_s
+            next unless sql.include?('FROM "cohorts"') && !sql.include?("FOR NO KEY UPDATE") && !sql.include?("DISTINCT")
+
+            paused_once = true
+            cohort_read << true
+            copy_done.pop
+          end
+
+          ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+            begin
+              LearningSkipDateBatchService.new(context: apply_context).apply!(
+                cohort_id: @cohort_a.id,
+                add: add_payload,
+                fingerprint: preview[:fingerprint],
+                cutoff_date: preview[:cutoff_date],
+                actor: @admin
+              ) { |&attempt| School.find(@school.id).with_lock("FOR NO KEY UPDATE", &attempt) }
+              :applied
+            rescue LearningSkipDateBatchService::StalePreviewError => e
+              e
+            end
+          end
+        end
+      end
+    end
+    @threads << applier
+
+    Timeout.timeout(10) { cohort_read.pop }
+
+    copy_result = nil
+    copier = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        copy_context = SchoolContext.resolve(user: @admin, selector: @slug)
+        copy_result = CurriculumCopyForCohort.new(
+          cohort: Cohort.find(@cohort_a.id),
+          user: @admin,
+          source_curriculum_id: @curriculum.id,
+          context: copy_context
+        ).copy!
+      end
+      :copied
+    end
+    @threads << copier
+
+    assert_equal :copied, Timeout.timeout(30) { copier.value }
+    copy_done << true
+
+    apply_result = Timeout.timeout(30) { applier.value }
+    assert_instance_of LearningSkipDateBatchService::StalePreviewError, apply_result,
+      "apply must refuse with StalePreviewError when curriculum copy commits under query caching"
+    assert_equal 0, LearningSkipDate.where(school_id: @school.id).count
+    assert_equal 0, CohortLearningDateAdjustment.where(school_id: @school.id).count
+
+    fresh_lesson_ids = apply_result.preview[:cohorts].sole[:modules].sole[:lessons].map { |l| l[:lesson_id] }.sort
+    copied_lesson_ids = copy_result.lesson_ids.values.map(&:to_i).sort
+    assert_equal copied_lesson_ids, fresh_lesson_ids,
+      "fresh preview must reference the copied curriculum's lessons, not the old curriculum's"
+  end
+
+  test "apply restarts lock acquisition without deadlocking when CurriculumCopyForCohort moves a cohort onto a new curriculum" do
+    add_payload = [ { "skip_on" => @future_monday.iso8601, "label" => "Holiday" } ]
+
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    preview = LearningSkipDateBatchService.new(context: context).preview(add: add_payload)
+
+    after_initial_curricula = Queue.new
+    release_for_locks = Queue.new
+    applier_holds_cohorts = Queue.new
+    release_after_cohorts = Queue.new
+
+    applier = Thread.new do
+      my_thread = Thread.current
+      paused_initial = false
+      paused_cohorts = false
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+        apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
+        callback = lambda do |*, payload|
+          next unless Thread.current == my_thread
+          sql = payload[:sql].to_s
+          if !paused_initial && sql.include?("DISTINCT") && sql.include?('"curriculum_id"') && sql.include?('FROM "cohorts"')
+            paused_initial = true
+            after_initial_curricula << true
+            release_for_locks.pop
+          elsif paused_initial && !paused_cohorts && sql.include?('FROM "cohorts"') && sql.include?("FOR NO KEY UPDATE")
+            paused_cohorts = true
+            applier_holds_cohorts << connection.select_value("SELECT pg_backend_pid()").to_i
+            release_after_cohorts.pop
+          end
+        end
+
+        ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+          begin
+            LearningSkipDateBatchService.new(context: apply_context).apply!(
+              add: add_payload,
+              fingerprint: preview[:fingerprint],
+              cutoff_date: preview[:cutoff_date],
+              actor: @admin
+            ) { |&attempt| School.find(@school.id).with_lock("FOR NO KEY UPDATE", &attempt) }
+            :applied
+          rescue LearningSkipDateBatchService::StalePreviewError => e
+            e
+          end
+        end
+      end
+    end
+    @threads << applier
+
+    Timeout.timeout(10) { after_initial_curricula.pop }
+
+    # Copy #1 moves @cohort_b off @curriculum onto its own curriculum (c2),
+    # then share c2 with another cohort so copy #2 can lock c2 FOR UPDATE and
+    # request @cohort_b FOR NO KEY UPDATE.
+    c2_id = nil
+    ActiveRecord::Base.with_connection do
+      copy_context = SchoolContext.resolve(user: @admin, selector: @slug)
+      first_copy = CurriculumCopyForCohort.new(
+        cohort: Cohort.find(@cohort_b.id),
+        user: @admin,
+        source_curriculum_id: @curriculum.id,
+        context: copy_context
+      ).copy!
+      c2_id = first_copy.copy.copy_curriculum_id
+      Cohort.create!(
+        curriculum_id: c2_id, school_id: @school.id, name: "Cohort B2",
+        start_date: @future_monday, end_date: @future_monday + 45,
+        status: :upcoming, course_delivery: "program"
+      )
+    end
+
+    copier_holds_c2 = Queue.new
+    release_copier = Queue.new
+
+    copier = Thread.new do
+      my_thread = Thread.current
+      paused_c2 = false
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        copy_context = SchoolContext.resolve(user: @admin, selector: @slug)
+        callback = lambda do |*, payload|
+          next unless Thread.current == my_thread
+          next if paused_c2
+          sql = payload[:sql].to_s
+          next unless sql.include?('FROM "curricula"') && sql.include?("FOR UPDATE")
+
+          paused_c2 = true
+          copier_holds_c2 << true
+          release_copier.pop
+        end
+
+        ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+          CurriculumCopyForCohort.new(
+            cohort: Cohort.find(@cohort_b.id),
+            user: @admin,
+            source_curriculum_id: c2_id,
+            context: copy_context
+          ).copy!
+        end
+      end
+      :copied
+    end
+    @threads << copier
+
+    Timeout.timeout(10) { copier_holds_c2.pop }
+
+    # Let applier lock C1 FOR SHARE and lock cohorts (@cohort_a, @cohort_b, Cohort B2) FOR NO KEY UPDATE.
+    release_for_locks << true
+    applier_pid = Timeout.timeout(10) { applier_holds_cohorts.pop }
+
+    # Now let copier request @cohort_b FOR NO KEY UPDATE while holding C2 FOR UPDATE.
+    release_copier << true
+    wait_for_lock_waiters(applier_pid, workers: [ copier ])
+
+    # Release applier: without restart-from-scratch it requests C2 FOR SHARE while holding @cohort_b -> deadlock.
+    release_after_cohorts << true
+
+    assert_equal :copied, Timeout.timeout(30) { copier.value },
+      "CurriculumCopyForCohort must finish cleanly without deadlocking against apply"
+    apply_result = Timeout.timeout(30) { applier.value }
+    assert_instance_of LearningSkipDateBatchService::StalePreviewError, apply_result,
+      "apply must restart lock acquisition cleanly and refuse the stale preview with zero writes"
+    assert_equal 0, LearningSkipDate.where(school_id: @school.id).count
+    assert_equal 0, CohortLearningDateAdjustment.where(school_id: @school.id).count
+    assert_not_equal c2_id, @cohort_b.reload.curriculum_id
+  end
+
+  test "apply aborts cleanly with BusyError after MAX_LOCK_ATTEMPTS when cohorts keep switching curricula" do
+    add_payload = [ { "skip_on" => @future_monday.iso8601, "label" => "Holiday" } ]
+
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    preview = LearningSkipDateBatchService.new(context: context).preview(cohort_id: @cohort_a.id, add: add_payload)
+
+    attempts = 0
+    attempt_ready = Queue.new
+    release_attempt = Queue.new
+
+    applier = Thread.new do
+      my_thread = Thread.current
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        apply_context = SchoolContext.resolve(user: @admin, selector: @slug)
+        callback = lambda do |*, payload|
+          next unless Thread.current == my_thread
+          sql = payload[:sql].to_s
+          next unless sql.include?("DISTINCT") && sql.include?('"curriculum_id"') && sql.include?('FROM "cohorts"')
+
+          attempts += 1
+          attempt_ready << attempts
+          release_attempt.pop
+        end
+
+        ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+          begin
+            LearningSkipDateBatchService.new(context: apply_context).apply!(
+              cohort_id: @cohort_a.id,
+              add: add_payload,
+              fingerprint: preview[:fingerprint],
+              cutoff_date: preview[:cutoff_date],
+              actor: @admin
+            ) { |&attempt| School.find(@school.id).with_lock("FOR NO KEY UPDATE", &attempt) }
+            :applied
+          rescue LearningSkipDateBatchService::BusyError => e
+            e
+          end
+        end
+      end
+    end
+    @threads << applier
+
+    # On each attempt, move @cohort_a to a newly created curriculum before apply locks the cohort.
+    LearningSkipDateBatchService::MAX_LOCK_ATTEMPTS.times do |idx|
+      seen_attempt = Timeout.timeout(10) { attempt_ready.pop }
+      assert_equal idx + 1, seen_attempt
+
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        next_curriculum = Curriculum.create!(name: "Moved Core #{idx} #{@slug}", school_id: @school.id)
+        CohortModuleSchedule.where(cohort_id: @cohort_a.id).delete_all
+        Cohort.where(id: @cohort_a.id).update_all(curriculum_id: next_curriculum.id)
+      end
+
+      release_attempt << true
+    end
+
+    apply_result = Timeout.timeout(30) { applier.value }
+    assert_instance_of LearningSkipDateBatchService::BusyError, apply_result
+    assert_equal "busy", apply_result.code
+    assert_equal :conflict, apply_result.status
+    assert_equal LearningSkipDateBatchService::MAX_LOCK_ATTEMPTS, attempts
+    assert_equal 0, LearningSkipDate.where(school_id: @school.id).count
+    assert_equal 0, CohortLearningDateAdjustment.where(school_id: @school.id).count
   end
 end

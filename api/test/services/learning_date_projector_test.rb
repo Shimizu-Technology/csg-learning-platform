@@ -439,4 +439,38 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
     assert_equal Date.new(2027, 3, 15), bounds[:effective_first_slot_date]
     assert_equal Date.new(2027, 3, 17), bounds[:effective_last_slot_date]
   end
+
+  test "CohortLearningDateLookup.effective_module_slot_bounds raises ArgumentError when nominal_slots and cohort context are omitted" do
+    tuesday_shifted = CohortLearningDateLookup::Fact.new(
+      schedule_item_key: "module:10:slot:1",
+      nominal_value: "2027-03-16",
+      effective_value: "2027-03-17",
+      frozen_at: nil
+    )
+
+    error = assert_raises(ArgumentError) do
+      CohortLearningDateLookup.effective_module_slot_bounds(
+        module_id: 10,
+        adjustments: { "module:10:slot:1" => tuesday_shifted }
+      )
+    end
+    assert_match(/nominal_slots|cohort/, error.message)
+
+    fake_module = Data.define(:id).new(id: 10)
+    assert_raises(ArgumentError) do
+      CohortLearningDateLookup.effective_module_slot_bounds(
+        curriculum_module: fake_module,
+        adjustments: { "module:10:slot:1" => tuesday_shifted }
+      )
+    end
+
+    assert_raises(ArgumentError) do
+      CohortLearningDateLookup.effective_module_slot_bounds(
+        module_id: 11,
+        curriculum_module: fake_module,
+        adjustments: {},
+        nominal_slots: {}
+      )
+    end
+  end
 end

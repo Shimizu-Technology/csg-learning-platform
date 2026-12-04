@@ -4,6 +4,8 @@ require "json"
 # Batch loader, preview projector, fingerprint verifier, and locked publisher
 # for school-wide holidays and cohort-specific learning skip dates (B1-01a).
 class LearningSkipDateBatchService
+  MAX_LOCK_ATTEMPTS = 3
+
   class Error < StandardError
     attr_reader :code, :status, :details
 
@@ -14,6 +16,17 @@ class LearningSkipDateBatchService
       @details = details
     end
   end
+
+  class BusyError < Error
+    def initialize(message = "Another schedule or curriculum change is in progress. Nothing was applied. Try again in a moment.")
+      super(message, code: "busy", status: :conflict)
+    end
+  end
+
+  # Internal signal to abort the current transaction and restart lock
+  # acquisition from scratch when a cohort changes curriculum before its
+  # lock is taken. Never escapes apply!.
+  class LockRetryNeeded < StandardError; end
 
   class FeatureDisabledError < Error
     def initialize(message = "Learning skip dates are turned off for this school.")
@@ -86,130 +99,177 @@ class LearningSkipDateBatchService
     build_preview(cohort_id: cohort_id, add: add, remove_ids: remove_ids, evaluated_at: @now)
   end
 
-  # Caller holds the school admin write lock (`with_school_admin_write`).
-  def apply!(cohort_id: nil, add: [], remove_ids: [], fingerprint:, cutoff_date: nil, confirm_conflicts: false, confirm_shortening: false, actor:)
-    ApplicationRecord.transaction do
-      setting = SchoolSetting.find_or_create_for_context!(@context)
-      setting.lock!
-      unless FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(setting, school_id: @school.id, school_slug: @school.slug))
-        raise FeatureDisabledError
-      end
-
-      scope_cohort = resolve_optional_cohort!(cohort_id)
-      normalized_add = normalize_adds(add, scope_cohort: scope_cohort)
-      normalized_remove_ids = normalize_remove_ids(remove_ids)
-
-      existing_skip_dates = load_school_skip_dates
-      removed_rows = resolve_removals!(existing_skip_dates, normalized_remove_ids, scope_cohort: scope_cohort)
-      affected_cohort_ids = affected_cohort_ids_for(scope_cohort: scope_cohort, adds: normalized_add, removed_rows: removed_rows)
-
-      lock_batch_resources!(scope_cohort: scope_cohort, affected_cohort_ids: affected_cohort_ids)
-
-      commit_time = Time.current.utc
-      @today = LearningCalendar.today(at: commit_time, school_id: @school.id)
-
-      fresh_preview, raw_projections = build_preview_with_raw(
-        cohort_id: scope_cohort&.id,
-        add: add,
-        remove_ids: remove_ids,
-        evaluated_at: commit_time
-      )
-
-      if fingerprint.blank? ||
-          !secure_fingerprint_match?(fresh_preview[:fingerprint], fingerprint.to_s) ||
-          (cutoff_date.present? && fresh_preview[:cutoff_date] != cutoff_date.to_s)
-        raise StalePreviewError.new(preview: fresh_preview)
-      end
-
-      if fresh_preview[:summary][:blocking_conflicts_count].positive?
-        raise BlockingConflictError
-      end
-
-      if fresh_preview[:requires_conflict_confirmation] && !confirm_conflicts
-        raise ConfirmationRequiredError.new(
-          "Review and confirm schedule conflicts before applying.",
-          code: "conflict_confirmation_required",
-          details: { conflicts: fresh_preview[:conflicts] }
-        )
-      end
-
-      if fresh_preview[:requires_shortening_confirmation] && !confirm_shortening
-        raise ConfirmationRequiredError.new(
-          "Confirm shortened learner deadlines before applying.",
-          code: "shortening_confirmation_required",
-          details: { shortening_warnings: fresh_preview[:shortening_warnings] }
-        )
-      end
-
-      if normalized_remove_ids.any?
-        LearningSkipDate.where(school_id: @school.id, id: normalized_remove_ids).delete_all
-      end
-
-      if normalized_add.any?
-        timestamp = commit_time
-        rows_to_insert = normalized_add.map do |item|
-          {
-            school_id: @school.id,
-            cohort_id: item[:cohort_id],
-            skip_on: item[:skip_on],
-            label: item[:label],
-            created_by_id: actor.id,
-            created_at: timestamp,
-            updated_at: timestamp
-          }
-        end
-        LearningSkipDate.insert_all!(rows_to_insert)
-      end
-
-      adjustment_rows = []
-      raw_projections.each do |proj|
-        next unless proj[:eligible]
-
-        proj[:adjustments].each do |adj|
-          adjustment_rows << {
-            school_id: @school.id,
-            cohort_id: proj[:cohort_id],
-            schedule_item_key: adj[:schedule_item_key],
-            nominal_value: adj[:nominal_value],
-            effective_value: adj[:effective_value],
-            frozen_at: adj[:frozen_at],
-            created_at: commit_time,
-            updated_at: commit_time
-          }
+  # Acquires row locks in canonical order (School -> SchoolSetting -> Curricula ->
+  # Cohorts -> Modules -> Lessons -> Schedules -> Windows) inside a transaction.
+  # When a transaction_wrapper block (e.g., `with_school_admin_write`) is given,
+  # each retry attempt opens and aborts its own top-level transaction.
+  def apply!(cohort_id: nil, add: [], remove_ids: [], fingerprint:, cutoff_date: nil, confirm_conflicts: false, confirm_shortening: false, actor:, &transaction_wrapper)
+    attempts = 0
+    begin
+      attempts += 1
+      run_attempt = proc do
+        ActiveRecord::Base.uncached do
+          apply_once!(
+            cohort_id: cohort_id,
+            add: add,
+            remove_ids: remove_ids,
+            fingerprint: fingerprint,
+            cutoff_date: cutoff_date,
+            confirm_conflicts: confirm_conflicts,
+            confirm_shortening: confirm_shortening,
+            actor: actor
+          )
         end
       end
 
-      if adjustment_rows.any?
-        CohortLearningDateAdjustment.upsert_all(
-          adjustment_rows,
-          unique_by: :idx_cohort_learning_date_adjustments_cohort_item,
-          update_only: %i[nominal_value effective_value frozen_at]
-        )
-      end
-
-      persisted_skip_dates = load_school_skip_dates
-      visible_skip_dates = if scope_cohort
-        persisted_skip_dates.select { |row| row.cohort_id.nil? || row.cohort_id == scope_cohort.id }
+      if transaction_wrapper
+        transaction_wrapper.call(&run_attempt)
       else
-        persisted_skip_dates
+        ApplicationRecord.transaction(requires_new: true, &run_attempt)
       end
+    rescue LockRetryNeeded
+      retry if attempts < MAX_LOCK_ATTEMPTS
 
-      {
-        applied_at: commit_time.iso8601,
-        applied_adjustments_count: adjustment_rows.size,
-        feature_enabled: true,
-        school_time_zone: @school_time_zone,
-        today: @today.iso8601,
-        skip_dates: visible_skip_dates.map { |row| serialize_skip_date(row) },
-        cohorts: fresh_preview[:cohorts],
-        summary: fresh_preview[:summary],
-        conflicts: fresh_preview[:conflicts],
-        shortening_warnings: fresh_preview[:shortening_warnings]
-      }
+      raise BusyError
+    rescue ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
+      raise BusyError
     end
   end
 
   private
+
+  def apply_once!(cohort_id:, add:, remove_ids:, fingerprint:, cutoff_date:, confirm_conflicts:, confirm_shortening:, actor:)
+    setting = SchoolSetting.find_or_create_for_context!(@context)
+    setting.lock!
+    unless FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(setting, school_id: @school.id, school_slug: @school.slug))
+      raise FeatureDisabledError
+    end
+
+    @school_time_zone = LearningCalendar.time_zone(school_id: @school.id)
+    @today = LearningCalendar.today(at: Time.current.utc, school_id: @school.id)
+
+    prelim_cohort = resolve_optional_cohort!(cohort_id)
+    prelim_adds = normalize_adds(add, scope_cohort: prelim_cohort)
+    prelim_remove_ids = normalize_remove_ids(remove_ids)
+
+    prelim_skip_dates = load_school_skip_dates
+    prelim_removed_rows = resolve_removals!(prelim_skip_dates, prelim_remove_ids, scope_cohort: prelim_cohort)
+    affected_cohort_ids = affected_cohort_ids_for(scope_cohort: prelim_cohort, adds: prelim_adds, removed_rows: prelim_removed_rows)
+
+    locked_cohorts, locked_curriculum_ids = lock_batch_resources!(
+      scope_cohort_id: prelim_cohort&.id,
+      affected_cohort_ids: affected_cohort_ids
+    )
+    locked_scope_cohort = if prelim_cohort
+      locked_cohorts.find { |cohort| cohort.id == prelim_cohort.id } ||
+        raise(ActiveRecord::RecordNotFound, "Couldn't find Cohort with 'id'=#{prelim_cohort.id}")
+    end
+
+    commit_time = Time.current.utc
+    @today = LearningCalendar.today(at: commit_time, school_id: @school.id)
+
+    fresh_preview, raw_projections, normalized_add, normalized_remove_ids = build_preview_with_raw(
+      cohort_id: locked_scope_cohort&.id,
+      add: add,
+      remove_ids: remove_ids,
+      evaluated_at: commit_time,
+      locked_cohorts: locked_cohorts,
+      locked_scope_cohort: locked_scope_cohort,
+      locked_curriculum_ids: locked_curriculum_ids
+    )
+
+    if fingerprint.blank? ||
+        !secure_fingerprint_match?(fresh_preview[:fingerprint], fingerprint.to_s) ||
+        (cutoff_date.present? && fresh_preview[:cutoff_date] != cutoff_date.to_s)
+      raise StalePreviewError.new(preview: fresh_preview)
+    end
+
+    if fresh_preview[:summary][:blocking_conflicts_count].positive?
+      raise BlockingConflictError
+    end
+
+    if fresh_preview[:requires_conflict_confirmation] && !confirm_conflicts
+      raise ConfirmationRequiredError.new(
+        "Review and confirm schedule conflicts before applying.",
+        code: "conflict_confirmation_required",
+        details: { conflicts: fresh_preview[:conflicts] }
+      )
+    end
+
+    if fresh_preview[:requires_shortening_confirmation] && !confirm_shortening
+      raise ConfirmationRequiredError.new(
+        "Confirm shortened learner deadlines before applying.",
+        code: "shortening_confirmation_required",
+        details: { shortening_warnings: fresh_preview[:shortening_warnings] }
+      )
+    end
+
+    if normalized_remove_ids.any?
+      LearningSkipDate.where(school_id: @school.id, id: normalized_remove_ids).delete_all
+    end
+
+    if normalized_add.any?
+      timestamp = commit_time
+      rows_to_insert = normalized_add.map do |item|
+        {
+          school_id: @school.id,
+          cohort_id: item[:cohort_id],
+          skip_on: item[:skip_on],
+          label: item[:label],
+          created_by_id: actor.id,
+          created_at: timestamp,
+          updated_at: timestamp
+        }
+      end
+      LearningSkipDate.insert_all!(rows_to_insert)
+    end
+
+    adjustment_rows = []
+    raw_projections.each do |proj|
+      next unless proj[:eligible]
+
+      proj[:adjustments].each do |adj|
+        adjustment_rows << {
+          school_id: @school.id,
+          cohort_id: proj[:cohort_id],
+          schedule_item_key: adj[:schedule_item_key],
+          nominal_value: adj[:nominal_value],
+          effective_value: adj[:effective_value],
+          frozen_at: adj[:frozen_at],
+          created_at: commit_time,
+          updated_at: commit_time
+        }
+      end
+    end
+
+    if adjustment_rows.any?
+      CohortLearningDateAdjustment.upsert_all(
+        adjustment_rows,
+        unique_by: :idx_cohort_learning_date_adjustments_cohort_item,
+        update_only: %i[nominal_value effective_value frozen_at]
+      )
+    end
+
+    persisted_skip_dates = load_school_skip_dates
+    visible_skip_dates = if locked_scope_cohort
+      persisted_skip_dates.select { |row| row.cohort_id.nil? || row.cohort_id == locked_scope_cohort.id }
+    else
+      persisted_skip_dates
+    end
+
+    {
+      applied_at: commit_time.iso8601,
+      applied_adjustments_count: adjustment_rows.size,
+      feature_enabled: true,
+      school_time_zone: @school_time_zone,
+      today: @today.iso8601,
+      skip_dates: visible_skip_dates.map { |row| serialize_skip_date(row) },
+      cohorts: fresh_preview[:cohorts],
+      summary: fresh_preview[:summary],
+      conflicts: fresh_preview[:conflicts],
+      shortening_warnings: fresh_preview[:shortening_warnings]
+    }
+  end
 
   def learning_skip_dates_enabled?
     FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(SchoolSetting.for_context(@context), school_id: @school.id, school_slug: @school.slug))
@@ -239,9 +299,9 @@ class LearningSkipDateBatchService
     preview_payload
   end
 
-  def build_preview_with_raw(cohort_id:, add:, remove_ids:, evaluated_at:)
+  def build_preview_with_raw(cohort_id:, add:, remove_ids:, evaluated_at:, locked_cohorts: nil, locked_scope_cohort: nil, locked_curriculum_ids: nil)
     today = LearningCalendar.today(at: evaluated_at, school_id: @school.id)
-    scope_cohort = resolve_optional_cohort!(cohort_id)
+    scope_cohort = locked_cohorts ? locked_scope_cohort : resolve_optional_cohort!(cohort_id)
     normalized_add = normalize_adds(add, scope_cohort: scope_cohort, today: today)
     normalized_remove_ids = normalize_remove_ids(remove_ids)
 
@@ -251,7 +311,15 @@ class LearningSkipDateBatchService
     validate_no_duplicate_adds!(existing_skip_dates, normalized_add, normalized_remove_ids)
 
     affected_cohort_ids = affected_cohort_ids_for(scope_cohort: scope_cohort, adds: normalized_add, removed_rows: removed_rows)
-    cohorts = load_target_cohorts(scope_cohort: scope_cohort, affected_cohort_ids: affected_cohort_ids)
+    cohorts = if locked_cohorts
+      locked_set = locked_curriculum_ids.to_set
+      unless locked_cohorts.all? { |cohort| cohort.curriculum_id.nil? || locked_set.include?(cohort.curriculum_id) }
+        raise LockRetryNeeded
+      end
+      locked_cohorts
+    else
+      load_target_cohorts(scope_cohort: scope_cohort, affected_cohort_ids: affected_cohort_ids)
+    end
     dataset = load_cohort_dataset(cohorts)
 
     validate_no_past_affected_removals!(removed_rows, today: today, cohorts: cohorts, dataset: dataset)
@@ -325,7 +393,7 @@ class LearningSkipDateBatchService
       shortening_warnings: all_shortening
     }
 
-    [ payload, projections ]
+    [ payload, projections, normalized_add, normalized_remove_ids ]
   end
 
   def normalize_adds(raw_adds, scope_cohort:, today: @today)
@@ -444,12 +512,9 @@ class LearningSkipDateBatchService
         next false if cohort.self_paced? || cohort.personal_release? || cohort.alumni?
 
         existing_adjs = guard_adjustments.fetch(cohort.id, {})
-        has_frozen = existing_adjs.values.any?(&:frozen?)
-        started_on_or_before = cohort.start_date.present? && cohort.start_date <= row.skip_on
-        has_past_or_matching_adj = existing_adjs.values.any? do |fact|
-          fact_affected_by_past_skip?(fact, skip_on: row.skip_on, today: today)
+        existing_adjs.values.any? do |fact|
+          fact_affected_by_past_skip?(fact, skip_on: row.skip_on)
         end
-        has_frozen || started_on_or_before || has_past_or_matching_adj
       end
       if affected
         raise PastDateLockedError, "Past skip date #{row.skip_on.iso8601} affected an existing cohort and cannot be removed."
@@ -457,12 +522,13 @@ class LearningSkipDateBatchService
     end
   end
 
-  def fact_affected_by_past_skip?(fact, skip_on:, today:)
-    return true if fact.frozen?
-
+  def fact_affected_by_past_skip?(fact, skip_on:)
     nominal_date = fact_local_date(fact.nominal_value)
     effective_date = fact_local_date(fact.effective_value)
-    nominal_date == skip_on || (effective_date.present? && effective_date <= today)
+    return false if nominal_date.nil? || effective_date.nil?
+    return false unless effective_date > nominal_date
+
+    nominal_date <= skip_on && skip_on < effective_date
   end
 
   def fact_local_date(raw_value)
@@ -499,11 +565,13 @@ class LearningSkipDateBatchService
 
   # Acquire transaction-scoped row locks in canonical ascending order matching
   # CurriculumCopyForCohort, ModulesController, and LessonsController so a
-  # concurrent schedule/lesson edit cannot slip between fingerprint verification
-  # and publication. Row locks only (transaction-mode PgBouncer safe).
-  def lock_batch_resources!(scope_cohort:, affected_cohort_ids:)
-    cohort_scope = if scope_cohort
-      @context.cohorts.where(id: scope_cohort.id)
+  # concurrent schedule/lesson insert or edit cannot slip between fingerprint
+  # verification and publication. Always locks curricula before cohorts and
+  # restarts the transaction from scratch if any locked cohort moved onto an
+  # unlocked curriculum. Row locks only (transaction-mode PgBouncer safe).
+  def lock_batch_resources!(scope_cohort_id:, affected_cohort_ids:)
+    cohort_scope = if scope_cohort_id
+      @context.cohorts.where(id: scope_cohort_id)
     elsif affected_cohort_ids
       @context.cohorts.where(id: affected_cohort_ids)
     else
@@ -518,14 +586,19 @@ class LearningSkipDateBatchService
     end
 
     locked_cohorts = cohort_scope.order(:id).lock("FOR NO KEY UPDATE").to_a
-    extra_curriculum_ids = (locked_cohorts.map(&:curriculum_id).compact.uniq - locked_curriculum_ids).sort
-    if extra_curriculum_ids.any?
-      locked_curriculum_ids += Curriculum.where(id: extra_curriculum_ids, school_id: @school.id).order(:id).lock("FOR SHARE").pluck(:id)
+    if scope_cohort_id && locked_cohorts.empty?
+      raise ActiveRecord::RecordNotFound, "Couldn't find Cohort with 'id'=#{scope_cohort_id}"
     end
 
-    all_curriculum_ids = locked_curriculum_ids.uniq.sort
-    module_ids = if all_curriculum_ids.any?
-      CurriculumModule.where(curriculum_id: all_curriculum_ids, school_id: @school.id).order(:id).lock("FOR SHARE").pluck(:id)
+    # Never request a curriculum lock while holding cohort locks: abort and
+    # restart lock acquisition from scratch if any cohort moved curricula.
+    actual_curriculum_ids = locked_cohorts.map(&:curriculum_id).compact.uniq.sort
+    unless (actual_curriculum_ids - locked_curriculum_ids).empty?
+      raise LockRetryNeeded
+    end
+
+    module_ids = if actual_curriculum_ids.any?
+      CurriculumModule.where(curriculum_id: actual_curriculum_ids, school_id: @school.id).order(:id).lock("FOR SHARE").pluck(:id)
     else
       []
     end
@@ -539,6 +612,8 @@ class LearningSkipDateBatchService
       CohortModuleSchedule.where(cohort_id: locked_cohort_ids, school_id: @school.id).order(:id).lock("FOR SHARE").load
       CohortModuleSubmissionWindow.where(cohort_id: locked_cohort_ids, school_id: @school.id).order(:id).lock("FOR SHARE").load
     end
+
+    [ locked_cohorts, actual_curriculum_ids ]
   end
 
   def load_cohort_dataset(cohorts)

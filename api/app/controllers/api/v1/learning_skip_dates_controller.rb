@@ -30,18 +30,16 @@ module Api
 
       # PATCH /api/v1/learning_skip_dates
       def update
-        result = with_school_admin_write do
-          batch_service.apply!(
-            cohort_id: params[:cohort_id],
-            add: params[:add],
-            remove_ids: params[:remove_ids],
-            fingerprint: params[:fingerprint],
-            cutoff_date: params[:cutoff_date],
-            confirm_conflicts: ActiveModel::Type::Boolean.new.cast(params[:confirm_conflicts]) == true,
-            confirm_shortening: ActiveModel::Type::Boolean.new.cast(params[:confirm_shortening]) == true,
-            actor: current_user
-          )
-        end
+        result = batch_service.apply!(
+          cohort_id: params[:cohort_id],
+          add: params[:add],
+          remove_ids: params[:remove_ids],
+          fingerprint: params[:fingerprint],
+          cutoff_date: params[:cutoff_date],
+          confirm_conflicts: ActiveModel::Type::Boolean.new.cast(params[:confirm_conflicts]) == true,
+          confirm_shortening: ActiveModel::Type::Boolean.new.cast(params[:confirm_shortening]) == true,
+          actor: current_user
+        ) { |&attempt| with_school_admin_write(&attempt) }
         render json: result
       rescue LearningSkipDateBatchService::StalePreviewError => e
         render json: { error: e.message, code: e.code, preview: e.preview }, status: :conflict
