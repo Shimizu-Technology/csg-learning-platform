@@ -21,7 +21,7 @@ export function CohortSetupDateSettings({ cohortId }: { cohortId: number }) {
   }, [hasDates, hash])
 
   if (unavailable) return null
-  if (error && hash === '#cohort-template-dates') return <LoadError error={error} retry={retry} />
+  if (error) return <LoadError error={error} retry={retry} />
   if (!dates.length) return null
 
   async function save(event: FormEvent) {

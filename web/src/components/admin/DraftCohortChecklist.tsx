@@ -52,8 +52,8 @@ function checklistTasks(setup: SetupChecklist, cohort: CohortDetail, isAdmin: bo
       details: setup.curriculum.missing.length
         ? setup.curriculum.missing.map(module => (
           <>
-            <RecordLink record={{ type: 'module', id: module.id, cohortId: id }} variant="plain" className="sm:min-h-11" touchTarget>{module.name}</RecordLink>
-            {' needs a release schedule.'}
+            <RecordLink record={{ type: 'module', id: module.id, cohortId: id }} variant="plain" touchTarget>{module.name}</RecordLink>
+            {cohort.course_delivery === 'self_paced' ? ' needs to be assigned.' : ' needs a release schedule.'}
           </>
         ))
         : setup.curriculum.ready ? [] : ['Assign modules with published content.'],
@@ -97,7 +97,10 @@ function checklistTasks(setup: SetupChecklist, cohort: CohortDetail, isAdmin: bo
     })
   }
 
-  const inviteDetails = [`${invitations.invited} invited · ${invitations.accepted} accepted`]
+  const alreadyMembers = invitations.total - invitations.invited - invitations.not_invited
+  const inviteCounts = [`${invitations.invited} invited`, `${invitations.accepted} accepted`]
+  if (alreadyMembers > 0) inviteCounts.push(alreadyMembers === 1 ? '1 already a member' : `${alreadyMembers} already members`)
+  const inviteDetails = [inviteCounts.join(' · ')]
   if (!invitations.total) inviteDetails.push('Add students to start sending invitations.')
   if (invitations.not_invited) inviteDetails.push(`${invitations.not_invited} still need an invitation.`)
   if (invitations.expired) inviteDetails.push(`${invitations.expired} expired.`)

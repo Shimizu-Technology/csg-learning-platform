@@ -14,6 +14,7 @@ vi.mock('../../contexts/AuthContext', () => ({
   }),
 }))
 import { CohortSetupChecklist } from './CohortSetupChecklist'
+import { CohortSetupDateSettings } from './CohortSetupDateSettings'
 import type { CohortDetail } from '../../types/api'
 import { FEATURE_SWITCH_GROUPS, FEATURE_SWITCH_META, FeatureSettings, resolveEffectiveSwitchState } from './FeatureSettings'
 import { GithubSyncHealthPanel } from './GithubSyncHealthPanel'
@@ -292,6 +293,14 @@ describe('UX Wave D admin ops components', () => {
         data: { ...setup, invitations: { ...setup.invitations, accepted: 1, pending: 0 } },
         error: null,
       })
+      .mockResolvedValueOnce({
+        data: {
+          ...setup,
+          curriculum: { ready: false, missing: [{ id: 12, name: 'Practice module' }] },
+          invitations: { total: 2, invited: 0, accepted: 0, pending: 0, expired: 0, not_invited: 0 },
+        },
+        error: null,
+      })
     await act(async () => root.render(<MemoryRouter><CohortSetupChecklist cohort={cohort} /></MemoryRouter>))
     expect(container.textContent).toContain('1 invited · 0 accepted')
     expect(container.textContent).toContain('Awaiting acceptance')
@@ -303,6 +312,46 @@ describe('UX Wave D admin ops components', () => {
     expect(load).toHaveBeenCalledTimes(2)
     expect(container.textContent).toContain('1 invited · 1 accepted')
     expect(container.textContent).not.toContain('Awaiting acceptance')
+
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    const invitations = [...container.querySelectorAll('li')].find(item => item.textContent?.includes('Student invitations'))
+    expect(invitations?.textContent).toContain('Ready')
+    expect(invitations?.textContent).toContain('0 invited · 0 accepted · 2 already members')
+    const moduleLink = container.querySelector('a[data-record-link="module"]')
+    expect(moduleLink?.parentElement?.textContent).toBe('Practice module needs to be assigned.')
+    expect(moduleLink?.classList.contains('min-h-11')).toBe(true)
+    expect(moduleLink?.classList.contains('sm:min-h-11')).toBe(false)
+  })
+
+  it('shows a retry for a date settings load error without a deep link', async () => {
+    const load = vi.spyOn(api, 'getCohortSetupChecklist')
+      .mockResolvedValueOnce({ data: null, error: 'Service unavailable.', status: 503 })
+      .mockResolvedValueOnce({
+        data: {
+          dates: [{ key: 'date:orientation', label: 'Orientation date', date: null, editable: true }],
+          curriculum: { ready: false, missing: [] },
+          staff_confirmed: false,
+          chat_issues: [],
+          sessions: {},
+          meetings: null,
+          invitations: { total: 0, invited: 0, accepted: 0, pending: 0, expired: 0, not_invited: 0 },
+        },
+        error: null,
+      })
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={['/admin/cohorts/8?tab=settings']}>
+        <CohortSetupDateSettings cohortId={8} />
+      </MemoryRouter>,
+    ))
+    const alert = container.querySelector('[role="alert"]')
+    expect(alert?.textContent).toContain('Service unavailable.')
+    const retry = alert?.querySelector('button')
+    expect(retry?.textContent).toBe('Retry')
+
+    await act(async () => retry?.click())
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(container.textContent).toContain('Template and phase dates')
   })
 
   it('renders CohortSetupChecklist invitation states accurately (0 enrolled, uninvited, pending, failed, all signed in)', async () => {
