@@ -2584,7 +2584,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
   add_foreign_key "cohort_setup_session_drafts", "office_hours", column: "activated_event_id", on_delete: :nullify
   add_foreign_key "cohort_setup_session_drafts", "schools"
   add_foreign_key "cohort_setup_session_drafts", "users", column: "created_by_id"
-  add_foreign_key "cohorts", "class_templates", column: ["school_id", "class_template_id"], primary_key: ["school_id", "id"], validate: false
+  add_foreign_key "cohorts", "class_templates", column: ["school_id", "class_template_id"], primary_key: ["school_id", "id"]
   add_foreign_key "cohorts", "curricula", column: "curriculum_id"
   add_foreign_key "cohorts", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_cohorts_curriculum_school", validate: false
   add_foreign_key "cohorts", "school_memberships", column: ["school_id", "support_instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_cohorts_support_instructor_membership", validate: false
