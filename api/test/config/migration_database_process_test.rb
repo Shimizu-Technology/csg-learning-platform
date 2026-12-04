@@ -92,6 +92,8 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
   CALENDAR_SUBSCRIPTIONS_VERSION = "20261204132100"
   VALIDATE_COHORTS_CLASS_TEMPLATE_FK_VERSION = "20261204152000"
   COHORT_EMAIL_ROLE_ASSIGNMENTS_VERSION = "20261205010300"
+  COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION = "20261205010400"
+  COHORT_EMAIL_DISPATCH_CONTROLS_VERSION = "20261205020000"
 
   WAVE2_VERSIONS = %w[
     20261129220000 20261129220100 20261129220200
@@ -99,7 +101,53 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
     20261129231000 20261129231100 20261129231200
     20261130021000 20261130021100 20261130021200
     20261130022000 20261130022100 20261130022200
-  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, CHANNEL_SCHOOL_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION, ATTENDANCE_VERSION, COHORT_EMAIL_SETTINGS_VERSION, COHORT_EMAIL_TEMPLATES_VERSION, COHORT_EMAIL_CONFIGURATIONS_VERSION, CLASS_TEMPLATES_VERSION, CALENDAR_SUBSCRIPTIONS_VERSION, VALIDATE_COHORTS_CLASS_TEMPLATE_FK_VERSION, COHORT_EMAIL_ROLE_ASSIGNMENTS_VERSION ]).freeze
+  ].concat([ CLAIM_LEASE_VERSION, SITE_URL_VERSION, SCHOOL_SETTINGS_VERSION, OBSERVER_VERSION, MAIL_DELIVERY_VERSION, MAIL_RECOVERY_VERSION ], INVITATION_VERSIONS, [ CONTENT_REPORT_SCHOOL_VERSION, COURSE_PURCHASE_SCHOOL_VERSION, AUDIT_LEDGER_VERSION, CHANNEL_SCHOOL_VERSION, MUTABLE_ATTRIBUTION_VERSION, SEND_BUDGET_VERSION, ATTENDANCE_VERSION, COHORT_EMAIL_SETTINGS_VERSION, COHORT_EMAIL_TEMPLATES_VERSION, COHORT_EMAIL_CONFIGURATIONS_VERSION, CLASS_TEMPLATES_VERSION, CALENDAR_SUBSCRIPTIONS_VERSION, VALIDATE_COHORTS_CLASS_TEMPLATE_FK_VERSION, COHORT_EMAIL_ROLE_ASSIGNMENTS_VERSION, COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION, COHORT_EMAIL_DISPATCH_CONTROLS_VERSION ]).freeze
+
+  test "cohort email activation, preferences and controls round trip on the direct migration connection" do
+    @env["MIGRATION_DATABASE_URL"] = @url
+    assert_migration_succeeds("db:schema:load")
+    assert_migration_succeeds("db:migrate:down", "VERSION=#{COHORT_EMAIL_DISPATCH_CONTROLS_VERSION}")
+
+    with_probe_database do |db|
+      assert_nil db.exec("SELECT to_regclass('cohort_email_dispatch_controls')").getvalue(0, 0)
+      assert_migration_succeeds("db:migrate:down", "VERSION=#{COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION}")
+      columns = <<~SQL
+        SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND
+          ((table_name = 'school_settings' AND column_name = 'cohort_email_activation_version') OR
+           (table_name = 'school_memberships' AND column_name = 'optional_cohort_email_enabled'))
+      SQL
+      assert_empty db.exec(columns).values
+
+      db.exec(<<~SQL)
+        INSERT INTO schools (id, name, slug, time_zone, created_at, updated_at)
+        VALUES (42, 'Storage Test School', 'storage-test-school', 'UTC', NOW(), NOW());
+        INSERT INTO school_settings (id, school_id, created_at, updated_at)
+        VALUES (42, 42, NOW(), NOW());
+        WITH learner AS (
+          INSERT INTO users (clerk_id, email, learner_nudges_enabled, created_at, updated_at)
+          VALUES ('cohort-preference', 'cohort-preference@example.test', false, NOW(), NOW()) RETURNING id
+        )
+        INSERT INTO school_memberships (school_id, user_id, role, created_at, updated_at)
+        SELECT 42, id, 'student', NOW(), NOW() FROM learner;
+      SQL
+      table_files = <<~SQL
+        SELECT pg_relation_filenode('school_settings'), pg_relation_filenode('school_memberships')
+      SQL
+      before = db.exec(table_files).values
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{COHORT_EMAIL_ACTIVATION_AND_PREFERENCE_VERSION}")
+      assert_equal before, db.exec(table_files).values
+      assert_equal "0", db.exec("SELECT cohort_email_activation_version FROM school_settings WHERE school_id = 42").getvalue(0, 0)
+      assert_nil db.exec("SELECT optional_cohort_email_enabled FROM school_memberships WHERE school_id = 42").getvalue(0, 0)
+      assert_equal "f", db.exec("SELECT learner_nudges_enabled FROM users WHERE clerk_id = 'cohort-preference'").getvalue(0, 0)
+      assert_raises(PG::CheckViolation) do
+        db.exec("UPDATE school_settings SET cohort_email_activation_version = -1 WHERE school_id = 42")
+      end
+
+      assert_migration_succeeds("db:migrate:up", "VERSION=#{COHORT_EMAIL_DISPATCH_CONTROLS_VERSION}")
+      assert_equal "cohort_email_dispatch_controls", db.exec("SELECT to_regclass('cohort_email_dispatch_controls')").getvalue(0, 0)
+    end
+  end
 
   test "purchase school ownership explicitly rolls back and restores the unvalidated foreign key" do
     assert_migration_succeeds("db:schema:load")
