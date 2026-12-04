@@ -355,7 +355,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
     assert_empty result[:adjustments]
   end
 
-  test "overlapping modules report blocking impossible_order conflict when a holiday inverts their start order" do
+  test "overlapping movable modules shift to preserve distinct nominal start order" do
     cohort = build_cohort(start_date: Date.new(2027, 3, 15))
     mod1 = build_module(
       id: 10, name: "Module 1", position: 0, schedule_days: "mwf",
@@ -377,7 +377,7 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
     result = LearningDateProjector.new(
       cohort: cohort,
       modules: [ mod1, mod2 ],
-      skip_dates: [ Date.new(2027, 3, 15) ], # Mon Mar 15 -> Module 1 starts Wed Mar 17 while Module 2 starts Tue Mar 16
+      skip_dates: [ Date.new(2027, 3, 15) ],
       existing_adjustments: {},
       school_time_zone: "America/Chicago",
       evaluated_at: Time.utc(2027, 3, 1, 12, 0, 0)
@@ -385,10 +385,39 @@ class LearningDateProjectorTest < ActiveSupport::TestCase
 
     m1, m2 = result[:modules]
     assert_equal "2027-03-17", m1[:effective_first_slot_date]
-    assert_equal "2027-03-16", m2[:effective_first_slot_date]
-    conflict = result[:conflicts].find { |c| c[:code] == "impossible_order" }
-    assert conflict, "expected impossible_order conflict when overlapping modules start out of order"
-    assert_equal "blocking", conflict[:severity]
+    assert_equal "2027-03-18", m2[:effective_first_slot_date]
+    assert_empty result[:conflicts]
+  end
+
+  test "Tuesday module listed before a Monday module shifts in either input order" do
+    monday = build_module(id: 10, position: 2, lessons: [ build_lesson(id: 101, release_day: 0) ])
+    tuesday = build_module(id: 20, position: 1, schedule_days: "tth", nominal_start_date: Date.new(2027, 3, 16),
+      lessons: [ build_lesson(id: 201, module_id: 20, release_day: 1) ])
+    first, second = [ [ monday, tuesday ], [ tuesday, monday ] ].map do |modules|
+      LearningDateProjector.new(cohort: build_cohort, modules: modules, skip_dates: [ Date.new(2027, 3, 15) ],
+        existing_adjustments: {}, school_time_zone: "America/Chicago", evaluated_at: Time.utc(2027, 3, 1, 12)).call
+    end
+
+    assert_equal first, second
+    assert_empty second[:conflicts]
+    assert_equal %w[2027-03-16 2027-03-18], second[:modules].pluck(:effective_first_slot_date)
+  end
+
+  test "a Monday weekday holiday stays on the legacy MWF Tuesday slot pushed to Wednesday and its lesson" do
+    monday = build_module(lessons: [ build_lesson(id: 101, release_day: 0) ])
+    legacy_tuesday = build_module(id: 20, schedule_days: "mwf",
+      lessons: [ build_lesson(id: 201, module_id: 20, release_day: 1) ])
+    holiday = LearningDateProjector::SkipDateInput.new(id: 33, skip_on: Date.new(2027, 3, 15))
+
+    result = LearningDateProjector.new(cohort: build_cohort, modules: [ monday, legacy_tuesday ], skip_dates: [ holiday ],
+      existing_adjustments: {}, school_time_zone: "America/Chicago", evaluated_at: Time.utc(2027, 3, 1, 12)).call
+
+    assert_empty result[:conflicts]
+    %w[module:20:slot:1 lesson:201].each do |key|
+      adjustment = result[:adjustments].find { |row| row[:schedule_item_key] == key }
+      assert_equal %w[2027-03-16 2027-03-17], adjustment.values_at(:nominal_value, :effective_value)
+      assert_equal [ { "skip_date_id" => 33, "date" => "2027-03-15", "effect_at" => "2027-03-16T05:00:00Z" } ], adjustment[:causes]
+    end
   end
 
   test "empty module with authored week-one close includes and shifts close landing on skip date" do

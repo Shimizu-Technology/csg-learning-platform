@@ -16,11 +16,37 @@ vi.mock('../../lib/api', () => ({ api: {
   getAttendanceSummary: vi.fn(async () => ({ data: { learners: [] }, error: null })),
   getChannels: async () => ({ data: { channels: [{ id: 21, cohort_id: 4, name: 'Class Chat', visibility: 'cohort' }, { id: 22, cohort_id: 5, name: 'Elsewhere', visibility: 'cohort' }] } }),
   getOfficeHours: vi.fn(async () => ({ data: { office_hours: [], upcoming: [] }, error: null })),
+  getLearningSkipDates: vi.fn(),
   getCohortScheduleSetup: vi.fn(),
   activateCohortSetupSession: vi.fn(),
 } }))
 vi.mock('../../components/admin/RecordingUploadManager', () => ({ RecordingUploadManager: ({ cohortId }: { cohortId: number }) => <p>Recording manager for {cohortId}</p> }))
 vi.mock('./PrivateMeetings', () => ({ StaffPrivateMeetings: ({ cohortId }: { cohortId: number }) => <p>Private meetings for {cohortId}</p> }))
+
+it.each([true, false])('makes the Schedule tab available for skip-date management only to admins (%s)', async (admin) => {
+  state.admin = admin
+  state.schoolSlug = 'sample'
+  state.features = { office_hours: false, private_meetings: false, learning_skip_dates: true }
+  vi.mocked(api.getLearningSkipDates).mockResolvedValue({
+    data: { feature_enabled: true, school_time_zone: 'America/Chicago', today: '2027-03-01', evaluated_at: '2027-03-01T18:00:00Z', skip_dates: [], cohorts: [] },
+    error: null,
+  })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=schedule'],
+  })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(Boolean(container.querySelector('a[aria-current=page][href$="tab=schedule"]'))).toBe(admin)
+    expect(Boolean(container.querySelector('[aria-label="Cohort skip dates"]'))).toBe(admin)
+  } finally {
+    await act(async () => root.unmount())
+    state.admin = false
+    state.schoolSlug = undefined
+    state.features = {}
+  }
+})
 
 it('shows attendance access loading, then retries a home error before opening attendance', async () => {
   state.features = { attendance: true, private_meetings: false }

@@ -20,7 +20,9 @@ export function SchoolSettings() {
   const { schoolFeatures, schoolSlug, user } = useAuthContext()
   const [requestedTab, setTab] = useUrlParam('tab', SETTINGS_TAB)
   const templatesEnabled = schoolFeatures?.class_templates === true
-  const tab = requestedTab === 'class-templates' && !templatesEnabled ? 'features' : requestedTab
+  const tabUnavailable = (requestedTab === 'class-templates' && !templatesEnabled) ||
+    (requestedTab === 'holidays' && !schoolSlug)
+  const tab = tabUnavailable ? 'features' : requestedTab
   const [searchParams, setSearchParams] = useSearchParams()
   const rawCohortId = Number(searchParams.get('cohort_id'))
   const cohortId = Number.isInteger(rawCohortId) && rawCohortId > 0 ? rawCohortId : undefined
@@ -88,7 +90,7 @@ export function SchoolSettings() {
       </SegmentedControl>
 
       {tab === 'features' && <FeatureSettings />}
-      {tab === 'holidays' && schoolSlug && <LearningSkipDatesManager />}
+      {tab === 'holidays' && schoolSlug && <LearningSkipDatesManager key={schoolSlug} />}
       {tab === 'identity' && <SchoolIdentityPreview />}
       {tab === 'changes' && (
         <div className="space-y-4">

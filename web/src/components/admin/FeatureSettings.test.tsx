@@ -57,7 +57,7 @@ it('lets the platform owner turn on Class templates', async () => {
   expect(syncSession).toHaveBeenCalledOnce()
 })
 
-it.each([false, true])('disables Holidays for school admins and omits its saved value (%s)', async (enabled) => {
+it.each([false, true])('lets school admins change Holidays (%s) while class template enablement stays restricted', async (enabled) => {
   useAuthContext.mockReturnValue({
     syncSession: vi.fn(), schoolSlug: 'alpha', user: { is_admin: true, is_platform_owner: false },
   })
@@ -66,14 +66,15 @@ it.each([false, true])('disables Holidays for school admins and omits its saved 
   await act(async () => root.render(<FeatureSettings />))
 
   const holiday = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-learning_skip_dates]')!
-  expect(holiday.disabled).toBe(true)
+  expect(holiday.disabled).toBe(false)
   expect(holiday.value).toBe(enabled ? 'on' : 'off')
-  expect(container.querySelector('#feature-help-learning_skip_dates')?.textContent).toBe('Not available for schools yet')
-  const recordings = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-recordings]')!
-  await act(async () => { recordings.value = 'off'; recordings.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-class_templates]')!.disabled).toBe(true)
+  await act(async () => { holiday.value = enabled ? 'off' : 'on'; holiday.dispatchEvent(new Event('change', { bubbles: true })) })
   await act(async () => container.querySelector('button')!.click())
 
-  expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: false }, public_catalog_mode: 'automatic' }, undefined)
+  expect(api.saveFeatureSettings).toHaveBeenCalledWith({
+    features: { recordings: true, learning_skip_dates: !enabled }, public_catalog_mode: 'automatic',
+  }, undefined)
 })
 
 it('lets the platform owner enable Holidays', async () => {
