@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { CohortAttendance } from '../../components/attendance/CohortAttendance'
 import { Eye, Settings2, Users } from 'lucide-react'
 import { useParams } from 'react-router-dom'
@@ -35,6 +36,7 @@ import { Communication } from './cohortWorkspace/Communication'
 import { Insights } from './cohortWorkspace/Insights'
 import { Learning } from './cohortWorkspace/Learning'
 import { Overview } from './cohortWorkspace/Overview'
+import { ScheduleSetup } from './cohortWorkspace/ScheduleSetup'
 import { Students } from './cohortWorkspace/Students'
 import { DELIVERY_LABELS, useCohortWorkspace } from './cohortWorkspace/useCohortWorkspace'
 import { StaffPrivateMeetings } from './PrivateMeetings'
@@ -46,11 +48,16 @@ export function CohortWorkspace() {
 
 function Workspace({ cohortId }: { cohortId: number }) {
   const workspace = useCohortWorkspace({ cohortId })
+  const [scheduleRevision, setScheduleRevision] = useState(0)
+  const [meetingsRevision, setMeetingsRevision] = useState(0)
+  const [meetingsSetupPending, setMeetingsSetupPending] = useState(false)
   const {
     searchParams,
     user,
     enabled,
     cohortEmailEnabled,
+    scheduleSetupEnabled,
+    scheduleContentEnabled,
     visibleTabs,
     canEditQuietWindow,
     activeTab,
@@ -263,10 +270,19 @@ function Workspace({ cohortId }: { cohortId: number }) {
         )}
         {activeTab === 'schedule' && (
           <div className="space-y-8">
+            {scheduleSetupEnabled && (
+              <ScheduleSetup
+                cohortId={cohort.id}
+                showEmptyState={!scheduleContentEnabled}
+                onSessionActivated={() => { setScheduleRevision(revision => revision + 1); retryHome() }}
+                onMeetingsActivated={() => setMeetingsRevision(revision => revision + 1)}
+                onMeetingsPending={setMeetingsSetupPending}
+              />
+            )}
             {enabled('office_hours') && (
               <CohortScheduleManager
-                key={`schedule-${cohort.id}`}
                 cohortId={cohort.id}
+                scheduleRevision={scheduleRevision}
                 attendanceEnabled={cohort.features?.attendance === true}
                 canManage={Boolean(home?.permissions?.can_manage_schedule)}
                 canManageLearningSchedule={Boolean(user?.is_admin && home?.permissions?.can_manage_learning_schedule)}
@@ -278,7 +294,13 @@ function Workspace({ cohortId }: { cohortId: number }) {
             {user?.is_admin && cohort.features?.learning_skip_dates === true && (
               <LearningSkipDatesManager key={`skip-dates-${cohort.id}`} cohortId={cohort.id} />
             )}
-            {enabled('private_meetings') && <StaffPrivateMeetings key={`meetings-${cohort.id}`} cohortId={cohort.id} />}
+            {enabled('private_meetings') && (
+              <StaffPrivateMeetings
+                key={`meetings-${cohort.id}-${meetingsRevision}`}
+                cohortId={cohort.id}
+                setupPending={scheduleSetupEnabled && meetingsSetupPending}
+              />
+            )}
           </div>
         )}
         {activeTab === 'communication' && (

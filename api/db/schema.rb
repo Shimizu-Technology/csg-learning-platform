@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_050000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -278,6 +278,50 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.index ["school_id", "cohort_id"], name: "idx_cohort_email_configurations_school_cohort", unique: true
   end
 
+  create_table "cohort_email_dispatch_controls", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.datetime "paused_at"
+    t.bigint "paused_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["paused_by_id"], name: "idx_cohort_email_dispatch_controls_paused_by", where: "(paused_by_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id"], name: "idx_cohort_email_dispatch_controls_school_cohort", unique: true
+  end
+
+  create_table "cohort_email_occurrences", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "schedule_revision_id"
+    t.bigint "template_version_id"
+    t.string "template_key", limit: 80, null: false
+    t.string "sequence_entry_key", limit: 80
+    t.string "occurrence_key", limit: 160, null: false
+    t.string "source_kind", limit: 32, null: false
+    t.string "source_key", limit: 160, null: false
+    t.integer "activation_version", null: false
+    t.bigint "created_by_id"
+    t.date "anchor_date"
+    t.datetime "scheduled_at"
+    t.datetime "expires_at"
+    t.bigint "initial_fanout_last_enrollment_id", default: 0, null: false
+    t.datetime "initial_fanout_completed_at"
+    t.datetime "staff_fanout_completed_at"
+    t.jsonb "message_snapshot", default: {}, null: false
+    t.string "state", limit: 32, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "idx_cohort_email_occurrences_created_by", where: "(created_by_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id", "template_key", "occurrence_key"], name: "idx_cohort_email_occurrences_identity", unique: true
+    t.index ["school_id", "id"], name: "idx_cohort_email_occurrences_school_id_id", unique: true
+    t.index ["school_id", "state", "scheduled_at", "id"], name: "idx_cohort_email_occurrences_active_scan", where: "((state)::text = ANY ((ARRAY['planned'::character varying, 'active'::character varying, 'review_required'::character varying])::text[]))"
+    t.check_constraint "source_kind::text = ANY (ARRAY['fixed_schedule'::character varying, 'event_trigger'::character varying, 'manual'::character varying, 'announcement'::character varying]::text[])", name: "chk_cohort_email_occurrences_source_kind"
+    t.check_constraint "state::text = ANY (ARRAY['planned'::character varying, 'active'::character varying, 'review_required'::character varying, 'completed'::character varying, 'expired'::character varying, 'cancelled'::character varying]::text[])", name: "chk_cohort_email_occurrences_state"
+  end
+
+  create_table "cohort_email_order_sequences", force: :cascade do |t|
+  end
+
   create_table "cohort_email_role_assignments", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "cohort_id", null: false
@@ -290,6 +334,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.index ["school_id", "staff_user_id"], name: "idx_cohort_email_role_assignments_school_staff"
     t.index ["staff_user_id"], name: "idx_cohort_email_role_assignments_staff_user"
     t.check_constraint "btrim(role_key::text) <> ''::text AND role_key::text <> 'school'::text", name: "chk_cohort_email_role_assignments_person_role"
+  end
+
+  create_table "cohort_email_schedule_revisions", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.integer "revision", null: false
+    t.string "draft_fingerprint", limit: 64, null: false
+    t.jsonb "schedule_snapshot", default: {}, null: false
+    t.integer "activation_version", null: false
+    t.bigint "approved_by_id"
+    t.datetime "approved_at", null: false
+    t.bigint "approval_seq", null: false
+    t.bigint "epoch_first_approval_seq", null: false
+    t.datetime "superseded_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["approved_by_id"], name: "idx_cohort_email_sched_rev_approved_by", where: "(approved_by_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id", "revision"], name: "idx_cohort_email_sched_rev_cohort_rev", unique: true
+    t.index ["school_id", "cohort_id"], name: "idx_cohort_email_sched_rev_one_active", unique: true, where: "(superseded_at IS NULL)"
+    t.index ["school_id", "id"], name: "idx_cohort_email_sched_rev_school_id_id", unique: true
+    t.check_constraint "approval_seq > 0", name: "chk_cohort_email_sched_rev_approval_seq"
+    t.check_constraint "epoch_first_approval_seq > 0", name: "chk_cohort_email_sched_rev_epoch_first_approval_seq"
+    t.check_constraint "revision > 0", name: "chk_cohort_email_sched_rev_revision"
   end
 
   create_table "cohort_email_template_versions", force: :cascade do |t|
@@ -316,6 +383,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.check_constraint "jsonb_typeof(rules) = 'object'::text", name: "chk_cohort_email_tmpl_rules"
     t.check_constraint "template_key::text ~ '^[a-z0-9][a-z0-9_-]{0,79}$'::text", name: "chk_cohort_email_tmpl_key"
     t.check_constraint "version > 0", name: "chk_cohort_email_tmpl_version"
+  end
+
+  create_table "cohort_email_trigger_events", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "recipient_user_id"
+    t.string "recipient_key", limit: 80, null: false
+    t.string "kind", limit: 40, null: false
+    t.string "source_key", limit: 128, null: false
+    t.datetime "occurred_at"
+    t.bigint "capture_seq"
+    t.boolean "planned", default: false, null: false
+    t.integer "planned_revision"
+    t.string "planned_through_entry_key", limit: 80
+    t.boolean "scrubbed", default: false, null: false
+    t.datetime "created_at"
+    t.index ["recipient_user_id"], name: "idx_cohort_email_triggers_recipient_user", where: "(recipient_user_id IS NOT NULL)"
+    t.index ["school_id", "capture_seq", "id"], name: "idx_cohort_email_triggers_pending", where: "((planned = false) AND (scrubbed = false))"
+    t.index ["school_id", "cohort_id", "recipient_key", "kind", "source_key"], name: "idx_cohort_email_triggers_certificate", unique: true, where: "((kind)::text = 'certificate_issued'::text)"
+    t.index ["school_id", "cohort_id", "recipient_key", "kind"], name: "idx_cohort_email_triggers_one_time", unique: true, where: "((kind)::text = ANY ((ARRAY['first_enrollment'::character varying, 'purchase_fulfilled'::character varying, 'first_course_open'::character varying])::text[]))"
+    t.index ["school_id", "cohort_id", "recipient_user_id", "kind"], name: "idx_cohort_email_triggers_one_time_user", unique: true, where: "((recipient_user_id IS NOT NULL) AND ((kind)::text = ANY ((ARRAY['first_enrollment'::character varying, 'purchase_fulfilled'::character varying, 'first_course_open'::character varying])::text[])))"
+    t.check_constraint "NOT scrubbed OR recipient_user_id IS NULL AND occurred_at IS NULL AND capture_seq IS NULL AND created_at IS NULL AND planned = true AND planned_revision IS NULL AND planned_through_entry_key IS NULL", name: "chk_cohort_email_triggers_scrubbed_clean"
+    t.check_constraint "kind::text = ANY (ARRAY['first_enrollment'::character varying, 'purchase_fulfilled'::character varying, 'first_course_open'::character varying, 'certificate_issued'::character varying]::text[])", name: "chk_cohort_email_triggers_kind"
+    t.check_constraint "scrubbed OR occurred_at IS NOT NULL AND capture_seq IS NOT NULL AND capture_seq > 0 AND created_at IS NOT NULL", name: "chk_cohort_email_triggers_active_fields"
   end
 
   create_table "cohort_file_comments", force: :cascade do |t|
@@ -2082,6 +2173,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.datetime "updated_at", null: false
     t.datetime "invitation_sent_at"
     t.jsonb "invitation_dispatch"
+    t.boolean "optional_cohort_email_enabled"
     t.index ["school_id", "state", "role"], name: "index_school_memberships_on_school_id_and_state_and_role"
     t.index ["school_id", "user_id"], name: "index_school_memberships_on_school_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_school_memberships_on_user_id"
@@ -2113,7 +2205,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.bigint "school_id"
     t.string "cohort_email_reply_to", limit: 254
     t.jsonb "cohort_email_defaults", default: {}, null: false
+    t.integer "cohort_email_activation_version", default: 0, null: false
     t.index ["school_id"], name: "index_school_settings_on_school_id", unique: true, where: "(school_id IS NOT NULL)"
+    t.check_constraint "cohort_email_activation_version >= 0", name: "chk_school_settings_cohort_email_activation_version"
     t.check_constraint "cohort_email_reply_to IS NULL OR char_length(cohort_email_reply_to::text) <= 254 AND cohort_email_reply_to::text ~ '^[^@[:space:]]+@[^@[:space:]]+$'::text", name: "chk_school_settings_cohort_email_reply_to_format"
     t.check_constraint "id = 1 AND (school_id IS NULL OR school_id = 1) OR id <> 1 AND school_id IS NOT NULL AND school_id <> 1", name: "school_settings_csg_singleton"
   end
@@ -2564,14 +2658,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
   add_foreign_key "cohort_email_configurations", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_configurations_cohort_school", on_delete: :cascade
   add_foreign_key "cohort_email_configurations", "schools", name: "fk_cohort_email_configurations_school"
+  add_foreign_key "cohort_email_dispatch_controls", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_dispatch_controls_cohort_school", on_delete: :cascade
+  add_foreign_key "cohort_email_dispatch_controls", "schools", name: "fk_cohort_email_dispatch_controls_school"
+  add_foreign_key "cohort_email_dispatch_controls", "users", column: "paused_by_id", name: "fk_cohort_email_dispatch_controls_paused_by", on_delete: :restrict
+  add_foreign_key "cohort_email_occurrences", "cohort_email_schedule_revisions", column: ["school_id", "schedule_revision_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_occurrences_revision_school", on_delete: :restrict
+  add_foreign_key "cohort_email_occurrences", "cohort_email_template_versions", column: ["school_id", "template_version_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_occurrences_template_school", on_delete: :restrict
+  add_foreign_key "cohort_email_occurrences", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_occurrences_cohort_school", on_delete: :restrict
+  add_foreign_key "cohort_email_occurrences", "schools", name: "fk_cohort_email_occurrences_school"
+  add_foreign_key "cohort_email_occurrences", "users", column: "created_by_id", name: "fk_cohort_email_occurrences_created_by", on_delete: :restrict
   add_foreign_key "cohort_email_role_assignments", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_role_assignments_cohort_school", on_delete: :cascade
   add_foreign_key "cohort_email_role_assignments", "school_memberships", column: ["school_id", "staff_user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_email_role_assignments_staff_membership", on_delete: :cascade
   add_foreign_key "cohort_email_role_assignments", "schools", name: "fk_cohort_email_role_assignments_school"
   add_foreign_key "cohort_email_role_assignments", "users", column: "staff_user_id", name: "fk_cohort_email_role_assignments_staff_user", on_delete: :cascade
+  add_foreign_key "cohort_email_schedule_revisions", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_sched_rev_cohort_school", on_delete: :restrict
+  add_foreign_key "cohort_email_schedule_revisions", "schools", name: "fk_cohort_email_sched_rev_school"
+  add_foreign_key "cohort_email_schedule_revisions", "users", column: "approved_by_id", name: "fk_cohort_email_sched_rev_approved_by", on_delete: :restrict
   add_foreign_key "cohort_email_template_versions", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_template_versions_cohort_school", on_delete: :cascade
   execute "ALTER TABLE \"cohort_email_template_versions\" ADD CONSTRAINT fk_cohort_email_template_versions_created_by_membership FOREIGN KEY (school_id, created_by_id) REFERENCES school_memberships(school_id, user_id) ON DELETE SET NULL (created_by_id)"
   add_foreign_key "cohort_email_template_versions", "schools", name: "fk_cohort_email_template_versions_school"
   add_foreign_key "cohort_email_template_versions", "users", column: "created_by_id", name: "fk_cohort_email_template_versions_created_by", on_delete: :nullify
+  add_foreign_key "cohort_email_trigger_events", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_triggers_cohort_school", on_delete: :restrict
+  add_foreign_key "cohort_email_trigger_events", "schools", name: "fk_cohort_email_triggers_school"
+  add_foreign_key "cohort_email_trigger_events", "users", column: "recipient_user_id", name: "fk_cohort_email_triggers_recipient_user", on_delete: :restrict
   add_foreign_key "cohort_file_comments", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_file_comments_cohort_file_school", validate: false
   add_foreign_key "cohort_file_comments", "cohort_files", on_delete: :cascade
   add_foreign_key "cohort_file_comments", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_file_comments_user_membership", validate: false

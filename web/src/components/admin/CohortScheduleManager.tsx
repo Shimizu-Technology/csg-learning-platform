@@ -44,7 +44,13 @@ function localInput(iso: string, timezone: string) {
   return `${value('year')}-${value('month')}-${value('day')}T${value('hour')}:${value('minute')}`
 }
 
-export function CohortScheduleManager({ cohortId, canManage, canManageLearningSchedule, attendanceEnabled = false }: { cohortId: number; canManage: boolean; canManageLearningSchedule: boolean; attendanceEnabled?: boolean }) {
+export function CohortScheduleManager({ cohortId, canManage, canManageLearningSchedule, attendanceEnabled = false, scheduleRevision = 0 }: {
+  cohortId: number
+  canManage: boolean
+  canManageLearningSchedule: boolean
+  attendanceEnabled?: boolean
+  scheduleRevision?: number
+}) {
   const toast = useToast()
   const confirm = useConfirm()
   const [sessions, setSessions] = useState<OfficeHour[]>([])
@@ -62,7 +68,7 @@ export function CohortScheduleManager({ cohortId, canManage, canManageLearningSc
     else { setSessions([]); setError(result.error || 'Could not load this schedule.') }
     setLoading(false)
   }, [cohortId])
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => { void reload() }, [reload, scheduleRevision])
   useEffect(() => {
     if (!attendanceEnabled || !canManage) return
     let previous = Date.now()

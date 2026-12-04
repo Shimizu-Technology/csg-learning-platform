@@ -32,6 +32,9 @@ class RunningCohortCopy
       class_template_id: @source.class_template_id,
       name: @attributes.fetch("name").strip, start_date:, end_date:,
       course_delivery: @source.course_delivery, cohort_type: @source.cohort_type, status: :upcoming,
+      guided_access_ends_on: @source.guided_access_ends_on&.+(days),
+      guided_support_ends_on: @source.guided_support_ends_on&.+(days),
+      guided_access_months: @source.guided_access_months, guided_support_weeks: @source.guided_support_weeks,
       public_checkout_enabled: false, settings:, content_defaults:,
       class_setup_snapshot: {
         "source" => template_source,
@@ -144,15 +147,16 @@ class RunningCohortCopy
       .reject { |draft| draft.activated_event && !draft.activated_event.active? }
     events = @context.scope(@source.office_hours).active.where.not(id: drafts.filter_map(&:activated_event_id)).order(:id)
     (drafts + events).map.with_index do |session, index|
-      local = session.starts_at&.in_time_zone(zone)
+      schedule = session.try(:activated_event) || session
+      local = schedule.starts_at&.in_time_zone(zone)
       starts_at = ClassTemplateDates.session_time(zone, local.to_date + days, local.hour, local.min, local.sec + local.subsec) if local
       title = ClassTemplateDefaults.strip_links(session.title)&.truncate(120) ||
         (session.event_kind == "live_class" ? "Live class" : "Office hours")
       needs_setup("session:#{index}", "#{title} date and time") unless starts_at
       {
         event_kind: session.event_kind, title:, description: ClassTemplateDefaults.strip_links(session.description),
-        recurrence: session.recurrence, starts_at:,
-        ends_at: starts_at && session.ends_at && starts_at + (session.ends_at - session.starts_at)
+        recurrence: schedule.recurrence, starts_at:,
+        ends_at: starts_at && schedule.ends_at && starts_at + (schedule.ends_at - schedule.starts_at)
       }
     end
   end

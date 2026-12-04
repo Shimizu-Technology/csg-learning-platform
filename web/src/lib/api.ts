@@ -1307,6 +1307,14 @@ export const api = {
     fetchApi<components['schemas']['CohortEmailPreviewRecipients']>(`/api/v1/cohorts/${cohortId}/email_preview?${new URLSearchParams(selector)}`, {
       cache: 'no-store', signal,
     }),
+  getCohortEmailTestStatus: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailTestStatus']>(`/api/v1/cohorts/${cohortId}/email_test_send`, {
+      signal, cache: 'no-store',
+    }),
+  sendCohortEmailTest: (cohortId: number, data: components['schemas']['CohortEmailTestRequest']) =>
+    fetchApi<components['schemas']['CohortEmailTestStatus']>(`/api/v1/cohorts/${cohortId}/email_test_send`, {
+      method: 'POST', cache: 'no-store', body: JSON.stringify(data),
+    }),
   previewCohortEmail: (cohortId: number, data: components['schemas']['CohortEmailPreviewRequest']) =>
     fetchApi<components['schemas']['CohortEmailPreview']>(`/api/v1/cohorts/${cohortId}/email_preview`, {
       method: 'POST', cache: 'no-store', body: JSON.stringify(data),
@@ -1770,6 +1778,14 @@ export const api = {
     }),
   deleteOfficeHour: (cohortId: number, officeHourId: number) =>
     fetchApi<null>(`/api/v1/cohorts/${cohortId}/office_hours/${officeHourId}`, { method: 'DELETE' }),
+  getCohortScheduleSetup: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortScheduleSetup']>(`/api/v1/cohorts/${cohortId}/schedule_setup`, { signal, cache: 'no-store' }),
+  activateCohortSetupSession: (cohortId: number, id: number, data: components['schemas']['ActivateCohortSetupSession']) =>
+    fetchApi<components['schemas']['CohortSetupSessionActivated']>(`/api/v1/cohorts/${cohortId}/schedule_setup/sessions/${id}/activate`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  discardCohortSetupSession: (cohortId: number, id: number) =>
+    fetchApi<null>(`/api/v1/cohorts/${cohortId}/schedule_setup/sessions/${id}`, { method: 'DELETE' }),
 
   // Private, bookable student meetings
   getPrivateMeetings: () =>
@@ -1782,8 +1798,10 @@ export const api = {
     fetchApi<unknown>(`/api/v1/private_meetings/${bookingId}`, { method: 'DELETE' }),
   getStaffPrivateMeetings: (params?: { cohort_id?: number; student_id?: number }) =>
     fetchApi<StaffPrivateMeetingsResponse>(`/api/v1/staff/private_meetings${queryString(params || {})}`),
-  configurePrivateMeetings: (cohortId: number, instructorId: number) =>
-    fetchApi<unknown>('/api/v1/staff/private_meeting_configs', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId, instructor_id: instructorId }) }),
+  configurePrivateMeetings: (cohortId: number, instructorId: number, activateDefaults?: boolean) =>
+    fetchApi<components['schemas']['PrivateMeetingConfigCreated']>('/api/v1/staff/private_meeting_configs', {
+      method: 'POST', body: JSON.stringify({ cohort_id: cohortId, instructor_id: instructorId, activate_defaults: activateDefaults }),
+    }),
   createPrivateMeetingSlot: (cohortId: number, startsAt: string, repeatWeeks: number) =>
     fetchApi<unknown>('/api/v1/staff/private_meeting_slots', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId, starts_at: startsAt, repeat_weeks: repeatWeeks }) }),
   deletePrivateMeetingSlot: (slotId: number) =>

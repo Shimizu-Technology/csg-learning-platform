@@ -517,6 +517,19 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     assert_equal "Start: December 10, 2026", payload.fetch("body")
   end
 
+  test "synthetic personal start falls back to the school date when the cohort has no date" do
+    template("personal", body: "Start: {start_date}", rules: {
+      "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 0 }
+    })
+    @cohort.start_date = nil
+    context = SchoolContext.resolve(selector: @school.slug, user: @admin)
+    Time.use_zone("UTC") do
+      renderer = CohortEmails::Preview.new(@cohort, school: @school, context: context, setting: @setting,
+        template_key: "personal", entry_key: nil, now: Time.utc(2026, 12, 9, 2))
+      assert_equal "Start: December 8, 2026", renderer.synthetic.fetch(:body)
+    end
+  end
+
   test "picker query counts stay flat from one to fifteen enrollments with and without a progress filter" do
     add_lesson(@mod, "Open")
     template("progress", body: "Progress", rules: { "audience" => progress_audience("not_started") })

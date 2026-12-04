@@ -37,6 +37,11 @@ require Rails.root.join("db/migrate/20261204120000_create_learning_skip_dates_an
 require Rails.root.join("db/migrate/20261204132100_create_calendar_subscriptions").to_s
 require Rails.root.join("db/migrate/20261204152000_validate_cohorts_class_template_foreign_key").to_s
 require Rails.root.join("db/migrate/20261205010300_create_cohort_email_role_assignments").to_s
+require Rails.root.join("db/migrate/20261205010400_add_cohort_email_activation_and_preference").to_s
+require Rails.root.join("db/migrate/20261205020000_create_cohort_email_dispatch_controls").to_s
+require Rails.root.join("db/migrate/20261205030000_create_cohort_email_schedule_revisions").to_s
+require Rails.root.join("db/migrate/20261205040000_create_cohort_email_trigger_events").to_s
+require Rails.root.join("db/migrate/20261205050000_create_cohort_email_occurrences").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -96,6 +101,11 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # The incomplete bootstrap schema predates Wave 2 ownership references.
   def roll_back_school_ownership
     [
+      CreateCohortEmailOccurrences,
+      CreateCohortEmailTriggerEvents,
+      CreateCohortEmailScheduleRevisions,
+      CreateCohortEmailDispatchControls,
+      AddCohortEmailActivationAndPreference,
       CreateCohortEmailRoleAssignments,
       ValidateCohortsClassTemplateForeignKey,
       CreateCalendarSubscriptions,

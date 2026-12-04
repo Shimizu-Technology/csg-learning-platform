@@ -477,6 +477,63 @@ api/v1/class_templates#destroy:
   tests:
     - test/integration/class_templates_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_schedule_setup#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school, enabled class templates, and cohort teaching access; track session drafts only in the selected cohort"
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/schedule_setup(.:format)"
+  tests:
+    - test/integration/cohort_schedule_setup_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_cohort: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Resolved school context and the class templates switch are required before lookup; cohort teaching access is checked before the action."
+api/v1/cohort_schedule_setup#activate_session:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school, enabled class templates, and cohort teaching access; track session drafts only in the selected cohort"
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/schedule_setup/sessions/:id/activate(.:format)"
+  tests:
+    - test/integration/cohort_schedule_setup_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_cohort: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Resolved school context and the class templates switch are required before lookup; cohort teaching access is checked before the action."
+api/v1/cohort_schedule_setup#destroy_session:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school, enabled class templates, and cohort teaching access; track session drafts only in the selected cohort"
+  routes:
+    - "DELETE /api/v1/cohorts/:cohort_id/schedule_setup/sessions/:id(.:format)"
+  tests:
+    - test/integration/cohort_schedule_setup_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_cohort: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Resolved school context and the class templates switch are required before lookup; cohort teaching access is checked before the action."
 api/v1/cohort_files#comments:
   observer: deny
   scope: school_scoped
@@ -4262,12 +4319,13 @@ api/v1/staff_private_meeting_configs#create:
   observer: deny
   scope: school_scoped
   school_path: cohort
-  policy: "authorize_school_request! (required) + school admin + school_cohorts + school_member_user + school timezone default"
+  policy: "School admin and scoped cohort. Template Meetings defaults require current cohort instructor assignment and active staff eligibility."
   routes:
     - "POST /api/v1/staff/private_meeting_configs(.:format)"
   tests:
     - test/integration/school_grading_and_support_test.rb
     - test/integration/school_grading_and_support_legacy_parity_test.rb
+    - test/integration/cohort_schedule_setup_test.rb
   reviewed_lookups:
     - *clerk_attach_subject
     - *clerk_attach_subject
@@ -4280,6 +4338,10 @@ api/v1/staff_private_meeting_configs#create:
       guard: "Legacy flag-off fallback when current_school_context is nil; activated requests always execute the school_memberships-scoped branch."
     - lookup: "school_member_user: User.where(id: memberships.select(:user_id)).find(user_id)"
       guard: "Scoped to SchoolMembership rows belonging to current_school_context.school_id (active-only when requested)."
+    - lookup: "activate_setup: User.where(id: eligible.select(:user_id))"
+      guard: "Eligible users come from active school staff memberships and current instructor assignments on the school-scoped cohort."
+    - lookup: 'activate_setup: User.where(id: eligible.select(:user_id)).lock("FOR NO KEY UPDATE").find_by(id: params.require(:instructor_id))'
+      guard: "Lookup is restricted to school-scoped eligible users and rechecked after the user lock."
 api/v1/staff_private_meeting_slots#create:
   observer: deny
   scope: school_scoped
@@ -5245,3 +5307,31 @@ api/v1/cohort_email_previews#create:
     - "POST /api/v1/cohorts/:cohort_id/email_preview(.:format)"
   tests: ["test/integration/cohort_email_previews_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_test_sends#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school admin only, with cohort email enabled. The verified inbox and quota are private to the authenticated admin."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_test_send(.:format)"
+  tests: ["test/integration/cohort_email_test_sends_test.rb"]
+  reviewed_lookups: &cohort_email_test_lookups
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "load_cohort!: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "The authenticated admin must belong to the enabled selected school, and the cohort is found only within that school."
+
+api/v1/cohort_email_test_sends#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school admin only, with cohort email enabled. The only recipient is the authenticated admin's verified address."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_test_send(.:format)"
+  tests: ["test/integration/cohort_email_test_sends_test.rb"]
+  reviewed_lookups: *cohort_email_test_lookups
