@@ -1,7 +1,10 @@
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 
+import { lightColors } from '@/constants/csg-theme';
 import { ApiError } from '@/lib/api';
+import { brand } from '@/lib/brand';
+import { applySchoolBrand, resetSchoolBrand } from '@/lib/school-brand';
 import { SCHOOL_ACTION_UNAVAILABLE_CODE, SCHOOL_ACTION_UNAVAILABLE_MESSAGE } from '@/lib/school-context';
 import { CommunityStandardsGate } from '../community-standards-gate';
 
@@ -20,27 +23,34 @@ const policy = {
 };
 
 describe('CommunityStandardsGate', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    resetSchoolBrand();
+  });
+
   it('cannot be accepted until the user explicitly agrees', async () => {
     const onAccept = jest.fn().mockResolvedValue(undefined);
     const screen = render(<CommunityStandardsGate policy={policy} onAccept={onAccept} />);
     const accept = screen.getByRole('button', { name: 'Agree and continue' });
 
     expect(accept.props.accessibilityState.disabled).toBe(true);
+    expect(accept).toHaveStyle({ backgroundColor: lightColors.surface.raised });
     fireEvent.press(accept);
     expect(onAccept).not.toHaveBeenCalled();
 
     fireEvent.press(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: 'Agree and continue' })).toHaveStyle({ backgroundColor: lightColors.action.primary });
     fireEvent.press(screen.getByRole('button', { name: 'Agree and continue' }));
 
     await waitFor(() => expect(onAccept).toHaveBeenCalledTimes(1));
   });
 
-  it('lets someone signed in with the wrong account sign out', () => {
+  it('lets someone signed in with the wrong account sign out', async () => {
     const onSignOut = jest.fn();
     const screen = render(<CommunityStandardsGate policy={policy} onAccept={jest.fn()} onSignOut={onSignOut} accountEmail="maria@example.com" />);
 
     expect(screen.getByText('Signed in as maria@example.com')).toBeTruthy();
-    fireEvent.press(screen.getByRole('button', { name: 'Use a different account' }));
+    await act(async () => fireEvent.press(screen.getByRole('button', { name: 'Use a different account' })));
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 
@@ -48,11 +58,35 @@ describe('CommunityStandardsGate', () => {
     const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     const screen = render(<CommunityStandardsGate policy={policy} onAccept={jest.fn()} />);
 
-    fireEvent.press(screen.getByText('Terms and community guidelines'));
-    fireEvent.press(screen.getByText('Privacy policy'));
+    for (const label of ['Terms and community guidelines', 'Privacy policy']) {
+      expect(screen.getByText(label)).toHaveStyle({ textDecorationLine: 'underline' });
+      fireEvent.press(screen.getByRole('link', { name: label }));
+    }
 
     expect(openUrl).toHaveBeenNthCalledWith(1, policy.terms_url);
     expect(openUrl).toHaveBeenNthCalledWith(2, policy.privacy_url);
+  });
+
+  it('explains the one-time agreement and offers the deployment support address', () => {
+    const screen = render(<CommunityStandardsGate policy={policy} onAccept={jest.fn()} />);
+
+    expect(screen.getByText(/You only need to agree once\./)).toBeTruthy();
+    expect(screen.getByRole('link', { name: `Need help? Email ${brand.supportEmail}` })).toBeTruthy();
+  });
+
+  it('emails the active school support address', () => {
+    const supportEmail = 'support@harbor.example.test';
+    applySchoolBrand({
+      source: 'school', school_id: 1, slug: 'harbor', name: 'Harbor Demo School', product_name: 'Harbor Learn',
+      short_name: 'Harbor', abbreviation: 'Harbor', support_email: supportEmail,
+      time_zone: 'America/Chicago', time_zone_label: 'CT',
+      accent_color: null, action_color: null, logo_url: null, platform_name: '', platform_byline: '',
+    });
+    const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const screen = render(<CommunityStandardsGate policy={policy} onAccept={jest.fn()} />);
+
+    fireEvent.press(screen.getByRole('link', { name: `Need help? Email ${supportEmail}` }));
+    expect(openUrl).toHaveBeenCalledWith(`mailto:${supportEmail}`);
   });
 
   it('shows the unavailable message without looping when non-CSG acceptance returns 403 school_action_unavailable', async () => {

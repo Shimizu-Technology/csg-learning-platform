@@ -18,6 +18,8 @@ interface CommunityStandardsGateProps {
   onSignOut?: () => Promise<unknown> | void
 }
 
+const policyLink = 'app-link inline-flex min-h-11 items-center underline decoration-2'
+
 /** A school's own header on its learners' first sign-in; CSG keeps the public header. */
 function GateHeader() {
   const brand = useSchoolBrand()
@@ -74,59 +76,66 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
   return (
     <div className="flex min-h-svh flex-col bg-brand-cream text-ink">
       <GateHeader />
-      <main className="safe-px flex flex-1 items-center justify-center py-8 sm:py-12">
-        <div className="w-full max-w-xl">
+      <main className="safe-px flex flex-1 items-center justify-center py-4 sm:py-6">
+        <div className="w-full max-w-2xl">
           <section aria-labelledby="community-gate-title" className="w-full overflow-hidden rounded-2xl border border-brand-line bg-surface-raised shadow-raised">
-            <div className="border-b border-brand-line bg-brand-cream px-5 py-6 sm:px-8 sm:py-8">
-              <span className="hidden h-11 w-11 items-center justify-center rounded-md border border-brand-line bg-surface-raised text-primary-ink sm:flex"><ShieldCheck className="h-5 w-5" aria-hidden="true" /></span>
-              <p className="brand-eyebrow sm:mt-5">Welcome to {brand.productName}</p>
-              <h1 id="community-gate-title" tabIndex={canSwitchSchools ? -1 : undefined} className="mt-3 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl">Before class: our community guidelines</h1>
-              <p className="mt-3 text-base leading-6 text-ink-secondary sm:leading-7">These apply when you send messages, upload work, ask for help, or share files. You only need to agree once.</p>
+            <div className="border-b border-brand-line bg-brand-cream px-5 py-4 sm:px-8 sm:py-5">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="hidden size-5 shrink-0 text-primary-ink sm:block" aria-hidden="true" />
+                <p className="brand-eyebrow">Welcome to {brand.productName}</p>
+              </div>
+              <h1 id="community-gate-title" tabIndex={canSwitchSchools ? -1 : undefined} className="mt-2 font-display text-[1.75rem] font-medium leading-tight tracking-[-0.02em] text-ink sm:text-4xl">Before class: our community guidelines</h1>
+              <p className="mt-2 text-base leading-6 text-ink-secondary">These apply when you send messages, upload work, ask for help, or share files. You only need to agree once.</p>
             </div>
-            <div className="space-y-5 px-5 py-6 sm:px-8 sm:py-7">
+            <div className="space-y-3 px-5 py-4 sm:px-8 sm:py-5">
               {accountEmail && (
-                <div className="rounded-xl border border-brand-line bg-brand-cream px-4 py-3">
-                  <p className="text-xs font-semibold text-ink-secondary">Signed in as</p>
-                  <p className="mt-0.5 text-sm font-semibold text-ink [overflow-wrap:anywhere]">{accountEmail}</p>
+                <div className="rounded-xl border border-brand-line bg-brand-cream px-4 py-2 sm:flex sm:items-baseline sm:gap-2">
+                  <p className="shrink-0 text-xs font-semibold text-ink-secondary">Signed in as</p>
+                  <p className="mt-0.5 min-w-0 text-sm font-semibold text-ink [overflow-wrap:anywhere] sm:mt-0">{accountEmail}</p>
                 </div>
               )}
-              <ul className="space-y-3 text-sm leading-6 text-ink-secondary">
+              <ul className="space-y-2 text-sm leading-5 text-ink-secondary sm:leading-6">
                 <li className="flex gap-3"><Check className="mt-1 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" />Be respectful. Harassment, threats, hate, sexual content, scams, and sharing private information are prohibited.</li>
                 <li className="flex gap-3"><Check className="mt-1 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" />Use report and block tools when something feels unsafe or inappropriate. Authorized staff review reports.</li>
                 <li className="flex gap-3"><Check className="mt-1 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" />Your learning records and content are handled as described in our privacy policy.</li>
               </ul>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm"><Link className="app-link inline-flex min-h-11 items-center underline" to="/terms" target="_blank">Read the terms and community guidelines</Link><Link className="app-link inline-flex min-h-11 items-center underline" to="/privacy" target="_blank">Read the privacy policy</Link></div>
-              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-brand-line bg-brand-cream p-4">
+              <div className="flex flex-wrap gap-x-5 text-sm">
+                <Link className={policyLink} to="/terms" target="_blank">Read the terms and community guidelines</Link>
+                <Link className={policyLink} to="/privacy" target="_blank">Read the privacy policy</Link>
+              </div>
+              <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-brand-line bg-brand-cream px-4 py-3">
                 <input className="mt-1 h-5 w-5 shrink-0 accent-action-primary" type="checkbox" checked={agree} onChange={(event) => setAgree(event.target.checked)} />
                 <span className="text-sm font-semibold leading-6 text-ink">I agree to the terms and community guidelines and acknowledge the privacy policy.</span>
               </label>
               {error && <p role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm font-semibold text-danger-ink">{error}</p>}
               <Button size="lg" shape="brand" fullWidth disabled={!agree || saving || signingOut} onClick={() => void accept()}>{saving ? 'Saving…' : 'Agree and continue'}</Button>
-              {canSwitchSchools && (
-                <>
-                  <Button size="lg" shape="brand" variant="secondary" fullWidth disabled={saving || signingOut || uploadActive}
-                    aria-describedby={uploadActive ? 'community-upload-active' : undefined} onClick={(event) => {
-                      if (isActive?.()) return
-                      event.currentTarget.focus()
-                      setSwitchingSchool(true)
-                    }}>
-                    Switch school
-                  </Button>
-                  {uploadActive && <p id="community-upload-active" className="text-sm text-ink-secondary">{UPLOAD_SWITCH_MESSAGE}</p>}
-                </>
+              {(canSwitchSchools || onSignOut) && (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  {canSwitchSchools && (
+                    <Button shape="brand" variant="secondary" fullWidth disabled={saving || signingOut || uploadActive}
+                      aria-describedby={uploadActive ? 'community-upload-active' : undefined} onClick={(event) => {
+                        if (isActive?.()) return
+                        event.currentTarget.focus()
+                        setSwitchingSchool(true)
+                      }}>
+                      Switch school
+                    </Button>
+                  )}
+                  {onSignOut && (
+                    <Button shape="brand" variant="secondary" fullWidth disabled={saving || signingOut} onClick={() => void handleSignOut()}>
+                      {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
+                      {signingOut ? 'Signing out…' : 'Use a different account'}
+                    </Button>
+                  )}
+                </div>
               )}
+              {canSwitchSchools && uploadActive && <p id="community-upload-active" className="text-sm text-ink-secondary">{UPLOAD_SWITCH_MESSAGE}</p>}
               {switchingSchool && <SchoolSwitchDialog onClose={() => setSwitchingSchool(false)} />}
-              {onSignOut && (
-                <Button size="lg" shape="brand" variant="secondary" fullWidth disabled={saving || signingOut} onClick={() => void handleSignOut()}>
-                  {signingOut ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogOut className="h-4 w-4" aria-hidden="true" />}
-                  {signingOut ? 'Signing out…' : 'Use a different account'}
-                </Button>
-              )}
             </div>
           </section>
-          <p className="mt-5 text-center text-sm leading-6 text-ink-secondary">
+          <p className="mt-2 text-center text-sm leading-6 text-ink-secondary">
             Need help? Email{' '}
-            <a className="font-semibold text-primary-ink underline underline-offset-4 hover:text-primary-soft-ink" href={mailtoHref(brand.supportEmail)}>{brand.supportEmail}</a>
+            <a className="app-link inline-block min-h-11 max-w-full py-2.5 underline [overflow-wrap:anywhere]" href={mailtoHref(brand.supportEmail)}>{brand.supportEmail}</a>
           </p>
         </div>
       </main>
