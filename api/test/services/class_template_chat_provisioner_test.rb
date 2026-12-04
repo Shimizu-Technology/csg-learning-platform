@@ -1,6 +1,8 @@
 require "test_helper"
+require_relative "../support/query_counter"
 
 class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
+  include QueryCounter
   setup do
     @previous_activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     @school = School.create!(slug: "chat-prov-school", name: "Chat Provisioning School", time_zone: "America/Chicago")
@@ -173,15 +175,15 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     assert_equal 0, Message.where(channel_id: result.channels.map(&:id)).count
   end
 
-  test "definitions_from_cohort uses current visibility, name, and archived state and flags snapshot drift without widening visibility" do
+  test "definitions_from_cohort copies only snapshot entries, narrows visibility on live match, and never copies live text" do
     @cohort.update!(
       class_setup_snapshot: {
         "applied_defaults" => {
           "chat" => [
-            { "key" => "announcements", "label" => "Announcements", "visibility" => "cohort" },
-            { "key" => "mentors", "label" => "Mentors", "visibility" => "staff" },
-            { "key" => "archive", "label" => "Old room", "visibility" => "cohort" },
-            { "key" => "study", "label" => "Study Hall", "visibility" => "cohort" }
+            { "key" => "announcements", "label" => "Announcements", "visibility" => "cohort", "description" => "Template announcements" },
+            { "key" => "mentors", "label" => "Mentors", "visibility" => "staff", "description" => "Template mentors" },
+            { "key" => "archive", "label" => "Old room", "visibility" => "cohort", "description" => "Template archive" },
+            { "key" => "study", "label" => "Study Hall", "visibility" => "cohort", "description" => "Template study hall" }
           ]
         }
       }
@@ -189,10 +191,10 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     initial = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: :from_snapshot, context: @context).call
     assert_not initial.needs_review?
 
-    initial.workspace.channels.find_by!(name: "Announcements").update!(visibility: :staff_only)
-    initial.workspace.channels.find_by!(name: "Mentors").update!(visibility: :cohort)
-    initial.workspace.channels.find_by!(name: "Old room").update!(status: :archived)
-    initial.workspace.channels.find_by!(name: "Study Hall").update!(name: "study hall")
+    initial.workspace.channels.find_by!(name: "Announcements").update!(visibility: :staff_only, description: "Live narrowed text")
+    initial.workspace.channels.find_by!(name: "Mentors").update!(visibility: :cohort, description: "Live widened text")
+    initial.workspace.channels.find_by!(name: "Old room").update!(status: :archived, description: "Live archived text")
+    initial.workspace.channels.find_by!(name: "Study Hall").update!(name: "study hall", description: "Live renamed text")
 
     extracted = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort.reload)
     assert extracted.needs_review?
@@ -206,13 +208,161 @@ class ClassTemplateChatProvisionerTest < ActiveSupport::TestCase
     result = ClassTemplateChatProvisioner.new(cohort: copied, definitions: extracted, context: @context).call
 
     assert result.needs_review?
-    assert_equal [ "Announcements", "study hall" ], result.channels.map(&:name)
-    assert_equal %w[staff_only cohort], result.channels.map(&:visibility)
-    assert_nil copied.workspace.channels.find_by(name: "Mentors")
-    assert_nil copied.workspace.channels.find_by(name: "Old room")
+    assert_equal [ "Announcements", "Mentors", "Old room", "Study Hall" ], result.channels.map(&:name)
+    assert_equal %w[staff_only staff_only cohort cohort], result.channels.map(&:visibility)
+    assert_equal [ "Template announcements", "Template mentors", "Template archive", "Template study hall" ],
+      result.channels.map(&:description)
     assert_not copied.workspace.channels.where(name: "Announcements", visibility: :cohort).exists?
+    assert_not copied.workspace.channels.where(name: "Mentors", visibility: :cohort).exists?
     assert_equal %w[source_visibility_conflict source_visibility_conflict source_channel_archived source_name_changed],
       result.issues.pluck("code")
+  end
+
+  test "definitions_from_cohort blocks name-reuse visibility widening and never copies live staff descriptions" do
+    @cohort.update!(
+      class_setup_snapshot: {
+        "applied_defaults" => {
+          "chat" => [
+            { "key" => "teaching-team", "label" => "Teaching team", "visibility" => "staff", "description" => "Template staff coordination" },
+            { "key" => "announcements", "label" => "Announcements", "visibility" => "cohort", "description" => "Template class announcements" }
+          ]
+        }
+      }
+    )
+    initial = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: :from_snapshot, context: @context).call
+    assert_not initial.needs_review?
+
+    announcements = initial.workspace.channels.find_by!(name: "Announcements")
+    teaching_team = initial.workspace.channels.find_by!(name: "Teaching team")
+    teaching_team.update!(description: "Confidential staff escalation notes")
+
+    # Admin renames Announcements -> News, then renames Teaching team -> Announcements and makes it learner-visible.
+    announcements.update!(name: "News")
+    teaching_team.update!(name: "Announcements", visibility: :cohort)
+
+    extracted = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort.reload)
+    assert extracted.needs_review?
+    assert_equal %w[source_channel_missing source_channel_added], extracted.issues.pluck("code")
+    assert_equal [ "Teaching team", "News" ], extracted.issues.pluck("label")
+
+    copied = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "Reuse Guard Cohort",
+      start_date: Date.new(2027, 12, 1), cohort_type: :custom, status: :upcoming, course_delivery: "program"
+    )
+    result = ClassTemplateChatProvisioner.new(cohort: copied, definitions: extracted, context: @context).call
+
+    assert result.needs_review?
+    assert_equal [ "Teaching team", "Announcements" ], result.channels.map(&:name)
+    assert_equal %w[staff_only cohort], result.channels.map(&:visibility)
+    assert_equal [ "Template staff coordination", "Template class announcements" ], result.channels.map(&:description)
+    assert_nil copied.workspace.channels.find_by(name: "News")
+    assert result.channels.none? { |channel| channel.description.to_s.include?("Confidential staff escalation notes") }
+  end
+
+  test "definitions_from_cohort narrows same-name case-insensitive live match and never copies live-only channels" do
+    @cohort.update!(
+      class_setup_snapshot: {
+        "applied_defaults" => {
+          "chat" => [
+            { "key" => "announcements", "label" => "Announcements", "visibility" => "cohort", "description" => "Template announcements" }
+          ]
+        }
+      }
+    )
+    initial = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: :from_snapshot, context: @context).call
+    initial.workspace.channels.find_by!(name: "Announcements").update!(
+      name: "announcements",
+      visibility: :staff_only,
+      description: "Live-only edited description"
+    )
+    initial.workspace.channels.create!(
+      school_id: @school.id,
+      cohort_id: @cohort.id,
+      name: "Watercooler",
+      description: "Live-only off-topic channel",
+      visibility: :cohort,
+      status: :active,
+      position: 1
+    )
+
+    extracted = ClassTemplateChatProvisioner.definitions_from_cohort(@cohort.reload)
+    assert extracted.needs_review?
+    assert_equal %w[source_visibility_conflict source_name_changed source_channel_added],
+      extracted.issues.pluck("code")
+    assert_equal [ {
+      "key" => "announcements",
+      "label" => "Announcements",
+      "visibility" => "staff",
+      "description" => "Template announcements"
+    } ], extracted.definitions
+
+    copied = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "Narrowed Copy Cohort",
+      start_date: Date.new(2028, 1, 1), cohort_type: :custom, status: :upcoming, course_delivery: "program"
+    )
+    result = ClassTemplateChatProvisioner.new(cohort: copied, definitions: extracted, context: @context).call
+
+    assert_equal [ "Announcements" ], result.channels.map(&:name)
+    assert_equal [ "staff_only" ], result.channels.map(&:visibility)
+    assert_equal [ "Template announcements" ], result.channels.map(&:description)
+    assert_nil copied.workspace.channels.find_by(name: "Watercooler")
+  end
+
+  test "setup summary loads workspace channels once for both program and self-paced drafts" do
+    snapshot = {
+      "source" => { "template_key" => "tpl-1", "version" => 1, "name" => "Foundations" },
+      "time_zone" => "America/Chicago",
+      "dates" => { "start_date" => "2027-06-01", "end_date" => nil },
+      "applied_defaults" => {
+        "phases" => [],
+        "module_start_dates" => {},
+        "chat" => [
+          { "key" => "announcements", "label" => "Announcements", "visibility" => "cohort" },
+          { "key" => "staff", "label" => "Teaching team", "visibility" => "staff" },
+          { "key" => "archived", "label" => "Retro", "visibility" => "cohort" }
+        ]
+      },
+      "confirmed_staff" => {},
+      "meetings" => nil,
+      "setup_needed" => []
+    }
+
+    @cohort.update!(class_setup_snapshot: snapshot)
+    program_result = ClassTemplateChatProvisioner.new(cohort: @cohort, definitions: :from_snapshot, context: @context).call
+    program_result.workspace.channels.find_by!(name: "Retro").update!(status: :archived)
+
+    program_summary = nil
+    program_queries = capture_queries { program_summary = ClassTemplateCohortSetup.summary(@cohort.reload) }
+    program_channel_queries = program_queries.select { |sql| sql.match?(/FROM\s+"channels"/i) }
+    assert_equal 1, program_channel_queries.size, "Expected 1 channels query for program summary, got #{program_channel_queries.size}:\n#{program_channel_queries.join("\n")}"
+    assert_equal [ "Announcements", "Teaching team" ], program_summary.dig(:chat, :channels).pluck("name")
+    assert_equal [ "archived_conflict" ], program_summary.dig(:chat, :issues).pluck("code")
+
+    self_paced = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "Self-paced Query Cohort",
+      start_date: Date.new(2027, 6, 1), cohort_type: :custom, status: :upcoming, course_delivery: "self_paced",
+      class_setup_snapshot: snapshot
+    )
+    ClassTemplateChatProvisioner.new(cohort: self_paced, definitions: :from_snapshot, context: @context).call
+
+    self_paced_summary = nil
+    self_paced_queries = capture_queries { self_paced_summary = ClassTemplateCohortSetup.summary(self_paced.reload) }
+    self_paced_channel_queries = self_paced_queries.select { |sql| sql.match?(/FROM\s+"channels"/i) }
+    assert_equal 1, self_paced_channel_queries.size, "Expected 1 channels query for self-paced summary, got #{self_paced_channel_queries.size}:\n#{self_paced_channel_queries.join("\n")}"
+    assert_equal [ "Announcements", "Teaching team", "Retro" ], self_paced_summary.dig(:chat, :channels).pluck("name")
+    assert_equal [ "self_paced_peer_space_disabled" ], self_paced_summary.dig(:chat, :issues).pluck("code")
+
+    unprovisioned = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "No Workspace Cohort",
+      start_date: Date.new(2027, 6, 1), cohort_type: :custom, status: :upcoming, course_delivery: "self_paced",
+      class_setup_snapshot: snapshot
+    )
+    unprovisioned_summary = nil
+    unprovisioned_queries = capture_queries { unprovisioned_summary = ClassTemplateCohortSetup.summary(unprovisioned) }
+    unprovisioned_channel_queries = unprovisioned_queries.select { |sql| sql.match?(/FROM\s+"channels"/i) }
+    assert_equal 0, unprovisioned_channel_queries.size
+    assert_empty unprovisioned_summary.dig(:chat, :channels)
+    assert_equal %w[not_provisioned self_paced_peer_space_disabled], unprovisioned_summary.dig(:chat, :issues).pluck("code")
   end
 
   test "flags self-paced peer space opt-in when learner conversations are configured without flipping the setting" do

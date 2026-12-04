@@ -590,6 +590,100 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "DM-created empty workspace before replay gets provisioned, while later replay preserves deleted provisioned channels" do
+    template = create_template
+    create_draft(template, client_request_id: "dm-empty-ws-replay", name: "DM Pre-cutover Draft")
+    assert_response :created
+    cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+
+    # Simulate a pre-cutover draft with no workspace yet, followed by a DM recipient lookup creating an empty workspace.
+    cohort.workspace.destroy!
+    assert_nil cohort.reload.workspace
+
+    assert_difference "Workspace.count", 1 do
+      assert_no_difference "Channel.count" do
+        get "/api/v1/direct_conversations/available_users", params: { cohort_id: cohort.id }, headers: auth
+        assert_response :ok
+      end
+    end
+    assert_not_nil cohort.reload.workspace
+    assert_equal 0, cohort.workspace.channels.count
+
+    # Replay detects unfinished setup on the empty workspace and provisions the snapshot conversations.
+    assert_no_difference [ "Cohort.count", "Workspace.count" ] do
+      assert_difference "Channel.count", 2 do
+        create_draft(template, client_request_id: "dm-empty-ws-replay", name: "DM Pre-cutover Draft")
+        assert_response :ok
+        OpenapiContract.validate_request!(request)
+      end
+    end
+    assert_equal true, response.parsed_body.fetch("replayed")
+    assert_equal [ "Announcements", "Teaching team" ], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("name")
+    assert_equal %w[cohort staff_only], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("visibility")
+    assert_empty response.parsed_body.dig("clone", "class_setup", "chat", "issues")
+
+    # After an admin deliberately deletes one provisioned channel, a later replay does not recreate it and reports the issue.
+    cohort.workspace.channels.find_by!(name: "Teaching team").destroy!
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(template, client_request_id: "dm-empty-ws-replay", name: "DM Pre-cutover Draft")
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+    end
+    assert_equal true, response.parsed_body.fetch("replayed")
+    assert_equal [ "Announcements" ], cohort.workspace.channels.reload.ordered.pluck(:name)
+    assert_equal [ "Announcements" ], response.parsed_body.dig("clone", "class_setup", "chat", "channels").pluck("name")
+    assert_equal [ "missing_channel" ], response.parsed_body.dig("clone", "class_setup", "chat", "issues").pluck("code")
+    assert_equal [ "Teaching team" ], response.parsed_body.dig("clone", "class_setup", "chat", "issues").pluck("label")
+    assert_includes response.parsed_body.dig("clone", "class_setup", "setup_needed").pluck("key"), "chat:missing:staff"
+  end
+
+  test "pre-cutover workspace with only generic default gets provisioned on replay without overriding deliberate edits" do
+    template = create_template
+    create_draft(template, client_request_id: "generic-default-replay", name: "Generic Default Draft")
+    assert_response :created
+    cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+
+    # Simulate a pre-cutover workspace that received the generic default "Class Chat" before template provisioning.
+    cohort.workspace.channels.destroy_all
+    cohort.workspace.ensure_default_channels!
+    assert_equal [ "Class Chat" ], cohort.workspace.channels.reload.pluck(:name)
+
+    assert_no_difference [ "Cohort.count", "Workspace.count" ] do
+      assert_difference "Channel.count", 2 do
+        create_draft(template, client_request_id: "generic-default-replay", name: "Generic Default Draft")
+        assert_response :ok
+      end
+    end
+    assert_equal [ "Class Chat", "Announcements", "Teaching team" ], cohort.workspace.channels.reload.ordered.pluck(:name)
+
+    # When a snapshot itself includes "Class Chat" and the admin deletes the other conversation, replay preserves the deletion.
+    named_default_template = create_template(defaults: @defaults.merge(chat: [
+      { key: "general", label: "Class Chat", visibility: "cohort" },
+      { key: "staff", label: "Teaching team", visibility: "staff" }
+    ]))
+    create_draft(named_default_template, client_request_id: "snapshot-class-chat-replay", name: "Snapshot Class Chat Draft")
+    assert_response :created
+    named_cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    named_cohort.workspace.channels.find_by!(name: "Teaching team").destroy!
+
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(named_default_template, client_request_id: "snapshot-class-chat-replay", name: "Snapshot Class Chat Draft")
+      assert_response :ok
+    end
+    assert_equal [ "Class Chat" ], named_cohort.workspace.channels.reload.ordered.pluck(:name)
+    assert_equal [ "missing_channel" ], response.parsed_body.dig("clone", "class_setup", "chat", "issues").pluck("code")
+
+    # When an admin replaces snapshot channels with a custom non-default channel, replay leaves it alone and reports issues.
+    named_cohort.workspace.channels.destroy_all
+    named_cohort.workspace.channels.create!(school_id: @school.id, cohort_id: named_cohort.id, name: "Custom Lounge", visibility: :cohort, status: :active, position: 0)
+    assert_no_difference [ "Cohort.count", "Workspace.count", "Channel.count" ] do
+      create_draft(named_default_template, client_request_id: "snapshot-class-chat-replay", name: "Snapshot Class Chat Draft")
+      assert_response :ok
+    end
+    assert_equal [ "Custom Lounge" ], named_cohort.workspace.channels.reload.ordered.pluck(:name)
+    assert_equal %w[missing_channel missing_channel], response.parsed_body.dig("clone", "class_setup", "chat", "issues").pluck("code")
+  end
+
   private
 
   def member(school, role, key, state: :active)

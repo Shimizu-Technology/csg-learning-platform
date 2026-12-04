@@ -17,8 +17,13 @@ class ClassTemplateCohortSetup
     return unless snapshot
 
     workspace = Workspace.find_by(school_id: cohort.school_id, cohort_id: cohort.id)
-    channels = workspace ? workspace.channels.where(school_id: cohort.school_id).active.ordered : Channel.none
-    chat_issues = ClassTemplateChatProvisioner.review_issues(cohort: cohort, workspace: workspace)
+    workspace_channels = workspace ? workspace.channels.where(school_id: cohort.school_id).ordered.to_a : []
+    active_channels = workspace_channels.select(&:active?)
+    chat_issues = ClassTemplateChatProvisioner.review_issues(
+      cohort: cohort,
+      workspace: workspace,
+      channels: workspace ? workspace_channels : nil
+    )
     setup_needed = snapshot.fetch("setup_needed").dup
     existing_keys = setup_needed.pluck("key").to_set
     chat_issues.each do |issue|
@@ -38,7 +43,7 @@ class ClassTemplateCohortSetup
       sessions: CohortSetupSessionDraft.where(school_id: cohort.school_id, cohort_id: cohort.id).order(:id)
         .as_json(only: %i[id event_kind title description starts_at ends_at recurrence activated_event_id]),
       chat: {
-        channels: channels.as_json(only: %i[id name visibility position]),
+        channels: active_channels.as_json(only: %i[id name visibility position]),
         issues: chat_issues
       }
     }

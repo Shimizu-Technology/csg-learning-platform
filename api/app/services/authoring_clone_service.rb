@@ -38,8 +38,8 @@ class AuthoringCloneService
         end
         raise ActiveRecord::RecordNotFound unless record
 
-        if @kind == "class_template" && record.workspace.nil? && record.class_setup_snapshot.present?
-          ClassTemplateChatProvisioner.new(cohort: record, definitions: :from_snapshot, context: @context).call
+        if @kind == "class_template" && record.class_setup_snapshot.present?
+          ClassTemplateChatProvisioner.new(cohort: record, definitions: :from_snapshot, context: @context).provision_if_unfinished!
         end
 
         return Result.new(record: record, replayed: true)
