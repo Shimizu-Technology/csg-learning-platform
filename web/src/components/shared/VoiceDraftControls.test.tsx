@@ -216,6 +216,40 @@ describe('useVoiceDraft browser workflow', () => {
     expect(container.querySelector('[aria-label="Dictate a draft"]')).not.toBeNull()
   })
 
+  it.each([false, true])('discards audio without uploading on opt-out (stop already requested: %s)', async (stopping) => {
+    const { trackStop } = stubBrowserRecording()
+    const transcribe = vi.spyOn(api, 'transcribeVoice')
+    vi.useFakeTimers()
+    try {
+      await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={1} />))
+      const mic = container.querySelector<HTMLButtonElement>('[aria-label="Dictate a draft"]')!
+      await act(async () => mic.click())
+      expect(container.querySelector('[data-voice-panel="recording"]')).not.toBeNull()
+
+      if (stopping) {
+        const stopRecording = FakeMediaRecorder.prototype.stop
+        vi.spyOn(FakeMediaRecorder.prototype, 'stop').mockImplementationOnce(function (this: FakeMediaRecorder) {
+          window.setTimeout(() => stopRecording.call(this), 100)
+        })
+        await act(async () => vi.advanceTimersByTimeAsync(5_000))
+        const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop and transcribe recording"]')!
+        await act(async () => stop.click())
+        expect(container.querySelector('[data-voice-panel="transcribing"]')).not.toBeNull()
+      }
+
+      school.enrollments = [{ cohort: { id: 1, features: { voice_dictation: false } } }]
+      await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={1} />))
+      expect(trackStop).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('[data-voice-panel]')).toBeNull()
+
+      await act(async () => vi.advanceTimersByTimeAsync(300_000))
+      expect(transcribe).not.toHaveBeenCalled()
+      expect(container.querySelector('textarea')?.value).toBe('Existing note.')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('records, stops tracks, inserts editable draft without auto-sending, retries on error, and restores raw text', async () => {
     const { trackStop } = stubBrowserRecording()
     let now = 10_000

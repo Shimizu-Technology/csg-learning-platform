@@ -43,6 +43,22 @@ it('hides the class setting when dictation is off for the school', async () => {
   expect(container.querySelector('select')).toBeNull()
 })
 
+it('shows a load failure and retries the same class', async () => {
+  const load = vi.spyOn(api, 'getFeatureSettings')
+    .mockResolvedValueOnce({ data: null, error: 'Network error' })
+    .mockResolvedValueOnce({ data: settings(true, true), error: null })
+  await act(async () => root.render(<CohortDictationSetting cohortId={cohort.id} />))
+
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Could not load voice dictation')
+  const retry = container.querySelector('button')!
+  expect(retry.textContent).toBe('Retry')
+  await act(async () => retry.click())
+
+  expect(load.mock.calls).toEqual([[cohort.id], [cohort.id]])
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+  expect(container.querySelector('select')?.value).toBe('on')
+})
+
 it('shows the class value and saves a change for that class', async () => {
   vi.spyOn(api, 'getFeatureSettings').mockResolvedValue({ data: settings(true, false), error: null })
   const save = vi.spyOn(api, 'saveFeatureSettings').mockResolvedValue({ data: settings(true, true), error: null })

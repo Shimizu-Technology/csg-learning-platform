@@ -1,12 +1,16 @@
-import { fireEvent, render } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, fireEvent, render, renderHook } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
 import { useVoiceDraft } from '@/hooks/use-voice-draft';
 import type { CsgApi } from '@/lib/api';
 import { VoiceDraftButton, VoiceDraftPanel } from '../voice-draft-controls';
 
-jest.mock('expo-audio', () => ({ AudioModule: {}, setAudioModeAsync: jest.fn() }));
-jest.mock('expo-file-system', () => ({ File: jest.fn() }));
+jest.mock('expo-audio', () => ({
+  AudioModule: { getRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })) },
+  setAudioModeAsync: jest.fn(async () => {}),
+}));
+jest.mock('expo-file-system', () => ({ File: jest.fn(() => ({ exists: true, delete: mockDeleteFile })) }));
 
 jest.mock('lucide-react-native', () => {
   const Icon = () => null;
@@ -17,8 +21,23 @@ const mockUser = { is_staff: false };
 const mockSchool = { voiceDictation: false };
 const mockEnrollments: { cohort: { id: number; features?: { voice_dictation: boolean } } }[] = [];
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ schoolScope: 'actualize', school: mockSchool, user: mockUser, enrollments: mockEnrollments }) }));
+const mockDeleteFile = jest.fn();
+const mockRecorder = {
+  uri: 'file:///voice.m4a',
+  prepareToRecordAsync: jest.fn(async () => {}),
+  record: jest.fn(),
+  stop: jest.fn(async () => {}),
+  getStatus: jest.fn(() => ({ isRecording: true, durationMillis: 5_000 })),
+};
+const mockRecorderState = { isRecording: true, durationMillis: 5_000 };
+let mockOwner: string | null = null;
+const mockClaim = (owner: string) => { mockOwner = owner; return true; };
+const mockOwns = (owner: string) => mockOwner === owner;
+const mockRelease = (owner: string) => { if (mockOwns(owner)) mockOwner = null; };
 jest.mock('@/providers/voice-recorder-provider', () => ({
-  useSharedVoiceRecorder: () => ({ recorder: {}, recorderState: {}, owns: () => false }),
+  useSharedVoiceRecorder: () => ({
+    recorder: mockRecorder, recorderState: mockRecorderState, claim: mockClaim, owns: mockOwns, release: mockRelease,
+  }),
 }));
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 
@@ -31,6 +50,10 @@ function Composer({ cohortId }: { cohortId?: number }) {
 }
 
 beforeEach(() => {
+  jest.clearAllMocks();
+  mockOwner = null;
+  mockRecorderState.isRecording = true;
+  mockRecorderState.durationMillis = 5_000;
   mockSchool.voiceDictation = false;
   mockUser.is_staff = false;
   mockEnrollments.length = 0;
@@ -56,6 +79,43 @@ it('keeps the staff composer mic available with an opted-out enrollment', () => 
 
   const view = render(<Composer />);
   expect(view.getByLabelText('Dictate a draft')).toBeTruthy();
+});
+
+it.each([false, true])('discards audio without uploading on opt-out (stop already requested: %s)', async (stopping) => {
+  mockSchool.voiceDictation = true;
+  await AsyncStorage.setItem('csg.voice.permission-explained.v1.actualize', 'true');
+  const transcribeVoice = jest.fn();
+  const api = { transcribeVoice } as unknown as CsgApi;
+  const onDraftChange = jest.fn();
+  const onSelectionChange = jest.fn();
+  const { result, rerender } = renderHook(() => useVoiceDraft({
+    api, demo: false, surface: 'message', cohortId: 1, draft: 'Typed draft',
+    selection: { start: 0, end: 0 }, onDraftChange, onSelectionChange,
+  }));
+  await act(async () => result.current.start());
+  expect(result.current.state).toBe('recording');
+
+  let finishStop: (() => void) | undefined;
+  if (stopping) {
+    mockRecorder.stop.mockImplementationOnce(() => new Promise<void>((resolve) => { finishStop = resolve; }));
+    act(() => { void result.current.stop(); });
+  }
+
+  mockEnrollments.push({ cohort: { id: 1, features: { voice_dictation: false } } });
+  rerender({});
+  expect(mockRecorder.stop).toHaveBeenCalledTimes(1);
+  await act(async () => { finishStop?.(); });
+  expect(result.current.state).toBe('idle');
+  expect(result.current.hasRecording).toBe(false);
+  expect(mockDeleteFile).toHaveBeenCalled();
+  expect(mockOwner).toBeNull();
+
+  mockRecorderState.isRecording = false;
+  mockRecorderState.durationMillis = 300_000;
+  rerender({});
+  await act(async () => { result.current.retry(); });
+  expect(transcribeVoice).not.toHaveBeenCalled();
+  expect(onDraftChange).not.toHaveBeenCalled();
 });
 
 const handlers = {
