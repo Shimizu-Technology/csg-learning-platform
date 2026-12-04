@@ -47,7 +47,25 @@ module CohortEmails
       return if audience_filter && !@progress.matches?(audience_filter, projection)
 
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: recipient.pending ? "pending_students" : "students")
-      variant = selected_variant
+      render_copy(selected_variant)
+    end
+
+    # Test mail renders the base copy with a fictional learner and checks
+    # resource links against the template's configured audiences.
+    def synthetic
+      @recipient = nil
+      audience = @rules.fetch("audience")
+      audiences = {
+        "students" => audience["students"], "staff" => audience["staff"],
+        "pending_students" => audience["include_pending_students"]
+      }.select { |_name, enabled| enabled }.keys
+      @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: audiences)
+      render_copy(nil)
+    end
+
+    private
+
+    def render_copy(variant)
       subject, body = variant ? variant.values_at("subject", "body") : [ @template.subject, @template.body ]
       sender = signer(@rules.fetch("signer_role_key"))
       if (issue = sender.fetch(:issue))
@@ -58,8 +76,6 @@ module CohortEmails
       signature.each_value { |value| @links.validate!(value, field: "signature") if value.present? }
       { subject: render_text(subject, "subject"), body: render_text(body, "body"), signature: signature }
     end
-
-    private
 
     def select_entry(template_key, entry_key)
       if [ template_key, entry_key ].count(&:nil?) != 1 || !PhaseBindingValidator.key?(template_key || entry_key)
@@ -151,12 +167,12 @@ module CohortEmails
 
     def field_value(field)
       case field
-      when "first_name" then @recipient.enrollment.user.first_name
+      when "first_name" then @recipient ? @recipient.enrollment.user.first_name : "Sample Learner"
       when "cohort_name" then @cohort.name
       when "school_name" then SchoolBranding.for_school(@school).name
       when "start_date" then format_date(start_date)
       when "sign_in_link" then sign_in_link
-      when "first_lesson_link" then first_lesson_link
+      when "first_lesson_link" then @recipient ? first_lesson_link : class_page
       when "office_hours" then class_page if office_hours_enabled? && upcoming_office_hours?
       when "class_schedule" then @configuration.class_schedule_override.presence || schedule_summary
       when "live_class_link" then phase_session(@resolver.aliases[field], live_only: true)
@@ -186,6 +202,7 @@ module CohortEmails
 
     def start_date
       return @cohort.start_date unless @rules.dig("trigger", "kind") == "personal_start"
+      return @cohort.start_date || LearningCalendar.today(at: @now, school_id: @school.id) unless @recipient
 
       enrollment = @recipient.enrollment
       enrollment.personal_start_on(@cohort) ||
@@ -243,6 +260,8 @@ module CohortEmails
     end
 
     def progress_counts
+      return { "released_lessons_count" => 5, "completed_lessons_count" => 2 } unless @recipient
+
       @progress_counts ||= begin
         counts = @progress.released_lesson_counts(projection)
         { "released_lessons_count" => counts.fetch(:total_lessons), "completed_lessons_count" => counts.fetch(:completed_lessons) }

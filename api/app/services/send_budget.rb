@@ -105,6 +105,25 @@ module SendBudget
       decision(:allowed, school_id, channel, 0, nil)
     end
 
+    # Test mail uses the same counter as live mail. Locking it across the
+    # check and increment prevents concurrent tests from taking the last slot.
+    # Enforce the limit and existing holds even when live mail is in shadow mode.
+    def consume_test_email(school, now: Time.current)
+      key = key_for(school.id, "email")
+      limit = limit_for(school.slug, "email")
+
+      DeliveryCounter.isolated do
+        next :held if SchoolSendHold.active_for(school.id)
+
+        current = DeliveryCounter.increment!(key, window: WINDOW, now: now, by: 0)
+        next :held if SchoolSendHold.active_for(school.id)
+        next :exhausted if current >= limit
+
+        DeliveryCounter.increment!(key, window: WINDOW, now: now)
+        :allowed
+      end
+    end
+
     # Records the school's hold (if it has none) and alerts once per hold.
     def trip!(school_id, reason, detail, now: Time.current)
       DeliveryCounter.isolated do

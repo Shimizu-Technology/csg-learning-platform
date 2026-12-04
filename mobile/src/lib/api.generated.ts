@@ -177,6 +177,181 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/email_test_send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the signed-in school admin’s verified inbox and test quota */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Verified inbox and remaining test attempts */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTestStatus"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description School admin access or enabled cohort email is required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort not found in the selected school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The admin or address is ineligible */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreviewError"];
+                    };
+                };
+                /** @description Authenticated rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiRateLimitError"];
+                    };
+                };
+                /** @description Test storage is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Send a labeled cohort email test to the signed-in school admin only
+         * @description Renders the base template with fictional learner values. Tests share the school email budget and respect existing holds. Tests do not open a hold or create an approval, scheduled send or learner delivery.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailTestRequest"];
+                };
+            };
+            responses: {
+                /** @description Test submitted to the email provider with updated quota */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTestStatus"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description School admin access or enabled cohort email is required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort not found in the selected school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The admin or address is ineligible, the template cannot be rendered safely, or mail is suppressed, held, or out of budget */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreviewError"];
+                    };
+                };
+                /** @description The test quota or authenticated rate limit was exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailTestRateLimitError"];
+                    };
+                };
+                /** @description Delivery could not be confirmed, storage is unavailable, or the application is under maintenance */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/email_role_assignments": {
         parameters: {
             query?: never;
@@ -10260,6 +10435,30 @@ export interface components {
             error: string;
             code: string;
             field?: string;
+        };
+        CohortEmailTestRequest: {
+            template_key?: string;
+            entry_key?: string;
+        } & ({
+            template_key: string;
+        } | {
+            entry_key: string;
+        });
+        CohortEmailTestStatus: {
+            /** @description Verified primary email of the authenticated admin. */
+            recipient_email: string;
+            /** @description Remaining attempts in the rolling ten-minute window for this admin in the selected school. */
+            admin_remaining: number;
+            /** @description Remaining attempts shared by this school until midnight UTC. */
+            school_remaining: number;
+            /** @description Seconds until quota is available again. Zero means quota is currently available. */
+            retry_after: number;
+        };
+        CohortEmailTestRateLimitError: {
+            error: string;
+            retry_after: number;
+            /** @constant */
+            code?: "test_quota_exhausted";
         };
         CohortEmailConfiguration: {
             phase_bindings: {

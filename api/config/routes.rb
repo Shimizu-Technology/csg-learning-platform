@@ -298,6 +298,7 @@ Rails.application.routes.draw do
         resource :release_communications, only: :show, controller: "cohort_release_communications"
         get "email_preview", to: "cohort_email_previews#index"
         post "email_preview", to: "cohort_email_previews#create"
+        resource :email_test_send, only: %i[show create], controller: "cohort_email_test_sends"
         get "email_configuration", to: "cohort_email_configurations#show"
         patch "email_configuration", to: "cohort_email_configurations#update"
         get "email_role_assignments", to: "cohort_email_role_assignments#show"

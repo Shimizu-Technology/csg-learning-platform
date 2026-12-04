@@ -203,6 +203,189 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/email_test_send": {
+      "get": {
+        "summary": "Read the signed-in school admin\u2019s verified inbox and test quota",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified inbox and remaining test attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTestStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School admin access or enabled cohort email is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort not found in the selected school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The admin or address is ineligible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreviewError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Authenticated rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRateLimitError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Test storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Send a labeled cohort email test to the signed-in school admin only",
+        "description": "Renders the base template with fictional learner values. Tests share the school email budget and respect existing holds. Tests do not open a hold or create an approval, scheduled send or learner delivery.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Test submitted to the email provider with updated quota",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTestStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School admin access or enabled cohort email is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort not found in the selected school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The admin or address is ineligible, the template cannot be rendered safely, or mail is suppressed, held, or out of budget",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreviewError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The test quota or authenticated rate limit was exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailTestRateLimitError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Delivery could not be confirmed, storage is unavailable, or the application is under maintenance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/email_role_assignments": {
       "get": {
         "summary": "Read cohort email signers and signature previews",
@@ -10235,6 +10418,95 @@
             "type": "string"
           }
         }
+      },
+      "CohortEmailTestRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "template_key": {
+            "type": "string"
+          },
+          "entry_key": {
+            "type": "string"
+          }
+        },
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "template_key"
+            ],
+            "properties": {
+              "template_key": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "entry_key"
+            ],
+            "properties": {
+              "entry_key": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CohortEmailTestStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "recipient_email",
+          "admin_remaining",
+          "school_remaining",
+          "retry_after"
+        ],
+        "properties": {
+          "recipient_email": {
+            "type": "string",
+            "description": "Verified primary email of the authenticated admin."
+          },
+          "admin_remaining": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Remaining attempts in the rolling ten-minute window for this admin in the selected school."
+          },
+          "school_remaining": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20,
+            "description": "Remaining attempts shared by this school until midnight UTC."
+          },
+          "retry_after": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds until quota is available again. Zero means quota is currently available."
+          }
+        }
+      },
+      "CohortEmailTestRateLimitError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "retry_after": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "code": {
+            "const": "test_quota_exhausted"
+          }
+        },
+        "required": [
+          "error",
+          "retry_after"
+        ],
+        "additionalProperties": false
       },
       "CohortEmailConfiguration": {
         "type": "object",

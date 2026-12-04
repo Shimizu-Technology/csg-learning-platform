@@ -1295,6 +1295,14 @@ export const api = {
     fetchApi<components['schemas']['CohortEmailPreviewRecipients']>(`/api/v1/cohorts/${cohortId}/email_preview?${new URLSearchParams(selector)}`, {
       cache: 'no-store', signal,
     }),
+  getCohortEmailTestStatus: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailTestStatus']>(`/api/v1/cohorts/${cohortId}/email_test_send`, {
+      signal, cache: 'no-store',
+    }),
+  sendCohortEmailTest: (cohortId: number, data: components['schemas']['CohortEmailTestRequest']) =>
+    fetchApi<components['schemas']['CohortEmailTestStatus']>(`/api/v1/cohorts/${cohortId}/email_test_send`, {
+      method: 'POST', cache: 'no-store', body: JSON.stringify(data),
+    }),
   previewCohortEmail: (cohortId: number, data: components['schemas']['CohortEmailPreviewRequest']) =>
     fetchApi<components['schemas']['CohortEmailPreview']>(`/api/v1/cohorts/${cohortId}/email_preview`, {
       method: 'POST', cache: 'no-store', body: JSON.stringify(data),

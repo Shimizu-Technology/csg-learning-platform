@@ -8,7 +8,7 @@ module CohortEmails
       @slug = school_slug
       @cohort = cohort
       @configuration = configuration
-      @audience = audience
+      @audiences = Array(audience)
       @app_links = Set.new
     end
 
@@ -54,7 +54,8 @@ module CohortEmails
     def approved_urls
       @approved_urls ||= begin
         options = ConfigurationOptions.new(@cohort)
-        @configuration.approved_resource_urls_for(audience: @audience).select do |url|
+        approved_for_all = @audiences.map { |audience| @configuration.approved_resource_urls_for(audience: audience) }.reduce(:&) || []
+        approved_for_all.select do |url|
           options.public_resource_url?(url) && public_hostname?(URI.parse(url).host)
         end.to_set
       end

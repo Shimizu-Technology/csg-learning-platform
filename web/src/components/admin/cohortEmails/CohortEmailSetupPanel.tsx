@@ -112,7 +112,7 @@ export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = ca
           )}
         </form>
       )}
-      {draft && <CohortEmailPreview key={draft.updated_at} cohortId={cohortId} draft={draft} dirty={dirty} />}
+      {draft && <CohortEmailPreview key={draft.updated_at} cohortId={cohortId} draft={draft} dirty={dirty} canSendTest={canEdit} />}
     </section>
   )
 }
