@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -276,6 +276,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["school_id", "cohort_id"], name: "idx_cohort_email_configurations_school_cohort", unique: true
+  end
+
+  create_table "cohort_email_role_assignments", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.string "role_key", limit: 80, null: false
+    t.bigint "staff_user_id", null: false
+    t.string "title_override", limit: 120
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "cohort_id", "role_key"], name: "idx_cohort_email_role_assignments_cohort_role", unique: true
+    t.index ["school_id", "staff_user_id"], name: "idx_cohort_email_role_assignments_school_staff"
+    t.index ["staff_user_id"], name: "idx_cohort_email_role_assignments_staff_user"
+    t.check_constraint "btrim(role_key::text) <> ''::text AND role_key::text <> 'school'::text", name: "chk_cohort_email_role_assignments_person_role"
   end
 
   create_table "cohort_email_template_versions", force: :cascade do |t|
@@ -2517,6 +2531,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
   add_foreign_key "cohort_email_configurations", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_configurations_cohort_school", on_delete: :cascade
   add_foreign_key "cohort_email_configurations", "schools", name: "fk_cohort_email_configurations_school"
+  add_foreign_key "cohort_email_role_assignments", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_role_assignments_cohort_school", on_delete: :cascade
+  add_foreign_key "cohort_email_role_assignments", "school_memberships", column: ["school_id", "staff_user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_email_role_assignments_staff_membership", on_delete: :cascade
+  add_foreign_key "cohort_email_role_assignments", "schools", name: "fk_cohort_email_role_assignments_school"
+  add_foreign_key "cohort_email_role_assignments", "users", column: "staff_user_id", name: "fk_cohort_email_role_assignments_staff_user", on_delete: :cascade
   add_foreign_key "cohort_email_template_versions", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_template_versions_cohort_school", on_delete: :cascade
   execute "ALTER TABLE \"cohort_email_template_versions\" ADD CONSTRAINT fk_cohort_email_template_versions_created_by_membership FOREIGN KEY (school_id, created_by_id) REFERENCES school_memberships(school_id, user_id) ON DELETE SET NULL (created_by_id)"
   add_foreign_key "cohort_email_template_versions", "schools", name: "fk_cohort_email_template_versions_school"

@@ -5,10 +5,15 @@ import { Button } from '../../ui/Button'
 import { CohortEmailSequenceEditor } from './CohortEmailSequenceEditor'
 import { CohortEmailPhaseEditor } from './CohortEmailPhaseEditor'
 import { CohortEmailOptionsEditor } from './CohortEmailOptionsEditor'
+import { CohortEmailSigners } from './CohortEmailSigners'
 
 import type { EmailConfiguration } from './configurationFields'
 
-export function CohortEmailSetupPanel({ cohortId, canEdit }: { cohortId: number; canEdit: boolean }) {
+export function CohortEmailSetupPanel({ cohortId, canEdit, canManageSigners = canEdit }: {
+  cohortId: number
+  canEdit: boolean
+  canManageSigners?: boolean
+}) {
   const [draft, setDraft] = useState<EmailConfiguration | null>(null)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
@@ -76,6 +81,7 @@ export function CohortEmailSetupPanel({ cohortId, canEdit }: { cohortId: number;
           <Button variant="secondary" onClick={() => { setError(''); setLoadAttempt((attempt) => attempt + 1) }}>Retry</Button>
         </div>
       ) : <p role="status" className="text-sm text-ink-muted">Loading email draft…</p>)}
+      {canManageSigners && (draft || !canEdit) && <CohortEmailSigners key={cohortId} cohortId={cohortId} />}
       {draft && (
         <form className="space-y-5" onSubmit={(event) => void save(event)}>
           {draft.validation_errors.length > 0 && (

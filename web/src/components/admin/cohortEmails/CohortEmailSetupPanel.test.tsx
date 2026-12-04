@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../../lib/api'
 import { CohortEmailOptionsEditor } from './CohortEmailOptionsEditor'
@@ -72,6 +73,7 @@ function button(name: string) {
 
 async function openDraft(data: EmailConfiguration = draft, responseFields: Partial<EmailConfiguration> = {}) {
   vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data, error: null })
+  vi.spyOn(api, 'getCohortEmailRoleAssignments').mockResolvedValue({ data: { roles: [], staff: [] }, error: null })
   const save = vi.spyOn(api, 'saveCohortEmailConfiguration').mockImplementation(async (_id, { cohort_email_configuration }) => ({
     data: { ...data, ...cohort_email_configuration, updated_at: savedAt, ...responseFields },
     error: null,
@@ -178,4 +180,47 @@ it('saves a resource with only its selected audience', async () => {
   expect(control<HTMLInputElement>('Staff').checked).toBe(true)
   expect(control<HTMLInputElement>('Students').checked).toBe(false)
   expect(control<HTMLInputElement>('Pending students').checked).toBe(false)
+})
+
+it('previews a staff signature, saves it separately from the draft, and removes its mapping', async () => {
+  const person = { id: 42, name: 'Demo Instructor' }
+  const unmapped = {
+    role_key: 'program_lead', label: 'Program lead', default_title: 'Learning lead',
+    staff_user_id: null, title_override: null, signature: null,
+    issue: { code: 'unmapped_signer' as const, message: 'Choose a signer for Program lead.' },
+  }
+  const school = {
+    role_key: 'school', label: 'School', default_title: 'Learning team',
+    staff_user_id: null, title_override: null, signature: { name: 'Example School', title: 'Learning team' },
+    issue: null,
+  }
+  const initial = { roles: [unmapped, school], staff: [person] }
+  const mapped = {
+    ...unmapped, staff_user_id: person.id, title_override: 'Program director',
+    signature: { name: person.name, title: 'Program director' }, issue: null,
+  }
+  vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data: draft, error: null })
+  vi.spyOn(api, 'getCohortEmailRoleAssignments').mockResolvedValue({ data: initial, error: null })
+  const save = vi.spyOn(api, 'saveCohortEmailRoleAssignments')
+    .mockResolvedValueOnce({ data: { ...initial, roles: [mapped, school] }, error: null })
+    .mockResolvedValueOnce({ data: initial, error: null })
+  await act(async () => root.render(<MemoryRouter><CohortEmailSetupPanel cohortId={17} canEdit /></MemoryRouter>))
+
+  expect(host.textContent).toContain('Example School')
+  expect(host.textContent).toContain(unmapped.issue.message)
+  expect(button('Save signers').disabled).toBe(true)
+  await select('Program lead', String(person.id))
+  const titleInput = host.querySelector<HTMLInputElement>('[aria-label="Program lead signature title"]')!
+  await type(titleInput, 'Program director')
+  expect(host.textContent).toContain(person.name)
+  expect(host.textContent).toContain('Program director')
+  await act(async () => button('Save signers').click())
+  expect(save).toHaveBeenNthCalledWith(1, 17, {
+    assignments: { program_lead: { staff_user_id: person.id, title_override: 'Program director' } },
+  })
+  expect(host.textContent).toContain('Signers saved.')
+  await select('Program lead', '')
+  await act(async () => button('Save signers').click())
+  expect(save).toHaveBeenNthCalledWith(2, 17, { assignments: { program_lead: null } })
+  expect(host.textContent).toContain(unmapped.issue.message)
 })

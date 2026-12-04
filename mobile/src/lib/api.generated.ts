@@ -1,5 +1,168 @@
 // Generated from docs/openapi.json. DO NOT EDIT. Run npm run api:generate in web/.
 export interface paths {
+    "/api/v1/cohorts/{cohort_id}/email_role_assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read cohort email signers and signature previews */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Role mappings, signature previews and eligible same-school staff */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailRoleAssignments"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The school or role cannot access cohort email */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Authenticated rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiRateLimitError"];
+                    };
+                };
+                /** @description Signer storage is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update cohort email signers */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailRoleAssignmentsUpdate"];
+                };
+            };
+            responses: {
+                /** @description Role mappings, signature previews and eligible same-school staff */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailRoleAssignments"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The school or role cannot access cohort email */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Invalid assignment or unavailable staff member */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Authenticated rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiRateLimitError"];
+                    };
+                };
+                /** @description Signer storage is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/email_configuration": {
         parameters: {
             query?: never;
@@ -9845,6 +10008,37 @@ export interface components {
                 progress_filter: "not_started" | "started";
                 enabled: boolean;
             }[];
+        };
+        CohortEmailRoleAssignments: {
+            roles: {
+                role_key: string;
+                label: string;
+                default_title: string | null;
+                staff_user_id: number | null;
+                title_override: string | null;
+                signature: {
+                    name: string;
+                    title: string | null;
+                } | null;
+                issue: {
+                    /** @enum {string} */
+                    code: "unmapped_signer" | "unavailable_signer";
+                    message: string;
+                } | null;
+            }[];
+            staff: {
+                id: number;
+                name: string;
+            }[];
+        };
+        CohortEmailRoleAssignmentsUpdate: {
+            /** @description Changes keyed by sender role. Use null to remove a mapping. Omitted roles keep their current assignments. School signs with the school name. */
+            assignments: {
+                [key: string]: {
+                    staff_user_id: number;
+                    title_override?: string | null;
+                } | null;
+            };
         };
         CohortEmailConfiguration: {
             phase_bindings: {

@@ -5169,3 +5169,29 @@ api/v1/cohort_email_configurations#update:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
+api/v1/cohort_email_role_assignments#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected enabled school, with school admin or platform owner access and same-school staff signers."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_role_assignments(.:format)"
+  tests: ["test/integration/cohort_email_role_assignments_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_email_role_assignments#update:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected enabled school, with school admin or platform owner access and same-school staff signers."
+  routes:
+    - "PATCH /api/v1/cohorts/:cohort_id/email_role_assignments(.:format)"
+  tests: ["test/integration/cohort_email_role_assignments_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "require_eligible_staff!: CohortEmails::SignerResolver.staff_for(school_id).where(id: ids)"
+      guard: "The locked cohort supplies the school. Only active staff memberships and available accounts can resolve the requested IDs."

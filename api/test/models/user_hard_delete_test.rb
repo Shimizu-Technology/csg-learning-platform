@@ -49,6 +49,13 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     "enrollment_restarts.performed_by_id" => lambda { |invite|
       EnrollmentRestart.insert!({ cohort_id: @cohort.id, student_id: @student.id, performed_by_id: invite.id })
     },
+    "cohort_email_role_assignments.staff_user_id" => lambda { |invite|
+      school = School.create!(name: "Signer School", slug: "signer-school", time_zone: "UTC")
+      curriculum = Curriculum.create!(school_id: school.id, name: "Signer curriculum")
+      cohort = Cohort.create!(school_id: school.id, curriculum: curriculum, name: "Signer cohort", start_date: Date.current)
+      SchoolMembership.create!(school: school, user: invite, role: :instructor, state: :active)
+      CohortEmailRoleAssignment.create!(school: school, cohort: cohort, role_key: "lead_instructor", staff_user: invite)
+    },
     "cohort_email_template_versions.created_by_id" => lambda { |invite|
       school = School.create!(name: "Template School", slug: "template-school", time_zone: "UTC")
       SchoolMembership.create!(school: school, user: invite, role: :instructor, state: :active)
@@ -121,7 +128,9 @@ class UserHardDeleteTest < ActiveSupport::TestCase
       instance_exec(@invite, &build)
 
       expected = [ reference ]
-      expected << "school_memberships.user_id" if reference == "cohort_email_template_versions.created_by_id"
+      if reference.in?(%w[cohort_email_template_versions.created_by_id cohort_email_role_assignments.staff_user_id])
+        expected << "school_memberships.user_id"
+      end
       assert_equal expected, @invite.hard_delete_blockers
       assert_not @invite.safe_to_hard_delete?
     end
