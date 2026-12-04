@@ -10,6 +10,7 @@ class ClassTemplateDates
     @phases = defaults.fetch("phases").index_by { |row| row.fetch("key") }
     @resolved = dates.except("end_date").dup
     @resolving = Set.new
+    discard_inverted_phases
   end
 
   def resolve(anchor)
@@ -49,7 +50,7 @@ class ClassTemplateDates
     when "module"
       module_date(key, edge)
     when "phase"
-      phase_date(key, edge)
+      rebase(@phases.dig(key, edge))
     end
   end
 
@@ -58,12 +59,20 @@ class ClassTemplateDates
     value if value && value >= @dates.fetch("start_date")
   end
 
-  def phase_date(key, edge)
-    date = rebase(@phases.dig(key, edge))
-    return date if edge == "start" || date.nil?
+  def discard_inverted_phases
+    invalid_anchors = @phases.flat_map do |key, phase|
+      next [] unless phase["end"]
 
-    start = resolve("phase:#{key}:start")
-    date unless start && date < start
+      start_anchor = "phase:#{key}:start"
+      end_anchor = "phase:#{key}:end"
+      start = resolve(start_anchor)
+      finish = resolve(end_anchor)
+      start && finish && start > finish ? [ start_anchor, end_anchor ] : []
+    end
+    return if invalid_anchors.empty?
+
+    # Recompute derived dates so nothing can inherit an invalid phase edge.
+    @resolved = @dates.except("end_date").merge(invalid_anchors.index_with(nil))
   end
 
   def module_date(key, edge)

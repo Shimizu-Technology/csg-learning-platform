@@ -6,6 +6,7 @@ import { Button } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
 import { formatDateTimeRange, formatShortDate } from '../../../lib/format'
 import { TERMS } from '../../../lib/glossary'
+import { timeZoneDescriptionWithLabel } from '../../../lib/schoolTime'
 import type { components } from '../../../types/api.generated'
 
 type Library = components['schemas']['ClassTemplateLibrary']
@@ -16,7 +17,7 @@ type DraftSetup = components['schemas']['ClassTemplateCohortSetup']
 export const DELIVERY_LABELS = { program: TERMS.liveProgram, guided: TERMS.smallClassDelivery, self_paced: TERMS.selfPaced }
 
 export interface ClassTemplateCohortDialogProps {
-  onClose: () => void
+  onClose: (created?: Clone) => void
   onCloned: (cohort: Clone) => Promise<void>
 }
 
@@ -50,7 +51,7 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
   }, [created])
 
   return (
-    <Modal open title={created ? 'Draft cohort created' : 'Start from a class template'} onClose={() => { if (!saving) onClose() }}>
+    <Modal open title={created ? 'Draft cohort created' : 'Start from a class template'} onClose={() => { if (!saving) onClose(created ?? undefined) }}>
       {created ? (
         <div className="space-y-5">
           <p ref={resultSummary} tabIndex={-1} className="text-sm text-ink-secondary"><strong className="break-words">{created.name}</strong> starts with an empty roster.</p>
@@ -65,13 +66,13 @@ export function CreateClassTemplateCohort({ onClose, onCloned }: ClassTemplateCo
       ) : !template ? (
         <div className="space-y-3">
           <p className="text-sm text-ink-secondary">Save a template in school settings to start a cohort from it.</p>
-          <Link className="app-link inline-flex min-h-11 items-center font-semibold" to="/admin/settings?tab=class-templates" onClick={onClose}>Manage class templates</Link>
+          <Link className="app-link inline-flex min-h-11 items-center font-semibold" to="/admin/settings?tab=class-templates" onClick={() => onClose()}>Manage class templates</Link>
         </div>
       ) : (
         <div className="space-y-4">
           <div>
             <label htmlFor={templateInputId} className="block text-sm font-semibold text-ink-secondary">Class template</label>
-            <select id={templateInputId} className="app-control mt-1 min-h-11" disabled={saving} value={template.id} onChange={event => setTemplateId(Number(event.target.value))}>
+            <select id={templateInputId} className="app-control mt-1 min-h-11 w-full" disabled={saving} value={template.id} onChange={event => setTemplateId(Number(event.target.value))}>
               {library.templates.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.version}</option>)}
             </select>
           </div>
@@ -133,21 +134,21 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
 
   return (
     <form className="space-y-4" onSubmit={submit}>
-      <p className="text-sm text-ink-secondary">{DELIVERY_LABELS[defaults.course_delivery]} · {library.time_zone.replaceAll('_', ' ')}</p>
+      <p className="text-sm text-ink-secondary">{DELIVERY_LABELS[defaults.course_delivery]} · {timeZoneDescriptionWithLabel(library.time_zone)}</p>
       {error && <p className="rounded-xl bg-danger-soft p-3 text-sm text-danger-ink" role="alert">{error}</p>}
       <fieldset disabled={saving} className="space-y-4">
         <label className="block text-sm font-semibold text-ink-secondary">
-          Cohort name<input className="app-control mt-1 min-h-11" name="name" maxLength={120} required />
+          Cohort name<input className="app-control mt-1 min-h-11 w-full" name="name" maxLength={120} required />
         </label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm font-semibold text-ink-secondary">
-            Start date<input className="app-control mt-1 min-h-11" type="date" name="start_date" required />
+            Start date<input className="app-control mt-1 min-h-11 w-full" type="date" name="start_date" required />
           </label>
           <label className="text-sm font-semibold text-ink-secondary">
-            {defaults.end ? 'Override end date' : 'End date'}<input className="app-control mt-1 min-h-11" type="date" name="end_date" />
+            {defaults.end ? 'Override end date' : 'End date'}<input className="app-control mt-1 min-h-11 w-full" type="date" name="end_date" />
           </label>
           {defaults.date_inputs.map(row => <label key={row.key} className="break-words text-sm font-semibold text-ink-secondary">
-            {row.label}<input className="app-control mt-1 min-h-11" type="date" name={`date:${row.key}`} />
+            {row.label}<input className="app-control mt-1 min-h-11 w-full" type="date" name={`date:${row.key}`} />
           </label>)}
         </div>
         {(defaults.date_inputs.some(row => row.required) || defaults.require_end_date) &&
@@ -158,7 +159,7 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
             <label htmlFor={`${roleInputPrefix}-${role.key}`} className="block break-words text-sm font-semibold text-ink-secondary">
               {role.label}{role.required ? '' : ' (optional)'}
             </label>
-            <select id={`${roleInputPrefix}-${role.key}`} className="app-control mt-1 min-h-11" value={staff[role.key] || 0} onChange={event => {
+            <select id={`${roleInputPrefix}-${role.key}`} className="app-control mt-1 min-h-11 w-full" value={staff[role.key] || 0} onChange={event => {
               setStaff(current => ({ ...current, [role.key]: Number(event.target.value) }))
               setConfirmed(false)
             }}>
@@ -167,7 +168,7 @@ function TemplateCohortForm({ template, library, saving, setSaving, onCreated, o
             </select>
           </div>)}
           {hasStaff && <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
-            <input type="checkbox" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
+            <input type="checkbox" className="size-4 shrink-0" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />
             I confirm the selected staff for this cohort
           </label>}
         </div>}

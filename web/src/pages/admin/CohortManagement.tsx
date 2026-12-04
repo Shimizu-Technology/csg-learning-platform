@@ -134,6 +134,11 @@ export function CohortManagement() {
     }
   }
 
+  const closeTemplateCohort = async (created: boolean) => {
+    setStartFromTemplate(false)
+    if (created) await Promise.all([reload(), refreshCohorts()])
+  }
+
   if (loading && !lists) return <LoadingSpinner message="Loading cohorts..." />
 
   if (!lists) return <div className="app-page-wide"><LoadError error={loadError || 'Cohorts unavailable.'} retry={() => void reload()} /></div>
@@ -331,9 +336,8 @@ export function CohortManagement() {
           )}
         </div>
       )}
-      {templatesEnabled && startFromTemplate && <AuthoringCloneDialog kind="class_templates" onClose={() => setStartFromTemplate(false)} onCloned={async (draft) => {
-        await refreshCohorts()
-        setStartFromTemplate(false)
+      {templatesEnabled && startFromTemplate && <AuthoringCloneDialog kind="class_templates" onClose={draft => void closeTemplateCohort(Boolean(draft))} onCloned={async (draft) => {
+        await closeTemplateCohort(true)
         navigate(cohortPath(draft.id))
       }} />}
       {cloneSource && <AuthoringCloneDialog kind="cohorts" source={cloneSource} onClose={() => setCloneSource(null)} onCloned={async (copy) => {

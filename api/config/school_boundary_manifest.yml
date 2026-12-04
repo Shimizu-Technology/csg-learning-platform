@@ -447,7 +447,8 @@ api/v1/class_templates#create:
     - test/integration/class_templates_test.rb
   reviewed_lookups: &class_template_save_lookups
     - *clerk_attach_subject
-    - *clerk_attach_subject
+    - lookup: "attach_clerk_identity: ClerkIdentity.find_by(issuer: issuer, clerk_user_id: clerk_id)"
+      guard: "After a concurrent insert, attach_clerk_identity accepts the recovered identity only when it belongs to the same user."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user

@@ -167,6 +167,64 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     assert_nil setup.dig("sessions", 0, "starts_at")
   end
 
+  test "leaves inverted phase dates and their dependencies unset after direct and indirect end bindings" do
+    defaults = @defaults.merge(phases: [
+      { key: "direct", label: "Direct", start: { anchor: "phase:direct:end", offset_days: 1 }, end: { anchor: "start_date" } },
+      { key: "indirect", label: "Indirect", start: { anchor: "phase:bridge:start", offset_days: 1 }, end: { anchor: "start_date" } },
+      { key: "bridge", label: "Bridge", start: { anchor: "phase:indirect:end" } },
+      { key: "ordered", label: "Ordered", start: { anchor: "phase:ordered:end", offset_days: -1 }, end: { anchor: "start_date", offset_days: 2 } }
+    ], sessions: [
+      @defaults.fetch(:sessions).first.merge(date: { anchor: "phase:direct:end" })
+    ])
+    template = create_template(defaults:)
+    travel_to Time.utc(2027, 3, 1) do
+      create_draft(template, start_date: "2027-03-14")
+    end
+    assert_response :created
+
+    cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+    snapshot = cohort.class_setup_snapshot
+    phases = snapshot.dig("applied_defaults", "phases").index_by { |phase| phase.fetch("key") }
+    needs = snapshot.fetch("setup_needed").pluck("key")
+    %w[direct indirect].each do |key|
+      assert_equal [ nil, nil ], phases.fetch(key).values_at("start_date", "end_date")
+      assert_includes needs, "phase:#{key}:start"
+      assert_includes needs, "phase:#{key}:end"
+    end
+    assert_nil phases.dig("bridge", "start_date")
+    assert_includes needs, "phase:bridge:start"
+    assert_includes needs, "session:0"
+    assert_nil cohort.cohort_setup_session_drafts.sole.starts_at
+    assert_equal %w[2027-03-15 2027-03-16], phases.fetch("ordered").values_at("start_date", "end_date")
+  end
+
+  test "flags a changed release pattern and leaves the module unassigned" do
+    template = create_template
+    @mod.update!(schedule_days: "daily")
+
+    create_draft(template)
+    assert_response :created
+
+    clone = response.parsed_body.fetch("clone")
+    assert_includes clone.dig("class_setup", "setup_needed").pluck("key"), "module:#{@mod.id}"
+    cohort = Cohort.find(clone.fetch("id"))
+    assert_not cohort.content_defaults.key?(@mod.id.to_s)
+    assert_not cohort.cohort_module_schedules.exists?(module_id: @mod.id)
+  end
+
+  test "rejects URLs in reusable session titles and descriptions" do
+    { title: "Join at https://example.test/room", description: "Join at www.example.test/room" }.each do |field, text|
+      session = @defaults.fetch(:sessions).first.merge(field => text)
+      assert_no_difference "ClassTemplate.count" do
+        post "/api/v1/class_templates", params: {
+          name: "Foundations template", curriculum_id: @curriculum.id, defaults: @defaults.merge(sessions: [ session ])
+        }, headers: auth, as: :json
+      end
+      assert_response :unprocessable_entity
+      assert_equal [ "Leave links out of reusable session text" ], response.parsed_body.fetch("errors")
+    end
+  end
+
   test "school, role, and current staff eligibility are enforced" do
     template = create_template
     create_draft(template, headers: auth(school: @other))
@@ -241,6 +299,15 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
     ENV.delete("ACTIVE_SCHOOL_SLUGS")
     get "/api/v1/class_templates", headers: { "Authorization" => "Bearer #{@admin.clerk_id}" }
     assert_response :forbidden
+  end
+
+  test "saving other school switches keeps class templates enabled when omitted" do
+    patch "/api/v1/feature_settings", params: { features: { recordings: false } }, headers: auth, as: :json
+
+    assert_response :ok
+    assert_equal false, @school_settings.reload.features.fetch("recordings")
+    assert_equal true, @school_settings.features.fetch("class_templates")
+    assert_equal true, response.parsed_body.dig("features", "class_templates")
   end
 
   private

@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Button } from '../../../components/ui/Button'
 import { Modal } from '../../../components/shared/Modal'
 import { api } from '../../../lib/api'
+import { humanize } from '../../../lib/glossary'
 import type { CurriculumSummary } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { DeliveryChoice } from '../cohortSettings/DeliveryChoice'
@@ -17,8 +18,12 @@ const EMPTY_DEFAULTS: Defaults = {
   attendance: {}, reminders: {}, checklist: [],
 }
 
-const inputClass = 'app-control mt-1 min-h-11'
+const inputClass = 'app-control mt-1 min-h-11 w-full'
 const labelClass = 'block min-w-0 break-words text-sm font-semibold text-ink-secondary'
+const releasePatternLabels = {
+  weekdays: 'Weekdays', mon_thu: 'Mon–Thu', weekdays_sat: 'Mon–Sat',
+  mwf: 'Mon/Wed/Fri', tth: 'Tue/Thu', daily: 'Daily',
+}
 
 export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
   template: Template | null
@@ -119,7 +124,7 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
             {activeModules.map((row, index) => {
               const set = (next: typeof row) => update('modules', activeModules.map((item, i) => i === index ? next : item))
               return <div key={row.module_id} className="rounded-xl border border-line p-3">
-                <Check checked={row.assigned} setChecked={value => set({ ...row, assigned: value })}>{row.name} · {row.release_pattern.replaceAll('_', ' ')}</Check>
+                <Check checked={row.assigned} setChecked={value => set({ ...row, assigned: value })}>{row.name} · {humanize(row.release_pattern, releasePatternLabels)}</Check>
                 {row.assigned && <DateBinding label="Module start" empty="Curriculum offset" anchors={anchors.filter(anchor => !anchor.key.startsWith(`module:${row.module_id}:`))} value={row.start} setValue={value => set({ ...row, start: value })} />}
               </div>
             })}
@@ -140,7 +145,7 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
             </Rows>
           </Section>
 
-          <Section title="Staff and Class chat">
+          <Section title="Staff and class chat">
             <Rows<Defaults['roles'][number]> title="Staff role" rows={defaults.roles} add={() => ({ key: '', label: '', required: true })} update={value => update('roles', value)}>
               {(row, set) => <>
                 <KeyLabel row={row} set={set} />
@@ -259,8 +264,16 @@ function Check({ checked, setChecked, children }: { checked: boolean; setChecked
 function NumberField({ label, value, min, max, required, setValue }: {
   label: string; value?: number; min: number; max?: number; required?: boolean; setValue: (value?: number) => void
 }) {
+  const [editingEmpty, setEditingEmpty] = useState(false)
+
   return <label className={labelClass}>{label}
-    <input className={inputClass} type="number" min={min} max={max} step={1} required={required} value={value ?? ''} onChange={event => setValue(event.target.value === '' ? undefined : event.target.valueAsNumber)} />
+    <input className={inputClass} type="number" min={min} max={max} step={1} required={required} value={editingEmpty ? '' : value ?? ''}
+      onBlur={() => setEditingEmpty(false)} onChange={event => {
+        const number = event.target.valueAsNumber
+        const empty = Number.isNaN(number)
+        setEditingEmpty(empty)
+        setValue(empty ? undefined : number)
+      }} />
   </label>
 }
 
