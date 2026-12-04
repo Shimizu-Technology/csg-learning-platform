@@ -172,7 +172,15 @@ export default function AppLayout() {
   }
   if (user.role !== 'observer' && pathname.startsWith('/observer/')) return <Redirect href={'/' as Href} />;
   if (user.community_policy && !user.community_policy.accepted) {
-    return <CommunityStandardsGate policy={user.community_policy} accountEmail={user.email} onSignOut={signOut} onAccept={async () => { await api.acceptCommunityPolicy(user.community_policy!.version); await refresh(); }} />;
+    return (
+      <CommunityStandardsGate
+        policy={user.community_policy}
+        accountEmail={user.email}
+        onSwitchSchool={availableSchools.length > 1 ? requestSchoolSelection : undefined}
+        onSignOut={signOut}
+        onAccept={async () => { await api.acceptCommunityPolicy(user.community_policy!.version); await refresh(); }}
+      />
+    );
   }
   if (!user.is_staff && requiresStaff(pathname)) return <Redirect href={'/link-unavailable' as Href} />;
   const closeButton = () => <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><X color={c.text.body} size={22} /></Pressable>;

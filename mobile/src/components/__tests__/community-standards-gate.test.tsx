@@ -1,5 +1,5 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Dimensions, Linking } from 'react-native';
 
 import { lightColors } from '@/constants/csg-theme';
 import { ApiError } from '@/lib/api';
@@ -24,6 +24,7 @@ const policy = {
 
 describe('CommunityStandardsGate', () => {
   afterEach(() => {
+    cleanup();
     jest.restoreAllMocks();
     resetSchoolBrand();
   });
@@ -39,10 +40,33 @@ describe('CommunityStandardsGate', () => {
     expect(onAccept).not.toHaveBeenCalled();
 
     fireEvent.press(screen.getByRole('checkbox'));
-    expect(screen.getByRole('button', { name: 'Agree and continue' })).toHaveStyle({ backgroundColor: lightColors.action.primary });
-    fireEvent.press(screen.getByRole('button', { name: 'Agree and continue' }));
+    expect(accept).toHaveStyle({ backgroundColor: lightColors.action.primary });
+    fireEvent.press(accept);
+    expect(accept.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    expect(accept).toHaveStyle({ backgroundColor: lightColors.action.primary });
 
-    await waitFor(() => expect(onAccept).toHaveBeenCalledTimes(1));
+    expect(onAccept).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(accept.props.accessibilityState).toMatchObject({ disabled: false, busy: false }));
+  });
+
+  it.each([
+    { fontScale: 1, direction: 'row', alignment: 'center' },
+    { fontScale: 1.5, direction: 'column', alignment: 'stretch' },
+  ] as const)('lays out the secondary actions at font scale $fontScale', ({ fontScale, direction, alignment }) => {
+    const dimensions = Dimensions.get('window');
+    jest.spyOn(Dimensions, 'get').mockReturnValue({ ...dimensions, fontScale });
+    const onSwitchSchool = jest.fn();
+    const screen = render(
+      <CommunityStandardsGate policy={policy} onAccept={jest.fn()} onSwitchSchool={onSwitchSchool} onSignOut={jest.fn()} />,
+    );
+
+    const actions = screen.getByTestId('community-gate-secondary-actions');
+    const switchSchool = screen.getByRole('button', { name: 'Switch school' });
+    expect(actions).toHaveStyle({ flexDirection: direction, alignItems: alignment });
+    expect(actions).toContainElement(switchSchool);
+    expect(actions).toContainElement(screen.getByRole('button', { name: 'Use a different account' }));
+    fireEvent.press(switchSchool);
+    expect(onSwitchSchool).toHaveBeenCalledTimes(1);
   });
 
   it('lets someone signed in with the wrong account sign out', async () => {
