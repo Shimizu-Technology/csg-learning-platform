@@ -1485,6 +1485,42 @@
         }
       }
     },
+    "/api/v1/cohort_email_settings": {
+      "get": {
+        "summary": "Read cohort email settings for the selected active school",
+        "responses": {
+          "200": {
+            "description": "Cohort email settings",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CohortEmailSettings" }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change cohort email settings for the selected active school",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CohortEmailSettingsUpdate" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved cohort email settings",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CohortEmailSettings" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/feature_settings": {
       "get": {
         "responses": {
@@ -17304,6 +17340,38 @@
           "released_by_name",
           "release_note"
         ],
+        "additionalProperties": false
+      },
+      "CohortEmailSettings": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "reply_to_configured": { "type": "boolean" },
+          "can_enable": { "type": "boolean" },
+          "sender_ready": { "type": "boolean" },
+          "suggested_support_email": {
+            "type": "string",
+            "format": "email",
+            "description": "An existing school support address offered to the platform owner for confirmation."
+          }
+        },
+        "required": ["enabled", "reply_to_configured", "can_enable", "sender_ready"],
+        "additionalProperties": false
+      },
+      "CohortEmailSettingsUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Only the platform owner can turn on cohort email."
+          },
+          "cohort_email_reply_to": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "description": "Reply-To address confirmed by the platform owner."
+          }
+        },
         "additionalProperties": false
       },
       "SchoolSending": {

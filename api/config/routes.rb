@@ -21,6 +21,8 @@ Rails.application.routes.draw do
       get "my_schools", to: "my_schools#index"
       get "school_sending", to: "school_sending#show"
       post "school_sending/release", to: "school_sending#release"
+      get "cohort_email_settings", to: "cohort_email_settings#show"
+      patch "cohort_email_settings", to: "cohort_email_settings#update"
       get "ready", to: "/readiness#show", as: :readiness_check
       get "maintenance", to: "maintenance#show"
 

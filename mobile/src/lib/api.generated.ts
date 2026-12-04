@@ -1977,6 +1977,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohort_email_settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read cohort email settings for the selected active school */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cohort email settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailSettings"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change cohort email settings for the selected active school */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailSettingsUpdate"];
+                };
+            };
+            responses: {
+                /** @description Saved cohort email settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailSettings"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/feature_settings": {
         parameters: {
             query?: never;
@@ -11345,6 +11405,26 @@ export interface components {
             released_at: string | null;
             released_by_name: string | null;
             release_note: string | null;
+        };
+        CohortEmailSettings: {
+            enabled: boolean;
+            reply_to_configured: boolean;
+            can_enable: boolean;
+            sender_ready: boolean;
+            /**
+             * Format: email
+             * @description An existing school support address offered to the platform owner for confirmation.
+             */
+            suggested_support_email?: string;
+        };
+        CohortEmailSettingsUpdate: {
+            /** @description Only the platform owner can turn on cohort email. */
+            enabled?: boolean;
+            /**
+             * Format: email
+             * @description Reply-To address confirmed by the platform owner.
+             */
+            cohort_email_reply_to?: string;
         };
         SchoolSending: {
             /** @description True when the school is in ACTIVE_SCHOOL_SLUGS. Otherwise sends are counted but never refused. */

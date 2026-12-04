@@ -1998,6 +1998,24 @@ api/v1/exercise_check_policies#update:
   tests:
     - test/integration/school_curriculum_authoring_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_email_settings#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Platform owner or admin in the selected active school; support address suggestion is owner-only."
+  tests: ["test/integration/cohort_email_settings_test.rb"]
+  routes:
+    - "GET /api/v1/cohort_email_settings(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/cohort_email_settings#update:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Platform owner sets Reply-To and turns on cohort email; an admin in the selected active school can turn it off."
+  tests: ["test/integration/cohort_email_settings_test.rb"]
+  routes:
+    - "PATCH /api/v1/cohort_email_settings(.:format)"
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/feature_settings#changes:
   observer: deny
   scope: school_scoped

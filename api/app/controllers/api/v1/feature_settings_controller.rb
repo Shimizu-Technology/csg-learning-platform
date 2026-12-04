@@ -30,7 +30,13 @@ module Api
       def update
         features = params.fetch(:features, ActionController::Parameters.new).to_unsafe_h.slice(*FeatureSwitches::KEYS)
         features.delete("voice_dictation") if cohort || !SchoolContext.enabled?
+        if cohort && features.keys.intersect?(FeatureSwitches::SCHOOL_ONLY)
+          raise ArgumentError, "School-only features cannot be overridden for a cohort"
+        end
         FeatureSwitches.validate!(features)
+        cohort_email_switch = CohortEmails::Gate::SWITCH
+        cohort_email_requested = features.key?(cohort_email_switch)
+        cohort_email_enabled = features.delete(cohort_email_switch)
         attendance_keys = cohort ? AttendanceSettings::COHORT_KEYS : AttendanceSettings::SCHOOL_KEYS
         attendance = params.permit(*attendance_keys).to_h
         if attendance_keys.any? { |key| params.key?(key) && !attendance.key?(key) }
@@ -53,7 +59,11 @@ module Api
               mode = params[:public_catalog_mode] || record.public_catalog_mode
               stored = record.features.to_h
               if params.key?(:features)
-                stored = stored.slice(SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY, *AttendanceSettings::SCHOOL_KEYS).merge(features.compact)
+                stored = stored.slice(SchoolSetting::LEARNER_WORK_EXPORT_WINDOW_KEY, cohort_email_switch, *AttendanceSettings::SCHOOL_KEYS).merge(features.compact)
+              end
+              if cohort_email_requested
+                CohortEmails::Gate.validate_switch_change!(cohort_email_enabled, context: context, setting: record, actor: current_user)
+                stored[cohort_email_switch] = cohort_email_enabled
               end
               record.features = stored.merge(attendance).compact
               record.update!(public_catalog_mode: mode)
@@ -110,7 +120,7 @@ module Api
           review_response_time_override: cohort&.review_response_time,
           review_response_time_default: school.review_response_time,
           features: FeatureSwitches.for(cohort: cohort, school: defaults), defaults: defaults,
-          overrides: (cohort&.settings&.dig("features") || {}).slice(*FeatureSwitches::KEYS),
+          overrides: (cohort&.settings&.dig("features") || {}).slice(*FeatureSwitches::KEYS).except(*FeatureSwitches::SCHOOL_ONLY),
           cohort: cohort && { id: cohort.id, name: cohort.name }, public_catalog_mode: school.public_catalog_mode,
           **attendance_settings_payload(school, defaults) }
       end
