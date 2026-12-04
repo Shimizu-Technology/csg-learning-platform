@@ -1,28 +1,22 @@
 # Learner deadlines use the same assigned-content and close-time calculation as
 # Learn. Keep the source projection separate from the calendar wire format.
 class CalendarDeadlineFeed
-  Event = Data.define(:uid, :starts_at, :changed_at, :title, :url)
   PRELOAD = SubmissionWindowContext::PRELOAD.map do |entry|
     entry == { learner_extensions: :granted_by } ? :learner_extensions : entry
   end.freeze
-  LIMIT = 1_000
 
-  def initialize(access, enrollments, at:)
+  def initialize(access, enrollments, window:, school_features:)
     @access = access
     @enrollments = enrollments
-    @at = at.utc
-    @window = (@at - 30.days)..(@at + 366.days)
+    @window = window
     @zone = access.school.time_zone
-    @school_features = FeatureSwitches.for_setting(SchoolSetting.find_by(school_id: access.context.school_id),
-      school_id: access.context.school_id, school_slug: access.context.school_slug)
+    @school_features = school_features
   end
 
-  def events
+  def each_event
     ActiveRecord::Associations::Preloader.new(records: @enrollments, associations: PRELOAD).call
-    SchoolContext::Request.set(context: @access.context) do
-      @enrollments.flat_map { |enrollment| deadlines(enrollment) }
-        .sort_by { |event| [ event.starts_at < @at ? 1 : 0, (event.starts_at - @at).abs, event.uid ] }
-        .first(LIMIT)
+    @enrollments.each do |enrollment|
+      deadlines(enrollment).each { |event| yield event }
     end
   end
 
@@ -53,7 +47,7 @@ class CalendarDeadlineFeed
         key, title, changed_at = source(context, lesson, mod, window, starts_at)
         uid = deadline_uid(enrollment, key)
         url ||= destination(enrollment)
-        event = Event.new(uid: uid, starts_at: starts_at, changed_at: changed_at, title: title, url: url)
+        event = LearnerCalendarFeed::Event.new(uid: uid, starts_at: starts_at, ends_at: nil, changed_at: changed_at, title: title, url: url)
         previous = events[uid]
         events[uid] = event if previous.nil? || previous.changed_at < event.changed_at
       end

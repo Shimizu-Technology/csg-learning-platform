@@ -336,7 +336,7 @@
     "/api/v1/calendar/feed.ics": {
       "get": {
         "operationId": "getPrivateCalendarFeed",
-        "summary": "Get the holder\u2019s private deadline calendar",
+        "summary": "Get the holder\u2019s private learner calendar",
         "security": [
           {
             "calendarFeedToken": []
@@ -413,7 +413,7 @@
       },
       "head": {
         "operationId": "headPrivateCalendarFeed",
-        "summary": "Check the holder\u2019s private deadline calendar",
+        "summary": "Check the holder\u2019s private learner calendar",
         "security": [
           {
             "calendarFeedToken": []

@@ -56,21 +56,28 @@ module SupportStaffAccess
   end
 
   def preload_cohort_owner_eligibility(records)
-    candidates = records.select do |record|
-      record.owner&.persisted? && !record.owner.archived? && record.enrollment.cohort.school_id.present?
-    end
-    school_ids = candidates.map { |record| record.enrollment.cohort.school_id }.uniq
-    cohort_ids = candidates.map { |record| record.enrollment.cohort_id }.uniq
-    user_ids = candidates.map(&:owner_id).uniq
+    candidates = records.to_h { |record| [ record, [ record.owner, record.enrollment.cohort ] ] }
+    eligibility = school_teaching_eligibility(candidates.values)
+    candidates.filter_map do |record, (user, cohort)|
+      key = [ user&.id, cohort.id ]
+      [ record, eligibility[key] ] if eligibility.key?(key)
+    end.to_h
+  end
+
+  # Batch equivalent of the school-scoped branch in can_teach_cohort?.
+  def school_teaching_eligibility(pairs)
+    candidates = pairs.select { |user, cohort| user&.persisted? && !user.archived? && cohort.school_id.present? }
+    school_ids = candidates.map { |_, cohort| cohort.school_id }.uniq
+    cohort_ids = candidates.map { |_, cohort| cohort.id }.uniq
+    user_ids = candidates.map { |user, _| user.id }.uniq
     roles = SchoolMembership.active.where(school_id: school_ids, user_id: user_ids)
       .pluck(:school_id, :user_id, :role).to_h { |school_id, user_id, role| [ [ school_id, user_id ], role ] }
     assignments = CohortInstructorAssignment.where(school_id: school_ids, cohort_id: cohort_ids, user_id: user_ids)
       .pluck(:school_id, :cohort_id, :user_id).to_set
 
-    candidates.to_h do |record|
-      cohort = record.enrollment.cohort
-      role = roles[[ cohort.school_id, record.owner_id ]]
-      [ record, role == "admin" || (role == "instructor" && assignments.include?([ cohort.school_id, cohort.id, record.owner_id ])) ]
+    candidates.to_h do |user, cohort|
+      role = roles[[ cohort.school_id, user.id ]]
+      [ [ user.id, cohort.id ], role == "admin" || (role == "instructor" && assignments.include?([ cohort.school_id, cohort.id, user.id ])) ]
     end
   end
 

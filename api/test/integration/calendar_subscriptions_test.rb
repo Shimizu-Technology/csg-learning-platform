@@ -147,7 +147,16 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     refute_match(/(?<!\r)\n/, body)
     uid = event_uid(body)
 
-    @window.update!(submissions_close_at: 3.days.from_now)
+    original = calendar_events(body).sole
+    @window.update!(submissions_close_at: 3.days.from_now, updated_at: 2.seconds.from_now)
+    feed(issued.fetch("url"))
+    assert_response :ok
+    moved = calendar_events.sole
+    assert_equal original.fetch("UID"), moved.fetch("UID")
+    assert_operator moved.fetch("SEQUENCE").to_i, :>, original.fetch("SEQUENCE").to_i
+    assert_equal calendar_time(@window.updated_at), moved.fetch("LAST-MODIFIED")
+    refute moved.key?("DTEND")
+
     rotated = mutate(:post, path: "#{MANAGEMENT}/rotate", generation: issued.fetch("generation"))
     feed(rotated.fetch("url"))
     assert_response :ok
@@ -186,16 +195,128 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "the deadline projection caps events after ordering by proximity" do
-    now = Time.current
-    access = CalendarSubscriptionAccess.new(@membership)
-    projection = CalendarDeadlineFeed.new(access, [ @enrollment ], at: now)
-    events = 1.upto(1_001).map do |offset|
-      CalendarDeadlineFeed::Event.new(uid: offset.to_s, starts_at: now + offset, changed_at: now, title: "Deadline", url: nil)
+  test "each learner receives their own meeting and the active teaching sessions for their school and cohort" do
+    @admin.update!(first_name: "Synthetic", last_name: "Host")
+    other_learner = person("calendar-classmate", :student)
+    membership(other_learner, @school)
+    other_enrollment = @cohort.enrollments.create!(user: other_learner, curriculum_id: @cohort.curriculum_id)
+    config = @cohort.create_private_meeting_config!(instructor: @admin)
+    own = book_meeting(config, @enrollment, at: 2.hours.from_now)
+    other = book_meeting(config, other_enrollment, at: 4.hours.from_now)
+    add_session(@cohort, "Live class https://join.example.test/session", kind: :live_class, at: 6.hours.from_now)
+    add_session(@cohort, "Office hours", at: 7.hours.from_now)
+    add_session(@cohort, "Inactive", at: 8.hours.from_now, active: false)
+    add_session(@cohort, "Out of range", at: 367.days.from_now)
+    unrelated, = cohort_deadline(@school, "Other cohort", user: @admin)
+    add_session(unrelated, "Unrelated session", at: 9.hours.from_now)
+    foreign, = cohort_deadline(@other, "Foreign cohort", user: @learner)
+    add_session(foreign, "Foreign session", at: 10.hours.from_now)
+
+    own_url = issue.fetch("url")
+    other_url = issue(user: other_learner).fetch("url")
+    [ [ own_url, own ], [ other_url, other ] ].each do |url, booking|
+      feed(url)
+      assert_response :ok
+      assert_private
+      rows = calendar_events.index_by { |event| event.fetch("SUMMARY") }
+      expected = [ "1:1 Meeting", "Live class", "Office hours" ]
+      expected << "Foundations · Week 1 submissions due" if booking == own
+      assert_equal expected.sort, rows.keys.sort
+      assert_equal expected.size, calendar_events.size
+
+      meeting = rows.fetch("1:1 Meeting")
+      assert_equal calendar_time(booking.starts_at), meeting.fetch("DTSTART")
+      assert_equal calendar_time(booking.ends_at), meeting.fetch("DTEND")
+      assert_equal "https://class.example.test/meetings?cohort_id=#{@cohort.id}&booking_id=#{booking.id}&school_slug=#{@school.slug}", meeting.fetch("URL")
+      assert_equal %w[DTEND DTSTAMP DTSTART LAST-MODIFIED SEQUENCE SUMMARY UID URL], meeting.keys.sort
+      [ "Live class", "Office hours" ].each do |title|
+        assert_equal "https://class.example.test/dashboard?cohort_id=#{@cohort.id}&school_slug=#{@school.slug}", rows.fetch(title).fetch("URL")
+      end
+      refute_match(/join\.example\.test|Synthetic Host|Private description|ATTENDEE|DESCRIPTION|LOCATION/, response.body)
+    end
+  end
+
+  test "rescheduling keeps a meeting UID and cancellation or lost visibility removes events" do
+    config = @cohort.create_private_meeting_config!(instructor: @admin)
+    meeting = book_meeting(config, @enrollment, at: 2.hours.from_now)
+    session = add_session(@cohort, "Open office hours", at: 8.hours.from_now)
+    url = issue.fetch("url")
+    feed(url)
+    assert_response :ok
+    original = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
+    moved_at = meeting.starts_at + 2.hours
+    meeting.update!(starts_at: moved_at, ends_at: moved_at + 1.hour, updated_at: 2.seconds.from_now)
+    feed(url)
+    assert_response :ok
+    moved = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
+    assert_equal original.fetch("UID"), moved.fetch("UID")
+    assert_operator moved.fetch("SEQUENCE").to_i, :>, original.fetch("SEQUENCE").to_i
+    assert_equal calendar_time(moved_at), moved.fetch("DTSTART")
+
+    @admin.school_memberships.find_by!(school: @school).update!(state: :revoked)
+    @cohort.update!(settings: { features: { office_hours: false } })
+    feed(url)
+    assert_response :ok
+    assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+
+    @admin.school_memberships.find_by!(school: @school).update!(state: :active)
+    @cohort.update!(settings: { features: { private_meetings: false } })
+    feed(url)
+    assert_response :ok
+    assert_equal [ "Foundations · Week 1 submissions due", "Open office hours" ], calendar_events.pluck("SUMMARY").sort
+
+    @cohort.update!(settings: {})
+    meeting.update!(status: :canceled)
+    session.update!(active: false)
+    feed(url)
+    assert_response :ok
+    assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+  end
+
+  test "a session that loses visibility during refresh is withheld from that response" do
+    session = add_session(@cohort, "Scheduled class", kind: :live_class, at: 2.hours.from_now)
+    url = issue.fetch("url")
+    serialize = CalendarIcalendar.method(:serialize)
+    change_visibility = lambda do |events|
+      assert_includes events.map(&:title), session.title
+      @settings.update!(features: @settings.features.merge("office_hours" => false))
+      serialize.call(events)
     end
 
-    projection.stub(:deadlines, events.reverse) do
-      assert_equal events.first(1_000), projection.events
+    CalendarIcalendar.stub(:serialize, change_visibility) { feed(url) }
+    assert_denial
+    feed(url)
+    assert_response :ok
+    assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+  end
+
+  test "a Chicago class keeps each weekly UID when moved and its wall time across both clock changes" do
+    travel_to(Time.utc(2027, 3, 1, 12)) do
+      zone = Time.find_zone!("America/Chicago")
+      @window.update!(submissions_close_at: 2.days.from_now)
+      start = zone.local(2027, 3, 7, 18)
+      series = add_session(@cohort, "Weekly class", at: start, kind: :live_class, recurrence: :weekly)
+      assert_equal "America/Chicago", series.timezone
+      url = issue.fetch("url")
+      feed(url)
+      assert_response :ok
+      original = calendar_events.select { |event| event["SUMMARY"] == "Weekly class" }
+      assert_equal %w[20270308T000000Z 20270314T230000Z], original.first(2).pluck("DTSTART")
+      assert_includes original.pluck("DTSTART"), "20271031T230000Z"
+      assert_includes original.pluck("DTSTART"), "20271108T000000Z"
+      assert original.all? { |event| Time.strptime(event.fetch("DTSTART"), "%Y%m%dT%H%M%S%z").in_time_zone(zone).hour == 18 }
+
+      series.update!(starts_at: start + 1.hour, ends_at: start + 2.hours, updated_at: 2.seconds.from_now)
+      feed(url)
+      assert_response :ok
+      moved = calendar_events.select { |event| event["SUMMARY"] == "Weekly class" }
+      assert_equal original.pluck("UID"), moved.pluck("UID")
+      assert_equal moved.size, moved.pluck("UID").uniq.size
+      assert_operator moved.first.fetch("SEQUENCE").to_i, :>, original.first.fetch("SEQUENCE").to_i
+      assert_equal [ calendar_time(series.updated_at) ], moved.pluck("LAST-MODIFIED").uniq
+      assert_equal %w[20270308T010000Z 20270315T000000Z], moved.first(2).pluck("DTSTART")
+      assert_includes moved.pluck("DTSTART"), "20271108T010000Z"
+      assert_equal "20270308T020000Z", moved.first.fetch("DTEND")
     end
   end
 
@@ -573,24 +694,46 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     [ cohort, enrollment, window, lesson ]
   end
 
+  def add_session(cohort, title, at:, kind: :office_hours, **options)
+    cohort.office_hours.create!(title: title, description: "Private description", starts_at: at, ends_at: at + 1.hour,
+      meeting_url: "https://join.example.test/session", event_kind: kind, **options)
+  end
+
+  def book_meeting(config, enrollment, at:)
+    slot = config.private_meeting_slots.create!(instructor: config.instructor, starts_at: at, ends_at: at + 1.hour)
+    PrivateMeetingBooking.create!(private_meeting_slot: slot, enrollment: enrollment, cohort: config.cohort,
+      instructor: config.instructor, student: enrollment.user, starts_at: slot.starts_at, ends_at: slot.ends_at,
+      week_number: config.week_for(at), zoom_url: "https://join.example.test/meeting")
+  end
+
+  def calendar_events(body = response.body)
+    body.gsub("\r\n ", "").scan(/BEGIN:VEVENT\r\n(.*?)END:VEVENT\r\n/m).flatten.map do |event|
+      event.split("\r\n").to_h { |line| line.split(":", 2) }
+    end
+  end
+
+  def calendar_time(time)
+    time.utc.strftime("%Y%m%dT%H%M%SZ")
+  end
+
   def auth(user: @learner, slug: @school.slug)
     { "Authorization" => "Bearer #{user.clerk_id}", "X-School-Slug" => slug }.compact
   end
 
-  def status(slug: @school.slug)
-    get MANAGEMENT, headers: auth(slug: slug)
+  def status(slug: @school.slug, user: @learner)
+    get MANAGEMENT, headers: auth(slug: slug, user: user)
     assert_response :ok
     response.parsed_body
   end
 
-  def issue(slug: @school.slug)
-    result = mutate(:post, generation: status(slug: slug).fetch("generation"), slug: slug)
+  def issue(slug: @school.slug, user: @learner)
+    result = mutate(:post, generation: status(slug: slug, user: user).fetch("generation"), slug: slug, user: user)
     assert_response :created
     result
   end
 
-  def mutate(method, generation:, path: MANAGEMENT, slug: @school.slug)
-    public_send(method, path, params: { generation: generation }, headers: auth(slug: slug), as: :json)
+  def mutate(method, generation:, path: MANAGEMENT, slug: @school.slug, user: @learner)
+    public_send(method, path, params: { generation: generation }, headers: auth(slug: slug, user: user), as: :json)
     response.parsed_body
   end
 
