@@ -1,3 +1,4 @@
+import { EmailSupportButton } from '../ui/EmailSupportButton'
 import { mailtoHref } from '../../lib/mailto'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -133,10 +134,9 @@ export function CommunityStandardsGate({ version, onAccepted, accountEmail, onSi
               {switchingSchool && <SchoolSwitchDialog onClose={() => setSwitchingSchool(false)} />}
             </div>
           </section>
-          <p className="mt-2 text-center text-sm leading-6 text-ink-secondary">
-            Need help? Email{' '}
-            <a className="app-link inline-block min-h-11 max-w-full py-2.5 underline [overflow-wrap:anywhere]" href={mailtoHref(brand.supportEmail)}>{brand.supportEmail}</a>
-          </p>
+          <div className="mt-5 flex justify-center">
+            <EmailSupportButton supportEmail={brand.supportEmail} shape="brand" href={mailtoHref(brand.supportEmail)} />
+          </div>
         </div>
       </main>
     </div>

@@ -254,7 +254,8 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
     expect(screen.queryByText('No active learning path')).toBeNull();
     fireEvent.press(screen.getByText('Browse courses on the web'));
     await waitFor(() => expect(mockOpenWeb).toHaveBeenCalledWith(expect.anything(), '/courses'));
-    expect(screen.getByText(/Contact support \(codeschoolofguam@gmail\.com\)/)).toBeTruthy();
+    expect(screen.getByText('Email support')).toBeTruthy();
+    expect(screen.getByText('codeschoolofguam@gmail.com')).toHaveProp('selectable', true);
   });
 
   it('shows no web purchase prompts or catalog links on iOS (App Store Guideline 3.1.1)', async () => {
@@ -286,13 +287,22 @@ describe('TodayScreen and LearnScreen unenrolled and pending purchases', () => {
     await waitFor(() => expect(empty.getByText('No course yet')).toBeTruthy());
     expect(empty.queryByText('Browse courses on the web')).toBeNull();
     expect(empty.queryByText(/on the web/)).toBeNull();
-    expect(empty.getByText(/Contact support \(codeschoolofguam@gmail\.com\)/)).toBeTruthy();
+    expect(empty.getByText('Email support')).toBeTruthy();
+    const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(true);
+    fireEvent.press(empty.getByRole('link', { name: 'Email support' }));
+    expect(openUrl).toHaveBeenCalledWith('mailto:codeschoolofguam@gmail.com?subject=CSG%20Learn%20enrollment%20help');
     expect(mockOpenWeb).not.toHaveBeenCalled();
   });
 
   it('refreshes accessible cohorts when tapping Refresh status on unenrolled Learn', async () => {
     const screen = renderLearn();
     expect(screen.getByText('No course yet')).toBeTruthy();
+    expect(screen.getByText('Email support')).toBeTruthy();
+    expect(screen.getByText('codeschoolofguam@gmail.com')).toHaveProp('selectable', true);
+    const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    fireEvent.press(screen.getByRole('link', { name: 'Email support' }));
+    expect(openUrl).toHaveBeenCalledWith('mailto:codeschoolofguam@gmail.com?subject=CSG%20Learn%20enrollment%20help');
+    openUrl.mockRestore();
     fireEvent.press(screen.getByText('Refresh status'));
     await waitFor(() => expect(mockCohortRefresh).toHaveBeenCalledTimes(1));
   });

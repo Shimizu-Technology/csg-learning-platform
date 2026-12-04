@@ -1,3 +1,4 @@
+import { EmailSupportButton } from '@/components/ui/email-support-button';
 import { LiveClassCalendar } from '@/components/add-to-calendar';
 import { ClosedWorkRecovery, closedRequiredWork } from '@/components/closed-work-recovery';
 import { StudentTodayV2 } from '@/components/student-today-v2';
@@ -188,10 +189,7 @@ export default function TodayScreen() {
                   onPress={() => void openWeb('/courses', `${brand.appUrl}/courses`)}
                 />
               )}
-              <Pressable accessibilityRole="button" onPress={() => emailSupport(`${brand.productName} enrollment help`)} style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}>
-                <Mail color={c.text.strong} size={17} />
-                <Text style={styles.secondaryButtonText}>Contact support ({brand.supportEmail})</Text>
-              </Pressable>
+              <EmailSupportButton supportEmail={brand.supportEmail} onPress={() => emailSupport(`${brand.productName} enrollment help`)} />
             </View>
           )}
         </ScrollView>

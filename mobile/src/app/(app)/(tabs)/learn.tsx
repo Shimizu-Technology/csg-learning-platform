@@ -1,3 +1,4 @@
+import { EmailSupportButton } from '@/components/ui/email-support-button';
 import { LearnerAttendance, useLearnerAttendanceRefresh } from '@/components/learner-attendance';
 import { PausedLearningCard } from '@/components/paused-learning-card';
 import { SearchHeaderButton } from '@/components/search-header-button';
@@ -10,7 +11,7 @@ import { Card } from '@/components/ui/card';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter, type Href } from 'expo-router';
-import { AlertTriangle, ArrowRight, BookMarked, BookOpen, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, Film, FolderOpen, Lock, Mail, Play, RefreshCw, Search } from 'lucide-react-native';
+import { AlertTriangle, ArrowRight, BookMarked, BookOpen, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, Film, FolderOpen, Lock, Play, RefreshCw, Search } from 'lucide-react-native';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Linking, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -129,10 +130,7 @@ export default function LearnScreen() {
                 <RefreshCw color={c.text.strong} size={17} />
                 <Text style={styles.supportButtonText}>Refresh status</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => void Linking.openURL(`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} enrollment help`)}`).catch(() => Alert.alert('Contact support', `Email ${brand.supportEmail} for help.`))} style={styles.supportButton}>
-                <Mail color={c.text.strong} size={17} />
-                <Text style={styles.supportButtonText}>Contact support ({brand.supportEmail})</Text>
-              </Pressable>
+              <EmailSupportButton supportEmail={brand.supportEmail} onPress={() => void Linking.openURL(`mailto:${brand.supportEmail}?subject=${encodeURIComponent(`${brand.productName} enrollment help`)}`).catch(() => Alert.alert('Contact support', `Email ${brand.supportEmail} for help.`))} />
             </View>
           </LearningCard>
         </ScrollView>

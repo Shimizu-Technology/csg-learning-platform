@@ -3,14 +3,13 @@ import { Dimensions, Linking } from 'react-native';
 
 import { lightColors } from '@/constants/csg-theme';
 import { ApiError } from '@/lib/api';
-import { brand } from '@/lib/brand';
 import { applySchoolBrand, resetSchoolBrand } from '@/lib/school-brand';
 import { SCHOOL_ACTION_UNAVAILABLE_CODE, SCHOOL_ACTION_UNAVAILABLE_MESSAGE } from '@/lib/school-context';
 import { CommunityStandardsGate } from '../community-standards-gate';
 
 jest.mock('lucide-react-native', () => {
   const Icon = () => null;
-  return { Check: Icon, ShieldCheck: Icon };
+  return { Check: Icon, Mail: Icon, ShieldCheck: Icon };
 });
 
 const policy = {
@@ -95,7 +94,8 @@ describe('CommunityStandardsGate', () => {
     const screen = render(<CommunityStandardsGate policy={policy} onAccept={jest.fn()} />);
 
     expect(screen.getByText(/You only need to agree once\./)).toBeTruthy();
-    expect(screen.getByRole('link', { name: `Need help? Email ${brand.supportEmail}` })).toBeTruthy();
+    expect(screen.getByText('Email support')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Email support' })).toBeTruthy();
   });
 
   it('emails the active school support address', () => {
@@ -109,7 +109,8 @@ describe('CommunityStandardsGate', () => {
     const openUrl = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
     const screen = render(<CommunityStandardsGate policy={policy} onAccept={jest.fn()} />);
 
-    fireEvent.press(screen.getByRole('link', { name: `Need help? Email ${supportEmail}` }));
+    fireEvent.press(screen.getByRole('link', { name: 'Email support' }));
+    expect(screen.getByText(supportEmail)).toHaveProp('selectable', true);
     expect(openUrl).toHaveBeenCalledWith(`mailto:${supportEmail}`);
   });
 

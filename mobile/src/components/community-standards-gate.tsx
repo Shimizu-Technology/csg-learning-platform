@@ -1,3 +1,4 @@
+import { EmailSupportButton } from '@/components/ui/email-support-button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { Button } from '@/components/ui/button';
 import { haptic } from '@/lib/haptics';
@@ -117,9 +118,7 @@ export function CommunityStandardsGate({ policy, onAccept, onSwitchSchool, onSig
           label={saving ? 'Saving…' : 'Agree and continue'}
           style={styles.accept}
         />
-        <Button accessibilityRole="link" accessibilityLabel={`Need help? Email ${brand.supportEmail}`} variant="quiet" size="sm" foregroundColor={c.text.body} onPress={emailSupport}>
-          <Text style={styles.supportText}>Need help? Email <Text style={[styles.link, styles.supportAddress]}>{brand.supportEmail}</Text></Text>
-        </Button>
+        <EmailSupportButton supportEmail={brand.supportEmail} onPress={emailSupport} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -142,15 +141,13 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   ruleText: { flex: 1, color: c.text.strong, fontFamily: fonts.medium, fontSize: 13, lineHeight: 21 },
   links: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 22 },
   link: { textDecorationLine: 'underline' },
-  supportText: { ...typography.support, fontFamily: fonts.regular, textAlign: 'center', flexShrink: 1 },
-  supportAddress: { color: c.status.info.fg, fontFamily: fonts.bold },
   agreement: { minHeight: 76, borderRadius: 18, borderWidth: 1, borderColor: c.border.subtle, backgroundColor: c.surface.raised, padding: 15, flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginTop: 14 },
   agreementSelected: { borderColor: c.selection.indicator, backgroundColor: c.selection.bg },
   checkbox: { width: 24, height: 24, borderRadius: 8, borderWidth: 1.5, borderColor: c.text.body, alignItems: 'center', justifyContent: 'center' },
   checkboxSelected: { backgroundColor: c.selection.bg, borderColor: c.selection.indicator },
   agreementText: { flex: 1, color: c.text.strong, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 20 },
   error: { color: c.status.danger.fg, backgroundColor: c.status.danger.bg, borderRadius: 13, padding: 12, fontFamily: fonts.semibold, fontSize: 12, marginTop: 12 },
-  accept: { marginTop: 16 },
+  accept: { marginTop: 16, marginBottom: 8 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   topRowLarge: { flexDirection: 'column', alignItems: 'stretch' },
   secondaryActions: { flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1, alignItems: 'center', justifyContent: 'flex-end', gap: 8 },

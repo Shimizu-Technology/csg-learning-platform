@@ -1,3 +1,4 @@
+import { EmailSupportButton } from '../../components/ui/EmailSupportButton'
 import { LiveClassCalendar } from '../../components/shared/AddToCalendar'
 import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
@@ -220,7 +221,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
         icon={BookOpen}
         title="No course yet"
         description={`Choose a course or contact ${brand.schoolName} for help getting started.`}
-        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<a className="app-link inline-flex min-h-11 items-center" href={mailtoHref(brand.supportEmail)}>Contact {brand.schoolAbbreviation}</a></>}
+        action={<>{data?.catalog_enabled && <LinkButton to="/courses">Browse courses</LinkButton>}<EmailSupportButton supportEmail={brand.supportEmail} href={mailtoHref(brand.supportEmail)} /></>}
       />
     )
   }
