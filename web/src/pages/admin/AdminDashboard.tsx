@@ -1,4 +1,4 @@
-import { attendanceDate, attendanceSessionPath } from '../../lib/attendance'
+import { attendanceSessionPath } from '../../lib/attendance'
 import { useSearchParams } from 'react-router-dom'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
 import { RefreshCw } from 'lucide-react'
@@ -9,7 +9,7 @@ import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { LoadError } from '../../components/shared/LoadError'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { cohortScopeOptions, PageHeader, ScopeControl } from '../../components/ui/PageHeader'
-import { formatHeaderDate } from '../../lib/format'
+import { formatHeaderDate, formatShortDateTime } from '../../lib/format'
 import { Badge } from '../../components/ui/Badge'
 import { LinkButton } from '../../components/ui/Button'
 import { TodayInbox } from '../../components/admin/TodayInbox'
@@ -96,7 +96,7 @@ export function AdminDashboard() {
                 <RecordLink record={{ type: 'cohort', id: session.cohort_id }} variant="plain" touchTarget returnLabel="Today">
                   {session.cohort_name}
                 </RecordLink>
-                {' · '}{attendanceDate(session.class_date)}
+                {' · '}<time dateTime={session.starts_at}>{formatShortDateTime(session.starts_at)}</time>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

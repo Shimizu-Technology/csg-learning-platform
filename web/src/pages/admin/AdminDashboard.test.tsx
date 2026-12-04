@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../lib/api'
+import { configureSchoolTime, configureViewerTime } from '../../lib/schoolTime'
 import { AdminDashboard } from './AdminDashboard'
 
 vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ cohorts: [{ id: 3, name: 'Cohort 3' }] }) }))
@@ -83,4 +84,28 @@ it('marks taken attendance and gives each class the appropriate action', async (
   expect(take.getAttribute('href')).toBe('/admin/cohorts/3/attendance/12?occurrence=2026-11-23T01%3A00%3A00.000000Z')
   expect(edit.classList.contains('min-h-11')).toBe(true)
   expect(take.classList.contains('min-h-11')).toBe(true)
+})
+
+it('distinguishes two classes on the same school day using the school time zone', async () => {
+  configureSchoolTime({ time_zone: 'America/Chicago', time_zone_label: 'CT' })
+  configureViewerTime({ time_zone: 'Asia/Tokyo', time_zone_source: 'manual' })
+  const session = { cohort_id: 3, cohort_name: 'Cohort 3', title: 'Live class', recorded: false }
+  vi.mocked(api.getDashboard).mockResolvedValue({
+    data: { dashboard: { cohorts: [], today: { ...today, attendance_sessions: [
+      { ...session, office_hour_id: 12, starts_at: '2026-11-16T15:00:00.000000Z', class_date: '2026-11-16' },
+      { ...session, office_hour_id: 13, starts_at: '2026-11-17T00:30:00.000000Z', class_date: '2026-11-17' },
+    ] } } },
+    error: null,
+  } as never)
+
+  try {
+    await render('/admin')
+    const classes = [...container.querySelectorAll('li')].filter((row) => row.textContent?.includes('Live class'))
+    expect(classes).toHaveLength(2)
+    expect(classes[0].textContent).toContain('Nov 16, 2026, 9:00 AM CST')
+    expect(classes[1].textContent).toContain('Nov 16, 2026, 6:30 PM CST')
+  } finally {
+    configureSchoolTime()
+    configureViewerTime(null)
+  }
 })
