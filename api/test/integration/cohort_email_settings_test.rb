@@ -115,7 +115,7 @@ class CohortEmailSettingsTest < ActionDispatch::IntegrationTest
     assert response.parsed_body["enabled"]
   end
 
-  test "other school settings preserve the switch and address; direct feature writes share rollout authorization" do
+  test "other school settings preserve both school switches and Reply-To while direct email switch writes require rollout authorization" do
     path = "/api/v1/feature_settings"
     update_settings(@owner, cohort_email_reply_to: REPLY_TO)
     as_user(@admin) do
@@ -126,11 +126,14 @@ class CohortEmailSettingsTest < ActionDispatch::IntegrationTest
       patch path, params: { features: { cohort_emails: true } }, headers: headers, as: :json
       assert_response :ok
     end
+    school_setting = setting
+    school_setting.update!(features: school_setting.features.merge("calendar_subscriptions" => true))
     as_user(@admin) do
       patch path, params: { features: { recordings: false }, cohort_email_reply_to: "other@example.test" }, headers: headers, as: :json
       assert_response :ok
-      assert_equal [ true, false ], response.parsed_body["features"].values_at("cohort_emails", "recordings")
-      assert_equal REPLY_TO, setting.cohort_email_reply_to
+      assert_equal [ true, true, false ], response.parsed_body["features"].values_at("cohort_emails", "calendar_subscriptions", "recordings")
+      assert_equal({ "cohort_emails" => true, "calendar_subscriptions" => true }, school_setting.reload.features.slice("cohort_emails", "calendar_subscriptions"))
+      assert_equal REPLY_TO, school_setting.cohort_email_reply_to
       patch path, params: { features: { cohort_emails: false } }, headers: headers, as: :json
       assert_response :ok
       refute response.parsed_body.dig("features", "cohort_emails")

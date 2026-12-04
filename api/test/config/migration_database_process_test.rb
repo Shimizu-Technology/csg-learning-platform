@@ -645,7 +645,7 @@ class MigrationDatabaseProcessTest < ActiveSupport::TestCase
       assert_includes err, "newest-first"
       assert_equal 1, db.exec_params("SELECT 1 FROM schema_migrations WHERE version = $1", [ "20261130021000" ]).ntuples
 
-      assert_migration_succeeds("db:migrate:down", "VERSION=#{ATTENDANCE_VERSION}")
+      rollback_wave2_from(ATTENDANCE_VERSION)
       assert_migration_succeeds("db:migrate:down", "VERSION=20261130021200")
 
       _out, err, status = run_rails("db:migrate:down", "VERSION=20261130021000")
