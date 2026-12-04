@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -276,6 +276,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["school_id", "cohort_id"], name: "idx_cohort_email_configurations_school_cohort", unique: true
+  end
+
+  create_table "cohort_email_dispatch_controls", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.datetime "paused_at"
+    t.bigint "paused_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["paused_by_id"], name: "idx_cohort_email_dispatch_controls_paused_by", where: "(paused_by_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id"], name: "idx_cohort_email_dispatch_controls_school_cohort", unique: true
   end
 
   create_table "cohort_email_role_assignments", force: :cascade do |t|
@@ -2049,6 +2060,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.datetime "updated_at", null: false
     t.datetime "invitation_sent_at"
     t.jsonb "invitation_dispatch"
+    t.boolean "optional_cohort_email_enabled"
     t.index ["school_id", "state", "role"], name: "index_school_memberships_on_school_id_and_state_and_role"
     t.index ["school_id", "user_id"], name: "index_school_memberships_on_school_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_school_memberships_on_user_id"
@@ -2080,7 +2092,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
     t.bigint "school_id"
     t.string "cohort_email_reply_to", limit: 254
     t.jsonb "cohort_email_defaults", default: {}, null: false
+    t.integer "cohort_email_activation_version", default: 0, null: false
     t.index ["school_id"], name: "index_school_settings_on_school_id", unique: true, where: "(school_id IS NOT NULL)"
+    t.check_constraint "cohort_email_activation_version >= 0", name: "chk_school_settings_cohort_email_activation_version"
     t.check_constraint "cohort_email_reply_to IS NULL OR char_length(cohort_email_reply_to::text) <= 254 AND cohort_email_reply_to::text ~ '^[^@[:space:]]+@[^@[:space:]]+$'::text", name: "chk_school_settings_cohort_email_reply_to_format"
     t.check_constraint "id = 1 AND (school_id IS NULL OR school_id = 1) OR id <> 1 AND school_id IS NOT NULL AND school_id <> 1", name: "school_settings_csg_singleton"
   end
@@ -2531,6 +2545,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_010300) do
   add_foreign_key "cohort_doc_revisions", "users", column: "edited_by_id", on_delete: :nullify
   add_foreign_key "cohort_email_configurations", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_configurations_cohort_school", on_delete: :cascade
   add_foreign_key "cohort_email_configurations", "schools", name: "fk_cohort_email_configurations_school"
+  add_foreign_key "cohort_email_dispatch_controls", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_dispatch_controls_cohort_school", on_delete: :cascade
+  add_foreign_key "cohort_email_dispatch_controls", "schools", name: "fk_cohort_email_dispatch_controls_school"
+  add_foreign_key "cohort_email_dispatch_controls", "users", column: "paused_by_id", name: "fk_cohort_email_dispatch_controls_paused_by", on_delete: :restrict
   add_foreign_key "cohort_email_role_assignments", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_cohort_email_role_assignments_cohort_school", on_delete: :cascade
   add_foreign_key "cohort_email_role_assignments", "school_memberships", column: ["school_id", "staff_user_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_email_role_assignments_staff_membership", on_delete: :cascade
   add_foreign_key "cohort_email_role_assignments", "schools", name: "fk_cohort_email_role_assignments_school"

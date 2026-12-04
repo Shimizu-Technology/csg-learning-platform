@@ -49,6 +49,12 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     "enrollment_restarts.performed_by_id" => lambda { |invite|
       EnrollmentRestart.insert!({ cohort_id: @cohort.id, student_id: @student.id, performed_by_id: invite.id })
     },
+    "cohort_email_dispatch_controls.paused_by_id" => lambda { |invite|
+      school = School.create!(name: "Pause Actor School", slug: "pause-actor-school", time_zone: "UTC")
+      curriculum = Curriculum.create!(school_id: school.id, name: "Pause actor curriculum")
+      cohort = Cohort.create!(school_id: school.id, curriculum: curriculum, name: "Pause actor cohort", start_date: Date.current)
+      CohortEmailDispatchControl.create!(school: school, cohort: cohort, paused_at: Time.current, paused_by: invite)
+    },
     "cohort_email_role_assignments.staff_user_id" => lambda { |invite|
       school = School.create!(name: "Signer School", slug: "signer-school", time_zone: "UTC")
       curriculum = Curriculum.create!(school_id: school.id, name: "Signer curriculum")
