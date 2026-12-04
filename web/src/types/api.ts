@@ -1383,3 +1383,6 @@ export type ReleaseCommunicationsUpcomingRelease = components['schemas']['Releas
 export type CohortReleaseCommunicationsResponse = components['schemas']['CohortReleaseCommunicationsResponse'];
 
 export type QuietWindow = { days: number[]; start_time: string; end_time: string; ends_next_day: boolean }
+
+export type CalendarSubscriptionStatus = components['schemas']['CalendarSubscriptionStatus'];
+export type CalendarSubscriptionLink = components['schemas']['CalendarSubscriptionLink'];

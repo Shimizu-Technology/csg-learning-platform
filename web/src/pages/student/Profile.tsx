@@ -5,6 +5,7 @@ import { GithubRepositorySettings } from '../../components/shared/GithubReposito
 import { PurchaseReceipt } from '../../components/student/PurchaseReceipt'
 import { DownloadMyWork } from '../../components/student/DownloadMyWork'
 import { ReminderPreference } from '../../components/student/ReminderPreference'
+import { CalendarSubscriptionCard } from '../../components/student/CalendarSubscriptionCard'
 import { brand, HAFA_CLASS_DELETION_SUPPORT, isHafaClassHost } from '../../lib/brand'
 import { isNonCsgSchool, publishedPolicyUrl } from '../../lib/legalBrand'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -351,6 +352,8 @@ export function Profile() {
         </div>
         {remindersAvailable && <ReminderPreference v2={v2} />}
       </section>
+
+      <CalendarSubscriptionCard />
 
       <section className="app-surface overflow-hidden" aria-labelledby="appearance-title">
         <div className="border-b border-line px-5 py-4 sm:px-6">
