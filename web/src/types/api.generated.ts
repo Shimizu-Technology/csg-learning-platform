@@ -1,5 +1,159 @@
 // Generated from docs/openapi.json. DO NOT EDIT. Run npm run api:generate in web/.
 export interface paths {
+    "/api/v1/cohorts/{cohort_id}/email_configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a cohort email draft */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cohort email configuration and setup feedback */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailConfiguration"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The school or role cannot access cohort email */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Configuration storage is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save a cohort email draft */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailConfigurationUpdate"];
+                };
+            };
+            responses: {
+                /** @description Cohort email configuration and setup feedback */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailConfiguration"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The school or role cannot access cohort email */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The draft changed after it was opened */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Invalid draft data */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Configuration storage is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/calendar_subscription": {
         parameters: {
             query?: never;
@@ -9631,6 +9785,125 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CohortEmailPhaseAnchor: {
+            /** @enum {string} */
+            kind: "cohort_start" | "cohort_end" | "module_start" | "module_end" | "date" | "offset";
+            module_id?: number | null;
+            /** Format: date */
+            date?: string | null;
+            /** @enum {string} */
+            relative_to?: "cohort_start" | "cohort_end" | "phase_start" | "phase_end";
+            phase_key?: string | null;
+            days?: number | null;
+        };
+        CohortEmailPhaseBinding: {
+            label: string;
+            start_anchor?: components["schemas"]["CohortEmailPhaseAnchor"] | null;
+            end_anchor?: components["schemas"]["CohortEmailPhaseAnchor"] | null;
+            session_office_hour_id?: number | null;
+            progress_module_ids?: number[];
+        };
+        CohortEmailApprovedResource: {
+            key: string;
+            label: string;
+            /** Format: uri */
+            url: string;
+            allowed_audiences: ("students" | "pending_students" | "staff")[];
+        };
+        CohortEmailSequenceEntry: {
+            key: string;
+            template_key: string;
+            template_version_id: number | null;
+            variant_overrides: {
+                [key: string]: boolean;
+            };
+        };
+        CohortEmailSequence: {
+            /** @enum {string} */
+            mode: "inherit" | "custom";
+            entries: components["schemas"]["CohortEmailSequenceEntry"][];
+            omitted_keys: string[];
+        };
+        CohortEmailSendWindow: {
+            weekdays?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+            start_minute?: number;
+            end_minute?: number;
+        };
+        CohortEmailConfigurationTemplateOption: {
+            id: number;
+            template_key: string;
+            version: number;
+            name: string;
+            cohort_id: number | null;
+            /** Format: date-time */
+            archived_at: string | null;
+            selectable: boolean;
+            recipient_local_send_window: boolean;
+            variants: {
+                key: string;
+                /** @enum {string} */
+                progress_filter: "not_started" | "started";
+                enabled: boolean;
+            }[];
+        };
+        CohortEmailConfiguration: {
+            phase_bindings: {
+                [key: string]: components["schemas"]["CohortEmailPhaseBinding"];
+            };
+            class_schedule_override: string | null;
+            approved_resource_links: components["schemas"]["CohortEmailApprovedResource"][];
+            field_alias_bindings: {
+                [key: string]: string | null;
+            };
+            sequence_overrides: components["schemas"]["CohortEmailSequence"];
+            send_window_override: components["schemas"]["CohortEmailSendWindow"];
+            /** Format: date-time */
+            updated_at: string | null;
+            school_time_zone: string;
+            inherited_send_window: components["schemas"]["CohortEmailSendWindow"];
+            validation_errors: components["schemas"]["CohortEmailTemplateIssue"][];
+            resolved_phases: {
+                [key: string]: {
+                    /** Format: date */
+                    start_date: string | null;
+                    /** Format: date */
+                    end_date: string | null;
+                };
+            };
+            templates: components["schemas"]["CohortEmailConfigurationTemplateOption"][];
+            modules: {
+                id: number;
+                name: string;
+            }[];
+            sessions: {
+                id: number;
+                name: string;
+                /** Format: date */
+                date: string;
+            }[];
+            roles: {
+                [key: string]: {
+                    label: string;
+                    title?: string;
+                };
+            };
+        };
+        CohortEmailConfigurationUpdate: {
+            cohort_email_configuration: {
+                phase_bindings?: {
+                    [key: string]: components["schemas"]["CohortEmailPhaseBinding"];
+                };
+                class_schedule_override?: string | null;
+                approved_resource_links?: components["schemas"]["CohortEmailApprovedResource"][];
+                field_alias_bindings?: {
+                    [key: string]: string | null;
+                };
+                sequence_overrides?: components["schemas"]["CohortEmailSequence"];
+                send_window_override?: components["schemas"]["CohortEmailSendWindow"];
+                /** Format: date-time */
+                updated_at?: string | null;
+            };
+        };
         CalendarSubscriptionGeneration: {
             /** @description Opaque generation from the current status or write response. */
             generation: string;

@@ -28,6 +28,8 @@ it.each(['loading', 'unavailable', 'empty'] as const)(
               home={home}
               messages={false}
               announcements
+              cohortEmailEnabled={false}
+              canConfigureEmail={false}
               loading={state === 'loading'}
               error={state === 'unavailable' ? 'Updates unavailable' : null}
               onRetry={retry}

@@ -176,6 +176,7 @@ class CurriculumCopyForCohort
     "submissions" => :remap, "submission_criterion_results" => :remap, "knowledge_check_attempts" => :remap,
     "learner_extensions" => :remap, "learning_plans" => :remap, "learning_plan_revisions" => :remap, "help_requests" => :remap,
     "messages" => :remap, "notifications" => :remap, "activity_events" => :remap,
+    "cohort_email_configurations" => :remap,
     # Kept as they are
     "submission_audit_reviews" => :keep, # staff decision stays on the original; copies need their own review
     "github_check_runs" => :keep,      # keyed by submission, whose id doesn't change
@@ -496,6 +497,9 @@ class CurriculumCopyForCohort
     end
     settings = remap_module_settings(cohort.settings)
     cohort.update_columns(settings: settings) if settings != cohort.settings
+    if cohort.school_id && CohortEmailConfiguration.table_exists?
+      CohortEmailConfiguration.find_by(school_id: cohort.school_id, cohort_id: cohort.id)&.remap_phase_modules!(@module_map)
+    end
     @counts["cohorts"] = 1
     # PR 5 (hafa-w2-files): move both ownership columns with the recording links and imported files.
     @counts["lesson_recordings"] = remap_column(LessonRecording.where(recording_id: cohort.recordings.select(:id)), :lesson_id, @lesson_map, curriculum_id: @copy.id)

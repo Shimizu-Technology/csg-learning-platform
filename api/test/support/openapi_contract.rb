@@ -14,7 +14,7 @@ module OpenapiContract
   COVERED = Set.new
   EXERCISED_SCHEMAS = Set.new
   # Request-only schemas without an explicit request check are exempt.
-  SCHEMA_COVERAGE_EXCEPTIONS = %w[ProgressUpdateInput VideoProgressInput WatchProgressInput LessonBlockEditorInput LessonBlockInput AnnouncementCreateRequest LearningPlanUpdateRequest EditorPreferencesInput PersonalPaceUpdateRequest LearnerExtensionUpdateInput NudgePreferenceUpdateRequest CreateRecordingInput UpdateRecordingInput CohortSettingsInput CertificateNameRequest CertificateReasonRequest ExerciseCheckPolicyInput SubmissionGradeInput BatchGradeInput CohortFileCreateInput CohortFileUploadInput CohortLinkCreateInput CohortFileUpdateInput CohortFileVersionCreateInput CohortFolderRenameInput CohortDocCreateInput CohortDocUpdateInput CohortDocRestoreInput CohortFileReviewInput CohortFileCommentCreateInput CohortFileCohortCopyInput CurriculumFileUploadInput CurriculumLinkCreateInput CurriculumDocCreateInput CurriculumFileUpdateInput SchoolBrandUpdateRequest CohortEmailSettingsUpdate CalendarSubscriptionGeneration CohortEmailTemplateInput CohortEmailTemplateCreateRequest].freeze
+  SCHEMA_COVERAGE_EXCEPTIONS = %w[ProgressUpdateInput VideoProgressInput WatchProgressInput LessonBlockEditorInput LessonBlockInput AnnouncementCreateRequest LearningPlanUpdateRequest EditorPreferencesInput PersonalPaceUpdateRequest LearnerExtensionUpdateInput NudgePreferenceUpdateRequest CreateRecordingInput UpdateRecordingInput CohortSettingsInput CertificateNameRequest CertificateReasonRequest ExerciseCheckPolicyInput SubmissionGradeInput BatchGradeInput CohortFileCreateInput CohortFileUploadInput CohortLinkCreateInput CohortFileUpdateInput CohortFileVersionCreateInput CohortFolderRenameInput CohortDocCreateInput CohortDocUpdateInput CohortDocRestoreInput CohortFileReviewInput CohortFileCommentCreateInput CohortFileCohortCopyInput CurriculumFileUploadInput CurriculumLinkCreateInput CurriculumDocCreateInput CurriculumFileUpdateInput SchoolBrandUpdateRequest CohortEmailSettingsUpdate CalendarSubscriptionGeneration CohortEmailTemplateInput CohortEmailTemplateCreateRequest CohortEmailConfigurationUpdate].freeze
 
   def self.observe(value, pointer)
     return if value.nil?
@@ -32,8 +32,13 @@ module OpenapiContract
       end
     end
     if value.is_a?(Hash)
-      schema.fetch("properties", {}).each_key do |key|
-        observe(value[key], "#{pointer}/properties/#{key}") if value.key?(key)
+      properties = schema.fetch("properties", {})
+      value.each do |key, item|
+        if properties.key?(key)
+          observe(item, "#{pointer}/properties/#{key}")
+        elsif schema["additionalProperties"].is_a?(Hash)
+          observe(item, "#{pointer}/additionalProperties")
+        end
       end
     elsif value.is_a?(Array) && schema["items"]
       value.each { |item| observe(item, "#{pointer}/items") }

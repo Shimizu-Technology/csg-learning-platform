@@ -593,6 +593,40 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert defaults.all? { |row| row.reload.curriculum_module_id.nil? }
   end
 
+  test "copy remaps only the selected cohort's email phase and progress bindings" do
+    CsgSchoolBootstrap.new(apply: true).run
+    school = School.create!(name: "Copy School", slug: "copy-school", time_zone: "UTC")
+    school.school_memberships.create!(user: @f.admin, role: :admin, state: :active)
+    curriculum = Curriculum.create!(name: "Shared teaching plan", school_id: school.id, status: :active)
+    mod = curriculum.modules.create!(name: "Assigned module", position: 0)
+    cohorts = [ "Day cohort", "Evening cohort" ].map do |name|
+      Cohort.create!(name: name, curriculum: curriculum, school_id: school.id, start_date: Date.new(2026, 12, 7))
+    end
+    phases = { "class" => { "label" => "Class", "start_anchor" => { "kind" => "module_start", "module_id" => mod.id },
+      "end_anchor" => { "kind" => "module_end", "module_id" => mod.id }, "progress_module_ids" => [ mod.id ] } }
+    moving, staying = cohorts.map do |cohort|
+      CohortEmailConfiguration.create!(school: school, cohort: cohort, phase_bindings: phases,
+        field_alias_bindings: { "live_start_date" => "class" })
+    end
+
+    previous_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    begin
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      context = SchoolContext.resolve(user: @f.admin, selector: school.slug)
+      CurriculumCopyForCohort.new(cohort: cohorts.first, user: @f.admin, source_curriculum_id: curriculum.id, context: context).copy!
+    ensure
+      ENV["ACTIVE_SCHOOL_SLUGS"] = previous_slugs
+    end
+
+    copied_id = cohorts.first.reload.curriculum.modules.sole.id
+    refute_equal mod.id, copied_id
+    assert_equal copied_id, moving.reload.phase_bindings.dig("class", "start_anchor", "module_id")
+    assert_equal copied_id, moving.phase_bindings.dig("class", "end_anchor", "module_id")
+    assert_equal [ copied_id ], moving.phase_bindings.dig("class", "progress_module_ids")
+    assert_equal({ "live_start_date" => "class" }, moving.field_alias_bindings)
+    assert_equal phases, staying.reload.phase_bindings
+  end
+
   test "the table list covers every foreign key into curriculum content" do
     content_tables = %w[curricula modules lessons content_blocks knowledge_checks learning_objectives rubrics rubric_criteria objective_alignments curriculum_resources]
     connection = ActiveRecord::Base.connection

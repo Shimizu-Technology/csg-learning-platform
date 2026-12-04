@@ -49,6 +49,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     searchParams,
     user,
     enabled,
+    cohortEmailEnabled,
     visibleTabs,
     canEditQuietWindow,
     activeTab,
@@ -285,6 +286,8 @@ function Workspace({ cohortId }: { cohortId: number }) {
             onRetry={retryHome}
             messages={enabled('class_channels')}
             announcements={enabled('announcements')}
+            cohortEmailEnabled={cohortEmailEnabled}
+            canConfigureEmail={Boolean(user?.is_admin)}
           />
         )}
         {activeTab === 'team' && user?.is_admin && <CohortTeachingTeam cohortId={cohort.id} />}
