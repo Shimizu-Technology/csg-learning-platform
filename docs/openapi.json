@@ -5529,6 +5529,70 @@
         }
       }
     },
+    "/api/v1/staff/private_meeting_configs": {
+      "post": {
+        "operationId": "configurePrivateMeetings",
+        "summary": "Configure Meetings for a cohort. When class templates are on and setup defaults exist, activate them with a current assigned host.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurePrivateMeetings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Meetings configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivateMeetingConfigCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Required parameter missing"
+          },
+          "403": {
+            "description": "School admin access and an eligible host required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or instructor unavailable"
+          },
+          "409": {
+            "description": "Conflicting configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid configuration or cohort unavailable for scheduling",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/staff/private_meetings": {
       "get": {
         "responses": {
@@ -5962,6 +6026,168 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CoursePackagePreviewResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/schedule_setup": {
+      "parameters": [
+        {
+          "name": "cohort_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getCohortScheduleSetup",
+        "summary": "List staff-only session drafts and pending Meetings setup",
+        "responses": {
+          "200": {
+            "description": "Schedule setup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortScheduleSetup"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School-scoped teaching access and enabled class templates required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or draft unavailable in the selected school"
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/schedule_setup/sessions/{id}/activate": {
+      "parameters": [
+        {
+          "name": "cohort_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "activateCohortSetupSession",
+        "summary": "Activate a session draft with a fresh join URL verified by the signed-in host",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateCohortSetupSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The event ID for both first activation and repeat requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortSetupSessionActivated"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School-scoped teaching access, enabled class templates and an eligible host required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or draft unavailable in the selected school"
+          },
+          "422": {
+            "description": "Missing confirmation, invalid join URL or invalid schedule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRequestError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/schedule_setup/sessions/{id}": {
+      "parameters": [
+        {
+          "name": "cohort_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "discardCohortSetupSession",
+        "summary": "Remove an unactivated session draft",
+        "responses": {
+          "204": {
+            "description": "Draft removed"
+          },
+          "403": {
+            "description": "School-scoped teaching access and enabled class templates required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or draft unavailable in the selected school"
+          },
+          "409": {
+            "description": "Session already activated. Manage it from the schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -36942,6 +37168,248 @@
           }
         }
       },
+      "CohortSetupSessionDraft": {
+        "type": "object",
+        "required": [
+          "event_kind",
+          "title",
+          "description",
+          "recurrence",
+          "id",
+          "starts_at",
+          "ends_at",
+          "activated_event_id"
+        ],
+        "properties": {
+          "event_kind": {
+            "type": "string",
+            "enum": [
+              "live_class",
+              "office_hours"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recurrence": {
+            "type": "string",
+            "enum": [
+              "once",
+              "weekly"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activated_event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CohortSetupMeetingsDefaults": {
+        "type": "object",
+        "required": [
+          "timezone"
+        ],
+        "properties": {
+          "duration_minutes": {
+            "type": "integer"
+          },
+          "weeks": {
+            "type": "integer"
+          },
+          "max_student_changes": {
+            "type": "integer"
+          },
+          "reschedule_cutoff_hours": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        }
+      },
+      "CohortScheduleSetup": {
+        "type": "object",
+        "required": [
+          "time_zone",
+          "sessions",
+          "meetings"
+        ],
+        "properties": {
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortSetupSessionDraft"
+            }
+          },
+          "meetings": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "defaults",
+                  "eligible_hosts"
+                ],
+                "properties": {
+                  "defaults": {
+                    "$ref": "#/components/schemas/CohortSetupMeetingsDefaults"
+                  },
+                  "eligible_hosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ActivateCohortSetupSession": {
+        "type": "object",
+        "required": [
+          "meeting_url",
+          "verified"
+        ],
+        "properties": {
+          "meeting_url": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CohortSetupSessionActivated": {
+        "type": "object",
+        "required": [
+          "office_hour_id"
+        ],
+        "properties": {
+          "office_hour_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "ConfigurePrivateMeetings": {
+        "type": "object",
+        "required": [
+          "cohort_id",
+          "instructor_id"
+        ],
+        "properties": {
+          "cohort_id": {
+            "type": "integer"
+          },
+          "instructor_id": {
+            "type": "integer"
+          },
+          "activate_defaults": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PrivateMeetingConfigCreated": {
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "type": "object",
+            "required": [
+              "id",
+              "cohort_id",
+              "instructor_id"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "cohort_id": {
+                "type": "integer"
+              },
+              "instructor_id": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
       "ClassTemplateCohortSetup": {
         "type": "object",
         "required": [
@@ -37048,27 +37516,7 @@
           "meetings": {
             "anyOf": [
               {
-                "type": "object",
-                "required": [
-                  "timezone"
-                ],
-                "properties": {
-                  "duration_minutes": {
-                    "type": "integer"
-                  },
-                  "weeks": {
-                    "type": "integer"
-                  },
-                  "max_student_changes": {
-                    "type": "integer"
-                  },
-                  "reschedule_cutoff_hours": {
-                    "type": "integer"
-                  },
-                  "timezone": {
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/components/schemas/CohortSetupMeetingsDefaults"
               },
               {
                 "type": "null"
@@ -37099,81 +37547,7 @@
           "sessions": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "event_kind",
-                "title",
-                "description",
-                "recurrence",
-                "id",
-                "starts_at",
-                "ends_at",
-                "activated_event_id"
-              ],
-              "properties": {
-                "event_kind": {
-                  "type": "string",
-                  "enum": [
-                    "live_class",
-                    "office_hours"
-                  ]
-                },
-                "title": {
-                  "type": "string"
-                },
-                "description": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "recurrence": {
-                  "type": "string",
-                  "enum": [
-                    "once",
-                    "weekly"
-                  ]
-                },
-                "id": {
-                  "type": "integer"
-                },
-                "starts_at": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "ends_at": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "activated_event_id": {
-                  "anyOf": [
-                    {
-                      "type": "integer"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              }
+              "$ref": "#/components/schemas/CohortSetupSessionDraft"
             }
           },
           "chat": {

@@ -11,6 +11,7 @@ class OfficeHour < ApplicationRecord
 
   belongs_to :cohort
   belongs_to :created_by, class_name: "User", optional: true
+  has_one :cohort_setup_session_draft, foreign_key: :activated_event_id, dependent: :destroy, inverse_of: :activated_event
 
   scope :active, -> { where(active: true) }
   scope :ordered, -> { order(:starts_at) }

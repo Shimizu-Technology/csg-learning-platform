@@ -6,6 +6,19 @@ class PrivateMeetingConfig < ApplicationRecord
   belongs_to :instructor, class_name: "User"
   has_many :private_meeting_slots, dependent: :restrict_with_error
 
+  SETUP_DEFAULT_FIELDS = %w[duration_minutes weeks max_student_changes reschedule_cutoff_hours timezone].freeze
+
+  def self.setup_defaults_for(cohort, context:)
+    return unless context && FeatureSwitches.for_school_id(context.school_id)["class_templates"]
+
+    cohort.class_setup_snapshot&.dig("meetings")&.slice(*SETUP_DEFAULT_FIELDS)
+  end
+
+  def self.setup_host_memberships(cohort, context:)
+    assignments = cohort.current_instructor_assignments(context: context)
+    ClassTemplateCohortSetup.eligible_staff(context).where(user_id: assignments.select(:user_id))
+  end
+
   before_validation :set_default_timezone, on: :create
 
   validates :cohort_id, uniqueness: true

@@ -10,7 +10,8 @@ class AuthoringCloneService
       super
     end
   end
-  COHORT_COPY_FIELDS = %w[name client_request_id start_date end_date staff_ids staff_confirmed].freeze
+  RUNNING_COPY_ONLY_FIELDS = %w[end_date staff_ids staff_confirmed].freeze
+  COHORT_COPY_FIELDS = (%w[name client_request_id start_date] + RUNNING_COPY_ONLY_FIELDS).freeze
 
   def initialize(user:, kind:, source_id:, attributes:, context: SchoolContext.current)
     @user, @kind, @source_id = user, kind, source_id.to_i
@@ -47,6 +48,9 @@ class AuthoringCloneService
       connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(#{connection.quote(lock_key)}, 0))")
       if (receipt = find_receipt(request_id))
         next replay(receipt, receipt.definition_map.key?("chat_issues") ? copy_fingerprint : fingerprint)
+      end
+      if @kind == "cohort" && @attributes.keys.intersect?(RUNNING_COPY_ONLY_FIELDS)
+        raise Invalid, "Cohort setup copying is unavailable for the selected school"
       end
       raise Invalid, "Name is required" if @attributes["name"].to_s.strip.blank?
       if @kind == "class_template" && !@attributes["name"].is_a?(String)
@@ -119,7 +123,7 @@ class AuthoringCloneService
   def legacy_options
     case @kind
     when "class_template" then canonical_options(@attributes)
-    when "cohort" then @attributes.except("end_date", "staff_ids", "staff_confirmed").sort
+    when "cohort" then @attributes.except(*RUNNING_COPY_ONLY_FIELDS).sort
     else @attributes.sort
     end
   end
@@ -152,7 +156,7 @@ class AuthoringCloneService
   def copy_running_cohort(request_id, legacy_fingerprint)
     fingerprint = copy_fingerprint
     if (receipt = find_receipt(request_id))
-      if !receipt.definition_map.key?("chat_issues") && (@attributes.keys & %w[end_date staff_ids staff_confirmed]).empty?
+      if !receipt.definition_map.key?("chat_issues") && !@attributes.keys.intersect?(RUNNING_COPY_ONLY_FIELDS)
         fingerprint = legacy_fingerprint
       end
       return replay(receipt, fingerprint)

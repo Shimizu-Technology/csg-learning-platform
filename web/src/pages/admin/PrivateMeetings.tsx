@@ -32,7 +32,7 @@ export function StaffPrivateMeetingsRoute() {
   return <StaffPrivateMeetings />
 }
 
-export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
+export function StaffPrivateMeetings({ cohortId, setupPending = false }: { cohortId?: number; setupPending?: boolean } = {}) {
   const back = useBackLink({ returnTo: '/admin/cohorts', returnLabel: 'Cohorts' })
   const { user } = useAuthContext()
   const navigate = useNavigate()
@@ -250,7 +250,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
       {destination.bookingId && selected && !selected.bookings.some((booking) => booking.id === destination.bookingId) && <p role="alert" className="text-ink-secondary">This booking is no longer available in this cohort.</p>}
       {error && <p role="alert" className="rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-warning-ink">{error}</p>}
 
-      {user?.is_admin && unconfigured.length > 0 && (
+      {user?.is_admin && !setupPending && unconfigured.length > 0 && (
         cohorts.length > 0 ? (
           <details className="group app-surface overflow-hidden">
             <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-5 py-3 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-surface-sunken [&::-webkit-details-marker]:hidden">
@@ -278,7 +278,7 @@ export function StaffPrivateMeetings({ cohortId }: { cohortId?: number } = {}) {
         )
       )}
 
-      {cohorts.length === 0 && !user?.is_admin ? <MeetingsWhoToAsk cohorts={otherCohorts} admins={adminContacts} scoped={Boolean(cohortId)} /> : cohorts.length === 0 ? <EmptyState icon={CalendarDays} title={cohortId ? "No meetings in this cohort" : "No cohorts have meetings yet"} description="Enable meetings for a cohort above, then publish times that students can book." /> : (
+      {cohorts.length === 0 && !user?.is_admin ? <MeetingsWhoToAsk cohorts={otherCohorts} admins={adminContacts} scoped={Boolean(cohortId)} /> : cohorts.length === 0 ? <EmptyState icon={CalendarDays} title={cohortId ? "No meetings in this cohort" : "No cohorts have meetings yet"} description={setupPending ? "Activate Meetings in schedule setup to publish times students can book." : "Enable meetings for a cohort above, then publish times that students can book."} /> : (
         <>
           <div hidden={Boolean(cohortId)} className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Choose cohort">
             {cohorts.map((cohort) => <FilterChip key={cohort.id} selected={cohort.id === selected?.id} onClick={() => { setSelectedId(cohort.id); const params = new URLSearchParams(location.search); params.set('cohort_id', String(cohort.id)); params.delete('booking_id'); params.delete('week'); navigate(`/admin/meetings?${params}`, { replace: true, state: forwardReturnState(location.state) }) }} title={cohort.name} className="max-w-[18rem]"><span className="truncate">{cohort.name}</span></FilterChip>)}
