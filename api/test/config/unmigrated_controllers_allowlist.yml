@@ -12,6 +12,7 @@ unmigrated: []
 # ApplicationController, and so never reach authorize_school_request!.
 # Each needs a reason; a new public controller must be added here on purpose.
 public_exceptions:
+  api/v1/calendar_feeds: "Private calendar clients authenticate with a feed bearer and current holder entitlement."
   api/v1/certificates: "Public certificate verification link; read-only lookup by verification code."
   api/v1/course_checkout_webhooks: "Stripe webhook; authenticated by the Stripe-Signature header, not a user session."
   api/v1/course_offerings: "Public CSG course catalog; no signed-in user."
