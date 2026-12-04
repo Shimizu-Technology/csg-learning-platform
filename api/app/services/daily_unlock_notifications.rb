@@ -16,12 +16,12 @@ class DailyUnlockNotifications
     progress.lessons.select do |lesson|
       ma = progress.content.module_assignments[lesson.module_id]
       la = progress.content.lesson_assignments[lesson.id]
-      date = lesson.assigned_unlock_date(enrollment.cohort, ma, la)
+      date = progress.scheduled_on(lesson)
       next false unless date && date_range.cover?(date)
       next false if progress.plan && !progress.required?(lesson)
       next false if scheduled_at && enrollment.access_expires_at.present? && enrollment.access_expires_at <= scheduled_at
 
-      on == progress.today ? progress.available?(lesson) : LessonReadAccess.readable?(enrollment, lesson, ma, la, on: on)
+      on == progress.today ? progress.available?(lesson) : LessonReadAccess.readable?(enrollment, lesson, ma, la, on: on, zone: progress.school_zone)
     end.uniq(&:id)
   end
 

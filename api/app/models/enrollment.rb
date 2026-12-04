@@ -96,7 +96,7 @@ class Enrollment < ApplicationRecord
     current.paused? && (current.access_expires_at.nil? || current.access_expires_at > Time.current)
   end
 
-  def lesson_available_for_read?(lesson, assignment, lesson_assignment, on: LearningCalendar.today(school_id: self[:school_id]))
+  def lesson_available_for_read?(lesson, assignment, lesson_assignment, on: nil, zone: nil)
     return false if lesson.archived? || !lesson.published?
     return false unless ensure_paused_library!
 
@@ -105,38 +105,43 @@ class Enrollment < ApplicationRecord
     # remain the caller's responsibility; archived and draft lessons stay hidden.
     if paused? && paused_lesson_ids && paused_library_cutoff_at == (paused_at || read_cutoff_at)
       governing_assignment = assignment && (cohort.self_paced? || lesson_assignment.nil?) ? assignment : lesson_assignment
-      return false if governing_assignment && !content_available_for_read?(governing_assignment.created_at)
+      return false if governing_assignment && !content_available_for_read?(governing_assignment.created_at, zone: zone)
 
       return !lesson.archived? && lesson.published? && paused_lesson_ids.include?(lesson.id)
+    end
+    unless on
+      zone ||= LearningCalendar.time_zone(school_id: self[:school_id])
+      on = Time.current.in_time_zone(zone).to_date
     end
     return false unless lesson.available?(cohort, assignment, lesson_assignment, on: on)
     return true unless paused?
 
     module_governs = assignment && (cohort.self_paced? || lesson_assignment.nil?)
-    unlock_date = lesson.assigned_unlock_date(cohort, assignment, module_governs ? nil : lesson_assignment)
+    zone ||= LearningCalendar.time_zone(school_id: self[:school_id])
+    unlock_date = lesson.assigned_unlock_date(cohort, assignment, module_governs ? nil : lesson_assignment, zone: zone)
     module_created_at = assignment.created_at if module_governs
     module_changed_at = (assignment.availability_changed_at || assignment.updated_at) if module_governs
     assignment_changed_at = if lesson_assignment && (!cohort.self_paced? || assignment.nil?)
       lesson_assignment.availability_changed_at || lesson_assignment.updated_at
     end
-    content_available_for_read?(lesson.created_at, unlock_date, module_created_at, module_changed_at, assignment_changed_at)
+    content_available_for_read?(lesson.created_at, unlock_date, module_created_at, module_changed_at, assignment_changed_at, zone: zone)
   end
 
   def pause_date
     paused_at&.in_time_zone(LearningCalendar.time_zone(school_id: school_id))&.to_date if paused?
   end
 
-  def read_cutoff_date
-    (paused_at || read_cutoff_at)&.in_time_zone(LearningCalendar.time_zone(school_id: school_id))&.to_date if paused?
+  def read_cutoff_date(zone: nil)
+    (paused_at || read_cutoff_at)&.in_time_zone(zone || LearningCalendar.time_zone(school_id: school_id))&.to_date if paused?
   end
 
-  def content_available_for_read?(*availability_dates)
+  def content_available_for_read?(*availability_dates, zone: nil)
     return true unless paused?
 
-    cutoff_date = read_cutoff_date
+    zone ||= LearningCalendar.time_zone(school_id: self[:school_id])
+    cutoff_date = read_cutoff_date(zone: zone)
     return false unless cutoff_date
 
-    zone = LearningCalendar.time_zone(school_id: school_id)
     availability_dates.compact.all? { |date| date.in_time_zone(zone).to_date <= cutoff_date }
   end
 
@@ -228,8 +233,10 @@ class Enrollment < ApplicationRecord
     assigned_modules = module_assignments.includes(:curriculum_module).index_by(&:module_id)
     assigned_lessons = lesson_assignments.index_by(&:lesson_id)
     self.paused_library_cutoff_at = paused_at || read_cutoff_at
+    zone = LearningCalendar.time_zone(school_id: self[:school_id])
+    today = Time.current.in_time_zone(zone).to_date
     self.paused_lesson_ids = modules.flat_map(&:lessons).select do |lesson|
-      LessonReadAccess.readable?(self, lesson, assigned_modules[lesson.module_id], assigned_lessons[lesson.id])
+      LessonReadAccess.readable?(self, lesson, assigned_modules[lesson.module_id], assigned_lessons[lesson.id], on: today, zone: zone)
     end.map(&:id).uniq
   ensure
     @capturing_paused_library = previous_capture

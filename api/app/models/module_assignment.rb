@@ -56,11 +56,11 @@ class ModuleAssignment < ApplicationRecord
     start_date.present? && on >= start_date
   end
 
-  def available_for?(cohort)
-    return false unless accessible?(cohort)
+  def available_for?(cohort, on: LearningCalendar.today(school_id: cohort[:school_id]))
+    return false unless accessible?(cohort, on: on)
     return true if curriculum_module.lessons.empty?
 
-    curriculum_module.lessons.any? { |lesson| lesson.available?(cohort, self) }
+    curriculum_module.lessons.any? { |lesson| lesson.available?(cohort, self, on: on) }
   end
 
   def next_unlock_date(cohort)

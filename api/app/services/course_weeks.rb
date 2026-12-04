@@ -5,14 +5,15 @@ class CourseWeeks
     (mod.day_offset.to_i + lesson.release_day) / 7 + 1
   end
 
-  def self.opens_on(cohort, mod, lessons, content)
-    lessons.filter_map { |lesson| lesson.assigned_unlock_date(cohort, content.module_assignments[mod.id], content.lesson_assignments[lesson.id]) }.min
+  def self.opens_on(cohort, mod, lessons, content, zone:)
+    lessons.filter_map { |lesson| lesson.assigned_unlock_date(cohort, content.module_assignments[mod.id], content.lesson_assignments[lesson.id], zone: zone) }.min
   end
 
   def self.groups(cohort, content)
+    zone = LearningCalendar.time_zone(school_id: cohort[:school_id])
     content.modules.flat_map do |mod|
       content.lessons_for(mod).group_by { |lesson| number(mod, lesson) }.sort.map do |week, lessons|
-        { week: week, opens_on: opens_on(cohort, mod, lessons, content) }
+        { week: week, opens_on: opens_on(cohort, mod, lessons, content, zone: zone) }
       end
     end
   end

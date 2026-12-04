@@ -211,7 +211,7 @@ module Api
                 submission_window: SubmissionWindowStatus.for_lesson(cohort: cohort, lesson: lesson, enrollment: enrollment),
                 assigned: assigned,
                 available: entry&.available || false,
-                unlock_date: lesson.assigned_unlock_date(cohort, module_assignment, lesson_assignment),
+                unlock_date: lesson.assigned_unlock_date(cohort, module_assignment, lesson_assignment, zone: learner_progress.school_zone),
                 total_blocks: entry&.total_blocks || 0,
                 completed_blocks: entry&.completed_blocks || 0,
                 completed: entry&.completed || false,
@@ -305,7 +305,7 @@ module Api
                 module_type: assignment.curriculum_module.module_type,
                 unlocked: assignment.unlocked,
                 unlock_date_override: assignment.unlock_date_override,
-                available: enrollment.paused? ? (loaded_module && learner_progress.module_progress(loaded_module).lessons.any?(&:available)) || false : assignment.available_for?(cohort),
+                available: enrollment.paused? ? (loaded_module && learner_progress.module_progress(loaded_module).lessons.any?(&:available)) || false : assignment.available_for?(cohort, on: learner_progress.today),
                 next_unlock_date: assignment.next_unlock_date(cohort)
               }
             end

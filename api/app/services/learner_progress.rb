@@ -116,27 +116,28 @@ class LearnerProgress
     progress = progress_relation.to_a.group_by(&:enrollment_id)
     submissions = owned.latest_attempts.to_a.group_by(&:enrollment_id)
     school = school_features || FeatureSwitches.school
-    school_dates = {}
+    school_zones = {}
     enrollments.to_h do |enrollment|
       school_id = enrollment.cohort[:school_id]
-      today = school_dates[school_id] ||= LearningCalendar.today(at: now, school_id: school_id)
-      [ enrollment.id, new(enrollment, now: now, today: today, progress: progress.fetch(enrollment.id, []), submissions: submissions.fetch(enrollment.id, []), school_features: school) ]
+      zone = school_zones[school_id] ||= LearningCalendar.time_zone(school_id: school_id)
+      [ enrollment.id, new(enrollment, now: now, zone: zone, progress: progress.fetch(enrollment.id, []), submissions: submissions.fetch(enrollment.id, []), school_features: school) ]
     end
   end
 
-  attr_reader :enrollment, :content, :today, :latest_submissions
+  attr_reader :enrollment, :content, :today, :latest_submissions, :school_zone
 
-  # `today`, `progress` and `submissions` can be supplied by `for_all`.
-  def initialize(enrollment, content: nil, now: Time.current, today: nil, progress: nil, submissions: nil, school_features: nil)
+  # `zone`, `progress` and `submissions` can be supplied by `for_all`.
+  def initialize(enrollment, content: nil, now: Time.current, zone: nil, progress: nil, submissions: nil, school_features: nil)
     @enrollment = enrollment
     @cohort = enrollment.cohort
     @now = now
-    @today = today || LearningCalendar.today(at: now, school_id: @cohort[:school_id])
+    @school_zone = zone || LearningCalendar.time_zone(school_id: @cohort[:school_id])
+    @today = now.in_time_zone(@school_zone).to_date
     @content = content || AssignedLearningContent.new(enrollment, modules: enrollment.cohort.curriculum.modules)
     @plan = plan_for(enrollment, school_features)
     @lessons = @content.modules.flat_map { |mod| @content.lessons_for(mod) }
     @submission_windows = SubmissionWindowContext.new(enrollment, content: @content,
-      final_lesson: @lessons.reverse.find { |item| item.project? && required?(item) && item.completion_blocks.any? }, school: school_features)
+      final_lesson: @lessons.reverse.find { |item| item.project? && required?(item) && item.completion_blocks.any? }, school: school_features, zone: @school_zone)
     @course_index = @lessons.each_with_index.to_h { |lesson, index| [ lesson.id, index ] }
     @blocks = @lessons.flat_map do |lesson|
       lesson.teaching_content_blocks.each { |block| block.association(:lesson).target = lesson }
@@ -455,7 +456,7 @@ class LearnerProgress
   # The day the cohort schedule puts a lesson on for this learner (its unlock
   # date), or nil when it has none.
   def scheduled_on(lesson)
-    lesson.assigned_unlock_date(@cohort, @content.module_assignments[lesson.module_id], @content.lesson_assignments[lesson.id])
+    lesson.assigned_unlock_date(@cohort, @content.module_assignments[lesson.module_id], @content.lesson_assignments[lesson.id], zone: @school_zone)
   end
 
   # Latest attempts graded Redo on reviewed work, newest grade first: exactly
@@ -510,7 +511,7 @@ class LearnerProgress
   end
 
   def readable?(lesson)
-    LessonReadAccess.readable?(@enrollment, lesson, @content.module_assignments[lesson.module_id], @content.lesson_assignments[lesson.id], on: @today)
+    LessonReadAccess.readable?(@enrollment, lesson, @content.module_assignments[lesson.module_id], @content.lesson_assignments[lesson.id], on: @today, zone: @school_zone)
   end
 
   def milestone_index(lesson)

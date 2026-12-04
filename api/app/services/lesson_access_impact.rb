@@ -27,7 +27,8 @@ class LessonAccessImpact
 
     @lesson.association(:curriculum_module).target = @source
     moved = moved_lesson
-    today = LearningCalendar.today(school_id: @lesson[:school_id])
+    zone = LearningCalendar.time_zone(school_id: @lesson[:school_id])
+    today = Time.current.in_time_zone(zone).to_date
     base_enrollments = @scoped ? (@context ? Enrollment.for_school(context: @context) : Enrollment.none) : Enrollment.all
     enrollments = base_enrollments.with_read_access.joins(:cohort)
       .where(cohorts: { curriculum_id: @source.curriculum_id })
@@ -46,8 +47,8 @@ class LessonAccessImpact
       assignments = module_assignments.fetch(enrollment.id, []).index_by(&:module_id)
       assignments.each_value { |assignment| assignment.association(:enrollment).target = enrollment }
       lesson_assignment = lesson_assignments[enrollment.id]
-      before = LessonReadAccess.readable?(enrollment, @lesson, assignments[@source.id], lesson_assignment, on: today)
-      after = LessonReadAccess.readable?(enrollment, moved, assignments[@target.id], lesson_assignment, on: today)
+      before = LessonReadAccess.readable?(enrollment, @lesson, assignments[@source.id], lesson_assignment, on: today, zone: zone)
+      after = LessonReadAccess.readable?(enrollment, moved, assignments[@target.id], lesson_assignment, on: today, zone: zone)
       next if before == after
 
       (before ? losing : gaining) << enrollment.id

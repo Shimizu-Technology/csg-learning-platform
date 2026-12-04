@@ -1,7 +1,10 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/query_counter"
 
 class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
+  include QueryCounter
+
   setup do
     @activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     ENV["ACTIVE_SCHOOL_SLUGS"] = "csg,actualize"
@@ -87,9 +90,11 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
 
   test "lesson access and released progress follow midnight in the cohort's school" do
     monday = Date.new(2026, 7, 6)
+    @other.school_memberships.create!(user: @student, role: :student, state: :active)
+    chicago_enrollment = enroll(@foreign, @student, @foreign_mod)
     cohorts = [
-      [ @other, @foreign, @foreign_lesson, @foreign_enrollment, @other_student ],
-      [ @csg, @cohort, @lesson, @enrollment, @student ]
+      [ @other, @foreign, @foreign_lesson, chicago_enrollment ],
+      [ @csg, @cohort, @lesson, @enrollment ]
     ]
     cohorts.each do |_, cohort, lesson, _, _|
       cohort.update!(start_date: monday)
@@ -103,21 +108,26 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     ]
     boundaries.each do |instant, expected|
       travel_to instant do
-        cohorts.zip(expected).each do |(school, cohort, lesson, enrollment, student), available|
-          headers = auth(student, school.slug)
+        progress = LearnerProgress.for_all(cohorts.map(&:last), now: instant)
+        cohorts.zip(expected).each do |(school, cohort, lesson, enrollment), available|
+          headers = auth(@student, school.slug)
           get "/api/v1/lessons/#{lesson.id}", params: { cohort_id: cohort.id }, headers: headers
           lesson_page_status = response.status
           get "/api/v1/course_outline", params: { cohort_id: cohort.id }, headers: headers
           assert_response :ok
           outline = response.parsed_body.fetch("outline")
-          context = SchoolContext.for_school(student, school.id)
-          lookup = LessonReadAccess.lookup(student, lesson.id, cohort_id: cohort.id, context: context)
+          context = SchoolContext.for_school(@student, school.id)
+          lookup = LessonReadAccess.lookup(@student, lesson.id, cohort_id: cohort.id, context: context)
+          checks = LessonReadAccess.check_many(@student, [ @lesson, @foreign_lesson ], context: context)
+          other_lesson = school == @other ? @lesson : @foreign_lesson
+          refute checks.fetch(other_lesson.id).allowed?
           assignment = enrollment.module_assignments.sole
 
           assert_equal({
             lesson_status: available ? 200 : 403,
             model_available: available,
             lookup_allowed: available,
+            batch_allowed: available,
             learn_available: available,
             learn_todo_count: available ? 1 : 0,
             released_count: available ? 1 : 0
@@ -125,12 +135,48 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
             lesson_status: lesson_page_status,
             model_available: lesson.available?(cohort, assignment),
             lookup_allowed: lookup.allowed?,
+            batch_allowed: checks.fetch(lesson.id).allowed?,
             learn_available: outline.dig("modules", 0, "groups", 0, "lessons", 0, "available"),
             learn_todo_count: outline.dig("filters", "todo"),
-            released_count: LearnerProgress.new(enrollment).released.fetch(:total)
+            released_count: progress.fetch(enrollment.id).released.fetch(:total)
           }, "#{school.slug} at #{instant}")
         end
       end
+    end
+  end
+
+  test "staff preview, student progress and Learn keep school lookups flat as content grows" do
+    start_date = Date.new(2026, 7, 6)
+    @foreign.update!(start_date: start_date)
+    @foreign_enrollment.module_assignments.sole.update!(unlocked: false)
+    @foreign_enrollment.lesson_assignments.create!(lesson: @foreign_lesson, unlocked: true)
+    staff_headers = auth(@other_teacher, @other.slug)
+    learner_headers = auth(@other_student, @other.slug)
+
+    travel_to Time.utc(2026, 7, 7, 5, 5) do
+      endpoints = [
+        [ "#{path(@foreign)}/student_view", staff_headers, "student_view" ],
+        [ "/api/v1/progress/student/#{@other_student.id}", staff_headers, nil ],
+        [ "/api/v1/course_outline", learner_headers, "outline" ]
+      ]
+      measure = lambda do |expected_modules|
+        endpoints.map do |url, headers, root|
+          queries = capture_queries { get url, headers: headers, params: { cohort_id: @foreign.id } }
+          assert_response :ok
+          body = root ? response.parsed_body.fetch(root) : response.parsed_body
+          assert_equal expected_modules, body.fetch("modules").size
+          queries.count { |sql| sql.include?('FROM "schools"') }
+        end
+      end
+      before = measure.call(1)
+      3.times do |index|
+        mod = @foreign.curriculum.modules.create!(name: "Extra module #{index}", position: index + 1)
+        @foreign_enrollment.module_assignments.create!(curriculum_module: mod, unlocked: false)
+        lesson = mod.lessons.create!(title: "Extra lesson #{index}")
+        lesson.content_blocks.create!(block_type: :text, body: "Extra reading")
+        @foreign_enrollment.lesson_assignments.create!(lesson: lesson, unlocked: true)
+      end
+      assert_equal before, measure.call(4)
     end
   end
 

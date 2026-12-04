@@ -152,10 +152,13 @@ class Lesson < ApplicationRecord
     base_date + curriculum_module.calendar_offset_for(release_day)
   end
 
-  def assigned_unlock_date(cohort, module_assignment = nil, lesson_assignment = nil)
+  def assigned_unlock_date(cohort, module_assignment = nil, lesson_assignment = nil, zone: nil)
     return lesson_assignment.unlock_date_override if lesson_assignment&.unlock_date_override.present?
     if lesson_assignment
-      return LearningCalendar.today(at: lesson_assignment.created_at, school_id: cohort[:school_id]) if lesson_assignment.unlocked?
+      if lesson_assignment.unlocked?
+        zone ||= LearningCalendar.time_zone(school_id: cohort[:school_id])
+        return lesson_assignment.created_at.in_time_zone(zone).to_date
+      end
 
       return nil
     end

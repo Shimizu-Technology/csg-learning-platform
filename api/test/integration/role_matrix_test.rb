@@ -433,7 +433,7 @@ class RoleMatrixTest < ActionDispatch::IntegrationTest
     assignment = ModuleAssignment.new(unlocked: true, curriculum_module: @mod)
 
     controller = Api::V1::CohortsController.new
-    available = controller.send(:cohort_student_view_module_available?, cohort, [ assignment ], schedule&.start_date)
+    available = controller.send(:cohort_student_view_module_available?, cohort, [ assignment ], schedule&.start_date, on: Date.current)
 
     assert_equal false, available
   end

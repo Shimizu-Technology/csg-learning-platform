@@ -49,8 +49,8 @@ class LessonReadAccess
     lessons = lessons.uniq
     ActiveRecord::Associations::Preloader.new(records: lessons, associations: :curriculum_module).call
     enrollments = {}
-    school_dates = {}
-    lessons.to_h { |lesson| [ lesson.id, new(user, lesson, cohort_id: cohort_id, context: context, school_dates: school_dates).check(enrollments: enrollments) ] }
+    school_zones = {}
+    lessons.to_h { |lesson| [ lesson.id, new(user, lesson, cohort_id: cohort_id, context: context, school_zones: school_zones).check(enrollments: enrollments) ] }
   end
 
   # `check` for one loaded lesson and several users, each with their own
@@ -59,8 +59,8 @@ class LessonReadAccess
   # instead of one per user, so a message broadcast costs the same however
   # many people it reaches.
   def self.check_users(users, lesson, cohort_id: nil, contexts: {})
-    school_dates = {}
-    checks = users.to_h { |user| [ user.id, new(user, lesson, cohort_id: cohort_id, context: contexts[user.id], school_dates: school_dates) ] }
+    school_zones = {}
+    checks = users.to_h { |user| [ user.id, new(user, lesson, cohort_id: cohort_id, context: contexts[user.id], school_zones: school_zones) ] }
     results = checks.transform_values(&:precheck)
     pending = checks.reject { |user_id, _check| results[user_id] }
     return results if pending.empty?
@@ -83,9 +83,9 @@ class LessonReadAccess
   # The learner's enrollments in all those cohorts load in one query instead
   # of one per cohort. Staff and refusals that need no enrollment take none.
   def self.check_cohorts(user, lessons_by_cohort, context: SchoolContext.current)
-    school_dates = {}
+    school_zones = {}
     checks = lessons_by_cohort.flat_map do |cohort_id, lessons|
-      lessons.uniq.map { |lesson| [ [ lesson.id, cohort_id ], new(user, lesson, cohort_id: cohort_id, context: context, school_dates: school_dates) ] }
+      lessons.uniq.map { |lesson| [ [ lesson.id, cohort_id ], new(user, lesson, cohort_id: cohort_id, context: context, school_zones: school_zones) ] }
     end.to_h
     ActiveRecord::Associations::Preloader.new(records: lessons_by_cohort.values.flatten.uniq, associations: :curriculum_module).call
     results = checks.transform_values(&:precheck)
@@ -132,18 +132,23 @@ class LessonReadAccess
   # The rule itself, for a caller that already holds the learner's enrollment
   # and assignments (LearnerProgress): the module is open to them or the lesson
   # is assigned on its own, and the lesson is released for them on `on`.
-  def self.readable?(enrollment, lesson, assignment, lesson_assignment, on: LearningCalendar.today(school_id: enrollment[:school_id]))
+  def self.readable?(enrollment, lesson, assignment, lesson_assignment, on: nil, zone: nil)
     return false if lesson.archived? || lesson.draft?
+
+    unless on
+      zone ||= LearningCalendar.time_zone(school_id: enrollment[:school_id])
+      on = Time.current.in_time_zone(zone).to_date
+    end
     return false unless enrollment.module_reachable_for_read?(assignment, on: on) || lesson_assignment.present?
 
-    enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment, on: on)
+    enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment, on: on, zone: zone)
   end
 
-  def initialize(user, lesson, cohort_id: nil, context: SchoolContext.current, school_dates: {})
+  def initialize(user, lesson, cohort_id: nil, context: SchoolContext.current, school_zones: {})
     @user = user
     @lesson = lesson
     @cohort_id = cohort_id
-    @school_dates = school_dates
+    @school_zones = school_zones
     @scoped = SchoolContext.enabled?
     @context = context if @scoped && context&.for_user?(user)
   end
@@ -211,9 +216,10 @@ class LessonReadAccess
 
   def decide(enrollment, assignment, lesson_assignment)
     school_id = enrollment[:school_id]
-    today = @school_dates[school_id] ||= LearningCalendar.today(school_id: school_id)
+    zone = @school_zones[school_id] ||= LearningCalendar.time_zone(school_id: school_id)
+    today = Time.current.in_time_zone(zone).to_date
     return denied(enrollment) unless enrollment.module_reachable_for_read?(assignment, on: today) || lesson_assignment.present?
-    return Result.new(enrollment: enrollment, error: nil) if self.class.readable?(enrollment, @lesson, assignment, lesson_assignment, on: today)
+    return Result.new(enrollment: enrollment, error: nil) if self.class.readable?(enrollment, @lesson, assignment, lesson_assignment, on: today, zone: zone)
 
     Result.new(enrollment: enrollment, error: NOT_UNLOCKED)
   end

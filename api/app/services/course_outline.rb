@@ -107,7 +107,7 @@ class CourseOutline
     grouped = entries.group_by { |entry| CourseWeeks.number(mod, entry.lesson) }
     grouped = { 1 => entries } if !program? && grouped.size < 2
     groups = grouped.sort.each_with_index.map do |(week, items), index|
-      lessons = items.map { |entry| lesson_json(mod, entry, numbers, redo_blocks) }
+      lessons = items.map { |entry| lesson_json(entry, numbers, redo_blocks) }
       {
         key: "m#{mod.id}-#{index + 1}",
         label: group_label(week, index, grouped.size, lessons),
@@ -140,7 +140,7 @@ class CourseOutline
     "Part #{index + 1} · lessons #{first}–#{last}"
   end
 
-  def lesson_json(mod, entry, numbers, redo_blocks)
+  def lesson_json(entry, numbers, redo_blocks)
     lesson = entry.lesson
     {
       id: lesson.id,
@@ -150,7 +150,7 @@ class CourseOutline
       status: entry.status,
       required: entry.required,
       available: entry.available,
-      opens_on: entry.available || (!program? && !personal_pace?) ? nil : unlock_date(mod, lesson),
+      opens_on: entry.available || (!program? && !personal_pace?) ? nil : @progress.scheduled_on(lesson),
       todo: !@enrollment.active? || library? ? false : @progress.actionable?(entry),
       redo_block_id: entry.status == LearnerProgress::Status::REDO ? redo_blocks[lesson.id] : nil
     }.tap do |json|
@@ -160,7 +160,7 @@ class CourseOutline
       if effective[:submissions_close_at].present? || effective != original
         json[:submission_window] = effective
         if effective != original && effective[:submissions_close_at]
-          json[:due_on] = LearningCalendar.today(at: effective[:submissions_close_at], school_id: @cohort[:school_id]).iso8601
+          json[:due_on] = effective[:submissions_close_at].in_time_zone(@progress.school_zone).to_date.iso8601
         end
       end
     end
@@ -173,11 +173,7 @@ class CourseOutline
   end
 
   def opens_on(mod, entries)
-    CourseWeeks.opens_on(@cohort, mod, entries.map(&:lesson), @content)
-  end
-
-  def unlock_date(mod, lesson)
-    lesson.assigned_unlock_date(@cohort, @content.module_assignments[mod.id], @content.lesson_assignments[lesson.id])
+    CourseWeeks.opens_on(@cohort, mod, entries.map(&:lesson), @content, zone: @progress.school_zone)
   end
 
   # "Week 11 of 16" for a dated program.

@@ -25,8 +25,8 @@ class Cohort < ApplicationRecord
     where(status: :active).or(where(status: :upcoming).where("start_date <= ?", on))
   }
 
-  def active?
-    super || (upcoming? && start_date.present? && start_date <= LearningCalendar.today(school_id: self[:school_id]))
+  def active?(on: nil)
+    super() || (upcoming? && start_date.present? && start_date <= (on || LearningCalendar.today(school_id: self[:school_id])))
   end
 
   def effective_status

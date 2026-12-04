@@ -80,7 +80,6 @@ module Api
         content = AssignedLearningContent.new(enrollment)
         progress = LearnerProgress.new(enrollment, content: content)
         assignments_by_module_id = content.module_assignments
-        lesson_assignments_by_lesson_id = content.lesson_assignments
         overall = progress.overall
         latest_submissions = progress.latest_submissions.values
 
@@ -98,7 +97,7 @@ module Api
             progress_percentage: module_progress.progress_percentage,
             **progress.module_lesson_counts(mod),
             assigned: assignment.present?,
-            unlocked: enrollment.module_reachable_for_read?(assignment) || false,
+            unlocked: enrollment.module_reachable_for_read?(assignment, on: progress.today) || false,
             available: module_progress.lessons.any?(&:available),
             unlock_date: assignment&.next_unlock_date(cohort),
             lessons: module_progress.lessons.map { |entry|
@@ -112,7 +111,7 @@ module Api
                 release_day: l.release_day,
                 required: entry.required,
                 available: entry.available,
-                unlock_date: l.assigned_unlock_date(cohort, assignment, lesson_assignments_by_lesson_id[l.id]),
+                unlock_date: progress.scheduled_on(l),
                 total_blocks: entry.total_blocks,
                 completed_blocks: entry.completed_blocks,
                 completed: entry.completed,
