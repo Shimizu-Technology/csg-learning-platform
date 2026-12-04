@@ -6792,6 +6792,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/setup_checklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+            };
+            cookie?: never;
+        };
+        /** Read setup progress for a template-created or copied cohort */
+        get: operations["getCohortSetupChecklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Fill template and phase dates listed in the cohort setup checklist */
+        patch: operations["updateCohortSetupDates"];
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/schedule_setup": {
         parameters: {
             query?: never;
@@ -14527,6 +14547,8 @@ export interface components {
                 features: {
                     [key: string]: boolean;
                 };
+                /** @description Whether this staff cohort can use the class-template setup checklist. */
+                class_setup_available?: boolean;
                 /** @description Whether this viewer can download the cohort's grades and progress. */
                 grade_progress_csv_available?: boolean;
                 name: string;
@@ -16434,6 +16456,46 @@ export interface components {
             reschedule_cutoff_hours?: number;
             timezone: string;
         };
+        CohortSetupChecklist: {
+            dates: {
+                key: string;
+                label: string;
+                date: string | null;
+                editable: boolean;
+            }[];
+            curriculum: {
+                ready: boolean;
+                missing: {
+                    id: number;
+                    name: string;
+                }[];
+            };
+            staff_confirmed: boolean;
+            chat_issues: {
+                key: string;
+                label: string;
+                reason: string;
+                code: string;
+            }[];
+            sessions: {
+                live_class?: number;
+                office_hours?: number;
+            };
+            meetings: ("needed" | "ready") | null;
+            invitations: {
+                invited: number;
+                accepted: number;
+                pending: number;
+                expired: number;
+                not_invited: number;
+                total: number;
+            };
+        };
+        CohortSetupDatesUpdate: {
+            dates: {
+                [key: string]: string | null;
+            };
+        };
         CohortScheduleSetup: {
             time_zone: string | null;
             sessions: components["schemas"]["CohortSetupSessionDraft"][];
@@ -18070,6 +18132,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseReceiptResponse"];
+                };
+            };
+        };
+    };
+    getCohortSetupChecklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current setup status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortSetupChecklist"];
+                };
+            };
+            /** @description School-scoped teaching access required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Cohort setup checklist unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateCohortSetupDates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cohort_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CohortSetupDatesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated setup status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CohortSetupChecklist"];
+                };
+            };
+            /** @description School admin access required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Cohort setup checklist unavailable in the selected school */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Dates are invalid for this cohort */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiValidationError"];
                 };
             };
         };

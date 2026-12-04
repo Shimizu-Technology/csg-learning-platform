@@ -818,7 +818,11 @@ module Api
         cohort_json(@cohort, include_students: true, include_modules: true).merge(
           grade_progress_csv_available: current_user.can_teach_cohort?(@cohort) &&
             FeatureSwitches.enabled?(:grade_progress_csv, cohort: @cohort)
-        )
+        ).tap do |detail|
+          if CohortSetupChecklist.available?(@cohort, context: current_school_context, school_features: detail[:features])
+            detail[:class_setup_available] = true
+          end
+        end
       end
 
       def cohort_json(cohort, include_students: false, include_modules: false)

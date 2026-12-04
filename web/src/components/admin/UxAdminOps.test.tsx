@@ -270,6 +270,41 @@ describe('UX Wave D admin ops components', () => {
     expect(container.textContent).toContain('No repository is linked for Capstone.')
   })
 
+  it('refreshes invitation acceptance and shows only applicable setup tasks for a self-paced draft', async () => {
+    const cohort = {
+      id: 8,
+      course_delivery: 'self_paced',
+      class_setup_available: true,
+      features: { class_channels: true },
+    } as unknown as CohortDetail
+    const setup = {
+      dates: [{ key: 'end_date', label: 'Cohort end date', date: null, editable: false }],
+      curriculum: { ready: true, missing: [] },
+      staff_confirmed: true,
+      chat_issues: [{ key: 'chat:visibility', code: 'visibility_conflict', label: 'Class chat', reason: 'Review conversation visibility.' }],
+      sessions: {},
+      meetings: null,
+      invitations: { total: 1, invited: 1, accepted: 0, pending: 1, expired: 0, not_invited: 0 },
+    }
+    const load = vi.spyOn(api, 'getCohortSetupChecklist')
+      .mockResolvedValueOnce({ data: setup, error: null })
+      .mockResolvedValueOnce({
+        data: { ...setup, invitations: { ...setup.invitations, accepted: 1, pending: 0 } },
+        error: null,
+      })
+    await act(async () => root.render(<MemoryRouter><CohortSetupChecklist cohort={cohort} /></MemoryRouter>))
+    expect(container.textContent).toContain('1 invited · 0 accepted')
+    expect(container.textContent).toContain('Awaiting acceptance')
+    expect(container.textContent).toContain('Review conversation visibility.')
+    expect(container.querySelector('a[href="/admin/cohorts/8?tab=settings#cohort-dates"]')).not.toBeNull()
+    expect(container.textContent).not.toMatch(/Live classes|Office hours|Meetings/)
+
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(container.textContent).toContain('1 invited · 1 accepted')
+    expect(container.textContent).not.toContain('Awaiting acceptance')
+  })
+
   it('renders CohortSetupChecklist invitation states accurately (0 enrolled, uninvited, pending, failed, all signed in)', async () => {
     const makeCohort = (students: Array<Record<string, unknown>>) => ({
       id: 4,
