@@ -66,20 +66,21 @@ class CalendarDeadlineFeed
     plan = enrollment.learning_plan
     extensions = enrollment.learner_extensions
     final_grants = extensions.select { |extension| extension.scope == "final" }
+    lesson_grants = extensions.select { |extension| extension.scope == "lesson" && extension.lesson_id == lesson.id }
     week = SubmissionWindowStatus.week_number_for_release_day(lesson.release_day)
+    week_grants = extensions.select do |extension|
+      extension.scope == "module" && extension.module_id == mod.id && extension.week_number == week
+    end
     personal_final = window.nil? || (enrollment.cohort.personal_pace? && plan&.active? && plan.learner_pace? &&
       FeatureSwitches.enabled?("learning_plans", cohort: enrollment.cohort, school: @school_features))
 
     if personal_final
-      revision = [ plan.updated_at, lesson.updated_at, *final_grants.map(&:updated_at) ].max
+      grants = final_grants + lesson_grants + week_grants
+      revision = [ plan.updated_at, lesson.updated_at, *grants.map(&:updated_at) ].max
       return [ "plan:#{plan.id}", "#{lesson.title} due", revision ]
     end
 
-    lesson_grants = extensions.select { |extension| extension.scope == "lesson" && extension.lesson_id == lesson.id }
     lesson_grants += final_grants if final_grants.any? && context.final_lesson&.id == lesson.id
-    week_grants = extensions.select do |extension|
-      extension.scope == "module" && extension.module_id == mod.id && extension.week_number == week
-    end
     week_close = [ window.submissions_close_at, *week_grants.select(&:effective?).map(&:submissions_close_at) ].max
     revision = [ window.updated_at, mod.updated_at, *week_grants.map(&:updated_at), *lesson_grants.map(&:updated_at) ].max
 

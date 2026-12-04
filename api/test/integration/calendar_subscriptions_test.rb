@@ -187,6 +187,31 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     assert_denial
   end
 
+  test "a lesson extension updates the firm personal-plan deadline in place" do
+    @cohort.update!(course_delivery: "guided", learner_pace_weeks: [ 3, 6 ])
+    @lesson.update!(lesson_type: :project)
+    plan = @enrollment.create_learning_plan!(title: "Personal plan", active: true, source: "learner_pace",
+      pace_weeks: 3, target_date: 10.days.from_now.to_date)
+    url = issue.fetch("url")
+    feed(url)
+    assert_response :ok
+    uid = event_uid(response.body)
+    assert uid
+    previous_revision = response.body[/LAST-MODIFIED:(.*)\r$/, 1]
+
+    travel 2.seconds do
+      extension = LearnerExtension.create!(enrollment: @enrollment, scope: :lesson, lesson: @lesson,
+        granted_by: @admin, granted_at: Time.current, reason: "Test extension",
+        submissions_close_at: (plan.target_date + 2).in_time_zone(@school.time_zone).end_of_day)
+
+      feed(url)
+      assert_response :ok
+      assert_equal uid, event_uid(response.body)
+      assert_operator response.body[/LAST-MODIFIED:(.*)\r$/, 1], :>, previous_revision
+      assert_includes response.body, "DTSTART:#{extension.submissions_close_at.utc.strftime('%Y%m%dT%H%M%SZ')}"
+    end
+  end
+
   test "refresh queries stay flat as the holder gains more authorized deadlines" do
     url = issue.fetch("url")
     baseline = count_queries { feed(url) }
