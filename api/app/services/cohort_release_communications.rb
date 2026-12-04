@@ -21,7 +21,7 @@ class CohortReleaseCommunications
     @context = context if SchoolContext.enabled?
     @school = @context ? School.find_by(id: @context.school_id) : nil
     @brand = @school ? SchoolBranding.for_school(@school) : nil
-    @time_zone_name = @school&.time_zone || LearningCalendar.time_zone
+    @time_zone_name = @school&.time_zone || LearningCalendar.time_zone(school_id: @cohort[:school_id])
     @zone = ActiveSupport::TimeZone[@time_zone_name] || Time.find_zone!(@time_zone_name)
     @today = @now.in_time_zone(@zone).to_date
     @daily_unlock_hour = ScheduledTick.daily_unlock_hour

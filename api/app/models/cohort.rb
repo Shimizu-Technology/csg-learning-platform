@@ -21,10 +21,12 @@ class Cohort < ApplicationRecord
   enum :status, { upcoming: 0, active: 1, completed: 2, archived: 3 }
 
   # Stored upcoming cohorts become active by the school calendar, without writes.
-  scope :active, ->(on: LearningCalendar.today) { where(status: :active).or(where(status: :upcoming).where("start_date <= ?", on)) }
+  scope :active, ->(school_id: nil, on: LearningCalendar.today(school_id: school_id)) {
+    where(status: :active).or(where(status: :upcoming).where("start_date <= ?", on))
+  }
 
   def active?
-    super || (upcoming? && start_date.present? && start_date <= LearningCalendar.today)
+    super || (upcoming? && start_date.present? && start_date <= LearningCalendar.today(school_id: self[:school_id]))
   end
 
   def effective_status
@@ -94,7 +96,7 @@ class Cohort < ApplicationRecord
   validate :upcoming_requires_future_start, on: :update
 
   def upcoming_requires_future_start
-    if @explicit_status && upcoming? && start_date && start_date <= LearningCalendar.today
+    if @explicit_status && upcoming? && start_date && start_date <= LearningCalendar.today(school_id: self[:school_id])
       errors.add(:status, "Move the start date to hold this cohort. To take it off sale, turn off checkout.")
     end
   end
@@ -181,7 +183,7 @@ class Cohort < ApplicationRecord
   end
 
   def default_status_by_start_date
-    self.status = start_date && start_date > LearningCalendar.today ? :upcoming : :active unless @explicit_status
+    self.status = start_date && start_date > LearningCalendar.today(school_id: self[:school_id]) ? :upcoming : :active unless @explicit_status
   end
 
   before_validation :normalize_github_organization_name

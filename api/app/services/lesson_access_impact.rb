@@ -27,7 +27,7 @@ class LessonAccessImpact
 
     @lesson.association(:curriculum_module).target = @source
     moved = moved_lesson
-    today = LearningCalendar.today
+    today = LearningCalendar.today(school_id: @lesson[:school_id])
     base_enrollments = @scoped ? (@context ? Enrollment.for_school(context: @context) : Enrollment.none) : Enrollment.all
     enrollments = base_enrollments.with_read_access.joins(:cohort)
       .where(cohorts: { curriculum_id: @source.curriculum_id })

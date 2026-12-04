@@ -63,7 +63,8 @@ module Api
           render json: { dashboard: { enrolled: false, user: user_summary,
             catalog_enabled: SchoolSetting.catalog_mode_for(current_school_context&.school_id) != "hidden" &&
               CourseCheckout.enabled? &&
-              school_cohorts.active.where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
+              school_cohorts.active(school_id: current_school_context&.school_id)
+                .where(course_delivery: Cohort::CHECKOUT_DELIVERIES, public_checkout_enabled: true, unlisted: false).where.not(cohort_type: :alumni).exists?,
             pending_purchases: pending_purchases.map { |purchase|
               default_name = purchase.cohort.guided? ? "Small-class course" : "Self-paced course"
               { id: purchase.id, cohort_id: purchase.cohort_id, course_name: purchase.cohort.public_title.presence || default_name }
@@ -266,7 +267,7 @@ module Api
       end
 
       def render_admin_dashboard
-        cohorts_scope = current_user.accessible_cohorts.active.includes(:curriculum)
+        cohorts_scope = current_user.accessible_cohorts.active(school_id: current_school_context&.school_id).includes(:curriculum)
         cohorts_scope = cohorts_scope.where(id: @selected_cohort.id) if @selected_cohort
         cohorts = cohorts_scope.to_a
 

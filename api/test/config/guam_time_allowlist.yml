@@ -8,9 +8,9 @@ api/app/models/school.rb:
   signature: 2bd2e8ee7f35f765b3d78c2b8302edce32dffbba37f3afd3a2c93dab0de68afd
   reason: Canonical CSG identity and example of a valid IANA identifier.
 api/app/services/cohort_release_communications.rb:
-  count: 2
-  signature: 3d5f90807c27b5d7f52613bb63345aa2401b1c9d333341f258a70b4f9495a102
-  reason: Legacy CSG preview copy and deployment-clock fallback when a school is unavailable.
+  count: 1
+  signature: 24bc3dd08031383685c75ab0950107b54f7f2e3a9d0ab681c04357066cbc22e6
+  reason: Preserve the existing Guam label in the CSG digest preview.
 api/app/services/csg_school_bootstrap.rb:
   count: 3
   signature: 203102396399deac3f889ed6fda6b5340d70d15fbb8ac42689e7e35aa85b4472

@@ -34,7 +34,7 @@ class Enrollment < ApplicationRecord
 
   # Coarse assignment reachability only; each lesson still passes the frozen
   # library/cutoff check. Writes continue to require active access separately.
-  def module_reachable_for_read?(assignment, on: LearningCalendar.today)
+  def module_reachable_for_read?(assignment, on: LearningCalendar.today(school_id: self[:school_id]))
     paused? ? assignment.present? : assignment&.accessible?(cohort, on: on)
   end
 
@@ -96,7 +96,7 @@ class Enrollment < ApplicationRecord
     current.paused? && (current.access_expires_at.nil? || current.access_expires_at > Time.current)
   end
 
-  def lesson_available_for_read?(lesson, assignment, lesson_assignment, on: LearningCalendar.today)
+  def lesson_available_for_read?(lesson, assignment, lesson_assignment, on: LearningCalendar.today(school_id: self[:school_id]))
     return false if lesson.archived? || !lesson.published?
     return false unless ensure_paused_library!
 

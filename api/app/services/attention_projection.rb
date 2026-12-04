@@ -41,7 +41,7 @@ class AttentionProjection
 
   def call
     enrollments = (@enrollment_scope || Enrollment.active).joins(:cohort, :user).merge(User.not_archived)
-    enrollments = enrollments.merge(Cohort.active) unless @enrollment_scope
+    enrollments = enrollments.merge(Cohort.active(on: LearningCalendar.today(at: @now, school_id: @context&.school_id))) unless @enrollment_scope
     enrollments = enrollments.where(cohort_id: @cohort_ids) if @cohort_ids
     # preload, not includes: the joined-table filters above would turn includes into one
     # JOIN across enrollments x assignments x every lesson block (an OOM on production data).

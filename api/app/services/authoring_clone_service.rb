@@ -163,7 +163,7 @@ class AuthoringCloneService
 
   def clone_cohort(source)
     start_date = Date.iso8601(@attributes["start_date"].to_s)
-    raise Invalid, "Choose a future start date" unless start_date > LearningCalendar.today
+    raise Invalid, "Choose a future start date" unless start_date > LearningCalendar.today(school_id: source[:school_id])
     raise Invalid, "clone_curriculum must be true or false" unless [ true, false ].include?(@attributes["clone_curriculum"])
 
     if !@attributes["clone_curriculum"] && source.curriculum.archived?

@@ -48,7 +48,7 @@ class DailyUnlockNotifications
     [ held, released ]
   end
 
-  def candidates_for_enrollments(enrollments, now: Time.current, school: nil, projections: nil, school_date: LearningCalendar.today(at: now), deferred_dates: {})
+  def candidates_for_enrollments(enrollments, now: Time.current, school: nil, projections: nil, school_date:, deferred_dates: {})
     today = school_date
     first_date = today - (CATCH_UP_DAYS - 1)
     enrollments = enrollments.to_a

@@ -24,7 +24,7 @@ class ModuleAssignment < ApplicationRecord
       previous = dup
       previous.assign_attributes(unlocked: unlocked_in_database, unlock_date_override: unlock_date_override_in_database)
       # A date edit can release a later lesson even when the module is already open.
-      dates = [ LearningCalendar.today, enrollment.read_cutoff_date ].compact.uniq
+      dates = [ LearningCalendar.today(school_id: enrollment[:school_id]), enrollment.read_cutoff_date ].compact.uniq
       newly_available = dates.any? do |date|
         (accessible?(on: date) && !previous.accessible?(on: date)) || curriculum_module.lessons.any? do |lesson|
           lesson.available?(enrollment.cohort, self, on: date) && !lesson.available?(enrollment.cohort, previous, on: date)
@@ -46,11 +46,13 @@ class ModuleAssignment < ApplicationRecord
 
   # True if the module is accessible right now — either force-unlocked
   # or the date-based override has been reached.
-  def accessible?(cohort = nil, on: LearningCalendar.today)
-    return true if (cohort || enrollment.cohort).self_paced?
+  def accessible?(cohort = nil, on: nil)
+    cohort ||= enrollment.cohort
+    return true if cohort.self_paced?
     return true if unlocked?
 
     start_date = effective_start_date(cohort)
+    on ||= LearningCalendar.today(school_id: cohort[:school_id])
     start_date.present? && on >= start_date
   end
 

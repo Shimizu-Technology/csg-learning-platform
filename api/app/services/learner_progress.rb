@@ -100,7 +100,7 @@ class LearnerProgress
   # LearnerProgress for each enrollment, keyed by enrollment id, in a fixed
   # number of queries however many enrollments there are: the preloads above,
   # one for progress, one for latest submissions (Submission.latest_attempts, the
-  # grading authority's ordering) and one for school switches.
+  # grading authority's ordering), one for school switches, and one clock lookup per school.
   def self.for_all(enrollments, now: Time.current, school_features: nil)
     enrollments = enrollments.to_a
     return {} if enrollments.empty?
@@ -116,20 +116,22 @@ class LearnerProgress
     progress = progress_relation.to_a.group_by(&:enrollment_id)
     submissions = owned.latest_attempts.to_a.group_by(&:enrollment_id)
     school = school_features || FeatureSwitches.school
+    school_dates = {}
     enrollments.to_h do |enrollment|
-      [ enrollment.id, new(enrollment, now: now, progress: progress.fetch(enrollment.id, []), submissions: submissions.fetch(enrollment.id, []), school_features: school) ]
+      school_id = enrollment.cohort[:school_id]
+      today = school_dates[school_id] ||= LearningCalendar.today(at: now, school_id: school_id)
+      [ enrollment.id, new(enrollment, now: now, today: today, progress: progress.fetch(enrollment.id, []), submissions: submissions.fetch(enrollment.id, []), school_features: school) ]
     end
   end
 
   attr_reader :enrollment, :content, :today, :latest_submissions
 
-  # `progress` and `submissions` (the latest attempt per step) are for
-  # `for_all`, which loads them for many enrollments at once.
-  def initialize(enrollment, content: nil, now: Time.current, progress: nil, submissions: nil, school_features: nil)
+  # `today`, `progress` and `submissions` can be supplied by `for_all`.
+  def initialize(enrollment, content: nil, now: Time.current, today: nil, progress: nil, submissions: nil, school_features: nil)
     @enrollment = enrollment
     @cohort = enrollment.cohort
     @now = now
-    @today = LearningCalendar.today(at: now)
+    @today = today || LearningCalendar.today(at: now, school_id: @cohort[:school_id])
     @content = content || AssignedLearningContent.new(enrollment, modules: enrollment.cohort.curriculum.modules)
     @plan = plan_for(enrollment, school_features)
     @lessons = @content.modules.flat_map { |mod| @content.lessons_for(mod) }

@@ -23,7 +23,7 @@ class LessonAssignment < ApplicationRecord
     elsif will_save_change_to_unlocked? || will_save_change_to_unlock_date_override?
       previous = dup
       previous.assign_attributes(unlocked: unlocked_in_database, unlock_date_override: unlock_date_override_in_database)
-      dates = [ LearningCalendar.today, enrollment.read_cutoff_date ].compact.uniq
+      dates = [ LearningCalendar.today(school_id: enrollment[:school_id]), enrollment.read_cutoff_date ].compact.uniq
       newly_available = dates.any? do |date|
         available?(enrollment.cohort, on: date) && !previous.available?(enrollment.cohort, on: date)
       end
@@ -31,7 +31,7 @@ class LessonAssignment < ApplicationRecord
     end
   end
 
-  def available?(cohort, module_assignment = nil, on: LearningCalendar.today)
+  def available?(cohort, module_assignment = nil, on: LearningCalendar.today(school_id: cohort[:school_id]))
     return on >= unlock_date_override if unlock_date_override.present?
     return unlocked? if has_attribute?(:unlocked)
 

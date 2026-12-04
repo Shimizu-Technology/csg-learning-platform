@@ -155,7 +155,7 @@ class Lesson < ApplicationRecord
   def assigned_unlock_date(cohort, module_assignment = nil, lesson_assignment = nil)
     return lesson_assignment.unlock_date_override if lesson_assignment&.unlock_date_override.present?
     if lesson_assignment
-      return LearningCalendar.today(at: lesson_assignment.created_at) if lesson_assignment.unlocked?
+      return LearningCalendar.today(at: lesson_assignment.created_at, school_id: cohort[:school_id]) if lesson_assignment.unlocked?
 
       return nil
     end
@@ -163,7 +163,7 @@ class Lesson < ApplicationRecord
     unlock_date(cohort, module_assignment)
   end
 
-  def available?(cohort, module_assignment = nil, lesson_assignment = nil, on: LearningCalendar.today)
+  def available?(cohort, module_assignment = nil, lesson_assignment = nil, on: LearningCalendar.today(school_id: cohort[:school_id]))
     return false if archived? || draft?
     if cohort.self_paced?
       return module_assignment.present? || lesson_assignment&.available?(cohort, module_assignment, on: on)
