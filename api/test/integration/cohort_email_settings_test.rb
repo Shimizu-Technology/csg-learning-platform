@@ -150,6 +150,50 @@ class CohortEmailSettingsTest < ActionDispatch::IntegrationTest
     refute response.parsed_body["reply_to_configured"]
   end
 
+  test "an active school instructor cannot read or update cohort email settings" do
+    instructor = create_user("instructor", role: :instructor)
+    add_member(@school, instructor, :instructor)
+
+    as_user(instructor) { get SETTINGS_PATH, headers: headers }
+    assert_response :forbidden
+    assert_equal "Admin access required", response.parsed_body["error"]
+
+    update_settings(instructor, enabled: false)
+    assert_response :forbidden
+    assert_equal "Admin access required", response.parsed_body["error"]
+  end
+
+  test "an admin without membership in the selected school cannot read or update its settings" do
+    foreign_admin = create_user("foreign-admin")
+    add_member(School.csg, foreign_admin, :admin)
+
+    as_user(foreign_admin) { get SETTINGS_PATH, headers: headers }
+    assert_response :forbidden
+    assert_equal "school_access_required", response.parsed_body["code"]
+
+    update_settings(foreign_admin, enabled: false)
+    assert_response :forbidden
+    assert_equal "school_access_required", response.parsed_body["code"]
+  end
+
+  test "legacy unscoped mode refuses cohort email reads and both feature switch writes" do
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    unscoped_headers = headers.except("X-School-Slug")
+
+    as_user(@owner) do
+      get SETTINGS_PATH, headers: unscoped_headers
+      assert_response :forbidden
+      assert_equal "cohort_email_unavailable", response.parsed_body["code"]
+
+      [ true, false ].each do |enabled|
+        patch "/api/v1/feature_settings", params: { features: { cohort_emails: enabled } },
+          headers: unscoped_headers, as: :json
+        assert_response :forbidden
+        assert_equal "cohort_email_unavailable", response.parsed_body["code"]
+      end
+    end
+  end
+
   test "the switch ignores stored cohort overrides and rejects new ones" do
     curriculum = Curriculum.create!(name: "Synthetic curriculum", school_id: @school.id)
     cohort = Cohort.create!(name: "Synthetic cohort", school_id: @school.id, curriculum: curriculum,
@@ -160,8 +204,11 @@ class CohortEmailSettingsTest < ActionDispatch::IntegrationTest
       assert_response :ok
       refute response.parsed_body.dig("features", "cohort_emails")
       refute response.parsed_body["overrides"].key?("cohort_emails")
-      patch path, params: { features: { cohort_emails: false } }, headers: headers, as: :json
-      assert_response :unprocessable_entity
+      [ true, false ].each do |enabled|
+        patch path, params: { features: { cohort_emails: enabled } }, headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "School-only features cannot be overridden for a cohort", response.parsed_body["error"]
+      end
     end
     as_user(@admin) { post "/api/v1/sessions", headers: headers }
     assert_response :ok

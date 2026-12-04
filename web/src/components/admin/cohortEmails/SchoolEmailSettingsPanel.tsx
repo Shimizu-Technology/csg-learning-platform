@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Mail } from 'lucide-react'
+import { useAuthContext } from '../../../contexts/AuthContext'
 import { useToast } from '../../../contexts/ToastContext'
 import { api } from '../../../lib/api'
 import type { components } from '../../../types/api.generated'
@@ -10,6 +11,13 @@ type Settings = components['schemas']['CohortEmailSettings']
 type Update = components['schemas']['CohortEmailSettingsUpdate']
 
 export function SchoolEmailSettingsPanel() {
+  const { user, schoolFeatures } = useAuthContext()
+  if (!(user?.is_platform_owner || schoolFeatures?.cohort_emails)) return null
+
+  return <SchoolEmailSettingsForm />
+}
+
+function SchoolEmailSettingsForm() {
   const headingId = useId()
   const inputId = useId()
   const toast = useToast()
