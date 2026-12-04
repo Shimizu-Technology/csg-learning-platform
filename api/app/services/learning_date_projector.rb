@@ -786,7 +786,7 @@ class LearningDateProjector
         nominal_close_date: nominal_local.to_date,
         skip_dates_set: @skip_dates - [ cause_date ]
       )
-      if without_date < target_date
+      if without_date && without_date < target_date
         without_by_date[cause_date] = without_date
       else
         unreduced_dates << cause_date
@@ -799,11 +799,11 @@ class LearningDateProjector
         nominal_close_date: nominal_local.to_date,
         skip_dates_set: @skip_dates - unreduced_dates
       )
-      fallback_date = if without_unreduced < target_date
+      fallback_date = if without_unreduced && without_unreduced < target_date
         without_unreduced
       else
         without_delay = advance_close_date_over_skips_only(nominal_local.to_date, @skip_dates - unreduced_dates)
-        without_delay < target_date ? without_delay : nominal_local.to_date
+        without_delay && without_delay < target_date ? without_delay : nominal_local.to_date
       end
       unreduced_dates.each { |cause_date| without_by_date[cause_date] = fallback_date }
     end
@@ -898,24 +898,24 @@ class LearningDateProjector
 
   def advance_close_date_over_skips(start_date)
     target_date = start_date
-    advanced = 0
     skipped = []
-    while @skip_dates.include?(target_date) && advanced < MAX_SEARCH_DAYS
+    MAX_SEARCH_DAYS.times do
+      return [ target_date, skipped ] unless @skip_dates.include?(target_date)
+
       skipped << target_date
       target_date += 1
-      advanced += 1
     end
-    [ target_date, skipped ]
+    [ nil, skipped ]
   end
 
   def advance_close_date_over_skips_only(start_date, skip_dates_set)
     target_date = start_date
-    advanced = 0
-    while skip_dates_set.include?(target_date) && advanced < MAX_SEARCH_DAYS
+    MAX_SEARCH_DAYS.times do
+      return target_date unless skip_dates_set.include?(target_date)
+
       target_date += 1
-      advanced += 1
     end
-    target_date
+    nil
   end
 
   def project_submission_windows(mod:, projected_slots:, slot_causes_by_release_day:, slot_cause_inputs_by_release_day:, adjustments:, conflicts:, shortening_warnings:)
@@ -952,9 +952,23 @@ class LearningDateProjector
         end
 
         nominal_local = nominal_close_at.in_time_zone(@time_zone)
-        target_date, window_direct_skipped = advance_close_date_over_skips(nominal_local.to_date + delay_days)
+        search_start_date = nominal_local.to_date + delay_days
+        target_date, window_direct_skipped = advance_close_date_over_skips(search_start_date)
 
-        if target_date == nominal_local.to_date
+        if target_date.nil?
+          effective_close_at = previous_close_at
+          dst_issue = nil
+          projected_window_cause_entries = []
+          conflicts << build_conflict(
+            code: "impossible_order",
+            severity: "blocking",
+            module_id: mod.id,
+            schedule_item_key: key,
+            date: search_start_date.iso8601,
+            conflicting_date: nil,
+            message: "No eligible submission close date is available for #{mod.name} week #{window.week_number} on or after #{search_start_date.iso8601}."
+          )
+        elsif target_date == nominal_local.to_date
           effective_close_at = nominal_close_at
           dst_issue = nil
           projected_window_cause_entries = []
@@ -1011,7 +1025,7 @@ class LearningDateProjector
       changed = effective_close_at != previous_close_at
       shortened = !window_frozen && effective_close_at < previous_close_at
 
-      if !window_frozen && @cohort.end_date.present?
+      if !window_frozen && target_date.present? && @cohort.end_date.present?
         close_local_date = effective_close_at.in_time_zone(@time_zone).to_date
         if close_local_date > @cohort.end_date
           conflicts << build_conflict(

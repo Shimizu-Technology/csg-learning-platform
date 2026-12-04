@@ -28,6 +28,9 @@ class CreateLearningSkipDatesAndAdjustmentsTest < ActiveSupport::TestCase
     assert_equal [], CohortLearningDateAdjustment.new.causes
     assert connection.check_constraint_exists?(:cohort_learning_date_adjustments, name: "chk_learning_date_adjustments_causes_array")
     assert connection.index_exists?(:cohort_learning_date_adjustments, :causes, name: "idx_cohort_learning_date_adjustments_causes")
+    causes_index = connection.indexes(:cohort_learning_date_adjustments).find { |index| index.name == "idx_cohort_learning_date_adjustments_causes" }
+    assert_not_nil causes_index
+    assert_equal :gin, causes_index.using
   end
 
   test "adjustment model validates and canonicalizes structured causes entries" do

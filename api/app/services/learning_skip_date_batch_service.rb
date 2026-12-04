@@ -168,7 +168,7 @@ class LearningSkipDateBatchService
     commit_time = Time.current.utc
     @today = LearningCalendar.today(at: commit_time, school_id: @school.id)
 
-    fresh_preview, raw_projections, normalized_add, normalized_remove_ids = build_preview_with_raw(
+    fresh_preview, raw_projections, normalized_add, normalized_remove_ids, removed_rows, existing_adjustments_by_cohort = build_preview_with_raw(
       cohort_id: locked_scope_cohort&.id,
       add: add,
       remove_ids: remove_ids,
@@ -203,6 +203,14 @@ class LearningSkipDateBatchService
         details: { shortening_warnings: fresh_preview[:shortening_warnings] }
       )
     end
+
+    write_time = Time.current.utc
+    validate_no_past_affected_removals!(removed_rows, evaluated_at: write_time)
+    validate_no_past_affected_clears!(
+      raw_projections: raw_projections,
+      existing_adjustments_by_cohort: existing_adjustments_by_cohort,
+      evaluated_at: write_time
+    )
 
     if normalized_remove_ids.any?
       LearningSkipDate.where(school_id: @school.id, id: normalized_remove_ids).delete_all
@@ -408,7 +416,7 @@ class LearningSkipDateBatchService
       shortening_warnings: all_shortening
     }
 
-    [ payload, projections, normalized_add, normalized_remove_ids ]
+    [ payload, projections, normalized_add, normalized_remove_ids, removed_rows, dataset[:adjustments_by_cohort] ]
   end
 
   def normalize_adds(raw_adds, scope_cohort:, today: @today)
@@ -524,6 +532,41 @@ class LearningSkipDateBatchService
     removed_rows.each do |row|
       if locked_ids.include?(row.id)
         raise PastDateLockedError, "Past skip date #{row.skip_on.iso8601} affected an existing cohort and cannot be removed."
+      end
+    end
+  end
+
+  def validate_no_past_affected_clears!(raw_projections:, existing_adjustments_by_cohort:, evaluated_at:)
+    raw_projections.each do |proj|
+      next unless proj[:eligible]
+
+      existing_by_key = existing_adjustments_by_cohort.fetch(proj[:cohort_id], {})
+      next if existing_by_key.empty?
+
+      proj[:adjustments].each do |adj|
+        existing_fact = existing_by_key[adj[:schedule_item_key]]
+        next unless existing_fact
+
+        next_causes_by_id = {}
+        Array(adj[:causes]).each do |entry|
+          id = entry["skip_date_id"]
+          next unless id
+
+          effect_at = Time.iso8601(entry.fetch("effect_at").to_s).utc.change(usec: 0)
+          prev = next_causes_by_id[id]
+          next_causes_by_id[id] = effect_at if prev.nil? || effect_at < prev
+        end
+
+        existing_fact.causes.each do |stored|
+          next unless CohortLearningDateAdjustment.cause_in_effect?(stored, at: evaluated_at)
+
+          stored_id = stored["skip_date_id"]
+          stored_effect_at = Time.iso8601(stored.fetch("effect_at").to_s).utc.change(usec: 0)
+          preserved_effect_at = next_causes_by_id[stored_id]
+          next if preserved_effect_at && preserved_effect_at <= stored_effect_at
+
+          raise PastDateLockedError, "Past skip date #{stored['date']} affected an existing cohort and cannot be removed."
+        end
       end
     end
   end

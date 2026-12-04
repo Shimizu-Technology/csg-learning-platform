@@ -1418,6 +1418,250 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "apply refuses removal with 422 and zero writes when clock crosses cutoff between fingerprint computation and write" do
+    @window.destroy!
+    CohortModuleSchedule.where(cohort_id: @cohort.id).delete_all
+    Lesson.where(module_id: @mod.id).delete_all
+    @cohort.update!(start_date: Date.new(2027, 3, 8), end_date: Date.new(2027, 4, 30))
+    CohortModuleSchedule.create!(
+      cohort: @cohort, curriculum_module: @mod, start_date: Date.new(2027, 3, 8),
+      school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+    Lesson.create!(
+      curriculum_module: @mod, school_id: @alpha.id, curriculum_id: @curriculum.id,
+      title: "Friday Lab", position: 0, release_day: 4, published: true
+    )
+    # Saturday 2027-03-13 17:00 America/Chicago (CST = UTC-6) -> 23:00Z
+    CohortModuleSubmissionWindow.create!(
+      cohort: @cohort, curriculum_module: @mod, week_number: 1,
+      submissions_close_at: Time.utc(2027, 3, 13, 23, 0, 0),
+      created_by: @admin, updated_by: @admin, school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+
+    friday_skip_id = nil
+    tuesday_skip_id = nil
+    travel_to Time.utc(2027, 3, 11, 18, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-12", label: "Friday Holiday" },
+            { skip_on: "2027-03-16", label: "Tuesday Holiday" }
+          ]
+        },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-12", label: "Friday Holiday" },
+            { skip_on: "2027-03-16", label: "Tuesday Holiday" }
+          ],
+          fingerprint: preview["fingerprint"]
+        },
+        as: :json
+      assert_response :ok
+      by_date = response.parsed_body["skip_dates"].index_by { |row| row["skip_on"] }
+      friday_skip_id = by_date.fetch("2027-03-12").fetch("id")
+      tuesday_skip_id = by_date.fetch("2027-03-16").fetch("id")
+    end
+
+    close_key = CohortLearningDateAdjustment.week_close_key(@mod.id, 1)
+    expected_causes = [
+      { "skip_date_id" => friday_skip_id, "date" => "2027-03-12", "effect_at" => "2027-03-13T23:00:00Z" },
+      { "skip_date_id" => tuesday_skip_id, "date" => "2027-03-16", "effect_at" => "2027-03-16T22:00:00Z" }
+    ].sort_by { |c| c["skip_date_id"] }
+
+    before_close_preview = nil
+    travel_to Time.utc(2027, 3, 16, 21, 59, 59) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { remove_ids: [ tuesday_skip_id ] },
+        as: :json
+      assert_response :ok
+      before_close_preview = response.parsed_body
+    end
+
+    original_new = LearningSkipDateBatchService.method(:new)
+    test_case = self
+    LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|
+      service = original_new.call(**kwargs)
+      original_compute = service.method(:compute_fingerprint)
+      service.define_singleton_method(:compute_fingerprint) do |**fp_kwargs|
+        fp = original_compute.call(**fp_kwargs)
+        test_case.travel_to Time.utc(2027, 3, 16, 22, 0, 0)
+        fp
+      end
+      service
+    end
+
+    travel_to Time.utc(2027, 3, 16, 21, 59, 59) do
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: {
+          remove_ids: [ tuesday_skip_id ],
+          fingerprint: before_close_preview["fingerprint"],
+          confirm_shortening: true
+        },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "past_skip_date_locked", response.parsed_body["code"]
+    end
+
+    assert LearningSkipDate.exists?(tuesday_skip_id)
+    assert LearningSkipDate.exists?(friday_skip_id)
+    published_close = CohortLearningDateLookup.for_cohort(@cohort.id, school_id: @alpha.id).fetch(close_key)
+    assert_equal "2027-03-17T22:00:00Z", published_close.effective_value
+    assert_equal expected_causes, published_close.causes
+  ensure
+    LearningSkipDateBatchService.define_singleton_method(:new, original_new) if original_new
+  end
+
+  test "apply refuses unrelated cause clear with 422 and zero writes when clock crosses cutoff between fingerprint computation and write" do
+    @window.destroy!
+    CohortModuleSchedule.where(cohort_id: @cohort.id).delete_all
+    Lesson.where(module_id: @mod.id).delete_all
+    @cohort.update!(start_date: Date.new(2027, 3, 8), end_date: Date.new(2027, 4, 30))
+    CohortModuleSchedule.create!(
+      cohort: @cohort, curriculum_module: @mod, start_date: Date.new(2027, 3, 8),
+      school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+    friday_lesson = Lesson.create!(
+      curriculum_module: @mod, school_id: @alpha.id, curriculum_id: @curriculum.id,
+      title: "Friday Lab", position: 0, release_day: 4, published: true
+    )
+    # Saturday 2027-03-13 17:00 America/Chicago (CST = UTC-6) -> 23:00Z
+    CohortModuleSubmissionWindow.create!(
+      cohort: @cohort, curriculum_module: @mod, week_number: 1,
+      submissions_close_at: Time.utc(2027, 3, 13, 23, 0, 0),
+      created_by: @admin, updated_by: @admin, school_id: @alpha.id, curriculum_id: @curriculum.id
+    )
+
+    friday_skip_id = nil
+    tuesday_skip_id = nil
+    travel_to Time.utc(2027, 3, 11, 18, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-12", label: "Friday Holiday" },
+            { skip_on: "2027-03-16", label: "Tuesday Holiday" }
+          ]
+        },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [
+            { skip_on: "2027-03-12", label: "Friday Holiday" },
+            { skip_on: "2027-03-16", label: "Tuesday Holiday" }
+          ],
+          fingerprint: preview["fingerprint"]
+        },
+        as: :json
+      assert_response :ok
+      by_date = response.parsed_body["skip_dates"].index_by { |row| row["skip_on"] }
+      friday_skip_id = by_date.fetch("2027-03-12").fetch("id")
+      tuesday_skip_id = by_date.fetch("2027-03-16").fetch("id")
+    end
+
+    close_key = CohortLearningDateAdjustment.week_close_key(@mod.id, 1)
+    expected_causes = [
+      { "skip_date_id" => friday_skip_id, "date" => "2027-03-12", "effect_at" => "2027-03-13T23:00:00Z" },
+      { "skip_date_id" => tuesday_skip_id, "date" => "2027-03-16", "effect_at" => "2027-03-16T22:00:00Z" }
+    ].sort_by { |c| c["skip_date_id"] }
+
+    friday_lesson.update!(archived_at: Time.utc(2027, 3, 15, 18, 0, 0))
+
+    unrelated_preview = nil
+    travel_to Time.utc(2027, 3, 16, 21, 59, 59) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { add: [ { skip_on: "2027-03-24", label: "Future Holiday" } ] },
+        as: :json
+      assert_response :ok
+      unrelated_preview = response.parsed_body
+    end
+
+    original_new = LearningSkipDateBatchService.method(:new)
+    test_case = self
+    LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|
+      service = original_new.call(**kwargs)
+      original_compute = service.method(:compute_fingerprint)
+      service.define_singleton_method(:compute_fingerprint) do |**fp_kwargs|
+        fp = original_compute.call(**fp_kwargs)
+        test_case.travel_to Time.utc(2027, 3, 16, 22, 0, 0)
+        fp
+      end
+      service
+    end
+
+    travel_to Time.utc(2027, 3, 16, 21, 59, 59) do
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: {
+          add: [ { skip_on: "2027-03-24", label: "Future Holiday" } ],
+          fingerprint: unrelated_preview["fingerprint"],
+          confirm_shortening: true
+        },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "past_skip_date_locked", response.parsed_body["code"]
+    end
+
+    assert_not LearningSkipDate.exists?(school_id: @alpha.id, skip_on: Date.new(2027, 3, 24))
+    published_close = CohortLearningDateLookup.for_cohort(@cohort.id, school_id: @alpha.id).fetch(close_key)
+    assert_equal "2027-03-17T22:00:00Z", published_close.effective_value
+    assert_equal expected_causes, published_close.causes
+  ensure
+    LearningSkipDateBatchService.define_singleton_method(:new, original_new) if original_new
+  end
+
+  test "empty module weekly close with 731 consecutive skip dates reports blocking conflict and refuses publication" do
+    Lesson.where(module_id: @mod.id).delete_all
+    close_key = CohortLearningDateAdjustment.week_close_key(@mod.id, 1)
+    # @window closes on Tuesday 2027-03-16 17:00 America/Chicago (22:00Z)
+    consecutive_skips = (0...731).map do |offset|
+      { skip_on: (Date.new(2027, 3, 16) + offset).iso8601, label: "Skip #{offset}" }
+    end
+
+    travel_to Time.utc(2027, 3, 1, 12, 0, 0) do
+      post "/api/v1/learning_skip_dates/preview",
+        headers: auth(@admin, "alpha"),
+        params: { cohort_id: @cohort.id, add: consecutive_skips },
+        as: :json
+      assert_response :ok
+      preview = response.parsed_body
+      assert_equal false, preview["can_apply"]
+      assert_equal 1, preview.dig("summary", "blocking_conflicts_count")
+      conflict = preview["conflicts"].find { |c| c["schedule_item_key"] == close_key }
+      assert_not_nil conflict
+      assert_equal "impossible_order", conflict["code"]
+      assert_equal "blocking", conflict["severity"]
+
+      patch "/api/v1/learning_skip_dates",
+        headers: auth(@admin, "alpha"),
+        params: {
+          cohort_id: @cohort.id,
+          add: consecutive_skips,
+          fingerprint: preview["fingerprint"],
+          cutoff_date: preview["cutoff_date"],
+          confirm_conflicts: true
+        },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "impossible_order", response.parsed_body["code"]
+      assert_equal 0, LearningSkipDate.count
+      assert_equal 0, CohortLearningDateAdjustment.count
+    end
+  end
+
   test "apply renders 409 busy when lock acquisition retries are exhausted" do
     original_new = LearningSkipDateBatchService.method(:new)
     LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|
