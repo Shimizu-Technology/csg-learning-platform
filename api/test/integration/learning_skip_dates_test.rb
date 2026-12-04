@@ -129,23 +129,20 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     assert_equal "feature_disabled", response.parsed_body["code"]
   end
 
-  test "school admins can enable skip dates alongside other settings while the other rollout gates stay restricted" do
-    assert_difference "FeatureSwitchChange.count", 1 do
-      patch "/api/v1/feature_settings", headers: auth(@beta_admin, "beta"),
-        params: { features: { learning_skip_dates: true, announcements: false } }, as: :json
-      assert_response :ok
-      assert_equal [ true, false ], FeatureSwitches.for_school_id(@beta.id).values_at("learning_skip_dates", "announcements")
-    end
+  test "school admins cannot enable learning skip dates or save other changes in the same request" do
+    settings = SchoolSetting.find_by!(school_id: @alpha.id)
+    settings.update!(features: { "learning_skip_dates" => false, "announcements" => true })
 
-    %w[calendar_subscriptions class_templates].each do |key|
-      assert_no_difference "FeatureSwitchChange.count" do
-        patch "/api/v1/feature_settings", headers: auth(@beta_admin, "beta"),
-          params: { features: { key => true, "learning_skip_dates" => false } }, as: :json
-        assert_response :forbidden
-        assert_equal "feature_rollout_restricted", response.parsed_body["code"]
+    [ { learning_skip_dates: true }, { learning_skip_dates: true, announcements: false } ].each do |features|
+      assert_no_changes -> { settings.reload.attributes } do
+        assert_no_difference "FeatureSwitchChange.count" do
+          patch "/api/v1/feature_settings", headers: auth(@admin, "alpha"), params: { features: features }, as: :json
+          assert_response :forbidden
+          assert_equal "feature_rollout_restricted", response.parsed_body["code"]
+          assert_equal "Not available for schools yet.", response.parsed_body["error"]
+        end
       end
     end
-    assert FeatureSwitches.for_school_id(@beta.id).fetch("learning_skip_dates")
   end
 
   test "school admins can disable learning skip dates alongside other features" do

@@ -19,7 +19,7 @@ class FeatureRolloutRestrictionsTest < ActionDispatch::IntegrationTest
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
-  %w[calendar_subscriptions class_templates].each do |key|
+  %w[calendar_subscriptions class_templates learning_skip_dates].each do |key|
     test "school admin cannot enable #{key} or create a settings row" do
       assert_no_difference [ "SchoolSetting.count", "FeatureSwitchChange.count" ] do
         patch_settings(@admin, features: { key => true })
@@ -39,9 +39,7 @@ class FeatureRolloutRestrictionsTest < ActionDispatch::IntegrationTest
 
       assert_equal before, setting.reload.attributes
     end
-  end
 
-  %w[calendar_subscriptions class_templates learning_skip_dates].each do |key|
     test "school admin can disable or clear #{key}" do
       setting = SchoolSetting.create!(school_id: @school.id, features: {})
       [ false, nil ].each do |value|
@@ -61,26 +59,6 @@ class FeatureRolloutRestrictionsTest < ActionDispatch::IntegrationTest
       assert_equal true, response.parsed_body.fetch("features").fetch(key)
       assert_equal true, SchoolSetting.find_by!(school_id: @school.id).features.fetch(key)
     end
-  end
-
-  test "school admin can enable learning skip dates and create a settings row" do
-    assert_difference [ "SchoolSetting.count", "FeatureSwitchChange.count" ], 1 do
-      patch_settings(@admin, features: { "learning_skip_dates" => true })
-      assert_response :ok
-    end
-
-    assert SchoolSetting.find_by!(school_id: @school.id).features.fetch("learning_skip_dates")
-  end
-
-  test "school admin can enable learning skip dates in a combined save" do
-    setting = SchoolSetting.create!(school_id: @school.id, features: { "recordings" => true })
-    patch_settings(@admin, features: { "recordings" => false, "learning_skip_dates" => true },
-      review_response_time: "Within one day", public_catalog_mode: "hidden")
-
-    assert_response :ok
-    assert_equal [ false, true ], setting.reload.features.values_at("recordings", "learning_skip_dates")
-    assert_equal "Within one day", setting.review_response_time
-    assert_equal "hidden", setting.public_catalog_mode
   end
 
   private

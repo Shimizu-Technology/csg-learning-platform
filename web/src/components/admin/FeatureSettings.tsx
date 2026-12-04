@@ -27,7 +27,7 @@ export const COHORT_OPT_IN_SWITCHES = new Set([
 export const SCHOOL_ONLY_SWITCHES = new Set(['class_templates', 'learning_skip_dates'])
 
 // Keep in sync with the rollout gates in FeatureSwitches::OWNER_ENABLE_ONLY.
-const OWNER_ENABLE_ONLY_SWITCHES = new Set(['calendar_subscriptions', 'class_templates'])
+const OWNER_ENABLE_ONLY_SWITCHES = new Set(['calendar_subscriptions', 'class_templates', 'learning_skip_dates'])
 
 export interface FeatureSwitchInfo {
   label: string
