@@ -231,7 +231,7 @@ function MeetingsSetup({ cohortId, meetings, onActivated }: { cohortId: number; 
             </select>
           </label>
           {host && <RecordLink record={{ type: 'staff', id: host.id }} touchTarget>{host.name}</RecordLink>}
-          <Button type="submit" disabled={!host || busy} className="block">{busy ? 'Activating…' : 'Activate Meetings'}</Button>
+          <Button type="submit" disabled={!host || busy}>{busy ? 'Activating…' : 'Activate Meetings'}</Button>
         </form>
       ) : <p className="text-sm text-ink-secondary">Assign an instructor in Teaching team to activate Meetings.</p>}
       {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}

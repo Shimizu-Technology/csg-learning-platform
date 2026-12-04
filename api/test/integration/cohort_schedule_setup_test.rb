@@ -221,6 +221,14 @@ class CohortScheduleSetupTest < ActionDispatch::IntegrationTest
     deletion.update!(status: :completed, retention_note: "Synthetic account processing completed")
     get @setup, headers: auth
     assert_empty response.parsed_body.dig("meetings", "eligible_hosts")
+    get @setup, headers: auth(@teacher)
+    assert_response :forbidden
+    assert_equal "Session host is unavailable", response.parsed_body.fetch("error")
+    assert_no_difference "CohortSetupSessionDraft.count" do
+      delete "#{@setup}/sessions/#{@office.id}", headers: auth(@teacher)
+      assert_response :forbidden
+      assert_equal "Session host is unavailable", response.parsed_body.fetch("error")
+    end
     activate(@office)
     assert_response :forbidden
     assert_equal "Session host is unavailable", response.parsed_body.fetch("error")
@@ -274,6 +282,23 @@ class CohortScheduleSetupTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_equal 60, @cohort.reload.private_meeting_config.duration_minutes
     assert_empty @cohort.cohort_setup_session_drafts.where.not(activated_event_id: nil)
+  end
+
+  test "office hours disabled for the cohort hides drafts and blocks activation without hiding Meetings" do
+    @cohort.update!(settings: { "features" => { "office_hours" => false } })
+
+    get @setup, headers: auth
+    assert_response :ok
+    assert_empty response.parsed_body.fetch("sessions")
+    assert_equal [ @teacher.id ], response.parsed_body.dig("meetings", "eligible_hosts").pluck("id")
+
+    assert_no_difference "OfficeHour.count" do
+      activate(@live)
+      assert_response :forbidden
+      assert_equal "feature_disabled", response.parsed_body.fetch("code")
+      assert_equal "office_hours", response.parsed_body.fetch("feature")
+    end
+    assert_nil @live.reload.activated_event_id
   end
 
   test "legacy unscoped access cannot open or mutate schedule setup" do

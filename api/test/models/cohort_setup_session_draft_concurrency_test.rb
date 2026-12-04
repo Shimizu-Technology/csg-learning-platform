@@ -35,6 +35,24 @@ class CohortSetupSessionDraftConcurrencyTest < ActiveSupport::TestCase
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
   end
 
+  test "activation locks the host before the draft" do
+    host = @hosts.first
+    context = SchoolContext.for_school(host, @school.id)
+    locked_tables = []
+    record_lock = ->(*args) do
+      sql = args.last.fetch(:sql)
+      if (lock = sql.match(/FROM "(users|cohort_setup_session_drafts)".*FOR (?:NO KEY )?UPDATE/))
+        locked_tables << lock[1]
+      end
+    end
+
+    ActiveSupport::Notifications.subscribed(record_lock, "sql.active_record") do
+      @draft.activate!(host: host, context: context, verified: true, meeting_url: "https://meet.example.test/activation")
+    end
+
+    assert_equal %w[users cohort_setup_session_drafts], locked_tables
+  end
+
   test "concurrent activations by two hosts both resolve to the same event" do
     ready = Queue.new
     start = Queue.new

@@ -28,23 +28,34 @@ module Api
       def show
         render json: {
           time_zone: @cohort.class_setup_snapshot&.fetch("time_zone"),
-          sessions: drafts.where(activated_event_id: nil).order(:id).as_json(only: CohortSetupSessionDraft::SUMMARY_FIELDS),
+          sessions: draft_sessions,
           meetings: meetings_setup
         }
       end
 
       def activate_session
         event = with_current_teacher do
+          unless office_hours_enabled?
+            next render json: { error: "This feature is disabled for this course", code: "feature_disabled", feature: "office_hours" },
+              status: :forbidden
+          end
+
           activation = params.permit(:meeting_url, :verified, :starts_at, :ends_at)
           drafts.find(params[:id]).activate!(
             host: current_user, context: current_school_context, **activation.to_h.symbolize_keys
           )
         end
+        return if performed?
+
         render json: { office_hour_id: event.id }
       end
 
       def destroy_session
-        with_current_teacher { drafts.find(params[:id]).discard! }
+        with_current_teacher do
+          User.lock("FOR NO KEY UPDATE").find(current_user.id)
+          require_eligible_staff!
+          drafts.find(params[:id]).discard!
+        end
         head :no_content
       end
 
@@ -61,7 +72,13 @@ module Api
       end
 
       def authorize_teacher!
-        require_cohort_access!(@cohort, teacher: true)
+        require_eligible_staff! if require_cohort_access!(@cohort, teacher: true)
+      end
+
+      def require_eligible_staff!
+        return if ClassTemplateCohortSetup.eligible_staff(current_school_context).exists?(user_id: current_user.id)
+
+        raise CohortSetupSessionDraft::HostUnavailable, "Session host is unavailable"
       end
 
       def with_current_teacher
@@ -75,6 +92,16 @@ module Api
 
       def drafts
         current_school_context.scope(@cohort.cohort_setup_session_drafts)
+      end
+
+      def draft_sessions
+        return [] unless office_hours_enabled?
+
+        drafts.where(activated_event_id: nil).order(:id).as_json(only: CohortSetupSessionDraft::SUMMARY_FIELDS)
+      end
+
+      def office_hours_enabled?
+        FeatureSwitches.enabled?(:office_hours, cohort: @cohort, school: FeatureSwitches.for_setting(current_school_setting))
       end
 
       def meetings_setup

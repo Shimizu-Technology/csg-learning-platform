@@ -17,7 +17,7 @@ class CohortSetupSessionDraft < ApplicationRecord
   def activate!(host:, context:, meeting_url: nil, verified: false, starts_at: nil, ends_at: nil)
     raise HostUnavailable, "Session host is unavailable" unless context.owns?(self) && context.for_user?(host)
 
-    with_lock do
+    self.class.transaction do
       # Account deletion takes the same user lock before changing status.
       User.lock("FOR NO KEY UPDATE").find_by(id: host.id)
       unless ClassTemplateCohortSetup.eligible_staff(context).exists?(user_id: host.id) &&
@@ -25,6 +25,7 @@ class CohortSetupSessionDraft < ApplicationRecord
         raise HostUnavailable, "Session host is unavailable"
       end
 
+      lock!
       next activated_event if activated_event_id
 
       raise InvalidActivation, "Verify the new join link before activating" unless verified == true
