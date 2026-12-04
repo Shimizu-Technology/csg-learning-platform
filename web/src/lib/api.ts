@@ -1580,6 +1580,21 @@ export const api = {
   cloneAuthoring: (kind: 'curricula' | 'modules' | 'cohorts', id: number, data: { name: string; client_request_id: string; curriculum_id?: number; position?: number; start_date?: string; clone_curriculum?: boolean }) =>
     fetchApi<components['schemas']['AuthoringCloneResult']>(`/api/v1/${kind}/${id}/clone`, { method: 'POST', body: JSON.stringify(data) }),
 
+  getClassTemplates: () =>
+    fetchApi<components['schemas']['ClassTemplateLibrary']>('/api/v1/class_templates'),
+
+  saveClassTemplate: (data: components['schemas']['ClassTemplateWrite'], id?: number) =>
+    fetchApi<{ template: components['schemas']['ClassTemplate'] }>(id ? `/api/v1/class_templates/${id}` : '/api/v1/class_templates', {
+      method: id ? 'PATCH' : 'POST', body: JSON.stringify(data),
+    }),
+
+  archiveClassTemplate: (id: number) => fetchApi<void>(`/api/v1/class_templates/${id}`, { method: 'DELETE' }),
+
+  createCohortFromTemplate: (id: number, data: components['schemas']['ClassTemplateCohortRequest']) =>
+    fetchApi<components['schemas']['AuthoringCloneResult']>(`/api/v1/class_templates/${id}/cohorts`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
   createCurriculum: (data: { name: string; description?: string; total_weeks?: number; status?: string; grading_scale?: GradingScale }) =>
     fetchApi<components['schemas']['CurriculumResponseMutation']>('/api/v1/curricula', {
       method: 'POST',

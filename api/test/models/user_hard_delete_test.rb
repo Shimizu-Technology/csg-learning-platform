@@ -20,6 +20,19 @@ class UserHardDeleteTest < ActiveSupport::TestCase
     "announcements.edited_by_id" => lambda { |invite|
       Announcement.create!(title: "Edited", body: "Edited body", author: @admin, audience: :global, status: :published).update_column(:edited_by_id, invite.id)
     },
+    "class_templates.created_by_id" => lambda { |invite|
+      school = School.create!(slug: "delete-template-test", name: "Template Test School", time_zone: "UTC")
+      curriculum = Curriculum.create!(name: "Reusable curriculum", school_id: school.id)
+      ClassTemplate.create!(school: school, curriculum: curriculum, template_key: SecureRandom.uuid,
+        name: "Reusable template", version: 1, defaults: {}, created_by: invite)
+    },
+    "cohort_setup_session_drafts.created_by_id" => lambda { |invite|
+      school = School.create!(slug: "delete-session-test", name: "Session Test School", time_zone: "UTC")
+      curriculum = Curriculum.create!(name: "Reusable curriculum", school_id: school.id)
+      cohort = Cohort.create!(name: "Draft cohort", start_date: Date.current + 1, school_id: school.id, curriculum: curriculum)
+      CohortSetupSessionDraft.create!(school: school, cohort: cohort, title: "Live session", event_kind: "live_class",
+        recurrence: "once", created_by: invite)
+    },
     "cohorts.support_instructor_id" => ->(invite) { @cohort.update_column(:support_instructor_id, invite.id) },
     "messages.pinned_by_id" => lambda { |invite|
       Message.create!(channel: @channel, author: @admin, body: "Pinned").update_column(:pinned_by_id, invite.id)

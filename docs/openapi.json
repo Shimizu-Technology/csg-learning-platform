@@ -5244,6 +5244,190 @@
         }
       }
     },
+    "/api/v1/class_templates": {
+      "get": {
+        "operationId": "listClassTemplates",
+        "summary": "List current class templates and eligible staff in the selected school",
+        "responses": {
+          "200": {
+            "description": "Class template library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassTemplateLibrary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School admin and enabled class templates required"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createClassTemplate",
+        "summary": "Save a school class template",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassTemplateWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Template version saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassTemplateSaved"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School admin and enabled class templates required"
+          },
+          "404": {
+            "description": "Template or curriculum unavailable in the selected school"
+          },
+          "422": {
+            "description": "Invalid template or cohort setup"
+          }
+        }
+      }
+    },
+    "/api/v1/class_templates/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "versionClassTemplate",
+        "summary": "Save a new version of a school class template",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassTemplateWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Template version saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClassTemplateSaved"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School admin and enabled class templates required"
+          },
+          "404": {
+            "description": "Template or curriculum unavailable in the selected school"
+          },
+          "409": {
+            "description": "Template version is stale"
+          },
+          "422": {
+            "description": "Invalid template or cohort setup"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "archiveClassTemplate",
+        "summary": "Archive a class template from the library",
+        "responses": {
+          "204": {
+            "description": "Archived"
+          },
+          "403": {
+            "description": "School admin and enabled class templates required"
+          },
+          "404": {
+            "description": "Template or curriculum unavailable in the selected school"
+          },
+          "409": {
+            "description": "Template version is stale"
+          }
+        }
+      }
+    },
+    "/api/v1/class_templates/{id}/cohorts": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createCohortFromTemplate",
+        "summary": "Start an empty draft cohort from a class template version",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClassTemplateCohortRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Previously created draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringCloneResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Draft cohort created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringCloneResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School admin and enabled class templates required"
+          },
+          "404": {
+            "description": "Template or curriculum unavailable in the selected school"
+          },
+          "409": {
+            "description": "Draft deleted, inputs changed, or another write was in progress"
+          },
+          "422": {
+            "description": "Invalid template or cohort setup"
+          }
+        }
+      }
+    },
     "/api/v1/curricula/{id}/clone": {
       "post": {
         "summary": "Clone a curriculum (admin only; no learner data)",
@@ -34542,6 +34726,9 @@
                 ],
                 "format": "date"
               },
+              "class_setup": {
+                "$ref": "#/components/schemas/ClassTemplateCohortSetup"
+              },
               "enrolled_count": {
                 "type": "integer"
               },
@@ -34557,6 +34744,721 @@
                   "type": [
                     "boolean",
                     "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ClassTemplateDateBinding": {
+        "type": "object",
+        "required": [
+          "anchor",
+          "offset_days"
+        ],
+        "properties": {
+          "anchor": {
+            "type": "string"
+          },
+          "offset_days": {
+            "type": "integer"
+          }
+        }
+      },
+      "ClassTemplateDefaults": {
+        "type": "object",
+        "required": [
+          "course_delivery",
+          "require_end_date",
+          "end",
+          "date_inputs",
+          "modules",
+          "phases",
+          "roles",
+          "chat",
+          "sessions",
+          "meetings",
+          "attendance",
+          "reminders",
+          "checklist"
+        ],
+        "properties": {
+          "course_delivery": {
+            "type": "string",
+            "enum": [
+              "program",
+              "guided",
+              "self_paced"
+            ]
+          },
+          "require_end_date": {
+            "type": "boolean"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassTemplateDateBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date_inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "required"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "module_id",
+                "name",
+                "assigned",
+                "release_pattern",
+                "start",
+                "day_offset"
+              ],
+              "properties": {
+                "module_id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "assigned": {
+                  "type": "boolean"
+                },
+                "release_pattern": {
+                  "type": "string"
+                },
+                "start": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ClassTemplateDateBinding"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "day_offset": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "start",
+                "end",
+                "module_ids"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "start": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ClassTemplateDateBinding"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "end": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ClassTemplateDateBinding"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "module_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "required"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 120
+                }
+              }
+            }
+          },
+          "chat": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "visibility"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "visibility": {
+                  "type": "string",
+                  "enum": [
+                    "cohort",
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "event_kind",
+                "title",
+                "description",
+                "recurrence",
+                "date",
+                "local_time",
+                "duration_minutes"
+              ],
+              "properties": {
+                "event_kind": {
+                  "type": "string",
+                  "enum": [
+                    "live_class",
+                    "office_hours"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recurrence": {
+                  "type": "string",
+                  "enum": [
+                    "once",
+                    "weekly"
+                  ]
+                },
+                "date": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ClassTemplateDateBinding"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "local_time": {
+                  "type": "string"
+                },
+                "duration_minutes": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "meetings": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "duration_minutes": {
+                    "type": "integer"
+                  },
+                  "weeks": {
+                    "type": "integer"
+                  },
+                  "max_student_changes": {
+                    "type": "integer"
+                  },
+                  "reschedule_cutoff_hours": {
+                    "type": "integer"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attendance": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "attendance_absence_threshold": {
+                "type": "integer"
+              },
+              "attendance_lates_per_absence": {
+                "type": "integer"
+              }
+            }
+          },
+          "reminders": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "learner_nudges": {
+                "type": "boolean"
+              }
+            }
+          },
+          "checklist": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ClassTemplate": {
+        "type": "object",
+        "required": [
+          "id",
+          "template_key",
+          "version",
+          "name",
+          "curriculum_id",
+          "defaults"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "template_key": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "curriculum_id": {
+            "type": "integer"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/ClassTemplateDefaults"
+          }
+        }
+      },
+      "ClassTemplateSaved": {
+        "type": "object",
+        "required": ["template"],
+        "properties": {
+          "template": {
+            "$ref": "#/components/schemas/ClassTemplate"
+          }
+        }
+      },
+      "ClassTemplateWrite": {
+        "type": "object",
+        "required": [
+          "name",
+          "curriculum_id",
+          "defaults"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "curriculum_id": {
+            "type": "integer"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/ClassTemplateDefaults"
+          }
+        }
+      },
+      "ClassTemplateLibrary": {
+        "type": "object",
+        "required": [
+          "templates",
+          "staff",
+          "time_zone"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassTemplate"
+            }
+          },
+          "staff": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "role"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "admin",
+                    "instructor"
+                  ]
+                }
+              }
+            }
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
+      "ClassTemplateCohortRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "client_request_id",
+          "start_date"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "client_request_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{8,64}$"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "dates": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "staff": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "staff_confirmed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ClassTemplateCohortSetup": {
+        "type": "object",
+        "required": [
+          "source",
+          "time_zone",
+          "setup_needed",
+          "phases",
+          "meetings",
+          "attendance",
+          "reminders",
+          "sessions"
+        ],
+        "properties": {
+          "source": {
+            "type": "object",
+            "required": [
+              "template_key",
+              "version",
+              "name"
+            ],
+            "properties": {
+              "template_key": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "setup_needed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "label",
+                "start_date",
+                "end_date"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "start_date": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "end_date": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "meetings": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "timezone"
+                ],
+                "properties": {
+                  "duration_minutes": {
+                    "type": "integer"
+                  },
+                  "weeks": {
+                    "type": "integer"
+                  },
+                  "max_student_changes": {
+                    "type": "integer"
+                  },
+                  "reschedule_cutoff_hours": {
+                    "type": "integer"
+                  },
+                  "timezone": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attendance": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "attendance_absence_threshold": {
+                "type": "integer"
+              },
+              "attendance_lates_per_absence": {
+                "type": "integer"
+              }
+            }
+          },
+          "reminders": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "learner_nudges": {
+                "type": "boolean"
+              }
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "event_kind",
+                "title",
+                "description",
+                "recurrence",
+                "id",
+                "starts_at",
+                "ends_at",
+                "activated_event_id"
+              ],
+              "properties": {
+                "event_kind": {
+                  "type": "string",
+                  "enum": [
+                    "live_class",
+                    "office_hours"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recurrence": {
+                  "type": "string",
+                  "enum": [
+                    "once",
+                    "weekly"
+                  ]
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "starts_at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ends_at": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "activated_event_id": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 }
               }

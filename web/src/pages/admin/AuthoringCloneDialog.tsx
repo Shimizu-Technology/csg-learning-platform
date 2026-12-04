@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/Button'
 import { api } from '../../lib/api'
 import { humanize } from '../../lib/glossary'
 import type { components } from '../../types/api.generated'
+import { CreateClassTemplateCohort, type ClassTemplateCohortDialogProps } from './classTemplates/CreateClassTemplateCohort'
 
 type Clone = components['schemas']['AuthoringCloneResult']['clone']
 type Props = {
@@ -14,7 +15,12 @@ type Props = {
   onCloned: (clone: Clone) => Promise<void>
 }
 
-export function AuthoringCloneDialog({ kind, source, curricula = [], onClose, onCloned }: Props) {
+export function AuthoringCloneDialog(props: Props | (ClassTemplateCohortDialogProps & { kind: 'class_templates' })) {
+  if (props.kind === 'class_templates') return <CreateClassTemplateCohort onClose={props.onClose} onCloned={props.onCloned} />
+  return <ExistingCloneDialog {...props} />
+}
+
+function ExistingCloneDialog({ kind, source, curricula = [], onClose, onCloned }: Props) {
   const noun = kind === 'curricula' ? 'curriculum' : kind === 'modules' ? 'module' : 'cohort'
   const [name, setName] = useState(`${source.name} (copy)`)
   const [curriculumId, setCurriculumId] = useState(source.curriculum_id || curricula[0]?.id || 0)

@@ -46,7 +46,7 @@ export const FEATURE_SWITCH_GROUPS: Array<{
   {
     title: 'Learning experience and completion',
     description: 'Checkpoints, pacing plans, the student’s page layout, reminders, and certificates.',
-    keys: ['knowledge_checks', 'learning_plans', 'student_experience_v2', 'learner_nudges', 'certificates', 'grade_progress_csv'],
+    keys: ['knowledge_checks', 'learning_plans', 'student_experience_v2', 'learner_nudges', 'certificates', 'grade_progress_csv', 'class_templates'],
   },
   {
     title: 'GitHub and automated checks',
@@ -63,6 +63,10 @@ export const FEATURE_SWITCH_GROUPS: Array<{
 ]
 
 export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
+  class_templates: {
+    label: 'Class templates',
+    description: 'Save reusable class setup and create draft cohorts from it.',
+  },
   attendance: {
     label: 'Attendance',
     description: 'Take attendance for live classes. Turning it on for the school enables it by default for program cohorts.',
@@ -238,7 +242,7 @@ export function FeatureSettings({
   showReviewResponse?: boolean
   onEffectiveChange?: (effective: Record<string, boolean>) => void
 }) {
-  const { schoolSlug } = useAuthContext()
+  const { schoolSlug, syncSession } = useAuthContext()
   const [data, setData] = useState<FeatureSettingsData | null>(null)
   const [values, setValues] = useState<Record<string, boolean | null>>({})
   const [mode, setMode] = useState('automatic')
@@ -261,7 +265,7 @@ export function FeatureSettings({
       setValues(
         Object.fromEntries(
           Object.entries(cohortId ? result.data.overrides : result.data.features).filter(
-            ([key]) => key in FEATURE_SWITCH_META,
+            ([key]) => key in FEATURE_SWITCH_META && (key !== 'class_templates' || (!!schoolSlug && !cohortId)),
           ),
         ),
       )
@@ -270,7 +274,7 @@ export function FeatureSettings({
       if (active) setMessage('Could not load features. Reload to try again.')
     })
     return () => { active = false }
-  }, [cohortId])
+  }, [cohortId, schoolSlug])
 
   useEffect(() => {
     onAttendanceDraftChange?.(Object.keys(attendanceDraft).length ? attendanceDraft : null)
@@ -325,6 +329,7 @@ export function FeatureSettings({
         cohortId,
       )
       if (result.data) {
+        if (!cohortId && result.data.features.class_templates !== data?.features.class_templates) void syncSession()
         setData(result.data)
         setAttendanceDraft({})
         setMessage('Features saved. Changes appear when learners refresh.')
@@ -388,7 +393,7 @@ export function FeatureSettings({
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   {group.keys.map((key) => {
-                    if (key === 'voice_dictation' && (cohortId || !schoolSlug)) return null
+                    if ((key === 'voice_dictation' || key === 'class_templates') && (cohortId || !schoolSlug)) return null
                     const meta = FEATURE_SWITCH_META[key]
                     const descriptionId = `feature-help-${key}`
                     const schoolOn = key === 'attendance' && cohortId

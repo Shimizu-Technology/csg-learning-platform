@@ -1,0 +1,333 @@
+require "test_helper"
+
+class ClassTemplatesTest < ActionDispatch::IntegrationTest
+  setup do
+    @previous_activation = ENV["ACTIVE_SCHOOL_SLUGS"]
+    @previous_verifier = ClerkAuth.method(:verify)
+    ClerkAuth.define_singleton_method(:verify) do |token|
+      user = User.find_by!(clerk_id: token)
+      { "sub" => token, "email" => user.email, "iss" => "https://test.clerk.invalid" }
+    end
+
+    @legacy = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    @school = School.create!(slug: "template-school", name: "Template School", time_zone: "America/Chicago")
+    @other = School.create!(slug: "other-template-school", name: "Other Template School", time_zone: "Pacific/Guam")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ @legacy.slug, @school.slug, @other.slug ].join(",")
+    @admin = member(@school, :admin, "admin")
+    @other.school_memberships.create!(user: @admin, role: :admin, state: :active)
+    @legacy.school_memberships.create!(user: @admin, role: :admin, state: :active)
+    @instructor = member(@school, :instructor, "teacher")
+    @foreign_staff = member(@other, :instructor, "foreign")
+    @school_settings = SchoolSetting.find_or_create_by!(school_id: @school.id)
+    @school_settings.update!(features: { "class_templates" => true, "learner_nudges" => true })
+    SchoolSetting.find_or_create_by!(school_id: @other.id).update!(features: { "class_templates" => true })
+    @curriculum = Curriculum.create!(school_id: @school.id, name: "Foundations", status: :active)
+    @foreign_curriculum = Curriculum.create!(school_id: @other.id, name: "Foreign", status: :active)
+    @mod = @curriculum.modules.create!(name: "Practice", position: 0, day_offset: 0, schedule_days: "tth")
+    @excluded = @curriculum.modules.create!(name: "Optional work", position: 1, day_offset: 7, schedule_days: "daily")
+    @defaults = {
+      course_delivery: "program", require_end_date: true,
+      date_inputs: [ { key: "orientation", label: "Orientation" } ],
+      modules: [ { module_id: @mod.id, assigned: true, start: { anchor: "start_date", offset_days: 1 } } ],
+      phases: [ { key: "practice", label: "Practice", start: { anchor: "module:#{@mod.id}:start" }, module_ids: [ @mod.id ] } ],
+      roles: [ { key: "teacher", label: "Lead instructor", user_id: @foreign_staff.id }, { key: "lead", label: "Program lead", title: "Program coordinator" } ],
+      chat: [ { key: "announcements", label: "Announcements", visibility: "cohort" }, { key: "staff", label: "Teaching team", visibility: "staff" } ],
+      sessions: [
+        { event_kind: "live_class", title: "Practice live", recurrence: "weekly", date: { anchor: "phase:practice:start" },
+          local_time: "10:00", duration_minutes: 90, meeting_url: "https://source.example.test", host_id: @foreign_staff.id },
+        { event_kind: "office_hours", title: "Office hours", recurrence: "once",
+          date: { anchor: "date:orientation", offset_days: 1 }, local_time: "14:00", duration_minutes: 45 }
+      ],
+      meetings: { duration_minutes: 30, weeks: 4, host_id: @foreign_staff.id, meeting_url: "https://source.example.test" },
+      attendance: { attendance_absence_threshold: 4, attendance_lates_per_absence: 2 },
+      reminders: { learner_nudges: true },
+      checklist: [ { key: "orientation", label: "Check orientation dates" } ]
+    }
+  end
+
+  teardown do
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_activation
+    ClerkAuth.define_singleton_method(:verify, @previous_verifier)
+  end
+
+  test "a pinned version creates a school-calendar draft, applies reusable defaults and stays empty" do
+    first = create_template
+    patch "/api/v1/class_templates/#{first.fetch('id')}", params: { name: "Version two", curriculum_id: @curriculum.id,
+      defaults: @defaults.deep_merge(attendance: { attendance_absence_threshold: 6 }) }, headers: auth, as: :json
+    assert_response :created
+    second = response.parsed_body.fetch("template")
+    assert_equal [ first.fetch("template_key"), 2 ], second.values_at("template_key", "version")
+
+    get "/api/v1/class_templates", headers: auth
+    assert_response :ok
+    assert_equal [ second.fetch("id") ], response.parsed_body.fetch("templates").pluck("id")
+    assert_equal "no-store", response.headers.fetch("Cache-Control")
+
+    travel_to Time.utc(2027, 3, 9, 4, 30) do # Chicago is still March 8.
+      assert_no_difference [ "Enrollment.count", "OfficeHour.count", "PrivateMeetingConfig.count", "Channel.count" ] do
+        assert_difference [ "Cohort.count", "AuthoringClone.count" ], 1 do
+          create_draft(first, name: "Practice class", start_date: "2027-03-09", staff: { teacher: @instructor.id, lead: @admin.id }, staff_confirmed: true)
+          assert_response :created
+        end
+      end
+
+      body = response.parsed_body.fetch("clone")
+      cohort = Cohort.find(body.fetch("id"))
+      assert_equal [ "program", "upcoming", false, first.fetch("id") ],
+        [ cohort.course_delivery, cohort.status, cohort.public_checkout_enabled?, cohort.class_template_id ]
+      assert_empty cohort.enrollments
+      assert_nil cohort.workspace
+      assert_equal [ @instructor.id ], cohort.instructors.ids
+      assert_equal [ @mod.id.to_s ], cohort.content_defaults.keys
+      assert_equal Date.new(2027, 3, 16), cohort.cohort_module_schedules.first.start_date
+      assert_equal 4, AttendanceSettings.threshold(cohort, @school_settings)
+      assert_equal 2, AttendanceSettings.lates_per_absence(cohort)
+      assert FeatureSwitches.enabled?("learner_nudges", cohort: cohort, school: FeatureSwitches.for_school_id(@school.id))
+
+      snapshot = cohort.class_setup_snapshot
+      assert_equal 1, snapshot.dig("source", "version")
+      assert_equal "tth", snapshot.dig("applied_defaults", "modules", 0, "release_pattern")
+      assert_equal %w[cohort staff], snapshot.dig("applied_defaults", "chat").pluck("visibility")
+      assert_equal %w[lead teacher], snapshot.fetch("confirmed_staff").keys.sort
+      assert_equal "Program coordinator", snapshot.dig("applied_defaults", "roles", 1, "title")
+      assert_equal [ "orientation" ], snapshot.dig("applied_defaults", "checklist").pluck("key")
+      assert_equal({ "duration_minutes" => 30, "weeks" => 4, "timezone" => "America/Chicago" }, snapshot.fetch("meetings"))
+      assert_not_includes snapshot.to_json, "source.example"
+      assert_not_includes ClassTemplate.find(first.fetch("id")).defaults.to_json, "host_id"
+
+      setup = body.fetch("class_setup")
+      assert_equal %w[date:orientation end_date session:1], setup.fetch("setup_needed").pluck("key")
+      assert_equal "2027-03-16", setup.dig("phases", 0, "start_date")
+      live, office = cohort.cohort_setup_session_drafts.order(:id)
+      assert_equal [ "live_class", "weekly", Time.utc(2027, 3, 16, 15), Time.utc(2027, 3, 16, 16, 30) ],
+        [ live.event_kind, live.recurrence, live.starts_at, live.ends_at ]
+      assert_equal [ "office_hours", nil, nil ], [ office.event_kind, office.starts_at, office.activated_event_id ]
+    end
+  end
+
+  test "stays idempotent across map order, version changes and deletion" do
+    template = create_template
+    options = { staff_confirmed: true, staff: { teacher: @instructor.id, lead: @admin.id } }
+    create_draft(template, **options)
+    assert_response :created
+    cohort_id = response.parsed_body.dig("clone", "id")
+
+    assert_no_difference [ "Cohort.count", "AuthoringClone.count", "CohortSetupSessionDraft.count" ] do
+      create_draft(template, staff: { lead: @admin.id, teacher: @instructor.id }, staff_confirmed: true)
+      assert_response :ok
+      assert_equal true, response.parsed_body.fetch("replayed")
+      assert_equal cohort_id, response.parsed_body.dig("clone", "id")
+      create_draft(template, **options, name: "Different")
+      assert_response :conflict
+    end
+
+    delete "/api/v1/cohorts/#{cohort_id}", headers: auth
+    assert_response :no_content
+    assert_not CohortSetupSessionDraft.exists?(cohort_id: cohort_id)
+    assert_no_difference [ "Cohort.count", "AuthoringClone.count" ] do
+      create_draft(template, **options)
+      assert_response :conflict
+      assert_match(/deleted/, response.parsed_body.fetch("errors").first)
+    end
+  end
+
+  test "small and self-paced delivery accept configured schedules and create their own empty drafts" do
+    %w[guided self_paced].each do |delivery|
+      defaults = @defaults.merge(course_delivery: delivery, sessions: [], meetings: nil, roles: [],
+        date_inputs: [], require_end_date: false, end: { anchor: "start_date", offset_days: 35 })
+      template = create_template(defaults:)
+      create_draft(template, client_request_id: "draft-#{delivery}")
+      assert_response :created
+      cohort = Cohort.find(response.parsed_body.dig("clone", "id"))
+      assert_equal delivery, cohort.course_delivery
+      assert_equal cohort.start_date + 35, cohort.end_date
+      assert_empty cohort.enrollments
+      assert_empty response.parsed_body.dig("clone", "class_setup", "sessions")
+    end
+  end
+
+  test "keeps invalid or contradictory calendar bindings and DST gaps marked for setup" do
+    defaults = @defaults.merge(phases: [
+      { key: "cyclic", label: "Cyclic", start: { anchor: "phase:cyclic:end" }, end: { anchor: "phase:cyclic:start" } },
+      { key: "reverse", label: "Reverse", start: { anchor: "start_date" }, end: { anchor: "start_date", offset_days: -1 } }
+    ], sessions: [
+      { event_kind: "live_class", title: "Early session", recurrence: "once",
+        date: { anchor: "start_date" }, local_time: "02:30", duration_minutes: 60 }
+    ])
+    template = create_template(defaults:)
+    travel_to Time.utc(2027, 3, 1) do
+      create_draft(template, start_date: "2027-03-14")
+    end
+    assert_response :created
+    setup = response.parsed_body.dig("clone", "class_setup")
+    assert_includes setup.fetch("setup_needed").pluck("key"), "phase:cyclic:start"
+    assert_includes setup.fetch("setup_needed").pluck("key"), "phase:reverse:end"
+    assert_includes setup.fetch("setup_needed").pluck("key"), "session:0"
+    assert_nil setup.dig("sessions", 0, "starts_at")
+  end
+
+  test "school, role, and current staff eligibility are enforced" do
+    template = create_template
+    create_draft(template, headers: auth(school: @other))
+    assert_response :not_found
+    post "/api/v1/class_templates", params: { name: "Foreign curriculum", curriculum_id: @foreign_curriculum.id,
+      defaults: @defaults }, headers: auth, as: :json
+    assert_response :not_found
+    get "/api/v1/class_templates", headers: auth(user: @instructor)
+    assert_response :forbidden
+
+    pending = member(@school, :instructor, "pending-invite", state: :pending)
+    removed = member(@school, :instructor, "completed-deletion")
+    DataDeletionRequest.create!(user: removed, status: :completed, retention_note: "Synthetic request completed")
+    DataDeletionRequest.create!(user: @instructor, status: :processing)
+    get "/api/v1/class_templates", headers: auth
+    assert_response :ok
+    assert_equal [ @admin.id, @instructor.id ].sort, response.parsed_body.fetch("staff").pluck("id").sort
+
+    assert_no_difference [ "Cohort.count", "AuthoringClone.count" ] do
+      [ @foreign_staff, pending, removed ].each do |unavailable|
+        create_draft(template, staff: { teacher: unavailable.id }, staff_confirmed: true)
+        assert_response :unprocessable_entity
+        assert_equal [ "A selected staff member is unavailable in this school" ], response.parsed_body.fetch("errors")
+      end
+      create_draft(template, staff: { teacher: @instructor.id })
+      assert_response :unprocessable_entity
+    end
+    create_draft(template)
+    assert_response :created
+    assert_includes response.parsed_body.dig("clone", "class_setup", "setup_needed").pluck("key"), "staff:teacher"
+  end
+
+  test "archives the current version without letting archived or stale rows return to the library" do
+    template = create_template
+    patch "/api/v1/class_templates/#{template.fetch('id')}", params: { name: "New version", curriculum_id: @curriculum.id,
+      defaults: @defaults }, headers: auth, as: :json
+    version_two = response.parsed_body.fetch("template")
+
+    delete "/api/v1/class_templates/#{template.fetch('id')}", headers: auth
+    assert_response :conflict
+    delete "/api/v1/class_templates/#{version_two.fetch('id')}", headers: auth
+    assert_response :no_content
+    get "/api/v1/class_templates", headers: auth
+    assert_empty response.parsed_body.fetch("templates")
+    create_draft(template)
+    assert_response :unprocessable_entity
+  end
+
+  test "class templates default off, reject overrides, and leave ordinary creation and default chat in place" do
+    template = create_template
+    @school_settings.update!(features: {})
+    get "/api/v1/class_templates", headers: auth
+    assert_response :forbidden
+    create_draft(template)
+    assert_response :forbidden
+    get "/api/v1/session", headers: auth(school: @legacy)
+    assert_response :ok
+    assert_not response.parsed_body.dig("school", "features").key?("class_templates")
+
+    csg_curriculum = Curriculum.create!(school_id: @legacy.id, name: "Legacy curriculum", status: :active)
+    assert_no_difference [ "ClassTemplate.count", "CohortSetupSessionDraft.count", "AuthoringClone.count" ] do
+      post "/api/v1/cohorts", params: { name: "Ordinary class", curriculum_id: csg_curriculum.id,
+        start_date: (LearningCalendar.today(school_id: @legacy.id) + 10).iso8601 }, headers: auth(school: @legacy), as: :json
+      assert_response :created
+    end
+    cohort = Cohort.find(response.parsed_body.dig("cohort", "id"))
+    assert_equal 1, cohort.workspace.channels.count
+    assert_nil cohort.class_setup_snapshot
+    patch "/api/v1/cohorts/#{cohort.id}/feature_settings", params: { features: { class_templates: true } }, headers: auth(school: @legacy), as: :json
+    assert_response :unprocessable_entity
+
+    ENV.delete("ACTIVE_SCHOOL_SLUGS")
+    get "/api/v1/class_templates", headers: { "Authorization" => "Bearer #{@admin.clerk_id}" }
+    assert_response :forbidden
+  end
+
+  private
+
+  def member(school, role, key, state: :active)
+    user = User.create!(clerk_id: "template-#{key}", email: "template-#{key}@example.test", role: :admin, first_name: key.capitalize)
+    school.school_memberships.create!(user: user, role: role, state: state)
+    user
+  end
+
+  def create_template(defaults: @defaults)
+    post "/api/v1/class_templates", params: { name: "Foundations template", curriculum_id: @curriculum.id, defaults: defaults },
+      headers: auth, as: :json
+    assert_response :created
+    response.parsed_body.fetch("template")
+  end
+
+  def create_draft(template, headers: auth, **attributes)
+    options = { name: "A new draft", client_request_id: "draft-request", start_date: (LearningCalendar.today(school_id: @school.id) + 30).iso8601 }
+    post "/api/v1/class_templates/#{template.fetch('id')}/cohorts", params: options.merge(attributes), headers: headers, as: :json
+  end
+
+  def auth(school: @school, user: @admin)
+    { "Authorization" => "Bearer #{user.clerk_id}", "X-School-Slug" => school.slug }
+  end
+end
+
+class ClassTemplatesConcurrencyTest < ActiveSupport::TestCase
+  include NonTransactionalTestCleanup
+  self.use_transactional_tests = false
+
+  setup do
+    @previous_activation = ENV["ACTIVE_SCHOOL_SLUGS"]
+    ENV["ACTIVE_SCHOOL_SLUGS"] = "draft-race-school"
+    @school = School.create!(slug: "draft-race-school", name: "Draft Race School", time_zone: "Pacific/Guam")
+    @actor = User.create!(email: "draft-race-admin@example.test", clerk_id: "draft-race-admin", role: :admin)
+    @school.school_memberships.create!(user: @actor, role: :admin, state: :active)
+    SchoolSetting.create!(school_id: @school.id, features: { "class_templates" => true })
+    @curriculum = Curriculum.create!(school_id: @school.id, name: "Draft Race Curriculum")
+    @template = ClassTemplate.create!(school: @school, curriculum: @curriculum, created_by: @actor,
+      template_key: SecureRandom.uuid, version: 1, name: "Draft Race Setup",
+      defaults: ClassTemplateDefaults.new({ "course_delivery" => "guided" }, modules: []).call)
+    @options = { "client_request_id" => "concurrent-template-draft", "name" => "Concurrent draft",
+      "start_date" => (LearningCalendar.today(school_id: @school.id) + 30).iso8601 }
+  end
+
+  teardown do
+    finish_test_threads(@workers)
+    if @school
+      Cohort.where(school_id: @school.id).find_each(&:destroy!)
+      AuthoringClone.where(school_id: @school.id).delete_all
+      ClassTemplate.where(school_id: @school.id).delete_all
+      @curriculum&.destroy!
+      SchoolSetting.where(school_id: @school.id).delete_all
+      SchoolAuditEvent.where(school_id: @school.id).delete_all
+      SchoolMembership.where(school_id: @school.id).delete_all
+      @school.reload.destroy!
+      delete_test_users(@actor)
+    end
+  ensure
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_activation
+  end
+
+  test "concurrent template requests commit only one draft and one durable receipt" do
+    entered = Queue.new
+    release = Queue.new
+    @workers = Array.new(2) do
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection(prevent_permanent_checkout: true) do
+          context = SchoolContext.for_school(@actor, @school.id)
+          entered << true
+          raise "Concurrent request barrier timed out" unless release.pop(timeout: 10)
+
+          AuthoringCloneService.new(user: @actor, context: context, kind: "class_template",
+            source_id: @template.id, attributes: @options).call
+        end
+      end
+    end
+    2.times { assert entered.pop(timeout: 10) }
+    2.times { release << true }
+
+    results = @workers.map do |worker|
+      assert worker.join(15), "Concurrent request did not finish"
+      worker.value
+    end
+    assert_equal [ false, true ], results.map(&:replayed).sort_by { |value| value ? 1 : 0 }
+    assert_equal 1, results.map { |result| result.record.id }.uniq.size
+    assert_equal 1, Cohort.where(school_id: @school.id, class_template_id: @template.id).count
+    assert_equal 1, AuthoringClone.where(school_id: @school.id, client_request_id: @options.fetch("client_request_id")).count
+  end
+end

@@ -275,11 +275,13 @@ api/v1/authoring_clones#create:
   school_path: cohort
   policy: "authorize_school_request! (required) + school admin + AuthoringCloneService (school-scoped source/target and replay receipt)"
   routes:
+    - "POST /api/v1/class_templates/:id/cohorts(.:format)"
     - "POST /api/v1/cohorts/:id/clone(.:format)"
     - "POST /api/v1/curricula/:id/clone(.:format)"
     - "POST /api/v1/modules/:id/clone(.:format)"
   tests:
     - test/integration/school_curriculum_authoring_test.rb
+    - test/integration/class_templates_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cable_tokens#create:
   observer: deny
@@ -423,6 +425,56 @@ api/v1/channels#update:
     - "PUT /api/v1/channels/:id(.:format)"
   tests:
     - test/integration/school_communications_boundary_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/class_templates#index:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + school admin + school class-templates switch + school template and current staff scopes"
+  routes:
+    - "GET /api/v1/class_templates(.:format)"
+  tests:
+    - test/integration/class_templates_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/class_templates#create:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + school admin + school class-templates switch + scoped curriculum under school lock"
+  routes:
+    - "POST /api/v1/class_templates(.:format)"
+  tests:
+    - test/integration/class_templates_test.rb
+  reviewed_lookups: &class_template_save_lookups
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "save_version!: current_school_context.scope(Curriculum).where.not(status: :archived).lock.find(params[:curriculum_id])"
+      guard: "Locks a non-archived curriculum from the selected school inside the admin write transaction."
+api/v1/class_templates#update:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + school admin + school class-templates switch + scoped version and curriculum under school lock"
+  routes:
+    - "PATCH /api/v1/class_templates/:id(.:format)"
+    - "PUT /api/v1/class_templates/:id(.:format)"
+  tests:
+    - test/integration/class_templates_test.rb
+  reviewed_lookups: *class_template_save_lookups
+api/v1/class_templates#destroy:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + school admin + school class-templates switch + scoped version under school lock"
+  routes:
+    - "DELETE /api/v1/class_templates/:id(.:format)"
+  tests:
+    - test/integration/class_templates_test.rb
   reviewed_lookups: *clerk_authentication_lookups
 api/v1/cohort_files#comments:
   observer: deny

@@ -17,6 +17,7 @@ class Curriculum < ApplicationRecord
 
   has_many :modules, -> { order(:position) }, class_name: "CurriculumModule", dependent: :destroy
   has_many :cohorts, dependent: :restrict_with_error
+  has_many :class_templates, dependent: :restrict_with_error
   has_many :rubrics, dependent: :destroy
   has_many :learning_objectives, -> { ordered }, dependent: :destroy
   has_many :curriculum_resources, dependent: :restrict_with_error

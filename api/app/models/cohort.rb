@@ -41,6 +41,7 @@ class Cohort < ApplicationRecord
   attr_readonly :school_id
 
   belongs_to :curriculum
+  belongs_to :class_template, optional: true
   belongs_to :support_instructor, class_name: "User", optional: true
   has_many :enrollments, dependent: :destroy
   has_many :users, through: :enrollments
@@ -56,6 +57,7 @@ class Cohort < ApplicationRecord
   has_many :cohort_module_schedules, dependent: :destroy
   has_many :cohort_module_submission_windows, dependent: :destroy
   has_many :office_hours, dependent: :destroy
+  has_many :cohort_setup_session_drafts # Removed by the cohort foreign key.
   has_one :private_meeting_config, dependent: :restrict_with_error
   has_many :private_meeting_bookings, dependent: :restrict_with_error
   has_many :help_requests, dependent: :destroy

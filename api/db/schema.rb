@@ -219,6 +219,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
     t.index ["workspace_id"], name: "index_channels_on_workspace_id"
   end
 
+  create_table "class_templates", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "curriculum_id", null: false
+    t.bigint "created_by_id", null: false
+    t.string "template_key", limit: 36, null: false
+    t.string "name", limit: 120, null: false
+    t.integer "version", null: false
+    t.jsonb "defaults", null: false
+    t.datetime "archived_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_by_id"], name: "index_class_templates_on_created_by_id"
+    t.index ["curriculum_id"], name: "index_class_templates_on_curriculum_id"
+    t.index ["school_id", "id"], name: "index_class_templates_on_school_id_and_id", unique: true
+    t.index ["school_id", "template_key", "version"], name: "idx_on_school_id_template_key_version_377f3e038c", unique: true
+    t.check_constraint "jsonb_typeof(defaults) = 'object'::text", name: "class_template_defaults_object"
+    t.check_constraint "version > 0", name: "class_template_version_positive"
+  end
+
   create_table "clerk_identities", force: :cascade do |t|
     t.string "clerk_user_id", null: false
     t.datetime "created_at", null: false
@@ -416,6 +435,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
 
   add_check_constraint "cohort_module_submission_windows", "(school_id IS NULL) = (curriculum_id IS NULL)", name: "chk_cohort_module_submission_windows_ownership_keys", validate: false
 
+  create_table "cohort_setup_session_drafts", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "created_by_id", null: false
+    t.bigint "activated_event_id"
+    t.string "event_kind", null: false
+    t.string "title", limit: 120, null: false
+    t.text "description"
+    t.datetime "starts_at"
+    t.datetime "ends_at"
+    t.string "recurrence", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["activated_event_id"], name: "index_cohort_setup_session_drafts_on_activated_event_id", unique: true
+    t.index ["cohort_id"], name: "index_cohort_setup_session_drafts_on_cohort_id"
+    t.index ["created_by_id"], name: "index_cohort_setup_session_drafts_on_created_by_id"
+    t.check_constraint "event_kind::text = ANY (ARRAY['live_class'::character varying, 'office_hours'::character varying]::text[])", name: "cohort_setup_session_kind"
+    t.check_constraint "recurrence::text = ANY (ARRAY['once'::character varying, 'weekly'::character varying]::text[])", name: "cohort_setup_session_recurrence"
+    t.check_constraint "starts_at IS NULL AND ends_at IS NULL OR starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at > starts_at", name: "cohort_setup_session_times"
+  end
+
   create_table "cohorts", force: :cascade do |t|
     t.integer "cohort_type", default: 0, null: false
     t.jsonb "content_defaults"
@@ -455,13 +495,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
     t.integer "seat_limit"
     t.boolean "unlisted", default: false, null: false
     t.bigint "school_id"
+    t.bigint "class_template_id"
+    t.jsonb "class_setup_snapshot"
     t.index "to_tsvector('simple'::regconfig, (COALESCE(name, ''::character varying))::text)", name: "index_cohorts_search_document", using: :gin
+    t.index ["class_template_id"], name: "index_cohorts_on_class_template_id"
     t.index ["curriculum_id"], name: "index_cohorts_on_curriculum_id"
     t.index ["public_slug"], name: "index_cohorts_on_public_slug", unique: true
     t.index ["school_id", "curriculum_id", "id"], name: "idx_cohorts_school_id_curriculum_id_id", unique: true
     t.index ["school_id", "id"], name: "idx_cohorts_school_id_id", unique: true
     t.index ["status"], name: "index_cohorts_on_status"
     t.index ["support_instructor_id"], name: "index_cohorts_on_support_instructor_id"
+    t.check_constraint "class_template_id IS NULL OR school_id IS NOT NULL", name: "class_template_cohort_school_required"
     t.check_constraint "course_delivery::text = ANY (ARRAY['program'::character varying::text, 'guided'::character varying::text, 'self_paced'::character varying::text])", name: "cohort_course_delivery_valid"
     t.check_constraint "guided_access_months IS NULL OR guided_access_months > 0", name: "cohorts_guided_access_months_positive"
     t.check_constraint "guided_support_weeks IS NULL OR guided_support_weeks > 0", name: "cohorts_guided_support_weeks_positive"
@@ -2450,6 +2494,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
   add_foreign_key "channels", "workspaces", column: ["school_id", "cohort_id", "workspace_id"], primary_key: ["school_id", "cohort_id", "id"], name: "fk_channels_workspace_cohort_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["school_id", "workspace_id"], primary_key: ["school_id", "id"], name: "fk_channels_workspace_school", validate: false
   add_foreign_key "channels", "workspaces", column: ["workspace_id", "legacy_workspace_key"], primary_key: ["id", "legacy_school_key"], name: "fk_channels_legacy_workspace", deferrable: :immediate, validate: false
+  add_foreign_key "class_templates", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"]
+  add_foreign_key "class_templates", "schools"
+  add_foreign_key "class_templates", "users", column: "created_by_id"
   add_foreign_key "clerk_identities", "users"
   add_foreign_key "cohort_doc_revisions", "cohort_files", column: ["school_id", "cohort_file_id"], primary_key: ["school_id", "id"], name: "fk_cohort_doc_revisions_cohort_file_school", validate: false
   add_foreign_key "cohort_doc_revisions", "cohort_files", on_delete: :cascade
@@ -2499,6 +2546,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_132100) do
   add_foreign_key "cohort_module_submission_windows", "school_memberships", column: ["school_id", "updated_by_id"], primary_key: ["school_id", "user_id"], name: "fk_cohort_module_submission_windows_updated_by_membership", validate: false
   add_foreign_key "cohort_module_submission_windows", "users", column: "created_by_id"
   add_foreign_key "cohort_module_submission_windows", "users", column: "updated_by_id"
+  add_foreign_key "cohort_setup_session_drafts", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], on_delete: :cascade
+  add_foreign_key "cohort_setup_session_drafts", "office_hours", column: "activated_event_id", on_delete: :nullify
+  add_foreign_key "cohort_setup_session_drafts", "schools"
+  add_foreign_key "cohort_setup_session_drafts", "users", column: "created_by_id"
+  add_foreign_key "cohorts", "class_templates", column: ["school_id", "class_template_id"], primary_key: ["school_id", "id"], validate: false
   add_foreign_key "cohorts", "curricula", column: "curriculum_id"
   add_foreign_key "cohorts", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_cohorts_curriculum_school", validate: false
   add_foreign_key "cohorts", "school_memberships", column: ["school_id", "support_instructor_id"], primary_key: ["school_id", "user_id"], name: "fk_cohorts_support_instructor_membership", validate: false
