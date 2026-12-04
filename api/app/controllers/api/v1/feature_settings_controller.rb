@@ -40,6 +40,9 @@ module Api
         if !context && features.key?("class_templates")
           raise ArgumentError, "Class templates can only be configured for an active school"
         end
+        if FeatureSwitches::OWNER_ENABLE_ONLY.any? { |key| features[key] == true } && !PlatformOwner.granted_to?(current_user)
+          return render_forbidden("Only the platform owner can turn on this feature during rollout.", code: "feature_rollout_restricted")
+        end
         FeatureSwitches.validate!(features)
         cohort_email_switch = CohortEmails::Gate::SWITCH
         cohort_email_requested = features.key?(cohort_email_switch)

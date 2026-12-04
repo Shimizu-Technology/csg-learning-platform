@@ -35,6 +35,17 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
+  test "an eligible learner can subscribe only when the feed origin is configured" do
+    configured_origin = ENV.delete("CALENDAR_FEED_ORIGIN")
+    assert_equal({ "available" => false, "active" => false, "generation" => nil }, status)
+
+    ENV["CALENDAR_FEED_ORIGIN"] = configured_origin
+    available = status
+    assert_equal true, available.fetch("available")
+    assert_equal false, available.fetch("active")
+    assert_predicate available.fetch("generation"), :present?
+  end
+
   test "only a successful current-generation issue or rotation reveals a URL" do
     get MANAGEMENT
     assert_response :unauthorized
@@ -117,13 +128,27 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
 
   test "failed rotation leaves the existing link valid" do
     existing = issue
+    configured_origin = ENV["CALENDAR_FEED_ORIGIN"]
     ENV["CALENDAR_FEED_ORIGIN"] = "http://calendar-api.example.test"
     mutate(:post, path: "#{MANAGEMENT}/rotate", generation: existing.fetch("generation"))
     assert_response :not_found
+    assert_equal({ "available" => false, "active" => false, "generation" => nil }, status)
+
+    ENV["CALENDAR_FEED_ORIGIN"] = configured_origin
     assert_equal existing.fetch("generation"), status.fetch("generation")
     feed(existing.fetch("url"))
     assert_response :ok
     assert_equal 1, CalendarSubscription.active.where(user: @learner).count
+  end
+
+  test "a known link can still be revoked while the feed origin is unconfigured" do
+    existing = issue
+    ENV.delete("CALENDAR_FEED_ORIGIN")
+
+    assert_equal({ "available" => false, "active" => false, "generation" => nil },
+      mutate(:delete, generation: existing.fetch("generation")))
+    assert_response :ok
+    assert_empty CalendarSubscription.active.where(user: @learner)
   end
 
   test "the feed projects assigned work with stable IDs across date edits and rotation" do

@@ -43,6 +43,10 @@ class FeatureSwitches
   SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions class_templates].freeze
   KEYS = DEFAULTS.keys.freeze
 
+  # Remove calendar_subscriptions after the edge-log check and private calendar phase gate.
+  # Remove class_templates at the class setup phase gate.
+  OWNER_ENABLE_ONLY = %w[calendar_subscriptions class_templates].freeze
+
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
   def self.for(cohort: nil, school: nil)
     defaults = school || self.school
