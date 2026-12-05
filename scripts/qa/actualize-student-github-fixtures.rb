@@ -1,5 +1,6 @@
 # Run only against an owned scripts/qa/run database.
 require_relative "x6-actualize-demo-fixtures"
+X6ActualizeDemo.boot!
 
 case ARGV.fetch(0)
 when "reset"

@@ -1,6 +1,9 @@
 class AppReviewSandbox
   class Refused < StandardError; end
 
+  REMOVE_HISTORY_MESSAGE = "Cohort history prevents removal. Leave the sandbox in place and revoke reviewer access separately.".freeze
+  private_constant :REMOVE_HISTORY_MESSAGE
+
   KEY = AppReviewIsolation::KEY
   DEFAULT_EMAIL = "appreview@shimizu-technology.com".freeze
   NAME = "App Review Sandbox".freeze
@@ -70,6 +73,8 @@ class AppReviewSandbox
       [ @curriculum, @cohort, @workspace, @reviewer, @enrollment ].select(&:persisted?).each(&:lock!)
       raise Refused, "Clerk provisioning is in progress" if clerk_claim_active?
       assert_ownership!
+      raise Refused, REMOVE_HISTORY_MESSAGE if @cohort.deletion_history?
+
       remove_reviewer_work!
       remove_cohort_records! if @cohort.persisted?
       clerk_identities = @reviewer.persisted? ? @reviewer.clerk_identities.pluck(:issuer, :clerk_user_id) : []
@@ -85,6 +90,10 @@ class AppReviewSandbox
         clerk_step: "In the matching Clerk instance, verify the email and Rails external ID, then delete only the reviewer identity."
       }
     end
+  rescue ActiveRecord::RecordNotDestroyed => error
+    raise unless error.record.equal?(@cohort) && @cohort.errors.of_kind?(:base, :retained_history)
+
+    raise Refused, REMOVE_HISTORY_MESSAGE
   end
 
   def provision_clerk(password:)

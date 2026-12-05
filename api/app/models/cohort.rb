@@ -16,6 +16,16 @@ class Cohort < ApplicationRecord
   # because "Make a copy for this cohort" moved the cohort to its own copy
   # while the save waited (ApplicationController#lock_cohort_for_module_write!).
   CONTENT_MOVED_MESSAGE = "This cohort moved to its own copy of the curriculum while this was saving. Reload, then save again.".freeze
+  RETAINED_HISTORY_MESSAGE = "This cohort has email or learning-date history. Archive the cohort to keep its history.".freeze
+  RETAINED_HISTORY_CONSTRAINTS = %w[
+    fk_cohort_email_sched_rev_cohort_school
+    fk_cohort_email_triggers_cohort_school
+    fk_cohort_email_occurrences_cohort_school
+    fk_cohort_email_occurrences_template_school
+    fk_learning_skip_dates_cohort_school
+    fk_cohort_learning_date_adjustments_cohort_school
+  ].freeze
+  private_constant :RETAINED_HISTORY_MESSAGE, :RETAINED_HISTORY_CONSTRAINTS
 
   enum :cohort_type, { bootcamp: 0, workshop: 1, alumni: 2, custom: 3 }
   enum :status, { upcoming: 0, active: 1, completed: 2, archived: 3 }
@@ -56,8 +66,8 @@ class Cohort < ApplicationRecord
   has_many :direct_conversations, dependent: :destroy
   has_many :cohort_module_schedules, dependent: :destroy
   has_many :cohort_module_submission_windows, dependent: :destroy
-  has_many :learning_skip_dates, dependent: :destroy
-  has_many :cohort_learning_date_adjustments, dependent: :destroy
+  has_many :learning_skip_dates
+  has_many :cohort_learning_date_adjustments
   has_many :office_hours, dependent: :destroy
   has_many :cohort_setup_session_drafts # Removed by the cohort foreign key.
   has_one :private_meeting_config, dependent: :restrict_with_error
@@ -82,7 +92,42 @@ class Cohort < ApplicationRecord
   #   holding an enrollment (Enrollment before CohortFile) can still insert
   #   and commit, and the destroy, waiting on that enrollment, then removes
   #   the new row too. FOR UPDATE here would deadlock with it.
-  before_destroy -> { self.class.where(id: id).lock("FOR NO KEY UPDATE").pluck(:id) }, prepend: true
+  before_destroy :lock_and_check_deletion_history, prepend: true
+
+  def deletion_history?
+    return false unless persisted?
+
+    scope = { school_id: school_id, cohort_id: id }
+    self.class.uncached do
+      [
+        CohortEmailScheduleRevision, CohortEmailTriggerEvent, CohortEmailOccurrence,
+        LearningSkipDate, CohortLearningDateAdjustment
+      ].any? { |model| model.exists?(scope) } ||
+        CohortEmailOccurrence.exists?(school_id: school_id, template_version_id: CohortEmailTemplateVersion.where(scope).select(:id))
+    end
+  end
+
+  def destroy
+    errors.delete(:base, :retained_history)
+    # A concurrent insert can take a foreign key lock after the history check.
+    # Roll back dependent cleanup before turning that specific conflict into a refusal.
+    self.class.transaction(requires_new: true) do
+      result = super
+      raise ActiveRecord::Rollback unless result
+
+      result
+    end || false
+  rescue ActiveRecord::InvalidForeignKey => error
+    constraint = error.cause.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) if error.cause.is_a?(PG::ForeignKeyViolation)
+    raise unless RETAINED_HISTORY_CONSTRAINTS.include?(constraint)
+
+    # Dependent callbacks may have emptied association caches before the rollback.
+    self.class.reflect_on_all_associations.each do |reflection|
+      association(reflection.name).reset if association_cached?(reflection.name)
+    end
+    errors.add(:base, :retained_history, message: RETAINED_HISTORY_MESSAGE)
+    false
+  end
 
   validates :name, presence: true
   validates :start_date, presence: true
@@ -542,6 +587,14 @@ class Cohort < ApplicationRecord
   end
 
   private
+
+  def lock_and_check_deletion_history
+    self.class.where(id: id).lock("FOR NO KEY UPDATE").pluck(:id)
+    return unless deletion_history?
+
+    errors.add(:base, :retained_history, message: RETAINED_HISTORY_MESSAGE)
+    throw :abort
+  end
 
   def validate_quiet_window
     CohortQuietWindow.normalize(settings.to_h["quiet_window"])
