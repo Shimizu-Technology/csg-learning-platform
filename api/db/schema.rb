@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_070000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_080000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -371,6 +371,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_070000) do
     t.text "replay_body"
     t.datetime "created_at"
     t.datetime "updated_at"
+    t.string "attempt_approval_digest", limit: 64
+    t.boolean "attempt_required_logistics"
     t.index ["provider_id"], name: "idx_cohort_email_deliveries_provider_id", where: "(provider_id IS NOT NULL)"
     t.index ["recipient_user_id"], name: "idx_cohort_email_deliveries_recipient_user", where: "(recipient_user_id IS NOT NULL)"
     t.index ["school_id", "attempt_lease_expires_at", "id"], name: "idx_cohort_email_deliveries_expired_auth", where: "((state)::text = 'authorized'::text)"
@@ -381,6 +383,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_070000) do
     t.index ["school_id", "resolved_cutoff_at", "id"], name: "idx_cohort_email_deliveries_cutoff_expiry", where: "(((state)::text = ANY ((ARRAY['planned'::character varying, 'held'::character varying, 'retryable_uncertain'::character varying, 'review_required'::character varying])::text[])) AND (resolved_cutoff_at IS NOT NULL))"
     t.index ["school_id", "resolved_cutoff_at", "next_eligible_at", "id"], name: "idx_cohort_email_deliveries_claimable", order: { next_eligible_at: "NULLS FIRST" }, where: "((state)::text = ANY ((ARRAY['planned'::character varying, 'held'::character varying, 'retryable_uncertain'::character varying])::text[]))"
     t.check_constraint "(state::text <> ALL (ARRAY['accepted'::character varying, 'skipped'::character varying, 'failed'::character varying, 'uncertain'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[])) OR replay_body IS NULL", name: "chk_cohort_email_deliveries_terminal_no_replay"
+    t.check_constraint "NOT scrubbed OR attempt_approval_digest IS NULL AND attempt_required_logistics IS NULL", name: "chk_cohort_email_deliveries_scrubbed_attempt_binding"
     t.check_constraint "NOT scrubbed OR recipient_user_id IS NULL AND variant_key IS NULL AND reason_code IS NULL AND provider_id IS NULL AND school_mail_delivery_id IS NULL AND replay_body IS NULL AND dispatch_timing = '{}'::jsonb AND next_eligible_at IS NULL AND resolved_cutoff_at IS NULL AND queue_lease_token IS NULL AND queue_lease_expires_at IS NULL AND attempt_token IS NULL AND attempt_lease_expires_at IS NULL AND attempt_number = 0 AND NOT ever_ambiguous AND first_attempted_at IS NULL AND replay_deadline_at IS NULL AND settled_at IS NULL AND created_at IS NULL AND updated_at IS NULL AND (state::text = ANY (ARRAY['accepted'::character varying, 'skipped'::character varying, 'failed'::character varying, 'uncertain'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[]))", name: "chk_cohort_email_deliveries_scrubbed_clean"
     t.check_constraint "attempt_number >= 0", name: "chk_cohort_email_deliveries_attempt_number"
     t.check_constraint "first_attempted_at IS NULL OR replay_deadline_at IS NOT NULL", name: "chk_cohort_email_deliveries_first_attempt_deadline"
