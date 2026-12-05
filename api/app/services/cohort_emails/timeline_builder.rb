@@ -160,7 +160,11 @@ module CohortEmails
 
       fields = @inputs.field_names(template, rules)
       signer_inputs = validate_fields(path, template, rules, fields)
-      estimate, learners = @audience.estimate(rules, pending_allowed: rules.dig("audience", "include_pending_students"))
+      pending_allowed = EnrollmentPolicy.pending_allowed?(@cohort, rules, target:, template:)
+      if rules.dig("audience", "include_pending_students") && (!target || !@cohort.start_date || target >= @cohort.start_date)
+        @errors << issue(path, "pending_students_pre_start", "Pending students require a dated email before the cohort starts.")
+      end
+      estimate, learners = @audience.estimate(rules, pending_allowed:)
       recipient_local = rules.fetch("recipient_local_send_window") && rules.dig("audience", "students")
       session = bound_session(trigger["phase_key"])
       send_projections, warnings = @window_review.projections(target, cutoff, learners, staff_count: estimate.fetch(:staff),
@@ -180,6 +184,7 @@ module CohortEmails
       {
         key: key, template: template_data(template, compare: @admin), newer_template: newer_template(template),
         audience: estimate, trigger: trigger, cutoff: cutoff, date: target, recipient_local: recipient_local,
+        late_joiner_policy: (rules["late_joiner_policy"] if TimelineDates::FIXED.include?(trigger["kind"])),
         warnings: warnings, send_projections: send_projections, category: rules["category"], variants: rules.fetch("variants").pluck("key"), snapshot: snapshot
       }
     rescue Preview::Unavailable => error

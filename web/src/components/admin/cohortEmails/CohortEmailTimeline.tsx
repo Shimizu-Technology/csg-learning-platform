@@ -276,6 +276,9 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
                   {entry.cutoff ? `End of ${dateLabel(entry.cutoff)} on the school calendar` : entry.template.cutoff_rule?.kind === 'first_eligible_day' || !entry.template.cutoff_rule
                     ? 'End of the first eligible day' : 'Date required'}
                 </dd></div>
+                {entry.late_joiner_policy && <div><dt className="font-semibold text-ink">Late enrollments</dt><dd className="text-ink-secondary">
+                  {entry.late_joiner_policy === 'catch_up' ? 'Catch up before the cutoff' : 'Skip if enrollment is at or after the scheduled send'}
+                </dd></div>}
                 <div><dt className="font-semibold text-ink">Estimated audience</dt><dd className="text-ink-secondary">{entry.audience
                   ? `${entry.audience.students} learners · ${entry.audience.pending_students} pending · ${entry.audience.staff} staff`
                   : 'Unavailable'}</dd></div>

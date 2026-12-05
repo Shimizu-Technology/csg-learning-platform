@@ -45,6 +45,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal "2027-03-15", review.dig("phases", 0, "start_date")
     assert_equal "2027-03-15", review.dig("entries", 0, "date")
     assert_equal "2027-03-22", review.dig("entries", 0, "cutoff")
+    assert_equal "skip", review.dig("entries", 0, "late_joiner_policy")
     assert_equal 1, review.dig("entries", 0, "audience", "students")
     assert_equal 1, review.dig("entries", 0, "template", "version")
     refute_includes response.body, @learner.email
@@ -60,6 +61,17 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal two, twenty
     assert_operator twenty, :<=, 18
     assert_equal 20, payload.dig("entries", 0, "audience", "students")
+  end
+
+  test "pending student opt-in needs required dated work before the cohort starts" do
+    audience = { "students" => true, "staff" => false, "include_pending_students" => true }
+    add_entry("on-start", version(key: "on-start", rules: { "audience" => audience }))
+    add_entry("before-start", version(key: "before-start", rules: { "audience" => audience,
+      "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => -1 } }))
+    review = read
+    errors = review.fetch("validation_errors").select { |error| error.fetch("code") == "pending_students_pre_start" }
+    assert_equal [ "sequence_overrides.on-start" ], errors.pluck("path")
+    refute review.fetch("can_approve")
   end
 
   test "rereview batches saved timing across entries and roster size" do

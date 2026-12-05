@@ -21,7 +21,7 @@ const baseline: Timeline = {
     newer_template: { id: 12, name: 'Welcome to class', version: 2, subject: 'Class starts soon', body: 'New copy',
       audience_rule: { students: true, staff: false, include_pending_students: false, progress_filter: 'not_started' } },
     date: '2027-03-15', cutoff: '2027-03-25', trigger: { kind: 'date_offset', anchor: 'phase_start', phase_key: 'live', offset_days: 0 },
-    recipient_local: true, audience: { students: 20, pending_students: 1, staff: 0 }, warnings: [],
+    recipient_local: true, late_joiner_policy: 'catch_up', audience: { students: 20, pending_students: 1, staff: 0 }, warnings: [],
   }],
   needs_reapproval: false, can_approve: true, changes: [], validation_errors: [], last_approval: null,
 }
@@ -71,6 +71,7 @@ it('compares the versions and adopts explicitly before approving the updated rev
   expect(host.textContent).toContain('20 learners · 1 pending')
   expect(host.textContent).toContain('On Live classes start')
   expect(host.textContent).toContain(`End of ${localDate('2027-03-25')}`)
+  expect(host.textContent).toContain('Catch up before the cutoff')
   await click('Compare version 2')
   expect(host.textContent).toContain('Previous copy')
   expect(host.textContent).toContain('New copy')
@@ -100,6 +101,14 @@ it('blocks a stale approval until the admin reloads and reviews the new timeline
   await click('Review latest timeline')
   expect(approve).toHaveBeenCalledTimes(1)
   expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+})
+
+it('shows when a dated email skips late enrollments', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ error: null, data: {
+    ...baseline, entries: [{ ...baseline.entries[0], late_joiner_policy: 'skip' }],
+  } })
+  await mount()
+  expect(host.textContent).toContain('Skip if enrollment is at or after the scheduled send')
 })
 
 it('shows instructor estimates without adoption or approval actions', async () => {
