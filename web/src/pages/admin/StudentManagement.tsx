@@ -310,7 +310,7 @@ export function StudentManagement() {
         <FilterChip selected={filter === 'never-signed-in'} count={neverSignedInCount} onClick={() => setFilter(filter === 'never-signed-in' ? 'all' : 'never-signed-in')}>
           Never signed in
         </FilterChip>
-        {attentionCount > 0 && <Link to={`/admin/support${selectedCohort ? `?cohort_id=${selectedCohort}` : ''}`} className="app-link inline-flex min-h-11 items-center text-sm">Open Support queue</Link>}
+        {attentionCount > 0 && <Link to={`/admin/support${selectedCohort ? `?cohort_id=${selectedCohort}` : ''}`} className="app-link inline-flex min-h-11 items-center text-sm">Open Support</Link>}
       </div>
 
       {selected.size > 0 && (
