@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
-import { hostPublicBrand, isHafaClassHost } from './brand'
+import { hafaClassBrand, hostPublicBrand, isHafaClassHost } from './brand'
 import { hasCourseIntent } from './courseIntent'
 
-const { productName: PRODUCT_NAME, schoolName: SCHOOL_NAME } = hostPublicBrand
+const { schoolName: SCHOOL_NAME } = hostPublicBrand
+const { productName: PRODUCT_NAME } = hafaClassBrand
 
 /**
- * Clerk components use the same colour roles as the rest of CSG Learn so the
+ * Clerk components use the same colour roles as the rest of the app so the
  * widget reads as part of the page rather than a third-party embed. Values
  * mirror the tokens in index.css (asserted in clerkAppearance.test.ts).
  */

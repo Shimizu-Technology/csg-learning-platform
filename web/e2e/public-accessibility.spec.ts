@@ -85,7 +85,7 @@ test('public navigation remains keyboard operable @accessibility', async ({ page
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('link', { name: 'CSG Learn home' })).toBeFocused()
+  await expect(page.getByRole('link', { name: 'Hafa Class home' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: 'Sign in', exact: true }).first()).toBeFocused()
 })

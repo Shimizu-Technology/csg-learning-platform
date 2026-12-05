@@ -1,9 +1,10 @@
 import { mailtoHref } from '../../lib/mailto'
-import { hostPublicBrand as brand, isHafaClassHost } from '../../lib/brand'
+import { hafaClassBrand, hostPublicBrand as brand, isHafaClassHost } from '../../lib/brand'
 import { Mail, MailOpen } from 'lucide-react'
 import { AnchorButton, LinkButton } from '../ui/Button'
 
-const { supportEmail: INVITATION_HELP_EMAIL, productName: PRODUCT_NAME } = brand
+const { supportEmail: INVITATION_HELP_EMAIL } = brand
+const { productName: PRODUCT_NAME } = hafaClassBrand
 const SCHOOL_NAME = isHafaClassHost ? 'your school' : brand.schoolName
 
 /**

@@ -11,36 +11,36 @@
     </script>
 
     <!-- Primary Meta Tags -->
-    <title>%%productName%% · %%schoolName%%</title>
-    <meta name="title" content="%%productName%% · %%schoolName%%" />
-    <meta name="description" content="%%productName%% is %%schoolName%%'s learning workspace: lessons, code feedback, class recordings, and messages with your instructor." />
+    <title>%%platformName%%</title>
+    <meta name="title" content="%%platformName%%" />
+    <meta name="description" content="%%platformName%% is a learning platform for schools: lessons, code feedback, class recordings, and messages with your instructor." />
     <meta name="keywords" content="%%metaKeywords%%" />
-    <meta name="author" content="%%schoolName%%" />
+    <meta name="author" content="%%operatorName%%" />
     <link rel="canonical" href="%%appUrl%%/" />
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content="%%appUrl%%/" />
-    <meta property="og:title" content="%%productName%% · %%schoolName%%" />
-    <meta property="og:description" content="%%productName%% is %%schoolName%%'s learning workspace: lessons, code feedback, class recordings, and messages with your instructor." />
-    <meta property="og:image" content="%%appUrl%%/og-image.png" />
+    <meta property="og:title" content="%%platformName%%" />
+    <meta property="og:description" content="%%platformName%% is a learning platform for schools: lessons, code feedback, class recordings, and messages with your instructor." />
+    <meta property="og:image" content="%%appUrl%%/hafa-class/og-image.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="%%productName%% learning workspace showing lessons, progress, and instructor feedback" />
+    <meta property="og:image:alt" content="%%platformName%% app icon" />
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:url" content="%%appUrl%%/" />
-    <meta name="twitter:title" content="%%productName%% · %%schoolName%%" />
-    <meta name="twitter:description" content="%%productName%% is %%schoolName%%'s learning workspace: lessons, code feedback, class recordings, and messages with your instructor." />
-    <meta name="twitter:image" content="%%appUrl%%/og-image.png" />
-    <meta name="twitter:image:alt" content="%%productName%% learning workspace showing lessons, progress, and instructor feedback" />
+    <meta name="twitter:title" content="%%platformName%%" />
+    <meta name="twitter:description" content="%%platformName%% is a learning platform for schools: lessons, code feedback, class recordings, and messages with your instructor." />
+    <meta name="twitter:image" content="%%appUrl%%/hafa-class/og-image.png" />
+    <meta name="twitter:image:alt" content="%%platformName%% app icon" />
 
     <!-- Favicon -->
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="icon" href="/hafa-class/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/hafa-class/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/hafa-class/favicon-16x16.png" />
 
     <!-- PWA Manifest -->
     <link rel="manifest" href="/manifest.json" />
@@ -147,8 +147,8 @@
     <!-- iOS PWA -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="%%productName%%" />
-    <link rel="apple-touch-icon" href="/icon-180x180.png" />
+    <meta name="apple-mobile-web-app-title" content="%%platformName%%" />
+    <link rel="apple-touch-icon" href="/hafa-class/icon-180x180.png" />
 
     <!-- Structured Data -->
     <script type="application/ld+json">
@@ -168,25 +168,15 @@
     {
       "@context": "https://schema.org",
       "@type": "WebSite",
-      "name": "%%productName%%",
+      "name": "%%platformName%%",
       "url": "%%appUrl%%"
     }
     </script>
     <script>
       (function () {
         if (document.documentElement.dataset.publicBrand !== 'hafa-class') return;
-        var description = 'Hafa Class is a learning platform for schools by Shimizu Technology.';
-        if (document.documentElement.dataset.bootBrand !== 'school') document.title = 'Hafa Class';
         document.querySelector('link[rel="manifest"]').href = '/hafa-class/manifest.json';
         document.querySelector('link[rel="canonical"]').href = location.origin + '/';
-        document.querySelector('link[rel="apple-touch-icon"]').href = '/hafa-class/icon-180-PLACEHOLDER.png';
-        document.querySelectorAll('link[rel="icon"]').forEach(function (link) {
-          link.href = '/hafa-class/icon-192-PLACEHOLDER.png';
-          link.type = 'image/png';
-          link.sizes.value = '192x192';
-        });
-        document.querySelectorAll('meta[name="title"], meta[property="og:title"], meta[name="twitter:title"], meta[name="apple-mobile-web-app-title"]').forEach(function (tag) { tag.content = 'Hafa Class'; });
-        document.querySelectorAll('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]').forEach(function (tag) { tag.content = description; });
         document.querySelectorAll('meta[property="og:url"], meta[name="twitter:url"]').forEach(function (tag) { tag.content = location.origin + '/'; });
         document.querySelector('meta[name="author"]').content = 'Shimizu Technology';
         document.querySelector('meta[name="msapplication-TileColor"]').content = '#254d70';
@@ -197,9 +187,9 @@
   <body>
     <div id="root">
       <div id="boot-shell" role="status" aria-live="polite">
-        <img data-csg-src="%%logoSrc%%" alt="" width="48" height="48" />
-        <p class="boot-name" data-csg-label="%%productName%%"></p>
-        <p class="boot-sub" data-csg-label="%%schoolName%%"></p>
+        <img data-platform-src="/hafa-class/icon-192x192.png" alt="" width="48" height="48" />
+        <p class="boot-name" data-platform-label="%%platformName%%"></p>
+        <p class="boot-sub"></p>
         <p id="boot-slow" class="boot-slow" hidden>
           Still loading. Check your connection, then try again.<br />
           <button type="button" onclick="window.location.reload()">Reload</button>
@@ -213,17 +203,16 @@
         var support = /^\/support\/?$/.test(location.pathname);
         if (support) {
           root.dataset.publicBrand = 'hafa-class';
-          document.title = 'Hafa Class support';
+          document.title += ' support';
           document.querySelector('meta[name="theme-color"]').content = root.dataset.theme === 'dark' ? '#101820' : '#f4f7fa';
         }
         if (root.dataset.bootBrand !== 'school') {
-          var neutral = root.dataset.publicBrand === 'hafa-class';
           var image = shell.querySelector('img');
           var name = shell.querySelector('.boot-name');
           var byline = shell.querySelector('.boot-sub');
-          image.src = support ? '/hafa-class/support-icon.png' : neutral ? '/hafa-class/icon-192-PLACEHOLDER.png' : image.dataset.csgSrc;
-          name.textContent = neutral ? 'Hafa Class' : name.dataset.csgLabel;
-          byline.textContent = neutral ? 'by Shimizu Technology' : byline.dataset.csgLabel;
+          image.src = support ? '/hafa-class/support-icon.png' : image.dataset.platformSrc;
+          name.textContent = name.dataset.platformLabel;
+          byline.textContent = 'by Shimizu Technology';
           return;
         }
         try {
@@ -253,7 +242,7 @@
         if (slow) slow.hidden = false;
       }, 8000);
     </script>
-    <noscript><p style="padding:1rem;text-align:center;font-family:system-ui,sans-serif">%%productName%% needs JavaScript. For help, email %%supportEmail%%.</p></noscript>
+    <noscript><p style="padding:1rem;text-align:center;font-family:system-ui,sans-serif">%%platformName%% needs JavaScript. For help, email %%supportEmail%%.</p></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

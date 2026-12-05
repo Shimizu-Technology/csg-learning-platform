@@ -1,5 +1,5 @@
 import { mailtoHref } from '../lib/mailto'
-import { invitationDestination, hasInvitationTicket, hostPublicBrand as brand, isHafaClassHost } from '../lib/brand'
+import { invitationDestination, hasInvitationTicket, hafaClassBrand, hostPublicBrand as brand, isHafaClassHost } from '../lib/brand'
 import { SignIn, SignUp, useClerk, useUser } from '@clerk/clerk-react'
 import { signUpModeFrom } from '../lib/clerkSignUpMode'
 import { InvitationHelp } from '../components/auth/InvitationHelp'
@@ -16,7 +16,8 @@ import { courseAuthPath, courseIntentDestination, hasCourseIntent } from '../lib
 import { readSchoolInvitation } from '../lib/schoolInvitation'
 import { signOutViewer } from '../lib/signOutViewer'
 
-const { supportEmail: SUPPORT_EMAIL, productName: PRODUCT_NAME, schoolName: SCHOOL_NAME } = brand
+const { supportEmail: SUPPORT_EMAIL, schoolName: SCHOOL_NAME } = brand
+const { productName: PRODUCT_NAME } = hafaClassBrand
 
 function AuthShell({
   eyebrow,
@@ -229,7 +230,7 @@ export function SignInPage() {
         eyebrow="Welcome back"
         title="Sign in and pick up where you left off."
         description={schoolInvitation ? 'Use the email address your school invited.'
-          : courseIntent ? 'Sign in to continue with your selected course.' : `Use the email address for your ${SCHOOL_NAME} account.`}
+          : courseIntent ? 'Sign in to continue with your selected course.' : `Use the email address for your ${PRODUCT_NAME} account.`}
         switchLink={<LinkButton to={courseAuthPath('/sign-up', search)} variant="quiet" shape="brand" className="px-3 text-ink">{courseIntent ? 'Create an account' : 'I have an invitation'}</LinkButton>}
       >
         <AuthWidgetStatus />

@@ -428,10 +428,10 @@
   ],
   [
     403,
-    "{\"error\":\"This account does not have access to CSG Learn yet. Ask a Code School of Guam administrator to invite this email address.\",\"code\":\"account_not_authorized\"}",
+    "{\"error\":\"This account does not have access to Hafa Class yet. Ask a Code School of Guam administrator to invite this email address.\",\"code\":\"account_not_authorized\"}",
     {
       "cache-control": "no-cache",
-      "content-length": "165",
+      "content-length": "166",
       "content-type": "application/json; charset=utf-8",
       "referrer-policy": "strict-origin-when-cross-origin",
       "vary": "Accept, X-Requested-With, Origin",

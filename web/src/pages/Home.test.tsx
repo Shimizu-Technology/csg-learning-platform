@@ -35,12 +35,14 @@ describe('HomePage (signed-out landing)', () => {
     expect(html).not.toContain('Browse courses')
   })
 
-  it('uses the CSG brand: logo, Newsreader display heading, cream surface, one product name', () => {
+  it('brands the landing page as Hafa Class while naming the school', () => {
     const html = render()
-    expect(html).toContain('src="/CSG-Logo.png"')
+    expect(html).toContain('src="/hafa-class/icon-192x192.png"')
     expect(html).toMatch(/<h1 class="[^"]*font-display/)
     expect(html).toContain('bg-brand-cream')
-    expect(html).toContain('aria-label="CSG Learn home"')
+    expect(html).toContain('aria-label="Hafa Class home"')
+    expect(html).toContain('Code School of Guam')
+    expect(html).not.toContain('CSG Learn')
   })
 
   it('explains learning without advertising an unlaunched example course', () => {

@@ -1,7 +1,7 @@
 import { mailtoHref } from '../lib/mailto'
 import { useAuthContext } from '../contexts/AuthContext'
 import { useStudentExperience } from '../lib/studentExperience'
-import { HAFA_CLASS_DELETION_SUPPORT, isHafaClassHost, hafaClassBrand, type Brand } from '../lib/brand'
+import { HAFA_CLASS_DELETION_SUPPORT, hafaClassBrand, type Brand } from '../lib/brand'
 import { isNonCsgSchool, legalBrandForSchool, publishedPolicyUrl } from '../lib/legalBrand'
 import { useSchoolBrand } from '../lib/schoolBrand'
 import { Link } from 'react-router-dom'
@@ -22,7 +22,7 @@ function useLegalContext() {
     brand: legalBrandForSchool(slug, school),
     nonCsgSchool,
     policy: nonCsgSchool ? user?.community_policy : undefined,
-    platformDeletion: isHafaClassHost || nonCsgSchool,
+    platformDeletion: !slug || nonCsgSchool,
   }
 }
 

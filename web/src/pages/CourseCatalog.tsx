@@ -2,7 +2,7 @@ import { mailtoHref } from '../lib/mailto'
 import { reviewTiming } from '../lib/reviewCopy'
 import { usePublicCatalogAvailability } from '../lib/usePublicCatalogAvailability'
 import { pageTitle } from '../lib/glossary'
-import { publicBrand as brand } from '../lib/brand'
+import { hafaClassBrand, publicBrand as brand } from '../lib/brand'
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowRight, BookOpenText, CalendarDays, Clock3, MessageCircle, Users } from 'lucide-react'
@@ -72,7 +72,7 @@ export function CourseCatalog() {
 
   useEffect(() => {
     if (slug && !loading) {
-      document.title = pageTitle(returning && notFound ? 'Enrollment confirmation' : notFound ? 'Course unavailable' : offerings[0]?.name || 'Course', brand)
+      document.title = pageTitle(returning && notFound ? 'Enrollment confirmation' : notFound ? 'Course unavailable' : offerings[0]?.name || 'Course', hafaClassBrand)
     }
   }, [slug, loading, notFound, returning, offerings])
 

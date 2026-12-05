@@ -6,7 +6,7 @@ import { renderBrandTemplate } from '../../brand-build'
 import { createBrand, hafaClassBrand, neutralHostnames, publicBrand, publicBrandForHost } from './brand'
 import { describe, expect, it } from 'vitest'
 
-import { applySurface, hasInvitationTicket, invitationDestination, PRODUCT_NAME, SURFACE_THEME_COLORS, surfaceForPath } from './brand'
+import { applySurface, hasInvitationTicket, invitationDestination, SURFACE_THEME_COLORS, surfaceForPath } from './brand'
 
 const indexHtml = renderBrandTemplate(readFileSync(resolve(__dirname, '../../index.html'), 'utf8'), createBrand())
 
@@ -103,9 +103,34 @@ describe('invitation links', () => {
 
 describe('index.html', () => {
   it('uses the one product name in title and meta', () => {
-    expect(indexHtml).toContain(`<title>${PRODUCT_NAME} · Code School of Guam</title>`)
+    const { productName } = hafaClassBrand
+    const parsed = new DOMParser().parseFromString(indexHtml, 'text/html')
+    expect(parsed.title).toBe(productName)
+    for (const selector of ['[name="title"]', '[property="og:title"]', '[name="twitter:title"]', '[name="apple-mobile-web-app-title"]']) {
+      expect(parsed.querySelector(selector)?.getAttribute('content')).toBe(productName)
+    }
+    for (const selector of ['[name="description"]', '[property="og:description"]', '[name="twitter:description"]', '[property="og:image:alt"]', '[name="twitter:image:alt"]']) {
+      expect(parsed.querySelector(selector)?.getAttribute('content')).toContain(productName)
+    }
+    expect(parsed.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe('https://learn.codeschoolofguam.com/')
+    expect(parsed.querySelector('link[rel="icon"]')?.getAttribute('href')).toBe('/hafa-class/favicon.ico')
     expect(indexHtml).toContain('viewport-fit=cover')
     expect(indexHtml).toContain('apple-mobile-web-app-status-bar-style" content="default"')
+  })
+
+  it.each(['manifest.json', 'hafa-class/manifest.json'])('builds %s with the platform name and real icon files', (path) => {
+    const manifest = JSON.parse(renderBrandTemplate(readFileSync(resolve(__dirname, '../../brand-public', path), 'utf8'), createBrand(), 'json'))
+    expect(manifest).toMatchObject({ name: hafaClassBrand.productName, short_name: hafaClassBrand.productName, start_url: '/dashboard', scope: '/' })
+    expect(manifest.icons.map((icon: { sizes: string }) => icon.sizes)).toEqual(['512x512', '192x192', '180x180'])
+    for (const { src, sizes } of manifest.icons) {
+      const png = readFileSync(resolve(__dirname, '../../public', '.' + src))
+      expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(sizes)
+    }
+  })
+
+  it.each(['offline.html', 'hafa-class/offline.html'])('uses the platform name on %s', (path) => {
+    const offline = renderBrandTemplate(readFileSync(resolve(__dirname, '../../brand-public', path), 'utf8'), createBrand())
+    expect(offline).toContain(`<title>Offline — ${hafaClassBrand.productName}</title>`)
   })
 
   it('renders a branded boot shell with a reload offer instead of a blank page', () => {
@@ -140,8 +165,6 @@ describe('public host branding', () => {
   })
 
   it.each([
-    ['brand-public/manifest.json', '767bafaa5e8d4b3acffc83b84c97944db00a887a5e24e1770abd630d1cbbc474'],
-    ['brand-public/offline.html', '74ddb78b15ca420c710270299d7dca5e5814e11b9dea403029679c9bbcdde82c'],
     ['public/favicon.ico', '06b2db6149ecc947916f34d798664769c47024077c9916575277685152ab7475'],
     ['public/favicon-32x32.png', '02c1aa999c6926b192ab78be6487878d556f8fc8130839ec4d050cd54b97330a'],
     ['public/favicon-16x16.png', 'b393972da1bc14fab1ba8d6306ba46d09a9d40d0b51491eb9a2a82857152a9cb'],

@@ -113,6 +113,9 @@ it('says "Welcome back" once: on the page, not again in the Clerk card (S-19)', 
   const page = renderToStaticMarkup(<MemoryRouter initialEntries={['/sign-in']}><SignInPage /></MemoryRouter>)
   const clerkCard = JSON.stringify(clerkLocalization.signIn)
   const count = (text: string) => text.match(/welcome back/gi)?.length ?? 0
+  expect(page).toContain('Use the email address for your Hafa Class account.')
+  expect(page).toContain('aria-label="Hafa Class home"')
+  expect(clerkLocalization.signIn.start.title).toBe('Sign in to Hafa Class')
   expect(count(page)).toBe(1)
   expect(count(clerkCard)).toBe(0)
 })

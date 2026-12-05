@@ -29,7 +29,7 @@ class UserInviteEmailService
         Rails.logger.warn("[InviteEmail] skipped recipient_user_id=#{user.id}: suppressed for school_id=#{suppression_school_id}")
         return :suppressed
       end
-      sender = brand.email_sender
+      sender = invite_sender(brand)
       unless sender
         Rails.logger.warn("[InviteEmail] skipped recipient_user_id=#{user.id}: no safe sender for school_id=#{brand.school_id}")
         return false
@@ -85,6 +85,18 @@ class UserInviteEmailService
       brand.invite_subject
     end
 
+    def invite_sender(brand)
+      sender = brand.email_sender
+      return sender unless sender && brand.deployment? && brand.product_name != brand.name
+
+      address = Mail::Address.new(sender)
+      return sender unless address.display_name == brand.product_name
+
+      SchoolBranding.format_sender(brand.platform_name, address.address) || sender
+    rescue Mail::Field::ParseError
+      sender
+    end
+
     def provider_message_id(response)
       return response[:id] || response["id"] if response.respond_to?(:[])
       return response.id if response.respond_to?(:id)
@@ -127,8 +139,9 @@ class UserInviteEmailService
       else
         ""
       end
-      workspace = brand.footer_names.one? ? h(brand.name) : "#{h(brand.product_name)}, #{h(brand.name)}"
-      "added you as a <strong style=\"color: #0f172a;\">#{role}</strong>#{course_phrase} in #{workspace}'s learning workspace for lessons, feedback, and messages with your instructor."
+      workspace = "#{h(brand.name)}'s learning workspace"
+      workspace += " on #{h(brand.invite_product_name)}" if brand.invite_product_name != brand.name
+      "added you as a <strong style=\"color: #0f172a;\">#{role}</strong>#{course_phrase} in #{workspace} for lessons, feedback, and messages with your instructor."
     end
 
     # Email clients cannot load the app's web fonts; Georgia stands in for Newsreader.
@@ -151,7 +164,7 @@ class UserInviteEmailService
           <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>#{h(brand.product_name)} invitation</title>
+            <title>#{h(brand.invite_product_name)} invitation</title>
           </head>
           <body style="margin: 0; padding: 0; background-color: #faf7f0; font-family: Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #faf7f0;">
@@ -166,7 +179,7 @@ class UserInviteEmailService
                           #{h(brand.name)}
                         </p>
                         <h1 style="margin: 0; color: #0f172a; font-family: Newsreader, Georgia, 'Times New Roman', serif; font-size: 28px; line-height: 1.2; font-weight: 500;">
-                          You're invited to #{h(brand.product_name)}
+                          You're invited to #{h(brand.invite_product_name)}
                         </h1>
                         <p style="margin: 16px 0 0 0; font-size: 16px; line-height: 1.6; color: #475569;">
                           #{inviter} #{copy}
@@ -224,7 +237,7 @@ class UserInviteEmailService
                         <p style="margin: 16px 0 0 0; font-size: 12px; line-height: 1.6; color: #5f6b7f;">
                           Need help or need a new link? Email <a href="#{h(mailto(support_email))}" style="color: #842225; text-decoration: underline;">#{h(support_email)}</a>.<br>
                           If you were not expecting this invitation, you can ignore this email.<br>
-                          #{brand.footer_names.map { |part| h(part) }.join(" &middot; ")}
+                          #{brand.invite_footer_names.map { |part| h(part) }.join(" &middot; ")}
                         </p>
                       </td>
                     </tr>

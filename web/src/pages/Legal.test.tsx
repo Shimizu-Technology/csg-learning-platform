@@ -28,10 +28,10 @@ function pages() {
   return renderToStaticMarkup(<MemoryRouter><PrivacyPolicyPage /><TermsPage /><AccountDeletionPage /></MemoryRouter>)
 }
 
-it('renders CSG host legal copy and the home link for signed-out visitors', () => {
+it('renders platform legal copy and the home link for signed-out visitors', () => {
   const html = pages()
   expect(html).toContain('Back to home')
-  expect(html).toContain('Code School of Guam mobile app')
+  expect(html).toContain('Hafa Class for participating schools')
   expect(html).toContain('mailto:support@shimizu-technology.com')
 })
 

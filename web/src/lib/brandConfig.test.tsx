@@ -66,8 +66,9 @@ it('renders a component using build overrides', async () => {
   vi.stubEnv('VITE_PRODUCT_NAME', 'Example Learn')
   vi.stubEnv('VITE_SCHOOL_NAME', 'Example School')
   vi.resetModules()
+  const { publicBrand } = await import('./brand')
   const { BrandLink } = await import('../components/brand/PublicChrome')
-  const html = renderToStaticMarkup(<MemoryRouter><BrandLink /></MemoryRouter>)
+  const html = renderToStaticMarkup(<MemoryRouter><BrandLink displayBrand={publicBrand} /></MemoryRouter>)
   expect(html).toContain('Example Learn home')
   expect(html).toContain('Example School')
   expect(html).not.toContain('Code School of Guam')
@@ -90,7 +91,7 @@ it('keeps application brand literals in brand.ts (fixtures explicitly allowed)',
   }
   visit(root)
   const webRoot = resolve(root, '..')
-  for (const file of ['index.html', ...readdirSync(resolve(webRoot, 'brand-public')).map((name) => `brand-public/${name}`)]) {
+  for (const file of ['index.html', ...readdirSync(resolve(webRoot, 'brand-public'), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => resolve(entry.parentPath, entry.name))]) {
     if (/\bCode School\b|CSG Learn|codeschoolofguam\.com|codeschoolofguam@gmail\.com|\bGuam\b|\bguam\b|shimizu-technology\.com/.test(readFileSync(resolve(webRoot, file), 'utf8'))) offenders.push(file)
   }
   expect(offenders).toEqual([])

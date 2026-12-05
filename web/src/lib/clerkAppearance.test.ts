@@ -66,8 +66,8 @@ describe('Clerk appearance', () => {
   })
 
   it('titles the widget with the one product name', () => {
-    expect(clerkLocalization.signIn.start.title).toBe('Sign in to CSG Learn')
-    expect(clerkLocalization.signUp.start.title).toBe('Create your CSG Learn account')
+    expect(clerkLocalization.signIn.start.title).toBe('Sign in to Hafa Class')
+    expect(clerkLocalization.signUp.start.title).toBe('Create your Hafa Class account')
     expect(JSON.stringify(clerkLocalization)).not.toMatch(/Learning Platform|Learning Hub|CSG Connect/)
   })
 

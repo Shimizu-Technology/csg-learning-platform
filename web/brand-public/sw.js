@@ -3,15 +3,15 @@ const CACHE_NAME = neutral ? 'hafa-class-shell-v1' : 'csg-learn-shell-v4';
 const RUNTIME_CACHE = neutral ? 'hafa-class-runtime-v1' : 'csg-learn-runtime-v4';
 const OFFLINE_URL = neutral ? '/hafa-class/offline.html' : '/offline.html';
 const MANIFEST_URL = neutral ? '/hafa-class/manifest.json' : '/manifest.json';
-const PUSH_NAME = neutral ? 'Hafa Class' : '%%productName%%';
-const PUSH_ICON = neutral ? '/hafa-class/icon-192-PLACEHOLDER.png' : '/icon-192x192.png';
-const PUSH_BADGE = neutral ? '/hafa-class/icon-180-PLACEHOLDER.png' : '/icon-180x180.png';
+const PUSH_NAME = neutral ? '%%platformName%%' : '%%productName%%';
+const PUSH_ICON = neutral ? '/hafa-class/icon-192x192.png' : '/icon-192x192.png';
+const PUSH_BADGE = neutral ? '/hafa-class/icon-180x180.png' : '/icon-180x180.png';
 const APP_SHELL_ASSETS = [
   OFFLINE_URL,
   MANIFEST_URL,
   PUSH_ICON,
   ...(neutral
-    ? [PUSH_BADGE, '/hafa-class/icon-512-PLACEHOLDER.png']
+    ? [PUSH_BADGE, '/hafa-class/icon-512x512.png']
     : ['/icon-512x512.png', '/favicon-32x32.png']),
 ];
 

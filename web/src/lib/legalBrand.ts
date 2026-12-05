@@ -1,11 +1,11 @@
-import { hafaClassBrand, hostPublicBrand, publicBrand, type Brand } from './brand'
+import { hafaClassBrand, publicBrand, type Brand } from './brand'
 
 export function isNonCsgSchool(slug?: string | null) {
   return Boolean(slug && slug !== 'csg')
 }
 
 export function legalBrandForSchool(slug: string | null | undefined, schoolBrand: Readonly<Brand>): Readonly<Brand> {
-  if (!slug) return hostPublicBrand
+  if (!slug) return hafaClassBrand
   if (!isNonCsgSchool(slug)) return publicBrand
   return {
     ...schoolBrand,
