@@ -978,10 +978,13 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
       [...container.querySelectorAll('[data-grade-bar] [role="status"][aria-live="polite"]')][0]
     expect(liveStatus()).toBeTruthy()
     expect(liveStatus().textContent).toBe('')
+    expect(liveStatus().className).toContain('sr-only')
     await click('B')
     expect(liveStatus().textContent).toBe('Rate Correctness')
+    expect(liveStatus().className).toContain('max-w-full')
     await click('Meets')
     expect(liveStatus().textContent).toBe('All rubric items rated')
+    expect(liveStatus().className).toContain('sr-only')
   })
 
   it('collapses feedback tools behind a single mobile toggle, avoids chip truncation, and resets on navigation (B-P2-4)', async () => {

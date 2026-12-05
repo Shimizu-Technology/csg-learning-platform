@@ -8,6 +8,7 @@ import { api } from '../../lib/api'
 import { formatShortDateTime } from '../../lib/format'
 import { formatLessonTitle } from '../../lib/lessonTitle'
 import { Button } from '../ui/Button'
+import { RecordLink } from './RecordLink'
 import type { ActivityEvent, Submission } from '../../types/api'
 
 const categories = [
@@ -99,7 +100,13 @@ export function ActivityTimeline({ userId, cohortId, submissions }: {
           <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-ink-disabled" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">
-              {submission ? formatLessonTitle(submission.lesson_id, submission.lesson_title) : `${label}${event.record_label ? ` · ${event.record_label}` : ''}`}
+              {submission ? (
+                <RecordLink record={{ type: 'lesson', id: submission.lesson_id, cohortId }} variant="plain" touchTarget>
+                  {formatLessonTitle(submission.lesson_id, submission.lesson_title)}
+                </RecordLink>
+              ) : (
+                `${label}${event.record_label ? ` · ${event.record_label}` : ''}`
+              )}
             </p>
             <p className="mt-1 text-xs leading-5 tabular-nums text-ink-muted [overflow-wrap:anywhere]">
               {submission && `${submission.content_block_title} · Attempt ${submission.num_submissions} · ${label} · `}

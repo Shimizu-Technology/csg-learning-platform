@@ -178,7 +178,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
                   >
                     <span className="font-semibold text-ink">{result.author.full_name}</span>
                     <span className="ml-2 text-xs tabular-nums text-ink-muted">{formatTime(result.created_at)}</span>
-                    <span className="mt-1 block truncate text-xs text-ink-secondary">{messagePreview(result.body)}</span>
+                    <span className="mt-1 block truncate text-xs text-ink-secondary">{messagePreview(result.body, { codeFallback: false })}</span>
                   </RowButton>
                 ))}
               </div>

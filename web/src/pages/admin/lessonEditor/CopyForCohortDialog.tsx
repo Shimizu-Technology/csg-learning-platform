@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { CopyPlus, TriangleAlert } from 'lucide-react'
 import { api } from '../../../lib/api'
 import { Modal } from '../../../components/shared/Modal'
@@ -174,13 +175,22 @@ export function CopyForCohortAction({ curriculumId, cohorts, onCopied, variant =
   const reasonId = useId()
   if (cohorts.length === 0) return null
   const label = cohorts.length === 1 ? `Make a copy for ${cohorts[0].name}` : 'Make a copy for one cohort'
+  const dialog = (
+    <CopyForCohortDialog
+      open={open && !disabledReason}
+      onClose={() => setOpen(false)}
+      curriculumId={curriculumId}
+      cohorts={cohorts}
+      onCopied={async (copy) => { await onCopied(copy); setOpen(false) }}
+    />
+  )
   return (
     <div className={`flex flex-col items-start gap-1 ${className ?? ''}`}>
       <Button variant={variant} size="sm" disabled={Boolean(disabledReason)} aria-describedby={disabledReason ? reasonId : undefined} onClick={() => setOpen(true)}>
         <CopyPlus className="h-4 w-4" aria-hidden="true" />{label}
       </Button>
       {disabledReason && <p id={reasonId} className="text-xs">{disabledReason}</p>}
-      <CopyForCohortDialog open={open && !disabledReason} onClose={() => setOpen(false)} curriculumId={curriculumId} cohorts={cohorts} onCopied={async (copy) => { await onCopied(copy); setOpen(false) }} />
+      {typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog}
     </div>
   )
 }

@@ -49,7 +49,7 @@ export function StartFollowUpPlan({ enrollmentId, studentName, returnTo, activeP
       <form onSubmit={submit} className="space-y-4">
         <label className="block text-sm font-semibold">Next step<textarea required maxLength={2000} rows={4} className="app-control mt-2 w-full" value={summary} onChange={event => setSummary(event.target.value)} disabled={saving} /></label>
         <label className="block text-sm font-semibold">Next follow-up ({schoolTimeGenericLabel()})<input required type="datetime-local" className="app-control mt-2 w-full" value={followUp} onChange={event => setFollowUp(event.target.value)} disabled={saving} /></label>
-        <p className="text-sm text-ink-secondary">Schedule a follow-up with this student. Only staff can see the next step and date.</p>
+        <p className="text-sm text-ink-secondary">Create a staff-only follow-up reminder for this student. Only staff can see it; contact the student separately.</p>
         {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
         <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving || !summary.trim() || !followUp}>{saving ? 'Starting…' : 'Start follow-up plan'}</Button><Button type="button" variant="secondary" disabled={saving} onClick={() => void close()}>Cancel</Button></div>
       </form>

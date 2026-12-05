@@ -1153,13 +1153,19 @@ export function SubmissionReviewPanel({
                 Suggested from rubric
               </span>
             )}
-            <div role="status" aria-live="polite" aria-atomic="true" id={rubricReminderId} className="empty:absolute">
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              id={rubricReminderId}
+              className={firstUnrated ? 'min-w-0 max-w-full' : 'sr-only'}
+            >
               {firstUnrated ? (
-                <Button variant="quiet" size="sm" className="bg-surface-sunken text-left [overflow-wrap:anywhere]" onClick={focusUnratedCriterion}>
+                <Button variant="quiet" size="sm" className="max-w-full bg-surface-sunken text-left [overflow-wrap:anywhere]" onClick={focusUnratedCriterion}>
                   Rate {firstUnrated.title}
                 </Button>
               ) : Boolean(submission.rubric?.criteria.length) && selectedGrade && selectedGrade !== 'R' ? (
-                <span className="sr-only">All rubric items rated</span>
+                <span>All rubric items rated</span>
               ) : null}
             </div>
             <Button
