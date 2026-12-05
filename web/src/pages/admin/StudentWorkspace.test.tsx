@@ -620,6 +620,7 @@ it('opens a Curriculum lesson\'s Work for the same enrollment, clears it, and Ba
   expect(router.state.location.pathname + router.state.location.search).toBe('/admin/cohorts/1/students/6/work?lesson=4')
   const workHeading = () => [...container.querySelectorAll('h2')].map((heading) => heading.textContent).find((text) => text?.includes('ubmitted work'))
   expect(workHeading()).toBe('Submitted work: 4 · Shared lesson')
+  expect(container.querySelector('h2 a[href*="/admin/lessons/4"]')?.textContent).toBe('4 · Shared lesson')
   expect(container.querySelector('a[href*="/submissions/21"]')).toBeTruthy()
   expect(container.querySelector('a[href*="/submissions/23"]')).toBeNull()
   const clear = [...container.querySelectorAll('a')].find((item) => item.textContent === 'All submitted work')!

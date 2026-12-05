@@ -2,6 +2,7 @@ import { ChevronRight, FileCheck2 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../../../components/shared/EmptyState'
 import { LessonTitle } from '../../../components/shared/LessonTitle'
+import { RecordLink } from '../../../components/shared/RecordLink'
 import { LinkButton } from '../../../components/ui/Button'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { formatShortDateTime } from '../../../lib/format'
@@ -61,7 +62,9 @@ export function WorkTab({
           {lesson && (
             <>
               {': '}
-              <LessonTitle id={lesson.lesson_id}>{lesson.lesson_title}</LessonTitle>
+              <RecordLink record={{ type: 'lesson', id: lesson.lesson_id, cohortId }} variant="plain" touchTarget>
+                <LessonTitle id={lesson.lesson_id}>{lesson.lesson_title}</LessonTitle>
+              </RecordLink>
             </>
           )}
         </h2>
