@@ -299,7 +299,7 @@ it('offers distinct lesson and exercise contexts, including code challenges', as
   const page = await render(value)
   try {
     const contexts = JSON.parse(page.host.querySelector('[data-contexts]')!.getAttribute('data-contexts')!)
-    expect(contexts).toEqual([{ type: 'lesson', id: 2, label: 'Lesson: Loops' }, { type: 'exercise', id: 7, label: 'Exercise 1: Loops' }, { type: 'exercise', id: 8, label: 'Exercise 2: Loop more' }])
+    expect(contexts).toEqual([{ type: 'lesson', id: 2, label: 'Lesson: 2 · Loops' }, { type: 'exercise', id: 7, label: 'Exercise 1: Loops' }, { type: 'exercise', id: 8, label: 'Exercise 2: Loop more' }])
   } finally { await page.close() }
 })
 
