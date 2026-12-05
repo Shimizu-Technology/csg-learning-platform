@@ -21,7 +21,7 @@ module CohortEmails
       @curriculum = Curriculum.create!(school_id: @school.id, name: "Attempt curriculum")
       @cohort = Cohort.create!(school_id: @school.id, curriculum: @curriculum, name: "Attempt cohort", start_date: Date.current)
       @occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort, template_key: "welcome",
-        occurrence_key: "entry:welcome", source_kind: "manual", source_key: "request",
+        occurrence_key: "entry:welcome", sequence_entry_key: "welcome", source_kind: "manual", source_key: "request",
         activation_version: @setting.cohort_email_activation_version, state: "active",
         message_snapshot: { "rules" => { "category" => "required_logistics" } })
       @recipient = User.create!(email: "attempt-deadlines@example.test", clerk_id: "attempt-deadlines")
@@ -30,6 +30,7 @@ module CohortEmails
         dispatch_timing: { "send_zone" => "UTC", "local_target_date" => "2027-03-15", "first_eligible_utc_at" => @now.iso8601,
           "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
       @transport = Object.new
+      @transport.define_singleton_method(:post!) { |*, **| raise "unexpected transport" }
       @service = DeliveryAttempt.new(transport: @transport, clock: -> { @now })
     end
 
@@ -82,6 +83,7 @@ module CohortEmails
     end
 
     test "timeout permits identical replay on a later tick and quarantines it after the safe deadline" do
+      approve_message("same copy")
       body = %({ "text" : "Håfa" }\n)
       request_queue = @requests
       @transport.define_singleton_method(:post!) do |attempt, quiet_window:|
@@ -94,12 +96,17 @@ module CohortEmails
       assert_equal "retryable_uncertain", @delivery.state
       assert_nil @delivery.provider_id
       deadline = @delivery.replay_deadline_at
+      identity = @delivery.values_at(:id, :occurrence_id, :recipient_key, :first_attempted_at, :attempt_approval_digest)
+      old_revision_id = @occurrence.schedule_revision_id
+      approve_message("same copy")
+      refute_equal old_revision_id, @occurrence.schedule_revision_id
 
       @now = @delivery.next_eligible_at
       assert_nil send_attempt('{"replacement":"never used"}')
       @delivery.reload
       assert_equal 2, @delivery.attempt_number
       assert_equal deadline, @delivery.replay_deadline_at
+      assert_equal identity, @delivery.values_at(:id, :occurrence_id, :recipient_key, :first_attempted_at, :attempt_approval_digest)
       assert_equal [ body, body ], 2.times.map { @requests.pop(true) }
       assert_equal "retryable_uncertain", @delivery.state
 
@@ -111,6 +118,89 @@ module CohortEmails
       assert_equal "replay_deadline_expired", @delivery.reason_code
       assert_nil @delivery.replay_body
       assert_equal "required_mail_uncertain", attention.reason_code
+    end
+
+    [ true, false ].each do |required|
+      test "timeout attention follows the original resolved variant when required is #{required}" do
+        original = required ? "required_logistics" : "optional"
+        replacement = required ? "optional" : "required_logistics"
+        approve_message("original", variant_category: original, category: replacement)
+        @delivery.update!(variant_key: "selected", resolved_cutoff_at: @now + 30.seconds)
+        @transport.stub(:post!, ->(*, **) {
+          approve_message("replacement", variant_category: replacement, category: original)
+          raise Transport::DeadlineExceeded
+        }) { assert_nil send_attempt }
+
+        assert_quarantined
+        items = CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+        assert_equal(required ? [ "required_mail_uncertain" ] : [], items.pluck(:reason_code))
+      end
+    end
+
+    [ :timeout, :expired_lease ].each do |interruption|
+      test "reapproval fences old and replacement bytes after #{interruption}" do
+        approve_message("original")
+        result = @transport.stub(:post!, ->(attempt, quiet_window:) {
+          assert_equal '{"copy":"old"}', attempt.reload.replay_body
+          assert_equal true, attempt.attempt_required_logistics
+          approve_message("replacement", category: "optional")
+          raise Transport::DeadlineExceeded if interruption == :timeout
+          :receipt
+        }) { send_attempt('{"copy":"old"}') }
+        assert_equal :receipt, result.response if interruption == :expired_lease
+        @delivery.reload
+        @now = @delivery.next_eligible_at || @delivery.attempt_lease_expires_at
+        first_attempt = @delivery.first_attempted_at
+        deadline = @delivery.replay_deadline_at
+        lease_delivery
+
+        @transport.stub(:post!, ->(*, **) { flunk "reapproval must prevent a second transport" }) do
+          assert_nil @service.call(@delivery, body: '{"copy":"replacement"}', queue_token: @delivery.queue_lease_token) { true }
+        end
+
+        assert_quarantined
+        assert_equal "reapproval_after_ambiguous_attempt", @delivery.reason_code
+        assert_equal "required_mail_uncertain", attention.reason_code
+        assert_equal [ first_attempt, deadline, 1 ], @delivery.values_at(:first_attempted_at, :replay_deadline_at, :attempt_number)
+      end
+    end
+
+    test "unchanged approved copy cannot replay across activation versions" do
+      approve_message("same copy")
+      @transport.stub(:post!, ->(*, **) { raise Transport::DeadlineExceeded }) { assert_nil send_attempt }
+      @now = @delivery.reload.next_eligible_at
+      @setting.update!(cohort_email_activation_version: @setting.cohort_email_activation_version + 1)
+      approve_message("same copy")
+
+      assert_nil send_attempt
+      assert_quarantined
+      assert_equal 1, @delivery.attempt_number
+    end
+
+    test "a legacy expired authorization with no binding cannot replay" do
+      expired_authorization
+      lease_delivery
+
+      assert_nil claim_leased_delivery
+      assert_quarantined
+      assert_equal 1, @delivery.attempt_number
+      assert_nil @delivery.attempt_approval_digest
+    end
+
+    test "manual replay requires the current approved bytes and releases a proven unstarted lease on mismatch" do
+      @transport.stub(:post!, ->(*, **) { raise Transport::NotStarted }) do
+        assert_nil send_attempt
+      end
+      first = @delivery.reload.values_at(:first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
+      lease_delivery
+
+      assert_nil @service.call(@delivery, body: '{"copy":"replacement"}', queue_token: @delivery.queue_lease_token) { true }
+
+      assert_equal [ "review_required", "reapproval_required", false, 1, nil ],
+        @delivery.reload.values_at(:state, :reason_code, :ever_ambiguous, :attempt_number, :replay_body)
+      assert_equal first, @delivery.values_at(:first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
+      assert_queue_released
+      assert_empty CohortEmailAttentionItem.where(recipient_delivery: @delivery)
     end
 
     test "a timeout with no valid retry tick stays uncertain and moves to attention" do
@@ -386,6 +476,21 @@ module CohortEmails
     end
 
     private
+
+    # Reproduce the persisted approval swap that can occur during committed transport.
+    def approve_message(copy, category: "required_logistics", variant_category: nil)
+      revision = @occurrence.schedule_revision
+      revision&.update!(superseded_at: @now)
+      number = (revision&.revision || 0) + 1
+      rules = { "category" => category }
+      rules["variants"] = [ { "key" => "selected", "category" => variant_category } ] if variant_category
+      snapshot = { "message_digest" => Digest::SHA256.hexdigest(copy), "rules" => rules }
+      revision = CohortEmailScheduleRevision.create!(school: @school, cohort: @cohort, revision: number,
+        activation_version: @setting.cohort_email_activation_version, approved_at: @now,
+        approval_seq: number, epoch_first_approval_seq: 1, draft_fingerprint: "stub")
+      @occurrence.update!(source_kind: "fixed_schedule", schedule_revision: revision, message_snapshot: snapshot,
+        activation_version: revision.activation_version)
+    end
 
     def lease_delivery
       @delivery.update!(queue_lease_token: SecureRandom.uuid, queue_lease_expires_at: @now + 1.day)

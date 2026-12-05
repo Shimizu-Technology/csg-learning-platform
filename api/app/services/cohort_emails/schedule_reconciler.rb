@@ -244,12 +244,11 @@ module CohortEmails
     end
 
     def quarantine(delivery, plan)
-      occurrence, prior, entry = plan.values_at(:occurrence, :prior, :entry)
-      snapshot = prior || occurrence.message_snapshot.presence || entry
+      occurrence = plan.fetch(:occurrence)
       delivery.update!(state: "uncertain", reason_code: "reapproval_after_ambiguous_attempt", settled_at: @now,
         replay_body: nil, queue_lease_token: nil, queue_lease_expires_at: nil)
       resolve_review(occurrence:, delivery:, code: "no_longer_applicable")
-      if required?(snapshot, delivery.variant_key) && plan[:reason] != "not_eligible_for_email" && !excluded?(delivery)
+      if delivery.attempt_required_logistics != false && plan[:reason] != "not_eligible_for_email" && !excluded?(delivery)
         @attention << { occurrence:, recipient_delivery_id: delivery.id, reason_code: "required_mail_uncertain" }
       end
     end

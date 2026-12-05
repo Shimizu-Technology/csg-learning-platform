@@ -215,6 +215,8 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       approve(read)
       occurrence = fixed_occurrence
       attempted = attempted_delivery(occurrence, "retryable_uncertain", replay_body: '{"example":"old copy"}')
+      optional = attempted_delivery(occurrence, "retryable_uncertain", replay_body: '{"example":"old optional copy"}',
+        attempt_required_logistics: false)
       evidence = attempted.attributes.slice("id", "recipient_key", "occurrence_id", "variant_key", "dispatch_timing",
         "next_eligible_at", "resolved_cutoff_at", "first_attempted_at", "replay_deadline_at", "attempt_number", "attempt_token", "ever_ambiguous")
       updated = version(number: 2, body: "New copy")
@@ -229,6 +231,8 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       assert_equal evidence, attempted.attributes.slice(*evidence.keys)
       assert_equal updated.id, occurrence.reload.template_version_id
       assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: attempted.id, reason_code: "required_mail_uncertain")
+      assert_equal "uncertain", optional.reload.state
+      refute CohortEmailAttentionItem.exists?(recipient_delivery_id: optional.id)
     end
   end
 

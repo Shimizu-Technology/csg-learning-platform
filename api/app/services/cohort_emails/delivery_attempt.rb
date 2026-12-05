@@ -83,8 +83,10 @@ module CohortEmails
           next unless window_open?(delivery, now, quiet_window)
           next unless authorize.call(delivery, locks)
 
-          request = delivery.first_attempted_at ? delivery.replay_body : body
-          next if request.blank?
+          replay = delivery.first_attempted_at || delivery.attempt_number.positive? ||
+            delivery.ever_ambiguous? || delivery.replay_body.present?
+          approval_digest = approval_digest(occurrence, delivery)
+          required = required_by_snapshot?(occurrence, delivery)
 
           now = @clock.call
           if (reason = elapsed_deadline(delivery, now))
@@ -93,10 +95,19 @@ module CohortEmails
           end
           next unless window_open?(delivery, now, quiet_window)
 
+          if replay && !replay_allowed?(delivery, occurrence, approval_digest, required, body)
+            reject_replay(delivery, now)
+            next
+          end
+
+          request = replay ? delivery.replay_body : body
+          next if request.blank?
+
           deadline = delivery.replay_deadline_at || now + 23.hours
           delivery.update!(state: "authorized", reason_code: nil, attempt_token: SecureRandom.uuid,
             attempt_number: delivery.attempt_number + 1, first_attempted_at: delivery.first_attempted_at || now,
             replay_body: request, replay_deadline_at: deadline, attempt_lease_expires_at: [ now + 2.minutes, deadline ].min,
+            attempt_approval_digest: approval_digest, attempt_required_logistics: required,
             queue_lease_token: nil, queue_lease_expires_at: nil)
           [ delivery, quiet_window ]
         end
@@ -210,8 +221,53 @@ module CohortEmails
         recipient_delivery_id: delivery.id)
     end
 
+    def approved_message_digest(occurrence)
+      return unless occurrence.schedule_revision_id && occurrence.source_kind.in?(%w[fixed_schedule event_trigger])
+
+      digest = occurrence.message_snapshot["message_digest"]
+      digest if digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/)
+    end
+
+    def approval_digest(occurrence, delivery)
+      message = approved_message_digest(occurrence)
+      identity = if message
+        [ "approved-message", message ]
+      else
+        # Manual and older snapshots may not attest to the rendered copy. Bind
+        # their exact snapshot and require the current caller to supply the same bytes.
+        [ "snapshot", occurrence.schedule_revision_id, occurrence.template_version_id, occurrence.message_snapshot ]
+      end
+      Digest::SHA256.hexdigest(JSON.generate([ occurrence.activation_version, delivery.variant_key, identity ]))
+    end
+
+    def replay_allowed?(delivery, occurrence, approval_digest, required, body)
+      delivery.first_attempted_at && delivery.replay_body.present? &&
+        delivery.attempt_approval_digest == approval_digest && delivery.attempt_required_logistics == required &&
+        (approved_message_digest(occurrence) || delivery.replay_body.b == body&.b)
+    end
+
+    def reject_replay(delivery, now)
+      if delivery.ever_ambiguous?
+        finish(delivery, now, "reapproval_after_ambiguous_attempt")
+      else
+        delivery.update!(state: "review_required", reason_code: "reapproval_required", replay_body: nil,
+          next_eligible_at: nil, queue_lease_token: nil, queue_lease_expires_at: nil,
+          attempt_token: nil, attempt_lease_expires_at: nil)
+      end
+    end
+
     def required?(delivery)
-      rules = delivery.occurrence.message_snapshot["rules"]
+      # Legacy attempts have no trustworthy category. Treat them conservatively
+      # as potentially required, independent of any replacement rules.
+      if delivery.first_attempted_at || delivery.attempt_number.positive? || delivery.ever_ambiguous?
+        delivery.attempt_required_logistics != false
+      else
+        required_by_snapshot?(delivery.occurrence, delivery)
+      end
+    end
+
+    def required_by_snapshot?(occurrence, delivery)
+      rules = occurrence.message_snapshot["rules"]
       variant = rules&.fetch("variants", [])&.find { |item| item["key"] == delivery.variant_key }
       (variant || rules)&.fetch("category") == "required_logistics"
     end
