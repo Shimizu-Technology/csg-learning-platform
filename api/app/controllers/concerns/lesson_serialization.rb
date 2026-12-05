@@ -6,13 +6,19 @@ module LessonSerialization
 
   private
 
-  def lesson_json(lesson, include_content: false, progress_map: {}, submission_map: {}, knowledge_check_attempt_map: {}, student_preview: false, preview_cohort: nil)
+  def lesson_json(lesson, include_content: false, progress_map: {}, submission_map: {}, knowledge_check_attempt_map: {}, student_preview: false, preview_cohort: nil, preview_enrollment: nil, learner_progress: nil, preview_available: true)
     requires_github = false
     context = current_school_context
     staff_viewer = current_school_staff? && !student_preview
     student_viewer = current_school_role == "student"
+    active_enrollment = if student_viewer
+      @lesson_enrollment || fallback_lesson_enrollment(lesson, context)
+    elsif student_preview && preview_enrollment
+      preview_enrollment
+    end
     curriculum_id = lesson.curriculum_module.curriculum_id
     lesson_blocks = scoped_blocks_for_serialization(lesson, context)
+    visible_blocks = student_preview && preview_enrollment && !preview_available ? [] : lesson_blocks
     json = {
       id: lesson.id,
       curriculum_id: curriculum_id,
@@ -25,26 +31,23 @@ module LessonSerialization
       published: lesson.published?,
       archived_at: lesson.archived_at,
       updated_at: lesson.updated_at.iso8601(6),
-      content_blocks_count: lesson_blocks.size
+      content_blocks_count: visible_blocks.size
     }
 
     json[:objectives] = objective_json(lesson, include_inactive: staff_viewer)
 
-    if student_viewer
-      enrollment = @lesson_enrollment || fallback_lesson_enrollment(lesson, context)
-      if enrollment
-        cohort = enrollment.cohort
-        json[:required] = enrollment.lesson_required?(lesson)
-        json[:cohort_id] = cohort.id
-        json[:capabilities] = EnrollmentCapabilities.for(enrollment, context: context)
-        mod_gh = (cohort.settings || {}).dig("module_github_config", lesson.module_id.to_s) || {}
-        requires_github = mod_gh["requires_github"] || false
-        json[:requires_github] = requires_github
-        json[:repository_name] = mod_gh["repository_name"].presence || cohort.repository_name
-        submission_window = SubmissionWindowStatus.for_lesson(cohort: cohort, lesson: lesson, enrollment: enrollment)
-        json[:submission_window] = submission_window
-        json[:show_personal_deadline] = !submission_window[:submissions_closed] if submission_window[:submissions_close_at].present?
-      end
+    if active_enrollment
+      cohort = active_enrollment.cohort
+      json[:required] = active_enrollment.lesson_required?(lesson)
+      json[:cohort_id] = cohort.id
+      json[:capabilities] = EnrollmentCapabilities.for(active_enrollment, context: context)
+      mod_gh = (cohort.settings || {}).dig("module_github_config", lesson.module_id.to_s) || {}
+      requires_github = mod_gh["requires_github"] || false
+      json[:requires_github] = requires_github
+      json[:repository_name] = mod_gh["repository_name"].presence || cohort.repository_name
+      submission_window = SubmissionWindowStatus.for_lesson(cohort: cohort, lesson: lesson, enrollment: active_enrollment)
+      json[:submission_window] = submission_window
+      json[:show_personal_deadline] = !submission_window[:submissions_closed] if submission_window[:submissions_close_at].present?
     elsif student_preview && preview_cohort
       json[:cohort_id] = preview_cohort.id
       mod_gh = (preview_cohort.settings || {}).dig("module_github_config", lesson.module_id.to_s) || {}
@@ -53,15 +56,15 @@ module LessonSerialization
       json[:repository_name] = mod_gh["repository_name"].presence || preview_cohort.repository_name
     end
 
-    feature_cohort = @lesson_enrollment&.cohort || (student_preview ? preview_cohort : nil)
+    feature_cohort = active_enrollment&.cohort || (student_preview ? preview_cohort : nil)
     feature_school = context ? FeatureSwitches.for_setting(current_school_setting) : nil
     json[:requires_submission] = lesson.effective_requires_submission(requires_github: requires_github, feature_cohort: feature_cohort)
     json[:submission_type] = lesson.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
 
     if include_content
       json[:video_layout] = lesson.video_layout unless lesson.video_layout == "stacked"
-      if student_viewer && @lesson_enrollment && FeatureSwitches.for(cohort: @lesson_enrollment.cohort, school: feature_school)["recordings"] == true
-        recordings = attached_recordings_json(lesson, @lesson_enrollment)
+      if active_enrollment && preview_available && FeatureSwitches.for(cohort: active_enrollment.cohort, school: feature_school)["recordings"] == true
+        recordings = attached_recordings_json(lesson, active_enrollment)
         json[:attached_recordings] = recordings if recordings.any?
       end
       # Staff see attempt counts from the cohorts they may see (StaffCohortScope); nil counts every attempt.
@@ -69,7 +72,7 @@ module LessonSerialization
       completion_block_ids = lesson.completion_block_ids.to_set
       lesson_alignments = scoped_alignments_for_serialization(lesson, context)
       knowledge_checks_enabled = staff_viewer || FeatureSwitches.for(cohort: feature_cohort, school: feature_school)["knowledge_checks"]
-      json[:content_blocks] = lesson_blocks.map { |cb|
+      json[:content_blocks] = visible_blocks.map { |cb|
         submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
         check = cb.knowledge_check
         check = nil if context && check && !(context.owns?(check) && check.curriculum_id == curriculum_id)
@@ -135,7 +138,7 @@ module LessonSerialization
           block[:submissions] = submission_map[cb.id].map { |s|
             {
               id: s.id,
-              submission_type: s.submission_type.presence || cb.effective_submission_type(requires_github: requires_github, feature_cohort: @lesson_enrollment&.cohort),
+              submission_type: s.submission_type.presence || cb.effective_submission_type(requires_github: requires_github, feature_cohort: active_enrollment&.cohort),
               text: s.text,
               grade: s.grade,
               feedback: s.feedback,
@@ -167,7 +170,7 @@ module LessonSerialization
       if current_index && !staff_viewer
         # The outline's previous and next lessons the learner can open,
         # and where the lesson stands, from the one shared definition.
-        progress = @lesson_enrollment && LearnerProgress.new(@lesson_enrollment)
+        progress = active_enrollment && (learner_progress || LearnerProgress.new(active_enrollment, school_features: feature_school))
         if progress
           available_siblings = progress.content.lessons_for(lesson.curriculum_module).select { |l| progress.available?(l) }
           avail_index = available_siblings.index { |l| l.id == lesson.id }
@@ -175,7 +178,7 @@ module LessonSerialization
           next_lesson = avail_index && avail_index < available_siblings.size - 1 ? available_siblings[avail_index + 1] : nil
           current = progress.lessons.find { |l| l.id == lesson.id }
           current_progress = current && progress.lesson_progress(current)
-          json[:learner_status] = current_progress&.status
+          json[:learner_status] = current_progress.status if current_progress&.status
           # Handed-in steps (done or waiting for review) out of the lesson's
           # steps: the count Today and Learn show for this lesson.
           json[:completed_blocks] = current_progress&.completed_blocks
@@ -188,8 +191,8 @@ module LessonSerialization
               source = current&.content_blocks&.find { |item| item.id == block[:id] }
               block[:learner_state] = progress.block_state(source) if source
             end
-            json[:outline] = CourseOutline.new(@lesson_enrollment, progress: progress).call
-            json[:instructor] = serialized_lesson_instructor(@lesson_enrollment.cohort, context)
+            json[:outline] = CourseOutline.new(active_enrollment, progress: progress).call
+            json[:instructor] = serialized_lesson_instructor(active_enrollment.cohort, context, learner_user_id: active_enrollment.user_id)
           end
         else
           prev_lesson = nil
@@ -240,7 +243,7 @@ module LessonSerialization
     scope.order(enrolled_at: :desc, id: :desc).first
   end
 
-  def serialized_lesson_instructor(cohort, context)
+  def serialized_lesson_instructor(cohort, context, learner_user_id: current_user.id)
     instructor = if context
       (cohort.valid_support_instructor? ? cohort.support_instructor : nil) ||
         cohort.current_instructor_assignments(context: context).includes(:user).order(:user_id).first&.user
@@ -248,7 +251,7 @@ module LessonSerialization
       cohort.support_instructor || cohort.instructors.not_archived.order(:id).first
     end
     return nil unless instructor
-    return nil if UserBlock.between(current_user.id, [ instructor.id ]).exists?
+    return nil if UserBlock.between(learner_user_id, [ instructor.id ]).exists?
 
     role = context ? "instructor" : instructor.role
     { id: instructor.id, full_name: instructor.full_name, role: role, avatar_url: instructor.avatar_url }
@@ -260,7 +263,7 @@ module LessonSerialization
       .select { |recording| enrollment.recording_available_for_read?(recording) }
     return [] if recordings.empty?
 
-    progress = current_user.watch_progresses.where(recording_id: recordings.map(&:id)).index_by(&:recording_id)
+    progress = enrollment.user.watch_progresses.where(recording_id: recordings.map(&:id)).index_by(&:recording_id)
     recordings.map do |recording|
       watched = progress[recording.id]
       {

@@ -915,8 +915,18 @@ export const api = {
   getWeeklyPlan: (cohortId?: number) =>
     fetchApi<WeeklyPlanResponse>(`/api/v1/weekly_plan${queryString({ cohort_id: cohortId })}`),
   /** Learn's course outline (redesigned student experience). Staff pass `studentId` to view one enrolled learner's. */
-  getCourseOutline: (cohortId?: number | null, studentId?: number | null) =>
-    fetchApi<CourseOutlineResponse>(`/api/v1/course_outline${queryString({ cohort_id: cohortId, student_id: studentId })}`),
+  getCourseOutline: (
+    cohortId?: number | null,
+    studentId?: number | null,
+    options?: { includeUnassigned?: boolean },
+  ) =>
+    fetchApi<CourseOutlineResponse>(
+      `/api/v1/course_outline${queryString({
+        cohort_id: cohortId,
+        student_id: studentId,
+        include_unassigned: options?.includeUnassigned ? 'true' : undefined,
+      })}`,
+    ),
   /** My work: the learner's own redos, work waiting for review and graded work in one cohort. */
   getMyWork: (cohortId?: number | null) =>
     fetchApi<MyWorkResponse>(`/api/v1/my_work${queryString({ cohort_id: cohortId })}`),
@@ -1383,10 +1393,11 @@ export const api = {
     fetchApi<ModuleResponse>(`/api/v1/modules/${id}${queryString({ cohort_id: cohortId })}`),
 
   // Lessons
-  getLesson: (id: number, cohortId?: number, options?: { view?: 'student' }) => {
-    const view = schoolAuthoringActive ? options?.view : undefined;
+  getLesson: (id: number, cohortId?: number, options?: { view?: 'student'; studentId?: number | null }) => {
+    const view = options?.view === 'student' && (schoolAuthoringActive || options.studentId) ? 'student' : undefined;
+    const student_id = view === 'student' && options?.studentId ? options.studentId : undefined;
     return fetchApi<LessonResponse>(
-      `/api/v1/lessons/${id}${queryString({ cohort_id: cohortId, view })}`,
+      `/api/v1/lessons/${id}${queryString({ cohort_id: cohortId, view, student_id })}`,
       view === 'student' ? { cache: 'no-store' } : {},
     );
   },

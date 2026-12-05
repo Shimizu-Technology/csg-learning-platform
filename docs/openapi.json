@@ -34594,6 +34594,10 @@
           },
           "submission_window": {
             "$ref": "#/components/schemas/SubmissionWindowStatus"
+          },
+          "assigned": {
+            "type": "boolean",
+            "description": "Present on staff course outline reads with include_unassigned=true. False when the lesson is in the cohort curriculum but not assigned to this learner."
           }
         },
         "required": [
@@ -34687,6 +34691,10 @@
           },
           "submission_window": {
             "$ref": "#/components/schemas/SubmissionWindowStatus"
+          },
+          "assigned": {
+            "type": "boolean",
+            "description": "Present on staff course outline reads with include_unassigned=true. False when the lesson is in the cohort curriculum but not assigned to this learner."
           }
         },
         "required": [

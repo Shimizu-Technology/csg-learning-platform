@@ -22,24 +22,31 @@
 # Queries: LearnerProgress's fixed set plus none per lesson, so the outline
 # costs the same for 6 lessons or 600.
 class CourseOutline
-  def initialize(enrollment, progress: nil, now: Time.current)
+  def initialize(enrollment, progress: nil, now: Time.current, include_unassigned: false, context: nil)
     @enrollment = enrollment
     @cohort = enrollment.cohort
+    @now = now
     @progress = progress || LearnerProgress.new(enrollment, now: now)
     @content = @progress.content
     @today = @progress.today
+    @include_unassigned = include_unassigned
+    @context = context
   end
 
   def call
-    numbers = @progress.lessons.each_with_index.to_h { |lesson, index| [ lesson.id, index + 1 ] }
+    @assigned_ids = @progress.lessons.map(&:id).to_set
+    listed_modules = outline_modules
+    listed_lessons = listed_modules.flat_map { |mod| lessons_for_module(mod) }
+    numbers = listed_lessons.each_with_index.to_h { |lesson, index| [ lesson.id, index + 1 ] }
     redo_blocks = @progress.redo_submissions.reverse.to_h { |submission| [ submission.content_block.lesson_id, submission.content_block_id ] }
     read_only = !@enrollment.active?
     next_lesson = read_only || library? ? nil : @progress.next_lesson
-    modules = @content.modules.each_with_index.map do |mod, index|
+    modules = listed_modules.each_with_index.map do |mod, index|
       module_json(mod, index + 1, numbers, redo_blocks, next_lesson)
     end
     groups = modules.flat_map { |mod| mod[:groups] }
     lessons = groups.flat_map { |group| group[:lessons] }
+    assigned_lessons = @include_unassigned ? lessons.select { |lesson| lesson[:assigned] != false } : lessons
     current = groups.find { |group| group[:current] }
     # This week: the program week that opened most recently, across the course. Paused learners aren't on the schedule.
     if program? && !read_only
@@ -56,10 +63,10 @@ class CourseOutline
       read_only: read_only,
       counts: library? ? nil : @progress.overall.slice(:completed_lessons, :total_lessons),
       course_week: course_week,
-      lesson_count: lessons.size,
-      next_lesson: next_lesson && lessons.find { |lesson| lesson[:id] == next_lesson.id }&.merge(module_id: next_lesson.module_id, group_key: current&.dig(:key)),
+      lesson_count: assigned_lessons.size,
+      next_lesson: next_lesson && assigned_lessons.find { |lesson| lesson[:id] == next_lesson.id }&.merge(module_id: next_lesson.module_id, group_key: current&.dig(:key)),
       current_group_key: current&.dig(:key),
-      filters: { todo: lessons.count { |lesson| lesson[:todo] }, redo: library? ? 0 : lessons.count { |lesson| lesson[:status] == LearnerProgress::Status::REDO } },
+      filters: { todo: assigned_lessons.count { |lesson| lesson[:todo] }, redo: library? ? 0 : assigned_lessons.count { |lesson| lesson[:status] == LearnerProgress::Status::REDO } },
       modules: modules
     }.tap do |json|
       # Personal pace (W9.1): the learner's own dates. Only those cohorts get the key.
@@ -102,30 +109,64 @@ class CourseOutline
 
   def program? = mode == "program"
 
+  def outline_modules
+    return @content.modules unless @include_unassigned
+
+    mods = @cohort.curriculum.modules.sort_by(&:position)
+    mods = mods.select { |mod| @context.owns?(mod) } if @context
+    mods.select { |mod| lessons_for_module(mod).any? }
+  end
+
+  def lessons_for_module(mod)
+    return @content.lessons_for(mod) unless @include_unassigned
+
+    lessons = mod.lessons.to_a
+    lessons = lessons.select { |lesson| @context.owns?(lesson) } if @context
+    lessons
+  end
+
+  def entry_for_lesson(lesson)
+    return @progress.lesson_progress(lesson) if !@include_unassigned || @assigned_ids.include?(lesson.id)
+
+    LearnerProgress::LessonProgress.new(
+      lesson: lesson,
+      status: LearnerProgress::Status::UPCOMING,
+      review_status: nil,
+      available: false,
+      required: @progress.required?(lesson),
+      completed: false,
+      completed_blocks: 0,
+      total_blocks: 0,
+      submission_window: nil
+    )
+  end
+
   def module_json(mod, number, numbers, redo_blocks, next_lesson)
-    entries = @content.lessons_for(mod).map { |lesson| @progress.lesson_progress(lesson) }
+    entries = lessons_for_module(mod).map { |lesson| entry_for_lesson(lesson) }
     grouped = entries.group_by { |entry| CourseWeeks.number(mod, entry.lesson) }
     grouped = { 1 => entries } if !program? && grouped.size < 2
     groups = grouped.sort.each_with_index.map do |(week, items), index|
+      assigned_items = @include_unassigned ? items.select { |entry| @assigned_ids.include?(entry.lesson.id) } : items
       lessons = items.map { |entry| lesson_json(entry, numbers, redo_blocks) }
       {
         key: "m#{mod.id}-#{index + 1}",
         label: group_label(week, index, grouped.size, lessons),
         week: program? ? week : nil,
-        opens_on: program? || personal_pace? ? opens_on(items) : nil,
-        available: items.any?(&:available),
-        current: next_lesson.present? && items.any? { |entry| entry.lesson.id == next_lesson.id },
+        opens_on: program? || personal_pace? ? opens_on(assigned_items) : nil,
+        available: assigned_items.any?(&:available),
+        current: next_lesson.present? && assigned_items.any? { |entry| entry.lesson.id == next_lesson.id },
         this_week: false,
-        counts: library? ? nil : counts(items),
+        counts: library? ? nil : counts(assigned_items),
         lessons: lessons
       }
     end
+    assigned_entries = @include_unassigned ? entries.select { |entry| @assigned_ids.include?(entry.lesson.id) } : entries
     {
       id: mod.id,
       name: mod.name,
       number: number,
-      available: entries.any?(&:available),
-      counts: library? ? nil : counts(entries),
+      available: assigned_entries.any?(&:available),
+      counts: library? ? nil : counts(assigned_entries),
       groups: groups
     }
   end
@@ -142,6 +183,7 @@ class CourseOutline
 
   def lesson_json(entry, numbers, redo_blocks)
     lesson = entry.lesson
+    assigned = !@include_unassigned || @assigned_ids.include?(lesson.id)
     {
       id: lesson.id,
       title: lesson.title,
@@ -150,10 +192,13 @@ class CourseOutline
       status: entry.status,
       required: entry.required,
       available: entry.available,
-      opens_on: entry.available || (!program? && !personal_pace?) ? nil : @progress.scheduled_on(lesson),
-      todo: !@enrollment.active? || library? ? false : @progress.actionable?(entry),
-      redo_block_id: entry.status == LearnerProgress::Status::REDO ? redo_blocks[lesson.id] : nil
+      opens_on: !assigned || entry.available || (!program? && !personal_pace?) ? nil : @progress.scheduled_on(lesson),
+      todo: !assigned || !@enrollment.active? || library? ? false : @progress.actionable?(entry),
+      redo_block_id: assigned && entry.status == LearnerProgress::Status::REDO ? redo_blocks[lesson.id] : nil
     }.tap do |json|
+      json[:assigned] = assigned if @include_unassigned
+      next unless assigned
+
       json[:due_on] = due_dates[lesson.id] if personal_pace?
       effective = entry.submission_window
       close_at = effective[:submissions_close_at]

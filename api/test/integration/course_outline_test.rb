@@ -147,6 +147,147 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "student curriculum endpoints respect instructor cohort scoping and expose plan overrides, milestones, and all attempts" do
+    @enrollment.create_learning_plan!(
+      title: "Custom Plan",
+      active: true,
+      target_date: Date.current + 14,
+      milestones: [ { "title" => "Loops first", "due_on" => (Date.current + 7).iso8601, "lesson_ids" => [ @next.id ] } ],
+      lesson_overrides: [ { "lesson_id" => @redo.id, "required" => false, "reason" => "Covered in class" } ]
+    )
+    second_attempt = Submission.create!(
+      user: @student,
+      enrollment: @enrollment,
+      content_block: @redo.content_blocks.last,
+      text: "Revised answer",
+      repo_url: "https://github.com/example/redo-repo",
+      num_submissions: 2
+    )
+    outsider = person("other_instructor", :instructor)
+    other_cohort = Cohort.create!(curriculum: @curriculum, name: "Other Cohort", start_date: Date.current, status: :active)
+    other_cohort.cohort_instructor_assignments.create!(user: outsider)
+
+    # Assigned instructor reads outline, student progress (with plan overrides/milestones), and all attempts.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    assert_equal @next.id, response.parsed_body.dig("outline", "next_lesson", "id")
+
+    get "/api/v1/progress/student/#{@student.id}", params: { cohort_id: @cohort.id }, headers: headers(@teacher)
+    assert_response :success
+    plan = response.parsed_body.fetch("personal_plan")
+    assert_equal [ { "lesson_id" => @redo.id, "title" => @redo.title, "required" => false, "reason" => "Covered in class" } ], plan["requirement_changes"]
+    assert_equal "Loops first", plan["milestones"].first["title"]
+
+    # Staff course outline with include_unassigned=true keeps unassigned lessons in true course order and week groups
+    # without inflating counts or exposing them to students or unassigned instructors.
+    unassigned_mod = @curriculum.modules.create!(name: "Unassigned Module", position: 2, day_offset: 21, schedule_days: "weekdays")
+    unassigned_lesson = lesson(unassigned_mod, "Unassigned Week 4 Lesson", 0, 0, :work)
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id, include_unassigned: "true" }, headers: headers(@teacher)
+    assert_response :success
+    full_outline = response.parsed_body.fetch("outline")
+    assert_equal [ "Foundations", "The DOM", "Unassigned Module" ], full_outline["modules"].map { |mod| mod["name"] }
+    week4_group = full_outline["modules"].third["groups"].sole
+    assert_equal "Week 4", week4_group["label"]
+    assert_equal [ [ unassigned_lesson.id, false ] ], week4_group["lessons"].map { |item| [ item["id"], item["assigned"] ] }
+    assert_equal({ "completed_lessons" => 2, "total_lessons" => 5 }, full_outline["counts"], "unassigned lessons do not change counts")
+
+    # Students cannot opt into unassigned lessons via include_unassigned=true.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, include_unassigned: "true" }, headers: headers(@student)
+    assert_response :success
+    student_lesson_ids = response.parsed_body.dig("outline", "modules").flat_map { |mod| mod["groups"].flat_map { |g| g["lessons"].map { |l| l["id"] } } }
+    refute_includes student_lesson_ids, unassigned_lesson.id
+
+    # Unassigned instructor is forbidden even with include_unassigned=true.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id, include_unassigned: "true" }, headers: headers(outsider)
+    assert_response :forbidden
+
+    # Enrollment-scoped student preview returns this student's block completion, submissions, and locks without staff solutions.
+    @redo.content_blocks.last.update!(solution: "SECRET_REDO_SOLUTION")
+    @enrollment.update_column(:first_opened_at, nil)
+    get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    lesson_payload = response.parsed_body.fetch("lesson")
+    assert_equal false, lesson_payload["required"], "reflects personal-plan requirement override"
+    assert_equal "awaiting_review", lesson_payload["learner_status"]
+    refute_includes response.body, "SECRET_REDO_SOLUTION"
+    exercise_block = lesson_payload.fetch("content_blocks").find { |b| b["id"] == @redo.content_blocks.last.id }
+    assert_equal "submitted", exercise_block["learner_state"]
+    assert_equal [ second_attempt.id, @redo_submission.id ], exercise_block.fetch("submissions").map { |s| s["id"] }
+    assert_nil @enrollment.reload.first_opened_at, "staff student preview must remain read-only"
+
+    # Locked lesson for this student hides content blocks in enrollment-scoped preview.
+    get "/api/v1/lessons/#{@locked.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    assert_equal [], response.parsed_body.dig("lesson", "content_blocks")
+    assert_equal "upcoming", response.parsed_body.dig("lesson", "learner_status")
+
+    # Dropped or expired enrollment hides content blocks in enrollment-scoped preview (matches Enrollment.with_read_access).
+    @enrollment.update_column(:status, Enrollment.statuses.fetch("dropped"))
+    begin
+      get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(@teacher)
+      assert_response :success
+      assert_equal [], response.parsed_body.dig("lesson", "content_blocks")
+    ensure
+      @enrollment.update_column(:status, Enrollment.statuses.fetch("active"))
+    end
+
+    # Non-enrolled student_id returns 404.
+    unenrolled = person("stranger", :student)
+    get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: unenrolled.id }, headers: headers(@teacher)
+    assert_response :not_found
+
+    get "/api/v1/submissions", params: { cohort_id: @cohort.id, user_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    attempt_ids = response.parsed_body.fetch("submissions").map { |item| item["id"] }
+    assert_includes attempt_ids, @redo_submission.id
+    assert_includes attempt_ids, second_attempt.id
+
+    # Unassigned instructor is denied access to this cohort's student curriculum data and lesson preview.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: headers(outsider)
+    assert_response :forbidden
+    get "/api/v1/progress/student/#{@student.id}", params: { cohort_id: @cohort.id }, headers: headers(outsider)
+    assert_response :forbidden
+    get "/api/v1/submissions", params: { cohort_id: @cohort.id, user_id: @student.id }, headers: headers(outsider)
+    assert_response :forbidden
+    get "/api/v1/watch_progress/student/#{@student.id}/lesson_videos", params: { cohort_id: @cohort.id }, headers: headers(outsider)
+    assert_response :not_found
+    get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(outsider)
+    assert_response :forbidden
+  end
+
+  test "staff curriculum reads stay flat at 220 lessons" do
+    paths = {
+      outline: [ "/api/v1/course_outline", { student_id: @student.id } ],
+      outline_full: [ "/api/v1/course_outline", { student_id: @student.id, include_unassigned: "true" } ],
+      progress: [ "/api/v1/progress/student/#{@student.id}", {} ],
+      submissions: [ "/api/v1/submissions", { user_id: @student.id } ],
+      videos: [ "/api/v1/watch_progress/student/#{@student.id}/lesson_videos", {} ]
+    }
+    measure = lambda do
+      paths.transform_values do |path, params|
+        count_queries do
+          get path, params: params.merge(cohort_id: @cohort.id), headers: headers(@teacher)
+          assert_response :success
+        end
+      end
+    end
+
+    measure.call
+    baseline = measure.call
+    existing_count = @curriculum.modules.sum { |mod| mod.lessons.count }
+    extra = @curriculum.modules.create!(name: "Extra", position: 2, day_offset: 28, schedule_days: "weekdays")
+    @enrollment.module_assignments.create!(curriculum_module: extra, unlocked: true)
+    (220 - existing_count).times do |index|
+      record = lesson(extra, "Extra #{index}", index, 0, :work)
+      Submission.create!(user: @student, enrollment: @enrollment, content_block: record.content_blocks.last, text: "Answer")
+    end
+
+    grown = measure.call
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: headers(@teacher)
+    assert_equal 220, response.parsed_body.dig("outline", "lesson_count")
+    assert_equal baseline, grown
+  end
+
   test "queries stay flat as the course grows" do
     measure = lambda do
       count_queries { get "/api/v1/course_outline", params: { cohort_id: @cohort.id }, headers: headers(@student) }.tap { assert_response :success }

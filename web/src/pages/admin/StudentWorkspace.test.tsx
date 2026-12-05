@@ -18,6 +18,8 @@ vi.mock('../../lib/api', () => ({ api: {
   getStudentCommunication: vi.fn(), createIntervention: vi.fn(), createDirectConversation: vi.fn(), getCurriculum: vi.fn(), createModuleAssignment: vi.fn(), getStudentProgress: vi.fn(), getCohort: vi.fn(), getSubmissions: vi.fn(),
   getHelpRequests: vi.fn(), getStudentWatchProgress: vi.fn(), getStudentLessonVideoProgress: vi.fn(),
   getInterventions: vi.fn(), getRecoveryPlans: vi.fn(), getLearningInsights: vi.fn(), createRecoveryPlanCheckIn: vi.fn(), updateRecoveryPlan: vi.fn(),
+  getCourseOutline: vi.fn().mockResolvedValue({ data: null, error: 'Unavailable' }),
+  getLesson: vi.fn().mockResolvedValue({ data: null, error: 'Unavailable' }),
 } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_admin: false, is_staff: true, role: 'instructor' } }) }))
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => async () => false }))
@@ -535,4 +537,14 @@ it('shows sent reminders on Learning only for cohorts that send them', async () 
   const off = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }], { initialEntries: ['/admin/cohorts/1/students/6/learning'] })
   await act(async () => root.render(<RouterProvider router={off} />))
   expect(container.textContent).toContain('Reminders are off for this cohort.')
+})
+
+it('renders the Curriculum tab in course order and opens lesson details on click', async () => {
+  vi.mocked(api.getCourseOutline).mockResolvedValue({ data: null, error: 'Unavailable' })
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }], { initialEntries: ['/admin/cohorts/1/students/6/curriculum'] })
+  await act(async () => root.render(<RouterProvider router={router} />))
+  expect(container.textContent).toContain('Shared module')
+  expect(container.textContent).toContain('4 · Shared lesson')
+  expect(container.textContent).toContain('Waiting for review')
+  expect(api.getCourseOutline).toHaveBeenCalledWith(1, 6, { includeUnassigned: true })
 })

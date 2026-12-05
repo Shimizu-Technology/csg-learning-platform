@@ -36,7 +36,7 @@ import { Avatar } from '../../components/ui/Avatar'
 import { Badge } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { MarkdownText } from '../../components/shared/MarkdownRenderer'
-import { cohortPath, cohortStudentPath, cohortStudentViewPath } from '../../lib/routes'
+import { cohortPath, cohortStudentPath, cohortStudentViewPath, safeInternalReturnPath } from '../../lib/routes'
 import { relatedRows, useRecordRelated } from '../../lib/recordRelated'
 import { RecordHeader, learnerBreadcrumb } from '../../components/shared/RecordHeader'
 import { RelatedPanel } from '../../components/shared/RelatedPanel'
@@ -553,28 +553,51 @@ function ProfilePreview({ data }: { data: CohortStudentViewData }) {
 }
 
 export function PreviewLesson({ lessonId, data }: { lessonId: number; data: CohortStudentViewData }) {
-  const [lesson, setLesson] = useState<{ title: string; content_blocks: ContentBlock[] } | null>(null)
+  const [lesson, setLesson] = useState<{
+    title: string
+    requires_github?: boolean
+    requires_submission?: boolean
+    repository_name?: string | null
+    submission_window?: { submissions_closed?: boolean; submissions_close_at?: string | null; week_number?: number | null }
+    content_blocks: ContentBlock[]
+  } | null>(null)
   const [error, setError] = useState('')
   const location = useLocation()
   const module = (data.dashboard.modules || []).find((item) => item.lessons.some((entry) => entry.id === lessonId))
   const available = module?.lessons.find((item) => item.id === lessonId)?.available
   // As one enrolled student the related rows are that student's; the cohort template has no work or help to show.
-  const studentId = Number(new URLSearchParams(location.search).get('student_id')) || null
+  const params = new URLSearchParams(location.search)
+  const studentId = Number(params.get('student_id')) || null
   const related = useRecordRelated('lesson', available && studentId ? lessonId : null, { cohortId: data.cohort.id, studentId })
   useEffect(() => {
     let active = true
-    if (available) void api.getLesson(lessonId, data.cohort.id, { view: 'student' }).then((result) => {
+    const previewOptions = studentId ? { view: 'student' as const, studentId } : { view: 'student' as const }
+    if (available) void api.getLesson(lessonId, data.cohort.id, previewOptions).then((result) => {
       if (!active) return
       if (result.data) setLesson({ ...result.data.lesson, content_blocks: result.data.lesson.content_blocks.map((block) => ({ ...block, lesson_id: lessonId, solution: null, metadata: block.metadata || {} })) })
       else setError(result.error || 'Could not load lesson.')
     }).catch(() => { if (active) setError('Could not load lesson. Return to Learn and try again.') })
     return () => { active = false }
-  }, [available, lessonId, data.cohort.id])
-  if (!available) return <p>This lesson is not available to this student yet.</p>
-  if (error) return <p role="alert">{error}</p>
-  if (!lesson) return <LoadingSpinner />
+  }, [available, lessonId, data.cohort.id, studentId])
   const studentQuery = studentId ? `?student_id=${studentId}` : ''
   const base = cohortStudentViewPath(data.cohort.id)
+  const curriculumReturn = safeInternalReturnPath(params.get('return_to'), '')
+  const fromCurriculum = studentId !== null &&
+    curriculumReturn.split(/[?#]/)[0] === cohortStudentPath(data.cohort.id, studentId, 'curriculum')
+  if (!available) {
+    return (
+      <section className="space-y-4">
+        {fromCurriculum && (
+          <LinkButton to={curriculumReturn} variant="secondary">
+            Back to curriculum
+          </LinkButton>
+        )}
+        <p>This lesson is not available to this student yet.</p>
+      </section>
+    )
+  }
+  if (error) return <p role="alert">{error}</p>
+  if (!lesson) return <LoadingSpinner />
   const previewLesson = (id: number, anchor?: string) => `${base}/lessons/${id}${studentQuery}${anchor ? `#${anchor}` : ''}`
   // Rows open preview sections, never the staff or real learner pages.
   const rows = related.related ? relatedRows(related.related, { viewer: 'student', returnTo: `${location.pathname}${location.search}`, learnerLesson: previewLesson })
@@ -583,14 +606,29 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   return <StudentExperienceProvider v2={previewV2}>
     <section className="space-y-5">
       <RecordHeader
-        back={{ to: `${base}/materials${studentQuery}`, label: 'Back to Learn', fallback: true }}
+        back={fromCurriculum
+          ? { to: curriculumReturn, label: 'Back to curriculum', fallback: false }
+          : { to: `${base}/materials${studentQuery}`, label: 'Back to Learn', fallback: true }}
         breadcrumb={learnerBreadcrumb({ cohort: { label: data.cohort.name, to: `${base}${studentQuery}` }, learn: `${base}/materials${studentQuery}`, module: module?.name ? { label: module.name } : null, lesson: formatLessonTitle(lessonId, lesson.title) })}
         type={<>Lesson{module?.name ? <> · {module.name}</> : null}</>}
         title={<LessonTitle id={lessonId}>{lesson.title}</LessonTitle>}
         titleText={formatLessonTitle(lessonId, lesson.title)}
         copyPath={false}
       />
-      {lesson.content_blocks.map((block) => <ContentBlockRenderer key={block.id} block={block} readOnly />)}
+      {lesson.content_blocks.map((block) => (
+        <ContentBlockRenderer
+          key={block.id}
+          block={block}
+          cohortId={data.cohort.id}
+          requiresGithub={lesson.requires_github}
+          requiresSubmission={lesson.requires_submission}
+          repositoryName={lesson.repository_name}
+          submissionsLocked={Boolean(lesson.submission_window?.submissions_closed)}
+          submissionsCloseAt={lesson.submission_window?.submissions_close_at}
+          submissionWeekNumber={lesson.submission_window?.week_number ?? undefined}
+          readOnly
+        />
+      ))}
       {studentId && <RelatedPanel rows={rows} loading={related.loading} error={related.error} truncateValues={previewV2} />}
     </section>
   </StudentExperienceProvider>

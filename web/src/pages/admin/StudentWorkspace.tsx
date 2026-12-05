@@ -22,6 +22,7 @@ import { ReturnOrigin } from '../../contexts/PreviewNavigationContext'
 import { relatedRows } from '../../lib/recordRelated'
 import { cohortStudentPath } from '../../lib/routes'
 import { SectionBoundary } from '../../lib/useSection'
+import { CurriculumTab } from './studentWorkspace/CurriculumTab'
 import { LearningTab } from './studentWorkspace/LearningTab'
 import { OverviewTab } from './studentWorkspace/OverviewTab'
 import { CountBadge } from './studentWorkspace/presentation'
@@ -208,6 +209,18 @@ function Workspace() {
             helpRequests={helpRequests}
             cohortId={cohortId}
             studentId={studentId}
+          />
+        )}
+        {activeTab === 'curriculum' && (
+          <CurriculumTab
+            progress={progress}
+            cohort={cohort}
+            submissionsSection={submissionsSection}
+            submissions={submissions}
+            lessonVideos={lessonVideos}
+            cohortId={cohortId}
+            studentId={studentId}
+            returnTo={location.pathname}
           />
         )}
         {activeTab === 'activity' && <ActivityTimeline userId={studentId} cohortId={cohortId} />}

@@ -352,13 +352,17 @@ describe('CohortStudentView routing', () => {
     vi.mocked(api.getLesson).mockResolvedValue({ data: { lesson: { title: 'Make decisions', content_blocks: [] } } as never, error: null })
     vi.mocked(api.getRecordRelated).mockResolvedValue({ data: { related: relatedResponse }, error: null })
 
+    const curriculumReturn = '/admin/cohorts/4/students/12/curriculum?q=%2399&status=redo&lesson=99'
+    const search = new URLSearchParams({ student_id: '12', return_to: curriculumReturn })
     const router = createMemoryRouter(
       [{ path: '/admin/cohorts/:id/student-view/*', element: <CohortProvider><CohortStudentView /></CohortProvider> }],
-      { initialEntries: ['/admin/cohorts/4/student-view/lessons/99?student_id=12'] },
+      { initialEntries: [`/admin/cohorts/4/student-view/lessons/99?${search}`] },
     )
     await act(async () => { root.render(<RouterProvider key="off" router={router} />) })
     await vi.waitFor(() => expect(container.querySelector('[data-related-row="your_work"]')).not.toBeNull())
-    expect(api.getLesson).toHaveBeenCalledWith(99, 4, { view: 'student' })
+    expect(api.getLesson).toHaveBeenCalledWith(99, 4, { view: 'student', studentId: 12 })
+    expect(Array.from(container.querySelectorAll('a')).find((link) => link.textContent?.trim() === 'Back to curriculum')
+      ?.getAttribute('href')).toBe(curriculumReturn)
 
     expect(api.getAccessibleCohorts).toHaveBeenCalled()
     const trailing = container.querySelector<HTMLSpanElement>('[data-related-row="your_work"] a > span.ml-auto')!
