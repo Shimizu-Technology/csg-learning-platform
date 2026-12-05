@@ -55,7 +55,7 @@ module CohortEmails
 
     def fingerprint
       @fingerprint ||= digest([ @cohort.id, activation_version, latest_revision&.id, @cohort.start_date, @cohort.end_date, @phases, snapshot_entries, errors,
-        entries.map { |entry| entry.fetch(:warnings) } ])
+        entries.map { |entry| entry.values_at(:warnings, :send_projections) } ])
     end
 
     def timing_warning?
@@ -144,8 +144,8 @@ module CohortEmails
       estimate, learners = @audience.estimate(rules, pending_allowed: rules.dig("audience", "include_pending_students"))
       recipient_local = rules.fetch("recipient_local_send_window") && rules.dig("audience", "students")
       session = bound_session(trigger["phase_key"])
-      warnings = @window_review.warnings(target, cutoff, learners, staff_count: estimate.fetch(:staff),
-        recipient_local:, session_at: session&.starts_at)
+      send_projections, warnings = @window_review.projections(target, cutoff, learners, staff_count: estimate.fetch(:staff),
+        recipient_local:, session_at: session&.starts_at, phase_start: @phases.dig(trigger["phase_key"], :start_date))
       inputs = {
         template_version_id: template.id, rules: rules, target_date: target, cutoff_date: cutoff,
         school_time_zone: @school_zone, send_window: @window, quiet_window: @cohort.settings["quiet_window"],
@@ -157,7 +157,7 @@ module CohortEmails
       {
         key: key, template: template_data(template, compare: @admin), newer_template: newer_template(template),
         audience: estimate, trigger: trigger, cutoff: cutoff, date: target, recipient_local: recipient_local,
-        warnings: warnings, category: rules["category"], variants: rules.fetch("variants").pluck("key"), snapshot: snapshot
+        warnings: warnings, send_projections: send_projections, category: rules["category"], variants: rules.fetch("variants").pluck("key"), snapshot: snapshot
       }
     rescue Preview::Unavailable => error
       @errors << issue(path, error.code, error.message)
@@ -278,10 +278,10 @@ module CohortEmails
       (old.keys | current.keys).filter_map do |key|
         before = old[key]
         entry = current[key]
-        next if before&.fetch("material_digest", nil) == entry&.dig(:snapshot, :material_digest)
+        next if before && before["material_digest"] == entry&.dig(:snapshot, :material_digest)
 
         kind = entry ? (before ? "changed" : "added") : "removed"
-        { key: key, name: entry&.dig(:template, :name) || before.fetch("name"), kind: kind,
+        { key: key, name: entry&.dig(:template, :name) || before&.fetch("name") || key, kind: kind,
           previous_date: before&.fetch("target_date", nil), date: entry&.dig(:date),
           previous_version: before&.fetch("template_version", nil), version: entry&.dig(:template, :version) }
       end

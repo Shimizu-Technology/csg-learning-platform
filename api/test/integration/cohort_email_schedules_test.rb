@@ -219,9 +219,25 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_equal "date_shift_acknowledgment_required", payload["code"]
     end
+    projections = review.dig("entries", 0, "send_projections")
+    assert_equal Time.utc(2027, 3, 14, 23), Time.iso8601(projections.sole.fetch("send_at"))
     approve(review, acknowledge_date_shift_warnings: true)
     assert_response :ok
     assert CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
+  end
+
+  test "an unreachable fractional send window warns at approval" do
+    @learner.update!(time_zone: "Asia/Kolkata")
+    @configuration.update!(send_window_override: { "weekdays" => %w[monday], "start_minute" => 540, "end_minute" => 555 })
+    review = read
+    assert_equal({ "code" => "no_eligible_tick", "zone" => "Asia/Kolkata", "count" => 1 },
+      review.dig("entries", 0, "warnings").sole)
+    assert_nil review.dig("entries", 0, "send_projections", 0, "send_at")
+    approve(review)
+    assert_response :unprocessable_entity
+    assert_equal "date_shift_acknowledgment_required", payload["code"]
+    approve(review, acknowledge_date_shift_warnings: true)
+    assert_response :ok
   end
 
   test "same-date recipient timing before a session can be approved without acknowledgment" do

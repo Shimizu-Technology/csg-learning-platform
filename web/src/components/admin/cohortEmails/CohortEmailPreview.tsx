@@ -6,6 +6,7 @@ import { RecordLink } from '../../shared/RecordLink'
 import { Button } from '../../ui/Button'
 import { configControl, configLabel, configSection, type EmailConfiguration } from './configurationFields'
 import { CohortEmailTestSend } from './CohortEmailTestSend'
+import { sendTimeLabel } from './sendTiming'
 
 type Recipient = components['schemas']['CohortEmailPreviewRecipients']['recipients'][number]
 type Preview = components['schemas']['CohortEmailPreview']
@@ -133,6 +134,7 @@ function LearnerPreview({ cohortId, choice }: { cohortId: number; choice: string
             Preview for <RecordLink record={{ type: 'student', id: recipient.user_id, cohortId }} returnLabel="Cohort email setup" touchTarget peek={false}>{recipient.name}</RecordLink>
             {recipient.pending && ' (pending invitation)'}
           </p>
+          {preview.timing && <PreviewTiming timing={preview.timing} />}
           <p className="break-words"><span className="font-semibold">Subject</span> <span
             dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(preview.subject, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] }) }}
           /></p>
@@ -146,5 +148,32 @@ function LearnerPreview({ cohortId, choice }: { cohortId: number; choice: string
         </div>
       )}
     </form>
+  )
+}
+
+function PreviewTiming({ timing }: { timing: NonNullable<Preview['timing']> }) {
+  const { send_at, send_zone, school_zone, school_fallback, status, linked_lesson_access } = timing
+  if (!send_at && status === 'awaiting_event') {
+    return <p className="text-ink-secondary">Send time is calculated after the triggering event.</p>
+  }
+
+  return (
+    <div className="space-y-2 break-words border-y border-line py-3">
+      <p className="font-semibold">{status === 'frozen' ? 'Saved send plan' : 'Projected send'}</p>
+      {school_fallback && <p className="text-ink-secondary">Using school time ({school_zone}) because no valid learner time zone is saved for this plan.</p>}
+      {send_at ? (
+        <dl className="grid gap-2 sm:grid-cols-2">
+          <div>
+            <dt className="font-semibold">Local time · {send_zone}</dt>
+            <dd><time dateTime={send_at}>{sendTimeLabel(send_at, send_zone)}</time></dd>
+          </div>
+          <div>
+            <dt className="font-semibold">School time · {school_zone}</dt>
+            <dd><time dateTime={send_at}>{sendTimeLabel(send_at, school_zone)}</time></dd>
+          </div>
+        </dl>
+      ) : <p>No eligible send time under this window.</p>}
+      {linked_lesson_access && <p>The linked lesson will be {linked_lesson_access} at the planned send time.</p>}
+    </div>
   )
 }

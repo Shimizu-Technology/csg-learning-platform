@@ -13,7 +13,7 @@ module CohortEmails
     def initialize(cohort, school:, context:, setting:, template_key:, entry_key:, now: Time.current)
       @cohort = cohort
       @school = school
-      @setting = setting
+      @context = context
       @now = now
       @configuration = context.scope(CohortEmailConfiguration).find_or_initialize_by(cohort: cohort)
       @resolver = TemplateResolver.new(cohort, setting: setting, configuration: @configuration)
@@ -47,13 +47,20 @@ module CohortEmails
       return if audience_filter && !@progress.matches?(audience_filter, projection)
 
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: recipient.pending ? "pending_students" : "students")
-      render_copy(selected_variant)
+      @linked_lesson = nil
+      variant = selected_variant
+      timing = timing_preview
+      @scheduled_preview = timing&.dig(:send_at).present?
+      copy = render_copy(variant)
+      copy[:timing] = timing.merge(linked_lesson_access: linked_lesson_access(timing[:send_at])) if timing
+      copy
     end
 
     # Test mail renders the base copy with a fictional learner and checks
     # resource links against the template's configured audiences.
     def synthetic
       @recipient = nil
+      @scheduled_preview = false
       audience = @rules.fetch("audience")
       audiences = {
         "students" => audience["students"], "staff" => audience["staff"],
@@ -252,11 +259,56 @@ module CohortEmails
     def first_lesson_link
       return unless projection
 
-      lesson = @progress.released_lessons(projection).first
-      return unless lesson
+      @linked_lesson = @progress.released_lessons(projection).first
+      @linked_lesson ||= @progress.lessons(projection).first if @scheduled_preview
+      return unless @linked_lesson
 
-      path = RecordDestination.to_web_path(RecordDestination.build(kind: "lesson", id: lesson.id, context: { cohort_id: @cohort.id }))
+      path = RecordDestination.to_web_path(RecordDestination.build(kind: "lesson", id: @linked_lesson.id, context: { cohort_id: @cohort.id }))
       @links.app_link(path)
+    end
+
+    def timing_preview
+      trigger = @rules.fetch("trigger")
+      return if trigger["kind"] == "manual"
+
+      school_zone = LearningCalendar.time_zone(school_id: @school.id)
+      window = @configuration.send_window_override.presence || @resolver.default_for("send_window_override")
+      calculator = WindowCalculator.new(school_zone:, window:, quiet_window: @cohort.quiet_window)
+      user = @recipient.enrollment.user
+      recipient_local = @rules.fetch("recipient_local_send_window")
+      profile_zone = calculator.profile_zone(user.time_zone) if recipient_local
+      zone = profile_zone || calculator.school_zone
+      frozen = planned_delivery(user.id)
+
+      @phase_result ||= @phases.call
+      dates = TimelineDates.new(@cohort, @phase_result.fetch(:resolved_phases))
+      target, cutoff = [ trigger, @rules.fetch("validity") ].map { |rule| dates.resolve(rule) }
+      plan = calculator.plan(target:, cutoff:, zone:) if target && !frozen
+      timing = frozen ? frozen.dispatch_timing : plan&.fetch(:dispatch_timing)
+      send_at, send_zone, target_date = timing&.values_at("first_eligible_utc_at", "send_zone", "local_target_date")
+      {
+        send_at: send_at, send_zone: send_zone || zone.identifier, school_zone: timing&.fetch("school_zone", school_zone) || school_zone,
+        target_date: target_date, cutoff_at: frozen ? frozen.resolved_cutoff_at : plan&.fetch(:resolved_cutoff_at),
+        status: frozen ? "frozen" : target ? "projected" : "awaiting_event",
+        school_fallback: frozen ? timing["school_fallback"] == true : recipient_local && !profile_zone
+      }
+    end
+
+    def planned_delivery(user_id)
+      return unless @entry[:key] && CohortEmailOccurrence.table_exists? && CohortEmailRecipientDelivery.table_exists?
+
+      occurrences = @context.scope(CohortEmailOccurrence).where(cohort_id: @cohort.id, sequence_entry_key: @entry[:key],
+        source_kind: %w[fixed_schedule event_trigger])
+      @context.scope(CohortEmailRecipientDelivery).where(occurrence_id: occurrences.select(:id), recipient_user_id: user_id, scrubbed: false)
+        .where("dispatch_timing ? 'first_eligible_utc_at'").order(occurrence_id: :desc).first
+    end
+
+    def linked_lesson_access(send_at)
+      return unless send_at && @linked_lesson
+
+      preview_time = Time.iso8601(send_at)
+      at_send = @progress.projection(@recipient.enrollment, now: preview_time)
+      at_send.available?(@linked_lesson) ? "open" : "locked"
     end
 
     def progress_counts

@@ -21,7 +21,7 @@ module CohortEmails
           raise Unavailable.new("schedule_invalid", timeline.errors.map { |error| error[:message] }.uniq.join(" "))
         end
         if timeline.timing_warning? && acknowledge != true
-          raise Unavailable.new("date_shift_acknowledgment_required", "Review and acknowledge the recipient time zone warnings to approve.")
+          raise Unavailable.new("date_shift_acknowledgment_required", "Review and acknowledge the send timing warnings to approve.")
         end
         unless timeline.call.fetch(:can_approve)
           raise Conflict.new("draft_changed", "This schedule is already approved. Review the current timeline.")
