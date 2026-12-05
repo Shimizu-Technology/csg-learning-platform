@@ -59,11 +59,15 @@ module Api
         with_school_admin_write do
           assignment = instructor_assignment
           CohortInstructorAssignment.transaction do
+            assignment.user.lock!("FOR NO KEY UPDATE") if current_school_context
             assignment.lock!
             if assignment.can_edit_lessons
               ActivityEvent.record!(event_type: "lesson_editing_revoked", actor: current_user, subject_user: assignment.user, cohort: @cohort)
             end
             assignment.destroy!
+            if current_school_context
+              CalendarSubscription.revoke_for_cohort!(user_id: assignment.user_id, school_id: assignment.school_id, cohort_id: assignment.cohort_id)
+            end
           end
         end
         head :no_content

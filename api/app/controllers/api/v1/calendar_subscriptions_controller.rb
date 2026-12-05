@@ -6,11 +6,11 @@ module Api
       before_action :authenticate_user!
       include AuthenticatedRateLimits
 
-      rescue_from LearnerCalendarSubscription::Unavailable do
+      rescue_from CalendarSubscriptionManagement::Unavailable do
         render json: { error: "Calendar subscription unavailable" }, status: :not_found
       end
 
-      rescue_from LearnerCalendarSubscription::StaleGeneration do
+      rescue_from CalendarSubscriptionManagement::StaleGeneration do
         render json: { error: "Calendar subscription changed" }, status: :conflict
       end
 
@@ -33,7 +33,8 @@ module Api
       private
 
       def subscription
-        LearnerCalendarSubscription.new(user: current_user, school_id: current_school_context&.school_id)
+        CalendarSubscriptionManagement.new(user: current_user, school_id: current_school_context&.school_id,
+          cohort_id: request.path_parameters[:cohort_id]&.to_i)
       end
     end
   end

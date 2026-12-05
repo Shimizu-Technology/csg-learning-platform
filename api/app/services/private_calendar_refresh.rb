@@ -1,7 +1,7 @@
 class PrivateCalendarRefresh
   def self.call(digest)
     CalendarSubscription.uncached do
-      link = CalendarSubscription.active.learner.find_by(token_digest: digest)
+      link = CalendarSubscription.active.find_by(token_digest: digest)
       new(link).body if link
     end
   end
@@ -20,7 +20,7 @@ class PrivateCalendarRefresh
     # after serialization, including changes that only affect individual items.
     current, current_versions, current_events = snapshot
     return unless current&.context == access.context && current_versions == versions && current_events == events
-    return unless entitled?(enrollment_versions: versions)
+    return unless entitled?(enrollment_versions: versions)&.context == access.context
 
     serialized
   end
@@ -41,6 +41,13 @@ class PrivateCalendarRefresh
     access = entitled?
     return unless access
 
+    if @link.cohort_id
+      cohort = access.context.cohorts.find_by(id: @link.cohort_id)
+      return unless cohort
+
+      return [ access, nil, StaffCalendarFeed.new(access, cohort, at: @at).events ]
+    end
+
     enrollments = access.enrollments.order(:id).to_a
     return if enrollments.empty?
 
@@ -50,6 +57,6 @@ class PrivateCalendarRefresh
 
   def entitled?(enrollment_versions: nil)
     CalendarSubscriptionAccess.find(user_id: @link.user_id, school_id: @link.school_id,
-      subscription: @link, enrollment_versions: enrollment_versions)
+      cohort_id: @link.cohort_id, subscription: @link, enrollment_versions: enrollment_versions)
   end
 end

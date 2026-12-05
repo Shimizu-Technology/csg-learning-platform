@@ -42,9 +42,9 @@ class SchoolDirectory
       preserve_admin!(membership) unless role == "admin"
       unless membership.role == role
         ensure_observer_eligible!(membership) if role == "observer"
-        losing_learner_scope = membership.student?
+        losing_calendar_scope = membership.student? || (membership.admin? && role != "admin")
         membership.update!(role: role, updated_at: next_revision(membership))
-        if losing_learner_scope || membership.observer?
+        if losing_calendar_scope || membership.observer? || membership.student?
           CalendarSubscription.revoke_for_school!(user_id: membership.user_id, school_id: membership.school_id)
         end
       end

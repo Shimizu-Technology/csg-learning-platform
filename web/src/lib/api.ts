@@ -828,6 +828,10 @@ export type SchoolBrandUpdate = components['schemas']['SchoolBrandUpdateRequest'
 export type CohortGithubSyncHealthResponse = components['schemas']['CohortGithubSyncHealthResponse'];
 export type BulkEnrollmentResult = { row: number; email: string; status: string; user_id?: number; enrollment_id?: number; error?: string; invitation_status?: string | null }
 export type BulkEnrollmentState = { enrolled: number; invited: number; results: BulkEnrollmentResult[] }
+function calendarSubscriptionPath(cohortId?: number) {
+  return cohortId === undefined ? '/api/v1/calendar_subscription' : `/api/v1/cohorts/${cohortId}/calendar_subscription`
+}
+
 export const api = {
   getObserverData: <T,>(path: string, signal: AbortSignal) =>
     fetchApi<T>(`/api/v1${path}`, { signal, cache: 'no-store' }),
@@ -2191,28 +2195,28 @@ export const api = {
     return { data: null, error: 'Request failed', errorKind: 'auth', status: 401 };
   },
 
-  // Private learner calendar subscription: never cache status or bearer link responses.
-  getCalendarSubscription: (signal?: AbortSignal) =>
-    fetchApi<CalendarSubscriptionStatus>('/api/v1/calendar_subscription', { signal, cache: 'no-store' }),
+  // Private calendar subscriptions: never cache status or bearer link responses.
+  getCalendarSubscription: (signal?: AbortSignal, cohortId?: number) =>
+    fetchApi<CalendarSubscriptionStatus>(calendarSubscriptionPath(cohortId), { signal, cache: 'no-store' }),
 
-  issueCalendarSubscription: (generation: string, signal?: AbortSignal) =>
-    fetchApi<CalendarSubscriptionLink>('/api/v1/calendar_subscription', {
+  issueCalendarSubscription: (generation: string, signal?: AbortSignal, cohortId?: number) =>
+    fetchApi<CalendarSubscriptionLink>(calendarSubscriptionPath(cohortId), {
       method: 'POST',
       body: JSON.stringify({ generation }),
       signal,
       cache: 'no-store',
     }),
 
-  rotateCalendarSubscription: (generation: string, signal?: AbortSignal) =>
-    fetchApi<CalendarSubscriptionLink>('/api/v1/calendar_subscription/rotate', {
+  rotateCalendarSubscription: (generation: string, signal?: AbortSignal, cohortId?: number) =>
+    fetchApi<CalendarSubscriptionLink>(`${calendarSubscriptionPath(cohortId)}/rotate`, {
       method: 'POST',
       body: JSON.stringify({ generation }),
       signal,
       cache: 'no-store',
     }),
 
-  revokeCalendarSubscription: (generation: string, signal?: AbortSignal) =>
-    fetchApi<CalendarSubscriptionStatus>('/api/v1/calendar_subscription', {
+  revokeCalendarSubscription: (generation: string, signal?: AbortSignal, cohortId?: number) =>
+    fetchApi<CalendarSubscriptionStatus>(calendarSubscriptionPath(cohortId), {
       method: 'DELETE',
       body: JSON.stringify({ generation }),
       signal,

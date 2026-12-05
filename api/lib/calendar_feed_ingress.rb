@@ -3,6 +3,7 @@ class CalendarFeedIngress
   FEED_PATH = "/api/v1/calendar/feed.ics".freeze
   FEED_ROOT = FEED_PATH.delete_suffix(".ics").freeze
   MANAGEMENT_PATH = "/api/v1/calendar_subscription".freeze
+  COHORT_MANAGEMENT_PATH = %r{\A/api/v1/cohorts/[^/]+/calendar_subscription}.freeze
   DIGEST_KEY = "calendar_feed.digest".freeze
   TOKEN_QUERY = /\Atoken=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])\z/
   PRIVATE_HEADERS = {
@@ -19,7 +20,7 @@ class CalendarFeedIngress
   def call(env)
     path = env["PATH_INFO"].to_s.squeeze("/").delete_suffix("/")
     feed_path = path.start_with?(FEED_ROOT)
-    return @app.call(env) unless feed_path || path.start_with?(MANAGEMENT_PATH)
+    return @app.call(env) unless feed_path || path.start_with?(MANAGEMENT_PATH) || COHORT_MANAGEMENT_PATH.match?(path)
 
     # There are no public validators for these responses, including HEAD.
     env.delete("HTTP_IF_NONE_MATCH")
