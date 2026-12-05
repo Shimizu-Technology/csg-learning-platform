@@ -5,7 +5,7 @@ module CohortEmails
     CLAIMABLE = %w[planned held retryable_uncertain authorized].freeze
     Result = Data.define(:attempt, :response)
     Authorization = Data.define(:school, :setting, :users, :memberships, :cohort, :control,
-      :configuration, :role_assignment, :revision)
+      :configuration, :role_assignment, :revision, :occurrence)
 
     def initialize(transport:, clock: -> { Time.current })
       @transport, @clock = transport, clock
@@ -14,16 +14,20 @@ module CohortEmails
     # Prefetch a people-role signer's id before calling. A changed assignment
     # rejects this claim so the caller can retry with fresh inputs in a new transaction.
     # The final predicate consumes these locked records and the fresh delivery.
-    # It must not take additional row locks, perform external work, or change a replay variant.
-    def call(delivery, body: nil, queue_token: nil, signer_role_key: nil, signer_user_id: nil, &authorize)
+    # It may return the serialized first-attempt body. It must not perform
+    # external work or change a replay variant. The optional admission callback
+    # may register post-commit charging once preparation and timing pass.
+    def call(delivery, body: nil, queue_token: nil, signer_role_key: nil, signer_user_id: nil, admit: nil, remaining: nil, &authorize)
       raise ArgumentError, "Attempt authorization is required" unless authorize
-      if signer_role_key.nil? != signer_user_id.nil?
-        raise ArgumentError, "A mapped signer requires both a role key and prefetched user id"
+      if signer_role_key.nil? && signer_user_id
+        raise ArgumentError, "A prefetched signer needs a role key"
       end
-      attempt, quiet_window = claim(delivery, body:, queue_token:, signer_role_key:, signer_user_id:, authorize:)
+      attempt, quiet_window = claim(delivery, body:, queue_token:, signer_role_key:, signer_user_id:, authorize:, admit:)
       return unless attempt
 
-      response = @transport.post!(attempt, quiet_window:)
+      options = { quiet_window: }
+      options[:remaining] = remaining if remaining
+      response = @transport.post!(attempt, **options)
       Result.new(attempt:, response:)
     rescue Transport::NotStarted
       settle_interrupted(attempt, ambiguous: false)
@@ -35,7 +39,7 @@ module CohortEmails
 
     private
 
-    def claim(candidate, body:, queue_token:, signer_role_key:, signer_user_id:, authorize:)
+    def claim(candidate, body:, queue_token:, signer_role_key:, signer_user_id:, authorize:, admit:)
       # Own the outer transaction. An open caller transaction could already hold
       # higher locks and would also postpone the in-flight authorization commit.
       Transport.require_committed_transaction!
@@ -46,12 +50,18 @@ module CohortEmails
           occurrence = CohortEmailOccurrence.lock("FOR SHARE").find(candidate.occurrence_id) # L10
           delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE").find(candidate.id) # L11
 
+          delivery.association(:occurrence).target = occurrence
+          locks = locks.with(occurrence:)
           now = @clock.call
           next if delivery.scrubbed? || !CLAIMABLE.include?(delivery.state)
           # A stale candidate must never authorize for a recipient we did not prelock.
           next if delivery.recipient_user_id && delivery.recipient_user_id != candidate.recipient_user_id
           next if signer_role_key && locks.role_assignment&.staff_user_id != signer_user_id
-          next if delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > now && delivery.queue_lease_token != queue_token
+          if queue_token
+            next unless delivery.queue_lease_token == queue_token && delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > now
+          else
+            next if delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > now
+          end
           next if delivery.state == "authorized" && delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at > now
 
           reclaim = delivery.state == "authorized"
@@ -93,11 +103,12 @@ module CohortEmails
             end
           end
 
-          request = replay ? delivery.replay_body : body
-          next if request.blank?
-
           variant = delivery.variant_key
-          next unless authorize.call(delivery, locks)
+          approval = authorize.call(delivery, locks)
+          next unless approval
+
+          request = replay ? delivery.replay_body : (body || (approval if approval.is_a?(String)))
+          next if request.blank?
           raise ArgumentError, "A replay must keep its authorized variant" if replay && delivery.variant_key != variant
 
           now = @clock.call
@@ -106,6 +117,26 @@ module CohortEmails
             next
           end
           next unless window_open?(delivery, now, quiet_window)
+
+          if admit
+            # A successful budget read registers a charge on this savepoint.
+            # Discard it if time advances past a gate during admission.
+            admitted = nil
+            CohortEmailRecipientDelivery.transaction(requires_new: true) do
+              admitted = admit.call(delivery, locks, now)
+              now = @clock.call
+              if admitted && (elapsed_deadline(delivery, now) ||
+                !WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:))
+                raise ActiveRecord::Rollback
+              end
+            end
+            next unless admitted
+            if (reason = elapsed_deadline(delivery, now))
+              finish(delivery, now, reason)
+              next
+            end
+            next unless window_open?(delivery, now, quiet_window)
+          end
 
           unless replay
             approval_digest = approval_digest(occurrence, delivery)
@@ -139,7 +170,7 @@ module CohortEmails
       end
       revision = CohortEmailScheduleRevision.active.lock("FOR SHARE").find_by(scope) # L9
 
-      Authorization.new(school:, setting:, users:, memberships:, cohort:, control:, configuration:, role_assignment:, revision:)
+      Authorization.new(school:, setting:, users:, memberships:, cohort:, control:, configuration:, role_assignment:, revision:, occurrence: nil)
     end
 
     def current_approval?(locks, occurrence)

@@ -10,16 +10,16 @@ module CohortEmails
       end
     end
 
-    def initialize(cohort, school:, context:, setting:, template_key:, entry_key:, now: Time.current)
+    def initialize(cohort, school:, context:, setting:, template_key:, entry_key:, now: Time.current, approved_occurrence: nil)
       @cohort = cohort
       @school = school
       @context = context
       @now = now
       @configuration = context.scope(CohortEmailConfiguration).find_or_initialize_by(cohort: cohort)
       @resolver = TemplateResolver.new(cohort, setting: setting, configuration: @configuration)
-      @entry = select_entry(template_key, entry_key)
+      @entry = approved_occurrence ? { template: approved_occurrence.template_version, variant_overrides: {} } : select_entry(template_key, entry_key)
       @template = @entry.fetch(:template)
-      @rules = @template.rules
+      @rules = approved_occurrence ? approved_occurrence.message_snapshot.fetch("rules") : @template.rules
       @catalog = MergeFieldCatalog.new(@resolver)
       @bindings = @configuration.persisted? ? @configuration.phase_bindings : @resolver.defaults_for_draft.fetch("phase_bindings")
       @phases = PhaseBindingValidator.new(cohort, @bindings, context: context)
@@ -43,6 +43,7 @@ module CohortEmails
       return unless audience_includes?(recipient)
 
       @recipient = recipient
+      @dispatch_user = nil
       @projection = @progress_counts = nil
       return if audience_filter && !@progress.matches?(audience_filter, projection)
 
@@ -56,10 +57,29 @@ module CohortEmails
       copy
     end
 
+    # Dispatch uses the approved copy and the recipient's projection at
+    # authorization time, without the preview's projected lesson availability.
+    def dispatch(recipient:, user:, variant_key: nil, replay: false)
+      return if recipient ? !audience_includes?(recipient) : !@rules.dig("audience", "staff")
+
+      @recipient, @dispatch_user = recipient, user
+      @projection = @progress_counts = nil
+      return if !replay && audience_filter && !@progress.matches?(audience_filter, projection)
+
+      variant = replay ? enabled_variants.find { |item| item["key"] == variant_key } : selected_variant
+      category = (variant || @rules).fetch("category")
+      return { category: } if replay
+
+      audience = recipient ? (recipient.pending ? "pending_students" : "students") : "staff"
+      @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience:)
+      copy = render_copy(variant)
+      copy.merge(category:, variant_key: variant&.fetch("key"), preferences_url: @links.app_link("/profile"))
+    end
+
     # Test mail renders the base copy with a fictional learner and checks
     # resource links against the template's configured audiences.
     def synthetic
-      @recipient = nil
+      @recipient = @dispatch_user = nil
       @scheduled_preview = false
       audience = @rules.fetch("audience")
       audiences = {
@@ -135,7 +155,7 @@ module CohortEmails
     end
 
     def projection
-      @projection ||= @progress.projection(@recipient.enrollment) unless @recipient.pending
+      @projection ||= @progress.projection(@recipient.enrollment) if @recipient && !@recipient.pending
     end
 
     def signer(key)
@@ -185,12 +205,12 @@ module CohortEmails
 
     def field_value(field)
       case field
-      when "first_name" then @recipient ? @recipient.enrollment.user.first_name : "Sample Learner"
+      when "first_name" then recipient_first_name
       when "cohort_name" then @cohort.name
       when "school_name" then SchoolBranding.for_school(@school).name
       when "start_date" then format_date(start_date)
       when "sign_in_link" then sign_in_link
-      when "first_lesson_link" then @recipient ? first_lesson_link : class_page
+      when "first_lesson_link" then @recipient ? first_lesson_link : (class_page unless @dispatch_user)
       when "office_hours" then class_page if office_hours_enabled? && upcoming_office_hours?
       when "class_schedule" then @configuration.class_schedule_override.presence || schedule_summary
       when "live_class_link" then phase_session(@resolver.aliases[field], live_only: true)
@@ -205,6 +225,11 @@ module CohortEmails
       when /\Arole\.([a-z0-9_-]+)\.(name|title)\z/
         signature_value(Regexp.last_match(1), Regexp.last_match(2))
       end
+    end
+
+    def recipient_first_name
+      user = @dispatch_user || @recipient&.enrollment&.user
+      user ? user.first_name : "Sample Learner"
     end
 
     def signature_value(key, field)
@@ -332,6 +357,7 @@ module CohortEmails
     end
 
     def progress_counts
+      return {} if @dispatch_user && !projection
       return { "released_lessons_count" => 5, "completed_lessons_count" => 2 } unless @recipient
 
       @progress_counts ||= begin

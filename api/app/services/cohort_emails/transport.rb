@@ -27,7 +27,7 @@ module CohortEmails
       @url, @api_key, @clock = url, api_key, clock
     end
 
-    def post!(delivery, quiet_window:)
+    def post!(delivery, quiet_window:, remaining: nil)
       self.class.require_committed_transaction!
       raise NotStarted unless delivery.state == "authorized" && delivery.replay_body.present?
 
@@ -50,6 +50,7 @@ module CohortEmails
       end
 
       timeout = timeout_ms(delivery, quiet_window)
+      timeout = [ timeout, (remaining.call * 1000).floor ].min if remaining
       raise NotStarted if timeout < 1
 
       easy.timeout_ms = timeout
