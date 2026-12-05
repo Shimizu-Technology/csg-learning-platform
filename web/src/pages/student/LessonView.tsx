@@ -4,7 +4,7 @@ import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
 import { LessonExperience } from '../../components/student/LessonExperience'
-import { LessonStillToDo, lessonStepsLeft } from '../../components/student/LessonStillToDo'
+import { LessonStillToDo, lessonBlockState, lessonStepsLeft } from '../../components/student/LessonStillToDo'
 import { LessonGithubStatus } from '../../components/student/LessonGithubStatus'
 import { NoAccess } from '../../components/shared/NoAccess'
 import { activityReturnPath, learnerPaths, recordPath } from '../../lib/routes'
@@ -262,10 +262,10 @@ export function LegacyLessonView() {
 
   // What is left to hand in, by the server's block states. A redo alone is
   // already led by the redo banner, and closed or read-only lessons take no work.
-  const stepsLeft = lessonStepsLeft(visibleBlocks)
+  const stepsLeft = learnerStatus ? lessonStepsLeft(visibleBlocks, { fallback: true }) : []
   const takesWork = !readOnly && !lesson.submission_window?.submissions_closed
   const showStillToDo = Boolean(learnerStatus) && lesson.outline?.mode !== 'library'
-    && (stepsLeft.length === 0 || (takesWork && !stepsLeft.every((block) => block.learner_state === 'redo_requested')))
+    && (stepsLeft.length === 0 || (takesWork && !stepsLeft.every((block) => lessonBlockState(block, true) === 'redo_requested')))
   const stillToDo = (showFinished: boolean) => showStillToDo
     ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={scrollToBlock} showFinished={showFinished} />
     : null
@@ -274,7 +274,7 @@ export function LegacyLessonView() {
   const redesigned = lesson.learning_navigation && <LessonExperience key={`${lesson.id}:${lesson.cohort_id}`} lesson={lesson} readOnly={readOnly} savedData={savedData} error={loadError} reload={() => loadLesson({ silent: true })} helpRequests={helpRequests} helpRequestsLoading={helpRequestsLoading} setHelpRequests={setHelpRequests} refreshHelp={loadHelpRequests} stillToDo={stillToDo(true)}>
     {redoBanner}
     {githubStatus}
-    <div className="min-w-0 space-y-5"><LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 outline-none">
+    <div className="min-w-0 space-y-5"><LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4">
       <RubricPanel rubric={block.rubric} />
       <ContentBlockRenderer block={block} {...playback} enableVideoPageShortcuts={block.id === primaryVideoId} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={{ url: lessonReturnUrl({ origin: window.location.origin, pathname: location.pathname, search: cohortQuery || location.search }, `block-${block.id}`), label: lesson.title }} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} />
     </section>} /></div>
@@ -346,7 +346,7 @@ export function LegacyLessonView() {
       {/* Content blocks */}
       <div className="space-y-4">
         <LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => (
-          <div key={block.id} id={`block-${block.id}`} tabIndex={-1} className={`scroll-mt-20 space-y-2 rounded-2xl outline-none ${location.hash === `#block-${block.id}` ? 'ring-2 ring-action-primary ring-offset-4' : ''}`}>
+          <div key={block.id} id={`block-${block.id}`} tabIndex={-1} className={`scroll-mt-20 space-y-2 rounded-2xl outline-none ${stepsLeft.length > 0 ? 'focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4 ' : ''}${location.hash === `#block-${block.id}` ? 'ring-2 ring-action-primary ring-offset-4' : ''}`}>
             <RubricPanel rubric={block.rubric} />
             <ContentBlockRenderer
               block={block}

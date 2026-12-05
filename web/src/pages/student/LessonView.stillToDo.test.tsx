@@ -42,7 +42,9 @@ async function open(value: Record<string, unknown>, v2 = true) {
 }
 
 it.each([true, false])('lists the unfinished exercise above the blocks after another is reviewed (redesigned %s)', async (v2) => {
-  const page = await open(v2 ? lesson() : lesson({ learning_navigation: undefined }), v2)
+  // Real legacy API responses (student_experience_v2 off) omit learner_state on blocks.
+  const legacyBlocks = blocks.map((block) => ({ ...block, learner_state: undefined }))
+  const page = await open(v2 ? lesson() : lesson({ learning_navigation: undefined, content_blocks: legacyBlocks }), v2)
   try {
     const panel = page.host.querySelector('[data-testid="lesson-still-to-do"]')!
     expect([...panel.querySelectorAll('li')].map((row) => row.textContent)).toEqual(['Exercise: Sort seedlings'])
@@ -50,6 +52,7 @@ it.each([true, false])('lists the unfinished exercise above the blocks after ano
     expect(panel.compareDocumentPosition(page.host.querySelector('#block-1')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     await act(async () => [...panel.querySelectorAll('a')].find((link) => link.textContent === 'Go to next step')!.click())
     expect(document.activeElement?.id).toBe('block-3')
+    expect(document.activeElement?.className).toContain('focus-visible:ring-2')
     expect(page.host.textContent).not.toContain('Lesson complete')
   } finally { page.close() }
 })

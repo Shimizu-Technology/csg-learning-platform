@@ -1,6 +1,6 @@
 import { ArrowRight, CheckCircle2, Circle, CircleDot, Clock3, RotateCcw } from 'lucide-react'
 import type { MouseEvent } from 'react'
-import { LEARNER_STATUS, type LearnerStatus } from '../../lib/learningStatus'
+import { isGradableWorkBlock, LEARNER_STATUS, type LearnerStatus } from '../../lib/learningStatus'
 import { buttonClasses } from '../ui/Button'
 
 type BlockState = 'not_started' | 'in_progress' | 'submitted' | 'redo_requested' | 'complete'
@@ -11,6 +11,10 @@ export interface LessonStepBlock {
   title?: string | null
   completion_required?: boolean
   learner_state?: BlockState
+  submission_type?: string | null
+  knowledge_check?: unknown
+  submissions?: Array<{ grade?: string | null }>
+  progress?: { status?: string } | null
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -26,12 +30,35 @@ const KIND_LABELS: Record<string, string> = {
 const HANDED_IN: BlockState[] = ['submitted', 'complete']
 
 /**
+ * The block's learner state: the server's `learner_state` when present (v2),
+ * or the same `LearnerProgress#block_state` rule from the block's latest
+ * submission and progress record for legacy payloads (`student_experience_v2` off).
+ */
+export function lessonBlockState(block: LessonStepBlock, fallback = false): BlockState | undefined {
+  if (block.learner_state) return block.learner_state
+  if (!fallback) return undefined
+  const latest = isGradableWorkBlock(block) ? block.submissions?.[0] : undefined
+  if (latest) {
+    if (latest.grade === 'R') return 'redo_requested'
+    if (latest.grade === null || latest.grade === undefined) return 'submitted'
+    return 'complete'
+  }
+  if (block.progress?.status === 'completed') return 'complete'
+  if (block.progress?.status === 'in_progress') return 'in_progress'
+  return 'not_started'
+}
+
+/**
  * The steps this lesson still needs, in lesson order: the blocks the server
  * counts toward finishing it (`completion_required`) that are not handed in
- * yet by the server's own block state. No completion rule lives here.
+ * yet by the server's own block state.
  */
-export function lessonStepsLeft<T extends LessonStepBlock>(blocks: T[]): T[] {
-  return blocks.filter((block) => block.completion_required && block.learner_state && !HANDED_IN.includes(block.learner_state))
+export function lessonStepsLeft<T extends LessonStepBlock>(blocks: T[], { fallback = false } = {}): T[] {
+  return blocks.filter((block) => {
+    if (!block.completion_required) return false
+    const state = lessonBlockState(block, fallback)
+    return Boolean(state && !HANDED_IN.includes(state))
+  })
 }
 
 export function lessonStepLabel(block: LessonStepBlock) {
@@ -69,7 +96,7 @@ export function LessonStillToDo({
   showFinished?: boolean
 }) {
   if (!status) return null
-  const left = lessonStepsLeft(blocks)
+  const left = lessonStepsLeft(blocks, { fallback: true })
   const jump = (blockId: number) => (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault()
     onJump(blockId)
@@ -104,16 +131,19 @@ export function LessonStillToDo({
       </div>
       <ol className="mt-2 divide-y divide-line">
         {left.map((block) => {
-          const state = stateLabel(block.learner_state)
+          const blockState = lessonBlockState(block, true)
+          const label = lessonStepLabel(block)
+          const state = stateLabel(blockState)
           return (
             <li key={block.id}>
               <a
                 href={`#block-${block.id}`}
                 onClick={jump(block.id)}
+                aria-label={state ? `${label}, ${state}` : undefined}
                 className="flex min-h-11 items-center gap-3 rounded-lg py-2 text-sm text-ink hover:text-primary-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
-                <StepIcon state={block.learner_state} />
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{lessonStepLabel(block)}</span>
+                <StepIcon state={blockState} />
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>
                 {state && <span className="shrink-0 text-xs text-ink-muted">{state}</span>}
               </a>
             </li>

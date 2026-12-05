@@ -39,6 +39,7 @@ it('shows what is left with Learn status words and jumps to the next unfinished 
     expect(panel.textContent).toContain('3 steps left')
     const rows = [...panel.querySelectorAll('li a')]
     expect(rows.map((row) => row.textContent)).toEqual(['Exercise: Water scheduleRedo requested', 'Exercise: Sort seedlings', 'CheckIn progress'])
+    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['Exercise: Water schedule, Redo requested', null, 'Check, In progress'])
     expect(rows.map((row) => row.getAttribute('href'))).toEqual(['#block-5', '#block-4', '#block-6'])
     const next = [...panel.querySelectorAll('a')].find((link) => link.textContent === 'Go to next step')!
     expect(next.getAttribute('href')).toBe('#block-5')
@@ -60,6 +61,18 @@ it.each([
     expect(page.host.querySelector('[data-testid="lesson-finished"]')?.textContent).toBe(text)
     expect(page.host.querySelector('[data-testid="lesson-still-to-do"]')).toBeNull()
   } finally { await page.close() }
+})
+
+it('falls back to submission and progress state when legacy payloads omit learner_state', () => {
+  const legacyBlocks: LessonStepBlock[] = [
+    { id: 1, block_type: 'exercise', title: 'Done exercise', completion_required: true, submission_type: 'text_submission', submissions: [{ grade: 'A' }] },
+    { id: 2, block_type: 'exercise', title: 'Waiting exercise', completion_required: true, submission_type: 'text_submission', submissions: [{ grade: null }] },
+    { id: 3, block_type: 'exercise', title: 'Redo exercise', completion_required: true, submission_type: 'text_submission', submissions: [{ grade: 'R' }] },
+    { id: 4, block_type: 'exercise', title: 'Reflect', completion_required: true, submission_type: 'manual_complete', progress: { status: 'in_progress' } },
+    { id: 5, block_type: 'text', title: 'Read', completion_required: true, progress: { status: 'completed' } },
+    { id: 6, block_type: 'video', title: 'Watch', completion_required: true },
+  ]
+  expect(lessonStepsLeft(legacyBlocks, { fallback: true }).map((block) => block.id)).toEqual([3, 4, 6])
 })
 
 it('leaves the finished message to layouts that ask for it, and shows nothing without a lesson status', async () => {
