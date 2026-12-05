@@ -76,7 +76,7 @@ async function render(value = lesson, initial: string | { pathname: string; sear
 it('shows outline position, one help, one completion and a next-module link from the server', async () => {
   const page = await render()
   try {
-    expect(page.host.textContent).toContain('Week 1 · Lesson 3 of 26')
+    expect(page.host.textContent).toContain('Week 1 · 3 of 26 in this course')
     expect(
       [...page.host.querySelectorAll('button')].filter((node) => node.textContent === 'Ask for help')
     ).toHaveLength(1)

@@ -27,7 +27,7 @@ class NotificationEmailServiceTest < ActiveSupport::TestCase
     html = sent.fetch(:html)
     assert_includes html, %(<a href="https://learn.example.test/lessons/#{lessons[0].id}?cohort_id=#{cohort.id}")
     assert_includes html, %(<a href="https://learn.example.test/lessons/#{lessons[1].id}?cohort_id=#{cohort.id}")
-    assert_includes html, "Loops &amp; lists</a>"
+    assert_includes html, "#{lessons[0].id} · Loops &amp; lists</a>"
     assert_includes html, "Open Learn"
     assert_not_includes html, "Dashboard"
   ensure

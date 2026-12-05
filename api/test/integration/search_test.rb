@@ -256,8 +256,13 @@ class SearchTest < ActionDispatch::IntegrationTest
   test "query count stays constant as matching records grow" do
     count_queries(@student) # warm model metadata
     before = count_queries(@student)
-    8.times { |n| Lesson.create!(curriculum_module: @module, title: "Synthetic #{n}", position: n + 1, release_day: 0) }
-    assert_equal before, count_queries(@student)
+    number_query = "lesson #{@lesson.id}"
+    before_number = count_queries(@student, query: number_query)
+    219.times do |n|
+      Lesson.create!(curriculum_module: @module, title: "Synthetic lesson #{@lesson.id} reference #{n}", position: n + 1, release_day: 0)
+    end
+    assert_equal before, count_queries(@student), "search query count with 220 lessons"
+    assert_equal before_number, count_queries(@student, query: number_query), "number search query count with 220 lessons"
   end
 
   test "blank and punctuation queries safely return no records" do
@@ -517,10 +522,10 @@ class SearchTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, original)
   end
 
-  def count_queries(viewer)
+  def count_queries(viewer, query: "Synthetic")
     count = 0
     callback = ->(*, payload) { count += 1 unless payload[:name] == "SCHEMA" || payload[:cached] }
-    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { RecordSearch.new(viewer: viewer.reload, query: "Synthetic").call }
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { RecordSearch.new(viewer: viewer.reload, query: query).call }
     count
   end
 end

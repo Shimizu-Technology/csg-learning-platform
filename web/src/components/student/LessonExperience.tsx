@@ -320,8 +320,8 @@ export function LessonExperience({
         <div>
           <p className="text-sm font-semibold text-ink-muted">
             {section}
-            {section && navigation ? ' · ' : ''}
-            {navigation && !isLibrary && `Lesson ${navigation.number} of ${navigation.total}`}
+            {section && navigation && !isLibrary ? ' · ' : ''}
+            {navigation && !isLibrary && `${navigation.number} of ${navigation.total} in this course`}
           </p>
           <h1 className="mt-1 text-2xl font-bold text-ink lg:text-3xl [overflow-wrap:anywhere]"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></h1>
           <p className="mt-2 text-sm text-ink-secondary">

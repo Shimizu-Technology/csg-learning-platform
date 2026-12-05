@@ -114,12 +114,14 @@ it('filters with the server’s buckets and searches every week', async () => {
   })
   expect(titles()).toEqual(['15 · Array Methods'])
   expect(container.textContent).toContain('Check · Opens Mon, Nov 23')
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-    setter.call(search, '#14')
-    search.dispatchEvent(new Event('input', { bubbles: true }))
-  })
-  expect(titles()).toEqual(['14 · Loops and Iteration'])
+  for (const numberQuery of ['14', '#14', 'lesson 14']) {
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(search, numberQuery)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(titles()).toEqual(['14 · Loops and Iteration'])
+  }
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     setter.call(search, 'nothing like this')
@@ -134,17 +136,18 @@ it('opens the module a link names', async () => {
   expect(titles()).toContain('15 · Array Methods')
 })
 
-it('numbers self-paced lessons without dates or weekdays', async () => {
+it('shows the lesson ID and labels course position in self-paced Learn', async () => {
   const outline = program()
   outline.mode = 'self_paced'
   outline.course_week = null
   outline.modules.forEach((mod) => mod.groups.forEach((group, index) => { group.label = mod.groups.length > 1 ? `Part ${index + 1} · lessons ${group.lessons[0].number}–${group.lessons.at(-1)!.number}` : null; group.week = null; group.opens_on = null; group.this_week = false }))
   await render(outline)
-  expect(container.querySelector('[data-testid="continue-bar"]')!.textContent).toContain('Continue · lesson 4 of 6')
+  expect(container.querySelector('[data-testid="continue-bar"]')!.textContent).toContain('Continue · 4 of 6 in this course')
   expect(container.textContent).toContain('Self-paced · 3 of 6 lessons')
   expect(container.textContent).toContain('1. JavaScript Foundations')
   expect(container.textContent).not.toMatch(/Monday|Tuesday|Week \d/)
-  expect(rows()[1].textContent?.startsWith('4')).toBe(true)
+  expect(rows()[1].textContent).toContain('14 · Loops and Iteration')
+  expect(rows()[1].textContent?.startsWith('4')).toBe(false)
 })
 
 it('frames the alumni library as a library', async () => {
