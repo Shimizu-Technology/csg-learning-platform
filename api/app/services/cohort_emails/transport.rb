@@ -1,8 +1,6 @@
 require "ethon"
 
 module CohortEmails
-  class TransactionOpenError < StandardError; end
-
   class Transport
     MAX_SECONDS = 10
     MAX_RESPONSE_BYTES = 64 * 1024
@@ -38,6 +36,8 @@ module CohortEmails
       easy.headers = {
         "Authorization" => "Bearer #{@api_key}",
         "Content-Type" => "application/json",
+        # Suppress curl's automatic 100-continue handshake for large HTTP/1.1 uploads.
+        "Expect" => "",
         "Idempotency-Key" => "cohort-email/s#{delivery.school_id}/o#{delivery.occurrence_id}/d#{delivery.id}"
       }
       response_body = +"".b

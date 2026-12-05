@@ -4,15 +4,23 @@ module CohortEmails
   class DeliveryAttempt
     CLAIMABLE = %w[planned held retryable_uncertain authorized].freeze
     Result = Data.define(:attempt, :response)
+    Authorization = Data.define(:school, :setting, :users, :memberships, :cohort, :control,
+      :configuration, :role_assignment, :revision)
 
     def initialize(transport:, clock: -> { Time.current })
       @transport, @clock = transport, clock
     end
 
-    def call(delivery, body: nil, queue_token: nil, &authorize)
-      Transport.require_committed_transaction!
+    # Prefetch a people-role signer's id before calling. A changed assignment
+    # rejects this claim so the caller can retry with fresh inputs in a new transaction.
+    # The final predicate consumes these locked records and the fresh delivery.
+    # It must not take additional row locks or perform external work.
+    def call(delivery, body: nil, queue_token: nil, signer_role_key: nil, signer_user_id: nil, &authorize)
       raise ArgumentError, "Attempt authorization is required" unless authorize
-      attempt, quiet_window = claim(delivery, body, queue_token, authorize)
+      if signer_role_key.nil? != signer_user_id.nil?
+        raise ArgumentError, "A mapped signer requires both a role key and prefetched user id"
+      end
+      attempt, quiet_window = claim(delivery, body:, queue_token:, signer_role_key:, signer_user_id:, authorize:)
       return unless attempt
 
       response = @transport.post!(attempt, quiet_window:)
@@ -27,40 +35,53 @@ module CohortEmails
 
     private
 
-    def claim(candidate, body, queue_token, authorize)
+    def claim(candidate, body:, queue_token:, signer_role_key:, signer_user_id:, authorize:)
+      # Own the outer transaction. An open caller transaction could already hold
+      # higher locks and would also postpone the in-flight authorization commit.
+      Transport.require_committed_transaction!
+
       CohortEmailRecipientDelivery.uncached do
         CohortEmailRecipientDelivery.transaction do
-          school = School.lock("FOR SHARE").find(candidate.school_id)
-          setting = SchoolSetting.lock("FOR SHARE").find_by(school_id: school.id)
-          User.lock("FOR SHARE").find_by(id: candidate.recipient_user_id) if candidate.recipient_user_id
-          cohort = Cohort.lock("FOR SHARE").find(candidate.occurrence.cohort_id)
-          control = CohortEmailDispatchControl.lock("FOR SHARE").find_by(cohort_id: cohort.id)
-          occurrence = CohortEmailOccurrence.lock("FOR SHARE").find(candidate.occurrence_id)
-          delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE").find(candidate.id)
+          locks = lock_authorization(candidate, signer_role_key:, signer_user_id:)
+          occurrence = CohortEmailOccurrence.lock("FOR SHARE").find(candidate.occurrence_id) # L10
+          delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE").find(candidate.id) # L11
 
           now = @clock.call
           next if delivery.scrubbed? || !CLAIMABLE.include?(delivery.state)
+          # A stale candidate must never authorize for a recipient we did not prelock.
+          next if delivery.recipient_user_id && delivery.recipient_user_id != candidate.recipient_user_id
+          next if signer_role_key && locks.role_assignment&.staff_user_id != signer_user_id
           next if delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > now && delivery.queue_lease_token != queue_token
           next if delivery.state == "authorized" && delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at > now
 
           reclaim = delivery.state == "authorized"
           delivery.ever_ambiguous = true if reclaim || delivery.state == "retryable_uncertain"
+          if delivery.recipient_user_id.nil? || excluded?(delivery)
+            settle_excluded(delivery, now, uncertain: delivery.first_attempted_at.present? || delivery.ever_ambiguous?)
+            next
+          end
+
+          unless current_approval?(locks, occurrence)
+            finish(delivery, now, nil, state: "uncertain") if delivery.ever_ambiguous?
+            next
+          end
+
           if (reason = elapsed_deadline(delivery, now))
             finish(delivery, now, reason)
             next
           end
 
           if reclaim
-            delivery.update!(state: "retryable_uncertain", reason_code: "attempt_lease_expired", attempt_lease_expires_at: nil)
+            delivery.update!(state: "retryable_uncertain", reason_code: nil, attempt_token: nil, attempt_lease_expires_at: nil)
           end
-          next unless Gate.new(school, setting).enabled? && !control&.paused_at && cohort.status != "archived"
-          next unless occurrence.activation_version == setting.cohort_email_activation_version && occurrence.state.in?(%w[planned active])
+          if locks.control&.paused_at
+            delivery.update!(queue_lease_token: nil, queue_lease_expires_at: nil)
+            next
+          end
           next if delivery.next_eligible_at && now < delivery.next_eligible_at
-          quiet_window = cohort.quiet_window
-          next unless WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:)
-          next if delivery.recipient_user_id.nil? || excluded?(delivery)
-          # The dispatcher performs its remaining authorization checks in this transaction.
-          next unless authorize.call(delivery)
+          quiet_window = locks.cohort.quiet_window
+          next unless window_open?(delivery, now, quiet_window)
+          next unless authorize.call(delivery, locks)
 
           request = delivery.first_attempted_at ? delivery.replay_body : body
           next if request.blank?
@@ -70,6 +91,8 @@ module CohortEmails
             finish(delivery, now, reason)
             next
           end
+          next unless window_open?(delivery, now, quiet_window)
+
           deadline = delivery.replay_deadline_at || now + 23.hours
           delivery.update!(state: "authorized", reason_code: nil, attempt_token: SecureRandom.uuid,
             attempt_number: delivery.attempt_number + 1, first_attempted_at: delivery.first_attempted_at || now,
@@ -78,6 +101,52 @@ module CohortEmails
           [ delivery, quiet_window ]
         end
       end
+    end
+
+    # Acquire the dispatcher's earlier fences inside Tx Auth, before reading
+    # the final occurrence/delivery state. This phase never calls the predicate.
+    def lock_authorization(candidate, signer_role_key:, signer_user_id:)
+      school = School.lock("FOR SHARE").find(candidate.school_id) # L1
+      setting = SchoolSetting.lock("FOR SHARE").find_by(school_id: school.id) # L2
+      users = User.where(id: [ candidate.recipient_user_id, signer_user_id ].compact).order(:id).lock("FOR SHARE").to_a # L4
+      memberships = SchoolMembership.where(school_id: school.id, user_id: users.map(&:id)).order(:id).lock("FOR SHARE").to_a # L5
+      cohort = Cohort.lock("FOR SHARE").find(candidate.occurrence.cohort_id) # L6
+      scope = { school_id: school.id, cohort_id: cohort.id }
+      control = CohortEmailDispatchControl.lock("FOR SHARE").find_by(scope) # L7
+      configuration = CohortEmailConfiguration.lock("FOR SHARE").find_by(scope) # L8
+      if signer_role_key
+        role_assignment = CohortEmailRoleAssignment.lock("FOR SHARE").find_by(**scope, role_key: signer_role_key) # L8
+      end
+      revision = CohortEmailScheduleRevision.active.lock("FOR SHARE").find_by(scope) # L9
+
+      Authorization.new(school:, setting:, users:, memberships:, cohort:, control:, configuration:, role_assignment:, revision:)
+    end
+
+    def current_approval?(locks, occurrence)
+      return false unless Gate.new(locks.school, locks.setting).enabled? && locks.cohort.status != "archived"
+
+      version = locks.setting.cohort_email_activation_version
+      return false unless occurrence.activation_version == version && occurrence.state.in?(%w[planned active])
+      return true unless occurrence.schedule_revision_id || occurrence.source_kind.in?(%w[fixed_schedule event_trigger])
+
+      locks.revision&.id == occurrence.schedule_revision_id && locks.revision&.current_activation?(version)
+    end
+
+    def window_open?(delivery, now, quiet_window)
+      return true if WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:)
+
+      if (next_tick = next_tick_before_deadlines(delivery, now, quiet_window))
+        delivery.update!(next_eligible_at: next_tick, queue_lease_token: nil, queue_lease_expires_at: nil)
+      else
+        state = delivery.first_attempted_at.present? || delivery.ever_ambiguous? ? "uncertain" : "expired"
+        finish(delivery, now, "no_eligible_tick", state:)
+      end
+      false
+    end
+
+    def next_tick_before_deadlines(delivery, from, quiet_window)
+      tick = WindowCalculator.next_eligible_tick(delivery, from:, quiet_window:)
+      tick if tick && (!delivery.replay_deadline_at || tick < delivery.replay_deadline_at)
     end
 
     def settle_interrupted(attempt, ambiguous:)
@@ -91,6 +160,11 @@ module CohortEmails
 
         now = @clock.call
         delivery.ever_ambiguous = true if ambiguous
+        if delivery.recipient_user_id.nil? || excluded?(delivery)
+          settle_excluded(delivery, now, uncertain: delivery.ever_ambiguous? || delivery.attempt_number > 1)
+          next
+        end
+
         reason = elapsed_deadline(delivery, now)
         if reason
           finish(delivery, now, reason)
@@ -98,11 +172,9 @@ module CohortEmails
         end
 
         from = ambiguous ? now + 5.minutes : now
-        next_tick = WindowCalculator.next_eligible_tick(delivery, from:, quiet_window: cohort.quiet_window)
-        if next_tick && next_tick < delivery.replay_deadline_at && !excluded?(delivery)
+        if (next_tick = next_tick_before_deadlines(delivery, from, cohort.quiet_window))
           delivery.update!(state: delivery.ever_ambiguous? ? "retryable_uncertain" : "planned",
-            reason_code: ambiguous ? "provider_outcome_uncertain" : "attempt_not_started",
-            attempt_lease_expires_at: nil, next_eligible_at: next_tick)
+            reason_code: nil, attempt_token: nil, attempt_lease_expires_at: nil, next_eligible_at: next_tick)
         else
           finish(delivery, now, delivery.ever_ambiguous? ? "timeout_quarantined" : "no_eligible_tick")
         end
@@ -116,11 +188,21 @@ module CohortEmails
       delivery.first_attempted_at ? "cutoff_expired_after_attempt" : "cutoff_expired"
     end
 
-    def finish(delivery, now, reason)
-      state = delivery.ever_ambiguous? ? "uncertain" : "expired"
+    def settle_excluded(delivery, now, uncertain:)
+      settle(delivery, now, uncertain ? "uncertain" : "skipped", "not_eligible_for_email")
+      CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id).order(:id).lock("FOR NO KEY UPDATE").each do |item|
+        item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+      end
+    end
+
+    def settle(delivery, now, state, reason)
       delivery.update!(state:, reason_code: reason, replay_body: nil, settled_at: now, next_eligible_at: nil,
-        queue_lease_token: nil, queue_lease_expires_at: nil, attempt_lease_expires_at: nil)
-      return unless required?(delivery) && !excluded?(delivery)
+        queue_lease_token: nil, queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil)
+    end
+
+    def finish(delivery, now, reason, state: delivery.ever_ambiguous? ? "uncertain" : "expired")
+      settle(delivery, now, state, reason)
+      return unless required?(delivery)
 
       occurrence = delivery.occurrence
       code = state == "uncertain" ? "required_mail_uncertain" : "required_mail_at_cutoff"

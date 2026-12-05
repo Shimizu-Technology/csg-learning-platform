@@ -54,8 +54,8 @@ module CohortEmails
       capture_timeout(transport, quiet_window: nil, expected: 10_000)
     end
 
-    test "slow TLS, a blocked upload, trickled headers and trickled body hit a single total deadline" do
-      [ :tls, :upload, :headers, :body ].each do |phase|
+    test "slow TLS, trickled headers and trickled body hit a single total deadline" do
+      [ :tls, :headers, :body ].each do |phase|
         with_stub do |url, socket|
           if socket
             case phase
@@ -73,15 +73,11 @@ module CohortEmails
                 socket.write("x")
                 sleep(0.04)
               end
-            when :upload
-              socket.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 4096)
-              sleep(0.8)
             when :tls
               socket.readpartial(16_384)
               sleep(0.8)
             end
           else
-            @attempt.replay_body = "x" * 8.megabytes if phase == :upload
             @attempt.attempt_lease_expires_at = @now + 0.25
             url = url.sub("http:", "https:") if phase == :tls
             transport = Transport.new(url:, api_key: "stub", clock: -> { @now })
@@ -89,6 +85,35 @@ module CohortEmails
             assert_raises(Transport::DeadlineExceeded, phase.to_s) { transport.post!(@attempt, quiet_window: nil) }
             assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.75, phase.to_s
           end
+        end
+      end
+    end
+
+    test "a blocked upload transmits body bytes without waiting for 100 Continue and times out before completing" do
+      @attempt.replay_body = "x" * 8.megabytes
+      @attempt.attempt_lease_expires_at = @now + 0.25
+      client_finished = Queue.new
+      observed = Queue.new
+
+      with_stub(receive_buffer: 4096) do |url, socket|
+        if socket
+          headers = read_headers(socket)
+          first_byte = socket.read(1)
+          # Keep the small receive buffer undrained until the client hits its deadline.
+          client_finished.pop
+          observed << [ headers, first_byte, socket.read.bytesize + first_byte.to_s.bytesize ]
+        else
+          transport = Transport.new(url:, api_key: "stub", clock: -> { @now })
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          assert_raises(Transport::DeadlineExceeded) { transport.post!(@attempt, quiet_window: nil) }
+          assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.75
+          client_finished << true
+
+          headers, first_byte, received = Timeout.timeout(2) { observed.pop }
+          assert_match(/^Content-Length: #{@attempt.replay_body.bytesize}\r$/i, headers)
+          refute_match(/^Expect:/i, headers)
+          assert_equal "x", first_byte
+          assert_operator received, :<, @attempt.replay_body.bytesize
         end
       end
     end
@@ -137,8 +162,9 @@ module CohortEmails
       end
     end
 
-    def with_stub
+    def with_stub(receive_buffer: nil)
       server = TCPServer.new("127.0.0.1", 0)
+      server.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, receive_buffer) if receive_buffer
       url = "http://127.0.0.1:#{server.addr[1]}/emails"
       thread = Thread.new do
         socket = server.accept
@@ -156,10 +182,15 @@ module CohortEmails
     end
 
     def read_request(socket)
-      request = +"".b
-      request << socket.gets until request.end_with?("\r\n\r\n")
-      body = socket.read(request[/^Content-Length: (\d+)/i, 1].to_i)
-      [ request, body ]
+      headers = read_headers(socket)
+      body = socket.read(headers[/^Content-Length: (\d+)/i, 1].to_i)
+      [ headers, body ]
+    end
+
+    def read_headers(socket)
+      headers = +"".b
+      headers << socket.gets until headers.end_with?("\r\n\r\n")
+      headers
     end
   end
 end
