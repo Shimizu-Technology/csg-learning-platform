@@ -738,6 +738,35 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal [ instructor.id, @admin.id ].sort, CalendarSubscription.active.where(cohort: @cohort).pluck(:user_id).sort
   end
 
+  test "a learner cannot revoke a teaching calendar subscription" do
+    travel_to(Time.utc(2027, 3, 3, 18)) do
+      @cohort.update!(start_date: LearningCalendar.today(school_id: @school.id) - 7)
+      generation = status.fetch("generation")
+
+      assert_equal({ "error" => "Calendar subscription unavailable" },
+        mutate(:delete, generation: generation, path: teaching_path))
+      assert_response :not_found
+      assert_private
+    end
+  end
+
+  test "a stale generation cannot rotate a teaching calendar subscription" do
+    travel_to(Time.utc(2027, 3, 3, 18)) do
+      @cohort.update!(start_date: LearningCalendar.today(school_id: @school.id) - 7)
+      instructor = teaching_instructor
+      path = teaching_path
+      stale_generation = status(user: instructor, path: path).fetch("generation")
+      issued = mutate(:post, generation: stale_generation, user: instructor, path: path)
+      assert_response :created
+
+      assert_equal({ "error" => "Calendar subscription changed" },
+        mutate(:post, generation: stale_generation, user: instructor, path: "#{path}/rotate"))
+      assert_response :conflict
+      assert_private
+      assert_equal issued.fetch("generation"), status(user: instructor, path: path).fetch("generation")
+    end
+  end
+
   test "teaching link generations are scoped to their cohort and support rotation and revocation" do
     instructor = teaching_instructor
     path = teaching_path
