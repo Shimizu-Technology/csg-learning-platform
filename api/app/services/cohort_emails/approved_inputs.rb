@@ -149,7 +149,7 @@ module CohortEmails
     end
 
     def school_zone
-      SchoolContext.enabled? ? @school.time_zone : LearningCalendar.time_zone
+      SchoolContext.enabled? ? @school.time_zone : LearningCalendar.time_zone(school_id: nil)
     end
 
     private

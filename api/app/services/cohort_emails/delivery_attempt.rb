@@ -86,7 +86,11 @@ module CohortEmails
       end
 
       unless current_approval?(locks, occurrence)
-        finish(delivery, now, nil, state: "uncertain") if delivery.ever_ambiguous?
+        if delivery.ever_ambiguous?
+          finish(delivery, now, nil, state: "uncertain")
+        else
+          release_queue_lease(delivery)
+        end
         return
       end
 
@@ -98,8 +102,10 @@ module CohortEmails
       if reclaim
         delivery.update!(state: "retryable_uncertain", reason_code: nil, attempt_token: nil, attempt_lease_expires_at: nil)
       end
-      return if locks.control&.paused_at
-      return if delivery.next_eligible_at && now < delivery.next_eligible_at
+      if locks.control&.paused_at || (delivery.next_eligible_at && now < delivery.next_eligible_at)
+        release_queue_lease(delivery)
+        return
+      end
       quiet_window = locks.cohort.quiet_window
       return unless window_open?(delivery, now, quiet_window)
 
@@ -204,6 +210,10 @@ module CohortEmails
       return true unless occurrence.schedule_revision_id || occurrence.source_kind.in?(%w[fixed_schedule event_trigger])
 
       locks.revision&.id == occurrence.schedule_revision_id && locks.revision&.current_activation?(version)
+    end
+
+    def release_queue_lease(delivery)
+      delivery.update!(queue_lease_token: nil, queue_lease_expires_at: nil) if delivery.queue_lease_token
     end
 
     def window_open?(delivery, now, quiet_window)

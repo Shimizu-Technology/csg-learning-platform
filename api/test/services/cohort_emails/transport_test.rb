@@ -54,6 +54,23 @@ module CohortEmails
       capture_timeout(transport, quiet_window: nil, expected: 10_000)
     end
 
+    test "pass time rejects a submillisecond start and caps the real loopback transfer" do
+      unopened = Transport.new(url: "http://127.0.0.1:1/emails", api_key: "stub", clock: -> { flunk "wall clock should not be scanned" })
+      assert_raises(Transport::NotStarted) { unopened.post!(@attempt, quiet_window: nil, remaining: -> { 0.0005 }) }
+
+      with_stub do |url, socket|
+        if socket
+          read_request(socket)
+          sleep(0.8)
+        else
+          transport = Transport.new(url:, api_key: "stub", clock: -> { @now })
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          assert_raises(Transport::DeadlineExceeded) { transport.post!(@attempt, quiet_window: nil, remaining: -> { 0.1 }) }
+          assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.75
+        end
+      end
+    end
+
     test "slow TLS, trickled headers and trickled body hit a single total deadline" do
       [ :tls, :headers, :body ].each do |phase|
         with_stub do |url, socket|

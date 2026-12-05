@@ -212,7 +212,7 @@ module CohortEmails
       when "school_name" then @inputs.brand.name
       when "start_date" then format_date(start_date)
       when "sign_in_link" then sign_in_link
-      when "first_lesson_link" then @recipient ? first_lesson_link : (class_page unless @dispatch_user)
+      when "first_lesson_link" then @recipient && !@recipient.pending ? first_lesson_link : class_page
       when "office_hours" then class_page if office_hours_enabled? && upcoming_office_hours?
       when "class_schedule" then @configuration.class_schedule_override.presence || schedule_summary
       when "live_class_link" then phase_session(@resolver.aliases[field], live_only: true)

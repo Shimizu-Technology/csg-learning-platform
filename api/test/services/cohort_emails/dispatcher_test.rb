@@ -552,6 +552,92 @@ module CohortEmails
       assert_equal 0, charges
     end
 
+    test "an accounting read error still respects a readable active hold" do
+      SchoolSendHold.trip!(@school.id, "complaint_rate", {})
+      DeliveryCounter.stub(:write, ->(*) { raise ActiveRecord::StatementInvalid }) { assert_empty run_pass }
+
+      assert_equal [ "held", "complaint_rate", 0 ], @delivery.reload.values_at(:state, :reason_code, :attempt_number)
+      assert_equal "required_mail_held", CohortEmailAttentionItem.open.where(recipient_delivery: @delivery).sole.reason_code
+      assert_equal 0, charges
+    end
+
+    test "receipts can be settled before a later candidate raises" do
+      second, = plan(@occurrence, 2)
+      receipts = []
+      transport = @transport.method(:post!)
+      @transport.stub(:post!, ->(attempt, **options) {
+        raise "later transport error" if attempt.id == second.id
+
+        transport.call(attempt, **options)
+      }) do
+        error = assert_raises(RuntimeError) do
+          @dispatcher.call(school_id: @school.id) do |receipt|
+            Transport.require_committed_transaction!
+            receipts << receipt
+          end
+        end
+        assert_equal "later transport error", error.message
+      end
+
+      assert_equal [ @delivery.id ], receipts.map { |receipt| receipt.attempt.id }
+    end
+
+    [ :archived, :paused, :inactive ].each do |blocker|
+      test "selector skips never-attempted #{blocker} rows while preserving attempted cleanup" do
+        case blocker
+        when :archived then @cohort.update!(status: :archived)
+        when :paused then CohortEmailDispatchControl.create!(school: @school, cohort: @cohort, paused_at: @now)
+        when :inactive then @occurrence.update!(state: "cancelled")
+        end
+
+        selector = DueWorkSelector.new(school_id: @school.id, clock: -> { @now })
+        assert_empty selector.claim(token: SecureRandom.uuid, handled_ids: Set.new)
+        @delivery.update!(first_attempted_at: @now - 1.minute, replay_deadline_at: @now + 1.hour)
+        token = SecureRandom.uuid
+        assert_equal [ @delivery.id ], selector.claim(token:, handled_ids: Set.new).map(&:id)
+        selector.release(token:)
+      end
+    end
+
+    [ :pause, :inactive_approval ].each do |blocker|
+      test "a #{blocker} after selection clears the lease and marks the row handled" do
+        handled = Set.new
+        prefetch = @dispatcher.method(:prefetch_signers)
+        prefetch_calls = 0
+        @dispatcher.stub(:prefetch_signers, ->(*args) {
+          prefetch_calls += 1
+          if prefetch_calls == 1
+            if blocker == :pause
+              CohortEmailDispatchControl.create!(school: @school, cohort: @cohort, paused_at: @now)
+            else
+              @revision.update!(superseded_at: @now)
+            end
+          end
+          prefetch.call(*args)
+        }) { assert_empty run_pass(handled_ids: handled) }
+
+        assert_equal 1, prefetch_calls
+        assert_equal Set[@delivery.id], handled
+        assert_nil @delivery.reload.queue_lease_token
+        assert_equal 0, @delivery.attempt_number
+      end
+    end
+
+    test "staff and pending learners get a cohort link when there is no learner projection" do
+      welcome = create_occurrence("cohort-destination", body: "Start at {first_lesson_link}.",
+        "audience" => { "staff" => true, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+      staff = signing_admin("Staff-Recipient").user
+      staff_delivery, = plan(welcome, 2)
+      staff_delivery.update!(recipient_user: staff)
+      pending, membership = plan(welcome, 3)
+      membership.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      receipts = run_pass
+      assert_equal [ staff_delivery.id, pending.id ], receipts.map { |receipt| receipt.attempt.id }
+      receipts.each { |receipt| assert_includes JSON.parse(receipt.attempt.replay_body).fetch("html"), "/dashboard?cohort_id=#{@cohort.id}" }
+    end
+
     test "an accounting read error fails open for an otherwise authorized delivery" do
       DeliveryCounter.stub(:write, ->(*) { raise ActiveRecord::StatementInvalid }) do
         assert_equal "authorized", run_pass.sole.attempt.state

@@ -12,8 +12,8 @@ module CohortEmails
       @clock, @monotonic, @sleeper = clock, monotonic, sleeper
     end
 
-    # Results are DeliveryAttempt::Result receipts for the next settlement
-    # layer. Without that layer the committed attempt remains reclaimable.
+    # Receipt settlement can consume each result outside Tx Auth before
+    # the next candidate starts. The array remains available to callers.
     def call(school_id:, handled_ids: Set.new)
       token = SecureRandom.uuid
       selector = DueWorkSelector.new(school_id:, clock: @clock)
@@ -31,7 +31,10 @@ module CohortEmails
 
         on_handled = -> { handled_ids.add(candidate.id) }
         receipt = dispatch(candidate, token, deadline, assignments, on_handled:)
-        receipts << receipt if receipt
+        next unless receipt
+
+        receipts << receipt
+        yield receipt if block_given?
       end
       receipts
     ensure
@@ -219,7 +222,7 @@ module CohortEmails
         if budget.allowed?
           # A hold can land after the budget read. Drop the registered charge
           # before committing the hold outcome in the enclosing authorization.
-          reason = active_hold_reason(delivery.school_id) if budget.limit
+          reason = active_hold_reason(delivery.school_id)
           raise ActiveRecord::Rollback if reason
         else
           reason = budget.hold&.reason || "budget_exceeded"
