@@ -24,6 +24,8 @@ import { checkExceptions, pageSources, scanPages, scanSource, type RecordNameExc
 const EXCEPTIONS: Record<string, RecordNameException> = {
   // The record's own page title.
   'src/components/student/LessonExperience.tsx lesson.title': 'The current lesson page title',
+  'src/pages/student/LessonView.tsx lesson.title': 'The current lesson page title (wrapped in LessonTitle)',
+  'src/pages/admin/Grading.tsx current.lesson_title': 'Title of the selected submission in the grading workbench header (wrapped in LessonTitle)',
   'src/pages/admin/LessonEditor.tsx lesson.title': 'Title of the lesson editor',
   'src/pages/admin/CohortStudentView.tsx module.name': 'Type line of a previewed lesson; the learner preview has no module page',
   'src/pages/student/ModuleView.tsx mod.name': 'Title of the module page',
@@ -34,7 +36,7 @@ const EXCEPTIONS: Record<string, RecordNameException> = {
   'src/pages/shared/Announcements.tsx announcement.cohort_name': 'Shown only when the announcement has no cohort id; otherwise linked',
   'src/components/admin/StaffActivityFeed.tsx event.cohort_name': 'Shown only when the event has no cohort id; otherwise linked',
   // Locked or not yet open.
-  'src/pages/admin/CohortStudentView.tsx lesson.title': 'Locked preview lessons; available lessons link within preview',
+  'src/pages/admin/CohortStudentView.tsx lesson.title': { count: 2, reason: 'Locked preview lessons and preview lesson page title' },
   'src/pages/student/ModuleView.tsx lesson.title': 'Locked lessons; open lessons are row links',
   'src/pages/student/CourseOutline.tsx lesson.title': 'Each row is the lesson link (rendered through a JSX variable); locked lessons stay plain',
   'src/components/student/PersonalLearningPlan.tsx lesson.title': '"Not open yet" lessons; open lessons are linked',
@@ -45,7 +47,8 @@ const EXCEPTIONS: Record<string, RecordNameException> = {
   'src/pages/student/Materials.tsx lesson.title': 'Row content of the lesson row link (plain when locked)',
   'src/components/student/PersonalPaceCard.tsx lesson.title': 'Row content of the milestone lesson row link (plain when locked)',
   // Inside the learning-plan editor: context for picking lessons; a link would leave an unsaved draft.
-  'src/components/admin/StudentLearningPlan.tsx lessonsById.get(id).module_name': 'Context line under a lesson in the plan draft',
+  'src/components/admin/StudentLearningPlan.tsx lesson.title': 'Lesson title in the plan draft editor; linking would leave unsaved edits',
+  'src/components/admin/StudentLearningPlan.tsx lesson.module_name': 'Context line under a lesson in the plan draft',
   'src/components/admin/learningPlan/LessonPicker.tsx mod.name': 'Group heading in the lesson picker dialog',
   'src/components/admin/RecordingLessonPicker.tsx lessons[0].module_name': 'Group label for a recording attachment picker with unsaved selections',
   'src/pages/admin/classTemplates/ClassTemplateEditor.tsx mod.name': 'Phase module checkbox label; navigating to the module would discard unsaved template edits',

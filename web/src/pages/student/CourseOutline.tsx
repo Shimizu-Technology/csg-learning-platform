@@ -16,8 +16,10 @@ import { listLinkState, shouldRestoreList, useListScrollMemory } from '../../lib
 import { urlParsers, useUrlSearch, useUrlState } from '../../lib/useUrlState'
 import { useLearnerPaths } from '../../lib/useRecordPath'
 import { EmptyState } from '../../components/shared/EmptyState'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { StatusIcon } from '../../components/shared/StatusBadge'
+import { lessonMatchesSearchQuery } from '../../lib/lessonTitle'
 import { Badge } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { Collapse } from '../../components/ui/Motion'
@@ -144,11 +146,11 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
 
   const visible = useMemo(() => {
     if (!outline) return null
-    const q = query.trim().toLowerCase()
+    const q = query.trim()
     const matches = (lesson: CourseOutlineLesson, moduleName: string) => {
       if (show === 'todo' && !lesson.todo) return false
       if (show === 'redo' && lesson.status !== 'redo') return false
-      return !q || lesson.title.toLowerCase().includes(q) || moduleName.toLowerCase().includes(q)
+      return !q || lessonMatchesSearchQuery(lesson, q, moduleName)
     }
     const modules = outline.modules.map((mod) => ({
       ...mod,
@@ -196,7 +198,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
             <PlayCircle className="h-5 w-5 shrink-0 text-primary-ink" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-ink-muted">Continue{selfPaced ? <span className="tabular-nums"> · lesson {next.number} of {outline.lesson_count}</span> : null}</p>
-              <p className="truncate text-sm font-bold text-ink">{next.title}</p>
+              <p className="truncate text-sm font-bold text-ink"><LessonTitle id={next.id}>{next.title}</LessonTitle></p>
             </div>
             <LinkButton to={lessonPath(next)} state={lessonLinkState} size="sm" className="shrink-0">Open<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
           </div>
@@ -325,7 +327,7 @@ function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOu
             )}
             <KindIcon className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
             <span className="min-w-0 flex-1">
-              <span data-lesson-title className="block line-clamp-2 text-[15px] font-semibold leading-5 text-ink [overflow-wrap:anywhere] sm:truncate">{lesson.title}</span>
+              <span data-lesson-title className="block line-clamp-2 text-[15px] font-semibold leading-5 text-ink [overflow-wrap:anywhere] sm:truncate"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></span>
               <span className="block truncate text-xs text-ink-muted">{meta}</span>
             </span>
             {current && <span className="hidden rounded-xl bg-action-primary px-3 py-1.5 text-sm font-semibold text-on-action sm:inline-flex">Continue</span>}

@@ -28,6 +28,8 @@ import { Badge } from '../../components/ui/Badge'
 import { gradingScaleLabel } from '../../lib/gradingScale'
 import { humanize } from '../../lib/glossary'
 import { RecordLink } from '../../components/shared/RecordLink'
+import { LessonTitle } from '../../components/shared/LessonTitle'
+import { formatLessonTitle, lessonMatchesSearchQuery } from '../../lib/lessonTitle'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import type { CurriculumSummary, AccessibleCohort } from '../../types/api'
 import { searchDestinationPath } from '../../lib/searchDestination'
@@ -1071,7 +1073,7 @@ function ModuleSection({
   onRestoreLesson: (lesson: Lesson) => void
 }) {
   const location = useLocation()
-  const matches = (lesson: Lesson) => !search.trim() || mod.name.toLowerCase().includes(search.trim().toLowerCase()) || lesson.title.toLowerCase().includes(search.trim().toLowerCase())
+  const matches = (lesson: Lesson) => !search.trim() || lessonMatchesSearchQuery(lesson, search, mod.name)
   const activeLessons = useMemo(
     () => (mod.lessons || []).filter((lesson) => !lesson.archived_at),
     [mod.lessons]
@@ -1342,7 +1344,7 @@ function ModuleSection({
                       className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="min-w-0">
-                        <p className="break-words text-sm font-semibold text-ink" title={lesson.title}>
+                        <p className="break-words text-sm font-semibold text-ink" title={formatLessonTitle(lesson.id, lesson.title)}>
                           <RecordLink
                             record={{ type: 'lesson', id: lesson.id, view: 'edit' }}
                             returnLabel="Content"
@@ -1351,7 +1353,7 @@ function ModuleSection({
                             truncate
                             className="font-semibold"
                           >
-                            {lesson.title}
+                            <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>
                           </RecordLink>
                         </p>
                         <p className="mt-0.5 text-xs text-ink-muted tabular-nums">

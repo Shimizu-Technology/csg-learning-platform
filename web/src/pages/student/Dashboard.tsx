@@ -28,6 +28,7 @@ import type { DashboardData, WeeklyPlan } from '../../types/api'
 import { useLearnerPaths } from '../../lib/useRecordPath'
 import { conversationPath } from '../../lib/routes'
 import { RecordLink } from '../../components/shared/RecordLink'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { useStudentExperience } from '../../lib/studentExperience'
 
 function formatDate(dateStr: string | null | undefined): string {
@@ -287,7 +288,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               label={<Badge tone="neutral" icon={<Lock className="h-3.5 w-3.5" aria-hidden="true" />}>Paused · read only</Badge>}
               title={`Your enrollment is paused${data.paused_since ? ` since ${formatShortDate(data.paused_since)}` : ''}. Your work is saved.`}
               detail={`You can read lessons, submissions and feedback, but you can't hand in work while paused. Contact ${brand.schoolAbbreviation} to resume.`}
-              note={pausedNext ? `Next lesson to read: ${pausedNext.title}` : undefined}
+              note={pausedNext ? <>Next lesson to read: <LessonTitle id={pausedNext.id}>{pausedNext.title}</LessonTitle></> : undefined}
               action={<>{data.support_instructor_id ? <Button onClick={async () => {
                 const result = await api.createDirectConversation({ cohort_id: data.cohort!.id, user_ids: [data.support_instructor_id!] })
                 if (result.data) navigate(conversationPath({ type: 'dm', id: result.data.direct_conversation.id }))
@@ -296,7 +297,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
               {pausedNext && <LinkButton variant="secondary" to={previewLessonPath ? previewLessonPath(pausedNext.id) : paths.lesson(pausedNext.id)}>Read lesson<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>}</>}
             />
           ) : library ? (
-            <NextAction title={libraryFirst ? `${lastOpened ? 'Continue' : 'Start with'} ${libraryFirst.title}` : 'Explore your learning library'} detail="Browse lessons and recordings at your own pace." action={<LinkButton to={libraryFirst ? (previewLessonPath ? previewLessonPath(libraryFirst.id) : paths.lesson(libraryFirst.id)) : `/materials${cohortQuery}`}>Open library</LinkButton>} />
+            <NextAction title={libraryFirst ? <>{lastOpened ? 'Continue' : 'Start with'} <LessonTitle id={libraryFirst.id}>{libraryFirst.title}</LessonTitle></> : 'Explore your learning library'} detail="Browse lessons and recordings at your own pace." action={<LinkButton to={libraryFirst ? (previewLessonPath ? previewLessonPath(libraryFirst.id) : paths.lesson(libraryFirst.id)) : `/materials${cohortQuery}`}>Open library</LinkButton>} />
           ) : courseNotOpen ? (
             <NextAction
               icon={<Hourglass className="h-5 w-5 text-ink-muted" aria-hidden="true" />}
@@ -307,7 +308,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
           ) : derived.nextAvailableLesson ? (
             <NextAction
               label={<span className="text-xs font-semibold text-ink-muted">Next up</span>}
-              title={derived.nextAvailableLesson.title}
+              title={<LessonTitle id={derived.nextAvailableLesson.id}>{derived.nextAvailableLesson.title}</LessonTitle>}
               detail={derived.nextAvailableLesson.moduleName}
               action={<LinkButton to={previewLessonPath ? previewLessonPath(derived.nextAvailableLesson.id) : paths.lesson(derived.nextAvailableLesson.id)}>Continue learning<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>}
             />
@@ -320,7 +321,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
           ) : derived.nextLockedLesson ? (
             <NextAction
               label={<span className="text-xs font-semibold text-ink-muted">Upcoming</span>}
-              title={derived.nextLockedLesson.title}
+              title={<LessonTitle id={derived.nextLockedLesson.id}>{derived.nextLockedLesson.title}</LessonTitle>}
               detail={`${derived.nextLockedLesson.moduleName} · unlocks ${formatDate(derived.nextLockedLesson.unlock_date)}`}
             />
           ) : (
@@ -333,7 +334,7 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
         </div>
       </section>
 
-      {library && <section className="app-surface p-5"><h2 className="font-semibold">Recently added</h2>{[...libraryLessons].sort((a, b) => Date.parse(b.added_at || '') - Date.parse(a.added_at || '')).slice(0, 5).map((lesson) => <Link key={lesson.id} className="app-link block min-h-11 py-3" to={previewLessonPath ? previewLessonPath(lesson.id) : paths.lesson(lesson.id)}>{lesson.title}</Link>)}</section>}
+      {library && <section className="app-surface p-5"><h2 className="font-semibold">Recently added</h2>{[...libraryLessons].sort((a, b) => Date.parse(b.added_at || '') - Date.parse(a.added_at || '')).slice(0, 5).map((lesson) => <Link key={lesson.id} className="app-link block min-h-11 py-3" to={previewLessonPath ? previewLessonPath(lesson.id) : paths.lesson(lesson.id)}><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></Link>)}</section>}
       {showFeedbackCard && (
         <section aria-labelledby="feedback-title" className="app-surface p-4 sm:p-5" data-region="feedback">
           <h2 id="feedback-title" className="flex items-center gap-2 text-base font-semibold text-ink">
@@ -349,10 +350,14 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
                   <Link to={previewLessonPath ? `${previewLessonPath(item.lesson_id)}#${item.content_block_id ? `block-${item.content_block_id}` : 'redo'}` : paths.redo(item.lesson_id, item.content_block_id)} className="pressable group flex min-h-14 items-center justify-between gap-3 rounded-lg py-3">
                     <span className="min-w-0">
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-ink">{item.content_block_title || item.lesson_title}</span>
+                        <span className="truncate text-sm font-semibold text-ink">
+                          {item.content_block_title && item.content_block_title !== item.lesson_title
+                            ? item.content_block_title
+                            : <LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle>}
+                        </span>
                         <Badge tone="warning">Redo requested</Badge>
                       </span>
-                      {item.content_block_title && item.content_block_title !== item.lesson_title && <span className="mt-0.5 block truncate text-xs text-ink-muted">{item.lesson_title}</span>}
+                      {item.content_block_title && item.content_block_title !== item.lesson_title && <span className="mt-0.5 block truncate text-xs text-ink-muted"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></span>}
                       {item.feedback && <span className="mt-1 line-clamp-2 block text-sm text-ink-secondary">{markdownExcerpt(item.feedback)}</span>}
                       {note && <span className="mt-1 block text-xs text-ink-muted">{note}</span>}
                       <span className="mt-1 block text-sm font-semibold text-ink">{resubmit ? 'Read feedback and resubmit' : 'Read feedback'}</span>
@@ -579,10 +584,10 @@ export function Dashboard({ previewData, previewWeeklyPlan, previewBanner, disab
 interface NextActionProps {
   label?: ReactNode
   icon?: ReactNode
-  title: string
+  title: ReactNode
   detail?: string
   excerpt?: string
-  note?: string
+  note?: ReactNode
   action?: ReactNode
 }
 

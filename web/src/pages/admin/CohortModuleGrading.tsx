@@ -22,6 +22,8 @@ import {
 import { api } from '../../lib/api'
 import { useStaffResource } from '../../lib/useStaffResource'
 import { LoadError } from '../../components/shared/LoadError'
+import { LessonTitle } from '../../components/shared/LessonTitle'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import {
   moduleReviewQueue,
   getLatestSubmissionIds,
@@ -1032,15 +1034,15 @@ export function CohortModuleGrading() {
                             <div className="min-w-0">
                               <p
                                 className="truncate text-sm font-semibold text-ink"
-                                title={exercise.title || exercise.lesson_title}
+                                title={exercise.title || formatLessonTitle(exercise.lesson_id, exercise.lesson_title)}
                               >
-                                {exercise.title || exercise.lesson_title}
+                                {exercise.title || <LessonTitle id={exercise.lesson_id}>{exercise.lesson_title}</LessonTitle>}
                               </p>
                               <p
                                 className="mt-1 truncate text-xs text-ink-secondary"
-                                title={exercise.lesson_title}
+                                title={formatLessonTitle(exercise.lesson_id, exercise.lesson_title)}
                               >
-                                {exercise.lesson_title}
+                                <LessonTitle id={exercise.lesson_id}>{exercise.lesson_title}</LessonTitle>
                               </p>
                               <p className="mt-0.5 break-words text-xs text-ink-muted">
                                 {exercise.filename?.trim()
@@ -1136,9 +1138,9 @@ export function CohortModuleGrading() {
                           )}
                           <p
                             className={`truncate ${selectedStudentId ? 'text-sm font-semibold text-ink' : 'mt-0.5 text-xs text-ink-secondary'}`}
-                            title={where}
+                            title={formatLessonTitle(sub.lesson_id, where)}
                           >
-                            {where}
+                            <LessonTitle id={sub.lesson_id}>{where}</LessonTitle>
                           </p>
                           <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
                             <SubmissionStatus grade={sub.grade} />

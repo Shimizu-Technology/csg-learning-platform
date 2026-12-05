@@ -110,7 +110,7 @@ it('a learner lesson shows Cohort › Learn › Module › Lesson, Back to Learn
   mocks.user = { id: 9, is_staff: false, is_admin: false }
   await render({ pathname: '/lessons/40', search: '?cohort_id=3', state: { returnTo: '/materials?cohort_id=3', returnLabel: 'Learn' } })
   expect(backLink().textContent).toBe('Back to Learn')
-  expect(crumbs()).toEqual(['Cohort 3', 'Learn', 'Week 10', 'Make decisions'])
+  expect(crumbs()).toEqual(['Cohort 3', 'Learn', 'Week 10', '40 · Make decisions'])
   expect(container.querySelector('nav[aria-label="Breadcrumb"] a[href="/materials?cohort_id=3"]')).not.toBeNull()
   expect(container.querySelector('[data-record-type]')?.textContent).toBe('Exercise · Week 10')
   expect(row('your_work')?.querySelector('a')?.getAttribute('href')).toBe('/lessons/40?cohort_id=3#block-81')

@@ -11,6 +11,7 @@ import { urlParsers, useUrlState } from '../../lib/useUrlState'
 import { useLearnerPaths } from '../../lib/useRecordPath'
 import { useMessageInstructor } from '../../lib/useMessageInstructor'
 import { EmptyState } from '../../components/shared/EmptyState'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { MarkdownText } from '../../components/shared/MarkdownRenderer'
 import { RecordLink } from '../../components/shared/RecordLink'
@@ -136,7 +137,7 @@ function WorkRow({ item, work }: { item: MyWorkItem; work: MyWork }) {
         {item.status === 'waiting' ? <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-sunken text-ink-muted"><Clock className="h-4 w-4" /></span> : <GradeChip grade={item.grade} />}
         <div className="min-w-0 flex-1">
           <h2 className="flex flex-wrap items-center gap-x-1.5 text-[15px] font-semibold leading-5 text-ink [overflow-wrap:anywhere]">
-            <Link to={blockPath} className="inline-flex min-h-11 min-w-11 items-center hover:underline sm:min-h-0 sm:min-w-0">{item.lesson_title}</Link>
+            <Link to={blockPath} className="inline-flex min-h-11 min-w-11 items-center hover:underline sm:min-h-0 sm:min-w-0"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></Link>
             {item.block_title !== item.lesson_title && <span className="font-normal text-ink-muted">· {item.block_title}</span>}
           </h2>
           <p className="mt-0.5 text-xs text-ink-muted [overflow-wrap:anywhere]">{meta.filter(Boolean).join(' · ')}{item.attempt > 1 ? ` · attempt ${item.attempt}` : ''}</p>

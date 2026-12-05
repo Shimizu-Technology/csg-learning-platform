@@ -13,7 +13,9 @@ import { api } from '../../lib/api'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { EmptyState } from '../../components/shared/EmptyState'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { lessonMatchesSearchQuery } from '../../lib/lessonTitle'
 import { ProgressBar } from '../../components/shared/ProgressBar'
 import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { markdownExcerpt } from '../../lib/plainText'
@@ -195,12 +197,11 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
       .map((mod) => {
         const lessons = mod.lessons.filter((lesson) => {
           const status = lessonStatus(lesson)
-          const matchesQuery = !hasActiveSearch || [
-            mod.name,
-            learnerModuleTypeLabel(mod.module_type),
-            lesson.title,
-            formatTypeLabel(lesson.lesson_type),
-          ].some((value) => value.toLowerCase().includes(q))
+          const matchesQuery = !hasActiveSearch || lessonMatchesSearchQuery(
+            lesson,
+            query,
+            `${mod.name} ${learnerModuleTypeLabel(mod.module_type)} ${formatTypeLabel(lesson.lesson_type)}`,
+          )
 
           if (!matchesQuery) return false
           if (hasActiveSearch || filter === 'all' || ((data?.enrollment_status === 'paused' || data?.cohort?.cohort_type === 'alumni') && filter === 'ready')) return true
@@ -386,7 +387,7 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
                 className="pressable min-w-0 rounded-xl border border-warning-line bg-surface-raised p-4 hover:border-warning-line"
               >
                 <p className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{item.content_block_title}</p>
-                <p className="mt-0.5 text-xs text-ink-secondary [overflow-wrap:anywhere]">{item.lesson_title}</p>
+                <p className="mt-0.5 text-xs text-ink-secondary [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></p>
                 {item.feedback && <p className="mt-2 line-clamp-3 text-xs leading-5 text-ink-secondary">{markdownExcerpt(item.feedback)}</p>}
               </Link>
             ))}
@@ -485,7 +486,7 @@ export function Materials({ previewData, disableStaffRedirect = false, previewLe
                         <StatusIcon status={learnerStatus} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-ink">{lesson.title}</p>
+                        <p className="truncate text-sm font-medium text-ink"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></p>
                         <p className="mt-0.5 text-xs tabular-nums text-ink-secondary">
                           {formatTypeLabel(lesson.lesson_type)}
                           {status === 'locked' ? ` · unlocks ${formatDate(lesson.unlock_date)}` : ''}

@@ -10,6 +10,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { api, type ApiResponse } from '../../lib/api'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadError } from '../../components/shared/LoadError'
 import { MarkdownRenderer } from '../../components/shared/MarkdownRenderer'
 
@@ -212,7 +213,7 @@ function ObserverPage({ path, cohortId, back }: { path: string; cohortId?: strin
         {item.modules.map((module) => <div key={module.id}>
           <h3><Link className={linkStyle} to={`/modules/${module.id}${query}`}>{module.name}</Link></h3>
           <Link className={linkStyle} to={`${cohort}/modules/${module.id}/grading`}>View {module.name} grades</Link>
-          <ul>{module.lessons.map((lesson) => <li key={lesson.id}><Link className={linkStyle} to={`/lessons/${lesson.id}${query}`}>{lesson.title}</Link></li>)}</ul>
+          <ul>{module.lessons.map((lesson) => <li key={lesson.id}><Link className={linkStyle} to={`/lessons/${lesson.id}${query}`}><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></Link></li>)}</ul>
         </div>)}
       </section>
     </>}</Read>

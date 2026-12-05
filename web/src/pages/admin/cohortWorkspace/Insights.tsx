@@ -3,6 +3,7 @@ import { EmptyState } from '../../../components/shared/EmptyState'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
 import { ProgressBar } from '../../../components/shared/ProgressBar'
 import { RecordLink } from '../../../components/shared/RecordLink'
+import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { Avatar } from '../../../components/ui/Avatar'
 import { Badge, type BadgeTone } from '../../../components/ui/Badge'
 import { Button } from '../../../components/ui/Button'
@@ -209,7 +210,7 @@ export function Insights({
                         touchTarget
                         className="font-normal text-ink-muted"
                       >
-                        {pattern.lesson.title}
+                        <LessonTitle id={pattern.lesson.id}>{pattern.lesson.title}</LessonTitle>
                       </RecordLink>
                     </p>
                   </div>

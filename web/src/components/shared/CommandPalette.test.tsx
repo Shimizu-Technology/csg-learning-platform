@@ -96,3 +96,34 @@ it('announces partial results and clears the notice for the next query', async (
   await typeQuery('next')
   expect(document.body.textContent).not.toContain('Some results took too long.')
 })
+
+it('searches lesson numbers (including single-digit ids) and renders "218 · Title"', async () => {
+  const { api } = await import('../../lib/api')
+  vi.mocked(api.searchEverything).mockResolvedValue({
+    error: null,
+    data: {
+      groups: [
+        {
+          type: 'lesson',
+          results: [
+            {
+              id: '218',
+              title: 'Create the Organizer React Client',
+              snippet: 'Create the Organizer React Client',
+              destination: { kind: 'lesson', id: '218', context: {}, anchor: {} },
+            },
+          ],
+        },
+      ],
+    },
+  })
+  mount(false, false)
+  await typeQuery('218')
+  expect(api.searchEverything).toHaveBeenCalledWith('218')
+  const option = document.querySelector('[role=option]')
+  expect(option?.textContent).toContain('218 · Create the Organizer React Client')
+
+  await typeQuery('7')
+  expect(api.searchEverything).toHaveBeenCalledWith('7')
+  vi.mocked(api.searchEverything).mockResolvedValue({ error: null, data: { groups: [] } })
+})

@@ -6,7 +6,9 @@ import { api } from '../../lib/api'
 import { formatShortDate, formatSubmissionDeadline } from '../../lib/format'
 import { reviewTiming } from '../../lib/reviewCopy'
 import { ViewerTimeText } from '../shared/ViewerTimeText'
+import { LessonTitle } from '../shared/LessonTitle'
 import { Button, LinkButton } from '../ui/Button'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import type { DashboardData, StudentToday } from '../../types/api'
 
 /** Reuses #283's enrollment dismissal; the old StartHere is never mounted here. */
@@ -83,13 +85,13 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
         Connect your account and verify your repository so {productName} can receive your exercises.{' '}
         <LinkButton variant="secondary" to={`/profile#github-repository-${data.cohort.id}`}>Connect GitHub</LinkButton>
       </Step>}
-      <Step number={githubSetupNeeded && data.cohort ? 4 : 3} title={next ? `Start with ${next.title}` : `Explore ${productName}`}>
+      <Step number={githubSetupNeeded && data.cohort ? 4 : 3} title={next ? <>Start with <LessonTitle id={next.id}>{next.title}</LessonTitle></> : `Explore ${productName}`}>
         Get to know lessons, submitting work, and getting help.
         {nextDeadline && <> <ViewerTimeText value={nextDeadline} />.</>}
       </Step>
     </ol>
     <div className="mt-4 flex flex-wrap gap-2">
-      {next && lessonPath && <LinkButton to={lessonPath} state={{ returnTo: `/dashboard?cohort_id=${data.cohort!.id}`, returnLabel: 'Today' }} className="max-w-full"><span className="min-w-0 [overflow-wrap:anywhere]">Start {next.title}</span><ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></LinkButton>}
+      {next && lessonPath && <LinkButton to={lessonPath} state={{ returnTo: `/dashboard?cohort_id=${data.cohort!.id}`, returnLabel: 'Today' }} className="max-w-full"><span className="min-w-0 [overflow-wrap:anywhere]">Start {formatLessonTitle(next.id, next.title)}</span><ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></LinkButton>}
       <LinkButton to={learnPath} variant={next ? 'quiet' : 'primary'}>See all lessons</LinkButton>
       <Button variant="quiet" disabled={saving} onClick={() => void dismiss()}>{saving ? 'Saving…' : 'Dismiss welcome'}</Button>
     </div>
@@ -97,6 +99,6 @@ export function FirstRunWelcome({ data, today, lessonPath, learnPath, onDismiss 
   </article>
 }
 
-function Step({ number, title, children }: { number: number; title: string; children: React.ReactNode }) {
+function Step({ number, title, children }: { number: number; title: React.ReactNode; children: React.ReactNode }) {
   return <li className="flex gap-3 py-3"><span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-sm font-bold text-primary-ink">{number}</span><div className="min-w-0"><h3 className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{title}</h3><p className="mt-1 text-sm leading-6 text-ink-secondary">{children}</p></div></li>
 }

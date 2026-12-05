@@ -712,7 +712,7 @@ it.each([
   const header = container.querySelector('[data-record-header]')!
   const crumbs = [...header.querySelectorAll('nav[aria-label="Breadcrumb"] li')]
   expect(crumbs.map((crumb) => crumb.textContent)).toEqual(
-    route.startsWith('/admin/grading') ? ['Shared label', 'Shared label', 'Shared label'] : ['Shared label', 'Shared label'],
+    route.startsWith('/admin/grading') ? ['Shared label', 'Shared label', '3 · Shared label'] : ['Shared label', 'Shared label'],
   )
   expect(crumbs[0].querySelector('a')?.getAttribute('href')).toBe('/admin/cohorts/4')
   expect(crumbs[1].querySelector('a')?.getAttribute('href')).toBe('/admin/cohorts/4/students/4/overview')

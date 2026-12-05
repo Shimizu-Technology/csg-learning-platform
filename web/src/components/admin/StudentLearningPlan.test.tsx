@@ -174,7 +174,7 @@ it('adds requirement exceptions from the same picker, flipping the regular requi
   expect(dialog()!.textContent).toContain('Would become required')
   await act(async () => option('Functions recap')!.click())
   await click('Add 1 lesson')
-  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Requirement for Functions recap"]')?.value).toBe('true')
+  expect(container.querySelector<HTMLSelectElement>('select[aria-label="Requirement for 6 · Functions recap"]')?.value).toBe('true')
 })
 
 it('says what blocks saving in the save bar without calling the server', async () => {
@@ -221,7 +221,7 @@ it('lists draft problems once each', () => {
 it('links milestone lessons with enrollment and return context instead of joining their titles', async () => {
   getPlan.mockResolvedValue({ data: { ...regular, learning_plan: { id: 4, active: true, title: 'Plan', milestones: [{ title: 'Finish', due_on: '2026-12-01', lesson_ids: [12] }], lesson_overrides: [] } } })
   await act(async () => root.render(<TestRouter initialEntries={['/admin/cohorts/4/students/6/learning']}><StudentLearningPlan enrollmentId={8} cohortId={4} onSaved={vi.fn()} /></TestRouter>))
-  const link = [...container.querySelectorAll('a')].find(link => link.textContent === 'Backend project')!
+  const link = [...container.querySelectorAll('a')].find(link => link.textContent === '12 · Backend project')!
   expect(link).toBeTruthy()
   expect(link.getAttribute('href')).toContain('/admin/lessons/12?cohort_id=4')
   expect(link.getAttribute('href')).toContain('return_to=')

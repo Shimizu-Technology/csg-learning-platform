@@ -11,6 +11,7 @@ import { useCohortContext } from '../../contexts/CohortContext'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { formatShortDate, formatViewerDateTime } from '../../lib/format'
 import { ProgressBar } from '../../components/shared/ProgressBar'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { StatusBadge } from '../../components/shared/StatusBadge'
 import { EmptyState } from '../../components/shared/EmptyState'
@@ -195,7 +196,7 @@ export function ModuleView() {
                                 <div key={lesson.id} className="flex items-start gap-3 rounded-2xl border border-line bg-surface-sunken p-4 sm:items-center">
                                   <Lock className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
                                   <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-medium text-ink">{lesson.title}</p>
+                                    <p className="text-sm font-medium text-ink"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></p>
                                     <p className="mt-0.5 text-xs text-ink-secondary">{lesson.unlock_date ? `Opens ${formatShortDate(lesson.unlock_date)} (${schoolTimeLabel(new Date(lesson.unlock_date))})` : 'Locked'}</p>
                                   </div>
                                 </div>
@@ -213,7 +214,7 @@ export function ModuleView() {
                                 </div>
                                 <div className="flex-1 min-w-0">
                                   <p className={`text-sm font-medium ${isDone ? 'text-ink-secondary' : 'text-ink'}`}>
-                                    {lesson.title}
+                                    <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>
                                   </p>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-2">
                                     <span className="text-xs text-ink-muted">{humanize(lesson.lesson_type)}</span>

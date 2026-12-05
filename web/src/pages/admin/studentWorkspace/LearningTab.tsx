@@ -2,6 +2,7 @@ import { ArrowRight, CheckCircle2, CircleDashed, GitBranch, RefreshCw, Target } 
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ProgressBar } from '../../../components/shared/ProgressBar'
+import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { StatusBadge as LessonStatusBadge } from '../../../components/shared/StatusBadge'
 import { Badge, type BadgeTone } from '../../../components/ui/Badge'
@@ -125,7 +126,7 @@ export function LearningTab({
                     <div className="min-w-0">
                       <p className="font-semibold text-ink [overflow-wrap:anywhere]">
                         <RecordLink record={{ type: 'lesson', id: lesson.id, cohortId }} variant="plain" touchTarget>
-                          {lesson.title}
+                          <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>
                         </RecordLink>
                       </p>
                       <p className="text-xs tabular-nums text-ink-muted">

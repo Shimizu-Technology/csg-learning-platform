@@ -91,7 +91,7 @@ it('shows outline position, one help, one completion and a next-module link from
     await act(async () =>
       [...page.host.querySelectorAll('button')].find((node) => node.textContent === 'Outline')!.click()
     )
-    expect(page.host.querySelector('[role="dialog"] [aria-current="page"]')?.textContent).toBe('Loops')
+    expect(page.host.querySelector('[role="dialog"] [aria-current="page"]')?.textContent).toBe('2 · Loops')
   } finally {
     await page.close()
   }
@@ -196,7 +196,7 @@ it('shows the certificate and configured next step when reviewed completion is r
 it('labels a redo separately from a forward module transition', async () => {
   const page = await render({ ...lesson, learning_navigation: { ...lesson.learning_navigation!, next_module: false, next_redo: true, next: { id: 1, module_id: 1, title: 'First' } } })
   try {
-    expect(page.host.textContent).toContain('Redo: First')
+    expect(page.host.textContent).toContain('Redo: 1 · First')
     expect(page.host.textContent).not.toContain('Start next module')
   } finally { await page.close() }
 })
@@ -274,11 +274,11 @@ it.each(['success', 'failure'] as const)('keeps lesson B after a real route chan
     expect(host.textContent).toContain('Saving…')
     await act(async () => (host.querySelector('a[href="/lessons/1?cohort_id=1"]') as HTMLAnchorElement).click())
     expect(host.querySelector('[data-location]')?.textContent).toBe('/lessons/1?cohort_id=1')
-    expect(host.querySelector('h1')?.textContent).toBe('Reading')
+    expect(host.querySelector('h1')?.textContent).toBe('1 · Reading')
     expect(unmount).not.toHaveBeenCalled()
     await act(async () => resolve(outcome === 'success' ? { data: { progress: { status: 'completed' } } } : { error: 'Lesson A completion failed' }))
     expect(host.querySelector('[data-location]')?.textContent).toBe('/lessons/1?cohort_id=1')
-    expect(host.querySelector('h1')?.textContent).toBe('Reading')
+    expect(host.querySelector('h1')?.textContent).toBe('1 · Reading')
     expect(host.textContent).toContain('Reading content')
     expect(host.textContent).not.toContain('Loops content')
     expect(host.querySelector('[role="alert"]')).toBeNull()

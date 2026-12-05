@@ -21,6 +21,8 @@ import { useRecordQueue } from '../../lib/useRecordQueue'
 import { formatShortDateTime } from '../../lib/format'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { RecordHeader, staffBreadcrumb } from '../../components/shared/RecordHeader'
+import { LessonTitle } from '../../components/shared/LessonTitle'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { RelatedPanel, scrollToSection } from '../../components/shared/RelatedPanel'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { SubmissionStatus } from '../../components/shared/SubmissionStatus'
@@ -288,10 +290,11 @@ function SubmissionRecord({ submissionId }: { submissionId: number }) {
         breadcrumb={submission ? staffBreadcrumb({
           cohort: cohortLabel && cohortId ? { label: cohortLabel, to: cohortPath(cohortId) } : null,
           student: studentLabel ? { label: studentLabel, to: cohortId ? cohortStudentPath(cohortId, submission.user_id) : null } : null,
-          record: lessonLabel,
+          record: lessonLabel ? formatLessonTitle(submission.lesson_id, lessonLabel) : undefined,
         }) : []}
         type={<span className="tabular-nums">Submission #{submissionId}{submission ? ` · attempt ${submission.num_submissions}` : ''}</span>}
-        title={lessonLabel || 'Submission'}
+        title={lessonLabel && submission ? <LessonTitle id={submission.lesson_id}>{lessonLabel}</LessonTitle> : 'Submission'}
+        titleText={lessonLabel && submission ? formatLessonTitle(submission.lesson_id, lessonLabel) : undefined}
         status={submission ? <SubmissionStatus grade={submission.grade} /> : null}
         context={submission ? <>
           {studentLabel && (

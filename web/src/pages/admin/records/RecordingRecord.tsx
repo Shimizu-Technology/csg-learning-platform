@@ -4,6 +4,7 @@ import { ReturnOrigin } from '../../../contexts/PreviewNavigationContext'
 import { RecordHeader } from '../../../components/shared/RecordHeader'
 import { RelatedPanel, scrollToSection } from '../../../components/shared/RelatedPanel'
 import { RecordLink } from '../../../components/shared/RecordLink'
+import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { Badge } from '../../../components/ui/Badge'
 import { AnchorButton, Button, LinkButton } from '../../../components/ui/Button'
 import { useBackLink } from '../../../lib/recordOrigin'
@@ -107,7 +108,7 @@ function RecordingPage({ detail }: { detail: RecordingDetail }) {
           {detail.lessons.map((row) => (
             <li key={row.block ? `block-${row.block.id}` : `lesson-${row.lesson.id}`} className="space-y-2 px-4 py-3 sm:px-5">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <RecordLink record={{ type: 'lesson', id: row.lesson.id, cohortId: cohort.id }} variant="plain" touchTarget className="font-semibold">{row.lesson.title}</RecordLink>
+                <RecordLink record={{ type: 'lesson', id: row.lesson.id, cohortId: cohort.id }} variant="plain" touchTarget className="font-semibold"><LessonTitle id={row.lesson.id}>{row.lesson.title}</LessonTitle></RecordLink>
                 {row.lesson.archived && <Badge>Archived</Badge>}
                 <span className="text-xs text-ink-muted">
                   <RecordLink record={{ type: 'module', id: row.module.id, cohortId: cohort.id }} variant="plain" className="font-normal text-ink-muted">{row.module.name}</RecordLink>

@@ -20,9 +20,11 @@ import { useLearnerPaths } from '../../lib/useRecordPath'
 import { markdownExcerpt } from '../../lib/plainText'
 import { useMessageInstructor } from '../../lib/useMessageInstructor'
 import { EmptyState } from '../../components/shared/EmptyState'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { MarkdownText } from '../../components/shared/MarkdownRenderer'
 import { RecordLink } from '../../components/shared/RecordLink'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { FirstRunWelcome } from '../../components/student/FirstRunWelcome'
 import { PersonalPaceCard } from '../../components/student/PersonalPaceCard'
 import { GradeChip } from '../../components/student/GradeChip'
@@ -254,7 +256,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
           <div className="mt-5 border-t border-line pt-4">
             <p className="text-xs font-semibold text-ink-muted">Where you left off</p>
             <Link to={paths.lesson(next.id)} className="pressable mt-1 flex min-h-11 items-center gap-3 rounded-xl py-1">
-              <span className="min-w-0 flex-1"><span className="block font-semibold text-ink [overflow-wrap:anywhere]">{next.title}</span><span className="block text-sm text-ink-muted">{lessonPlace(next)} · read only{today.paused ? ' while paused' : ''}</span></span>
+              <span className="min-w-0 flex-1"><span className="block font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={next.id}>{next.title}</LessonTitle></span><span className="block text-sm text-ink-muted">{lessonPlace(next)} · read only{today.paused ? ' while paused' : ''}</span></span>
               <ArrowRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
             </Link>
           </div>
@@ -275,7 +277,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
         {first && (
           <div className="mt-5 border-t border-line pt-3">
             <h3 className="text-sm font-semibold text-ink-muted">Recently added</h3>
-            <ul>{today.recently_added.map((lesson) => <li key={lesson.id}><Link to={paths.lesson(lesson.id)} className="app-link flex min-h-11 items-center [overflow-wrap:anywhere]">{lesson.title}</Link></li>)}</ul>
+            <ul>{today.recently_added.map((lesson) => <li key={lesson.id}><Link to={paths.lesson(lesson.id)} className="app-link flex min-h-11 items-center [overflow-wrap:anywhere]"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></Link></li>)}</ul>
           </div>
         )}
       </article>
@@ -302,7 +304,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
         {continueTo?.status === 'redo' && <Badge tone="warning">Redo requested</Badge>}
         <PlanList plan={plan} paths={paths} />
         <div className="mt-4 flex flex-wrap gap-2">
-          {continueTo && <LinkButton to={paths.lesson(continueTo.id)} aria-label={continueTo.status === 'redo' ? undefined : `Continue with ${continueTo.title}`}>{continueTo.status === 'redo' ? 'Fix your redo' : 'Continue your plan'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>}
+          {continueTo && <LinkButton to={paths.lesson(continueTo.id)} aria-label={continueTo.status === 'redo' ? undefined : `Continue with ${formatLessonTitle(continueTo.id, continueTo.title)}`}>{continueTo.status === 'redo' ? 'Fix your redo' : 'Continue your plan'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>}
           {contact && !today.read_only && <Button variant="secondary" disabled={messenger.opening} onClick={() => void messenger.open(contact.id, { label: `My catch-up plan: ${plan.title}`, path: learnPath })}>Ask {contactName} to change it</Button>}
         </div>
       </article>
@@ -315,7 +317,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
       <article className="app-surface p-5 sm:p-6" data-region="next-action" aria-labelledby="today-hero">
         {next.status === 'redo' && <Badge tone="warning">Redo requested</Badge>}
         {behindLine ? <Badge tone="warning" icon={<Clock className="h-3.5 w-3.5" aria-hidden="true" />}>{behindLine}</Badge> : <p className="text-xs font-semibold text-ink-muted">Next up</p>}
-        <h2 id="today-hero" className="mt-2 text-xl font-bold leading-7 text-ink [overflow-wrap:anywhere] sm:text-2xl">{next.title}</h2>
+        <h2 id="today-hero" className="mt-2 text-xl font-bold leading-7 text-ink [overflow-wrap:anywhere] sm:text-2xl"><LessonTitle id={next.id}>{next.title}</LessonTitle></h2>
         <p className="mt-1 text-sm text-ink-secondary">{lessonPlace(next)}{progress && <> · {progress}</>}</p>
         {nextDeadline && <p className="mt-2 text-sm text-ink-secondary"><ViewerTimeText value={nextDeadline} /></p>}
         {behindLine && <p className="mt-2 text-sm leading-6 text-ink-secondary">{next.status === 'redo' ? 'Start with your redo, then' : 'Start here, then'} keep going with the required lessons in Learn.{today.can_ask_for_plan && contactName ? ` ${contactName} can agree a catch-up plan with you.` : ''}</p>}
@@ -389,7 +391,7 @@ function PlanRow({ item }: { item: NonNullable<StudentToday['catch_up_plan']>['i
   return (
     <>
       <span className="w-12 shrink-0 text-xs font-semibold tabular-nums text-ink-muted">{item.due_on ? formatShortDate(item.due_on, '', { withYear: false }) : ''}</span>
-      <span className="min-w-0 flex-1 text-sm font-semibold text-ink [overflow-wrap:anywhere]">{item.title}</span>
+      <span className="min-w-0 flex-1 text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.title}</LessonTitle></span>
       {item.status === 'redo' && <Badge tone="warning">Redo</Badge>}
       {!item.available && <Lock className="h-4 w-4 shrink-0 text-ink-muted" aria-label="Not open yet" />}
     </>
@@ -412,7 +414,7 @@ function NeedsYouRow({ item, cohortId, paths, readOnly }: { item: StudentTodayNe
     const when = item.graded_at ? shortAgo(item.graded_at) : null
     return (
       <div className="py-4" data-needs-you="redo">
-        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink"><RotateCcw className="h-4 w-4 text-warning-ink" aria-hidden="true" />Redo requested: <RecordLink record={{ type: 'lesson', id: item.lesson_id, cohortId, view: 'learn' }} variant="plain" touchTarget linkClassName="min-w-11 sm:min-w-0" returnLabel="Today">{item.lesson_title}</RecordLink></p>
+        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink"><RotateCcw className="h-4 w-4 text-warning-ink" aria-hidden="true" />Redo requested: <RecordLink record={{ type: 'lesson', id: item.lesson_id, cohortId, view: 'learn' }} variant="plain" touchTarget linkClassName="min-w-11 sm:min-w-0" returnLabel="Today"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></RecordLink></p>
         <p className="mt-0.5 text-xs text-ink-muted">{[item.block_title !== item.lesson_title ? item.block_title : null, item.grader?.full_name, when && `${when} ago`.replace('now ago', 'just now')].filter(Boolean).join(' · ')}</p>
         {item.feedback && <blockquote className="mt-2 line-clamp-4 border-l-2 border-warning-line pl-3 text-sm leading-6 text-ink-secondary [overflow-wrap:anywhere]"><MarkdownText content={item.feedback} /></blockquote>}
         {item.submissions_closed && <p className="mt-1 text-xs text-ink-muted">Submissions are closed for this week.</p>}
@@ -471,7 +473,7 @@ function Waiting({ today, paths, myWorkPath }: { today: StudentToday; paths: Pat
             <li key={item.submission_id}>
               <Link to={paths.redo(item.lesson_id, item.content_block_id)} className="pressable flex min-h-14 items-center gap-3 py-3">
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]">{item.lesson_title}</span>
+                  <span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></span>
                   <span className="mt-0.5 block text-xs text-ink-muted">
                     Submitted <span className="tabular-nums">{age === 'now' ? 'just now' : `${age} ago`}</span>
                     {index === 0 && !item.expected_review_on ? ` · ${reviewerLine(today)}` : ''}
@@ -500,7 +502,7 @@ function RecentlyGraded({ today, paths, myWorkPath }: { today: StudentToday; pat
             <Link to={paths.redo(item.lesson_id, item.content_block_id)} className="pressable flex min-h-14 items-start gap-3 py-3">
               <GradeChip grade={item.grade} />
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]">{item.lesson_title}</span>
+                <span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.lesson_title}</LessonTitle></span>
                 <span className="mt-0.5 line-clamp-2 block text-xs text-ink-muted [overflow-wrap:anywhere]">{gradedLine(item)}</span>
               </span>
             </Link>

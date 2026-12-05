@@ -1,6 +1,7 @@
 import { ChevronRight, FileCheck2 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../../../components/shared/EmptyState'
+import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { LinkButton } from '../../../components/ui/Button'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { formatShortDateTime } from '../../../lib/format'
@@ -61,7 +62,7 @@ export function WorkTab({
             <div className="min-w-0">
               <p className="font-semibold text-ink [overflow-wrap:anywhere]">{submission.content_block_title}</p>
               <p className="text-sm text-ink-muted [overflow-wrap:anywhere]">
-                {submission.module_name} · {submission.lesson_title}
+                {submission.module_name} · <LessonTitle id={submission.lesson_id}>{submission.lesson_title}</LessonTitle>
               </p>
             </div>
             <div>

@@ -10,6 +10,7 @@ import { useToast } from '../../contexts/ToastContext'
 import { formatShortDateTime } from '../../lib/format'
 import type { CohortDetail, StudentProgressResponse } from '../../types/api'
 import { Button } from '../ui/Button'
+import { LessonTitle } from '../shared/LessonTitle'
 import { RecordLink } from '../shared/RecordLink'
 import { TERMS, humanize } from '../../lib/glossary'
 
@@ -432,7 +433,7 @@ export function StudentAccess({
                             aria-label={`${lesson.title} access`}
                             className="rounded-xl border border-line p-4"
                           >
-                            <h4 className="font-semibold text-ink"><RecordLink record={{ type: 'lesson', id: lesson.id, cohortId: cohort.id }} variant="plain" touchTarget>{lesson.title}</RecordLink></h4>
+                            <h4 className="font-semibold text-ink"><RecordLink record={{ type: 'lesson', id: lesson.id, cohortId: cohort.id }} variant="plain" touchTarget><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></RecordLink></h4>
                             <OverrideForm
                               key={`${lesson.id}:${current?.id}:${current?.unlocked}:${current?.unlock_date_override}`}
                               label="lesson"

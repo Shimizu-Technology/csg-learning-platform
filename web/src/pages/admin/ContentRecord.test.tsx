@@ -87,10 +87,10 @@ const row = (key: string) => container.querySelector(`[data-related-row="${key}"
 it('a lesson page shows what it is, where it is used for this instructor, its work and help, and links to edit and view as student', async () => {
   await mount({ pathname: '/admin/lessons/40', search: '?cohort_id=4&return_to=%2Fadmin%2Fgrading%3Ffilter%3Dall' })
   expect(mocks.getRecordUsage).toHaveBeenCalledWith('lesson', 40)
-  expect(container.querySelector('h1')?.textContent).toBe('Make decisions')
+  expect(container.querySelector('h1')?.textContent).toBe('40 · Make decisions')
   expect(container.querySelector('[data-record-type]')?.textContent).toBe('Lesson · Week 1, Wed · Required')
   expect(container.querySelector('[data-back-link]')?.textContent).toBe('Back to Grading · All submissions')
-  expect(crumbs()).toEqual(['Usage curriculum', 'JavaScript basics', 'Make decisions'])
+  expect(crumbs()).toEqual(['Usage curriculum', 'JavaScript basics', '40 · Make decisions'])
   expect(href('nav[aria-label="Breadcrumb"] a')).toBe('/admin/curricula/1')
 
   // Used in: the one cohort the instructor teaches, highlighted as the page's cohort, and the rest as a number.
@@ -181,7 +181,7 @@ it('a curriculum page lists cohorts with delivery, modules, copy history, rubric
   expect(href('#modules a[data-record-link="module"]')).toBe('/admin/modules/7?return_to=%2Fadmin%2Fcurricula%2F1')
   expect(container.querySelector('#copies')?.textContent).toContain("Cohort Coral's copy")
   expect(href('#copies a[data-record-link="curriculum"]')).toBe('/admin/curricula/9?return_to=%2Fadmin%2Fcurricula%2F1')
-  expect(container.querySelector('#rubrics')?.textContent).toContain('Ticket rubric2 criteriaMake decisions')
+  expect(container.querySelector('#rubrics')?.textContent).toContain('Ticket rubric2 criteria40 · Make decisions')
   expect(container.querySelector('#objectives')?.textContent).toContain('Not used in a lesson yet')
   expect(row('files')?.querySelector('a')?.getAttribute('href')).toBe('/admin/content?curriculum=1&pane=files')
   expect(row('copies')?.textContent).toContain('1')

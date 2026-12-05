@@ -68,6 +68,24 @@ class SchoolRecordsAndDashboardTest < ActionDispatch::IntegrationTest
     assert_includes result_ids(body, "lesson"), csg[:lesson].id.to_s
     assert_nil body["groups"].find { |group| group["type"] == "student" }
 
+    # Lesson number search finds own accessible lesson and never leaks another school's lesson by id.
+    [ csg[:lesson].id.to_s, "##{csg[:lesson].id}", "lesson #{csg[:lesson].id}" ].each do |query|
+      get "/api/v1/search", params: { q: query }, headers: auth(@learner, "csg")
+      assert_response :ok
+      assert_equal csg[:lesson].id.to_s, result_ids(body, "lesson").first
+    end
+    [ @act_tree[:lesson].id.to_s, "##{@act_tree[:lesson].id}", "lesson #{@act_tree[:lesson].id}" ].each do |query|
+      get "/api/v1/search", params: { q: query }, headers: auth(@learner, "csg")
+      assert_response :ok
+      refute_includes result_ids(body, "lesson"), @act_tree[:lesson].id.to_s
+      refute_includes response.body, @act_tree[:lesson].title
+
+      get "/api/v1/search", params: { q: query }, headers: auth(@admin, "csg")
+      assert_response :ok
+      refute_includes result_ids(body, "lesson"), @act_tree[:lesson].id.to_s
+      refute_includes response.body, @act_tree[:lesson].title
+    end
+
     get "/api/v1/records/student/#{@learner.id}/summary", params: { cohort_id: csg[:cohort].id }, headers: auth(@teacher, "csg")
     assert_response :ok
     get "/api/v1/records/lesson/#{csg[:lesson].id}/summary", headers: auth(@learner, "csg")

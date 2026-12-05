@@ -9,7 +9,9 @@ import { Button } from '../ui/Button'
 import { Modal } from '../shared/Modal'
 import { LazyMarkdownEditor } from '../shared/LazyMarkdownEditor'
 import { MarkdownText } from '../shared/MarkdownRenderer'
+import { LessonTitle } from '../shared/LessonTitle'
 import { RecordLink } from '../shared/RecordLink'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { StatusBadge } from '../shared/StatusBadge'
 import { LessonPicker } from './learningPlan/LessonPicker'
 import type { LearningPlanEditorLesson, LearningPlanInput, LearningPlanManagement } from '../../types/api'
@@ -139,7 +141,10 @@ export function StudentLearningPlan({ enrollmentId, cohortId, onSaved, outsideCh
   const leave = useLeaveDialog(dirty, saveDraft)
   const plan = data?.learning_plan
   const lessonsById = useMemo(() => new Map((data?.lessons || []).map((lesson) => [lesson.id, lesson])), [data])
-  const lessonName = (id: number) => lessonsById.get(id)?.title || 'Lesson no longer assigned'
+  const lessonName = (id: number) => {
+    const lesson = lessonsById.get(id)
+    return lesson ? formatLessonTitle(lesson.id, lesson.title) : 'Lesson no longer assigned'
+  }
   const milestoneLabel = (index: number) => `Milestone ${index + 1}${draft.milestones[index]?.title.trim() ? `: ${draft.milestones[index].title.trim()}` : ''}`
   const placement = useMemo(() => {
     const where = new Map<number, number>()
@@ -182,7 +187,7 @@ export function StudentLearningPlan({ enrollmentId, cohortId, onSaved, outsideCh
           return <li key={index}><details className="group rounded-xl bg-surface-sunken"><summary className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2"><span className="min-w-0 font-semibold text-ink [overflow-wrap:anywhere]">{item.title}</span><span className="text-xs tabular-nums text-ink-muted">{formatShortDate(item.due_on)} · {lessonCountLabel(item.lesson_ids.length)}</span></summary>
             <ul className="max-h-80 space-y-1 overflow-y-auto border-t border-line px-3 py-2">{item.lesson_ids.map((id) => {
               const lesson = lessonsById.get(id)
-              return <li key={id} className="flex min-h-9 flex-wrap items-center justify-between gap-2">{lesson ? <RecordLink record={{ type: 'lesson', id, cohortId }} touchTarget variant="plain" className="min-w-0 [overflow-wrap:anywhere]">{lesson.title}</RecordLink> : <span>{lessonName(id)}</span>}{lesson && lesson.status !== 'open' && lesson.status !== 'upcoming' && <StatusBadge status={lesson.status} short />}</li>
+              return <li key={id} className="flex min-h-9 flex-wrap items-center justify-between gap-2">{lesson ? <RecordLink record={{ type: 'lesson', id, cohortId }} touchTarget variant="plain" className="min-w-0 [overflow-wrap:anywhere]"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></RecordLink> : <span>{lessonName(id)}</span>}{lesson && lesson.status !== 'open' && lesson.status !== 'upcoming' && <StatusBadge status={lesson.status} short />}</li>
             })}</ul>
           </details></li>
         })}</ol>}
@@ -204,7 +209,7 @@ export function StudentLearningPlan({ enrollmentId, cohortId, onSaved, outsideCh
             <legend className="px-1 text-sm font-semibold text-ink">Milestone {index + 1}</legend>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]"><label className="min-w-0 text-sm font-semibold text-ink">Milestone title<input required maxLength={160} value={item.title} placeholder="For example: Catch up on JavaScript basics" onChange={(event) => updateMilestone(index, { title: event.target.value })} className="app-control mt-1 w-full" /></label><label className="min-w-0 text-sm font-semibold text-ink">Target date<input required type="date" value={item.due_on} onChange={(event) => updateMilestone(index, { due_on: event.target.value })} className="app-control mt-1 w-full min-w-0" /></label></div>
             <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold tabular-nums text-ink-secondary">{lessonCountLabel(item.lesson_ids.length)}</p><Button type="button" variant="secondary" size="sm" onClick={() => setPicker({ kind: 'milestone', index })}><ListPlus className="h-4 w-4" aria-hidden="true" />Add lessons</Button></div>
-            {item.lesson_ids.length > 0 && <ul className="max-h-72 space-y-1 overflow-y-auto overscroll-contain rounded-xl bg-surface-sunken p-1" aria-label={`Lessons in milestone ${index + 1}`}>{item.lesson_ids.map((id) => <li key={id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-0.5 text-sm text-ink-secondary"><span className="min-w-0 [overflow-wrap:anywhere]">{lessonName(id)}{lessonsById.get(id) && <span className="ml-2 text-xs text-ink-muted">{lessonsById.get(id)!.module_name}{lessonsById.get(id)!.week ? ` · Week ${lessonsById.get(id)!.week}` : ''}</span>}</span><Button type="button" variant="quiet" size="sm" aria-label={`Remove ${lessonName(id)} from milestone ${index + 1}`} onClick={() => updateMilestone(index, { lesson_ids: item.lesson_ids.filter((value) => value !== id) })}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button></li>)}</ul>}
+            {item.lesson_ids.length > 0 && <ul className="max-h-72 space-y-1 overflow-y-auto overscroll-contain rounded-xl bg-surface-sunken p-1" aria-label={`Lessons in milestone ${index + 1}`}>{item.lesson_ids.map((id) => { const lesson = lessonsById.get(id); return <li key={id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-0.5 text-sm text-ink-secondary"><span className="min-w-0 [overflow-wrap:anywhere]">{lesson ? <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle> : lessonName(id)}{lesson && <span className="ml-2 text-xs text-ink-muted">{lesson.module_name}{lesson.week ? ` · Week ${lesson.week}` : ''}</span>}</span><Button type="button" variant="quiet" size="sm" aria-label={`Remove ${lessonName(id)} from milestone ${index + 1}`} onClick={() => updateMilestone(index, { lesson_ids: item.lesson_ids.filter((value) => value !== id) })}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button></li> })}</ul>}
             <Button type="button" variant="quiet" size="sm" onClick={() => setDraft({ ...draft, milestones: draft.milestones.filter((_, position) => position !== index) })}><Trash2 className="h-4 w-4" aria-hidden="true" />Remove milestone {index + 1}</Button>
           </fieldset>)}
           <Button type="button" variant="secondary" disabled={draft.milestones.length >= 50} onClick={() => setDraft({ ...draft, milestones: [...draft.milestones, { title: '', due_on: '', lesson_ids: [] }] })}><Plus className="h-4 w-4" aria-hidden="true" />Add milestone</Button>

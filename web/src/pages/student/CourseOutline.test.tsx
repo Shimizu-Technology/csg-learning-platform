@@ -70,7 +70,7 @@ it('puts Continue first, opens only the current week and shows real kinds and se
   expect(bar.textContent).toContain('Loops and Iteration')
   expect(bar.querySelector('a')!.getAttribute('href')).toBe('/lessons/14?cohort_id=3')
   // The current week is open; the earlier week and the locked week are collapsed (U-5.6).
-  expect(titles()).toEqual(['Live class: Conditionals walkthrough', 'Loops and Iteration'])
+  expect(titles()).toEqual(['16 · Live class: Conditionals walkthrough', '14 · Loops and Iteration'])
   expect(button('Week 2').getAttribute('aria-expanded')).toBe('true')
   expect(button('Week 1').getAttribute('aria-expanded')).toBe('false')
   expect(button('Week 1').textContent).toContain('2 of 3')
@@ -91,7 +91,7 @@ it('puts Continue first, opens only the current week and shows real kinds and se
 it('opens a week from its row, keeps it in the URL and links a redo to its block', async () => {
   await render(program())
   await act(async () => button('Week 1').click())
-  expect(titles()).toContain('Functions Recap')
+  expect(titles()).toContain('12 · Functions Recap')
   const redo = Array.from(container.querySelectorAll('a')).find((item) => item.textContent?.includes('Functions Recap'))!
   expect(redo.getAttribute('href')).toBe('/lessons/12?cohort_id=3#block-91')
   expect(redo.textContent).toContain('Exercise · Redo requested')
@@ -102,9 +102,9 @@ it('opens a week from its row, keeps it in the URL and links a redo to its block
 it('filters with the server’s buckets and searches every week', async () => {
   await render(program())
   await act(async () => button('Needs redo').click())
-  expect(titles()).toEqual(['Functions Recap'])
+  expect(titles()).toEqual(['12 · Functions Recap'])
   await act(async () => button('To do').click())
-  expect(titles()).toEqual(['Functions Recap', 'Loops and Iteration'])
+  expect(titles()).toEqual(['12 · Functions Recap', '14 · Loops and Iteration'])
   await act(async () => button('All').click())
   const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
   await act(async () => {
@@ -112,8 +112,14 @@ it('filters with the server’s buckets and searches every week', async () => {
     setter.call(search, 'array')
     search.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  expect(titles()).toEqual(['Array Methods'])
+  expect(titles()).toEqual(['15 · Array Methods'])
   expect(container.textContent).toContain('Check · Opens Mon, Nov 23')
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    setter.call(search, '#14')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(titles()).toEqual(['14 · Loops and Iteration'])
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     setter.call(search, 'nothing like this')
@@ -125,7 +131,7 @@ it('filters with the server’s buckets and searches every week', async () => {
 it('opens the module a link names', async () => {
   await render(program(), '/materials?cohort_id=3&module=6')
   expect(button('Week 3').getAttribute('aria-expanded')).toBe('true')
-  expect(titles()).toContain('Array Methods')
+  expect(titles()).toContain('15 · Array Methods')
 })
 
 it('numbers self-paced lessons without dates or weekdays', async () => {
@@ -155,9 +161,9 @@ it('frames the alumni library as a library', async () => {
   expect(container.querySelector('[role="group"][aria-label="Show"]')).toBeNull()
   expect(container.textContent).not.toMatch(/\d+ of \d+/)
   expect(container.querySelector('input[type="search"]')!.getAttribute('placeholder')).toBe('Search the library')
-  expect(titles()).toContain('Intro to Functions')
+  expect(titles()).toContain('11 · Intro to Functions')
   // A historical redo is past feedback here, not work: no redo, progress or next badges (U-5.10).
-  expect(titles()).toContain('Functions Recap')
+  expect(titles()).toContain('12 · Functions Recap')
   expect(container.textContent).not.toMatch(/\bredos?\b/i)
   expect(container.textContent).not.toContain('Next up')
   expect(container.querySelector('a[aria-current="step"]')).toBeNull()

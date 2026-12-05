@@ -1,6 +1,7 @@
 import { AttendanceFlag } from '../attendance/AttendanceHistory'
 import { LearnerLocalTime } from '../shared/LearnerLocalTime'
 import { NoAccess } from '../shared/NoAccess'
+import { LessonTitle } from '../shared/LessonTitle'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import {
@@ -690,7 +691,7 @@ export function SubmissionReviewPanel({
           </h2>
           <LearnerLocalTime name={submission.user_name} zone={submission.user_time_zone} />
           <p className="break-words text-sm text-ink-secondary">
-            <RecordLink record={{ type: 'lesson', id: submission.lesson_id, cohortId: resolvedContext.cohortId }} variant="plain" touchTarget className="text-ink-secondary" onClick={guardLeave}>{submission.lesson_title}</RecordLink>
+            <RecordLink record={{ type: 'lesson', id: submission.lesson_id, cohortId: resolvedContext.cohortId }} variant="plain" touchTarget className="text-ink-secondary" onClick={guardLeave}><LessonTitle id={submission.lesson_id}>{submission.lesson_title}</LessonTitle></RecordLink>
             {blockLabel && <> · {blockLabel}</>}
           </p>
           <p className="text-xs text-ink-muted">

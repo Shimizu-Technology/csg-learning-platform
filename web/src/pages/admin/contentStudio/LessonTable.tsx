@@ -4,6 +4,7 @@ import { Eye, Pencil } from 'lucide-react'
 import { listLinkState } from '../../../lib/navigationContext'
 import { lessonEditorPath } from '../../../lib/routes'
 import { RecordLink } from '../../../components/shared/RecordLink'
+import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { Badge } from '../../../components/ui/Badge'
 import { LinkButton } from '../../../components/ui/Button'
 
@@ -41,7 +42,7 @@ export function LessonRow({
           returnLabel="Content"
           className="flex min-h-11 min-w-0 items-center break-words text-sm font-semibold hover:underline"
         >
-          {lesson.title}
+          <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>
         </RecordLink>
         <div className="flex flex-wrap items-center gap-1.5 pb-1">
           <span className="text-xs text-ink-muted">

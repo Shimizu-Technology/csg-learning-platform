@@ -12,6 +12,7 @@ import { useAuthContext } from '../../contexts/AuthContext'
 import { useToast } from '../../contexts/ToastContext'
 import { useUpload } from '../../contexts/UploadContext'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { ContentBlockRenderer } from '../../components/shared/ContentBlockRenderer'
 import { LearningObjectivesPanel } from '../../components/shared/LearningObjectivesPanel'
 import { Modal } from '../../components/shared/Modal'
@@ -744,7 +745,7 @@ function BlockLessonEditor({
             <span aria-hidden="true"> › </span>
             <Link to={moduleRecordPath(context.module.id)} className="hover:text-ink hover:underline">{context.module.name}</Link>
             <span aria-hidden="true"> › </span>
-            <Link to={lessonRecordPath(lessonId)} className="hover:text-ink hover:underline">{lesson.title}</Link>
+            <Link to={lessonRecordPath(lessonId)} className="hover:text-ink hover:underline"><LessonTitle id={lessonId}>{lesson.title}</LessonTitle></Link>
             <span aria-hidden="true"> · </span>
             <span>{weekdayLabel(server, draft.release_day)}</span>
           </nav>
@@ -1112,10 +1113,10 @@ function ReadOnlyLesson({ lesson, access, back, context, backup, onCopied }: { l
           <span aria-hidden="true"> › </span>
           <Link to={moduleRecordPath(context.module.id)} className="hover:text-ink hover:underline">{context.module.name}</Link>
           <span aria-hidden="true"> › </span>
-          <Link to={lessonRecordPath(lesson.id)} className="hover:text-ink hover:underline">{lesson.title}</Link>
+          <Link to={lessonRecordPath(lesson.id)} className="hover:text-ink hover:underline"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></Link>
         </nav>
       </div>
-      <h1 className="app-title">{lesson.title}</h1>
+      <h1 className="app-title"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></h1>
       <div role="status" className="flex gap-3 rounded-2xl border border-info-line bg-info-soft px-4 py-3 text-sm text-info-ink">
         <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <div className="min-w-0 flex-1 space-y-3">

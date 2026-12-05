@@ -3,6 +3,7 @@ import { ReturnOrigin } from '../../../contexts/PreviewNavigationContext'
 import { RecordHeader } from '../../../components/shared/RecordHeader'
 import { RelatedPanel, scrollToSection } from '../../../components/shared/RelatedPanel'
 import { RecordLink } from '../../../components/shared/RecordLink'
+import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { Badge } from '../../../components/ui/Badge'
 import { LinkButton } from '../../../components/ui/Button'
 import { useBackLink } from '../../../lib/recordOrigin'
@@ -73,7 +74,7 @@ function RubricPage({ detail }: { detail: RubricDetail }) {
           {detail.uses.map((use) => (
             <li key={use.block.id} className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 sm:px-5">
               <div className="min-w-0 flex-1">
-                <RecordLink record={{ type: 'lesson', id: use.lesson.id }} variant="plain" touchTarget className="font-semibold">{use.lesson.title}</RecordLink>
+                <RecordLink record={{ type: 'lesson', id: use.lesson.id }} variant="plain" touchTarget className="font-semibold"><LessonTitle id={use.lesson.id}>{use.lesson.title}</LessonTitle></RecordLink>
                 <p className="text-xs text-ink-muted">
                   <RecordLink record={{ type: 'module', id: use.module.id }} variant="plain" className="font-normal text-ink-muted">{use.module.name}</RecordLink>
                   {' · '}{use.block.title || TERMS.exercise}

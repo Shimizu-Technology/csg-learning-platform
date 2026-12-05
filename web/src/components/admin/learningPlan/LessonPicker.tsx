@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { Check, ListPlus, Search } from 'lucide-react'
 import { Modal } from '../../shared/Modal'
 import { Button } from '../../ui/Button'
+import { LessonTitle } from '../../shared/LessonTitle'
 import { StatusBadge } from '../../shared/StatusBadge'
 import { groupPlanLessons, isFinished, lessonCountLabel, visibleLessonCount } from '../../../lib/learningPlanLessons'
 import type { LearningPlanEditorLesson } from '../../../types/api'
@@ -92,7 +93,7 @@ function PickerBody({ lessons, current = new Set(), placedElsewhere = new Map(),
       <label htmlFor={searchId} className="sr-only">Search lessons</label>
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden="true" />
-        <input id={searchId} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={anyWeeks ? 'Search by lesson, module or week' : 'Search by lesson or module'} className="app-control w-full pl-9" autoComplete="off" aria-describedby={statusId} />
+        <input id={searchId} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={anyWeeks ? 'Search by lesson, number, module or week' : 'Search by lesson, number or module'} className="app-control w-full pl-9" autoComplete="off" aria-describedby={statusId} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-ink-secondary">
@@ -133,7 +134,7 @@ function PickerBody({ lessons, current = new Set(), placedElsewhere = new Map(),
                 <label className={`flex min-h-11 items-start gap-3 rounded-xl px-2 py-2 ${disabled ? 'text-ink-muted' : 'cursor-pointer hover:bg-surface-hover'} ${selectedSet.has(lesson.id) ? 'bg-surface-selected' : ''}`}>
                   <input type="checkbox" data-picker-option className="mt-0.5 h-4 w-4 shrink-0 accent-action-primary" checked={here || selectedSet.has(lesson.id)} disabled={disabled} onChange={() => toggle(lesson.id)} />
                   <span className="min-w-0 flex-1">
-                    <span className={`block text-sm font-semibold [overflow-wrap:anywhere] ${disabled ? '' : 'text-ink'}`}>{lesson.title}</span>
+                    <span className={`block text-sm font-semibold [overflow-wrap:anywhere] ${disabled ? '' : 'text-ink'}`}><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></span>
                     <span className="mt-0.5 block text-xs text-ink-muted">{lesson.standard_required ? 'Required' : 'Optional'}{note ? ` · ${note}` : ''}</span>
                   </span>
                   {lesson.status !== 'open' && lesson.status !== 'upcoming' && <StatusBadge status={lesson.status} short className="shrink-0" />}
