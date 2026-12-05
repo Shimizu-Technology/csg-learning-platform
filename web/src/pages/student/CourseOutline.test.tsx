@@ -130,6 +130,19 @@ it('filters with the server’s buckets and searches every week', async () => {
   expect(container.textContent).toContain('No lessons match “nothing like this”')
 })
 
+it('ranks an exact lesson ID ahead of earlier title matches', async () => {
+  const outline = program()
+  outline.modules[0].groups[0].lessons[0].title = 'Reference for lesson 15'
+  await render(outline)
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    setter.call(search, '15')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(titles()).toEqual(['15 · Array Methods', '11 · Reference for lesson 15'])
+})
+
 it('opens the module a link names', async () => {
   await render(program(), '/materials?cohort_id=3&module=6')
   expect(button('Week 3').getAttribute('aria-expanded')).toBe('true')
