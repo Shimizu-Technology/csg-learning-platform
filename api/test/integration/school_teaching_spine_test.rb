@@ -145,6 +145,99 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "published releases drive Chicago access, Learn, progress and previews even after the switch is off" do
+    nominal = Date.new(2027, 3, 16)
+    effective = nominal + 1
+    @foreign.update!(start_date: nominal, status: :active)
+    @foreign_enrollment.module_assignments.sole.update!(unlocked: false)
+    @cohort.update!(start_date: nominal, status: :active)
+    @csg.school_memberships.create!(user: @other_student, role: :student, state: :active)
+    guam_enrollment = enroll(@cohort, @other_student, @mod)
+    setting = SchoolSetting.create!(school_id: @other.id, features: { "learning_skip_dates" => true })
+
+    travel_to Time.utc(2027, 3, 15, 14) do # Tuesday in Guam, Monday in Chicago
+      assert_release_readers(nominal, available: false)
+      assert LearnerProgress.new(guam_enrollment).available?(@lesson)
+      publish_release(@foreign, CohortLearningDateAdjustment.module_slot_key(@foreign_mod.id, @foreign_lesson.release_day), nominal, effective)
+    end
+
+    # Guam has already reached Wednesday, while Chicago is still on Tuesday.
+    travel_to Time.utc(2027, 3, 16, 14) do
+      assert_release_readers(effective, available: false)
+      assert LearnerProgress.new(guam_enrollment).available?(@lesson)
+      assert_equal nominal, @lesson.unlock_date(@cohort)
+
+      setting.update!(features: { "learning_skip_dates" => false })
+      assert_release_readers(effective, available: false)
+    end
+
+    travel_to Time.utc(2027, 3, 17, 5) do
+      assert_release_readers(effective, available: true)
+    end
+  end
+
+  test "a frozen lesson fact takes precedence over its slot and preserves prior access and overrides" do
+    nominal = Date.new(2027, 3, 16)
+    @foreign.update!(start_date: nominal + 2, status: :active)
+    assignment = @foreign_enrollment.module_assignments.sole
+    assignment.update!(unlocked: false)
+    publish_release(@foreign, CohortLearningDateAdjustment.module_slot_key(@foreign_mod.id, @foreign_lesson.release_day), nominal, nominal + 1)
+    publish_release(@foreign, CohortLearningDateAdjustment.lesson_key(@foreign_lesson.id), nominal, nominal, frozen_at: Time.utc(2027, 3, 16, 5))
+
+    travel_to Time.utc(2027, 3, 16, 15) do
+      assert_release_readers(nominal, available: true)
+      assignment.update!(unlock_date_override: nominal + 3)
+      refute LearnerProgress.new(@foreign_enrollment.reload).available?(@foreign_lesson)
+      assert_equal nominal + 3, @foreign_lesson.unlock_date(@foreign, assignment)
+      @foreign_enrollment.lesson_assignments.create!(lesson: @foreign_lesson, unlock_date_override: nominal)
+      assert LearnerProgress.new(@foreign_enrollment.reload).available?(@foreign_lesson)
+      assert_equal nominal, LearnerProgress.new(@foreign_enrollment).scheduled_on(@foreign_lesson)
+      @foreign_enrollment.lesson_assignments.destroy_all
+      @foreign.update!(course_delivery: "self_paced")
+      assert LearnerProgress.new(@foreign_enrollment.reload).available?(@foreign_lesson)
+      assert_nil @foreign_lesson.unlock_date(@foreign, assignment)
+    end
+  end
+
+  test "daily tick claims and sends only on the effective school day while the switch is off" do
+    nominal = Date.new(2027, 3, 16)
+    @foreign.update!(start_date: nominal, status: :active)
+    @cohort.update!(start_date: nominal + 7)
+    publish_release(@foreign, CohortLearningDateAdjustment.lesson_key(@foreign_lesson.id), nominal, nominal + 1)
+    sent = []
+    delivery = ->(user:, cohort:, lessons:, **_options) { sent << [ user.id, cohort.id, lessons.map(&:id) ]; true }
+    task = ScheduledTick::DAILY_UNLOCK_TASK
+    claim_key = DailyUnlockNotifications.claim_key(@foreign_enrollment.id, @foreign_lesson.id)
+
+    NotificationEmailService.stub(:configured?, true) do
+      NotificationEmailService.stub(:deliver_daily_unlock, delivery) do
+        travel_to Time.utc(2027, 3, 16, 12) do
+          assert ScheduledTick.new(tasks: [ task ]).call
+          assert_empty sent
+          refute ScheduledNotificationAttempt.exists?(key: claim_key)
+        end
+        travel_to Time.utc(2027, 3, 17, 12) do
+          2.times { assert ScheduledTick.new(tasks: [ task ]).call }
+          assert_equal [ [ @other_student.id, @foreign.id, [ @foreign_lesson.id ] ] ], sent
+          assert ScheduledNotificationAttempt.exists?(key: claim_key)
+          assert ScheduledNotificationAttempt.exists?(key: DailyUnlockNotifications.digest_key(@foreign_enrollment.id, nominal + 1))
+        end
+      end
+    end
+  end
+
+  test "release preview without recipients uses the published slot and nominal fallback" do
+    nominal = Date.new(2027, 3, 16)
+    @foreign.update!(start_date: nominal, status: :active)
+    @foreign_enrollment.update!(status: :dropped)
+    travel_to Time.utc(2027, 3, 15, 15) do
+      assert_equal nominal.iso8601, release_preview.dig(0, "release_date")
+      publish_release(@foreign, CohortLearningDateAdjustment.module_slot_key(@foreign_mod.id, @foreign_lesson.release_day), nominal, nominal + 1)
+      assert_equal (nominal + 1).iso8601, release_preview.dig(0, "release_date")
+      assert_equal 0, release_preview.dig(0, "eligible_recipient_count")
+    end
+  end
+
   test "staff preview, student progress and Learn keep school lookups flat as content grows" do
     start_date = Date.new(2026, 7, 6)
     @foreign.update!(start_date: start_date)
@@ -744,6 +837,55 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     yield
   ensure
     controller.remove_method(:with_school_membership_lock)
+  end
+
+  def publish_release(cohort, key, nominal, effective, frozen_at: nil)
+    CohortLearningDateAdjustment.create!(cohort: cohort, school_id: cohort.school_id, schedule_item_key: key,
+      nominal_value: nominal.iso8601, effective_value: effective.iso8601, frozen_at: frozen_at)
+  end
+
+  def release_preview
+    get "#{path(@foreign)}/release_communications", headers: auth(@other_teacher, @other.slug)
+    assert_response :ok
+    response.parsed_body.dig("release_communications", "upcoming_releases")
+  end
+
+  def assert_release_readers(date, available:)
+    assignment = @foreign_enrollment.module_assignments.sole
+    headers = auth(@other_student, @other.slug)
+    assert_equal date, @foreign_lesson.unlock_date(@foreign, assignment)
+    assert_equal available, @foreign_lesson.available?(@foreign, assignment)
+    get "/api/v1/lessons/#{@foreign_lesson.id}", params: { cohort_id: @foreign.id }, headers: headers
+    assert_response(available ? :ok : :forbidden)
+    get "/api/v1/course_outline", params: { cohort_id: @foreign.id }, headers: headers
+    assert_response :ok
+    group = response.parsed_body.dig("outline", "modules", 0, "groups", 0)
+    assert_equal date.iso8601, group["opens_on"]
+    assert_equal available, group.dig("lessons", 0, "available")
+
+    progress = LearnerProgress.for_all([ @foreign_enrollment ]).fetch(@foreign_enrollment.id)
+    assert_equal date, progress.scheduled_on(@foreign_lesson)
+    assert_equal(available ? 1 : 0, progress.released.fetch(:total))
+
+    context = SchoolContext.for_school(@other_student, @other.id)
+    lookup_sql = []
+    collect_lookup = ->(*, payload) { lookup_sql << payload.slice(:name, :sql) unless payload[:name] == "SCHEMA" }
+    access = ActiveSupport::Notifications.subscribed(collect_lookup, "sql.active_record") do
+      LessonReadAccess.lookup(@other_student, @foreign_lesson.id, cohort_id: @foreign.id, context: context)
+    end
+    assert_equal available, access.allowed?
+    assert_equal 2, lookup_sql.count { |entry| entry[:name] == "LessonReadAccess" }
+    assert_empty lookup_sql.reject { |entry| [ "LessonReadAccess", "School Load" ].include?(entry[:name]) }
+    content_sql = lookup_sql.select { |entry| entry[:name] == "LessonReadAccess" }.pluck(:sql)
+    assert_empty content_sql.grep(/title|"name"|\.name\b|description|\.\*|content_blocks|causes/), content_sql.join("\n")
+
+    get "#{path(@foreign)}/student_view", headers: auth(@other_teacher, @other.slug)
+    assert_response :ok
+    lesson = response.parsed_body.dig("student_view", "modules", 0, "lessons", 0)
+    assert_equal date.iso8601, lesson["unlock_date"]
+    assert_equal available, lesson["available"]
+    assert_equal date.iso8601, release_preview.dig(0, "release_date")
+    assert_equal 1, release_preview.dig(0, "eligible_recipient_count")
   end
 
   def member(school, role, state: :active, platform_role: :student)

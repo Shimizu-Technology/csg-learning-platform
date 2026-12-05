@@ -109,19 +109,20 @@ module Api
         end
 
         @student_enrollment = enrollment
-        @student_content = AssignedLearningContent.new(enrollment, modules: [ @module ])
+        @student_release_dates = CohortLearningDateLookup.releases_for_cohort(enrollment.cohort)
+        @student_content = AssignedLearningContent.new(enrollment, modules: [ @module ], release_dates: @student_release_dates)
         assignment = @student_content.module_assignments[@module.id]
         scoped_lessons = current_school_context ? current_school_context.scope(@module.lessons).where(curriculum_id: @module.curriculum_id) : @module.lessons
         lesson_assignments = enrollment.teaching_assignment_scope(LessonAssignment, context: current_school_context)
           .where(lesson_id: scoped_lessons.select(:id)).index_by(&:lesson_id)
 
-        unless enrollment.module_reachable_for_read?(assignment) || lesson_assignments.any?
+        unless assignment || lesson_assignments.any?
           render_forbidden("Cannot access this module")
           return
         end
 
-        return if scoped_lessons.empty?
-        return if @student_content.lessons_for(@module).any? { |lesson| enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignments[lesson.id]) }
+        return if scoped_lessons.empty? && enrollment.module_reachable_for_read?(assignment)
+        return if @student_content.lessons_for(@module).any? { |lesson| enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignments[lesson.id], release_dates: @student_release_dates) }
 
         render_forbidden("Module is not unlocked yet")
       end
@@ -192,8 +193,8 @@ module Api
               next {
                 id: l.id, title: l.title, lesson_type: l.lesson_type,
                 position: l.position, release_day: l.release_day, required: @student_enrollment.lesson_required?(l),
-                available: @student_enrollment.lesson_available_for_read?(l, assignment, lesson_assignment, on: today, zone: zone),
-                unlock_date: l.assigned_unlock_date(@student_enrollment.cohort, assignment, lesson_assignment, zone: zone),
+                available: @student_enrollment.lesson_available_for_read?(l, assignment, lesson_assignment, on: today, zone: zone, release_dates: @student_release_dates),
+                unlock_date: l.assigned_unlock_date(@student_enrollment.cohort, assignment, lesson_assignment, zone: zone, release_dates: @student_release_dates),
                 content_blocks_count: l.completion_block_ids.size
               }
             end

@@ -157,7 +157,6 @@ module Api
         modules = curriculum.modules.sort_by(&:position)
         modules = modules.select { |mod| current_school_context.owns?(mod) } if current_school_context
         modules_by_id = modules.index_by(&:id)
-        module_assignments_by_module_id = enrollment.checked_teaching_assignments(enrollment.module_assignments, context: current_school_context).index_by(&:module_id)
         lesson_assignments_by_lesson_id = enrollment.checked_teaching_assignments(enrollment.lesson_assignments, context: current_school_context).index_by(&:lesson_id)
 
         content = AssignedLearningContent.new(enrollment)
@@ -196,7 +195,6 @@ module Api
             lessons: mod.lessons.map do |lesson|
               entry = assigned_lessons[lesson.id]
               assigned = entry.present?
-              module_assignment = module_assignments_by_module_id[mod.id]
               lesson_assignment = lesson_assignments_by_lesson_id[lesson.id]
 
               {
@@ -211,7 +209,7 @@ module Api
                 submission_window: SubmissionWindowStatus.for_lesson(cohort: cohort, lesson: lesson, enrollment: enrollment),
                 assigned: assigned,
                 available: entry&.available || false,
-                unlock_date: lesson.assigned_unlock_date(cohort, module_assignment, lesson_assignment, zone: learner_progress.school_zone),
+                unlock_date: learner_progress.scheduled_on(lesson),
                 total_blocks: entry&.total_blocks || 0,
                 completed_blocks: entry&.completed_blocks || 0,
                 completed: entry&.completed || false,
@@ -305,8 +303,8 @@ module Api
                 module_type: assignment.curriculum_module.module_type,
                 unlocked: assignment.unlocked,
                 unlock_date_override: assignment.unlock_date_override,
-                available: enrollment.paused? ? (loaded_module && learner_progress.module_progress(loaded_module).lessons.any?(&:available)) || false : assignment.available_for?(cohort, on: learner_progress.today),
-                next_unlock_date: assignment.next_unlock_date(cohort)
+                available: enrollment.paused? ? (loaded_module && learner_progress.module_progress(loaded_module).lessons.any?(&:available)) || false : assignment.available_for?(cohort, on: learner_progress.today, release_dates: learner_progress.release_dates),
+                next_unlock_date: assignment.next_unlock_date(cohort, release_dates: learner_progress.release_dates)
               }
             end
           },

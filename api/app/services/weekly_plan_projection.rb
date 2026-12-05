@@ -25,8 +25,6 @@ class WeeklyPlanProjection
     @cohort = enrollment.cohort
     progress = @given_progress if @given_progress&.enrollment&.id == enrollment.id
     content = progress&.content || AssignedLearningContent.new(enrollment)
-    @module_assignments = content.module_assignments
-    @lesson_assignments = content.lesson_assignments
     @modules = content.modules
     @lessons = @modules.flat_map { |mod| content.lessons_for(mod).map { |lesson| [ mod, lesson ] } }
     @progress = progress || LearnerProgress.new(enrollment, content: content, now: @now)
@@ -164,8 +162,7 @@ class WeeklyPlanProjection
   end
 
   def lesson_unlock_on(lesson)
-    assignment = @lesson_assignments[lesson.id]
-    lesson.assigned_unlock_date(@cohort, @module_assignments[lesson.module_id], assignment, zone: @progress.school_zone)
+    @progress.scheduled_on(lesson)
   end
 
   # The weekly plan's coarse state; clients add review_status for the learner status.

@@ -59,6 +59,55 @@ class CohortLearningDateLookup
     for_cohorts([ id ], school_id: school_id).fetch(id, {})
   end
 
+  # Release readers only need effective dates. Keep deadline and cause data
+  # out of these reads, and scope even a mixed-school batch to each row's cohort.
+  def self.releases_for_cohorts(cohorts)
+    ids = cohorts.reject { |cohort| cohort.school_id.nil? || cohort.self_paced? || cohort.personal_release? || cohort.alumni? }.map(&:id).uniq
+    return {} if ids.empty?
+
+    scope = CohortLearningDateAdjustment.joins(:cohort).where(cohort_id: ids)
+      .where("cohort_learning_date_adjustments.school_id = cohorts.school_id")
+      .where.not("schedule_item_key LIKE ?", "%:close")
+    dates = ids.index_with { {} }
+    scope.pluck(:cohort_id, :schedule_item_key, :effective_value).each do |id, key, value|
+      dates.fetch(id)[key] = value
+    end
+    dates
+  end
+
+  def self.releases_for_cohort(cohort)
+    releases_for_cohorts([ cohort ]).fetch(cohort.id, {})
+  end
+
+  def self.release_keys(lesson)
+    [ CohortLearningDateAdjustment.lesson_key(lesson.id),
+      CohortLearningDateAdjustment.module_slot_key(lesson.module_id, lesson.release_day) ]
+  end
+
+  def self.release_date(cohort, lesson, dates: nil)
+    return unless cohort.school_id && lesson.school_id == cohort.school_id
+    return if cohort.self_paced? || cohort.personal_release? || cohort.alumni?
+
+    keys = release_keys(lesson)
+    dates ||= CohortLearningDateAdjustment.where(school_id: cohort.school_id, cohort_id: cohort.id, schedule_item_key: keys)
+      .pluck(:schedule_item_key, :effective_value).to_h
+    value = dates[keys.first] || dates[keys.last]
+    Date.iso8601(value) if value
+  end
+
+  # Uses the same keys and school/cohort scope as release_date, in the strict
+  # enrollment lookup's existing SQL. Only the effective date is selected.
+  def self.join_lesson_release(relation, lesson)
+    keys = release_keys(lesson)
+    %w[lesson_release slot_release].zip(keys).reduce(relation) do |scope, (table, key)|
+      scope.joins(CohortLearningDateAdjustment.sanitize_sql_array([ <<~SQL.squish, key ]))
+        LEFT JOIN cohort_learning_date_adjustments AS #{table}
+          ON #{table}.cohort_id = cohorts.id AND #{table}.school_id = cohorts.school_id
+          AND #{table}.schedule_item_key = ?
+      SQL
+    end.select("COALESCE(lesson_release.effective_value, slot_release.effective_value) AS effective_release_date")
+  end
+
   # Computes a module's effective first and last teaching slot dates by merging
   # stored slot adjustments with the module's nominal slots.
   #

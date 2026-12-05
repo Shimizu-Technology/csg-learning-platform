@@ -50,7 +50,8 @@ class LessonReadAccess
     ActiveRecord::Associations::Preloader.new(records: lessons, associations: :curriculum_module).call
     enrollments = {}
     school_zones = {}
-    lessons.to_h { |lesson| [ lesson.id, new(user, lesson, cohort_id: cohort_id, context: context, school_zones: school_zones).check(enrollments: enrollments) ] }
+    release_dates_by_cohort = {}
+    lessons.to_h { |lesson| [ lesson.id, new(user, lesson, cohort_id: cohort_id, context: context, school_zones: school_zones).check(enrollments: enrollments, release_dates_by_cohort: release_dates_by_cohort) ] }
   end
 
   # `check` for one loaded lesson and several users, each with their own
@@ -66,14 +67,18 @@ class LessonReadAccess
     return results if pending.empty?
 
     curriculum_id = lesson.curriculum_module&.curriculum_id
-    loaded = pending.each_value.first.send(:readable_enrollments, user_ids: pending.keys)
+    relation = pending.each_value.first.send(:readable_enrollments, user_ids: pending.keys)
+    loaded = CohortLearningDateLookup.join_lesson_release(relation, lesson).select("enrollments.*")
       .includes(*ENROLLMENT_INCLUDES, :lesson_assignments).group_by(&:user_id)
     # Every learner's assignment for this lesson's module shares the one module.
     loaded.each_value.flat_map { |enrollments| enrollments.flat_map(&:module_assignments) }
       .select { |assignment| assignment.module_id == lesson.module_id }
       .each { |assignment| assignment.association(:curriculum_module).target = lesson.curriculum_module }
+    lesson_key = CohortLearningDateAdjustment.lesson_key(lesson.id)
     pending.each do |user_id, check|
-      results[user_id] = check.check(enrollments: { curriculum_id => loaded[user_id]&.first })
+      enrollment = loaded[user_id]&.first
+      release_dates_by_cohort = enrollment ? { enrollment.cohort_id => { lesson_key => enrollment[:effective_release_date] } } : {}
+      results[user_id] = check.check(enrollments: { curriculum_id => enrollment }, release_dates_by_cohort: release_dates_by_cohort)
     end
     results
   end
@@ -95,11 +100,12 @@ class LessonReadAccess
     cohort_ids = pending.keys.map(&:last).uniq
     loaded = pending.each_value.first.send(:cohort_enrollments, cohort_ids)
       .includes(*ENROLLMENT_INCLUDES, :lesson_assignments).group_by(&:cohort_id).transform_values(&:first)
+    release_dates_by_cohort = CohortLearningDateLookup.releases_for_cohorts(loaded.values.map(&:cohort))
     pending.each do |(lesson_id, cohort_id), check|
       enrollment = loaded[cohort_id]
       curriculum_id = check.send(:curriculum_id)
       cached = enrollment&.cohort&.curriculum_id == curriculum_id ? enrollment : nil
-      results[[ lesson_id, cohort_id ]] = check.check(enrollments: { curriculum_id => cached })
+      results[[ lesson_id, cohort_id ]] = check.check(enrollments: { curriculum_id => cached }, release_dates_by_cohort: release_dates_by_cohort)
     end
     results
   end
@@ -132,16 +138,25 @@ class LessonReadAccess
   # The rule itself, for a caller that already holds the learner's enrollment
   # and assignments (LearnerProgress): the module is open to them or the lesson
   # is assigned on its own, and the lesson is released for them on `on`.
-  def self.readable?(enrollment, lesson, assignment, lesson_assignment, on: nil, zone: nil)
+  def self.readable?(enrollment, lesson, assignment, lesson_assignment, on: nil, zone: nil, release_dates: nil)
     return false if lesson.archived? || lesson.draft?
 
     unless on
       zone ||= LearningCalendar.time_zone(school_id: enrollment[:school_id])
       on = Time.current.in_time_zone(zone).to_date
     end
-    return false unless enrollment.module_reachable_for_read?(assignment, on: on) || lesson_assignment.present?
+    return false unless reachable?(enrollment, lesson, assignment, lesson_assignment, on: on, release_dates: release_dates)
 
-    enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment, on: on, zone: zone)
+    enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment, on: on, zone: zone, release_dates: release_dates)
+  end
+
+  def self.reachable?(enrollment, lesson, assignment, lesson_assignment, on:, release_dates:)
+    return true if lesson_assignment || enrollment.module_reachable_for_read?(assignment, on: on)
+    return false unless assignment && assignment.unlock_date_override.nil?
+
+    # A published earlier date can survive a later edit to the nominal start.
+    effective = CohortLearningDateLookup.release_date(enrollment.cohort, lesson, dates: release_dates)
+    effective.present? && on >= effective
   end
 
   def initialize(user, lesson, cohort_id: nil, context: SchoolContext.current, school_zones: {})
@@ -154,10 +169,10 @@ class LessonReadAccess
   end
 
   # `enrollments` is check_many's per-curriculum cache; leave it nil for one lesson.
-  def check(enrollments: nil)
+  def check(enrollments: nil, release_dates_by_cohort: nil)
     early = precheck
     return early if early
-    return check_with_cached_enrollment(enrollments) if enrollments
+    return check_with_cached_enrollment(enrollments, release_dates_by_cohort) if enrollments
 
     enrollment = readable_enrollments.includes(*ENROLLMENT_INCLUDES).first
     return denied unless enrollment
@@ -185,10 +200,10 @@ class LessonReadAccess
     return denied if @scoped && (!@context || !owned_lesson?)
     return denied if @lesson.archived? || @lesson.draft?
 
-    enrollment, assignment, lesson_assignment = Lookup.enrollment(readable_enrollments, @lesson, context: @context)
+    enrollment, assignment, lesson_assignment, release_dates = Lookup.enrollment(readable_enrollments, @lesson, context: @context)
     return denied unless enrollment
 
-    decide(enrollment, assignment, lesson_assignment)
+    decide(enrollment, assignment, lesson_assignment, release_dates: release_dates)
   end
 
   private
@@ -200,7 +215,7 @@ class LessonReadAccess
 
   # Assignments are unique per enrollment and module or lesson, so finding
   # them in the loaded lists matches the find_by calls in `check`.
-  def check_with_cached_enrollment(enrollments)
+  def check_with_cached_enrollment(enrollments, release_dates_by_cohort)
     curriculum_id = @lesson.curriculum_module&.curriculum_id
     enrollment = enrollments.fetch(curriculum_id) do
       enrollments[curriculum_id] = readable_enrollments.includes(*ENROLLMENT_INCLUDES, :lesson_assignments).first
@@ -211,15 +226,19 @@ class LessonReadAccess
       .detect { |record| record.module_id == @lesson.module_id }
     lesson_assignment = enrollment.checked_teaching_assignments(enrollment.lesson_assignments, context: @context)
       .detect { |record| record.lesson_id == @lesson.id }
-    decide(enrollment, assignment, lesson_assignment)
+    release_dates = release_dates_by_cohort.fetch(enrollment.cohort_id) do |id|
+      release_dates_by_cohort[id] = CohortLearningDateLookup.releases_for_cohort(enrollment.cohort)
+    end
+    decide(enrollment, assignment, lesson_assignment, release_dates: release_dates)
   end
 
-  def decide(enrollment, assignment, lesson_assignment)
+  def decide(enrollment, assignment, lesson_assignment, release_dates: nil)
     school_id = enrollment[:school_id]
     zone = @school_zones[school_id] ||= LearningCalendar.time_zone(school_id: school_id)
     today = Time.current.in_time_zone(zone).to_date
-    return denied(enrollment) unless enrollment.module_reachable_for_read?(assignment, on: today) || lesson_assignment.present?
-    return Result.new(enrollment: enrollment, error: nil) if self.class.readable?(enrollment, @lesson, assignment, lesson_assignment, on: today, zone: zone)
+    release_dates ||= CohortLearningDateLookup.releases_for_cohort(enrollment.cohort)
+    return denied(enrollment) unless self.class.reachable?(enrollment, @lesson, assignment, lesson_assignment, on: today, release_dates: release_dates)
+    return Result.new(enrollment: enrollment, error: nil) if self.class.readable?(enrollment, @lesson, assignment, lesson_assignment, on: today, zone: zone, release_dates: release_dates)
 
     Result.new(enrollment: enrollment, error: NOT_UNLOCKED)
   end
@@ -305,6 +324,7 @@ class LessonReadAccess
           .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN lesson_assignments ON lesson_assignments.enrollment_id = enrollments.id AND lesson_assignments.lesson_id = ?", lesson.id ]))
           .joins(Enrollment.sanitize_sql_array([ "LEFT JOIN cohort_module_schedules ON cohort_module_schedules.cohort_id = cohorts.id AND cohort_module_schedules.module_id = ?", lesson.module_id ]))
       end
+      relation = CohortLearningDateLookup.join_lesson_release(relation, lesson)
       rows = row(relation, enrollment: "enrollments", cohort: "cohorts", module_assignment: "module_assignments", lesson_assignment: "lesson_assignments", schedule: "cohort_module_schedules")
       return nil unless rows
 
@@ -321,7 +341,8 @@ class LessonReadAccess
       lesson_assignment = rows[:lesson_assignment]["id"] && build(LessonAssignment, rows[:lesson_assignment])
       lesson_assignment&.association(:enrollment)&.target = enrollment
       lesson_assignment&.association(:lesson)&.target = lesson
-      [ enrollment, assignment, lesson_assignment ]
+      release_dates = { CohortLearningDateAdjustment.lesson_key(lesson.id) => rows[:effective_release_date] }
+      [ enrollment, assignment, lesson_assignment, release_dates ]
     end
 
     # One row of `relation` with LOOKUP_COLUMNS for each table, split by table.
@@ -333,6 +354,7 @@ class LessonReadAccess
       return nil unless raw
 
       tables.keys.index_with { |key| raw.select { |name, _| name.start_with?("#{key}__") }.transform_keys { |name| name.delete_prefix("#{key}__") } }
+        .merge(effective_release_date: raw["effective_release_date"])
     end
 
     def build(model, attributes)

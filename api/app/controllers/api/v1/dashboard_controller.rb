@@ -99,7 +99,7 @@ module Api
             assigned: assignment.present?,
             unlocked: enrollment.module_reachable_for_read?(assignment, on: progress.today) || false,
             available: module_progress.lessons.any?(&:available),
-            unlock_date: assignment&.next_unlock_date(cohort),
+            unlock_date: assignment&.next_unlock_date(cohort, release_dates: progress.release_dates),
             lessons: module_progress.lessons.map { |entry|
               l = entry.lesson
               {
