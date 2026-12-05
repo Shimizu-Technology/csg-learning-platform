@@ -32,6 +32,12 @@ describe('lessonTitle helpers', () => {
     expect(lessonMatchesSearchQuery(lesson, '219')).toBe(false)
   })
 
+  it('preserves an authored lesson number in the title', () => {
+    const title = 'Lesson 2: Sort a seedling list'
+    expect(formatLessonTitle(218, title)).toBe('218 · Lesson 2: Sort a seedling list')
+    expect(renderToStaticMarkup(<LessonTitle id={218}>{title}</LessonTitle>)).toContain(title)
+  })
+
   it('renders muted number, middle dot, and title', () => {
     const html = renderToStaticMarkup(<LessonTitle id={218}>Create the Organizer React Client</LessonTitle>)
     expect(html).toContain('text-ink-muted')

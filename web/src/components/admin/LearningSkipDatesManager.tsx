@@ -161,7 +161,7 @@ function CohortProjectionCard({
                                     className="min-w-11 sm:min-w-0"
                                     touchTarget
                                   >
-                                    <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>
+                                    <LessonTitle id={lesson.lesson_id}>{lesson.title}</LessonTitle>
                                   </RecordLink>
                                 ))}
                               </span>
