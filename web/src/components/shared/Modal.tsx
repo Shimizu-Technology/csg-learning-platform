@@ -16,6 +16,34 @@ interface ModalProps {
   variant?: 'modal' | 'drawer'
 }
 
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const MODAL_SELECTOR = '[data-app-modal]'
+
+let pointerActivation: { opener: HTMLElement; focused: Element | null } | null = null
+
+// Listen before React handles the click, including for modals mounted by that
+// click. WebKit may leave focus where it was when a pointer activates a button.
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (event) => {
+    pointerActivation = null
+    if (event.detail === 0 || event.button !== 0 || !(event.target instanceof Element)) return
+
+    const opener = event.target.closest(`${FOCUSABLE_SELECTOR}, summary`)
+    if (!(opener instanceof HTMLElement) || opener.matches(':disabled') || opener.closest('[inert]')) return
+
+    const topDialog = Array.from(document.querySelectorAll(MODAL_SELECTOR)).at(-1)
+    if (topDialog && !topDialog.contains(opener)) return
+
+    const activation = { opener, focused: document.activeElement }
+    pointerActivation = activation
+    // A discrete click can commit after dispatch. Expire the candidate before
+    // a later open can reuse it. Keyboard clicks also clear it above.
+    window.setTimeout(() => {
+      if (pointerActivation === activation) pointerActivation = null
+    }, 0)
+  }, true)
+}
+
 /** Longest exit animation plus a margin; the ghost is removed by then even if animationend never fires. */
 const EXIT_FALLBACK_MS = 320
 
@@ -96,18 +124,23 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
     if (!open) return
 
     const dialog = dialogRef.current
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const focusableSelector = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    const focusedAtOpen = document.activeElement
+    const pointerOpener = pointerActivation && (
+      focusedAtOpen === pointerActivation.focused ||
+      focusedAtOpen === document.body ||
+      dialog?.contains(focusedAtOpen)
+    ) ? pointerActivation.opener : null
+    const opener = pointerOpener ?? (focusedAtOpen instanceof HTMLElement ? focusedAtOpen : null)
 
     const releaseScrollLock = lockBodyScroll()
     const handleEsc = (e: KeyboardEvent) => {
-      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('[data-app-modal]'))
+      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR))
       if (openDialogs.at(-1) !== dialogRef.current) return
 
       if (e.key === 'Escape' && !e.defaultPrevented) onCloseRef.current()
       if (e.key !== 'Tab' || !dialogRef.current) return
 
-      const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(focusableSelector))
+      const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
       if (focusable.length === 0) {
         e.preventDefault()
         dialogRef.current.focus()
@@ -132,10 +165,10 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
       const currentDialog = dialogRef.current
       if (!currentDialog || !(e.target instanceof Node) || currentDialog.contains(e.target)) return
 
-      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('[data-app-modal]'))
+      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR))
       if (openDialogs.at(-1) !== currentDialog) return
 
-      const firstFocusable = currentDialog.querySelector<HTMLElement>(focusableSelector)
+      const firstFocusable = currentDialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
       ;(firstFocusable || currentDialog).focus()
     }
     document.addEventListener('keydown', handleEsc)
@@ -144,10 +177,10 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
     const focusFrame = requestAnimationFrame(() => {
       const currentDialog = dialogRef.current
       if (!currentDialog) return
-      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('[data-app-modal]'))
+      const openDialogs = Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR))
       if (openDialogs.at(-1) !== currentDialog) return
       if (currentDialog.contains(document.activeElement)) return
-      const firstFocusable = currentDialog.querySelector<HTMLElement>(focusableSelector)
+      const firstFocusable = currentDialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
       ;(firstFocusable || currentDialog).focus()
     })
 
@@ -156,9 +189,19 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
       document.removeEventListener('keydown', handleEsc)
       document.removeEventListener('focusin', handleFocusIn)
       releaseScrollLock()
-      const remainingModals = Array.from(document.querySelectorAll<HTMLElement>('[data-app-modal]')).filter((el) => el !== dialog)
-      if (previouslyFocused && previouslyFocused.isConnected && (remainingModals.length === 0 || remainingModals.at(-1)?.contains(previouslyFocused))) {
-        previouslyFocused.focus()
+      const focused = document.activeElement
+      if (focused !== document.body && focused !== focusedAtOpen && !dialog?.contains(focused)) return
+
+      const remainingTop = Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR))
+        .filter((el) => el !== dialog).at(-1)
+      if (opener?.isConnected && opener !== document.body && opener !== document.documentElement &&
+        !opener.matches(':disabled') && !opener.closest('[inert], [hidden]') &&
+        !dialog?.contains(opener) && (!remainingTop || remainingTop.contains(opener))) {
+        opener.focus()
+      }
+      if (remainingTop && document.activeElement === document.body) {
+        const firstFocusable = remainingTop.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+        ;(firstFocusable || remainingTop).focus()
       }
     }
   }, [open])

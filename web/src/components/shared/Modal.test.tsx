@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState } from 'react'
+import { act, StrictMode, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Modal } from './Modal'
@@ -17,11 +17,43 @@ function Harness() {
   )
 }
 
-describe('Modal close animation', () => {
+function FocusHarness({ showOpener = true, openExternally = false, openTogether = false }) {
+  const [open, setOpen] = useState(false)
+  const [nested, setNested] = useState(false)
+  return (
+    <>
+      {showOpener && <button id="focus-opener" onClick={() => {
+        setOpen(true)
+        if (openTogether) setNested(true)
+      }}><span>Open dialog</span></button>}
+      <a id="link-opener" href="#dialog" onClick={(event) => {
+        event.preventDefault()
+        setOpen(true)
+      }}>Open from a link</a>
+      <button id="unrelated">Unrelated</button>
+      <Modal open={open || openExternally} onClose={() => setOpen(false)} title="First"
+        footer={<button id="cancel" onClick={() => setOpen(false)}>Cancel</button>}>
+        <button id="nested-opener" onClick={() => setNested(true)}>Open nested dialog</button>
+      </Modal>
+      {nested && <Modal open onClose={() => setNested(false)} title="Nested" />}
+    </>
+  )
+}
+
+function click(element: HTMLElement, detail = 1) {
+  act(() => element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })))
+}
+
+function pressKey(element: HTMLElement, key: string) {
+  act(() => element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+}
+
+describe('Modal', () => {
   let container: HTMLDivElement
   let root: Root
 
   beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.useFakeTimers()
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -32,7 +64,9 @@ describe('Modal close animation', () => {
     act(() => root.unmount())
     container.remove()
     document.querySelectorAll('[data-state="closing"]').forEach((node) => node.remove())
+    act(() => vi.runOnlyPendingTimers())
     vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('animates a frozen copy of the last open frame, never the cleared content', () => {
@@ -88,6 +122,104 @@ describe('Modal close animation', () => {
     act(() => vi.runOnlyPendingTimers())
     act(() => document.querySelector<HTMLButtonElement>('[data-app-modal] [aria-label="Close Delete this time?"]')!.click())
     expect(document.activeElement).toBe(opener)
+  })
+
+  it.each([
+    ['unfocused pointer', 'Escape'],
+    ['unfocused pointer', 'Cancel'],
+    ['focused pointer', 'Escape'],
+    ['keyboard', 'Cancel'],
+    ['unfocused link', 'Escape'],
+  ])('restores focus after %s activation and %s close', (input, close) => {
+    act(() => root.render(<StrictMode><FocusHarness /></StrictMode>))
+    const opener = container.querySelector<HTMLElement>(input === 'unfocused link' ? '#link-opener' : '#focus-opener')!
+    if (input.startsWith('unfocused')) expect(document.activeElement).toBe(document.body)
+    else opener.focus()
+
+    // jsdom doesn't generate the click for Enter. A pointer click is
+    // dispatched without moving focus to reproduce WebKit's button behavior.
+    if (input === 'keyboard') pressKey(opener, 'Enter')
+    click(opener.querySelector('span') ?? opener, input === 'keyboard' ? 0 : 1)
+    act(() => vi.runOnlyPendingTimers())
+    const closeButton = container.querySelector<HTMLButtonElement>('[aria-label="Close First"]')!
+    expect(document.activeElement).toBe(closeButton)
+
+    if (close === 'Escape') pressKey(closeButton, 'Escape')
+    else click(container.querySelector<HTMLButtonElement>('#cancel')!)
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('returns from the top dialog to its pointer opener inside the underlying dialog', () => {
+    act(() => root.render(<FocusHarness />))
+    const opener = container.querySelector<HTMLButtonElement>('#focus-opener')!
+    opener.focus()
+    click(opener)
+    act(() => vi.runOnlyPendingTimers())
+    const firstClose = container.querySelector<HTMLButtonElement>('[aria-label="Close First"]')!
+    const nestedOpener = container.querySelector<HTMLButtonElement>('#nested-opener')!
+    expect(document.activeElement).toBe(firstClose)
+    click(nestedOpener)
+    act(() => vi.runOnlyPendingTimers())
+
+    pressKey(container.querySelector<HTMLButtonElement>('[aria-label="Close Nested"]')!, 'Escape')
+    expect(document.activeElement).toBe(nestedOpener)
+    pressKey(nestedOpener, 'Escape')
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('does not restore focus out of a remaining dialog when the underlying dialog closes first', () => {
+    act(() => root.render(<FocusHarness />))
+    click(container.querySelector<HTMLButtonElement>('#focus-opener')!)
+    act(() => vi.runOnlyPendingTimers())
+    click(container.querySelector<HTMLButtonElement>('#nested-opener')!)
+    act(() => vi.runOnlyPendingTimers())
+    const nestedClose = container.querySelector<HTMLButtonElement>('[aria-label="Close Nested"]')!
+    expect(document.activeElement).toBe(nestedClose)
+
+    click(container.querySelector<HTMLButtonElement>('#cancel')!)
+    expect(document.activeElement).toBe(nestedClose)
+    pressKey(nestedClose, 'Escape')
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('focuses the remaining dialog when two dialogs open from the same pointer click', () => {
+    act(() => root.render(<FocusHarness openTogether />))
+    const opener = container.querySelector<HTMLButtonElement>('#focus-opener')!
+    click(opener)
+    act(() => vi.runOnlyPendingTimers())
+    const nestedClose = container.querySelector<HTMLButtonElement>('[aria-label="Close Nested"]')!
+    expect(document.activeElement).toBe(nestedClose)
+
+    pressKey(nestedClose, 'Escape')
+    const firstClose = container.querySelector<HTMLButtonElement>('[aria-label="Close First"]')!
+    expect(document.activeElement).toBe(firstClose)
+    pressKey(firstClose, 'Escape')
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('does not focus a pointer opener removed while its dialog is open', () => {
+    act(() => root.render(<FocusHarness />))
+    const opener = container.querySelector<HTMLButtonElement>('#focus-opener')!
+    click(opener)
+    act(() => vi.runOnlyPendingTimers())
+    const focus = vi.spyOn(opener, 'focus')
+    act(() => root.render(<FocusHarness showOpener={false} />))
+    pressKey(container.querySelector<HTMLButtonElement>('[aria-label="Close First"]')!, 'Escape')
+    expect(focus).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('does not use an earlier unrelated pointer click for a later programmatic open', () => {
+    act(() => root.render(<FocusHarness />))
+    const unrelated = container.querySelector<HTMLButtonElement>('#unrelated')!
+    click(unrelated)
+    act(() => vi.runOnlyPendingTimers())
+    act(() => root.render(<FocusHarness openExternally />))
+    act(() => vi.runOnlyPendingTimers())
+    act(() => root.render(<FocusHarness />))
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('ignores a defaultPrevented Escape and closes on a subsequent Escape', () => {
