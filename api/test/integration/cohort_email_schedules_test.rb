@@ -1045,6 +1045,39 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "fresh approval leaves a retired definite lifecycle retry actionable for replacement" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      queued = delivery(occurrence, recipient: @learner)
+      retired = attempted_delivery(occurrence, "held", replay_body: "{}", attempt_required_logistics: true)
+
+      request_as(@admin) do |headers|
+        patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { course_delivery: "guided" }, as: :json
+      end
+      assert_response :ok
+      approve(read)
+      assert_response :ok
+      assert_equal "planned", queued.reload.state
+      assert_equal [ "failed", "reapproval_required", nil ], retired.reload.values_at(:state, :reason_code, :replay_body)
+      assert_empty CohortEmailAttentionItem.open.where(cohort: @cohort, reason_code: "reapproval_required")
+      issue = CohortEmailAttentionItem.open.where(recipient_delivery_id: retired.id).sole
+      request_as(@admin) { |headers| get "/api/v1/cohorts/#{@cohort.id}/email_attention_items", headers: }
+      assert_response :ok
+      action = payload.fetch("items").find { |item| item["id"] == issue.id }
+      assert_equal [ "required_mail_failed", false, true, true ], action.values_at(
+        "reason_code", "can_reapprove", "can_resolve_separately", "can_record_replacement")
+      request_as(@admin) do |headers|
+        post "/api/v1/cohorts/#{@cohort.id}/email_attention_items/#{issue.id}/resolve",
+          headers:, params: { resolution_code: "replaced_with_one_off", outcome_version: action.fetch("outcome_version") }, as: :json
+      end
+      assert_response :ok
+      assert_equal "replaced_with_one_off", issue.reload.resolution_code
+      assert_equal 1, retired.reload.attempt_number
+    end
+  end
+
   test "fresh approval after unarchive reopens only future never-attempted archive cancellations" do
     travel_to Time.utc(2027, 3, 10, 12) do
       approve(read)

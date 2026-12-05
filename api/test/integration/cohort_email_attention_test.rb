@@ -251,7 +251,13 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     assert_equal "review_required", @occurrence.reload.state
     assert_equal "review_required", @delivery.reload.state
     assert_retired_attempt(held, "uncertain", "reapproval_after_ambiguous_attempt")
-    assert_retired_attempt(definite, "review_required", "reapproval_required")
+    assert_retired_attempt(definite, "failed", "reapproval_required")
+    call(:get, "email_attention_items")
+    assert_response :ok
+    issue = response.parsed_body.fetch("items").find { |entry| entry["delivery_id"] == definite.id }
+    assert_equal [ "required_mail_failed", false, true, true ], issue.values_at(
+      "reason_code", "can_reapprove", "can_resolve_separately", "can_record_replacement")
+    assert_history_reason("The schedule changed and automatic retries stopped.")
     assert_equal "uncertain", ambiguous.reload.state
     assert_nil ambiguous.replay_body
     assert_equal evidence, ambiguous.values_at(:recipient_key, :first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
@@ -306,7 +312,7 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     assert_equal "active", overridden.reload.state
     assert_equal revision_history, @revision.reload.attributes
     assert_retired_attempt(held, "uncertain", "reapproval_after_ambiguous_attempt")
-    assert_retired_attempt(definite, "review_required", "reapproval_required")
+    assert_retired_attempt(definite, "failed", "reapproval_required")
   end
 
   test "archive cancels queued work and destroy refuses retained email history" do

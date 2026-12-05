@@ -262,7 +262,7 @@ module CohortEmails
 
     def finish(delivery, now, reason, state: delivery.ever_ambiguous? ? "uncertain" : "expired")
       settle(delivery, now, state, reason)
-      return if reason == "resolved_separately"
+      return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return unless required?(delivery)
 
       code = state == "uncertain" ? "required_mail_uncertain" : "required_mail_at_cutoff"

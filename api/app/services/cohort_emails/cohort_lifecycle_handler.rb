@@ -79,7 +79,9 @@ module CohortEmails
         if delivery.state == "authorized"
           # Keep the committed attempt intact for receipt settlement. Reapproval
           # can move the occurrence back to planned without clearing this fence.
-          delivery.update!(reason_code: reason || "reapproval_required") unless delivery.retry_invalidated?
+          if !delivery.retry_invalidated? || (reason && delivery.reason_code == "reapproval_required")
+            delivery.update!(reason_code: reason || "reapproval_required")
+          end
           next
         end
         if ScheduleReconciler.ambiguous_attempt?(delivery)
@@ -95,6 +97,9 @@ module CohortEmails
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "expired", settled_at: @now,
             reason_code: "cutoff_expired_after_attempt")
           issues << [ occurrence, delivery, "required_mail_at_cutoff" ] if required
+        elsif attempted
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", settled_at: @now, reason_code: "reapproval_required")
+          issues << [ occurrence, delivery, "required_mail_failed" ] if required
         else
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: "reapproval_required")
           issues << [ occurrence, delivery, "reapproval_required" ] if required

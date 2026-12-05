@@ -155,11 +155,20 @@ module CohortEmails
         terminal(delivery, now, "failed", "provider_rejected")
       else
         if delivery.retry_invalidated?
-          terminal(delivery, now, "cancelled", delivery.reason_code)
+          state, reason = invalidated_failure(delivery, now)
+          terminal(delivery, now, state, reason)
         else
           retry_or_close(delivery, now, outcome, response, cohort.quiet_window)
         end
       end
+    end
+
+    def invalidated_failure(delivery, now)
+      return [ "cancelled", delivery.reason_code ] unless delivery.reason_code == "reapproval_required"
+      return [ "uncertain", delivery.reason_code ] if delivery.ever_ambiguous?
+      return [ "expired", "cutoff_expired_after_attempt" ] if delivery.resolved_cutoff_at && now >= delivery.resolved_cutoff_at
+
+      [ "failed", delivery.reason_code ]
     end
 
     def retry_or_close(delivery, now, outcome, response, quiet_window)

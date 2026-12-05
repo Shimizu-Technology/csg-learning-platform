@@ -588,6 +588,62 @@ module CohortEmails
       end
     end
 
+    %w[date_review delivery_mode].each do |transition|
+      [ true, false ].each do |reapprove_first|
+        [ :rate_limited, :not_started ].each do |result|
+          test "#{transition} keeps #{result} required mail actionable with reapproval #{reapprove_first ? 'before' : 'after'} settlement" do
+            approve_message("same copy")
+            expired_authorization
+            @delivery.update!(attempt_lease_expires_at: @now + 2.minutes, attempt_required_logistics: true)
+            identity = @delivery.values_at(:recipient_key, :first_attempted_at, :attempt_number, :replay_deadline_at)
+            lifecycle_change(transition)
+            restore_approval if reapprove_first
+            response = if result == :rate_limited
+              Transport::Response.new(status: 429, body: "{}", headers: {})
+            else
+              :not_started
+            end
+
+            Settlement.new(clock: -> { @now }).call(@delivery, response)
+            restore_approval unless reapprove_first
+
+            assert_equal [ "failed", "reapproval_required", @now ], @delivery.reload.values_at(:state, :reason_code, :settled_at)
+            assert_equal identity, @delivery.values_at(:recipient_key, :first_attempted_at, :attempt_number, :replay_deadline_at)
+            assert_nil @delivery.replay_body
+            refute @delivery.ever_ambiguous?
+            assert_equal "required_mail_failed", attention.reason_code
+            assert_nil send_attempt
+          end
+        end
+      end
+    end
+
+    test "a definite invalidated attempt settling at cutoff opens cutoff attention" do
+      approve_message("same copy")
+      expired_authorization
+      @delivery.update!(attempt_lease_expires_at: @now + 2.minutes, resolved_cutoff_at: @now + 1.minute)
+      lifecycle_change("date_review")
+      @now += 1.minute
+
+      Settlement.new(clock: -> { @now }).call(@delivery, :not_started)
+
+      assert_equal [ "expired", "cutoff_expired_after_attempt" ], @delivery.reload.values_at(:state, :reason_code)
+      assert_equal "required_mail_at_cutoff", attention.reason_code
+    end
+
+    test "a stop after review cancels a definite invalidated attempt without a delivery alert" do
+      approve_message("same copy")
+      expired_authorization
+      @delivery.update!(attempt_lease_expires_at: @now + 2.minutes)
+      lifecycle_change("date_review")
+      lifecycle_change("cohort_archived")
+
+      Settlement.new(clock: -> { @now }).call(@delivery, :not_started)
+
+      assert_equal [ "cancelled", "cohort_archived" ], @delivery.reload.values_at(:state, :reason_code)
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+    end
+
     test "lease recovery after fresh approval quarantines an invalidated attempt without transport" do
       approve_message("same copy")
       expired_authorization
