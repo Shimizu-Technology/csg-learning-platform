@@ -186,7 +186,9 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
   }
 
   if (hidden) return null
-  const timingWarning = timeline?.entries.some(({ warnings }) => warnings.length > 0)
+  const timingWarnings = timeline?.entries.flatMap(({ warnings }) => warnings) ?? []
+  const timingWarning = timingWarnings.some(({ code }) => code !== 'no_eligible_tick')
+  const hasUnreachableWindow = timingWarnings.some(({ code }) => code === 'no_eligible_tick')
   const approval = timeline?.last_approval
 
   return (
@@ -316,9 +318,12 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
             Revision {approval.revision} approved {approvalFormat.format(new Date(approval.approved_at))}
           </p>}
           {canEdit && timeline.can_approve && <>
+            {hasUnreachableWindow && <p className="text-sm text-ink-secondary">
+              Review the send windows above. Some zones have no eligible send time under the current rules.
+            </p>}
             {timingWarning && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-ink">
               <input type="checkbox" checked={acknowledged === timeline.draft_fingerprint} onChange={(event) => setAcknowledged(event.target.checked ? timeline.draft_fingerprint : null)} />
-              I reviewed the send timing warnings.
+              I reviewed how recipient time zones affect delivery timing.
             </label>}
             <Button disabled={working || needsReload || (timingWarning && acknowledged !== timeline.draft_fingerprint)}
               onClick={() => void updateSchedule()}>

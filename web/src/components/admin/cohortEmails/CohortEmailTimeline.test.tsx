@@ -125,7 +125,7 @@ it('requires acknowledgment for the displayed date differences', async () => {
   expect(button('Approve reviewed schedule')?.disabled).toBe(false)
 })
 
-it('shows an unreachable window and requires review before approval', async () => {
+it('warns about an unreachable window in the timeline and at approval', async () => {
   const entry = baseline.entries[0]
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
     data: { ...baseline, entries: [{ ...entry, warnings: [{ code: 'no_eligible_tick', count: 1, zone: 'Asia/Kolkata' }] }] },
@@ -133,8 +133,8 @@ it('shows an unreachable window and requires review before approval', async () =
   })
   await mount()
   expect(host.textContent).toContain('No eligible send time in Asia/Kolkata for 1 recipient.')
-  expect(button('Approve reviewed schedule')?.disabled).toBe(true)
-  await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')?.click())
+  expect(host.textContent).toContain('Some zones have no eligible send time under the current rules.')
+  expect(host.querySelector('input[type=checkbox]')).toBeNull()
   expect(button('Approve reviewed schedule')?.disabled).toBe(false)
 })
 

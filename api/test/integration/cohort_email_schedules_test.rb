@@ -234,10 +234,9 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       review.dig("entries", 0, "warnings").sole)
     assert_nil review.dig("entries", 0, "send_projections", 0, "send_at")
     approve(review)
-    assert_response :unprocessable_entity
-    assert_equal "date_shift_acknowledgment_required", payload["code"]
-    approve(review, acknowledge_date_shift_warnings: true)
     assert_response :ok
+    assert_equal "no_eligible_tick", payload.dig("entries", 0, "warnings", 0, "code")
+    refute CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
   end
 
   test "same-date recipient timing before a session can be approved without acknowledgment" do
