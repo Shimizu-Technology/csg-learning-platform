@@ -137,3 +137,57 @@ it('shows the active automatic zone separately from the detected device zone', a
   expect(container.textContent).toContain('Automatic (Central Time)')
   expect(container.textContent).toContain('Detected device zone · Guam time')
 })
+
+function mockBrowserSubscription(getSubscription: () => Promise<unknown>) {
+  vi.stubGlobal('PushManager', vi.fn())
+  vi.stubGlobal('Notification', vi.fn())
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { ready: Promise.resolve({ pushManager: { getSubscription } }) },
+  })
+}
+
+it.each(['pending', 'resolved', 'late'])('keeps Profile usable with a %s browser subscription lookup', async (status) => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  let resolveLookup!: (subscription: object) => void
+  const pendingLookup = new Promise<object>((resolve) => { resolveLookup = resolve })
+  const getSubscription = vi.fn(() => status === 'resolved' ? Promise.resolve({}) : pendingLookup)
+  mockBrowserSubscription(getSubscription)
+  try {
+    vi.mocked(api.getNudgePreference).mockResolvedValue({ data: { learner_nudges_enabled: true }, error: null })
+    vi.mocked(api.updateNudgePreference)
+      .mockResolvedValueOnce({ data: { learner_nudges_enabled: false }, error: null })
+      .mockResolvedValueOnce({ data: { learner_nudges_enabled: true }, error: null })
+    await mount([{ ...enrollment, learner_nudges_enabled: true }])
+    expect(getSubscription).not.toHaveBeenCalled()
+    const alerts = container.querySelector('button[aria-label="Browser alerts"]')
+    expect(alerts?.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => vi.advanceTimersByTimeAsync(50))
+    expect(getSubscription).toHaveBeenCalledTimes(1)
+    if (status === 'resolved') {
+      expect(alerts?.getAttribute('aria-checked')).toBe('true')
+      await act(async () => vi.advanceTimersByTimeAsync(3000))
+      expect(alerts?.getAttribute('aria-checked')).toBe('true')
+      expect(container.textContent).not.toContain('Browser alert status couldn’t be checked.')
+      return
+    }
+
+    await act(async () => reminderSwitch()!.click())
+    expect(reminderSwitch()?.getAttribute('aria-checked')).toBe('false')
+    await act(async () => vi.advanceTimersByTimeAsync(3000))
+    expect(container.textContent).toContain('Browser alert status couldn’t be checked.')
+    if (status === 'late') {
+      await act(async () => resolveLookup({}))
+      expect(alerts?.getAttribute('aria-checked')).toBe('false')
+      expect(container.textContent).toContain('Browser alert status couldn’t be checked.')
+    }
+    await act(async () => reminderSwitch()!.click())
+    expect(reminderSwitch()?.getAttribute('aria-checked')).toBe('true')
+    expect(getSubscription).toHaveBeenCalledTimes(1)
+  } finally {
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})

@@ -52,8 +52,11 @@ function subscriptionUsesPublicKey(subscription: PushSubscription, publicKey: st
   return uint8ArrayToUrlBase64(new Uint8Array(currentKey)) === publicKey.replace(/=+$/g, '')
 }
 
-async function subscribeWithPublicKey(registration: ServiceWorkerRegistration, publicKey: string) {
-  const existing = await registration.pushManager.getSubscription()
+async function subscribeWithPublicKey(
+  registration: ServiceWorkerRegistration,
+  publicKey: string,
+  existing: PushSubscription | null,
+) {
   if (existing && subscriptionUsesPublicKey(existing, publicKey)) return existing
 
   if (existing) {
@@ -81,6 +84,51 @@ async function saveSubscription(subscription: PushSubscription) {
 
 export function pushSupported() {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+}
+
+const SUBSCRIPTION_TIMEOUT_MS = 3000
+
+export function afterPushCheckPaint(check: (signal: AbortSignal) => void) {
+  const controller = new AbortController()
+  let afterPaint: number | undefined
+  // A timer queued from the animation frame lets the page paint first.
+  const frame = window.requestAnimationFrame(() => {
+    afterPaint = window.setTimeout(() => check(controller.signal), 0)
+  })
+  return () => {
+    window.cancelAnimationFrame(frame)
+    window.clearTimeout(afterPaint)
+    controller.abort()
+  }
+}
+
+/** Returns undefined if the check expires or is cancelled. */
+export async function lookupBrowserSubscription(signal: AbortSignal) {
+  if (signal.aborted) return undefined
+
+  let expired = false
+  let deadline: number | undefined
+  let stopWaiting!: () => void
+  const stopped = new Promise<undefined>((resolve) => {
+    stopWaiting = () => resolve(undefined)
+    deadline = window.setTimeout(() => {
+      expired = true
+      stopWaiting()
+    }, SUBSCRIPTION_TIMEOUT_MS)
+  })
+  signal.addEventListener('abort', stopWaiting, { once: true })
+
+  try {
+    const lookup = navigator.serviceWorker.ready.then(async (registration) => {
+      if (expired || signal.aborted) return undefined
+      const subscription = await registration.pushManager.getSubscription()
+      return { registration, subscription }
+    })
+    return await Promise.race([lookup, stopped])
+  } finally {
+    window.clearTimeout(deadline)
+    signal.removeEventListener('abort', stopWaiting)
+  }
 }
 
 /** Shown when the school has not set up browser alerts. Setup detail is for admins, who can fix it. */
@@ -127,20 +175,20 @@ export async function enablePushNotifications(publicKey: string) {
   }
 
   const registration = await navigator.serviceWorker.ready
-  const subscription = await subscribeWithPublicKey(registration, publicKey)
+  const existing = await registration.pushManager.getSubscription()
+  const subscription = await subscribeWithPublicKey(registration, publicKey, existing)
   await saveSubscription(subscription)
 
   return subscription
 }
 
-export async function refreshExistingPushSubscription(publicKey: string) {
+export async function refreshExistingPushSubscription(publicKey: string, signal: AbortSignal) {
   if (!pushSupported() || Notification.permission !== 'granted') return false
 
-  const registration = await navigator.serviceWorker.ready
-  const existing = await registration.pushManager.getSubscription()
-  if (!existing) return false
+  const result = await lookupBrowserSubscription(signal)
+  if (signal.aborted || !result?.subscription) return false
 
-  const subscription = await subscribeWithPublicKey(registration, publicKey)
+  const subscription = await subscribeWithPublicKey(result.registration, publicKey, result.subscription)
 
   // Re-save even when the browser subscription is unchanged. The API treats
   // this as a heartbeat and clears failed_at, which lets existing devices heal

@@ -597,6 +597,12 @@ The matrix uses Chromium and WebKit at 1280×800 and 390×844. Use the ASUS runn
 for the full matrix from the headless Mac mini. `QA_CHROMIUM_ONLY=1` limits a
 local pass to Chromium. Screenshots are saved in `.qa-local/screens/`.
 
+In headless WebKit sweeps, skip the browser-alerts push probe for learner Profile,
+Messages, and Updates. Stub `PushManager.prototype.getSubscription` to resolve with
+`null` in a Playwright init script before navigating to those pages. The native
+promise can stay pending in headless WebKit. Continue the rest of the Profile,
+Messages, and Updates checks with the stub in place.
+
 ### Native signed-in fixture (iOS simulator gate, Part D)
 
 `scripts/qa/native-fixture up` starts a local API on its own `csg_qa_native_<tag>` database with

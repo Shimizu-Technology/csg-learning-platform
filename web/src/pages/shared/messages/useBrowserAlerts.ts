@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuthContext } from '../../../contexts/AuthContext';
 import { api } from '../../../lib/api';
 import type { PushConfigResponse } from '../../../types/api';
-import { browserPushEnabled, disablePushNotifications, enablePushNotifications, pushConfigurationHint, pushSupported } from '../../../lib/pushNotifications';
+import { afterPushCheckPaint, browserPushEnabled, disablePushNotifications, enablePushNotifications, lookupBrowserSubscription, pushConfigurationHint, pushSupported } from '../../../lib/pushNotifications';
+
+const SUBSCRIPTION_UNKNOWN_MESSAGE = 'Browser alert status couldn’t be checked.'
 
 /**
  * Browser push alerts on this device: whether they're on, and turning them on
@@ -14,30 +16,37 @@ export function useBrowserAlerts(options: { config?: PushConfigResponse | null }
   const admin = Boolean(user?.is_admin)
   const [pushEnabled, setPushEnabled] = useState(false)
   const [pushMessage, setPushMessage] = useState('')
+  const cancelProbe = useRef<(() => void) | null>(null)
   const provided = 'config' in options
   const providedConfig = options.config
 
   useEffect(() => {
-    if (provided && !providedConfig) return
-    let active = true
-    Promise.all([
-      provided ? Promise.resolve({ data: providedConfig }) : api.getPushConfig(),
-      pushSupported()
-        ? navigator.serviceWorker.ready.then((registration) => registration.pushManager.getSubscription()).catch(() => null)
-        : Promise.resolve(null),
-    ]).then(([config, subscription]) => {
-      if (!active) return
-      setPushEnabled(browserPushEnabled(config.data, subscription))
-    }).catch(() => {
-      if (active) setPushEnabled(false)
-    })
+    if ((provided && !providedConfig) || !pushSupported()) return
+    const cancel = afterPushCheckPaint(async (signal) => {
+      const lookup = lookupBrowserSubscription(signal).catch(() => null).then((result) => {
+        if (!signal.aborted && result === undefined) setPushMessage(SUBSCRIPTION_UNKNOWN_MESSAGE)
+        return result
+      })
 
-    return () => {
-      active = false
-    }
+      try {
+        const [config, result] = await Promise.all([
+          provided ? { data: providedConfig } : api.getPushConfig(),
+          lookup,
+        ])
+        if (!signal.aborted && result !== undefined) {
+          setPushEnabled(browserPushEnabled(config.data, result?.subscription))
+          setPushMessage((message) => message === SUBSCRIPTION_UNKNOWN_MESSAGE ? '' : message)
+        }
+      } catch {
+        // Keep the last known setting when the check cannot complete.
+      }
+    })
+    cancelProbe.current = cancel
+    return cancel
   }, [provided, providedConfig])
 
   const handleTogglePush = async () => {
+    cancelProbe.current?.()
     setPushMessage('')
     if (pushEnabled) {
       try {
