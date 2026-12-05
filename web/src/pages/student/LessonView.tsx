@@ -4,6 +4,7 @@ import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
 import { LessonExperience } from '../../components/student/LessonExperience'
+import { LessonStillToDo, lessonStepsLeft } from '../../components/student/LessonStillToDo'
 import { LessonGithubStatus } from '../../components/student/LessonGithubStatus'
 import { NoAccess } from '../../components/shared/NoAccess'
 import { activityReturnPath, learnerPaths, recordPath } from '../../lib/routes'
@@ -259,8 +260,18 @@ export function LegacyLessonView() {
     </div>
   )
 
+  // What is left to hand in, by the server's block states. A redo alone is
+  // already led by the redo banner, and closed or read-only lessons take no work.
+  const stepsLeft = lessonStepsLeft(visibleBlocks)
+  const takesWork = !readOnly && !lesson.submission_window?.submissions_closed
+  const showStillToDo = Boolean(learnerStatus) && lesson.outline?.mode !== 'library'
+    && (stepsLeft.length === 0 || (takesWork && !stepsLeft.every((block) => block.learner_state === 'redo_requested')))
+  const stillToDo = (showFinished: boolean) => showStillToDo
+    ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={scrollToBlock} showFinished={showFinished} />
+    : null
+
   const videoLayout = { blocks: visibleBlocks, layout: lesson.video_layout, anchor: location.hash, staff: user?.is_staff }
-  const redesigned = lesson.learning_navigation && <LessonExperience key={`${lesson.id}:${lesson.cohort_id}`} lesson={lesson} readOnly={readOnly} savedData={savedData} error={loadError} reload={() => loadLesson({ silent: true })} helpRequests={helpRequests} helpRequestsLoading={helpRequestsLoading} setHelpRequests={setHelpRequests} refreshHelp={loadHelpRequests}>
+  const redesigned = lesson.learning_navigation && <LessonExperience key={`${lesson.id}:${lesson.cohort_id}`} lesson={lesson} readOnly={readOnly} savedData={savedData} error={loadError} reload={() => loadLesson({ silent: true })} helpRequests={helpRequests} helpRequestsLoading={helpRequestsLoading} setHelpRequests={setHelpRequests} refreshHelp={loadHelpRequests} stillToDo={stillToDo(true)}>
     {redoBanner}
     {githubStatus}
     <div className="min-w-0 space-y-5"><LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 outline-none">
@@ -326,6 +337,7 @@ export function LegacyLessonView() {
         </div>
       )}
 
+      {stillToDo(false)}
       {redoBanner}
 
       <LessonRecordings lesson={lesson} />

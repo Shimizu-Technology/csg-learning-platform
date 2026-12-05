@@ -34,9 +34,12 @@ export function LessonExperience({
   helpRequestsLoading,
   setHelpRequests,
   refreshHelp,
+  stillToDo,
 }: {
   lesson: LessonDetail
   children: ReactNode
+  /** What the lesson still needs, or that it is done, shown under the header. */
+  stillToDo?: ReactNode
   readOnly: boolean
   savedData: boolean
   error: string | null
@@ -339,6 +342,7 @@ export function LessonExperience({
           {help}
         </div>
       </header>
+      {stillToDo}
       <LearningObjectivesPanel objectives={lesson.objectives || []} />
       {submissionDeadline && <p className="text-sm text-ink-secondary"><ViewerTimeText value={submissionDeadline} /></p>}
       {lesson.submission_window?.submissions_closed && (
@@ -348,15 +352,6 @@ export function LessonExperience({
       )}
       <LessonRecordings lesson={lesson} />
       {children}
-      {!savedData && lesson.learner_status === 'done' && !isLibrary && (
-        <p
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-success-line bg-success-soft px-4 py-3 text-sm font-semibold text-success-ink"
-        >
-          <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-          Lesson complete
-        </p>
-      )}
       <nav
         aria-label="Lesson navigation"
         className="lesson-action-bar hide-with-keyboard sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] z-10 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface-overlay/95 px-2.5 py-2 shadow-overlay backdrop-blur-sm lg:static lg:mt-6 lg:gap-3 lg:rounded-none lg:border-x-0 lg:border-b-0 lg:bg-transparent lg:px-0 lg:py-3 lg:shadow-none lg:backdrop-blur-none"
