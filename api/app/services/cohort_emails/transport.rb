@@ -7,6 +7,7 @@ module CohortEmails
     Response = Data.define(:status, :body, :headers)
 
     class NotStarted < StandardError; end
+    class DefinitelyUnsent < StandardError; end
     class Uncertain < StandardError; end
     class DeadlineExceeded < Uncertain; end
 
@@ -57,6 +58,7 @@ module CohortEmails
       easy.timeout_ms = timeout
       result = easy.perform
       raise DeadlineExceeded if result == :operation_timedout
+      raise DefinitelyUnsent if %i[couldnt_resolve_host couldnt_connect].include?(result)
       raise Uncertain unless result == :ok
 
       Response.new(status: easy.response_code, body: response_body, headers: easy.response_headers)

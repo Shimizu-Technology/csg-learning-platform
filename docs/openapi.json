@@ -43533,6 +43533,7 @@
           "attempted_at",
           "settled_at",
           "accepted_at",
+          "provider_feedback",
           "reason_label"
         ],
         "properties": {
@@ -43616,6 +43617,17 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "provider_feedback": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "bounced",
+              "complained",
+              null
+            ]
           },
           "reason_label": {
             "type": "string"

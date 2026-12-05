@@ -57,7 +57,11 @@ function HistoryRow({ delivery }: { delivery: Delivery }) {
       </td>
       <td className={`${cell} min-w-44`}>
         <p className="font-semibold">{outcomes[delivery.state]}</p>
-        <p className="mt-1 text-ink-muted">{delivery.reason_label}</p>
+        {delivery.provider_feedback ? (
+          <p className="mt-1 font-medium">{delivery.provider_feedback === 'complained' ? 'Complaint reported' : 'Bounced'}</p>
+        ) : (
+          <p className="mt-1 text-ink-muted">{delivery.reason_label}</p>
+        )}
       </td>
     </tr>
   )
