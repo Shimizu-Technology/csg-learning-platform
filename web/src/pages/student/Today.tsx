@@ -293,14 +293,15 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
     // Continue goes to the server's next step (LearnerProgress#next_lesson, in plan
     // order): open work the learner can act on, never a redo in a closed week.
     const continueTo = next
-    const agreed = plan.agreed_by ? `${plan.agreed_by.full_name.split(' ')[0]} agreed this plan with you on ${formatShortDate(plan.agreed_at, '', { withYear: false, weekday: true })}.` : `Agreed with your instructor on ${formatShortDate(plan.agreed_at, '', { withYear: false, weekday: true })}.`
+    // These legacy API fields record the latest plan save, with no learner approval step.
+    const updatedOn = formatShortDate(plan.agreed_at, '', { withYear: false, weekday: true })
     return (
       <article className="app-surface p-5 sm:p-6" data-region="next-action" aria-labelledby="today-hero">
-        <p className="text-xs font-semibold text-ink-muted">Catch-up plan{plan.agreed_by ? ` · agreed with ${plan.agreed_by.full_name.split(' ')[0]}` : ''}</p>
+        <p className="text-xs font-semibold text-ink-muted">Catch-up plan</p>
         <h2 id="today-hero" className="mt-1 text-xl font-bold leading-7 text-ink">
           {behindLine} {plan.target_date ? `Your plan gets you caught up by ${formatShortDate(plan.target_date, '', { withYear: false, weekday: true })}.` : plan.title}
         </h2>
-        <p className="mt-1 text-sm text-ink-secondary">Required lessons only; optional ones can wait. {agreed}</p>
+        <p className="mt-1 text-sm text-ink-secondary">Required lessons only; optional ones can wait. Updated by your instructor on {updatedOn}.</p>
         {continueTo?.status === 'redo' && <Badge tone="warning">Redo requested</Badge>}
         <PlanList plan={plan} paths={paths} />
         <div className="mt-4 flex flex-wrap gap-2">
@@ -320,7 +321,7 @@ function Hero({ data, today, paths, learnPath, myWorkPath, messenger, hasClosedW
         <h2 id="today-hero" className="mt-2 text-xl font-bold leading-7 text-ink [overflow-wrap:anywhere] sm:text-2xl"><LessonTitle id={next.id}>{next.title}</LessonTitle></h2>
         <p className="mt-1 text-sm text-ink-secondary">{lessonPlace(next)}{progress && <> · {progress}</>}</p>
         {nextDeadline && <p className="mt-2 text-sm text-ink-secondary"><ViewerTimeText value={nextDeadline} /></p>}
-        {behindLine && <p className="mt-2 text-sm leading-6 text-ink-secondary">{next.status === 'redo' ? 'Start with your redo, then' : 'Start here, then'} keep going with the required lessons in Learn.{today.can_ask_for_plan && contactName ? ` ${contactName} can agree a catch-up plan with you.` : ''}</p>}
+        {behindLine && <p className="mt-2 text-sm leading-6 text-ink-secondary">{next.status === 'redo' ? 'Start with your redo, then' : 'Start here, then'} keep going with the required lessons in Learn.{today.can_ask_for_plan && contactName ? ` ${contactName} can help you set up a catch-up plan.` : ''}</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <LinkButton to={paths.lesson(next.id)} size="lg">{next.status === 'redo' ? 'Fix your redo' : 'Continue'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
           {behindLine && today.can_ask_for_plan && contact

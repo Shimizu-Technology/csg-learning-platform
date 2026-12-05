@@ -128,7 +128,7 @@ for (const theme of ['light', 'dark'] as const) {
           await expect(main.getByRole('button', { name: 'Show all 7' })).toBeVisible()
           break
         case 'behind-plan':
-          await expect(main.locator('[data-region="next-action"]')).toContainText('Catch-up plan · agreed with QA')
+          await expect(main.locator('[data-region="next-action"]')).toContainText('Updated by your instructor on')
           await expect(main.locator('[data-region="next-action"] ol li')).toHaveCount(5)
           await main.getByRole('button', { name: 'Show all 14' }).click()
           await expect(main.locator('[data-region="next-action"] ol li')).toHaveCount(14)

@@ -108,7 +108,7 @@ export function StudentLearningPlan({ enrollmentId, cohortId, onSaved, outsideCh
       const result = await api.saveLearningPlan(enrollmentId, value)
       if (!result.data) throw new Error(result.error || 'Could not save the learning plan.')
       setData(result.data); setDraft(editableDraft(result.data.learning_plan)); setEditing(false); setConfirmRestore(false); setProblems([])
-      setNotice(value.active ? 'Personal plan saved. The student now sees this plan.' : 'Regular curriculum restored. Learning history is retained.')
+      setNotice(value.active ? 'Personal plan saved.' : 'Regular curriculum restored. Learning history is retained.')
       saved = true
       onSaved()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save the learning plan.') }

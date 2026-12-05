@@ -144,7 +144,7 @@ it('builds a plan from scratch with a searchable picker that hides finished less
       { title: 'React', due_on: '2026-12-05', lesson_ids: [7] },
     ],
   }))
-  expect(container.textContent).toContain('The student now sees this plan')
+  expect(container.textContent).toContain('Personal plan saved.')
 })
 
 it('supports the keyboard: Down from search, Down/Up between lessons, Ctrl+Enter adds', async () => {
