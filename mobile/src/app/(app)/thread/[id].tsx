@@ -98,6 +98,7 @@ export default function ThreadScreen() {
   const queryClient = useQueryClient();
   const { workspaces, selectWorkspace } = useWorkspace();
   const [authorized, setAuthorized] = useState(false);
+  const [conversationCohortId, setConversationCohortId] = useState<number | null>(null);
   const [authorizedWorkspaceId, setAuthorizedWorkspaceId] = useState<number | null>(null);
   const syncedDestinationRef = useRef<string | null>(null);
   const positionedRef = useRef(false);
@@ -167,6 +168,7 @@ export default function ThreadScreen() {
   const outboundTypingRef = useRef<{ active: boolean; lastSentAt: number } | null>(null);
   useEffect(() => { userRef.current = user; }, [user]);
   const voiceDraft = useVoiceDraft({
+    cohortId: conversationCohortId ?? workspaces.find(workspace => workspace.id === authorizedWorkspaceId)?.cohort_id,
     api,
     demo: auth.demo,
     surface: 'thread',
@@ -268,6 +270,7 @@ export default function ThreadScreen() {
       } else {
         setChannelPosting({ canPost: true, reason: null });
       }
+      setConversationCohortId(summary?.cohort_id ?? null);
       setAuthorizedWorkspaceId(summary.workspace_id);
       setAuthorizedDestinationKey(destinationKey);
       setAuthorized(true);
@@ -318,6 +321,7 @@ export default function ThreadScreen() {
     windowRequestRef.current += 1;
     retryRef.current = null;
     setAuthorized(false);
+    setConversationCohortId(null);
     setChannelPosting({ canPost: true, reason: null });
   }, [anchorMessageId, conversationId, kind, rootId]);
   useEffect(() => {

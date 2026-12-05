@@ -14,6 +14,10 @@ module Api
           render json: { error: "Voice dictation is off for this school.", code: "voice_dictation_disabled" }, status: :forbidden
           return
         end
+        if context&.student? && !cohort_dictation_allowed?(context)
+          render json: { error: "Voice dictation is off or unavailable for this class.", code: "voice_dictation_disabled" }, status: :forbidden
+          return
+        end
         unless ENV["VOICE_TRANSCRIPTION_ENABLED"] == "true"
           render json: { error: "Voice transcription is not enabled yet.", code: "voice_disabled" }, status: :service_unavailable
           return
@@ -55,6 +59,21 @@ module Api
         render json: { error: "Voice transcription is not configured.", code: "voice_not_configured" }, status: :service_unavailable
       rescue OpenaiVoiceProvider::ProviderError => error
         render json: { error: error.message, code: "voice_provider_error" }, status: :bad_gateway
+      end
+
+      private
+
+      def cohort_dictation_allowed?(context)
+        cohorts = context.accessible_cohorts(current_user)
+        if params.key?(:cohort_id)
+          id = params[:cohort_id]
+          return false unless id.is_a?(Integer) || (id.is_a?(String) && id.match?(/\A[1-9]\d*\z/))
+
+          cohort = cohorts.find_by(id: id)
+          cohort && cohort.settings.to_h.dig("features", "voice_dictation") != false
+        else
+          !cohorts.where("cohorts.settings->'features'->'voice_dictation' = 'false'::jsonb").exists?
+        end
       end
     end
   end

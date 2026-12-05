@@ -1,5 +1,5 @@
 import { useAuthContext } from '../contexts/AuthContext'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { trackUpload } from '../lib/uploadActivity'
 import { captureProductEvent, durationBucket, latencyBucket, type VoiceSurface } from '../lib/analytics'
 import { api } from '../lib/api'
@@ -25,6 +25,7 @@ interface SavedRecording {
 }
 
 export interface UseVoiceDraftOptions {
+  cohortId?: number
   surface: VoiceSurface
   getDraft: () => string
   getSelection?: () => { start: number; end: number }
@@ -68,15 +69,19 @@ function stopMediaStream(stream: MediaStream | null) {
 
 export function useVoiceDraft({
   surface,
+  cohortId,
   getDraft,
   getSelection,
   disabled = false,
   maxDraftLength,
   onDraftChange,
 }: UseVoiceDraftOptions) {
-  const { schoolSlug, schoolFeatures } = useAuthContext()
+  const { schoolSlug, schoolFeatures, enrollments, user } = useAuthContext()
   const dictationEnabled = schoolFeatures?.voice_dictation ?? (!schoolSlug || schoolSlug === 'csg')
-  const supported = dictationEnabled && isVoiceRecordingSupported()
+  const cohortDisablesDictation = !user?.is_staff && enrollments?.some(({ cohort }) =>
+    (cohortId == null || cohort.id === cohortId) && cohort.features?.voice_dictation === false,
+  )
+  const supported = dictationEnabled && !cohortDisablesDictation && isVoiceRecordingSupported()
   const [state, setState] = useState<VoiceDraftState>('idle')
   const [review, setReview] = useState<VoiceDraftReview | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -84,10 +89,12 @@ export function useVoiceDraft({
   const [durationMillis, setDurationMillis] = useState(0)
   const [hasRecording, setHasRecording] = useState(false)
 
+  const supportedRef = useRef(supported)
   const stateRef = useRef(state)
   const mountedRef = useRef(true)
   const attemptRef = useRef(0)
   const streamRef = useRef<MediaStream | null>(null)
+  const cancelStopRef = useRef<(() => void) | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const mimeTypeRef = useRef('')
@@ -116,6 +123,8 @@ export function useVoiceDraft({
 
   const releaseRecorderAndStream = useCallback(() => {
     clearTimer()
+    cancelStopRef.current?.()
+    cancelStopRef.current = null
     const recorder = recorderRef.current
     recorderRef.current = null
     if (recorder) {
@@ -140,6 +149,7 @@ export function useVoiceDraft({
   }, [])
 
   const transcribe = useCallback(async (recording: SavedRecording) => {
+    if (!supportedRef.current) return
     setState('transcribing')
     setError(null)
     setNotice(null)
@@ -155,6 +165,7 @@ export function useVoiceDraft({
         surface,
         recording.durationSeconds,
         controller.signal,
+        ...(cohortId == null ? [] as const : [cohortId] as const),
       )
       if (!mountedRef.current || controller.signal.aborted) return
 
@@ -244,10 +255,10 @@ export function useVoiceDraft({
     } finally {
       if (abortRef.current === controller) abortRef.current = null
     }
-  }, [discardSavedRecording, surface])
+  }, [cohortId, discardSavedRecording, surface])
 
   const stop = useCallback(async () => {
-    if (stateRef.current !== 'recording') return
+    if (!supportedRef.current || stateRef.current !== 'recording') return
     const recorder = recorderRef.current
     const stream = streamRef.current
     if (!recorder) {
@@ -260,10 +271,12 @@ export function useVoiceDraft({
     clearTimer()
     const elapsedSeconds = Math.min(MAX_VOICE_RECORDING_SECONDS, Math.max(0, (Date.now() - startedAtRef.current) / 1_000))
     setDurationMillis(Math.round(elapsedSeconds * 1_000))
+    stateRef.current = 'transcribing'
     setState('transcribing')
 
     try {
-      const blob = await new Promise<Blob>((resolve, reject) => {
+      const blob = await new Promise<Blob | null>((resolve, reject) => {
+        cancelStopRef.current = () => resolve(null)
         const handleStop = () => {
           const resolvedType = mimeTypeRef.current || recorder.mimeType || chunksRef.current[0]?.type || 'audio/webm'
           resolve(new Blob(chunksRef.current, { type: resolvedType }))
@@ -279,12 +292,13 @@ export function useVoiceDraft({
         }
       })
 
+      if (!blob || !mountedRef.current || attemptRef.current !== attempt) return
+
+      cancelStopRef.current = null
       recorderRef.current = null
       streamRef.current = null
       stopMediaStream(stream)
       chunksRef.current = []
-
-      if (!mountedRef.current || attemptRef.current !== attempt) return
 
       if (blob.size === 0 || elapsedSeconds < 0.4) {
         discardSavedRecording()
@@ -309,8 +323,8 @@ export function useVoiceDraft({
       })
       await transcribe(saved)
     } catch (recordingError) {
-      releaseRecorderAndStream()
       if (!mountedRef.current || attemptRef.current !== attempt) return
+      releaseRecorderAndStream()
       setError((recordingError as Error).message || 'The recording could not be finished. Try again.')
       setState('error')
     }
@@ -320,7 +334,7 @@ export function useVoiceDraft({
   useEffect(() => { stopRef.current = stop }, [stop])
 
   const start = useCallback(async () => {
-    if (disabled || !supported) return
+    if (disabled || !supportedRef.current) return
     if (stateRef.current === 'preparing' || stateRef.current === 'recording' || stateRef.current === 'transcribing') return
 
     const attempt = ++attemptRef.current
@@ -334,6 +348,7 @@ export function useVoiceDraft({
     let acquiredStream: MediaStream | null = null
     try {
       const permissionState = await queryMicrophonePermissionState()
+      if (!mountedRef.current || attemptRef.current !== attempt) return
       captureProductEvent('voice_draft_started', { surface, permission_state: permissionState })
 
       acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -390,7 +405,7 @@ export function useVoiceDraft({
       }
       setState('error')
     }
-  }, [disabled, discardSavedRecording, releaseRecorderAndStream, supported, surface])
+  }, [disabled, discardSavedRecording, releaseRecorderAndStream, surface])
 
   const cancel = useCallback(() => {
     attemptRef.current += 1
@@ -417,6 +432,12 @@ export function useVoiceDraft({
       captureProductEvent('voice_draft_discarded', { surface, stage: discardedStage })
     }
   }, [discardSavedRecording, releaseRecorderAndStream, surface])
+
+  useLayoutEffect(() => {
+    const wasSupported = supportedRef.current
+    supportedRef.current = supported
+    if (wasSupported && !supported) cancel()
+  }, [cancel, supported])
 
   const retry = useCallback(() => {
     if (recordingRef.current) void transcribe(recordingRef.current)

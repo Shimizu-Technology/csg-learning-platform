@@ -94,6 +94,23 @@ it('lets the platform owner enable Holidays', async () => {
   }, undefined)
 })
 
+it('omits a stored class dictation override from other changes while the school switch is off', async () => {
+  useAuthContext.mockReturnValue({ user: { is_staff: true }, schoolSlug: 'sample-school' })
+  api.getFeatureSettings.mockResolvedValue({
+    data: { ...data, defaults: { ...data.defaults, voice_dictation: false }, overrides: { voice_dictation: true } },
+  })
+  const onDraftChange = vi.fn()
+  await act(async () => root.render(<FeatureSettings cohortId={12} onDraftChange={onDraftChange} />))
+
+  const recordings = container.querySelector<HTMLSelectElement>('[aria-describedby=feature-help-recordings]')!
+  await act(async () => {
+    recordings.value = 'off'
+    recordings.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+
+  expect(onDraftChange).toHaveBeenLastCalledWith({ recordings: false })
+})
+
 it('shows inherited values and persists explicit cohort overrides', async () => {
   await act(async () => root.render(<FeatureSettings cohortId={12} />))
   expect(container.textContent).toContain('Inherit → On')
@@ -261,4 +278,24 @@ it('previews the draft delivery mode while preserving an explicit attendance ove
   await act(async () => root.render(<FeatureSettings cohortId={12} courseDelivery="program" />))
   expect(select.value).toBe('on')
   expect(select.options[0].textContent).toContain('Inherit → On')
+})
+
+it('lets a school admin turn off dictation while reserving enable for the platform owner', async () => {
+  useAuthContext.mockReturnValue({ user: { is_platform_owner: false }, schoolSlug: 'actualize' })
+  const enabled = { ...data, features: { ...data.features, voice_dictation: true } }
+  api.getFeatureSettings.mockResolvedValue({ data: enabled })
+  api.saveFeatureSettings.mockResolvedValue({ data: enabled })
+  await act(async () => root.render(<FeatureSettings />))
+
+  const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-voice_dictation]')!
+  expect(select.value).toBe('on')
+  expect(select.querySelector('option[value=on]')).toHaveProperty('disabled', true)
+  await act(async () => container.querySelector('button')!.click())
+  expect(api.saveFeatureSettings).toHaveBeenLastCalledWith({ features: { recordings: true }, public_catalog_mode: 'automatic' }, undefined)
+
+  await act(async () => { select.value = 'off'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => container.querySelector('button')!.click())
+  expect(api.saveFeatureSettings).toHaveBeenLastCalledWith({
+    features: { recordings: true, voice_dictation: false }, public_catalog_mode: 'automatic',
+  }, undefined)
 })

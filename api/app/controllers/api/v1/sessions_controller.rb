@@ -56,6 +56,17 @@ module Api
         }
       end
 
+      def session_cohort_features(enrollment, school_features)
+        cohort = enrollment.cohort
+        client = FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort, school: school_features))
+        readable = %w[active paused completed].include?(enrollment.status) &&
+          (enrollment.access_expires_at.nil? || enrollment.access_expires_at.future?)
+        if school_features && readable && cohort.settings.to_h.dig("features", "voice_dictation") == false
+          client["voice_dictation"] = false
+        end
+        client
+      end
+
       def session_enrollments(scope, features: nil, setting: nil)
         scope.includes(cohort: { curriculum: :modules }).map do |e|
           cohort = e.cohort
@@ -67,7 +78,7 @@ module Api
               cohort_type: cohort.cohort_type,
               start_date: cohort.start_date,
               status: cohort.effective_status,
-              features: FeatureSwitches.for_client(FeatureSwitches.for(cohort: cohort, school: features)),
+              features: session_cohort_features(e, features),
               review_response_time: features ? cohort.effective_review_response_time(setting: setting) : cohort.effective_review_response_time,
               course_delivery: cohort.course_delivery
             },

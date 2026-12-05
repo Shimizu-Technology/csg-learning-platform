@@ -6,7 +6,7 @@ import { useVoiceDraft } from '../../hooks/useVoiceDraft'
 import { api, setAuthTokenGetter } from '../../lib/api'
 import { VoiceDraftButton, VoiceDraftPanel } from './VoiceDraftControls'
 
-const school = vi.hoisted(() => ({ schoolSlug: 'actualize', schoolFeatures: { voice_dictation: true } }))
+const school = vi.hoisted(() => ({ schoolSlug: 'actualize', user: { is_staff: false }, schoolFeatures: { voice_dictation: true }, enrollments: [] as { cohort: { id: number; features?: { voice_dictation: boolean } } }[] }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => school }))
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -15,7 +15,9 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  school.user.is_staff = false
   school.schoolFeatures.voice_dictation = true
+  school.enrollments = []
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -157,10 +159,11 @@ describe('VoiceDraftButton and VoiceDraftPanel', () => {
 })
 
 describe('useVoiceDraft browser workflow', () => {
-  function Harness({ onSend }: { onSend: () => void }) {
+  function Harness({ onSend, cohortId }: { onSend: () => void; cohortId?: number }) {
     const [draft, setDraft] = useState('Existing note.')
     const voice = useVoiceDraft({
       surface: 'grading_feedback',
+      cohortId,
       getDraft: () => draft,
       onDraftChange: (value) => setDraft(value),
     })
@@ -194,6 +197,57 @@ describe('useVoiceDraft browser workflow', () => {
     school.schoolFeatures.voice_dictation = false
     await act(async () => root.render(<Harness onSend={vi.fn()} />))
     expect(container.querySelector('[aria-label="Dictate a draft"]')).toBeNull()
+  })
+
+  it('hides the mic only in the opted-out class when a class is selected', async () => {
+    stubBrowserRecording()
+    school.enrollments = [{ cohort: { id: 1, features: { voice_dictation: false } } }, { cohort: { id: 2 } }]
+    await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={1} />))
+    expect(container.querySelector('[aria-label="Dictate a draft"]')).toBeNull()
+    await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={2} />))
+    expect(container.querySelector('[aria-label="Dictate a draft"]')).not.toBeNull()
+  })
+
+  it('keeps the staff grading mic available with an opted-out enrollment', async () => {
+    stubBrowserRecording()
+    school.user.is_staff = true
+    school.enrollments = [{ cohort: { id: 1, features: { voice_dictation: false } } }]
+    await act(async () => root.render(<Harness onSend={vi.fn()} />))
+    expect(container.querySelector('[aria-label="Dictate a draft"]')).not.toBeNull()
+  })
+
+  it.each([false, true])('discards audio without uploading on opt-out (stop already requested: %s)', async (stopping) => {
+    const { trackStop } = stubBrowserRecording()
+    const transcribe = vi.spyOn(api, 'transcribeVoice')
+    vi.useFakeTimers()
+    try {
+      await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={1} />))
+      const mic = container.querySelector<HTMLButtonElement>('[aria-label="Dictate a draft"]')!
+      await act(async () => mic.click())
+      expect(container.querySelector('[data-voice-panel="recording"]')).not.toBeNull()
+
+      if (stopping) {
+        const stopRecording = FakeMediaRecorder.prototype.stop
+        vi.spyOn(FakeMediaRecorder.prototype, 'stop').mockImplementationOnce(function (this: FakeMediaRecorder) {
+          window.setTimeout(() => stopRecording.call(this), 100)
+        })
+        await act(async () => vi.advanceTimersByTimeAsync(5_000))
+        const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop and transcribe recording"]')!
+        await act(async () => stop.click())
+        expect(container.querySelector('[data-voice-panel="transcribing"]')).not.toBeNull()
+      }
+
+      school.enrollments = [{ cohort: { id: 1, features: { voice_dictation: false } } }]
+      await act(async () => root.render(<Harness onSend={vi.fn()} cohortId={1} />))
+      expect(trackStop).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('[data-voice-panel]')).toBeNull()
+
+      await act(async () => vi.advanceTimersByTimeAsync(300_000))
+      expect(transcribe).not.toHaveBeenCalled()
+      expect(container.querySelector('textarea')?.value).toBe('Existing note.')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('records, stops tracks, inserts editable draft without auto-sending, retries on error, and restores raw text', async () => {

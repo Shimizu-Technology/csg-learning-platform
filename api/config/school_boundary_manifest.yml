@@ -2230,7 +2230,7 @@ api/v1/feature_settings#show:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "Selected school admin; settings and audit rows are scoped to the selected school, and cohort overrides require an owned cohort."
+  policy: "Selected school admin or assigned instructor for class settings; instructor writes are limited to voice dictation."
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
@@ -2241,7 +2241,7 @@ api/v1/feature_settings#show:
     - lookup: "cohort: Cohort.legacy_csg.find(params[:cohort_id])"
       guard: "require_admin!; flag-off lookup starts from CSG and unowned cohorts."
     - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
-      guard: "Verified admin; lookup starts from cohorts owned by the selected school."
+      guard: "Lookup starts from cohorts owned by the selected school; instructor access additionally requires a school-scoped assignment."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -2251,7 +2251,7 @@ api/v1/feature_settings#update:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "Selected school admin; settings and audit rows are scoped to the selected school, and cohort overrides require an owned cohort."
+  policy: "Selected school admin or assigned instructor for class settings; instructor writes are limited to voice dictation."
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
@@ -2263,7 +2263,7 @@ api/v1/feature_settings#update:
     - lookup: "cohort: Cohort.legacy_csg.find(params[:cohort_id])"
       guard: "require_admin!; flag-off lookup starts from CSG and unowned cohorts."
     - lookup: "cohort: current_school_context.cohorts.find(params[:cohort_id])"
-      guard: "Verified admin; lookup starts from cohorts owned by the selected school."
+      guard: "Lookup starts from cohorts owned by the selected school; instructor access additionally requires a school-scoped assignment."
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user
@@ -4330,7 +4330,7 @@ api/v1/sessions#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext resolves verified identity, accepts eligible legacy CSG invitations or redeems an account- and school-bound grant atomically with identity attachment, then resolves the selected-school role and enrollments"
+  policy: "SchoolContext resolves verified identity, accepts eligible legacy CSG invitations or redeems an account- and school-bound grant atomically with identity attachment, then resolves the selected-school role and enrollments with class dictation opt-outs"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/sessions(.:format)"
@@ -4339,7 +4339,7 @@ api/v1/sessions#show:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "Read-only counterpart to sessions#create; resolves verified identity and selected-school role/enrollments without recording a new auth session or redeeming invitations (used during maintenance writer-pause)"
+  policy: "Read-only counterpart to sessions#create; resolves verified identity and selected-school role/enrollments with class dictation opt-outs without recording a new auth session or redeeming invitations (used during maintenance writer-pause)"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "GET /api/v1/session(.:format)"
@@ -4724,7 +4724,7 @@ api/v1/transcriptions#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "authenticate_user! + authorize_school_request! (required) + selected school voice_dictation switch; legacy CSG with activation off"
+  policy: "authenticate_user! + authorize_school_request! (required) + selected school voice_dictation switch + authorized learner cohort context; legacy CSG with activation off"
   routes:
     - "POST /api/v1/transcriptions(.:format)"
   tests:

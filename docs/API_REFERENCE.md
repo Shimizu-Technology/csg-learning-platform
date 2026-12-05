@@ -1447,3 +1447,19 @@ To migrate an endpoint:
 
 Playback PATCH request schemas include the additive `watch_credit_version` marker
 from #249; older clients may omit it. No payload changes are needed to regenerate.
+
+### Voice dictation and class context
+
+CSG defaults to on. Other schools default to off, and only the platform owner can
+enable dictation for those schools. School admins can disable it. An assigned
+instructor or school admin can disable learner dictation in a class through that
+class's feature settings. Classes inherit the school's availability by default.
+
+Learner transcription requests carry the cohort ID from the conversation or
+learning activity. The API verifies the learner has access to that cohort and
+applies its setting, even when the learner belongs to other cohorts. If a
+request has no class context and any of the learner's accessible classes has
+dictation off, the API refuses the request and clients hide the microphone.
+School availability applies in every context. Scoped session enrollments include
+`cohort.features.voice_dictation: false` for readable classes with an explicit
+opt-out.

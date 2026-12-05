@@ -5,7 +5,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      before_action :require_admin!
+      before_action :authorize_feature_settings!
       before_action :require_school_settings_storage!
 
       def show
@@ -29,8 +29,8 @@ module Api
 
       def update
         features = params.fetch(:features, ActionController::Parameters.new).to_unsafe_h.slice(*FeatureSwitches::KEYS)
-        features.delete("voice_dictation") if cohort || !SchoolContext.enabled?
-        if cohort && features.keys.intersect?(FeatureSwitches::SCHOOL_ONLY)
+        features.delete("voice_dictation") unless current_school_context
+        if cohort && features.keys.intersect?(FeatureSwitches::NON_OVERRIDABLE_AT_COHORT)
           raise ArgumentError, "School-only features cannot be overridden for a cohort"
         end
         context = current_school_context
@@ -46,7 +46,7 @@ module Api
         if !context && features.key?("class_templates")
           raise ArgumentError, "Class templates can only be configured for an active school"
         end
-        if FeatureSwitches::OWNER_ENABLE_ONLY.any? { |key| features[key] == true } && !PlatformOwner.granted_to?(current_user)
+        if owner_enable_restricted?(features, context) && !PlatformOwner.granted_to?(current_user)
           return render_forbidden("Not available for schools yet.", code: "feature_rollout_restricted")
         end
         FeatureSwitches.validate!(features)
@@ -69,10 +69,17 @@ module Api
           record.with_lock do
             school = cohort ? settings_for_payload : record
             before = payload(school)
+            if cohort && features["voice_dictation"] == true && !before[:defaults]["voice_dictation"]
+              raise ArgumentError, "Turn on voice dictation for the school before enabling it for a class."
+            end
             record.review_response_time = params[:review_response_time].presence if params.key?(:review_response_time)
             if cohort
               settings = cohort.settings.to_h.merge(attendance)
-              settings = settings.merge("features" => features.compact) if params.key?(:features)
+              if params.key?(:features)
+                previous = settings["features"].to_h
+                retained = current_school_context&.instructor? ? previous : previous.slice("voice_dictation")
+                settings["features"] = retained.merge(features).compact
+              end
               cohort.update!(settings: settings)
             else
               record.school_id = context.school_id if context
@@ -102,6 +109,29 @@ module Api
       end
 
       private
+
+      def authorize_feature_settings!
+        context = current_school_context
+        if context&.instructor? && params[:cohort_id].present? && action_name != "changes"
+          context.assignments_for(current_user).find_by!(cohort_id: cohort.id)
+          return if action_name == "show"
+
+          submitted = params[:features]
+          return if submitted.is_a?(ActionController::Parameters) &&
+            submitted.keys == [ "voice_dictation" ] &&
+            !params.keys.intersect?([ "review_response_time", "public_catalog_mode", *AttendanceSettings::COHORT_KEYS ])
+
+          return render_forbidden("Only voice dictation can be changed by instructors.")
+        end
+
+        require_admin!
+      end
+
+      def owner_enable_restricted?(features, context)
+        keys = FeatureSwitches::OWNER_ENABLE_ONLY
+        keys -= [ "voice_dictation" ] if cohort || context&.school_id == School::CSG_ID
+        keys.any? { |key| features[key] == true }
+      end
 
       def audit_scope(context)
         return context.scope(FeatureSwitchChange) if context
@@ -142,7 +172,7 @@ module Api
           review_response_time_override: cohort&.review_response_time,
           review_response_time_default: school.review_response_time,
           features: FeatureSwitches.for(cohort: cohort, school: defaults), defaults: defaults,
-          overrides: (cohort&.settings&.dig("features") || {}).slice(*FeatureSwitches::KEYS).except(*FeatureSwitches::SCHOOL_ONLY),
+          overrides: (cohort&.settings&.dig("features") || {}).slice(*FeatureSwitches::KEYS).except(*FeatureSwitches::NON_OVERRIDABLE_AT_COHORT),
           cohort: cohort && { id: cohort.id, name: cohort.name }, public_catalog_mode: school.public_catalog_mode,
           **attendance_settings_payload(school, defaults) }
       end

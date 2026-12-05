@@ -251,6 +251,7 @@ export function messagesPresentation({ conversation, directory, feed, realtime, 
           label={inThreadPanel || activeThreadRoot ? 'Drop files to attach to thread' : `Drop files to attach to ${directory.selectedLabel}`}
         >
           <MessageComposer
+            cohortId={directory.selected?.cohort_id ?? directory.selectedWorkspace?.cohort_id ?? undefined}
             key={placement}
             ref={mutations.composerRef}
             draftKey={attachments.composerDraftKey}

@@ -2,7 +2,7 @@ import { brand } from '../lib/brand'
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AudioModule, setAudioModeAsync } from 'expo-audio';
 import { File } from 'expo-file-system';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking } from 'react-native';
 
 import { analyticsClient, captureProductEvent, durationBucket, latencyBucket, type VoiceSurface } from '@/lib/analytics';
@@ -18,6 +18,7 @@ let nextVoiceOwnerId = 0;
 export type VoiceDraftState = 'idle' | 'preparing' | 'recording' | 'transcribing' | 'review' | 'error';
 
 interface UseVoiceDraftOptions {
+  cohortId?: number | null;
   api: CsgApi;
   demo: boolean;
   surface: VoiceSurface;
@@ -31,10 +32,13 @@ interface UseVoiceDraftOptions {
 
 type FinalizedRecording = { uri: string | null; durationSeconds: number };
 
-export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, maxDraftLength, onDraftChange, onSelectionChange }: UseVoiceDraftOptions) {
-  const { school, schoolScope } = useSession();
+export function useVoiceDraft({ api, demo, surface, cohortId, draft, selection, disabled, maxDraftLength, onDraftChange, onSelectionChange }: UseVoiceDraftOptions) {
+  const { school, schoolScope, enrollments, user } = useSession();
   const nonCsg = Boolean(schoolScope && schoolScope !== 'csg');
-  const enabled = school?.voiceDictation ?? !nonCsg;
+  const cohortDisablesDictation = !user?.is_staff && enrollments?.some(({ cohort }) =>
+    (cohortId == null || cohort.id === cohortId) && cohort.features?.voice_dictation === false,
+  );
+  const enabled = (school?.voiceDictation ?? !nonCsg) && !cohortDisablesDictation;
   const { recorder, recorderState, claim, owns, release } = useSharedVoiceRecorder();
   const [state, setState] = useState<VoiceDraftState>('idle');
   const [review, setReview] = useState<VoiceDraftReview | null>(null);
@@ -42,6 +46,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [owner] = useState(() => `voice-draft-${++nextVoiceOwnerId}`);
+  const enabledRef = useRef(enabled);
   const draftRef = useRef(draft);
   const selectionRef = useRef(selection);
   const abortRef = useRef<AbortController | null>(null);
@@ -92,6 +97,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
   }, [owner, owns, recorder, release, resetAudioMode]);
 
   const transcribe = useCallback(async (uri: string) => {
+    if (!enabledRef.current) return;
     setState('transcribing');
     setError(null);
     setNotice(null);
@@ -100,7 +106,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
     abortRef.current = controller;
     const startedAt = Date.now();
     try {
-      const result = await api.transcribeVoice(uri, surface, controller.signal);
+      const result = await api.transcribeVoice(uri, surface, controller.signal, ...(cohortId == null ? [] as const : [0, cohortId] as const));
       if (!mountedRef.current || controller.signal.aborted) return;
       const rawText = result.raw_text.trim();
       const suggestedText = result.suggested_text.trim() || rawText;
@@ -141,14 +147,19 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [api, deleteRecording, maxDraftLength, onDraftChange, onSelectionChange, surface]);
+  }, [api, cohortId, deleteRecording, maxDraftLength, onDraftChange, onSelectionChange, surface]);
 
   const stop = useCallback(async () => {
-    if (stateRef.current !== 'recording' || !owns(owner)) return;
+    if (!enabledRef.current || stateRef.current !== 'recording' || !owns(owner)) return;
+    const attempt = startAttemptRef.current;
+    stateRef.current = 'transcribing';
     setState('transcribing');
     try {
       const { uri, durationSeconds } = await finalizeRecording();
-      if (!mountedRef.current) { deleteRecording(uri); return; }
+      if (!mountedRef.current || !enabledRef.current || startAttemptRef.current !== attempt) {
+        deleteRecording(uri);
+        return;
+      }
       if (!uri || durationSeconds < 0.4) {
         deleteRecording(uri);
         setError('That recording was too short. Tap the microphone and speak your draft before stopping.');
@@ -160,7 +171,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
       analyticsClientStep('Voice recording stopped', surface, 'recorded');
       await transcribe(uri);
     } catch (recordingError) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || startAttemptRef.current !== attempt) return;
       setError((recordingError as Error).message || 'The recording could not be finished. Try again.');
       setState('error');
       release(owner);
@@ -169,13 +180,13 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
   }, [deleteRecording, finalizeRecording, owner, owns, release, resetAudioMode, surface, transcribe]);
 
   useEffect(() => {
-    if (state !== 'recording' || recorderState.isRecording || recorderState.durationMillis < (MAX_VOICE_RECORDING_SECONDS * 1_000) - 500) return;
+    if (!enabled || state !== 'recording' || recorderState.isRecording || recorderState.durationMillis < (MAX_VOICE_RECORDING_SECONDS * 1_000) - 500) return;
     const timeout = setTimeout(() => void stop(), 0);
     return () => clearTimeout(timeout);
-  }, [recorderState.durationMillis, recorderState.isRecording, state, stop]);
+  }, [enabled, recorderState.durationMillis, recorderState.isRecording, state, stop]);
 
   const startRecording = useCallback(async () => {
-    if (startingRef.current || !claim(owner)) return;
+    if (!mountedRef.current || !enabledRef.current || startingRef.current || !claim(owner)) return;
     const attempt = ++startAttemptRef.current;
     startingRef.current = true;
     setState('preparing');
@@ -184,7 +195,9 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
       const permissionState = currentPermission.granted ? 'granted' : currentPermission.status === 'denied' ? 'denied' : 'unknown';
       captureProductEvent('voice_draft_started', { surface, permission_state: permissionState });
       let permission = currentPermission;
+      if (!mountedRef.current || startAttemptRef.current !== attempt || !owns(owner)) return;
       if (!permission.granted) permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!mountedRef.current || startAttemptRef.current !== attempt || !owns(owner)) return;
       if (!permission.granted) {
         release(owner);
         setError('Microphone access is off. You can keep typing, or enable microphone access in device settings.');
@@ -195,7 +208,6 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
         ]);
         return;
       }
-      if (!mountedRef.current || startAttemptRef.current !== attempt || !owns(owner)) return;
       setReview(null);
       setNotice(null);
       setError(null);
@@ -215,6 +227,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
       analyticsClientStep('Voice recording started', surface, 'recording');
       setState('recording');
     } catch (recordingError) {
+      if (!mountedRef.current || startAttemptRef.current !== attempt) return;
       release(owner);
       await resetAudioMode();
       setError((recordingError as Error).message || 'The microphone could not start. Try again.');
@@ -225,13 +238,14 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
   }, [claim, deleteRecording, owner, owns, recorder, release, resetAudioMode, surface]);
 
   const start = useCallback(async () => {
-    if (!enabled || disabled || startingRef.current || stateRef.current === 'recording' || stateRef.current === 'transcribing' || stateRef.current === 'preparing') return;
+    if (!enabledRef.current || disabled || startingRef.current || stateRef.current === 'recording' || stateRef.current === 'transcribing' || stateRef.current === 'preparing') return;
     if (demo) {
       Alert.alert('Voice drafts need a signed-in account', 'Typing and device keyboard dictation are still available in demo mode.');
       return;
     }
     const disclosureKey = nonCsg ? `${PERMISSION_EXPLAINED_KEY}.${schoolScope}` : PERMISSION_EXPLAINED_KEY;
     const explained = await AsyncStorage.getItem(disclosureKey);
+    if (!mountedRef.current || !enabledRef.current) return;
     if (explained) return startRecording();
     Alert.alert(
       'Dictate a draft?',
@@ -241,7 +255,7 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
         { text: 'Continue', onPress: () => void AsyncStorage.setItem(disclosureKey, 'true').catch(() => undefined).then(startRecording) },
       ],
     );
-  }, [demo, disabled, enabled, nonCsg, schoolScope, startRecording]);
+  }, [demo, disabled, nonCsg, schoolScope, startRecording]);
 
   const cancel = useCallback(async () => {
     startAttemptRef.current += 1;
@@ -260,6 +274,12 @@ export function useVoiceDraft({ api, demo, surface, draft, selection, disabled, 
     setState('idle');
     if (discardedStage) captureProductEvent('voice_draft_discarded', { surface, stage: discardedStage });
   }, [deleteRecording, finalizeRecording, owner, owns, surface]);
+
+  useLayoutEffect(() => {
+    const wasEnabled = enabledRef.current;
+    enabledRef.current = enabled;
+    if (wasEnabled && !enabled) void cancel();
+  }, [cancel, enabled]);
 
   const retry = useCallback(() => {
     if (recordingUriRef.current) void transcribe(recordingUriRef.current);

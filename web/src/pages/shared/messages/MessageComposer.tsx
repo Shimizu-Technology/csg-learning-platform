@@ -41,6 +41,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
   mentionableUsers: MentionableUser[]
   mentionPatterns: MentionPattern[]
   includeChannelMentions: boolean
+  cohortId?: number
   workspaceName?: string
   hasAttachments: boolean
   sending: boolean
@@ -58,6 +59,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
   mentionableUsers,
   mentionPatterns,
   includeChannelMentions,
+  cohortId,
   workspaceName,
   hasAttachments,
   sending,
@@ -199,6 +201,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
   const maintenance = useMaintenanceMode()
   const writesPaused = useMaintenanceWritePaused()
   const voice = useVoiceDraft({
+    cohortId,
     surface: voiceSurface ?? (inThreadPanel ? 'thread' : 'message'),
     disabled: sending || writesPaused,
     maxDraftLength: MESSAGE_BODY_LIMIT,

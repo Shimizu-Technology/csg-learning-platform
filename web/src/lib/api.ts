@@ -2087,6 +2087,7 @@ export const api = {
     surface: 'message' | 'thread' | 'help_request' | 'grading_feedback',
     durationSeconds: number,
     signal?: AbortSignal,
+    cohortId?: number,
   ): Promise<ApiResponse<VoiceTranscriptionResponse>> => {
     const schoolSlug = apiSchoolSlug;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -2139,6 +2140,7 @@ export const api = {
         form.append('audio', audioBlob, filename);
         form.append('surface', surface);
         form.append('cleanup', 'conservative');
+        if (cohortId != null) form.append('cohort_id', String(cohortId));
         if (Number.isFinite(durationSeconds) && durationSeconds > 0) {
           form.append('duration_seconds', durationSeconds.toFixed(1));
         }
