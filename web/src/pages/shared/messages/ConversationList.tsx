@@ -10,7 +10,8 @@ import { IconButton } from '../../../components/ui/Button';
 import { OverflowMenu, type OverflowMenuItem } from '../../../components/ui/OverflowMenu';
 import { CountBadge, RowButton } from '../../../components/ui/RowButton';
 import { ConversationLink } from './ConversationControls';
-import { directConversationPeer, formatTime, preview } from './helpers';
+import { messagePreview } from '../../../lib/messagePreview';
+import { directConversationPeer, formatTime } from './helpers';
 import type { BrowserAlerts } from './useBrowserAlerts';
 import type { ConversationState } from './useConversationState';
 import type { MessageSearch } from './useMessageSearch';
@@ -68,7 +69,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
     for (const item of recent) {
       const key = composerDestinationKey(currentUserId, { type: item.type, id: item.summary.id }, null)
       const draft = readComposerDraft(key, storage)
-      if (draft?.body.trim()) map.set(`${item.type}:${item.summary.id}`, preview(draft.body))
+      if (draft?.body.trim()) map.set(`${item.type}:${item.summary.id}`, messagePreview(draft.body))
     }
     return map
   }, [currentUserId, draftRevision, recent, showListPane, sidebarCollapsed])
@@ -177,7 +178,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
                   >
                     <span className="font-semibold text-ink">{result.author.full_name}</span>
                     <span className="ml-2 text-xs tabular-nums text-ink-muted">{formatTime(result.created_at)}</span>
-                    <span className="mt-1 block truncate text-xs text-ink-secondary">{preview(result.body)}</span>
+                    <span className="mt-1 block truncate text-xs text-ink-secondary">{messagePreview(result.body)}</span>
                   </RowButton>
                 ))}
               </div>
@@ -260,7 +261,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
                 : ''
             : ''
           const subtitle = latest
-            ? `${latestAuthorPrefix}${preview(latest.body)}`
+            ? `${latestAuthorPrefix}${messagePreview(latest.body)}`
             : type === 'channel'
               ? summary.description || 'No messages yet'
               : 'No messages yet'

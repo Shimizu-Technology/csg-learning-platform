@@ -67,3 +67,14 @@ it('uses secondary actions for normal rows and reserves primary ruby for urgent 
   expect(container.querySelector('[data-today-item="review"]')?.textContent).toContain('Urgent')
   act(() => root.unmount())
 })
+
+it.each([
+  ['**Practice question** about `counter`\n```ruby\nputs 5\n```', 'Practice question about counter puts 5'],
+  ['```ruby\nputs 5\n```', 'Code snippet'],
+])('formats each unread message like the conversation list', (text, expected) => {
+  const container = document.createElement('div'); const root = createRoot(container)
+  const item = { ...today.items[0], kind: 'message' as const, text }
+  act(() => root.render(<MemoryRouter><TodayInbox today={{ ...today, items: [item] }} /></MemoryRouter>))
+  expect(container.querySelector('[data-today-item="message"] .line-clamp-2')?.textContent).toBe(expected)
+  act(() => root.unmount())
+})
