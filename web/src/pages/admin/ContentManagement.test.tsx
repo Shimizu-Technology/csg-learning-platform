@@ -238,6 +238,19 @@ it('uses the shared confirmation for deletion and retains the curriculum on serv
   expect(container.textContent).toContain('Python')
 })
 
+it('finds an exact lesson number in a collapsed module and a later week', async () => {
+  const later = { ...lessons[0], id: 218, title: 'Sort a seedling list', release_day: 91 }
+  const competing = { ...lessons[0], title: 'References for lesson 218' }
+  mocks.getCurriculum.mockResolvedValue({ data: { curriculum: {
+    id: 1, name: 'Python', status: 'active',
+    modules: [{ ...module, lessons: [competing] }, { ...module, id: 11, name: 'Advanced', lessons: [later] }],
+  } } })
+  await act(async () => root.render(<MemoryRouter initialEntries={['/admin/content?curriculum=1&pane=detail&content=lesson+218']}><ContentManagement /></MemoryRouter>))
+  expect(container.querySelector('a[aria-label="Edit Sort a seedling list"]')?.getAttribute('href')).toBe('/admin/lessons/218/edit')
+  expect(container.textContent).toContain('218 · Sort a seedling list')
+  expect(container.textContent).not.toContain(competing.title)
+})
+
 it('restores a later saved week from the URL with real lesson links', async () => {
   mocks.getCurriculum.mockResolvedValue({ data: { curriculum: { id: 1, name: 'Python', status: 'active', modules: [{ ...module, lessons: [...lessons, { ...lessons[0], id: 99, title: 'Week fourteen exercise', release_day: 91 }] }] } } })
   await act(async () => root.render(<MemoryRouter initialEntries={['/admin/content?curriculum=1&pane=detail&open=10&week=10:14']}><ContentManagement /></MemoryRouter>))

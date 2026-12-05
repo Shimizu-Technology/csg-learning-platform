@@ -19,7 +19,7 @@ import { EmptyState } from '../../components/shared/EmptyState'
 import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { StatusIcon } from '../../components/shared/StatusBadge'
-import { lessonMatchesSearchQuery } from '../../lib/lessonTitle'
+import { lessonMatchesSearchQuery, parseLessonNumberQuery } from '../../lib/lessonTitle'
 import { Badge } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { Collapse } from '../../components/ui/Motion'
@@ -156,6 +156,17 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
       ...mod,
       groups: mod.groups.map((group) => ({ ...group, lessons: group.lessons.filter((lesson) => matches(lesson, mod.name)) })).filter((group) => group.lessons.length > 0),
     })).filter((mod) => mod.groups.length > 0)
+    const lessonNumber = parseLessonNumberQuery(q)
+    if (lessonNumber !== null) {
+      const hasMatch = (group: CourseOutlineGroup) => group.lessons.some((lesson) => lesson.id === lessonNumber)
+      modules.sort((a, b) => Number(b.groups.some(hasMatch)) - Number(a.groups.some(hasMatch)))
+      for (const mod of modules) {
+        mod.groups.sort((a, b) => Number(hasMatch(b)) - Number(hasMatch(a)))
+        for (const group of mod.groups) {
+          group.lessons.sort((a, b) => Number(b.id === lessonNumber) - Number(a.id === lessonNumber))
+        }
+      }
+    }
     return { modules, narrowed: Boolean(q) || show !== 'all' }
   }, [outline, query, show])
 

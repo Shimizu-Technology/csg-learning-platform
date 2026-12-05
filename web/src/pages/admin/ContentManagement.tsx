@@ -29,7 +29,7 @@ import { gradingScaleLabel } from '../../lib/gradingScale'
 import { humanize } from '../../lib/glossary'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { LessonTitle } from '../../components/shared/LessonTitle'
-import { formatLessonTitle, lessonMatchesSearchQuery } from '../../lib/lessonTitle'
+import { formatLessonTitle, lessonMatchesSearchQuery, parseLessonNumberQuery } from '../../lib/lessonTitle'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import type { CurriculumSummary, AccessibleCohort } from '../../types/api'
 import { searchDestinationPath } from '../../lib/searchDestination'
@@ -620,6 +620,9 @@ export function ContentManagement() {
             curricula.map((curriculum) => {
               const totalLessons = curriculum.modules.reduce((n, m) => n + m.lessons.filter((l) => !l.archived_at).length, 0)
               const showingFiles = url.pane === 'files'
+              const lessonNumber = parseLessonNumberQuery(url.content)
+              const exactModule = lessonNumber === null ? undefined :
+                curriculum.modules.find((mod) => mod.lessons.some((lesson) => lesson.id === lessonNumber))
               return (
                 <div
                   id={`curriculum-${curriculum.id}`}
@@ -824,7 +827,7 @@ export function ContentManagement() {
                         Search modules and lessons
                         <input
                           type="search"
-                          placeholder="Filter modules or jump to a lesson title…"
+                          placeholder="Search by module, lesson number, or title…"
                           className="app-control mt-1 w-full font-normal normal-case tracking-normal"
                           value={url.content}
                           onChange={(e) => setUrlState({ content: e.target.value }, { history: 'replace' })}
@@ -835,10 +838,11 @@ export function ContentManagement() {
                       {curriculum.modules
                         ?.filter(
                           (mod) =>
-                            !url.content.trim() ||
-                            `${mod.name} ${mod.lessons.map((l) => l.title).join(' ')}`
-                              .toLowerCase()
-                              .includes(url.content.trim().toLowerCase())
+                            exactModule
+                              ? mod.id === exactModule.id
+                              : !url.content.trim() ||
+                                mod.name.toLowerCase().includes(url.content.trim().toLowerCase()) ||
+                                mod.lessons.some((lesson) => lessonMatchesSearchQuery(lesson, url.content))
                         )
                         .map((mod) => {
                           const modIndex = curriculum.modules.indexOf(mod)
@@ -871,7 +875,7 @@ export function ContentManagement() {
                                 onModuleSaved={loadCurricula}
                                 search={url.content}
                                 sequence={sequence}
-                                expanded={expandedModules.has(mod.id)}
+                                expanded={exactModule?.id === mod.id || expandedModules.has(mod.id)}
                                 activeWeek={activeWeekTab[mod.id] || 1}
                                 onToggle={() => toggleModule(mod.id)}
                                 onSetWeek={(w) => setWeek(mod.id, w)}
@@ -1073,7 +1077,9 @@ function ModuleSection({
   onRestoreLesson: (lesson: Lesson) => void
 }) {
   const location = useLocation()
-  const matches = (lesson: Lesson) => !search.trim() || lessonMatchesSearchQuery(lesson, search, mod.name)
+  const lessonNumber = parseLessonNumberQuery(search)
+  const exactLesson = lessonNumber === null ? undefined : mod.lessons.find((lesson) => lesson.id === lessonNumber)
+  const matches = (lesson: Lesson) => exactLesson ? lesson.id === exactLesson.id : lessonMatchesSearchQuery(lesson, search, mod.name)
   const activeLessons = useMemo(
     () => (mod.lessons || []).filter((lesson) => !lesson.archived_at),
     [mod.lessons]
@@ -1162,6 +1168,7 @@ function ModuleSection({
           <button
             type="button"
             onClick={onToggle}
+            disabled={Boolean(exactLesson)}
             aria-expanded={expanded}
             className="pressable flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl text-left sm:gap-2.5"
           >
@@ -1241,7 +1248,13 @@ function ModuleSection({
       {/* Expanded content: week tabs + day list (like prework grader) */}
       <Collapse open={expanded}>
         <div className="px-4 sm:px-6 pb-5">
-          {sequence ? (
+          {exactLesson ? (
+            !exactLesson.archived_at && (
+              <table className="w-full table-fixed" aria-label="Matching lesson">
+                <tbody><LessonRow lesson={exactLesson} canEdit={canEditLessons} /></tbody>
+              </table>
+            )
+          ) : sequence ? (
             <SequenceLessons lessons={activeLessons.filter(matches)} canEdit={canEditLessons} />
           ) : weekNumbers.length === 0 ? (
             <div className="text-center py-6">
@@ -1326,7 +1339,7 @@ function ModuleSection({
           )}
 
           {archivedLessons.length > 0 && (
-            <details className="app-surface-muted mt-5 overflow-hidden">
+            <details className="app-surface-muted mt-5 overflow-hidden" open={exactLesson?.archived_at ? true : undefined}>
               <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-surface-hover">
                 <Archive className="h-4 w-4 text-ink-muted" />
                 Archived exercises
