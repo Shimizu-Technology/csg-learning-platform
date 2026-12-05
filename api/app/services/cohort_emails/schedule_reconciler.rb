@@ -10,6 +10,18 @@ module CohortEmails
     TRIGGER_KINDS = { "first_enrollment" => "first_enrollment", "certificate_issued" => "certificate_issued",
       "purchase_fulfillment" => "purchase_fulfilled", "first_course_open" => "first_course_open" }.freeze
 
+    def self.recipient_local?(entry)
+      entry.dig("rules", "recipient_local_send_window") && entry.dig("rules", "audience", "students")
+    end
+
+    def self.frozen_timing(delivery, prior:)
+      delivery.dispatch_timing if prior.nil? || recipient_local?(prior)
+    end
+
+    def self.reactivatable?(delivery, future:)
+      delivery.state == "cancelled" && future && REACTIVATABLE.include?(delivery.reason_code)
+    end
+
     def initialize(revision, actor:)
       @revision, @actor = revision, actor
       @cohort = revision.cohort
@@ -87,7 +99,7 @@ module CohortEmails
         quiet_window: @cohort.quiet_window)
       cutoff_date = Date.iso8601(entry["cutoff_date"]) if entry["cutoff_date"]
       cutoff = window.school_cutoff(cutoff_date)
-      scheduled_at = target ? Time.utc(target.year, target.month, target.day) - 14.hours : event.occurred_at
+      scheduled_at = target ? TimelineDates.fixed_planning_at(target) : event.occurred_at
       if cutoff && cutoff <= @now
         return stop_occurrence(plan.merge(cutoff:), "expired", "cutoff_expired")
       end
@@ -95,7 +107,7 @@ module CohortEmails
 
       timing_changed = prior.nil? || prior.slice(*TIMING_INPUTS) != entry.slice(*TIMING_INPUTS) ||
         prior.dig("rules", "trigger") != entry.dig("rules", "trigger") ||
-        recipient_local?(prior) != recipient_local?(entry)
+        self.class.recipient_local?(prior) != self.class.recipient_local?(entry)
       future = scheduled_at >= @now
       occurrence.assign_attributes(schedule_revision: @revision, template_version_id: entry.fetch("template_version_id"),
         activation_version: @revision.activation_version, anchor_date: target, scheduled_at:, expires_at: cutoff, message_snapshot: entry)
@@ -148,7 +160,7 @@ module CohortEmails
         return
       end
       if delivery.state == "cancelled"
-        return unless plan[:future] && REACTIVATABLE.include?(delivery.reason_code)
+        return unless self.class.reactivatable?(delivery, future: plan[:future])
       end
 
       attributes = { queue_lease_token: nil, queue_lease_expires_at: nil, replay_body: nil }
@@ -170,10 +182,9 @@ module CohortEmails
 
     def revised_timing(delivery, plan)
       entry, prior, target, event, cutoff_date, window = plan.values_at(:entry, :prior, :target, :event, :cutoff_date, :window)
-      local = recipient_local?(entry) && learner_zones.key?(delivery.recipient_user_id)
-      frozen = delivery.dispatch_timing if prior.nil? || recipient_local?(prior)
-      saved_zone = (frozen&.fetch("send_zone", nil) || learner_zones[delivery.recipient_user_id]) if local && !frozen&.fetch("school_fallback", false)
-      profile_zone = window.profile_zone(saved_zone)
+      local = self.class.recipient_local?(entry) && learner_zones.key?(delivery.recipient_user_id)
+      frozen = self.class.frozen_timing(delivery, prior:)
+      profile_zone = window.profile_zone(learner_zones[delivery.recipient_user_id], frozen:) if local
       zone = profile_zone || window.school_zone
       offset_days = entry.dig("rules", "trigger", "offset_days") || 0
       timing = window.plan(target:, cutoff: cutoff_date, zone:, event_at: event&.occurred_at, offset_days:)
@@ -199,10 +210,6 @@ module CohortEmails
         Enrollment.active(at: @now).where(cohort_id: @cohort.id, school_id: @cohort.school_id, user_id: student_ids)
           .joins(:user).pluck(:user_id, "users.time_zone").to_h
       end
-    end
-
-    def recipient_local?(entry)
-      entry.dig("rules", "recipient_local_send_window") && entry.dig("rules", "audience", "students")
     end
 
     def reconcile_attempt(delivery, plan)

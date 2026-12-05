@@ -28,6 +28,27 @@ class CohortEmailDeliveryStorageTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::ReadonlyAttributeError) { delivery.update!(recipient_key: "v2:#{"f" * 64}") }
   end
 
+  test "planning a recorded trigger after the explicit cutoff persists expiry immediately" do
+    cutoff = Time.utc(2027, 3, 16)
+    travel_to cutoff + 1.hour do
+      occurrence = CohortEmailOccurrence.create!(school_id: @cohort.school_id, cohort: @cohort, template_key: "welcome",
+        sequence_entry_key: "welcome", occurrence_key: "entry:welcome:trigger:1", source_kind: "event_trigger",
+        source_key: "1", activation_version: 1, state: "planned", message_snapshot: {
+          "school_time_zone" => "UTC", "cutoff_date" => "2027-03-15", "send_window" => {},
+          "rules" => { "trigger" => { "kind" => "first_enrollment" } }
+        })
+      event = CohortEmailTriggerEvent.create!(school_id: @cohort.school_id, cohort: @cohort, recipient_user: @recipient,
+        recipient_key: "v1:#{"a" * 64}", source_key: "v1:#{"b" * 64}", kind: "first_enrollment",
+        occurred_at: Time.current, capture_seq: 1)
+      key_ring = CohortEmails::RecipientKey.new({ current: "v1", keys: { v1: "ab" * 32 } }.to_json)
+
+      planned = CohortEmailRecipientDelivery.plan_for_recipient!(occurrence:, recipient_user: @recipient, learner: true, event:, key_ring:)
+
+      assert_equal [ "expired", "cutoff_expired", nil, cutoff ],
+        planned.reload.values_at(:state, :reason_code, :next_eligible_at, :resolved_cutoff_at)
+    end
+  end
+
   test "delivery checks require valid state nonnegative attempts deadlines and active timestamps" do
     invalid = {
       "state" => { state: "unexpected" },

@@ -12,11 +12,14 @@ module CohortEmails
       @quiet = quiet_window
     end
 
-    def zone_for(saved_zone, recipient_local)
-      (profile_zone(saved_zone) if recipient_local) || school_zone
+    def zone_for(saved_zone, recipient_local, frozen: nil)
+      (profile_zone(saved_zone, frozen:) if recipient_local) || school_zone
     end
 
-    def profile_zone(saved_zone)
+    def profile_zone(saved_zone, frozen: nil)
+      return if frozen&.fetch("school_fallback", false)
+
+      saved_zone = frozen&.fetch("send_zone", nil) || saved_zone
       TZInfo::Timezone.get(saved_zone) if saved_zone.present?
     rescue TZInfo::InvalidTimezoneIdentifier
       nil

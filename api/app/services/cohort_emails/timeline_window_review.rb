@@ -4,15 +4,18 @@ module CohortEmails
 
     delegate :zone_for, :first_tick, to: :@calculator
 
-    def initialize(cohort, school_zone:, window:)
+    def initialize(cohort, school_zone:, window:, identities:, now:)
+      @cohort = cohort
+      @identities = identities
+      @now = now
       @calculator = WindowCalculator.new(school_zone:, window:, quiet_window: cohort.quiet_window)
       @school_zone = @calculator.school_zone
     end
 
-    def projections(target, cutoff, learners, staff_count:, recipient_local:, session_at:, phase_start:)
+    def projections(target, cutoff, learners, staff_count:, identity:, recipient_local:, session_at:, phase_start:)
       return [ [], [] ] unless target
 
-      zones = learners.map { |recipient| zone_for(recipient.enrollment.user.time_zone, recipient_local) }.tally
+      zones = learner_zones(learners, identity:, target:, recipient_local:).tally
       zones[@school_zone] = zones.fetch(@school_zone, 0) + staff_count if staff_count.positive?
       zones[@school_zone] = 0 if zones.empty?
       school_tick = first_tick(target, cutoff, @school_zone)
@@ -32,6 +35,49 @@ module CohortEmails
     end
 
     private
+
+    def learner_zones(learners, identity:, target:, recipient_local:)
+      return [] if learners.empty?
+
+      occurrence = fixed_occurrences[identity]
+      plans = deliveries_by_occurrence.fetch(occurrence.id, {}) if occurrence
+      prior = prior_entry(occurrence) if occurrence
+      future = TimelineDates.fixed_planning_at(target) >= @now
+
+      learners.filter_map do |recipient|
+        user = recipient.enrollment.user
+        delivery = plans&.[](user.id)
+        if delivery
+          # History cannot be replanned, even when the learner still matches the audience.
+          next if occurrence.state == "expired" || delivery.first_attempted_at || delivery.state == "retryable_uncertain"
+          next unless ScheduleReconciler::PENDING_DELIVERIES.include?(delivery.state) || ScheduleReconciler.reactivatable?(delivery, future:)
+        end
+
+        frozen = ScheduleReconciler.frozen_timing(delivery, prior:) if delivery
+        zone_for(user.time_zone, recipient_local, frozen:)
+      end
+    end
+
+    def prior_entry(occurrence)
+      entries = occurrence.schedule_revision&.schedule_snapshot&.fetch("entries", [])
+      entries&.find { |entry| entry["sequence_entry_key"] == occurrence.sequence_entry_key } || occurrence.message_snapshot.presence
+    end
+
+    def fixed_occurrences
+      @fixed_occurrences ||= CohortEmailOccurrence.where(school_id: @cohort.school_id, cohort_id: @cohort.id, source_kind: "fixed_schedule")
+        .where([ :sequence_entry_key, :template_key ] => @identities).includes(:schedule_revision)
+        .index_by { |occurrence| [ occurrence.sequence_entry_key, occurrence.template_key ] }
+    end
+
+    def deliveries_by_occurrence
+      @deliveries_by_occurrence ||= begin
+        enrolled = Enrollment.active(at: @now).where(school_id: @cohort.school_id, cohort_id: @cohort.id).select(:user_id)
+        CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: fixed_occurrences.values.map(&:id),
+          recipient_user_id: enrolled, scrubbed: false)
+          .select(:occurrence_id, :recipient_user_id, :state, :reason_code, :first_attempted_at, :dispatch_timing)
+          .group_by(&:occurrence_id).transform_values { |rows| rows.index_by(&:recipient_user_id) }
+      end
+    end
 
     def zone_warnings(details, tick:, school_tick:, target:, zone:, session_at:, phase_start:)
       school_date = @school_zone.to_local(tick).to_date

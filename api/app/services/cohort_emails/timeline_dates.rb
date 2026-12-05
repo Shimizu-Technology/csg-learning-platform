@@ -2,6 +2,10 @@ module CohortEmails
   class TimelineDates
     FIXED = %w[date_offset previous_weekday next_weekday phase_weekday].freeze
 
+    def self.fixed_planning_at(target)
+      Time.utc(target.year, target.month, target.day) - 14.hours
+    end
+
     def initialize(cohort, phases)
       @cohort = cohort
       @phases = phases

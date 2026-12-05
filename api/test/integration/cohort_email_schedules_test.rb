@@ -62,6 +62,27 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal 20, payload.dig("entries", 0, "audience", "students")
   end
 
+  test "rereview batches saved timing across entries and roster size" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      add_entry("reminder", version(key: "reminder"))
+      approve(read)
+      assert_response :ok
+      occurrences = [ fixed_occurrence, fixed_occurrence("reminder") ]
+      occurrences.each { |occurrence| delivery(occurrence, recipient: @learner) }
+      read
+      small = capture_queries { read }
+      18.times do |index|
+        learner = person("Planned learner #{index}", :student)
+        Enrollment.create!(cohort: @cohort, user: learner, status: :active)
+        occurrences.each { |occurrence| delivery(occurrence, recipient: learner) }
+      end
+      large = capture_queries { read }
+      assert_equal small.size, large.size
+      assert_equal 1, large.count { |sql| sql.include?('FROM "cohort_email_recipient_deliveries"') }
+      assert_equal [ 19, 19 ], payload.fetch("entries").map { |entry| entry.fetch("send_projections").sole.fetch("count") }
+    end
+  end
+
   test "h3 reapproval fingerprint conflict preserves history and creates no occurrences" do
     reviewed = read
     @cohort.update!(start_date: @cohort.start_date + 1)
@@ -123,6 +144,61 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal first.approval_seq, second.epoch_first_approval_seq
     assert_equal first.approval_seq, second.schedule_snapshot.dig("entries", 0, "first_approved_seq")
     assert first.reload.superseded_at
+  end
+
+  test "rereview acknowledges the phase crossing in the saved zone and uses live zones for new plans" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      @learner.update!(time_zone: "Pacific/Guam")
+      approve(read, acknowledge_date_shift_warnings: true)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      occurrence.update!(message_snapshot: occurrence.schedule_revision.schedule_snapshot.fetch("entries").sole)
+      key_ring = CohortEmails::RecipientKey.new({ current: "v1", keys: { v1: "ab" * 32 } }.to_json)
+      saved = CohortEmailRecipientDelivery.plan_for_recipient!(occurrence:, recipient_user: @learner, learner: true, key_ring:)
+
+      @learner.update!(time_zone: @school.time_zone)
+      newcomer = person("New learner", :student)
+      Enrollment.create!(cohort: @cohort, user: newcomer, status: :active)
+      newcomer.update!(time_zone: @school.time_zone)
+
+      historical = person("Attempted learner", :student)
+      Enrollment.create!(cohort: @cohort, user: historical, status: :active)
+      historical.update!(time_zone: "America/New_York")
+      attempted = delivery(occurrence, recipient: historical, state: "accepted", first_attempted_at: Time.current,
+        replay_deadline_at: 23.hours.from_now, provider_id: "accepted-timing", settled_at: Time.current)
+      original_attempt = attempted.attributes
+
+      returning = person("Returning learner", :student)
+      Enrollment.create!(cohort: @cohort, user: returning, status: :active)
+      returning.update!(time_zone: "Pacific/Guam")
+      cancelled = delivery(occurrence, recipient: returning, state: "cancelled", reason_code: "school_disabled", next_eligible_at: nil)
+      returning.update!(time_zone: @school.time_zone)
+
+      @configuration.update!(send_window_override: @configuration.send_window_override.merge("start_minute" => 600, "end_minute" => 660))
+
+      review = read
+      entry = review.fetch("entries").sole
+      assert_equal [ [ @school.time_zone, 1 ], [ "Pacific/Guam", 2 ] ],
+        entry.fetch("send_projections").map { |row| row.values_at("zone", "count") }
+      frozen_projection = entry.fetch("send_projections").last
+      warning = entry.fetch("warnings").find { |row| row["code"] == "recipient_before_phase" }
+      assert_equal [ "Pacific/Guam", 2, frozen_projection.fetch("send_at") ], warning&.values_at("zone", "count", "recipient_send_at")
+
+      approve(review)
+      assert_response :unprocessable_entity
+      assert_equal "date_shift_acknowledgment_required", payload["code"]
+      approve(review, acknowledge_date_shift_warnings: true)
+      assert_response :ok
+
+      assert_equal "Pacific/Guam", saved.reload.dispatch_timing.fetch("send_zone")
+      assert_equal Time.utc(2027, 3, 15), saved.next_eligible_at
+      assert_equal Time.iso8601(frozen_projection.fetch("send_at")), saved.next_eligible_at
+      assert_equal Time.iso8601(frozen_projection.fetch("cutoff_at")), saved.resolved_cutoff_at
+      assert_equal original_attempt, attempted.reload.attributes
+      assert_equal [ "planned", saved.next_eligible_at ], cancelled.reload.values_at(:state, :next_eligible_at)
+      assert_equal "Pacific/Guam", cancelled.dispatch_timing.fetch("send_zone")
+      assert CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
+    end
   end
 
   test "reapproval moves unsent timing in place and preserves accepted and in-flight delivery rows" do
@@ -258,17 +334,36 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       @instructor.update!(time_zone: @other.time_zone)
       staff = delivery(occurrence, recipient: @instructor)
       learner = delivery(occurrence, recipient: @learner)
+      moving = person("Learner with a saved zone", :student)
+      Enrollment.create!(cohort: @cohort, user: moving, status: :active)
+      moving_delivery = delivery(occurrence, recipient: moving)
+      moving.update!(time_zone: "Pacific/Guam")
 
       recipient_local = version(number: 3, rules: { "audience" => audience })
       adopt(read, id: recipient_local.id)
       assert_response :ok
-      approve(read)
+      review = read
+      projections = review.dig("entries", 0, "send_projections")
+      assert_equal [ "Pacific/Guam", 1 ], projections.last.values_at("zone", "count")
+      approve(review, acknowledge_date_shift_warnings: true)
       assert_response :ok
 
       assert_equal @school.time_zone, staff.reload.dispatch_timing.fetch("send_zone")
       assert_equal false, staff.dispatch_timing.fetch("school_fallback")
       assert_equal @school.time_zone, learner.reload.dispatch_timing.fetch("send_zone")
       assert_equal true, learner.dispatch_timing.fetch("school_fallback")
+      assert_equal Time.iso8601(projections.last.fetch("send_at")), moving_delivery.reload.next_eligible_at
+
+      @learner.update!(time_zone: "America/New_York")
+      @configuration.update!(send_window_override: @configuration.send_window_override.merge("start_minute" => 600, "end_minute" => 660))
+      rereview = read
+      school_projection = rereview.dig("entries", 0, "send_projections").first
+      assert_equal @school.time_zone, school_projection.fetch("zone")
+      refute_includes rereview.dig("entries", 0, "send_projections").pluck("zone"), @learner.time_zone
+      approve(rereview, acknowledge_date_shift_warnings: true)
+      assert_response :ok
+      assert_equal true, learner.reload.dispatch_timing.fetch("school_fallback")
+      assert_equal Time.iso8601(school_projection.fetch("send_at")), learner.next_eligible_at
     end
   end
 
