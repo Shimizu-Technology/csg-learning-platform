@@ -15,6 +15,7 @@ import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { markdownExcerpt } from '../../lib/plainText'
 import { LEARNER_STATUS, STATUS_TONE_CLASSES, weeklyItemStatus } from '../../lib/learningStatus'
 import { StatusBadge, StatusIcon } from '../shared/StatusBadge'
+import { LessonTitle } from '../shared/LessonTitle'
 import type { WeeklyPlan, WeeklyPlanLessonItem } from '../../types/api'
 import { useLearnerPaths } from '../../lib/useRecordPath'
 import { RecordLink } from '../shared/RecordLink'
@@ -83,7 +84,7 @@ function RegularWeeklyPlanCard({ plan, hideRedos = false }: { plan: WeeklyPlan; 
           {redos.length > 0 && <PlanSection title="Redo first" icon={RotateCcw} iconClassName="text-warning-ink">
             {redos.map((redo) => <Link key={redo.id} to={paths.redo(redo.lesson_id, redo.content_block_id)} className="pressable group flex min-h-14 items-start gap-3 rounded-lg border-b border-line py-3 last:border-0">
               <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${STATUS_TONE_CLASSES.warning}`}><RotateCcw className="h-4 w-4" aria-hidden="true" /></span>
-              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">{redo.title}</span><span className="mt-0.5 block text-xs text-ink-muted">{redo.lesson_title}{redo.state === 'closed' ? ' · submission window closed' : ''}</span>{redo.feedback && <span className="mt-1.5 line-clamp-2 block text-sm leading-5 text-ink-secondary">{markdownExcerpt(redo.feedback)}</span>}</span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink">{redo.title}</span><span className="mt-0.5 block text-xs text-ink-muted"><LessonTitle id={redo.lesson_id}>{redo.lesson_title}</LessonTitle>{redo.state === 'closed' ? ' · submission window closed' : ''}</span>{redo.feedback && <span className="mt-1.5 line-clamp-2 block text-sm leading-5 text-ink-secondary">{markdownExcerpt(redo.feedback)}</span>}</span>
               <span className="hidden sm:block"><StatusBadge status="redo" /></span>
               <ArrowRight className="mt-2.5 h-4 w-4 shrink-0 text-ink-muted transition-transform duration-[180ms] group-hover:translate-x-0.5" aria-hidden="true" />
             </Link>)}
@@ -188,7 +189,7 @@ function SelfPacedPlan({ plan, hideRedos }: { plan: WeeklyPlan; hideRedos: boole
     <div>
       <p className="app-eyebrow">Self-paced course</p>
       <h2 id="self-paced-title" className="mt-1 text-xl font-bold text-ink [overflow-wrap:anywhere]">{plan.cohort ? <RecordLink record={{ type: 'cohort', id: plan.cohort.id }} variant="plain" touchTarget className="font-bold">{plan.course_overview?.course_name || plan.cohort.name}</RecordLink> : plan.course_overview?.course_name || 'Your course'}</h2>
-      <p className="mt-2 text-sm text-ink-secondary">{next ? `Next lesson: ${next.title}` : 'Your available lessons are ready to review in Learn.'}</p>
+      <p className="mt-2 text-sm text-ink-secondary">{next ? <>Next lesson: <LessonTitle id={next.lesson_id}>{next.title}</LessonTitle></> : 'Your available lessons are ready to review in Learn.'}</p>
       <LinkButton className="mt-3" to={nextPath}>{next ? 'Continue course' : 'Review course'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
     </div>
     <div className="space-y-1 text-sm text-ink-secondary">
@@ -199,7 +200,7 @@ function SelfPacedPlan({ plan, hideRedos }: { plan: WeeklyPlan; hideRedos: boole
     {redos.length > 0 && <PlanSection title="Redo first" icon={RotateCcw} iconClassName="text-warning-ink">
       {redos.map((redo) => <Link key={redo.id} to={paths.redo(redo.lesson_id, redo.content_block_id)} className="pressable block min-h-11 rounded-xl py-3">
         <span className="block font-semibold text-ink">{redo.title}</span>
-        <span className="block text-sm text-ink-secondary">{redo.lesson_title} · Redo requested</span>
+        <span className="block text-sm text-ink-secondary"><LessonTitle id={redo.lesson_id}>{redo.lesson_title}</LessonTitle> · Redo requested</span>
         {redo.feedback && <span className="block text-sm text-ink-secondary">{markdownExcerpt(redo.feedback)}</span>}
       </Link>)}
     </PlanSection>}
@@ -246,7 +247,7 @@ function LessonGroups({ items, cohortId }: { items: WeeklyPlanLessonItem[]; coho
 function LessonRow({ item, cohortId }: { item: WeeklyPlanLessonItem; cohortId?: number }) {
   const paths = useLearnerPaths(cohortId)
   const status = weeklyItemStatus(item)
-  return <Link to={paths.lesson(item.lesson_id)} className="pressable group flex min-h-14 items-center gap-3 rounded-lg border-b border-line py-3 last:border-0"><span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${STATUS_TONE_CLASSES[LEARNER_STATUS[status].tone]}`}><StatusIcon status={status} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]">{item.title}</span><span className="mt-0.5 block text-xs text-ink-muted">{item.module_title} · <span className="tabular-nums">{item.carried_forward ? 'Open from earlier' : dateLabel(item.scheduled_for)}</span>{item.submission_close_at ? <> · closes <span className="tabular-nums"><ViewerTimeText value={formatViewerDateTime(item.submission_close_at)} /></span></> : ''}</span>{status !== 'open' && <span className="mt-1.5 block sm:hidden"><StatusBadge status={status} /></span>}</span><span className="hidden sm:block"><StatusBadge status={status} /></span><ArrowRight className="h-4 w-4 shrink-0 text-ink-muted transition-transform duration-[180ms] group-hover:translate-x-0.5" aria-hidden="true" /></Link>
+  return <Link to={paths.lesson(item.lesson_id)} className="pressable group flex min-h-14 items-center gap-3 rounded-lg border-b border-line py-3 last:border-0"><span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${STATUS_TONE_CLASSES[LEARNER_STATUS[status].tone]}`}><StatusIcon status={status} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-ink [overflow-wrap:anywhere]"><LessonTitle id={item.lesson_id}>{item.title}</LessonTitle></span><span className="mt-0.5 block text-xs text-ink-muted">{item.module_title} · <span className="tabular-nums">{item.carried_forward ? 'Open from earlier' : dateLabel(item.scheduled_for)}</span>{item.submission_close_at ? <> · closes <span className="tabular-nums"><ViewerTimeText value={formatViewerDateTime(item.submission_close_at)} /></span></> : ''}</span>{status !== 'open' && <span className="mt-1.5 block sm:hidden"><StatusBadge status={status} /></span>}</span><span className="hidden sm:block"><StatusBadge status={status} /></span><ArrowRight className="h-4 w-4 shrink-0 text-ink-muted transition-transform duration-[180ms] group-hover:translate-x-0.5" aria-hidden="true" /></Link>
 }
 
 function PlanSection({ title, icon: Icon, children, subtle, iconClassName = 'text-ink-muted' }: { title: string; icon: typeof ListChecks; children: ReactNode; subtle?: boolean; iconClassName?: string }) { return <div className={`mb-6 last:mb-0 ${subtle ? 'rounded-2xl border border-line bg-surface-sunken/60 px-4 py-3' : ''}`}><h3 className="mb-2 flex items-center gap-2 text-base font-semibold text-ink"><Icon className={`h-4 w-4 ${iconClassName}`} aria-hidden="true" />{title}</h3>{children}</div> }

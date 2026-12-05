@@ -70,7 +70,7 @@ it('puts Continue first, opens only the current week and shows real kinds and se
   expect(bar.textContent).toContain('Loops and Iteration')
   expect(bar.querySelector('a')!.getAttribute('href')).toBe('/lessons/14?cohort_id=3')
   // The current week is open; the earlier week and the locked week are collapsed (U-5.6).
-  expect(titles()).toEqual(['Live class: Conditionals walkthrough', 'Loops and Iteration'])
+  expect(titles()).toEqual(['16 · Live class: Conditionals walkthrough', '14 · Loops and Iteration'])
   expect(button('Week 2').getAttribute('aria-expanded')).toBe('true')
   expect(button('Week 1').getAttribute('aria-expanded')).toBe('false')
   expect(button('Week 1').textContent).toContain('2 of 3')
@@ -100,7 +100,7 @@ it('shows the effective submission close from the API on an available program le
 it('opens a week from its row, keeps it in the URL and links a redo to its block', async () => {
   await render(program())
   await act(async () => button('Week 1').click())
-  expect(titles()).toContain('Functions Recap')
+  expect(titles()).toContain('12 · Functions Recap')
   const redo = Array.from(container.querySelectorAll('a')).find((item) => item.textContent?.includes('Functions Recap'))!
   expect(redo.getAttribute('href')).toBe('/lessons/12?cohort_id=3#block-91')
   expect(redo.textContent).toContain('Exercise · Redo requested')
@@ -111,9 +111,9 @@ it('opens a week from its row, keeps it in the URL and links a redo to its block
 it('filters with the server’s buckets and searches every week', async () => {
   await render(program())
   await act(async () => button('Needs redo').click())
-  expect(titles()).toEqual(['Functions Recap'])
+  expect(titles()).toEqual(['12 · Functions Recap'])
   await act(async () => button('To do').click())
-  expect(titles()).toEqual(['Functions Recap', 'Loops and Iteration'])
+  expect(titles()).toEqual(['12 · Functions Recap', '14 · Loops and Iteration'])
   await act(async () => button('All').click())
   const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
   await act(async () => {
@@ -121,8 +121,16 @@ it('filters with the server’s buckets and searches every week', async () => {
     setter.call(search, 'array')
     search.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  expect(titles()).toEqual(['Array Methods'])
+  expect(titles()).toEqual(['15 · Array Methods'])
   expect(container.textContent).toContain('Check · Opens Mon, Nov 23')
+  for (const numberQuery of ['14', '#14', 'lesson 14']) {
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(search, numberQuery)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(titles()).toEqual(['14 · Loops and Iteration'])
+  }
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     setter.call(search, 'nothing like this')
@@ -131,23 +139,37 @@ it('filters with the server’s buckets and searches every week', async () => {
   expect(container.textContent).toContain('No lessons match “nothing like this”')
 })
 
+it('ranks an exact lesson ID ahead of earlier title matches', async () => {
+  const outline = program()
+  outline.modules[0].groups[0].lessons[0].title = 'Reference for lesson 15'
+  await render(outline)
+  const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    setter.call(search, '15')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(titles()).toEqual(['15 · Array Methods', '11 · Reference for lesson 15'])
+})
+
 it('opens the module a link names', async () => {
   await render(program(), '/materials?cohort_id=3&module=6')
   expect(button('Week 3').getAttribute('aria-expanded')).toBe('true')
-  expect(titles()).toContain('Array Methods')
+  expect(titles()).toContain('15 · Array Methods')
 })
 
-it('numbers self-paced lessons without dates or weekdays', async () => {
+it('shows the lesson ID and labels course position in self-paced Learn', async () => {
   const outline = program()
   outline.mode = 'self_paced'
   outline.course_week = null
   outline.modules.forEach((mod) => mod.groups.forEach((group, index) => { group.label = mod.groups.length > 1 ? `Part ${index + 1} · lessons ${group.lessons[0].number}–${group.lessons.at(-1)!.number}` : null; group.week = null; group.opens_on = null; group.this_week = false }))
   await render(outline)
-  expect(container.querySelector('[data-testid="continue-bar"]')!.textContent).toContain('Continue · lesson 4 of 6')
+  expect(container.querySelector('[data-testid="continue-bar"]')!.textContent).toContain('Continue · 4 of 6 in this course')
   expect(container.textContent).toContain('Self-paced · 3 of 6 lessons')
   expect(container.textContent).toContain('1. JavaScript Foundations')
   expect(container.textContent).not.toMatch(/Monday|Tuesday|Week \d/)
-  expect(rows()[1].textContent?.startsWith('4')).toBe(true)
+  expect(rows()[1].textContent).toContain('14 · Loops and Iteration')
+  expect(rows()[1].textContent?.startsWith('4')).toBe(false)
 })
 
 it('frames the alumni library as a library', async () => {
@@ -164,9 +186,9 @@ it('frames the alumni library as a library', async () => {
   expect(container.querySelector('[role="group"][aria-label="Show"]')).toBeNull()
   expect(container.textContent).not.toMatch(/\d+ of \d+/)
   expect(container.querySelector('input[type="search"]')!.getAttribute('placeholder')).toBe('Search the library')
-  expect(titles()).toContain('Intro to Functions')
+  expect(titles()).toContain('11 · Intro to Functions')
   // A historical redo is past feedback here, not work: no redo, progress or next badges (U-5.10).
-  expect(titles()).toContain('Functions Recap')
+  expect(titles()).toContain('12 · Functions Recap')
   expect(container.textContent).not.toMatch(/\bredos?\b/i)
   expect(container.textContent).not.toContain('Next up')
   expect(container.querySelector('a[aria-current="step"]')).toBeNull()

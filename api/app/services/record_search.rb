@@ -6,6 +6,7 @@ class RecordSearch
   BATCH_SIZE = 50
   SCAN_LIMIT = 100
   REQUEST_SECONDS = 1.5
+  MAX_POSTGRES_BIGINT = (1 << 63) - 1
   # Expressions are shared verbatim with the concurrent GIN indexes.
   FIELDS = {
     "users" => %w[first_name last_name handle], "cohorts" => %w[name],
@@ -23,11 +24,12 @@ class RecordSearch
     @query = query.to_s.strip.first(100)
     @groups = []
     @words = @query.scan(/[[:alnum:]_]+/).select { |word| word.length >= 2 }
+    @lesson_number_id = parse_lesson_number(@query)
     @lesson_access = {}
   end
 
   def call
-    return { groups: [] } if @viewer.nil? || @viewer.archived? || @words.empty?
+    return { groups: [] } if @viewer.nil? || @viewer.archived? || (@words.empty? && @lesson_number_id.nil?)
 
     @deadline = monotonic_time + REQUEST_SECONDS
     ApplicationRecord.transaction(requires_new: true) do
@@ -87,6 +89,41 @@ class RecordSearch
     priority = Arel::Nodes::Case.new.when(exact).then(0).else(1)
     rank = function("ts_rank", vector, tsquery)
     scope.where(predicate).reorder(priority.asc, rank.desc, table[:id].asc)
+  end
+
+  def matched_lessons(scope)
+    table = Lesson.arel_table
+    id_match = @lesson_number_id ? table[:id].eq(@lesson_number_id) : nil
+    tokens = @words.map { |word| "#{word}:*" }.join(" & ")
+    return scope.none if tokens.empty? && id_match.nil?
+
+    if tokens.empty?
+      priority = Arel::Nodes::Case.new.when(id_match).then(0).else(2)
+      rank = Arel.sql("0.0::real")
+      return scope.where(id_match).reorder(priority.asc, rank.desc, table[:id].asc)
+    end
+
+    columns = FIELDS.fetch("lessons").map { |column| function("coalesce", table[column], quoted("")) }
+    document = columns.reduce { |left, right| Arel::Nodes::InfixOperation.new("||", Arel::Nodes::InfixOperation.new("||", left, quoted(" ")), right) }
+    vector = function("to_tsvector", quoted("simple"), document)
+    tsquery = function("to_tsquery", quoted("simple"), quoted(tokens))
+    exact_title = function("lower", table[:title]).eq(@query.downcase.delete_prefix("@"))
+    ts_predicate = Arel::Nodes::InfixOperation.new("@@", vector, tsquery)
+    predicate = id_match ? id_match.or(ts_predicate) : ts_predicate
+
+    priority = Arel::Nodes::Case.new
+    priority = priority.when(id_match).then(0) if id_match
+    priority = priority.when(exact_title).then(1).else(2)
+    rank = function("ts_rank", vector, tsquery)
+    scope.where(predicate).reorder(priority.asc, rank.desc, table[:id].asc)
+  end
+
+  def parse_lesson_number(value)
+    match = value.match(/\A(?:lesson\s+#?|lesson\s+|#)?(\d+)\z/i)
+    return nil unless match
+
+    parsed = match[1].to_i
+    parsed.positive? && parsed <= MAX_POSTGRES_BIGINT ? parsed : nil
   end
 
   def function(name, *arguments)
@@ -182,7 +219,7 @@ class RecordSearch
 
   def learning
     mods = viewer_admin? ? school_rows(CurriculumModule) : CurriculumModule.where(curriculum_id: @curriculum_ids)
-    add("lesson", matched(Lesson.where(module_id: mods.select(:id)).includes(:curriculum_module), "title")) do |r|
+    add("lesson", matched_lessons(school_rows(Lesson).where(module_id: mods.select(:id)).includes(:curriculum_module))) do |r|
       access = lesson_access(r)
       next unless access.allowed?
 

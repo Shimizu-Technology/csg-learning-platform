@@ -1,6 +1,8 @@
 import { useId, useState } from 'react'
 import { ChevronDown, Search } from 'lucide-react'
 import type { components } from '../../types/api.generated'
+import { lessonMatchesSearchQuery, parseLessonNumberQuery } from '../../lib/lessonTitle'
+import { LessonTitle } from '../shared/LessonTitle'
 import { Button } from '../ui/Button'
 
 type LessonOption = components['schemas']['RecordingLessonOption']
@@ -26,7 +28,7 @@ export function RecordingLessonPicker({ options, error, loadOptions, recordedDat
   const searchId = useId()
   const [search, setSearch] = useState('')
   const [suggestedDate, setSuggestedDate] = useState<string | null>(null)
-  const query = search.trim().toLowerCase()
+  const exactId = parseLessonNumberQuery(search)
   const suggested = new Set(options?.filter((lesson) => suggestionMatches(lesson, recordedDate)).map((lesson) => lesson.id))
   const showSuggested = suggestedDate === recordedDate && suggested.size > 0
   const selected = new Set(value)
@@ -34,10 +36,24 @@ export function RecordingLessonPicker({ options, error, loadOptions, recordedDat
 
   for (const lesson of options ?? []) {
     if (showSuggested && !suggested.has(lesson.id)) continue
-    if (query && !`${lesson.title} ${lesson.module_name}`.toLowerCase().includes(query)) continue
+    if (search.trim() && !lessonMatchesSearchQuery(lesson, search, lesson.module_name)) continue
     const group = groups.get(lesson.module_id)
     if (group) group.push(lesson)
     else groups.set(lesson.module_id, [lesson])
+  }
+
+  const orderedGroups = [...groups]
+  if (exactId !== null) {
+    const groupIndex = orderedGroups.findIndex(([, lessons]) => lessons.some((lesson) => lesson.id === exactId))
+    if (groupIndex >= 0) {
+      const [exactGroup] = orderedGroups.splice(groupIndex, 1)
+      const lessonIndex = exactGroup[1].findIndex((lesson) => lesson.id === exactId)
+      if (lessonIndex > 0) {
+        const [exactLesson] = exactGroup[1].splice(lessonIndex, 1)
+        exactGroup[1].unshift(exactLesson)
+      }
+      orderedGroups.unshift(exactGroup)
+    }
   }
 
   const unavailable = options && savedLessons.filter((lesson) => selected.has(lesson.id) && !options.some((option) => option.id === lesson.id))
@@ -65,24 +81,24 @@ export function RecordingLessonPicker({ options, error, loadOptions, recordedDat
             <label htmlFor={searchId} className="sr-only">Search lessons</label>
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-ink-muted" aria-hidden="true" />
-              <input id={searchId} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by lesson or module" className="app-control min-h-11 w-full pl-9 text-base sm:text-sm" />
+              <input id={searchId} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by lesson, number or module" className="app-control min-h-11 w-full pl-9 text-base sm:text-sm" />
             </div>
             {suggested.size > 0 && (
               <Button size="sm" variant={showSuggested ? 'secondary' : 'quiet'} aria-pressed={showSuggested} onClick={() => setSuggestedDate(showSuggested ? null : recordedDate)}>
                 Suggested for this week
               </Button>
             )}
-            {groups.size === 0 ? (
+            {orderedGroups.length === 0 ? (
               <p className="px-1 py-2 text-sm text-ink-muted">{options.length ? 'No matching lessons.' : 'There are no active lessons in this curriculum.'}</p>
             ) : (
               <div className="max-h-60 space-y-3 overflow-y-auto overscroll-contain rounded-lg border border-line p-2">
-                {[...groups].map(([id, lessons]) => (
+                {orderedGroups.map(([id, lessons]) => (
                   <fieldset key={id} className="min-w-0">
                     <legend className="px-2 text-xs font-semibold text-ink-muted [overflow-wrap:anywhere]">{lessons[0].module_name}</legend>
                     {lessons.map((lesson) => (
                       <label key={lesson.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-sm text-ink hover:bg-surface-sunken has-checked:bg-surface-sunken">
                         <input type="checkbox" checked={selected.has(lesson.id)} onChange={() => toggle(lesson.id)} className="size-5 shrink-0 accent-action-primary" />
-                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{lesson.title}</span>
+                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></span>
                         {lesson.week && <span className="shrink-0 text-xs text-ink-muted">Week {lesson.week}</span>}
                       </label>
                     ))}
@@ -96,7 +112,7 @@ export function RecordingLessonPicker({ options, error, loadOptions, recordedDat
                 {unavailable?.map((lesson) => (
                   <label key={lesson.id} className="flex min-h-11 cursor-pointer items-center gap-3 px-2 text-sm text-ink">
                     <input type="checkbox" checked onChange={() => toggle(lesson.id)} className="size-5 shrink-0 accent-action-primary" />
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{lesson.title} (unavailable)</span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle> (unavailable)</span>
                   </label>
                 ))}
               </div>

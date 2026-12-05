@@ -16,9 +16,11 @@ import { CourseCompletionCards } from './CourseCompletionCards'
 import { PersonActions } from './PersonActions'
 import { Button, LinkButton } from '../ui/Button'
 import { Modal } from '../shared/Modal'
+import { LessonTitle } from '../shared/LessonTitle'
 import { RecordLink } from '../shared/RecordLink'
 import { StatusIcon } from '../shared/StatusBadge'
 import { LearningObjectivesPanel } from '../shared/LearningObjectivesPanel'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { PreviewLink } from '../../contexts/PreviewNavigationContext'
 
 export function LessonExperience({
@@ -107,7 +109,13 @@ export function LessonExperience({
   const isLibrary = outline?.mode === 'library'
   const submissionDeadline = !isLibrary ? formatSubmissionDeadline(lesson.submission_window) : null
   const section = outline?.mode === 'program' ? group?.label : module ? `Section ${module.number}` : undefined
-  const nextLabel = navigation?.next_redo ? `Redo: ${next?.title}` : navigation?.next_module ? `Start next module: ${next?.title}` : `Next: ${next?.title}`
+  const nextLabel = next
+    ? navigation?.next_redo
+      ? `Redo: ${formatLessonTitle(next.id, next.title)}`
+      : navigation?.next_module
+        ? `Start next module: ${formatLessonTitle(next.id, next.title)}`
+        : `Next: ${formatLessonTitle(next.id, next.title)}`
+    : ''
 
   const completeAndContinue = !readOnly && !isLibrary && next && lesson.learner_status !== 'done'
     && navigation?.manual_block_ids.length
@@ -184,8 +192,8 @@ export function LessonExperience({
       cohortId={lesson.cohort_id}
       contextType="lesson"
       contextId={lesson.id}
-      contexts={[{ type: 'lesson', id: lesson.id, label: `Lesson: ${lesson.title}` }, ...lesson.content_blocks.filter(block => ['exercise', 'code_challenge', 'project', 'checkpoint'].includes(block.block_type) || helpRequests.some(request => request.cohort.id === lesson.cohort_id && request.context_type === 'exercise' && request.context_id === block.id)).map((block, index) => ({ type: 'exercise' as const, id: block.id, label: `Exercise ${index + 1}: ${block.title || 'Your answer'}` }))]}
-      contextLabel={lesson.title}
+      contexts={[{ type: 'lesson', id: lesson.id, label: `Lesson: ${formatLessonTitle(lesson.id, lesson.title)}` }, ...lesson.content_blocks.filter(block => ['exercise', 'code_challenge', 'project', 'checkpoint'].includes(block.block_type) || helpRequests.some(request => request.cohort.id === lesson.cohort_id && request.context_type === 'exercise' && request.context_id === block.id)).map((block, index) => ({ type: 'exercise' as const, id: block.id, label: `Exercise ${index + 1}: ${block.title || 'Your answer'}` }))]}
+      contextLabel={formatLessonTitle(lesson.id, lesson.title)}
       contextPath={`${window.location.origin}${paths.lesson(lesson.id)}`}
       requests={helpRequests}
       requestsLoading={helpRequestsLoading}
@@ -249,11 +257,11 @@ export function LessonExperience({
                         className="flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink hover:bg-surface-hover aria-[current=page]:bg-surface-selected aria-[current=page]:font-bold"
                       >
                         {outline.mode !== 'library' && <StatusIcon status={entry.status} />}
-                        <span className="min-w-0 [overflow-wrap:anywhere]">{entry.title}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]"><LessonTitle id={entry.id}>{entry.title}</LessonTitle></span>
                       </PreviewLink>
                     ) : (
                       <span className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm text-ink-muted">
-                        {entry.title} · Not open yet
+                        <LessonTitle id={entry.id}>{entry.title}</LessonTitle> · Not open yet
                       </span>
                     )}
                   </li>
@@ -312,10 +320,10 @@ export function LessonExperience({
         <div>
           <p className="text-sm font-semibold text-ink-muted">
             {section}
-            {section && navigation ? ' · ' : ''}
-            {navigation && !isLibrary && `Lesson ${navigation.number} of ${navigation.total}`}
+            {section && navigation && !isLibrary ? ' · ' : ''}
+            {navigation && !isLibrary && `${navigation.number} of ${navigation.total} in this course`}
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-ink lg:text-3xl [overflow-wrap:anywhere]">{lesson.title}</h1>
+          <h1 className="mt-1 text-2xl font-bold text-ink lg:text-3xl [overflow-wrap:anywhere]"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></h1>
           <p className="mt-2 text-sm text-ink-secondary">
             {module && (
               <RecordLink
@@ -361,7 +369,7 @@ export function LessonExperience({
         {navigation?.previous && (
           <LinkButton size="sm" variant="quiet" state={backState} to={paths.lesson(navigation.previous.id)} className="mr-auto min-w-0 max-w-[45%]">
             <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="sr-only lg:not-sr-only lg:truncate">Previous: {navigation.previous.title}</span>
+            <span className="sr-only lg:not-sr-only lg:truncate">Previous: <LessonTitle id={navigation.previous.id}>{navigation.previous.title}</LessonTitle></span>
           </LinkButton>
         )}
         {!readOnly && Boolean(navigation?.manual_block_ids.length) && (

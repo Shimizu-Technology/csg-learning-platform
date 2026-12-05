@@ -26,6 +26,8 @@ import {
 import { api } from '../../lib/api'
 import { useStaffResource } from '../../lib/useStaffResource'
 import { LoadError } from '../../components/shared/LoadError'
+import { LessonTitle } from '../../components/shared/LessonTitle'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import {
   cohortModuleGradingPath,
   cohortPath,
@@ -625,8 +627,8 @@ export function Grading() {
                         </span>
                         {sub.submission_window?.submissions_close_at && <span className="col-span-2 text-xs text-ink-muted">Deadline · <ViewerTimeText value={formatViewerDateTime(sub.submission_window.submissions_close_at)} /></span>}
                         {sub.extensions?.map((extension) => <span key={extension.id} className="col-span-2 text-xs text-warning-ink [overflow-wrap:anywhere]">Extension · {extension.reason}</span>)}
-                        <span className="col-span-2 truncate text-[13px] text-ink-secondary" title={where}>
-                          {where}{sub.num_submissions > 1 ? ` · attempt ${sub.num_submissions}` : ''}
+                        <span className="col-span-2 truncate text-[13px] text-ink-secondary" title={formatLessonTitle(sub.lesson_id, where)}>
+                          <LessonTitle id={sub.lesson_id}>{where}</LessonTitle>{sub.num_submissions > 1 ? ` · attempt ${sub.num_submissions}` : ''}
                         </span>
                         {context && <span className="col-span-2 truncate text-xs text-ink-muted">{context}</span>}
                         {suggestionBadge && rowSuggestion && (
@@ -687,10 +689,11 @@ export function Grading() {
                 breadcrumb={[
                   ...(reviewCohortLabel && reviewCohortId ? [{ label: reviewCohortLabel, to: cohortPath(reviewCohortId) }] : []),
                   ...(reviewStudentLabel ? [{ label: reviewStudentLabel, to: reviewCohortId ? cohortStudentPath(reviewCohortId, current.user_id) : null }] : []),
-                  ...(reviewLessonLabel ? [{ label: reviewLessonLabel, to: current.lesson_id ? recordPath({ type: 'lesson', id: current.lesson_id, cohortId: reviewCohortId }, { viewer, returnTo: here }) : null }] : []),
+                  ...(reviewLessonLabel ? [{ label: formatLessonTitle(current.lesson_id, reviewLessonLabel), to: current.lesson_id ? recordPath({ type: 'lesson', id: current.lesson_id, cohortId: reviewCohortId }, { viewer, returnTo: here }) : null }] : []),
                 ]}
                 type={<span className="tabular-nums">Submission #{current.id} · attempt {current.num_submissions}</span>}
-                title={current.lesson_title}
+                title={<LessonTitle id={current.lesson_id}>{current.lesson_title}</LessonTitle>}
+                titleText={formatLessonTitle(current.lesson_id, current.lesson_title)}
                 status={current.grade === null && currentIsLatest
                   ? queueItem?.review_sla?.overdue === true
                     ? <PastReviewTargetBadge />

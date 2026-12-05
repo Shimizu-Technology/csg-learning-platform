@@ -429,7 +429,7 @@ describe('block lesson editor', () => {
     window.sessionStorage.clear()
     await mount('/admin/lessons/2/edit', null)
     const crumbs = Array.from(container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Breadcrumb"] a')).map((link) => [link.textContent, link.getAttribute('href')])
-    expect(crumbs).toEqual([['Synthetic Web Lab', '/admin/curricula/1'], ['JavaScript basics', '/admin/modules/3'], ['Make decisions', '/admin/lessons/2']])
+    expect(crumbs).toEqual([['Synthetic Web Lab', '/admin/curricula/1'], ['JavaScript basics', '/admin/modules/3'], ['2 · Make decisions', '/admin/lessons/2']])
     const back = container.querySelector<HTMLAnchorElement>('header a[data-back-link]')!
     expect(back.getAttribute('aria-label')).toBe('Back to lesson')
     await click(back)

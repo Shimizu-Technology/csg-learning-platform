@@ -23,6 +23,8 @@ import { PlatformByline } from '../../components/brand/PlatformByline'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import type { CohortStudent, CohortStudentView as CohortStudentViewData, StudentProgressResponse } from '../../types/api'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { LessonTitle } from '../../components/shared/LessonTitle'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { Dashboard } from '../student/Dashboard'
 import { Materials } from '../student/Materials'
@@ -399,7 +401,7 @@ function PreviewModule({ moduleId, data }: { moduleId: number; data: CohortStude
   const base = cohortStudentViewPath(data.cohort.id)
   const back = `${base}/materials${location.search}`
   if (!module) return <EmptyState icon={BookOpenText} title="Module not assigned" description="This module is not assigned to this student." action={<LinkButton to={back} variant="secondary">Back to Learn</LinkButton>} />
-  return <section className="space-y-5"><RecordHeader back={{ to: back, label: 'Back to Learn', fallback: true }} type="Module" title={module.name} copyPath={false} /><div className="app-surface divide-y divide-line">{module.lessons.map(lesson => <div key={lesson.id} className="p-4">{lesson.available ? <PreviewLink to={`/lessons/${lesson.id}`} className="app-link inline-flex min-h-11 items-center">{lesson.title}</PreviewLink> : <p className="py-3 text-ink-muted">{lesson.title} · Not open yet</p>}</div>)}</div></section>
+  return <section className="space-y-5"><RecordHeader back={{ to: back, label: 'Back to Learn', fallback: true }} type="Module" title={module.name} copyPath={false} /><div className="app-surface divide-y divide-line">{module.lessons.map(lesson => <div key={lesson.id} className="p-4">{lesson.available ? <PreviewLink to={`/lessons/${lesson.id}`} className="app-link inline-flex min-h-11 items-center"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></PreviewLink> : <p className="py-3 text-ink-muted"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle> · Not open yet</p>}</div>)}</div></section>
 }
 
 function ResourcesPreview({ data }: { data: CohortStudentViewData }) {
@@ -582,9 +584,10 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
     <section className="space-y-5">
       <RecordHeader
         back={{ to: `${base}/materials${studentQuery}`, label: 'Back to Learn', fallback: true }}
-        breadcrumb={learnerBreadcrumb({ cohort: { label: data.cohort.name, to: `${base}${studentQuery}` }, learn: `${base}/materials${studentQuery}`, module: module?.name ? { label: module.name } : null, lesson: lesson.title })}
+        breadcrumb={learnerBreadcrumb({ cohort: { label: data.cohort.name, to: `${base}${studentQuery}` }, learn: `${base}/materials${studentQuery}`, module: module?.name ? { label: module.name } : null, lesson: formatLessonTitle(lessonId, lesson.title) })}
         type={<>Lesson{module?.name ? <> · {module.name}</> : null}</>}
-        title={lesson.title}
+        title={<LessonTitle id={lessonId}>{lesson.title}</LessonTitle>}
+        titleText={formatLessonTitle(lessonId, lesson.title)}
         copyPath={false}
       />
       {lesson.content_blocks.map((block) => <ContentBlockRenderer key={block.id} block={block} readOnly />)}

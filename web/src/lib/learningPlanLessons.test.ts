@@ -14,6 +14,14 @@ describe('matchesQuery', () => {
   it('ignores case and accents', () => {
     expect(matchesQuery(lesson(5, 'Café menus', 1), 'cafe MENU')).toBe(true)
   })
+  it('matches lesson numbers in 218, #218, and lesson 218 formats', () => {
+    const target = lesson(218, 'Create the Organizer React Client', 4)
+    expect(matchesQuery(target, '218')).toBe(true)
+    expect(matchesQuery(target, '#218')).toBe(true)
+    expect(matchesQuery(target, 'lesson 218')).toBe(true)
+    expect(matchesQuery(target, 'Lesson #218')).toBe(true)
+    expect(matchesQuery(target, '219')).toBe(false)
+  })
 })
 
 describe('groupPlanLessons', () => {
@@ -23,5 +31,18 @@ describe('groupPlanLessons', () => {
     expect(react.remaining.map((item) => item.id)).toEqual([3])
     expect(react.weeks).toEqual([{ week: 2, lessons: [lessons[2]] }])
     expect(node.weeks).toEqual([])
+  })
+  it('ranks an exact lesson-id match first across modules and weeks', () => {
+    const lessons = [
+      lesson(10, 'Notes for 218', 1, { module_id: 1, module_name: 'Intro' }),
+      lesson(11, 'Review 218', 1, { module_id: 2, module_name: 'React' }),
+      lesson(218, 'Create the Organizer React Client', 2, { module_id: 2, module_name: 'React' }),
+    ]
+    for (const q of ['218', '#218', 'lesson 218']) {
+      const grouped = groupPlanLessons(lessons, { query: q })
+      expect(grouped[0].id).toBe(2)
+      expect(grouped[0].weeks[0].week).toBe(2)
+      expect(grouped[0].weeks[0].lessons[0].id).toBe(218)
+    }
   })
 })

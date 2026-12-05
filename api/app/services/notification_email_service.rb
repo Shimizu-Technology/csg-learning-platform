@@ -472,7 +472,7 @@ class NotificationEmailService
 
     # Each lesson opens in this cohort (L-3.7). Absolute, so it works from any mail client.
     def daily_unlock_lesson_item(lesson, cohort, school_slug:)
-      %(<li style="margin-bottom: 8px;"><a href="#{h(daily_unlock_lesson_url(lesson, cohort, school_slug: school_slug))}" target="_blank" style="color: #9c292b; font-weight: 600; text-decoration: underline;">#{h(lesson.title)}</a></li>)
+      %(<li style="margin-bottom: 8px;"><a href="#{h(daily_unlock_lesson_url(lesson, cohort, school_slug: school_slug))}" target="_blank" style="color: #9c292b; font-weight: 600; text-decoration: underline;">#{h(lesson.numbered_title)}</a></li>)
     end
 
     def daily_unlock_html(user:, cohort:, lesson_list:, count:, school_brand: brand(user))

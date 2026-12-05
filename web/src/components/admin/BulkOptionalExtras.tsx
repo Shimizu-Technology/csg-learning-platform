@@ -6,6 +6,7 @@ import { useToast } from '../../contexts/ToastContext'
 import { Modal } from '../shared/Modal'
 import { Button } from '../ui/Button'
 import { RecordLink } from '../shared/RecordLink'
+import { LessonTitle } from '../shared/LessonTitle'
 
 const FILTERS: Array<{ value: OptionalExtrasFilter; label: string; description: string }> = [
   { value: 'class_recordings', label: 'Class recordings', description: 'Videos added with a link, such as a recorded class.' },
@@ -153,7 +154,7 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
           <ul aria-label={applied ? 'Videos now optional' : 'Videos that will become optional'} className="max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line">
             {preview.lessons.map((lesson) => (
               <li key={lesson.id} className="px-3 py-2 text-sm">
-                <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" touchTarget className="font-semibold [overflow-wrap:anywhere]">{lesson.title}</RecordLink>
+                <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" touchTarget className="font-semibold [overflow-wrap:anywhere]"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></RecordLink>
                 <p className="text-xs text-ink-muted [overflow-wrap:anywhere]">
                   {!moduleId && <><RecordLink record={{ type: 'module', id: lesson.module.id }} variant="plain" className="font-normal text-ink-muted">{lesson.module.name}</RecordLink>{' · '}</>}
                   {lesson.blocks.map((block) => block.title || 'Untitled video').join(', ')}
@@ -177,7 +178,7 @@ function BulkOptionalExtrasDialog({ curriculumId, moduleId, scope, onClose }: { 
             <ul className="mt-1 space-y-1">
               {preview.skipped.map((lesson) => (
                 <li key={lesson.id} className="[overflow-wrap:anywhere]">
-                  <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" className="font-bold text-warning-ink">{lesson.title}</RecordLink>: {lesson.reason}
+                  <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" className="font-bold text-warning-ink"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></RecordLink>: {lesson.reason}
                 </li>
               ))}
             </ul>

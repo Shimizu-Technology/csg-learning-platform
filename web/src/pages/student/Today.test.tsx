@@ -126,7 +126,7 @@ it('with the switch on, Today has one primary action, Needs you with quoted feed
 
   const hero = container.querySelector('[data-region="next-action"]')!
   expect(hero.textContent).toContain('Loops and Iteration')
-  expect(hero.textContent).toContain('JavaScript Foundations · Week 10 · Lesson 4 of 5 · 155 of 243 lessons')
+  expect(hero.textContent).toContain('JavaScript Foundations · Week 10 · 4 of 5 in this module · 155 of 243 lessons')
   // S-11: one primary action on the page.
   const primaries = [...container.querySelectorAll('a, button')].filter((element) => element.className.includes('bg-action-primary'))
   expect(primaries.map((element) => element.textContent)).toEqual(['Continue', 'Join'])
@@ -249,7 +249,7 @@ it('an agreed plan shows who agreed it, five of its lessons, Show all in place a
   await act(async () => { showAll.click() })
   expect(showAll.getAttribute('aria-expanded')).toBe('true')
   expect(hero.querySelectorAll('ol li')).toHaveLength(14)
-  expect(hero.querySelector('a[aria-label="Continue with Loops and Iteration"]')?.getAttribute('href')).toBe('/lessons/404?cohort_id=9')
+  expect(hero.querySelector('a[aria-label="Continue with 404 · Loops and Iteration"]')?.getAttribute('href')).toBe('/lessons/404?cohort_id=9')
   expect(hero.textContent).toContain('Ask Audreana to change it')
 })
 
@@ -382,7 +382,7 @@ it('first run replaces both the hero and purchase Start here with one enrollment
   expect(text()).not.toContain('Got it, let’s start')
   expect(text()).toContain('Dec 26')
   expect(text()).not.toContain('PM ChST')
-  expect(container.querySelector('a[href="/lessons/404?cohort_id=9"]')?.textContent).toContain('Start Loops')
+  expect(container.querySelector('a[href="/lessons/404?cohort_id=9"]')?.textContent).toContain('Start 404 · Loops')
   expect(text()).toContain('Ask a question')
   const dismiss = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Dismiss welcome')!
   await act(async () => dismiss.click())

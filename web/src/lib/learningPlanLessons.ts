@@ -1,4 +1,5 @@
 import type { LearningPlanEditorLesson } from '../types/api'
+import { parseLessonNumberQuery } from './lessonTitle'
 
 /** Lessons of one week (or, for self-paced courses, the whole module) in course order. */
 export interface PlanLessonWeek {
@@ -20,18 +21,20 @@ export const isFinished = (lesson: LearningPlanEditorLesson) => lesson.completed
 const normalize = (value: string) => value.toLocaleLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').trim()
 
 /**
- * Matches every word of the query against the lesson title and module. "week 3"
- * (or "wk 3") means exactly week 3, not every lesson with a 3 in its name.
+ * Matches every word of the query against the lesson number, title, and module.
+ * Supports "218", "#218", "lesson 218", and "week 3" (or "wk 3").
  */
 export function matchesQuery(lesson: LearningPlanEditorLesson, query: string) {
+  const numberId = parseLessonNumberQuery(query)
+  if (numberId !== null && lesson.id === numberId) return true
   let text = normalize(query)
   const week = text.match(/\b(?:week|wk)\s*(\d+)\b/)
   if (week) {
     if (lesson.week !== Number(week[1])) return false
     text = text.replace(week[0], ' ')
   }
-  const words = text.split(/\s+/).filter(Boolean)
-  const haystack = normalize(`${lesson.title} ${lesson.module_name}`)
+  const words = text.split(/\s+/).filter(Boolean).map((word) => word.replace(/^#(?=\d+$)/, ''))
+  const haystack = normalize(`${lesson.id} ${lesson.title} ${lesson.module_name}`)
   return words.every((word) => haystack.includes(word))
 }
 
@@ -40,6 +43,7 @@ export function matchesQuery(lesson: LearningPlanEditorLesson, query: string) {
  * `placed` holds lessons the plan already uses, so they never count as remaining.
  * Lessons hidden by the search or the finished filter drop out of the groups,
  * but a module's remaining count covers the whole module.
+ * When the query is a lesson number, an exact-id match is ranked first.
  */
 export function groupPlanLessons(
   lessons: LearningPlanEditorLesson[],
@@ -59,6 +63,24 @@ export function groupPlanLessons(
     const last = mod.weeks.at(-1)
     if (last && last.week === lesson.week) last.lessons.push(lesson)
     else mod.weeks.push({ week: lesson.week, lessons: [lesson] })
+  }
+  const exactId = parseLessonNumberQuery(query)
+  if (exactId !== null) {
+    const modIndex = modules.findIndex((mod) => mod.weeks.some((week) => week.lessons.some((lesson) => lesson.id === exactId)))
+    if (modIndex >= 0) {
+      const [exactMod] = modules.splice(modIndex, 1)
+      const weekIndex = exactMod.weeks.findIndex((week) => week.lessons.some((lesson) => lesson.id === exactId))
+      if (weekIndex >= 0) {
+        const [exactWeek] = exactMod.weeks.splice(weekIndex, 1)
+        const lessonIndex = exactWeek.lessons.findIndex((lesson) => lesson.id === exactId)
+        if (lessonIndex > 0) {
+          const [exactLesson] = exactWeek.lessons.splice(lessonIndex, 1)
+          exactWeek.lessons.unshift(exactLesson)
+        }
+        exactMod.weeks.unshift(exactWeek)
+      }
+      modules.unshift(exactMod)
+    }
   }
   return modules
 }

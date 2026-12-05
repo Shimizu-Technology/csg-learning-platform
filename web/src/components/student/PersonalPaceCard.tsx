@@ -6,6 +6,7 @@ import { formatShortDate } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Collapse } from '../ui/Motion'
+import { LessonTitle } from '../shared/LessonTitle'
 import type { PersonalPace } from '../../types/api'
 
 /*
@@ -148,7 +149,7 @@ function MilestoneLesson({ lesson }: { lesson: NonNullable<PersonalPace['next_mi
       {finished
         ? <CheckCircle2 className="h-4 w-4 shrink-0 text-success-ink" aria-label={lesson.status === 'done' ? 'Done' : 'Waiting for review'} />
         : <span className="h-4 w-4 shrink-0 rounded-full border-2 border-line-strong" aria-hidden="true" />}
-      <span className={`min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere] ${finished ? 'text-ink-muted' : 'text-ink'}`}>{lesson.title}</span>
+      <span className={`min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere] ${finished ? 'text-ink-muted' : 'text-ink'}`}><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></span>
       {lesson.status === 'redo' && <Badge tone="warning">Redo</Badge>}
       {!lesson.available && <Lock className="h-4 w-4 shrink-0 text-ink-muted" aria-label="Not open yet" />}
       {lesson.available && !finished && <ArrowRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />}

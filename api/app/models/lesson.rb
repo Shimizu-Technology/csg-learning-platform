@@ -71,6 +71,14 @@ class Lesson < ApplicationRecord
     archived_at.present?
   end
 
+  def numbered_title
+    label = title.to_s.strip
+    return id.to_s if label.blank?
+    return label if id.blank?
+
+    "#{id} · #{label}"
+  end
+
   def draft?
     !published?
   end

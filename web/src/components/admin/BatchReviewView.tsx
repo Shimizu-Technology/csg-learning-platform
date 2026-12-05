@@ -18,6 +18,7 @@ import { codeChecksSummary, failedCodeChecks, runCodeChecks, type CodeChecksRun 
 import { activeRunnerChecks, codeRunnerLanguageFromEditor, normalizeCodeRunnerConfig } from '../../lib/codeRunner'
 import { canSelectSuggestedGrade, gradeSuggestionQueueBadge, suggestedPassingGrade } from '../../lib/gradeSuggestion'
 import { gradeLabel } from '../../lib/glossary'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { waitingLabel, waitingTooLong } from '../../lib/gradingQueue'
 import { sanitizeUrl } from '../../lib/sanitizeUrl'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -434,11 +435,11 @@ export function BatchReviewView({ cohortId, moduleId, lessonId, contentBlockId, 
             >
               {!exercise && <option value="">No exercises waiting</option>}
               {exercise && !data.exercises.some((option) => option.content_block_id === exercise.content_block_id) && (
-                <option value={exercise.content_block_id}>{exercise.lesson_title} · {exercise.title} ({exercise.waiting})</option>
+                <option value={exercise.content_block_id}>{formatLessonTitle(exercise.lesson_id, exercise.lesson_title)} · {exercise.title} ({exercise.waiting})</option>
               )}
               {data.exercises.map((option) => (
                 <option key={option.content_block_id} value={option.content_block_id}>
-                  {option.module_name} · {option.lesson_title}{option.title !== option.lesson_title ? ` · ${option.title}` : ''} ({option.waiting})
+                  {option.module_name} · {formatLessonTitle(option.lesson_id, option.lesson_title)}{option.title !== option.lesson_title ? ` · ${option.title}` : ''} ({option.waiting})
                 </option>
               ))}
             </select>

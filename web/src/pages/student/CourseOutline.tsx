@@ -16,9 +16,11 @@ import { listLinkState, shouldRestoreList, useListScrollMemory } from '../../lib
 import { urlParsers, useUrlSearch, useUrlState } from '../../lib/useUrlState'
 import { useLearnerPaths } from '../../lib/useRecordPath'
 import { EmptyState } from '../../components/shared/EmptyState'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { StatusIcon } from '../../components/shared/StatusBadge'
+import { lessonMatchesSearchQuery, parseLessonNumberQuery } from '../../lib/lessonTitle'
 import { Badge } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { Collapse } from '../../components/ui/Motion'
@@ -145,16 +147,27 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
 
   const visible = useMemo(() => {
     if (!outline) return null
-    const q = query.trim().toLowerCase()
+    const q = query.trim()
     const matches = (lesson: CourseOutlineLesson, moduleName: string) => {
       if (show === 'todo' && !lesson.todo) return false
       if (show === 'redo' && lesson.status !== 'redo') return false
-      return !q || lesson.title.toLowerCase().includes(q) || moduleName.toLowerCase().includes(q)
+      return !q || lessonMatchesSearchQuery(lesson, q, moduleName)
     }
     const modules = outline.modules.map((mod) => ({
       ...mod,
       groups: mod.groups.map((group) => ({ ...group, lessons: group.lessons.filter((lesson) => matches(lesson, mod.name)) })).filter((group) => group.lessons.length > 0),
     })).filter((mod) => mod.groups.length > 0)
+    const lessonNumber = parseLessonNumberQuery(q)
+    if (lessonNumber !== null) {
+      const hasMatch = (group: CourseOutlineGroup) => group.lessons.some((lesson) => lesson.id === lessonNumber)
+      modules.sort((a, b) => Number(b.groups.some(hasMatch)) - Number(a.groups.some(hasMatch)))
+      for (const mod of modules) {
+        mod.groups.sort((a, b) => Number(hasMatch(b)) - Number(hasMatch(a)))
+        for (const group of mod.groups) {
+          group.lessons.sort((a, b) => Number(b.id === lessonNumber) - Number(a.id === lessonNumber))
+        }
+      }
+    }
     return { modules, narrowed: Boolean(q) || show !== 'all' }
   }, [outline, query, show])
 
@@ -196,8 +209,8 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
           <div className="flex min-h-14 items-center gap-3 rounded-2xl border border-line bg-surface-raised/95 px-3 py-2 shadow-raised backdrop-blur sm:px-4" data-testid="continue-bar">
             <PlayCircle className="h-5 w-5 shrink-0 text-primary-ink" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-ink-muted">Continue{selfPaced ? <span className="tabular-nums"> · lesson {next.number} of {outline.lesson_count}</span> : null}</p>
-              <p className="truncate text-sm font-bold text-ink">{next.title}</p>
+              <p className="text-xs font-bold text-ink-muted">Continue{selfPaced ? <span className="tabular-nums"> · {next.number} of {outline.lesson_count} in this course</span> : null}</p>
+              <p className="truncate text-sm font-bold text-ink"><LessonTitle id={next.id}>{next.title}</LessonTitle></p>
             </div>
             <LinkButton to={lessonPath(next)} state={lessonLinkState} size="sm" className="shrink-0">Open<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
           </div>
@@ -267,7 +280,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
                     return (
                       <div key={group.key} className={index > 0 ? 'border-t border-line' : ''}>
                         <GroupTrigger library={library} expanded={expanded} onToggle={() => toggleGroup(group.key)} controls={`learn-group-${group.key}`} disabled={visible.narrowed} group={group}
-                          title={<span className="font-bold text-ink">{group.label}</span>} />
+                          title={<span className="font-bold text-ink">{group.label?.replace(/ · lessons (\d+–\d+)$/, ' · positions $1 in this course')}</span>} />
                         <Collapse open={expanded} id={`learn-group-${group.key}`}>{rows}</Collapse>
                       </div>
                     )
@@ -307,7 +320,6 @@ function GroupTrigger({ expanded, onToggle, controls, disabled, title, group, li
 
 function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOutlineGroup; outline: Outline; lessonPath: (lesson: CourseOutlineLesson) => string; linkState: ReturnType<typeof listLinkState> }) {
   const library = outline.mode === 'library'
-  const selfPaced = outline.mode === 'self_paced'
   return (
     <ul className="divide-y divide-line border-t border-line">
       {group.lessons.map((lesson) => {
@@ -320,7 +332,6 @@ function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOu
         const meta = [kind.label, !library && statusText(lesson), !deadline && dueText(lesson), !lesson.required && 'Optional', current && 'Next up'].filter(Boolean).join(' · ')
         const body = (
           <>
-            {selfPaced && <span className="w-7 shrink-0 text-right text-xs font-bold tabular-nums text-ink-muted" aria-hidden="true">{lesson.number}</span>}
             {!library && (
               <span className={`flex h-6 w-6 shrink-0 items-center justify-center ${current ? 'text-primary-ink' : STATUS_INK[lesson.status]}`}>
                 <StatusIcon status={lesson.status} className="h-[18px] w-[18px]" />
@@ -329,7 +340,7 @@ function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOu
             )}
             <KindIcon className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
             <span className="min-w-0 flex-1">
-              <span data-lesson-title className="block line-clamp-2 text-[15px] font-semibold leading-5 text-ink [overflow-wrap:anywhere] sm:truncate">{lesson.title}</span>
+              <span data-lesson-title className="block line-clamp-2 text-[15px] font-semibold leading-5 text-ink [overflow-wrap:anywhere] sm:truncate"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></span>
               <span className="block truncate text-xs text-ink-muted">{meta}</span>
               {deadline && <span className="block text-xs text-ink-muted"><ViewerTimeText value={deadline} /></span>}
             </span>

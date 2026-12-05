@@ -3,6 +3,7 @@ import { ReturnOrigin } from '../../../contexts/PreviewNavigationContext'
 import { RecordHeader } from '../../../components/shared/RecordHeader'
 import { RelatedPanel, scrollToSection } from '../../../components/shared/RelatedPanel'
 import { RecordLink } from '../../../components/shared/RecordLink'
+import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { MarkdownText } from '../../../components/shared/MarkdownRenderer'
 import { Badge } from '../../../components/ui/Badge'
 import { LinkButton } from '../../../components/ui/Button'
@@ -85,7 +86,7 @@ function PlanPage({ detail }: { detail: LearningPlanDetail }) {
                 {milestone.lessons.map((lesson) => {
                   const status = lesson.status && lesson.status in LEARNER_STATUS ? LEARNER_STATUS[lesson.status as LearnerStatus] : null
                   return <li key={lesson.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-surface-sunken px-3 py-1.5 sm:min-h-0">
-                    <RecordLink record={{ type: 'lesson', id: lesson.id, cohortId: cohort.id }} variant="plain" touchTarget className="min-w-0 flex-1 text-sm">{lesson.title}</RecordLink>
+                    <RecordLink record={{ type: 'lesson', id: lesson.id, cohortId: cohort.id }} variant="plain" touchTarget className="min-w-0 flex-1 text-sm"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></RecordLink>
                     {lesson.module_name && lesson.module_id && <RecordLink record={{ type: 'module', id: lesson.module_id, cohortId: cohort.id }} variant="plain" className="text-xs font-normal text-ink-muted">{lesson.module_name}</RecordLink>}
                     {status ? <Badge tone={TONES[status.tone]}>{status.shortLabel}</Badge> : <Badge>No longer assigned</Badge>}
                   </li>

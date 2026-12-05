@@ -66,7 +66,7 @@ describe('My work', () => {
     expect(container.querySelectorAll('[data-work-status="redo"]')).toHaveLength(1)
     expect(container.textContent).toContain('Feedback for 1: return the string.')
     expect(container.textContent).toContain('reviewed by Audreana Synthetic')
-    expect([...container.querySelectorAll('a[href="/lessons/101?cohort_id=9#block-701"]')].map((link) => link.textContent)).toEqual(['Lesson 1', 'Open and resubmit'])
+    expect([...container.querySelectorAll('a[href="/lessons/101?cohort_id=9#block-701"]')].map((link) => link.textContent)).toEqual(['101 · Lesson 1', 'Open and resubmit'])
 
     await act(async () => { (container.querySelectorAll('[role="tab"]')[1] as HTMLButtonElement).click() })
     expect(container.querySelectorAll('[data-work-status="waiting"]')).toHaveLength(2)

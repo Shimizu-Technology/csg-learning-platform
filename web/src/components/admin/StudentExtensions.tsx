@@ -1,4 +1,5 @@
 import { QuietWindowWarning } from './QuietWindowWarning'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { api } from '../../lib/api'
 import { Button } from '../ui/Button'
@@ -119,7 +120,7 @@ export function StudentExtensions({ enrollmentId, cohortId, modules, onSaved }: 
             ...Array.from(new Set(mod.lessons.map((lesson) => Math.floor(lesson.release_day / 7) + 1))).map((week) =>
               <option key={`m${mod.id}-${week}`} value={`module:${mod.id}:${week}`}>{mod.name} · Week {week}</option>),
             ...mod.lessons.map((lesson) =>
-              <option key={`l${lesson.id}`} value={`lesson:${lesson.id}`}>{mod.name} · {lesson.title}</option>),
+              <option key={`l${lesson.id}`} value={`lesson:${lesson.id}`}>{mod.name} · {formatLessonTitle(lesson.id, lesson.title)}</option>),
           ])}
         </select>
       </label>

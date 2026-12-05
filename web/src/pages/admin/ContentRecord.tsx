@@ -6,7 +6,9 @@ import {
 } from 'lucide-react'
 import { ReturnOrigin } from '../../contexts/PreviewNavigationContext'
 import { RecordHeader } from '../../components/shared/RecordHeader'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 import { RelatedPanel, scrollToSection } from '../../components/shared/RelatedPanel'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
 import { EmptyState } from '../../components/shared/EmptyState'
@@ -114,11 +116,11 @@ function LessonPage({ usage }: { usage: LessonUsage }) {
       breadcrumb={[
         { label: usage.curriculum.name, to: curriculumPath(usage.curriculum.id) },
         { label: usage.module.name, to: moduleRecordPath(usage.module.id, focusId) },
-        { label: usage.title },
+        { label: formatLessonTitle(usage.id, usage.title) },
       ]}
       type={<span>Lesson · Week {usage.week}, {usage.day_name.slice(0, 3)} · {usage.required ? 'Required' : 'Optional'}</span>}
-      title={usage.title}
-      titleText={usage.title}
+      title={<LessonTitle id={usage.id}>{usage.title}</LessonTitle>}
+      titleText={formatLessonTitle(usage.id, usage.title)}
       status={usage.archived ? <Badge icon={<Archive className="h-3 w-3" aria-hidden="true" />}>Archived</Badge> : undefined}
       context={<>
         <RecordLink record={{ type: 'module', id: usage.module.id, cohortId: focusId }} variant="plain" touchTarget>{usage.module.name}</RecordLink>
@@ -293,7 +295,7 @@ function ModulePage({ usage }: { usage: ModuleUsage }) {
                 {usage.lessons.filter((lesson) => lesson.week === week).map((lesson) => (
                   <li key={lesson.id} className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 sm:px-5">
                     <span className="w-9 shrink-0 text-xs font-semibold text-ink-muted">{lesson.day_name.slice(0, 3)}</span>
-                    <RecordLink record={{ type: 'lesson', id: lesson.id, cohortId: focusId }} variant="plain" touchTarget className={`min-w-0 flex-1 font-semibold ${lesson.archived ? 'text-ink-muted' : ''}`}>{lesson.title}</RecordLink>
+                    <RecordLink record={{ type: 'lesson', id: lesson.id, cohortId: focusId }} variant="plain" touchTarget className={`min-w-0 flex-1 font-semibold ${lesson.archived ? 'text-ink-muted' : ''}`}><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></RecordLink>
                     {lesson.has_work && <Badge tone="neutral" icon={<Code2 className="h-3 w-3" aria-hidden="true" />}>{TERMS.exercise}</Badge>}
                     {!lesson.required && <Badge tone="neutral">Optional</Badge>}
                     {lesson.archived && <Badge icon={<Archive className="h-3 w-3" aria-hidden="true" />}>Archived</Badge>}
@@ -327,7 +329,7 @@ function LessonRefs({ lessons }: { lessons: UsageLessonRef[] }) {
     <ul className="flex flex-wrap gap-x-3 gap-y-1">
       {lessons.map((lesson) => (
         <li key={lesson.id} className="min-w-0 text-sm">
-          <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" touchTarget className={lesson.archived ? 'text-ink-muted' : ''}>{lesson.title}</RecordLink>
+          <RecordLink record={{ type: 'lesson', id: lesson.id }} variant="plain" touchTarget className={lesson.archived ? 'text-ink-muted' : ''}><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></RecordLink>
           {lesson.archived && <span className="ml-1 text-xs text-ink-muted">(archived)</span>}
         </li>
       ))}

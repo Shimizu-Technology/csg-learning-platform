@@ -18,17 +18,20 @@ import {
 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { lockBodyScroll } from '../../lib/bodyScrollLock'
+import { parseLessonNumberQuery } from '../../lib/lessonTitle'
 import { searchDestinationPath } from '../../lib/searchDestination'
 import { shellNavigation } from '../../lib/shellNavigation'
 import { cohortPath } from '../../lib/routes'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { IconButton } from '../ui/Button'
+import { LessonTitle } from './LessonTitle'
 
 interface CommandPaletteProps { open: boolean; isStaff: boolean; onClose: () => void }
 type CategoryFilter = 'all' | 'files' | 'learning' | 'messages' | 'people' | 'pages'
 interface Item {
   id: string
+  recordId?: string
   label: string
   detail: string
   path: string
@@ -188,6 +191,7 @@ export function CommandPalette({ open, isStaff, onClose }: CommandPaletteProps) 
       const response = await api.searchEverything(r.query)
       return (response.data?.groups || []).flatMap(group => group.results.map(record => ({
         id: `${group.type}-${record.id}`,
+        recordId: record.id,
         query: r.query,
         label: record.title,
         detail: record.snippet,
@@ -211,15 +215,17 @@ export function CommandPalette({ open, isStaff, onClose }: CommandPaletteProps) 
   }, [open, storageKey, isStaff, user?.is_admin])
 
   useEffect(() => {
-    if (!open || query.trim().length < 2) { setPartial(false); setRecords([]); setError(''); setLoading(false); return }
+    const trimmed = query.trim()
+    if (!open || (trimmed.length < 2 && parseLessonNumberQuery(trimmed) === null)) { setPartial(false); setRecords([]); setError(''); setLoading(false); return }
     let active = true
     setPartial(false); setRecords([]); setLoading(true); setError('')
     const timer = window.setTimeout(() => {
-      void api.searchEverything(query.trim()).then(response => {
+      void api.searchEverything(trimmed).then(response => {
         if (!active) return
         setRecords((response.data?.groups || []).flatMap(group => group.results.map(record => ({
           id: `${group.type}-${record.id}`,
-          query: query.trim(),
+          recordId: record.id,
+          query: trimmed,
           label: record.title,
           detail: record.snippet,
           path: searchDestinationPath(record.destination, { is_staff: isStaff, is_admin: Boolean(user?.is_admin) }) || '',
@@ -314,7 +320,18 @@ export function CommandPalette({ open, isStaff, onClose }: CommandPaletteProps) 
                   <Icon className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-ink"><Highlight text={item.label} query={query} /></span>
+                  <span className="block truncate text-sm font-semibold text-ink">
+                    {item.kind === 'lesson' && item.recordId ? (
+                      <LessonTitle
+                        id={item.recordId}
+                        renderNumber={(idText) => <Highlight text={idText} query={query.replace(/^#/, '').replace(/^lesson\s+#?/i, '')} />}
+                      >
+                        <Highlight text={item.label} query={query} />
+                      </LessonTitle>
+                    ) : (
+                      <Highlight text={item.label} query={query} />
+                    )}
+                  </span>
                   <span className="block truncate text-xs text-ink-secondary"><Highlight text={item.detail} query={query} /></span>
                 </span>
               </Link>

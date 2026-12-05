@@ -400,7 +400,7 @@ class AdminSafetyTeamTest < ActionDispatch::IntegrationTest
     NotificationDeliveryService.help_request_created(request, push: false)
     notification = Notification.find_by!(notifiable: request, user: @instructor)
     assert_equal "/admin/help-requests/#{request.id}?cohort_id=#{@cohort.id}&student_id=#{@student.id}", notification.path
-    assert_equal "Cohort Teal · Loops lesson", notification.body
+    assert_equal "Cohort Teal · #{lesson.id} · Loops lesson", notification.body
 
     # Rows stored before this change get the same destination.
     notification.update_columns(path: "/admin/help-requests/#{request.id}")

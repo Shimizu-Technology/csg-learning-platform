@@ -1,3 +1,4 @@
+import { LessonTitle } from '../shared/LessonTitle'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, CalendarOff, CheckCircle2, Eye, Lock, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-react'
 import { api } from '../../lib/api'
@@ -160,7 +161,7 @@ function CohortProjectionCard({
                                     className="min-w-11 sm:min-w-0"
                                     touchTarget
                                   >
-                                    {lesson.title}
+                                    <LessonTitle id={lesson.lesson_id}>{lesson.title}</LessonTitle>
                                   </RecordLink>
                                 ))}
                               </span>

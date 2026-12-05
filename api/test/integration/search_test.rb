@@ -256,8 +256,13 @@ class SearchTest < ActionDispatch::IntegrationTest
   test "query count stays constant as matching records grow" do
     count_queries(@student) # warm model metadata
     before = count_queries(@student)
-    8.times { |n| Lesson.create!(curriculum_module: @module, title: "Synthetic #{n}", position: n + 1, release_day: 0) }
-    assert_equal before, count_queries(@student)
+    number_query = "lesson #{@lesson.id}"
+    before_number = count_queries(@student, query: number_query)
+    219.times do |n|
+      Lesson.create!(curriculum_module: @module, title: "Synthetic lesson #{@lesson.id} reference #{n}", position: n + 1, release_day: 0)
+    end
+    assert_equal before, count_queries(@student), "search query count with 220 lessons"
+    assert_equal before_number, count_queries(@student, query: number_query), "number search query count with 220 lessons"
   end
 
   test "blank and punctuation queries safely return no records" do
@@ -452,6 +457,54 @@ class SearchTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "lesson search finds lessons by number formats with exact id ranked first and enforces access" do
+    # Multi-digit id (like 218) tests exact-id ranking ahead of title matches.
+    numbered = Lesson.create!(id: 218, curriculum_module: @module, title: "Create the Organizer React Client", position: 1, release_day: 0)
+    exact_title_competitor = Lesson.create!(curriculum_module: @module, title: "218", position: 2, release_day: 0)
+    partial_title_competitor = Lesson.create!(curriculum_module: @module, title: "Review lesson 218 notes", position: 3, release_day: 0)
+
+    [ "218", "#218", "lesson 218", "Lesson #218" ].each do |query|
+      search(@student, query)
+      assert_response :success, "student query #{query}"
+      lesson_ids = groups.fetch("lesson").map { |r| r["id"] }
+      assert_equal numbered.id.to_s, lesson_ids.first, "expected exact id match first for #{query}, got #{lesson_ids.inspect}"
+      assert_equal "Create the Organizer React Client", groups.fetch("lesson").first["title"]
+    end
+    assert_includes groups.fetch("lesson").map { |r| r["id"] }, partial_title_competitor.id.to_s
+
+    search(@admin, "218")
+    assert_equal [ numbered.id.to_s, exact_title_competitor.id.to_s, partial_title_competitor.id.to_s ], groups.fetch("lesson").map { |r| r["id"] }
+
+    # Single-digit lesson ids also match directly.
+    search(@student, @lesson.id.to_s)
+    assert_response :success
+    assert_equal [ @lesson.id.to_s ], groups.fetch("lesson").map { |r| r["id"] }
+
+    # Unassigned curriculum, locked/unreleased, and draft lessons are invisible by id.
+    foreign_mod = CurriculumModule.create!(curriculum: @elsewhere.curriculum, name: "Unassigned module", position: 0)
+    unassigned_lesson = Lesson.create!(curriculum_module: foreign_mod, title: "Unassigned secret lesson", position: 0, release_day: 0)
+    unreleased_lesson = Lesson.create!(curriculum_module: @module, title: "Future secret lesson", position: 4, release_day: 999)
+    draft_lesson = Lesson.create!(curriculum_module: @module, title: "Draft secret lesson", position: 5, release_day: 0, published: false)
+
+    [ unassigned_lesson, unreleased_lesson, draft_lesson ].each do |hidden|
+      [ hidden.id.to_s, "##{hidden.id}", "lesson #{hidden.id}" ].each do |query|
+        search(@student, query)
+        assert_response :success
+        refute_includes groups.fetch("lesson", []).map { |r| r["id"] }, hidden.id.to_s
+        refute_includes response.body, hidden.title
+      end
+    end
+
+    search(@instructor, unassigned_lesson.id.to_s)
+    assert_response :success
+    refute_includes groups.fetch("lesson", []).map { |r| r["id"] }, unassigned_lesson.id.to_s
+
+    # Oversized numeric queries do not overflow bigint.
+    search(@student, "99999999999999999999999999")
+    assert_response :success
+    assert_empty groups
+  end
+
   private
 
   def groups = response.parsed_body.fetch("groups").to_h { |group| [ group.fetch("type"), group.fetch("results") ] }
@@ -469,10 +522,10 @@ class SearchTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, original)
   end
 
-  def count_queries(viewer)
+  def count_queries(viewer, query: "Synthetic")
     count = 0
     callback = ->(*, payload) { count += 1 unless payload[:name] == "SCHEMA" || payload[:cached] }
-    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { RecordSearch.new(viewer: viewer.reload, query: "Synthetic").call }
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { RecordSearch.new(viewer: viewer.reload, query: query).call }
     count
   end
 end

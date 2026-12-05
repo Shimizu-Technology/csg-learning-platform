@@ -202,13 +202,15 @@ class NotificationDeliveryService
     return [] if SchoolContext.enabled? && (sid.nil? || submission.school_id != sid)
 
     path = staff_submission_path(submission)
+    lesson = submission.content_block.lesson
+    block_label = submission.content_block.title.presence || (lesson&.title.present? ? lesson.numbered_title : "an exercise")
     notifications = staff_for_cohort(submission.enrollment&.cohort, school: sid).find_each.filter_map do |staff|
       notification, claimed = submission_notification_for(
         staff,
         submission,
         actor: submission.user,
-        title: "#{submission.user.full_name} submitted #{submission.content_block.display_title(fallback: "an exercise")}",
-        body: "#{submission.content_block.lesson.title} · Attempt #{submission.num_submissions}",
+        title: "#{submission.user.full_name} submitted #{block_label}",
+        body: "#{lesson.numbered_title} · Attempt #{submission.num_submissions}",
         path: path,
         event_at: event_at,
         school_id: sid
@@ -226,12 +228,14 @@ class NotificationDeliveryService
     end
 
     reviewer = submission.grader&.full_name || "#{SchoolBranding.for_notification_school(sid).abbreviation} staff"
+    lesson = submission.content_block.lesson
+    block_label = submission.content_block.title.presence || (lesson&.title.present? ? lesson.numbered_title : "your exercise")
     title = if submission.grade == "R"
-      "#{reviewer} requested a redo on #{submission.content_block.display_title}"
+      "#{reviewer} requested a redo on #{block_label}"
     else
-      "#{reviewer} graded #{submission.content_block.display_title}: #{Submission.grade_label(submission.grade)}"
+      "#{reviewer} graded #{block_label}: #{Submission.grade_label(submission.grade)}"
     end
-    body = submission.feedback.presence || submission.content_block.lesson.title
+    body = submission.feedback.presence || lesson.numbered_title
     notification, claimed = submission_notification_for(
       submission.user,
       submission,
@@ -266,7 +270,7 @@ class NotificationDeliveryService
         help_request,
         actor: help_request.student,
         title: help_request.urgency_urgent? ? "#{help_request.student.full_name} needs urgent help" : "#{help_request.student.full_name} asked for help",
-        body: [ help_request.cohort&.name, help_request.context_label ].compact_blank.join(" · "),
+        body: [ help_request.cohort&.name, help_request_context_label(help_request) ].compact_blank.join(" · "),
         path: self.class.staff_help_request_path(help_request),
         school_id: sid
       )
@@ -283,10 +287,11 @@ class NotificationDeliveryService
     end
 
     staff_name = help_request.owner&.full_name.presence || "Your instructor"
+    context_label = help_request_context_label(help_request)
     title, body = if help_request.status_resolved?
-      [ "Help request resolved", "Review the response for #{help_request.context_label}" ]
+      [ "Help request resolved", "Review the response for #{context_label}" ]
     elsif reply
-      [ "#{staff_name} replied to your help request", "Read the reply about #{help_request.context_label}" ]
+      [ "#{staff_name} replied to your help request", "Read the reply about #{context_label}" ]
     else
       [ "Instructor acknowledged your request", "#{staff_name} is taking a look" ]
     end
@@ -325,7 +330,7 @@ class NotificationDeliveryService
         help_request,
         actor: reply.author,
         title: "#{help_request.student.full_name} followed up on their help request",
-        body: [ help_request.cohort&.name, help_request.context_label ].compact_blank.join(" · "),
+        body: [ help_request.cohort&.name, help_request_context_label(help_request) ].compact_blank.join(" · "),
         path: self.class.staff_help_request_path(help_request),
         school_id: sid
       )
@@ -733,6 +738,15 @@ class NotificationDeliveryService
     return base_path unless enrollment
 
     "#{base_path}?cohort_id=#{enrollment.cohort_id}&student_id=#{submission.user_id}"
+  end
+
+  def help_request_context_label(help_request)
+    label = help_request.context_label.to_s.strip
+    return label if label.blank?
+    return label unless help_request.context_type == "lesson" && help_request.context_id.present?
+
+    prefix = "#{help_request.context_id} · "
+    label.start_with?(prefix) ? label : "#{prefix}#{label}"
   end
 
   def message_notification_body(message, mentioned: false, channel_mention: false)

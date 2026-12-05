@@ -38,7 +38,7 @@ class SubmissionNotificationDeliveryServiceTest < ActiveJob::TestCase
     assert Notification.where(notifiable: @submission).all?(&:submission?)
     notification = @instructor.notifications.find_by!(notifiable: @submission)
     assert_equal "#{@student.full_name} submitted Production checklist", notification.title
-    assert_equal "Deploy safely · Attempt 1", notification.body
+    assert_equal "#{@submission.content_block.lesson_id} · Deploy safely · Attempt 1", notification.body
     assert_equal "/admin/submissions/#{@submission.id}?cohort_id=#{@cohort.id}&student_id=#{@student.id}", notification.path
   end
 
@@ -68,10 +68,11 @@ class SubmissionNotificationDeliveryServiceTest < ActiveJob::TestCase
     @submission.update!(grade: "R", feedback: "Check line 3", grader: @instructor, graded_at: Time.current)
     NotificationDeliveryService.submission_graded(@submission, push: false)
     notification = @student.notifications.find_by!(notifiable: @submission)
-    assert_equal "#{@instructor.full_name} requested a redo on Deploy safely", notification.title
+    lesson_id = @submission.content_block.lesson_id
+    assert_equal "#{@instructor.full_name} requested a redo on #{lesson_id} · Deploy safely", notification.title
 
     NotificationDeliveryService.submission_created(@submission, push: false)
-    assert_equal "#{@student.full_name} submitted Deploy safely", @instructor.notifications.find_by!(notifiable: @submission).title
+    assert_equal "#{@student.full_name} submitted #{lesson_id} · Deploy safely", @instructor.notifications.find_by!(notifiable: @submission).title
 
     @submission.content_block.lesson.update_column(:title, "")
     @submission.content_block.reload

@@ -22,6 +22,8 @@ import { RubricPanel } from '../../components/shared/RubricPanel'
 import { CourseSupport } from '../../components/student/CourseSupport'
 import { ContextualHelp } from '../../components/student/ContextualHelp'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { LessonTitle } from '../../components/shared/LessonTitle'
+import { formatLessonTitle } from '../../lib/lessonTitle'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { formatViewerDateTime, formatSubmissionDeadline } from '../../lib/format'
@@ -277,10 +279,11 @@ export function LegacyLessonView() {
           cohort: cohortName && headerCohortId ? { label: cohortName, to: recordPath({ type: 'cohort', id: headerCohortId }, { viewer: user }) } : null,
           learn: `/materials${cohortQuery}`,
           module: { label: moduleName || 'Module', to: paths.module(lesson.module_id) },
-          lesson: lesson.title,
+          lesson: formatLessonTitle(lesson.id, lesson.title),
         })}
         type={<>{typeLabel}{moduleName ? <> · {moduleName}</> : null}</>}
-        title={lesson.title}
+        title={<LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>}
+        titleText={formatLessonTitle(lesson.id, lesson.title)}
         status={lesson.required || learnerStatus ? <span className="flex flex-wrap items-center gap-2">{lesson.required && <Badge tone="neutral">Required</Badge>}{learnerStatus && <StatusBadge status={learnerStatus} />}</span> : null}
         actions={!user?.is_staff && lesson.cohort_id ? (
           <div id="help" tabIndex={-1} className="scroll-mt-24 outline-none">
@@ -365,7 +368,7 @@ export function LegacyLessonView() {
 
       {upNext && (
         <LinkButton to={paths.lesson(upNext.id)} variant="quiet" className="max-w-full justify-start">
-          <span className="truncate">Up next: {upNext.title}</span>
+          <span className="truncate">Up next: <LessonTitle id={upNext.id}>{upNext.title}</LessonTitle></span>
           <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
         </LinkButton>
       )}
@@ -375,7 +378,7 @@ export function LegacyLessonView() {
         {lesson.prev_lesson ? (
           <LinkButton to={paths.lesson(lesson.prev_lesson.id)} variant="quiet" className="min-w-0 max-w-[48%]">
             <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden truncate sm:inline">{lesson.prev_lesson.title}</span>
+            <span className="hidden truncate sm:inline"><LessonTitle id={lesson.prev_lesson.id}>{lesson.prev_lesson.title}</LessonTitle></span>
             <span className="sm:hidden">Previous</span>
           </LinkButton>
         ) : (
@@ -383,7 +386,7 @@ export function LegacyLessonView() {
         )}
         {lesson.next_lesson ? (
           <LinkButton to={paths.lesson(lesson.next_lesson.id)} variant="secondary" className="min-w-0 max-w-[48%]">
-            <span className="hidden truncate sm:inline">{lesson.next_lesson.title}</span>
+            <span className="hidden truncate sm:inline"><LessonTitle id={lesson.next_lesson.id}>{lesson.next_lesson.title}</LessonTitle></span>
             <span className="sm:hidden">Next</span>
             <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
           </LinkButton>

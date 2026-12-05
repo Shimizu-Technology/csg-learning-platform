@@ -5,6 +5,7 @@ import { cohortPath, lessonEditorPath } from '../../lib/routes'
 import { api } from '../../lib/api'
 import type { components } from '../../types/api.generated'
 import { Button } from '../../components/ui/Button'
+import { LessonTitle } from '../../components/shared/LessonTitle'
 
 type Block = components['schemas']['SubmissionAuditBlock']
 export function SubmissionAudit() {
@@ -50,7 +51,7 @@ export function SubmissionAudit() {
       else actionParams.set('add_companion', '1')
       const action = `${lessonEditorPath(block.lesson_id)}?${actionParams}`
       return <article key={block.id} className="app-surface space-y-3 p-4 sm:p-6">
-        <p className="break-words text-sm text-ink-muted"><Link className="app-link" to={`/admin/content?curriculum=${block.curriculum_id}`}>{block.curriculum_name}</Link> › <Link className="app-link" to={`/admin/content?curriculum=${block.curriculum_id}&open=${block.module_id}`}>{block.module_name}</Link> › <Link className="app-link" to={editor} state={returnState}>{block.lesson_title}</Link></p>
+        <p className="break-words text-sm text-ink-muted"><Link className="app-link" to={`/admin/content?curriculum=${block.curriculum_id}`}>{block.curriculum_name}</Link> › <Link className="app-link" to={`/admin/content?curriculum=${block.curriculum_id}&open=${block.module_id}`}>{block.module_name}</Link> › <Link className="app-link" to={editor} state={returnState}><LessonTitle id={block.lesson_id}>{block.lesson_title}</LessonTitle></Link></p>
         <h2 className="text-lg font-semibold text-ink"><Link className="app-link" to={editor} state={returnState}>{block.title || 'Untitled block'}</Link></h2>
         <p className="whitespace-pre-wrap break-words text-sm text-ink-muted">{block.body}</p>
         <p className="text-sm text-ink">{block.completed_learners} {block.completed_learners === 1 ? 'learner' : 'learners'} completed this block</p>
