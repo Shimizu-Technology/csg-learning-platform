@@ -168,11 +168,11 @@ module CohortEmails
       @now = Time.utc(2027, 3, 15, 22)
       approve([ fixed_entry("catch-up", date: day - 1, cutoff: day), fixed_entry("skip", date: day - 1, cutoff: day, policy: "skip"),
         fixed_entry("too-far", date: day + 4, cutoff: day + 5), fixed_entry("future", date: day + 1, cutoff: day + 2) ])
-      before = learner(zone: "Pacific/Guam")
+      before = learner(zone: "Asia/Tokyo")
       capture_locks(before) { |cohort, user| record(enroll(user), cohort, user) }
       run_planner
       catch_up = deliveries.joins(:occurrence).find_by!(cohort_email_occurrences: { sequence_entry_key: "catch-up" })
-      assert_equal [ "Pacific/Guam", "2027-03-14" ], catch_up.dispatch_timing.values_at("send_zone", "local_target_date")
+      assert_equal [ "Asia/Tokyo", "2027-03-14" ], catch_up.dispatch_timing.values_at("send_zone", "local_target_date")
       assert_equal @now, catch_up.next_eligible_at
       timing = catch_up.dispatch_timing
       before.update!(time_zone: "UTC")
@@ -212,7 +212,12 @@ module CohortEmails
     test "initial fan-out advances at most two enrollment pages before yielding" do
       approve([ fixed_entry("bounded", date: @now.to_date + 1, cutoff: @now.to_date + 2) ])
       enrollments = Array.new(201) { enroll(learner) }
-      assert run_planner.fetch(:backlog_remaining)
+      recipient_queries = []
+      record_queries = ->(*, payload) { recipient_queries << payload[:sql] if payload[:sql].include?("AS preview_membership_state") }
+      ActiveSupport::Notifications.subscribed(record_queries, "sql.active_record") do
+        assert run_planner.fetch(:backlog_remaining)
+      end
+      assert_equal 2, recipient_queries.size
       row = occurrences.sole
       assert_equal enrollments.fetch(199).id, row.initial_fanout_last_enrollment_id
       assert_nil row.initial_fanout_completed_at
@@ -223,7 +228,7 @@ module CohortEmails
     end
 
     test "fixed staff fan-out uses the school window and does not duplicate audience work" do
-      staff = learner(zone: "Pacific/Guam")
+      staff = learner(zone: "Asia/Tokyo")
       SchoolMembership.find_by!(school: @school, user: staff).update!(role: :admin)
       entry = fixed_entry("staff", date: @now.to_date + 1, cutoff: @now.to_date + 2)
       entry.fetch(:rules).fetch("audience")["staff"] = true

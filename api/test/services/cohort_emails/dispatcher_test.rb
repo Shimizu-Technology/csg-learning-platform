@@ -945,8 +945,20 @@ module CohortEmails
       end
     end
 
+    test "a pending invitation cannot authorize after the pre-start period even with a later saved cutoff" do
+      welcome = create_occurrence("pending-after-start", target_date: @cohort.start_date - 1,
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+      pending, membership = plan(welcome, 2)
+      membership.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      assert_empty run_pass
+      assert_equal [ "skipped", "not_eligible_for_email", nil ], pending.reload.values_at(:state, :reason_code, :first_attempted_at)
+    end
+
     test "staff and pending learners get a cohort link when there is no learner projection" do
-      welcome = create_occurrence("cohort-destination", body: "Start at {first_lesson_link}.",
+      @cohort.update!(start_date: @now.to_date + 1)
+      welcome = create_occurrence("cohort-destination", target_date: @now.to_date, body: "Start at {first_lesson_link}.",
         "audience" => { "staff" => true, "students" => true, "include_pending_students" => true })
       @delivery.update!(state: "skipped")
       staff = signing_admin("Staff-Recipient").user
@@ -1006,8 +1018,9 @@ module CohortEmails
       CohortEmailRoleAssignment.create!(school: @school, cohort: @cohort, role_key: key, staff_user: user)
     end
 
-    def create_occurrence(key, body: "Welcome to {cohort_name}.", **rules)
-      rules = { "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 } }.merge(rules)
+    def create_occurrence(key, body: "Welcome to {cohort_name}.", target_date: @cohort.start_date, **rules)
+      offset = (target_date - @cohort.start_date).to_i
+      rules = { "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => offset } }.merge(rules)
       context = SchoolContext.from_membership(@fixture_admin ||= signing_admin("Fixture-Approver"))
       inputs = ApprovedInputs.new(@cohort, school: @school, setting: @setting, configuration: nil, context:, now: @now)
       template = CohortEmailTemplateVersion.create!(school: @school, template_key: key, version: 1,
@@ -1018,7 +1031,7 @@ module CohortEmails
         .map { |signer| signer.except(:issue) }
       base = inputs.base_message_digest(template, rules, signers, inputs.field_inputs(template, fields, rules, signers:))
       snapshot = { name: key, template_key: key, sequence_entry_key: key, template_version_id: template.id,
-        rules:, signer_inputs: signers, target_date: @cohort.start_date.iso8601, cutoff_date: nil,
+        rules:, signer_inputs: signers, target_date: target_date.iso8601, cutoff_date: nil,
         cohort_delivery: @cohort.course_delivery, progress_modules: nil, school_time_zone: inputs.school_zone,
         message_digest: ApprovedInputs.progress_message_digest(base, rules["progress_scope"], nil) }
       entries = @revision.schedule_snapshot.fetch("entries", []) + [ snapshot ]
@@ -1026,7 +1039,7 @@ module CohortEmails
       CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: @revision, template_version: template,
         template_key: key, sequence_entry_key: key, occurrence_key: "entry:#{key}", source_kind: "fixed_schedule",
         source_key: key, activation_version: @revision.activation_version, state: "planned",
-        message_snapshot: snapshot)
+        anchor_date: target_date, message_snapshot: snapshot)
     end
 
     def plan(occurrence, index)

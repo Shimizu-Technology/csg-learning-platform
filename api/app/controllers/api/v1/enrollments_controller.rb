@@ -30,16 +30,23 @@ module Api
       # POST /api/v1/cohorts/:cohort_id/enrollments
       def create
         user, enrollment = with_school_admin_write do
+          capture_first_enrollment = capture_cohort_email_enrollment?
           users = current_school_context ? enrollable_school_users : LegacyCsgMembership.csg_people(User.all)
           user = users.find(params[:user_id])
           enrollment = nil
 
           user.with_lock do
-            raise ActiveRecord::RecordNotFound if current_school_context && user.archived?
+            if current_school_context
+              member = current_school_context.memberships.student.where(state: %w[active pending], user_id: user.id).lock("FOR SHARE").first
+              raise ActiveRecord::RecordNotFound unless member && !user.archived?
+            end
 
             @cohort.with_lock do
               enrollment = @cohort.enrollments.new(user: user)
-              enrollment.assign_cohort_content_defaults! if enrollment.save && !@cohort.alumni?
+              if enrollment.save
+                record_first_enrollment(enrollment, user) if capture_first_enrollment
+                enrollment.assign_cohort_content_defaults! unless @cohort.alumni?
+              end
             end
           end
           [ user, enrollment ]
@@ -234,13 +241,9 @@ module Api
         UserInvitationDispatchService::Result.new(status: "failed", error: "Invitation failed. Retry from the cohort roster.")
       end
 
-      def enrollable_school_users(include_archived_pending: false)
+      def enrollable_school_users
         learners = current_school_context.memberships.student.where(state: %w[active pending])
-        users = User.not_archived.where(id: learners.select(:user_id))
-        return users unless include_archived_pending
-
-        # Dispatch reports failures for archived invitees alongside the other rows.
-        users.or(User.where(id: learners.pending.select(:user_id)))
+        User.not_archived.where(id: learners.select(:user_id))
       end
 
       def dispatch_school_invitation(user_id)
@@ -272,32 +275,19 @@ module Api
       # Only an email row without a user ID can provision a school membership.
       def scoped_bulk_enrollment(rows, dispatch_only:)
         with_school_admin_write do
+          capture_first_enrollment = !dispatch_only && capture_cohort_email_enrollment?
           requested = rows.map do |row|
             raise ActiveRecord::RecordNotFound unless row.is_a?(ActionController::Parameters)
 
-            [ row[:email].to_s.strip.downcase, row[:user_id] ]
+            { email: row[:email].to_s.strip.downcase, user_id: row[:user_id],
+              first_name: row[:first_name].to_s.strip, last_name: row[:last_name].to_s.strip }
           end
-          emails = requested.map(&:first)
-          users = enrollable_school_users(include_archived_pending: dispatch_only)
-            .where("LOWER(email) IN (?)", emails).order(:id).lock.index_by { |user| user.email.downcase }
-          requested.each do |email, requested_id|
-            next if requested_id.nil?
-
-            user = users[email]
-            raise ActiveRecord::RecordNotFound unless user && user.id.to_s == requested_id.to_s
-          end
-          unless dispatch_only
-            new_rows = emails.each_with_index.uniq { |email, _| email }.reject { |email, _| users.key?(email) }
-            new_rows.sort_by(&:first).each do |email, index|
-              users[email] = provision_bulk_learner(email, rows[index])
-            end
-          end
-          targets = emails.map { |email| users.fetch(email) { raise ActiveRecord::RecordNotFound } }
+          targets = SchoolDirectory.new(current_school_context).learners_for_enrollment(requested, dispatch_only:)
 
           @cohort.with_lock do
             seen = Set.new
             targets.map.with_index do |user, index|
-              result = { row: index + 1, email: emails[index] }
+              result = { row: index + 1, email: requested[index].fetch(:email) }
               next result.merge(status: "duplicate") unless seen.add?(user.id)
 
               enrollment = @cohort.enrollments.find_or_initialize_by(user: user)
@@ -307,6 +297,7 @@ module Api
 
               if created
                 enrollment.save!
+                record_first_enrollment(enrollment, user) if capture_first_enrollment
                 @cohort.initialize_content_defaults!
                 assign_bulk_content_defaults(enrollment) unless @cohort.alumni?
               end
@@ -321,14 +312,16 @@ module Api
         end
       end
 
-      def provision_bulk_learner(email, row)
-        raise ActiveRecord::RecordNotFound unless email.match?(URI::MailTo::EMAIL_REGEXP)
+      def capture_cohort_email_enrollment?
+        return false unless current_school_context
 
-        membership = SchoolDirectory.new(current_school_context).invite(email: email, role: "student",
-          first_name: row[:first_name].to_s.strip, last_name: row[:last_name].to_s.strip)
-        raise ActiveRecord::RecordNotFound unless membership.active? || membership.pending?
+        # The school lock fences switch changes. Bypass the request settings cache.
+        features = SchoolSetting.uncached { SchoolSetting.where(school_id: current_school_context.school_id).pick(:features) }
+        features&.[](CohortEmails::Gate::SWITCH) == true
+      end
 
-        membership.user
+      def record_first_enrollment(enrollment, user)
+        CohortEmails::TriggerRecorder.record_first_enrollment!(enrollment:, cohort: @cohort, user:)
       end
 
       # Call under the cohort lock. Modules are read once per curriculum, from

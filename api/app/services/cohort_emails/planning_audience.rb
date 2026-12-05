@@ -6,14 +6,7 @@ module CohortEmails
     end
 
     def learner(user_id)
-      @learners ||= {}
-      return @learners[user_id] if @learners.key?(user_id)
-
-      member = @memberships[user_id]
-      @learners[user_id] = if member&.student? && eligible_user?(user_id)
-        context = SchoolContext.from_membership(member)
-        PreviewRecipients.new(@cohort, context:, now: @now).find(user_id)
-      end
+      (@learners ||= learners_by_user_id)[user_id]
     end
 
     def for_entry(entry, learners, template:)
@@ -29,6 +22,16 @@ module CohortEmails
     end
 
     private
+
+    def learners_by_user_id
+      candidates = @memberships.values.select { |member| member.student? && eligible_user?(member.user_id) }
+      return {} if candidates.empty?
+
+      context = SchoolContext.from_membership(candidates.first)
+      PreviewRecipients.new(@cohort, context:, now: @now).find_for_user_ids(candidates.map(&:user_id)).select do |id, recipient|
+        !recipient.pending || @memberships.fetch(id).pending?
+      end
+    end
 
     def eligible_user?(id)
       user = @users[id]
