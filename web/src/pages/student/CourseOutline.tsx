@@ -209,7 +209,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
           <div className="flex min-h-14 items-center gap-3 rounded-2xl border border-line bg-surface-raised/95 px-3 py-2 shadow-raised backdrop-blur sm:px-4" data-testid="continue-bar">
             <PlayCircle className="h-5 w-5 shrink-0 text-primary-ink" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-ink-muted">Continue{selfPaced ? <span className="tabular-nums"> · {next.number} of {outline.lesson_count} in this course</span> : null}</p>
+              <p className="text-xs font-bold text-ink-muted">{next.status === 'redo' ? 'Review feedback and retry' : 'Continue'}{selfPaced ? <span className="tabular-nums"> · {next.number} of {outline.lesson_count} in this course</span> : null}</p>
               <p className="truncate text-sm font-bold text-ink"><LessonTitle id={next.id}>{next.title}</LessonTitle></p>
             </div>
             <LinkButton to={lessonPath(next)} state={lessonLinkState} size="sm" className="shrink-0">Open<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>

@@ -187,6 +187,7 @@ export function SubmissionReviewPanel({
   const feedbackId = useId()
   const feedbackToolsId = useId()
   const overrideNoteId = useId()
+  const rubricReminderId = useId()
   const isSmUp = useMediaQuery('(min-width: 640px)')
   const panelElement = useRef<HTMLElement>(null)
   const gradeControls = useRef<HTMLDivElement>(null)
@@ -208,11 +209,10 @@ export function SubmissionReviewPanel({
     },
   })
   const cancelVoice = voice.cancel
-  const unratedCount = selectedGrade && selectedGrade !== 'R' ? review.unratedCriteria.length : 0
+  const firstUnrated = selectedGrade && selectedGrade !== 'R' ? review.unratedCriteria[0] : undefined
   function focusUnratedCriterion() {
-    const first = review.unratedCriteria[0]
-    if (!first) return
-    const criterion = panelElement.current?.querySelector<HTMLElement>(`#rubric [data-criterion-id="${first.id}"]`)
+    if (!firstUnrated) return
+    const criterion = panelElement.current?.querySelector<HTMLElement>(`#rubric [data-criterion-id="${firstUnrated.id}"]`)
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     criterion?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'instant' : 'smooth' })
     criterion?.querySelector('button')?.focus({ preventScroll: true })
@@ -1119,8 +1119,13 @@ export function SubmissionReviewPanel({
               <span className="min-w-0">{REDO_POSTS_TO_GITHUB}</span>
             </p>
           )}
+          {Boolean(submission.rubric?.criteria.length) && (
+            <p className="text-xs text-ink-secondary">
+              {passScale ? 'Rate every rubric item for Pass.' : 'Rate every rubric item for A, B, or C.'} Redo needs written feedback.
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <div role="group" aria-label="Grade" className={`grid min-w-0 flex-1 gap-1.5 sm:flex-none sm:gap-2 ${passScale ? 'grid-cols-2' : 'grid-cols-4'} ${unratedCount ? 'basis-full sm:basis-auto' : ''}`}>
+            <div role="group" aria-label="Grade" className={`grid min-w-0 flex-1 gap-1.5 sm:flex-none sm:gap-2 ${passScale ? 'grid-cols-2' : 'grid-cols-4'} ${firstUnrated ? 'basis-full sm:basis-auto' : ''}`}>
               {gradeChoices.map((value) => {
                 const isSelected = selectedGrade === value
                 const label = gradeLabel(value)
@@ -1148,23 +1153,27 @@ export function SubmissionReviewPanel({
                 Suggested from rubric
               </span>
             )}
-            {unratedCount > 0 && (
-              <Button variant="quiet" size="sm" className="bg-surface-sunken" onClick={focusUnratedCriterion}>
-                {unratedCount} rubric {unratedCount === 1 ? 'item' : 'items'} left
-              </Button>
-            )}
-            <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-              {(submission.rubric?.criteria.length ?? 0) > 0 && selectedGrade && selectedGrade !== 'R'
-                ? unratedCount > 0
-                  ? `${unratedCount} rubric ${unratedCount === 1 ? 'item' : 'items'} left`
-                  : 'All rubric items rated'
-                : ''}
-            </p>
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              id={rubricReminderId}
+              className={firstUnrated ? 'min-w-0 max-w-full' : 'sr-only'}
+            >
+              {firstUnrated ? (
+                <Button variant="quiet" size="sm" className="max-w-full bg-surface-sunken text-left [overflow-wrap:anywhere]" onClick={focusUnratedCriterion}>
+                  Rate {firstUnrated.title}
+                </Button>
+              ) : Boolean(submission.rubric?.criteria.length) && selectedGrade && selectedGrade !== 'R' ? (
+                <span>All rubric items rated</span>
+              ) : null}
+            </div>
             <Button
               variant="primary"
               size="md"
-              className={unratedCount ? 'flex-1 sm:flex-none' : 'w-full sm:w-auto'}
-              disabled={!selectedGrade || locked || writesPaused}
+              className={firstUnrated ? 'flex-1 sm:flex-none' : 'w-full sm:w-auto'}
+              disabled={!selectedGrade || Boolean(firstUnrated) || locked || writesPaused}
+              aria-describedby={firstUnrated ? rubricReminderId : undefined}
               title={writesPaused ? formatMaintenanceMessage(maintenance) : undefined}
               aria-keyshortcuts="Meta+Enter Control+Enter"
               onClick={saveSelected}

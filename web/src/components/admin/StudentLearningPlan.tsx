@@ -1,5 +1,6 @@
 import { useDraftDirty } from '../shared/UnsavedChangesGuard'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useLocation } from 'react-router-dom'
 import { CalendarDays, ListPlus, Plus, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { formatShortDate, formatShortDateTime } from '../../lib/format'
@@ -53,15 +54,14 @@ export function StudentLearningPlan({ enrollmentId, cohortId, onSaved, outsideCh
   const [picker, setPicker] = useState<Picker>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const noteId = useId()
-  // The plan page's "Edit plan" links here with #learning-plan: scroll to the editor once it loads.
-  const scrolledRef = useRef(false)
+  const { hash } = useLocation()
+  const loaded = Boolean(data || error)
   useEffect(() => {
-    if (!data || scrolledRef.current || window.location.hash !== '#learning-plan') return
-    scrolledRef.current = true
+    if (!loaded || hash !== '#learning-plan') return
     const target = document.getElementById('learning-plan')
     target?.scrollIntoView?.({ block: 'start' })
     target?.focus({ preventScroll: true })
-  }, [data])
+  }, [hash, loaded])
   const editingRef = useRef(editing)
   editingRef.current = editing
   const [changedElsewhere, setChangedElsewhere] = useState(false)
@@ -108,7 +108,7 @@ export function StudentLearningPlan({ enrollmentId, cohortId, onSaved, outsideCh
       const result = await api.saveLearningPlan(enrollmentId, value)
       if (!result.data) throw new Error(result.error || 'Could not save the learning plan.')
       setData(result.data); setDraft(editableDraft(result.data.learning_plan)); setEditing(false); setConfirmRestore(false); setProblems([])
-      setNotice(value.active ? 'Personal plan saved. The student now sees this plan.' : 'Regular curriculum restored. Learning history is retained.')
+      setNotice(value.active ? 'Personal plan saved.' : 'Regular curriculum restored. Learning history is retained.')
       saved = true
       onSaved()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save the learning plan.') }

@@ -129,6 +129,17 @@ export function StudentWorkspaceHeader({
                 Grade next ({ungraded})
               </LinkButton>
             )}
+            {activeTab !== 'work' && (
+              <LinkButton
+                size="sm"
+                variant="secondary"
+                className="lg:hidden"
+                to={cohortStudentPath(cohortId, studentId, 'work')}
+                state={returnState}
+              >
+                Submitted work
+              </LinkButton>
+            )}
             <StartFollowUpPlan
               activePlanId={progress.status?.active_intervention_id}
               enrollmentId={progress.enrollment.id}

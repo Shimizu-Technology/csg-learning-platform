@@ -1,5 +1,4 @@
 import { CircleCheck, Eye, Heart, Laugh, Lightbulb, PartyPopper, ThumbsUp, type LucideIcon } from 'lucide-react';
-import { markdownToPlainText } from '../../../lib/messageFormat';
 import { recentConversations } from '../../../lib/messagingPresentation';
 import { conversationPath as conversationRoute } from '../../../lib/routes';
 import type { MessageView as ChannelMessage, ChannelSummary, DirectConversationSummary, MessageWindowMeta } from '../../../types/api';
@@ -222,11 +221,7 @@ export function formatInboxTime(value: string) {
 }
 
 /** One-line plain text for inbox rows, search results and reply context (M-8). */
-export function preview(text: string) {
-  // An unmatched backtick is literal Markdown, but it reads as noise in a one-line preview.
-  const fallback = markdownToPlainText(text || '').replace(/`+/g, '').trim() || (text ? '' : 'Attachment')
-  return fallback.length > 80 ? `${fallback.slice(0, 77)}...` : fallback
-}
+export { messagePreview as preview } from '../../../lib/messagePreview'
 
 export function latestMessageFrom(message: ChannelMessage) {
   return {

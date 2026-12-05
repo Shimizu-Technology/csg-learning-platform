@@ -842,6 +842,26 @@ describe('lesson editing access', () => {
     access = { ...adminAccess, copy_cohorts: [{ id: 3, name: 'Cohort 3' }, { id: 5, name: 'Cohort 4' }] }
     vi.spyOn(api, 'getLessonBlockEditor').mockImplementation(async () => ({ data: { ...response(), context: { ...response().context, used_in: [{ id: 3, name: 'Cohort 3', status: 'active', start_date: '2026-11-10' }, { id: 5, name: 'Cohort 4', status: 'active', start_date: '2027-01-12' }] } } as LessonBlockEditorResponse, error: null }))
     await mount()
+    const sharing = button('Shared by 2 cohorts')!
+    const details = document.getElementById(sharing.getAttribute('aria-controls')!)!
+    expect(sharing.getAttribute('aria-expanded')).toBe('false')
+    await click(sharing)
+    expect(sharing.getAttribute('aria-expanded')).toBe('true')
+    expect(details.textContent).toContain('Changes here show up for Cohort 3 and Cohort 4.')
+    const copyButton = button('Make a copy for one cohort', details)!
+    expect(copyButton).toBeTruthy()
+    vi.spyOn(api, 'getCurriculumCopyPreview').mockResolvedValue({ data: { curriculum_copy_preview: {
+      cohort: { id: 3, name: 'Cohort 3' }, source_curriculum: { id: 1, name: 'Web Lab' }, copy_name: 'Web Lab (Cohort 3)',
+      shared_with: [{ id: 5, name: 'Cohort 4' }], shared_with_others_count: 0, already_copied: false, copy_curriculum_id: null,
+      can_copy: true, blockers: [], counts: { lessons: 4 },
+    } }, error: null })
+    await click(copyButton)
+    await settle()
+    const copyDialog = document.querySelector('[role="dialog"]')!
+    expect(copyDialog).toBeTruthy()
+    expect(details.contains(copyDialog)).toBe(false)
+    await click(button('Cancel', copyDialog))
+    await settle()
     expect(container.textContent).toContain('To change it for one cohort only, make a copy first.')
     expect(button('Make a copy for one cohort')).toBeTruthy()
 

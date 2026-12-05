@@ -24,33 +24,41 @@ export function WorkTab({
   const [params] = useSearchParams()
   const latestIds = getLatestSubmissionIds(submissions)
   const filter = params.get('filter')
-  const visible = ['ungraded', 'redo'].includes(filter || '')
+  const filtered = filter === 'ungraded' || filter === 'redo'
+  const visible = filtered
     ? submissions.filter(
         (item) => latestIds.has(item.id) && (filter === 'redo' ? item.grade === 'R' : item.grade === null),
       )
     : submissions
+  const clearParams = new URLSearchParams(params)
+  clearParams.delete('filter')
+  const clearPath = `${returnTo}${clearParams.size ? `?${clearParams}` : ''}`
   const exactReturn = `${returnTo}${params.size ? `?${params.toString()}` : ''}`
   if (!visible.length)
     return (
       <EmptyState
         icon={FileCheck2}
-        title={filter ? 'No matching work' : 'No submitted work yet'}
+        title={filtered ? 'No matching work' : 'No submitted work yet'}
         description="Work this student submits in this curriculum will appear here."
-        action={
-          <LinkButton variant="secondary" to={returnTo}>
+        action={filtered && (
+          <LinkButton variant="secondary" to={clearPath}>
             All submitted work
           </LinkButton>
-        }
+        )}
       />
     )
   return (
     <section className="app-surface overflow-hidden">
       <div className="border-b border-line px-5 py-4 sm:px-6">
-        <h2 className="text-lg font-bold text-ink">All submitted work</h2>
+        <h2 className="text-lg font-bold text-ink">
+          {filter === 'redo' ? 'Redo requested' : filter === 'ungraded' ? 'Waiting for review' : 'All submitted work'}
+        </h2>
         <p className="mt-1 text-sm text-ink-muted">Open a submission. Back returns you to this page.</p>
-        <Link className="app-link inline-flex min-h-11 items-center text-sm" to={returnTo}>
-          All submitted work
-        </Link>
+        {filtered && (
+          <Link className="app-link inline-flex min-h-11 items-center text-sm" to={clearPath}>
+            All submitted work
+          </Link>
+        )}
       </div>
       <div className="divide-y divide-line">
         {visible.map((submission) => (
@@ -60,9 +68,11 @@ export function WorkTab({
             className="group pressable grid min-h-11 gap-3 px-5 py-4 hover:bg-surface-sunken sm:grid-cols-[minmax(0,1fr)_180px_auto] sm:items-center sm:px-6"
           >
             <div className="min-w-0">
-              <p className="font-semibold text-ink [overflow-wrap:anywhere]">{submission.content_block_title}</p>
+              <p className="font-semibold text-ink [overflow-wrap:anywhere]">
+                <LessonTitle id={submission.lesson_id}>{submission.lesson_title}</LessonTitle>
+              </p>
               <p className="text-sm text-ink-muted [overflow-wrap:anywhere]">
-                {submission.module_name} · <LessonTitle id={submission.lesson_id}>{submission.lesson_title}</LessonTitle>
+                {submission.content_block_title} · Attempt {submission.num_submissions}
               </p>
             </div>
             <div>

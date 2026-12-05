@@ -223,7 +223,7 @@ function Workspace() {
             returnTo={location.pathname}
           />
         )}
-        {activeTab === 'activity' && <ActivityTimeline userId={studentId} cohortId={cohortId} />}
+        {activeTab === 'activity' && <ActivityTimeline userId={studentId} cohortId={cohortId} submissions={submissions} />}
         {activeTab === 'work' && (
           <SectionBoundary section={submissionsSection} label="Submissions">
             <WorkTab submissions={submissions} cohortId={cohortId} studentId={studentId} returnTo={location.pathname} />

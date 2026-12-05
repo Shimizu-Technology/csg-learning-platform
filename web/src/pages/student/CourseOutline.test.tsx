@@ -97,6 +97,15 @@ it('shows the effective submission close from the API on an available program le
     .toContain('Submission deadline: Mar 17, 2027, 5:00 PM ChST')
 })
 
+it('labels a redo in the Continue card and opens the existing exercise link', async () => {
+  const outline = program()
+  outline.next_lesson = { ...outline.next_lesson!, id: 12, status: 'redo', redo_block_id: 91 }
+  await render(outline)
+  const card = container.querySelector('[data-testid="continue-bar"]')!
+  expect(card.textContent).toContain('Review feedback and retry')
+  expect(card.querySelector('a')?.getAttribute('href')).toBe('/lessons/12?cohort_id=3#block-91')
+})
+
 it('opens a week from its row, keeps it in the URL and links a redo to its block', async () => {
   await render(program())
   await act(async () => button('Week 1').click())

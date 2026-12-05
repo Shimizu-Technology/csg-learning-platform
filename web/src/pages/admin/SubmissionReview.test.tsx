@@ -267,21 +267,22 @@ describe.each(entries)('canonical review at %s', (entry) => {
     await render(entry)
     await click('B')
     const gradeBar = container.querySelector('[data-grade-bar]')!
-    expect(gradeBar.textContent).toContain('1 rubric item left')
+    const save = [...gradeBar.querySelectorAll('button')].find((button) => /^Save/.test(button.textContent || ''))!
+    expect(save.disabled).toBe(true)
+    expect(gradeBar.textContent?.match(/Rate Correctness/g)).toHaveLength(1)
     const rating = container.querySelector('#rubric [role="group"] button')
-    await click('1 rubric item left')
+    await click('Rate Correctness')
     expect(document.activeElement).toBe(rating)
     await grade('B')
-    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)) })
-    expect(document.activeElement).toBe(rating)
-    expect(gradeBar.querySelector('[role="alert"]')?.textContent).toContain('Rate every rubric criterion')
+    expect(api.gradeSubmission).not.toHaveBeenCalled()
+    expect(gradeBar.querySelector('[role="alert"]')).toBeNull()
   })
 
   it('validates rubric then submits the same version, feedback and criterion contract', async () => {
     await render(entry)
     await grade('A')
     expect(api.gradeSubmission).not.toHaveBeenCalled()
-    expect(container.textContent).toContain('Rate every rubric criterion')
+    expect(container.textContent).toContain('Rate every rubric item')
     await click('Meets')
     await input('Feedback for Correctness', 'Cases pass.')
     await click('Next step')
@@ -295,10 +296,11 @@ describe.each(entries)('canonical review at %s', (entry) => {
   })
   it('announces a grading error beside the grade buttons, not above the review', async () => {
     await render(entry)
+    await click('Meets')
+    vi.mocked(api.gradeSubmission).mockResolvedValueOnce({ data: null, error: 'Could not save the grade.' })
     await grade('B')
     const alert = container.querySelector<HTMLElement>('[role="alert"]')!
-    expect(alert.textContent).toContain('Rate every rubric criterion before grading A, B, or C')
-    expect(alert.textContent).toContain('A redo only needs written feedback')
+    expect(alert.textContent).toContain('Could not save the grade.')
     const live = alert.closest('[aria-live="assertive"]')!
     expect(live).toBeTruthy()
     const gradeButtons = [...container.querySelectorAll('button')].filter((item) =>
@@ -970,16 +972,19 @@ describe('GitHub Redo issue delivery status in SubmissionReviewPanel', () => {
     expect(link?.textContent).toContain('View GitHub issue')
   })
 
-  it('announces remaining rubric count and completion in a persistent polite live region', async () => {
+  it('announces the next unrated criterion and completion in a persistent polite live region', async () => {
     await render('/admin/submissions/42')
     const liveStatus = () =>
       [...container.querySelectorAll('[data-grade-bar] [role="status"][aria-live="polite"]')][0]
     expect(liveStatus()).toBeTruthy()
     expect(liveStatus().textContent).toBe('')
+    expect(liveStatus().className).toContain('sr-only')
     await click('B')
-    expect(liveStatus().textContent).toBe('1 rubric item left')
+    expect(liveStatus().textContent).toBe('Rate Correctness')
+    expect(liveStatus().className).toContain('max-w-full')
     await click('Meets')
     expect(liveStatus().textContent).toBe('All rubric items rated')
+    expect(liveStatus().className).toContain('sr-only')
   })
 
   it('collapses feedback tools behind a single mobile toggle, avoids chip truncation, and resets on navigation (B-P2-4)', async () => {

@@ -376,14 +376,7 @@ export function useSubmissionReview(
       setError(REDO_NEEDS_FEEDBACK)
       return 'needs_feedback'
     }
-    if (!redo && unratedCriteria.length) {
-      setError(
-        gradingScale === 'pass_redo'
-          ? 'Rate every rubric criterion before choosing Pass. A redo only needs written feedback.'
-          : 'Rate every rubric criterion before grading A, B, or C. A redo only needs written feedback.',
-      )
-      return 'needs_rubric'
-    }
+    if (!redo && unratedCriteria.length) return 'needs_rubric'
     // A redo may leave criteria unrated, but a comment needs a rating to be stored.
     if (redo && rubricCriteria.some((criterion) => !criteria[criterion.id]?.rating && criteria[criterion.id]?.feedback.trim())) {
       setError('Rate the criteria you commented on, or clear those comments, before requesting a redo.')

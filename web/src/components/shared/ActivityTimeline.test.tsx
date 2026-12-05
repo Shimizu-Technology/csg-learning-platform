@@ -6,9 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActivityTimeline } from './ActivityTimeline'
 import type { ActivityEvent, ActivityEventsResponse } from '../../types/api'
 
-const { getActivityEvents, experience } = vi.hoisted(() => ({ getActivityEvents: vi.fn(), experience: { v2: false } }))
+const { getActivityEvents, experience, auth } = vi.hoisted(() => ({
+  getActivityEvents: vi.fn(),
+  experience: { v2: false },
+  auth: { user: null as { id: number; role: 'admin' | 'instructor' | 'student'; is_staff?: boolean } | null },
+}))
 vi.mock('../../lib/studentExperience', () => ({ useStudentExperience: () => experience }))
 vi.mock('../../lib/api', () => ({ api: { getActivityEvents } }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: auth.user }) }))
 const base = { subject_user: { id: 20, name: 'Learner', role: 'student' }, actor: { id: 20, name: 'Learner', role: 'student' }, subject_user_id: 20, cohort_id: 4, cohort_name: 'Cohort 4', record_type: 'Submission', record_id: 800, record_label: 'Arrays', evidence: 'server_record' as const, created_at: '2026-10-22T00:00:00Z' }
 const rows: ActivityEvent[] = [
   { ...base, id: 10, event_type: 'submission_created', destination: { id: 800, context: { cohort_id: 4, student_id: 20 }, anchor: {}, kind: 'submission', cohort_id: 4, student_id: 20, submission_id: 800 } },
@@ -31,11 +36,25 @@ async function click(text: string) {
 beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   experience.v2 = false
+  auth.user = null
   getActivityEvents.mockReset().mockResolvedValue({ data: { activity_events: rows, next_before_id: null } })
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove() })
 
 describe('ActivityTimeline', () => {
+  it('leads staff submission activity with a lesson RecordLink and keeps Open submission separate', async () => {
+    auth.user = { id: 2, role: 'instructor', is_staff: true }
+    const submissions = [{ id: 800, lesson_id: 218, lesson_title: 'Seedling inventory', content_block_title: 'Practice', num_submissions: 2 }]
+    await act(async () => root.render(<MemoryRouter><ActivityTimeline userId={20} cohortId={4} submissions={submissions} /></MemoryRouter>))
+    const first = container.querySelector('li')!
+    const lessonLink = first.querySelector('p a')!
+    expect(lessonLink.textContent).toBe('218 · Seedling inventory')
+    expect(lessonLink.getAttribute('href')).toContain('/admin/lessons/218')
+    expect(first.textContent).toContain('Practice · Attempt 2 · Submitted work')
+    const openSubmission = [...first.querySelectorAll('a')].find((link) => link.textContent === 'Open submission')!
+    expect(openSubmission.getAttribute('href')).toContain('/admin/submissions/800')
+  })
+
   it('labels both grade export events in account history', async () => {
     getActivityEvents.mockResolvedValue({ data: {
       activity_events: ['grade_progress_exported', 'grade_progress_exported_with_former_learners'].map((event_type, index) => ({

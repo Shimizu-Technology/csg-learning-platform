@@ -1,7 +1,7 @@
 import { videoVersions, type VideoVersion } from '../../lib/videoVersions'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Archive, CalendarRange, ChevronLeft, CircleCheck, CircleDot, Copy, Eye, EyeOff, History, Layers, Link2, LoaderCircle, Lock, Pencil, PencilLine, RotateCcw, Save, Send, SlidersHorizontal, TriangleAlert } from 'lucide-react'
+import { Archive, CalendarRange, ChevronDown, ChevronLeft, CircleCheck, CircleDot, Copy, Eye, EyeOff, History, Layers, Link2, LoaderCircle, Lock, Pencil, PencilLine, RotateCcw, Save, Send, SlidersHorizontal, TriangleAlert } from 'lucide-react'
 import { api } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
 import { cohortPath, curriculumPath, lessonEditorPath, lessonRecordPath, moduleRecordPath } from '../../lib/routes'
@@ -169,6 +169,8 @@ function BlockLessonEditor({
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('lesson')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [sharingOpen, setSharingOpen] = useState(false)
+  const sharingDetailsId = useId()
   const [pendingDelete, setPendingDelete] = useState<BlockDraft | null>(null)
   const [reopen, setReopen] = useState<{ impact: LessonBlockEditorResponse['completion_impact']; watchReset?: number[] } | null>(null)
   const leavingAfterSave = useRef(false)
@@ -899,11 +901,27 @@ function BlockLessonEditor({
                 </div>
               )}
               {sharingCount > 1 && (
-                <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-info-line bg-info-soft px-4 py-3 text-sm text-info-ink sm:flex-row sm:items-start">
-                  <Layers className="mt-0.5 hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
-                  <p className="min-w-0 flex-1"><strong>{sharingCount} cohorts use this curriculum.</strong> Changes here show up for {cohortList([...otherCohorts.map((cohort) => cohort.name), ...(context.other_cohorts_count ? [`${context.other_cohorts_count} ${context.other_cohorts_count === 1 ? 'cohort' : 'cohorts'} you don't teach`] : [])])}. To change it for one cohort only, make a copy first.</p>
-                  {lesson.curriculum_id && <CopyForCohortAction variant="secondary" className="shrink-0" curriculumId={lesson.curriculum_id} cohorts={server.access.copy_cohorts ?? []} onCopied={openCopy}
-                    disabledReason={dirty || saving ? 'Save or discard your changes first' : null} />}
+                <div className="mb-4 rounded-2xl border border-info-line bg-info-soft text-sm text-info-ink">
+                  <button
+                    type="button"
+                    className="flex min-h-11 w-full items-center gap-2 rounded-2xl px-4 text-left font-semibold sm:hidden"
+                    aria-expanded={sharingOpen}
+                    aria-controls={sharingDetailsId}
+                    onClick={() => setSharingOpen((open) => !open)}
+                  >
+                    <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Shared by {sharingCount} cohorts
+                    <ChevronDown className={`ml-auto h-4 w-4 shrink-0 ${sharingOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                  <div
+                    id={sharingDetailsId}
+                    className={`${sharingOpen ? 'flex' : 'hidden'} flex-col gap-3 px-4 pb-3 sm:flex sm:flex-row sm:items-start sm:pt-3`}
+                  >
+                    <Layers className="mt-0.5 hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
+                    <p className="min-w-0 flex-1 [overflow-wrap:anywhere]"><strong className="hidden sm:inline">{sharingCount} cohorts use this curriculum. </strong>Changes here show up for {cohortList([...otherCohorts.map((cohort) => cohort.name), ...(context.other_cohorts_count ? [`${context.other_cohorts_count} ${context.other_cohorts_count === 1 ? 'cohort' : 'cohorts'} you don't teach`] : [])])}. To change it for one cohort only, make a copy first.</p>
+                    {lesson.curriculum_id && <CopyForCohortAction variant="secondary" className="shrink-0" curriculumId={lesson.curriculum_id} cohorts={server.access.copy_cohorts ?? []} onCopied={openCopy}
+                      disabledReason={dirty || saving ? 'Save or discard your changes first' : null} />}
+                  </div>
                 </div>
               )}
               {lessonVideos.length >= 2 && (

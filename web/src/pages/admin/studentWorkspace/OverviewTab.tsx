@@ -15,8 +15,9 @@ import { ProgressBar } from '../../../components/shared/ProgressBar'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { formatShortDateTime } from '../../../lib/format'
+import { formatLessonTitle } from '../../../lib/lessonTitle'
 import { lessonsLabel } from '../../../lib/progressLabel'
-import { cohortStudentPath, helpRequestPath, submissionPath } from '../../../lib/routes'
+import { cohortStudentPath, helpRequestPath, learningPlanEditorPath, submissionPath } from '../../../lib/routes'
 import { SectionBoundary, type Section } from '../../../lib/useSection'
 import type {
   HelpRequest,
@@ -135,6 +136,13 @@ export function OverviewTab({
               All modules
             </Link>
           </div>
+          <Link
+            className="app-link inline-flex min-h-11 items-center text-sm"
+            to={learningPlanEditorPath(cohortId, studentId)}
+            state={returnState}
+          >
+            View or edit personal learning plan
+          </Link>
           <div className="mt-5">
             <ProgressBar value={progress.overall_progress.percentage} size="md" />
           </div>
@@ -205,7 +213,8 @@ export function ComposedTimeline({
     ...submissions.map((submission) => ({
       id: `submission-${submission.id}`,
       at: submission.created_at,
-      title: submission.content_block_title,
+      title: formatLessonTitle(submission.lesson_id, submission.lesson_title),
+      exercise: `${submission.content_block_title} · Attempt ${submission.num_submissions}`,
       detail:
         submission.grade === null
           ? 'Waiting for review'
@@ -271,7 +280,7 @@ export function ComposedTimeline({
                     {event.title}
                   </p>
                   <p className="text-xs tabular-nums text-ink-muted [overflow-wrap:anywhere]">
-                    {event.detail} · {formatShortDateTime(event.at)}
+                    {'exercise' in event && `${event.exercise} · `}{event.detail} · {formatShortDateTime(event.at)}
                   </p>
                 </div>
               </Link>

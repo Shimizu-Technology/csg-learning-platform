@@ -1,6 +1,7 @@
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { CalendarClock, ClipboardCheck, Clock3, HelpCircle, MessageSquare } from 'lucide-react'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
+import { messagePreview } from '../../lib/messagePreview'
 import { RecordLink } from '../shared/RecordLink'
 import { Badge } from '../ui/Badge'
 import { Button, LinkButton } from '../ui/Button'
@@ -38,7 +39,7 @@ export function TodayInbox({ today }: { today: InstructorTodayData }) {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-semibold text-ink"><>{item.student_record === false || !item.cohort_id ? item.full_name : <RecordLink record={{ type: 'student', id: item.user_id, cohortId: item.cohort_id }} returnLabel="Today" touchTarget>{item.full_name}</RecordLink>}</><span className="text-xs font-normal text-ink-muted">{item.cohort_id && item.cohort_name && <RecordLink record={{ type: 'cohort', id: item.cohort_id }} returnLabel="Today" touchTarget>{item.cohort_name}</RecordLink>}</span></div>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm text-ink-secondary [overflow-wrap:anywhere]">
             {item.urgent && <><Badge tone="danger">Urgent</Badge><span className="sr-only"> · </span></>}
-            <span className="line-clamp-2 break-words">{item.text}</span>
+            <span className="line-clamp-2 break-words">{item.kind === 'message' ? messagePreview(item.text) : item.text}</span>
           </p>
           {item.overdue === true && <div className="mt-1.5"><PastReviewTargetBadge /></div>}
           {item.since && <p className="mt-1 text-xs tabular-nums text-ink-muted">{new Date(item.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {meta.label}</p>}
