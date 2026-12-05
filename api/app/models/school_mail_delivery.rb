@@ -19,6 +19,14 @@ class SchoolMailDelivery < ApplicationRecord
     suppressed.exists?(school_id: school_id, recipient_digest: recipient_digest(address))
   end
 
+  def self.suppressed_for_cohort_email?(school_id, digest)
+    pending = PendingSchoolMailAcceptance.where(school_id:, recipient_digest: digest).select(:provider_id)
+    tracked = where(school_id:, recipient_digest: digest).select(:provider_id)
+    events = ResendMailEvent.where(recipient_digest: digest, suppress: true)
+    events.where(provider_id: pending).or(events.where(provider_id: tracked))
+      .where.not(id: SchoolMailSuppressionReversal.select(:resend_mail_event_id)).exists?
+  end
+
   def self.record_acceptance(school_id, address, provider_id)
     return if provider_id.blank?
 

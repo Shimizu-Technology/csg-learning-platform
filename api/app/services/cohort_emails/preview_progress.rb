@@ -1,10 +1,10 @@
 module CohortEmails
   class PreviewProgress
-    def initialize(phase_bindings, phase_options, rules, school_features:, now:)
+    def initialize(phase_bindings, phase_options, rules, school_features:, now:, approved_modules: nil)
       @rules = rules
       @school_features = school_features
       @now = now
-      @module_ids = phase_module_ids(phase_bindings, phase_options) if rules.dig("progress_scope", "kind") == "phase"
+      @module_ids = phase_module_ids(phase_bindings, phase_options, approved_modules) if rules.dig("progress_scope", "kind") == "phase"
     end
 
     def lessons(projection)
@@ -49,9 +49,9 @@ module CohortEmails
 
     private
 
-    def phase_module_ids(bindings, options)
+    def phase_module_ids(bindings, options, approved_modules)
       key = @rules.dig("progress_scope", "phase_key")
-      ids = bindings.dig(key, "progress_module_ids")
+      ids = approved_modules || bindings.dig(key, "progress_module_ids")
       if ids.blank? || (ids - options.modules.keys).any?
         raise Preview::Unavailable.new("Choose assigned modules for this template’s progress phase.", field: "progress_scope")
       end

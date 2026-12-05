@@ -443,9 +443,9 @@ module CohortEmails
         statements << sql if sql.include?("FOR SHARE") || sql.include?("FOR NO KEY UPDATE")
       end
       ActiveSupport::Notifications.subscribed(capture, "sql.active_record") do
-        assert_nil @service.call(stale, body: "{}", signer_role_key: role.role_key, signer_user_id: @signer.id) { |delivery, locks|
+        assert_nil @service.call(stale, body: "{}", signer_ids: { role.role_key => @signer.id }) { |delivery, locks|
           assert_equal "held", delivery.state
-          assert_equal role, locks.role_assignment
+          assert_equal role, locks.role_assignments.fetch(role.role_key)
           assert_equal [ @recipient.id, @signer.id ].sort, locks.users.map(&:id)
           assert_equal locks.memberships.map(&:id).sort, locks.memberships.map(&:id)
           assert_predicate ApplicationRecord.connection_pool.active_connection?, :transaction_open?
@@ -458,7 +458,7 @@ module CohortEmails
       assert statements[0...-1].all? { |sql| sql.end_with?("FOR SHARE") }
       assert statements.last.end_with?("FOR NO KEY UPDATE")
 
-      assert_nil @service.call(stale, body: "{}", signer_role_key: role.role_key, signer_user_id: @recipient.id) {
+      assert_nil @service.call(stale, body: "{}", signer_ids: { role.role_key => @recipient.id }) {
         flunk "the changed signer must be prefetched before a new transaction"
       }
       assert_nil @delivery.reload.attempt_token
