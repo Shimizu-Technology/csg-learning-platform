@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { api } from '../../../lib/api'
 import { formatShortDateTime } from '../../../lib/format'
+import { humanize } from '../../../lib/glossary'
 import { requireSection, SectionBoundary, useSection } from '../../../lib/useSection'
 import type { components } from '../../../types/api.generated'
 import { Button } from '../../ui/Button'
@@ -43,7 +44,7 @@ function HistoryRow({ delivery }: { delivery: Delivery }) {
         {delivery.recipient?.name && <span className="block font-normal text-ink-muted">{delivery.recipient.email}</span>}
       </th>
       <td className={`${cell} max-w-48 [overflow-wrap:anywhere]`}>
-        <p className="font-medium">{delivery.template_key.replaceAll('_', ' ')}</p>
+        <p className="font-medium">{humanize(delivery.template_key)}</p>
         <p className="text-ink-muted">{delivery.occurrence_key}</p>
         {delivery.variant_key && <p className="mt-1">Variant: {delivery.variant_key}</p>}
       </td>

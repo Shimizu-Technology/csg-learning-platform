@@ -31,9 +31,12 @@ module CohortEmails
       "no_eligible_tick" => "No eligible send window was available before the deadline.",
       "cutoff_expired" => "The send deadline passed.",
       "cutoff_expired_after_attempt" => "The send deadline passed after an attempt.",
+      "replay_deadline_expired" => "Acceptance is unconfirmed and the retry deadline passed.",
+      "timeout_quarantined" => "The send attempt timed out. Acceptance is unconfirmed and retries have stopped.",
+      "reapproval_after_ambiguous_attempt" => "The schedule changed before acceptance could be confirmed. Retries have stopped.",
       "schedule_entry_removed" => "The schedule entry was removed.",
       "schedule_entry_invalid" => "The schedule entry needs review."
-    }.freeze
+    }.merge(SchoolSendHold::REASON_LABELS.transform_values { |label| "#{label.capitalize}." }).freeze
 
     def initialize(cohort, limit: nil, cursor: nil)
       @cohort = cohort

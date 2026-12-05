@@ -89,6 +89,29 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "explains school holds and attempts whose acceptance could not be confirmed" do
+    holds = {
+      "email_budget" => "The school reached its daily email limit.",
+      "push_budget" => "The school reached its daily push notification limit.",
+      "announcement_budget" => "The school reached its daily announcement limit.",
+      "complaint_rate" => "Too many recipients marked the school's email as spam.",
+      "bounce_rate" => "Too many of the school's emails bounced."
+    }
+    unconfirmed_attempts = {
+      "replay_deadline_expired" => "Acceptance is unconfirmed and the retry deadline passed.",
+      "timeout_quarantined" => "The send attempt timed out. Acceptance is unconfirmed and retries have stopped.",
+      "reapproval_after_ambiguous_attempt" => "The schedule changed before acceptance could be confirmed. Retries have stopped."
+    }
+    holds.each_key { |code| delivery(state: "skipped", reason_code: code) }
+    unconfirmed_attempts.each_key { |code| delivery(state: "uncertain", reason_code: code) }
+
+    rows = read.fetch("deliveries")
+    assert_response :ok
+    assert_equal unconfirmed_attempts.values.reverse + holds.values.reverse, rows.pluck("reason_label")
+    (holds.keys + unconfirmed_attempts.keys).each { |code| refute_includes response.body, code }
+    refute_includes response.body, "reason_code"
+  end
+
   test "uses neutral private reasons and the anonymous row allowlist" do
     delivery(state: "skipped", reason_code: "not_eligible_for_email")
     delivery(state: "uncertain", reason_code: "not_eligible_for_email")
