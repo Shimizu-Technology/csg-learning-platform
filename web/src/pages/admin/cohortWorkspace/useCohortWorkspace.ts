@@ -47,11 +47,13 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const [searchParams] = useSearchParams()
   const { user, schoolFeatures, schoolSlug } = useAuthContext()
   const { cohorts } = useCohortContext()
+  const [cohort, setCohort] = useState<CohortDetail | null>(null)
   const features = cohorts?.find((cohort) => cohort.id === cohortId)?.features || schoolFeatures
   const cohortEmailEnabled = Boolean(schoolSlug && schoolFeatures?.cohort_emails === true)
   const scheduleSetupEnabled = Boolean(schoolSlug && user?.is_staff && schoolFeatures?.class_templates === true)
+  const skipDatesEnabled = Boolean(schoolSlug && user?.is_admin && (cohort?.features?.learning_skip_dates ?? features?.learning_skip_dates) === true)
   const enabled = (key: string) => features?.[key] !== false
-  const scheduleContentEnabled = enabled('office_hours') || enabled('private_meetings') || features?.attendance === true
+  const scheduleContentEnabled = enabled('office_hours') || enabled('private_meetings') || features?.attendance === true || skipDatesEnabled
   const canEditQuietWindow = Boolean(schoolSlug && (user?.is_admin || user?.role === 'instructor'))
   const visibleTabs = tabs.filter(
     (tab) =>
@@ -67,7 +69,6 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     visibleTabs.some((tab) => tab.id === requestedTab)
       ? (requestedTab as CohortTab)
       : 'overview'
-  const [cohort, setCohort] = useState<CohortDetail | null>(null)
   const [home, setHome] = useState<CohortHome | null>(null)
   const [homeLoading, setHomeLoading] = useState(true)
   const [homeError, setHomeError] = useState<string | null>(null)
@@ -172,6 +173,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     cohortEmailEnabled,
     scheduleSetupEnabled,
     scheduleContentEnabled,
+    skipDatesEnabled,
     visibleTabs,
     canEditQuietWindow,
     activeTab,

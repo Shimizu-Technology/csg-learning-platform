@@ -58,29 +58,109 @@ class LearningSkipDatesConcurrencyTest < ActiveSupport::TestCase
 
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_slugs
-    finish_test_threads(@threads)
-    ContentRedirect.where(school_id: @school&.id).delete_all
-    CurriculumCopy.where(school_id: @school&.id).delete_all
-    ActivityEvent.where(cohort_id: Cohort.where(school_id: @school&.id).select(:id)).delete_all
-    CohortLearningDateAdjustment.where(school_id: @school&.id).delete_all
-    LearningSkipDate.where(school_id: @school&.id).delete_all
-    CohortModuleSubmissionWindow.where(school_id: @school&.id).delete_all
-    CohortModuleSchedule.where(school_id: @school&.id).delete_all
-    Enrollment.where(school_id: @school&.id).delete_all
-    Cohort.where(school_id: @school&.id).delete_all
-    ContentBlock.where(lesson_id: Lesson.where(school_id: @school&.id).select(:id)).delete_all
-    Lesson.where(school_id: @school&.id).delete_all
-    CurriculumModule.where(school_id: @school&.id).delete_all
-    Curriculum.where(school_id: @school&.id).delete_all
-    SchoolSetting.where(school_id: @school&.id).delete_all
-    SchoolAuditEvent.where(school_id: @school&.id).delete_all
-    SchoolMembership.where(school_id: @school&.id).delete_all
-    delete_test_users(@admin, @paused_student)
-    School.where(id: @school&.id).delete_all
+    finish_test_threads(Array(@threads))
+    if @school&.id
+      school_id = @school.id
+      ContentRedirect.where(school_id: school_id).delete_all
+      CurriculumCopy.where(school_id: school_id).delete_all
+      ActivityEvent.where(cohort_id: Cohort.where(school_id: school_id).select(:id)).delete_all
+      CohortLearningDateAdjustment.where(school_id: school_id).delete_all
+      LearningSkipDate.where(school_id: school_id).delete_all
+      CohortModuleSubmissionWindow.where(school_id: school_id).delete_all
+      CohortModuleSchedule.where(school_id: school_id).delete_all
+      enrollment_ids = Enrollment.where(school_id: school_id).select(:id)
+      Submission.where(enrollment_id: enrollment_ids).delete_all
+      LessonAssignment.where(enrollment_id: enrollment_ids).delete_all
+      Enrollment.where(school_id: school_id).delete_all
+      Cohort.where(school_id: school_id).delete_all
+      ContentBlock.where(lesson_id: Lesson.where(school_id: school_id).select(:id)).delete_all
+      Lesson.where(school_id: school_id).delete_all
+      CurriculumModule.where(school_id: school_id).delete_all
+      Curriculum.where(school_id: school_id).delete_all
+      SchoolSetting.where(school_id: school_id).delete_all
+      SchoolAuditEvent.where(school_id: school_id).delete_all
+      SchoolMembership.where(school_id: school_id).delete_all
+      School.where(id: school_id).delete_all
+    end
+    delete_test_users(@admin, @paused_student, @submitting_student)
     if @created_csg
       SchoolAuditEvent.where(school_id: School::CSG_ID).delete_all
       School.where(id: School::CSG_ID).delete_all
     end
+  end
+
+  test "the index keeps a single published snapshot when an apply commits between its reads" do
+    add = [ { skip_on: @future_monday.iso8601 } ]
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    service = LearningSkipDateBatchService.new(context:)
+    preview = service.preview(add:)
+    read_skip_dates = Queue.new
+    resume_reader = Queue.new
+
+    reader = Thread.new do
+      reader_service = LearningSkipDateBatchService.new(context:)
+      reader_service.define_singleton_method(:load_school_skip_dates) do
+        super().tap do
+          read_skip_dates << true
+          resume_reader.pop
+        end
+      end
+      reader_service.index(cohort_id: @cohort_a.id)
+    end
+    @threads << reader
+    Timeout.timeout(10) { read_skip_dates.pop }
+    service.apply!(add:, fingerprint: preview[:fingerprint], cutoff_date: preview[:cutoff_date], actor: @admin)
+    resume_reader << true
+
+    before = Timeout.timeout(10) { reader.value }
+    after = service.index(cohort_id: @cohort_a.id)
+    assert_empty before[:skip_dates]
+    assert_equal @future_monday.iso8601, before[:cohorts].sole[:modules].sole[:effective_first_slot_date]
+    assert_equal @future_monday.iso8601, after[:skip_dates].sole[:skip_on]
+    assert_equal (@future_monday + 1).iso8601, after[:cohorts].sole[:modules].sole[:effective_first_slot_date]
+  end
+
+  test "apply waits for an in-flight learner submission and reviews the resulting frozen lesson" do
+    @submitting_student = User.create!(clerk_id: "sr_student_#{@slug}", email: "sr-student-#{@slug}@example.invalid", role: :student)
+    @school.school_memberships.create!(user: @submitting_student, role: :student, state: :active)
+    enrollment = @cohort_a.enrollments.create!(user: @submitting_student)
+    enrollment.lesson_assignments.create!(lesson: @lesson1, unlocked: true)
+    block = @lesson1.content_blocks.create!(block_type: :exercise, title: "Exercise", position: 0, submission_type: :text_submission)
+    context = SchoolContext.resolve(user: @admin, selector: @slug)
+    add = [ { skip_on: @future_monday.iso8601 } ]
+    preview = LearningSkipDateBatchService.new(context:).preview(add:)
+    locked = Queue.new
+    submit = Queue.new
+
+    learner = Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do |connection|
+        Enrollment.find(enrollment.id).with_learning_write_guard(request_started_at: Time.current) do
+          locked << connection.select_value("SELECT pg_backend_pid()").to_i
+          submit.pop
+          Submission.create!(enrollment:, user: @submitting_student, content_block: block, text: "Example submission", submission_type: :text_submission)
+        end
+      end
+    end
+    @threads << learner
+    learner_pid = Timeout.timeout(10) { locked.pop }
+    apply = Thread.new do
+      LearningSkipDateBatchService.new(context:).apply!(add:, fingerprint: preview[:fingerprint], cutoff_date: preview[:cutoff_date],
+        confirm_conflicts: true, actor: @admin)
+    rescue LearningSkipDateBatchService::StalePreviewError => e
+      e
+    end
+    @threads << apply
+    wait_for_lock_waiters(learner_pid, workers: [ apply ])
+    submit << true
+
+    assert_instance_of Submission, Timeout.timeout(10) { learner.value }
+    result = Timeout.timeout(10) { apply.value }
+    assert_instance_of LearningSkipDateBatchService::StalePreviewError, result
+    cohort = result.preview[:cohorts].find { |row| row[:cohort_id] == @cohort_a.id }
+    lesson = cohort[:modules].sole[:lessons].find { |row| row[:lesson_id] == @lesson1.id }
+    assert lesson[:frozen]
+    assert_equal @future_monday.iso8601, lesson[:effective_date]
+    assert_empty LearningSkipDate.where(school_id: @school.id)
   end
 
   test "two-cohort apply waits on shared lesson lock, recomputes fingerprint under lock, and refuses as stale with zero writes" do

@@ -60,6 +60,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     cohortEmailEnabled,
     scheduleSetupEnabled,
     scheduleContentEnabled,
+    skipDatesEnabled,
     visibleTabs,
     canEditQuietWindow,
     activeTab,
@@ -299,7 +300,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             {cohort.features?.attendance === true && homeLoading && <LoadingSpinner message="Checking attendance access…" fullScreen={false} />}
             {cohort.features?.attendance === true && homeError && <LoadError error={homeError} retry={retryHome} />}
             {cohort.features?.attendance === true && home?.permissions?.can_manage_schedule && <CohortAttendance key={cohort.id} cohortId={cohort.id} />}
-            {user?.is_admin && cohort.features?.learning_skip_dates === true && (
+            {skipDatesEnabled && (
               <LearningSkipDatesManager key={`skip-dates-${cohort.id}`} cohortId={cohort.id} />
             )}
             {enabled('private_meetings') && (

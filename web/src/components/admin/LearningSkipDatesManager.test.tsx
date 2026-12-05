@@ -17,6 +17,7 @@ const apiMock = vi.hoisted(() => ({
 }))
 
 vi.mock('../../lib/api', () => ({ api: apiMock }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { role: 'admin', is_admin: true, is_staff: true } }) }))
 
 let root: Root
 let container: HTMLDivElement
@@ -158,22 +159,23 @@ const basePreview: LearningSkipDatesPreviewResponse = {
   shortening_warnings: [],
 }
 
+const baseApply: LearningSkipDatesApplyResponse = {
+  applied_at: '2027-03-01T12:06:00Z',
+  applied_adjustments_count: 3,
+  feature_enabled: true,
+  school_time_zone: 'America/Chicago',
+  today: '2027-03-01',
+  skip_dates: baseIndex.skip_dates,
+  cohorts: baseIndex.cohorts,
+  summary: basePreview.summary,
+  conflicts: [],
+  shortening_warnings: [],
+}
+
 beforeEach(() => {
   apiMock.getLearningSkipDates.mockResolvedValue({ data: baseIndex, error: null })
   apiMock.previewLearningSkipDates.mockResolvedValue({ data: basePreview, error: null })
-  const applied: LearningSkipDatesApplyResponse = {
-    applied_at: '2027-03-01T12:06:00Z',
-    applied_adjustments_count: 3,
-    feature_enabled: true,
-    school_time_zone: 'America/Chicago',
-    today: '2027-03-01',
-    skip_dates: baseIndex.skip_dates,
-    cohorts: baseIndex.cohorts,
-    summary: basePreview.summary,
-    conflicts: [],
-    shortening_warnings: [],
-  }
-  apiMock.applyLearningSkipDates.mockResolvedValue({ data: applied, error: null })
+  apiMock.applyLearningSkipDates.mockResolvedValue({ data: baseApply, error: null })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -250,13 +252,20 @@ it('stages, previews, and applies skip dates with the reviewed fingerprint', asy
   expect(container.textContent).toContain('Applied skip dates and published 3 schedule updates.')
 })
 
-it('refreshes preview and shows stale notice on 409 stale_preview', async () => {
+it.each([undefined, { ...basePreview, fingerprint: 'server-preview' }])('clears a stale preview and confirmations on 409', async (errorPreview) => {
+  const reviewedPreview = {
+    ...basePreview,
+    requires_conflict_confirmation: true,
+    conflicts: [{ cohort_id: 5, cohort_name: 'Spring 2027', severity: 'warning', code: 'past_cohort_end', message: 'Review the cohort end.' }],
+    summary: { ...basePreview.summary, conflicts_count: 1 },
+  }
+  apiMock.previewLearningSkipDates.mockResolvedValue({ data: reviewedPreview })
   apiMock.applyLearningSkipDates.mockResolvedValueOnce({
     data: null,
     error: 'Schedule data changed since preview.',
     errorCode: 'stale_preview',
     status: 409,
-    errorPreview: { ...basePreview, fingerprint: 'fp-2' },
+    errorPreview,
   })
   await renderWithRouter(<LearningSkipDatesManager />)
 
@@ -264,17 +273,70 @@ it('refreshes preview and shows stale notice on 409 stale_preview', async () => 
     b.textContent?.includes('Review current schedule'),
   )!
   await act(async () => reviewBtn.click())
+  await act(async () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
 
   const applyBtn = [...container.querySelectorAll('button')].find((b) =>
     b.textContent?.includes('Apply schedule changes'),
   )!
   await act(async () => applyBtn.click())
 
-  expect(container.textContent).toContain('Preview refreshed:')
-  await act(async () => applyBtn.click())
-  expect(apiMock.applyLearningSkipDates).toHaveBeenLastCalledWith(
-    expect.objectContaining({ fingerprint: 'fp-2' }),
-  )
+  expect(container.textContent).toContain('Preview your batch again before applying.')
+  expect(container.querySelector('[aria-label="Schedule impact preview"]')).toBeNull()
+  await act(async () => reviewBtn.click())
+  expect(container.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false)
+  expect(apiMock.applyLearningSkipDates).toHaveBeenCalledOnce()
+})
+
+function button(text: string) {
+  return [...container.querySelectorAll('button')].find((item) => item.textContent?.includes(text))!
+}
+
+async function stageDate(date: string) {
+  await act(async () => setInputValue(container.querySelector('input[type=date]')!, date))
+  await act(async () => button('Add to batch').click())
+}
+
+it('ignores an old preview after changing the staged batch and starting another review', async () => {
+  let resolveOld!: (result: { data: LearningSkipDatesPreviewResponse }) => void
+  apiMock.previewLearningSkipDates.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve }))
+  await renderWithRouter(<LearningSkipDatesManager />)
+  await act(async () => button('Review current schedule').click())
+  await stageDate('2027-03-22')
+  await act(async () => button('Preview schedule impact').click())
+  await act(async () => resolveOld({ data: { ...basePreview, fingerprint: 'outdated' } }))
+  await act(async () => button('Apply schedule changes').click())
+  expect(apiMock.applyLearningSkipDates).toHaveBeenCalledWith(expect.objectContaining({ fingerprint: basePreview.fingerprint }))
+})
+
+it('keeps additions and removals staged during Apply for the next preview', async () => {
+  let completeApply!: (result: { data: LearningSkipDatesApplyResponse }) => void
+  apiMock.applyLearningSkipDates.mockReturnValueOnce(new Promise((resolve) => { completeApply = resolve }))
+  await renderWithRouter(<LearningSkipDatesManager />)
+  await stageDate('2027-03-22')
+  await act(async () => button('Preview schedule impact').click())
+  await act(async () => button('Apply schedule changes').click())
+  await stageDate('2027-03-25')
+  const removal = [...container.querySelectorAll('li')].find((row) => row.textContent?.includes('Spring Holiday'))!.querySelector('button')!
+  await act(async () => removal.click())
+  await act(async () => completeApply({ data: baseApply }))
+
+  expect(container.querySelector('button[aria-label="Remove staged 2027-03-22"]')).toBeNull()
+  expect(container.querySelector('button[aria-label="Remove staged 2027-03-25"]')).not.toBeNull()
+  await act(async () => button('Preview schedule impact').click())
+  expect(apiMock.previewLearningSkipDates).toHaveBeenLastCalledWith({
+    cohort_id: null, add: [{ skip_on: '2027-03-25', label: null, cohort_id: null }], remove_ids: [10],
+  })
+})
+
+it('links module and lesson titles to staff records with phone-sized targets', async () => {
+  await renderWithRouter(<LearningSkipDatesManager />)
+  for (const [type, path] of [['module', '/admin/modules/100'], ['lesson', '/admin/lessons/200']]) {
+    const link = container.querySelector<HTMLAnchorElement>(`a[data-record-link="${type}"]`)!
+    expect(link.pathname).toBe(path)
+    expect(new URL(link.href).searchParams.get('cohort_id')).toBe('5')
+    expect(link.classList.contains('min-h-11')).toBe(true)
+    expect(link.classList.contains('min-w-11')).toBe(true)
+  }
 })
 
 it('requires explicit confirmation checkboxes for conflict and shortening warnings', async () => {
