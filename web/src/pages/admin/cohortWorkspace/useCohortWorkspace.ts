@@ -10,7 +10,7 @@ import {
   Settings2,
   Users,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { useAuthContext } from '../../../contexts/AuthContext'
 import { useCohortContext } from '../../../contexts/CohortContext'
@@ -113,35 +113,42 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const [insightsLoading, setInsightsLoading] = useState(false)
   const [insightsError, setInsightsError] = useState<string | null>(null)
 
+  const cohortRequest = useRef(0)
+  const readCohort = useCallback(async (initialLoad: boolean) => {
+    const request = ++cohortRequest.current
+    if (initialLoad) setLoading(true)
+
+    try {
+      const result = await api.getCohort(cohortId)
+      if (request !== cohortRequest.current) return false
+
+      if (initialLoad) {
+        setNoAccess(unavailableResponse(result))
+        setError(result.data ? null : result.error || 'Could not load this cohort.')
+      }
+      if (!result.data || (!initialLoad && (result.error || result.fromCache))) return false
+
+      setCohort(result.data.cohort)
+      return true
+    } catch {
+      if (initialLoad && request === cohortRequest.current) setError('Could not load this cohort.')
+      return false
+    } finally {
+      if (request === cohortRequest.current) setLoading(false)
+    }
+  }, [cohortId])
+
   useEffect(() => {
     if (!Number.isInteger(cohortId) || cohortId <= 0) {
       setError('This cohort address is invalid.')
       setLoading(false)
       return
     }
-    let active = true
-    setLoading(true)
-    void api
-      .getCohort(cohortId)
-      .then((result) => {
-        if (!active) return
-        setNoAccess(unavailableResponse(result))
-        if (result.data) {
-          setCohort(result.data.cohort)
-          setError(null)
-        } else setError(result.error || 'Could not load this cohort.')
-        setLoading(false)
-      })
-      .catch(() => {
-        if (active) {
-          setError('Could not load this cohort.')
-          setLoading(false)
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [cohortId, loadAttempt])
+    void readCohort(true)
+    return () => { cohortRequest.current += 1 }
+  }, [cohortId, loadAttempt, readCohort])
+
+  const refreshCohort = useCallback(() => readCohort(false), [readCohort])
 
   useEffect(() => {
     if (!Number.isInteger(cohortId) || cohortId <= 0) {
@@ -208,7 +215,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     canEditQuietWindow,
     activeTab,
     cohort,
-    setCohort,
+    refreshCohort,
     home,
     homeLoading,
     homeError,

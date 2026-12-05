@@ -30,7 +30,6 @@ import { RelatedPanel } from '../../components/shared/RelatedPanel'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { ScrollableNavStrip } from '../../components/ui/Motion'
 import { PreviewLink as Link, ReturnOrigin } from '../../contexts/PreviewNavigationContext'
-import { api } from '../../lib/api'
 import { forwardReturnState } from '../../lib/navigationContext'
 import { relatedRows } from '../../lib/recordRelated'
 import { cohortPath, cohortSettingsPath, cohortStudentViewPath } from '../../lib/routes'
@@ -69,7 +68,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     canEditQuietWindow,
     activeTab,
     cohort,
-    setCohort,
+    refreshCohort,
     home,
     homeLoading,
     homeError,
@@ -87,6 +86,11 @@ function Workspace({ cohortId }: { cohortId: number }) {
     loadInsights,
     activeStudents,
   } = workspace
+  function enrollmentSaved() {
+    retryHome()
+    return refreshCohort()
+  }
+
   if (noAccess) return <NoAccess />
   if (loading) return <LoadingSpinner message="Loading cohort…" />
   if (!cohort || error)
@@ -193,12 +197,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
           <CohortSetupDateSettings cohortId={cohort.id} />
         )}
         {activeTab === 'settings' && user?.is_admin && (
-          <CohortSettings
-            onSaved={async () => {
-              const result = await api.getCohort(cohortId)
-              if (result.data) setCohort(result.data.cohort)
-            }}
-          />
+          <CohortSettings onSaved={refreshCohort} />
         )}
         {activeTab === 'overview' && (user?.is_admin || (user?.is_staff && cohort.class_setup_available)) && (
           <div className="space-y-6">
@@ -206,11 +205,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             {user?.is_admin && cohort.course_delivery === 'self_paced' && (
               <SetupWizard
                 cohort={cohort}
-                onSaved={() => {
-                  void api.getCohort(cohort.id).then((r) => {
-                    if (r.data) setCohort(r.data.cohort)
-                  })
-                }}
+                onSaved={refreshCohort}
               />
             )}
           </div>
@@ -241,11 +236,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
                 cohortId={cohort.id}
                 seatLimit={cohort.seat_limit}
                 seatsTaken={cohort.seats_taken}
-                onSaved={() => {
-                  void api.getCohort(cohort.id).then((r) => {
-                    if (r.data) setCohort(r.data.cohort)
-                  })
-                }}
+                onSaved={enrollmentSaved}
               />
             )}
             {user?.is_admin && (
@@ -253,14 +244,10 @@ function Workspace({ cohortId }: { cohortId: number }) {
                 cohortId={cohort.id}
                 seatLimit={cohort.seat_limit}
                 seatsTaken={cohort.seats_taken}
-                onSaved={() =>
-                  api.getCohort(cohort.id).then((result) => {
-                    if (result.data) setCohort(result.data.cohort)
-                  })
-                }
+                onSaved={enrollmentSaved}
               />
             )}
-            <Students key={cohort.id} cohort={cohort} />
+            <Students key={cohort.id} cohort={cohort} refreshCohort={refreshCohort} />
           </>
         )}
         {activeTab === 'learning' && <Learning cohort={cohort} isAdmin={Boolean(user?.is_admin)} />}

@@ -36,6 +36,24 @@ class SchoolMembership < ApplicationRecord
     invitation_sent_at if pending? && invitation_sent_at && invitation_sent_at >= updated_at
   end
 
+  # An attempt for the current grant can be retried once its claim is gone or expired.
+  # The absence of a recorded send does not establish what happened at the provider.
+  def invitation_attempt_unconfirmed?(now: Time.current)
+    attempt = invitation_dispatch
+    return false unless pending? && attempt.is_a?(Hash)
+    return false if current_invitation_sent_at || invitation_suppressed?
+    return false unless attempt["revision"] == updated_at.utc.iso8601(6)
+
+    lease = attempt["lease"]
+    lease_until = attempt["lease_until"]
+    return true if lease.nil? && lease_until.nil?
+    return false unless lease.is_a?(String) && lease.present? && lease_until.is_a?(String)
+
+    Time.iso8601(lease_until) <= now
+  rescue ArgumentError
+    false
+  end
+
   private
 
   def observer_school_is_active

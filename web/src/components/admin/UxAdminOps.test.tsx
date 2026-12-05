@@ -390,27 +390,25 @@ describe('UX Wave D admin ops components', () => {
     })
     expect(container.textContent).toContain('Setup checklist')
     expect(container.textContent).toContain('Small class')
-    expect(container.textContent).toContain('Needed: Student invitations')
+    expect(container.textContent).toContain('Needed: Student access')
     expect(container.textContent).toContain('No students enrolled yet.')
     expect(container.textContent).not.toContain('All 0 enrolled')
     expect(container.textContent).toContain('Add students')
 
-    // 2. Enrolled but uninvited student -> must NOT be ready and must NOT say "All 0 enrolled..."
+    // 2. Existing account can access the cohort without an invitation email.
     await act(async () => {
       root.render(
         <MemoryRouter>
           <CohortSetupChecklist
             cohort={makeCohort([
-              { enrollment_id: 1, user_id: 10, full_name: 'Uninvited Learner', email: 'u@example.com', last_sign_in_at: null, invited_at: null, invite_pending: false, invite_delivery_status: 'not_sent' },
+              { enrollment_id: 1, user_id: 10, full_name: 'Uninvited Learner', email: 'u@example.com', last_sign_in_at: null, invited_at: null, invite_pending: false, invite_delivery_status: 'accepted' },
             ]) as unknown as CohortDetail}
           />
         </MemoryRouter>,
       )
     })
-    expect(container.textContent).toContain('Needed: Student invitations')
-    expect(container.textContent).toContain('1 enrolled student has not been invited yet.')
-    expect(container.textContent).toContain('Send invitations')
-    expect(container.textContent).not.toContain('All 0 enrolled')
+    expect(container.textContent).toContain('Ready: Student access')
+    expect(container.textContent).toContain('Accounts ready (1 of 1) · Joined cohort (0) · Not yet joined (1). No invite email recorded (1).')
 
     // 3. Pending invite awaiting sign-in -> ready with pending summary
     await act(async () => {
@@ -424,9 +422,24 @@ describe('UX Wave D admin ops components', () => {
         </MemoryRouter>,
       )
     })
-    expect(container.textContent).toContain('Ready: Student invitations')
-    expect(container.textContent).toContain('0 signed in · 1 invited and awaiting sign-in.')
-    expect(container.textContent).toContain('View invitations')
+    expect(container.textContent).toContain('Ready: Student access')
+    expect(container.textContent).toContain('Accounts ready (0 of 1) · Joined cohort (0) · Not yet joined (1). Invite email sent (1).')
+    expect(container.textContent).toContain('View students')
+
+    // Queuing does not establish access, even with an enrollment invitation timestamp.
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <CohortSetupChecklist
+            cohort={makeCohort([
+              { enrollment_id: 1, user_id: 10, invited_at: '2026-11-24T00:00:00Z', invite_pending: true, invite_delivery_status: 'queued' },
+            ]) as unknown as CohortDetail}
+          />
+        </MemoryRouter>,
+      )
+    })
+    expect(container.textContent).toContain('Needed: Student access')
+    expect(container.textContent).toContain('Invite email queued (1)')
 
     // 4. Failed invite -> needed with retry CTA
     await act(async () => {
@@ -440,9 +453,9 @@ describe('UX Wave D admin ops components', () => {
         </MemoryRouter>,
       )
     })
-    expect(container.textContent).toContain('Needed: Student invitations')
-    expect(container.textContent).toContain('1 invitation failed')
-    expect(container.textContent).toContain('Retry failed invites')
+    expect(container.textContent).toContain('Needed: Student access')
+    expect(container.textContent).toContain('Invite email send unconfirmed (1)')
+    expect(container.textContent).toContain('Retry invitations')
 
     // 4b. Expired invite -> needed with resend CTA (never marked ready)
     await act(async () => {
@@ -456,25 +469,25 @@ describe('UX Wave D admin ops components', () => {
         </MemoryRouter>,
       )
     })
-    expect(container.textContent).toContain('Needed: Student invitations')
-    expect(container.textContent).toContain('1 invitation expired')
+    expect(container.textContent).toContain('Needed: Student access')
+    expect(container.textContent).toContain('Invite link expired (1)')
     expect(container.textContent).toContain('Resend expired invites')
 
-    // 5. All signed in -> ready with accurate count
+    // 5. Past sign-in and cohort entry can differ.
     await act(async () => {
       root.render(
         <MemoryRouter>
           <CohortSetupChecklist
             cohort={makeCohort([
               { enrollment_id: 1, user_id: 10, full_name: 'A', email: 'a@example.com', last_sign_in_at: '2026-11-24T01:00:00Z', invited_at: '2026-11-23T00:00:00Z', invite_pending: false, invite_delivery_status: 'accepted' },
-              { enrollment_id: 2, user_id: 11, full_name: 'B', email: 'b@example.com', last_sign_in_at: '2026-11-24T02:00:00Z', invited_at: '2026-11-23T00:00:00Z', invite_pending: false, invite_delivery_status: 'accepted' },
+              { enrollment_id: 2, user_id: 11, joined_at: '2026-11-24T02:00:00Z', full_name: 'B', email: 'b@example.com', last_sign_in_at: '2026-11-24T02:00:00Z', invited_at: '2026-11-23T00:00:00Z', invite_pending: false, invite_delivery_status: 'accepted', invite_sent_at: '2026-11-23T00:00:00Z' },
             ]) as unknown as CohortDetail}
           />
         </MemoryRouter>,
       )
     })
-    expect(container.textContent).toContain('Ready: Student invitations')
-    expect(container.textContent).toContain('All 2 enrolled students have signed in.')
+    expect(container.textContent).toContain('Ready: Student access')
+    expect(container.textContent).toContain('Accounts ready (2 of 2) · Joined cohort (1) · Not yet joined (1). No invite email recorded (1) · Invite email sent (1).')
     expect(container.textContent).toContain('View students')
   })
 

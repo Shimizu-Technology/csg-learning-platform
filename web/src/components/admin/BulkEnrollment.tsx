@@ -80,26 +80,17 @@ export function BulkEnrollment({
   async function resendRowInvite(userId: number) {
     setResendingUserId(userId)
     try {
-      const res = await api.resendInvite(userId)
-      if (res.error || !res.data) {
-        setResults((current) =>
-          current.map((item) =>
-            item.user_id === userId
-              ? { ...item, invitation_status: 'failed', error: res.error || 'Invite failed. Try again.' }
-              : item,
-          ),
-        )
-      } else {
-        setResults((current) =>
-          current.map((item) =>
-            item.user_id === userId
-              ? { ...item, invitation_status: res.data!.invitation.status, error: res.data!.invitation.error ?? undefined }
-              : item,
-          ),
-        )
-        onSaved()
-      }
+      const res = await api.resendInvite(userId).catch(() => null)
+      const invitation = !res?.error && res?.data?.invitation
+      setResults((current) => current.map((item) => {
+        if (item.user_id !== userId) return item
+
+        return invitation
+          ? { ...item, invitation_status: invitation.status, error: invitation.error ?? undefined }
+          : { ...item, error: 'Could not confirm the invitation was sent. Check the student’s invite status before retrying.' }
+      }))
     } finally {
+      onSaved()
       setResendingUserId(null)
     }
   }

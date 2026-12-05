@@ -15143,10 +15143,13 @@ export interface components {
                     last_sign_in_at: string | null;
                     last_seen_at: string | null;
                     last_active_at: string | null;
+                    /** @description Recorded invite email send time. May remain present after school membership becomes active. */
                     invite_sent_at: string | null;
                     invite_expires_at: string | null;
                     invite_last_error: string | null;
+                    /** @description Whether school membership or legacy app account access is pending. */
                     invite_pending: boolean;
+                    /** @description Invitation status. Accepted describes ready account access. Use invite_sent_at for evidence of a recorded send. */
                     invite_delivery_status: string | null;
                     invite_state: string;
                     module_assignments: {
