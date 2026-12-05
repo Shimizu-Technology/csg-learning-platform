@@ -1,16 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { PRODUCT_NAME, SCHOOL_NAME } from './brand'
+import { PRODUCT_NAME, hafaClassBrand, surfaceForPath } from './brand'
 import { documentTitleForPath, pageNameForPath, ROUTE_TITLES } from './pageTitles'
 
 describe('document.title per page (README §2: "<Page> · CSG Learn")', () => {
   it.each([
-    ['/', `${PRODUCT_NAME} · ${SCHOOL_NAME}`],
-    ['/sign-in', `Sign in · ${PRODUCT_NAME}`],
-    ['/sign-up', `Create account · ${PRODUCT_NAME}`],
-    ['/privacy', `Privacy policy · ${PRODUCT_NAME}`],
-    ['/terms', `Terms and community guidelines · ${PRODUCT_NAME}`],
+    ['/', hafaClassBrand.productName],
+    ['/sign-in', `Sign in · ${hafaClassBrand.productName}`],
+    ['/sign-up', `Create account · ${hafaClassBrand.productName}`],
+    ['/privacy', `Privacy policy · ${hafaClassBrand.productName}`],
+    ['/terms', `Terms and community guidelines · ${hafaClassBrand.productName}`],
     ['/support', 'Hafa Class support'],
     ['/support/', 'Hafa Class support'],
     ['/dashboard', `Today · ${PRODUCT_NAME}`],
@@ -42,8 +42,8 @@ describe('document.title per page (README §2: "<Page> · CSG Learn")', () => {
     ['/admin/modules/5', `Module · ${PRODUCT_NAME}`],
     ['/admin/curricula/3', `Curriculum · ${PRODUCT_NAME}`],
     ['/admin/team', `Team · ${PRODUCT_NAME}`],
-    ['/courses', `Focused courses · ${PRODUCT_NAME}`],
-    ['/courses/course-python', `Course · ${PRODUCT_NAME}`],
+    ['/courses', `Focused courses · ${hafaClassBrand.productName}`],
+    ['/courses/course-python', `Course · ${hafaClassBrand.productName}`],
     ['/admin/students', `Students · ${PRODUCT_NAME}`],
     ['/admin/students/', `Students · ${PRODUCT_NAME}`],
     ['/admin/cohorts/3/students/9', `Student · ${PRODUCT_NAME}`],
@@ -83,7 +83,7 @@ describe('unknown routes are "Page not found", even when they share a real prefi
     '/administrator',
   ])('%s', (path) => {
     expect(pageNameForPath(path)).toBeNull()
-    expect(documentTitleForPath(path)).toBe(`Page not found · ${PRODUCT_NAME}`)
+    expect(documentTitleForPath(path)).toBe(`Page not found · ${surfaceForPath(path) === 'public' ? hafaClassBrand.productName : PRODUCT_NAME}`)
   })
 })
 

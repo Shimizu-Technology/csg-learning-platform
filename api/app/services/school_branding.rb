@@ -69,9 +69,12 @@ module SchoolBranding
       deployment? ? [ product_name, name ] : [ product_name, name ].uniq
     end
 
-    # Invite subject, with the same rule as footer_names.
+    def invite_product_name = deployment? ? platform_name : product_name
+
+    def invite_footer_names = [ invite_product_name, name ].uniq
+
     def invite_subject
-      destination = !deployment? && product_name == name ? name : "#{product_name} at #{name}"
+      destination = invite_footer_names.join(" at ")
       SchoolBranding.email_subject("You're invited to #{destination}")
     end
 

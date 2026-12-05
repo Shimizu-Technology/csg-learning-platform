@@ -52,15 +52,17 @@ export function neutralHostnames(config = ''): string[] {
     .filter((host) => host !== 'learn.codeschoolofguam.com' && /^[a-z0-9.-]+$/.test(host))
 }
 
+const platformName = 'Hafa Class'
+
 export const hafaClassBrand: Readonly<Brand> = Object.freeze(createBrand({
-  VITE_SCHOOL_NAME: 'Hafa Class',
-  VITE_SCHOOL_SHORT_NAME: 'Hafa Class',
-  VITE_SCHOOL_ABBREVIATION: 'Hafa Class',
-  VITE_PRODUCT_NAME: 'Hafa Class',
+  VITE_SCHOOL_NAME: platformName,
+  VITE_SCHOOL_SHORT_NAME: platformName,
+  VITE_SCHOOL_ABBREVIATION: platformName,
+  VITE_PRODUCT_NAME: platformName,
   VITE_SUPPORT_EMAIL: 'support@shimizu-technology.com',
   VITE_SCHOOL_SITE_URL: 'https://shimizu-technology.com/',
   VITE_APP_URL: 'https://class.shimizu-technology.com',
-  VITE_LOGO_SRC: '/hafa-class/icon-192-PLACEHOLDER.png',
+  VITE_LOGO_SRC: '/hafa-class/icon-192x192.png',
 }))
 
 const neutralHosts = neutralHostnames(import.meta.env?.VITE_NEUTRAL_HOSTS)
@@ -74,7 +76,7 @@ export const isHafaClassHost = hostPublicBrand === hafaClassBrand
 export const HAFA_CLASS_BYLINE = 'by Shimizu Technology'
 export const HAFA_CLASS_SUPPORT_TITLE = `${hafaClassBrand.productName} support`
 export const HAFA_CLASS_SUPPORT_ICON = '/hafa-class/support-icon.png'
-export const HAFA_CLASS_DELETION_SUPPORT = 'Hafa Class support (Shimizu Technology)'
+export const HAFA_CLASS_DELETION_SUPPORT = `${HAFA_CLASS_SUPPORT_TITLE} (${hafaClassBrand.operatorName})`
 
 /**
  * The signed-in app's brand: the build's, replaced in place by the session's

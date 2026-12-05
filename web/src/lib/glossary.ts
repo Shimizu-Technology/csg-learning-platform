@@ -75,7 +75,7 @@ export function gradeLabel(grade: string | null | undefined): string {
   return grade
 }
 
-/** Browser tab title: the page name, then "· CSG Learn" (README §2). The landing page names the school. */
+/** Browser tab title using the brand for the current surface. */
 export function pageTitle(page?: string | null, source: Pick<Brand, 'productName' | 'schoolName'> = brand): string {
   const { productName, schoolName } = source
   if (page && page !== productName) return `${page} · ${productName}`

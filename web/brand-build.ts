@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
-import { createBrand, neutralHostnames } from './src/lib/brand.ts'
+import { createBrand, hafaClassBrand, neutralHostnames } from './src/lib/brand.ts'
 
 type Brand = ReturnType<typeof createBrand>
 const htmlEscape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 export function renderBrandTemplate(source: string, brand: Brand, kind = 'html', neutralHosts = neutralHostnames()): string {
-  const replace = (text: string, escape: (s: string) => string) => text.replace(/%%(\w+)%%/g, (_, key: string) => escape(key === 'neutralHosts' ? neutralHosts.join(',') : brand[key as keyof Brand]))
+  const replace = (text: string, escape: (s: string) => string) => text.replace(/%%(\w+)%%/g, (_, key: string) => escape(key === 'neutralHosts' ? neutralHosts.join(',') : key === 'platformName' ? hafaClassBrand.productName : brand[key as keyof Brand]))
   const jsonEscape = (s: string) => JSON.stringify(s).slice(1, -1).replaceAll('<', '\\u003c')
   if (kind === 'js') return replace(source, (s) => jsonEscape(s).replaceAll("'", "\\'"))
   if (kind === 'xml') return replace(source, (s) => htmlEscape(s).replaceAll("'", '&apos;'))

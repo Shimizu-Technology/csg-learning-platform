@@ -6,7 +6,7 @@ import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { CertificateLinkActions } from '../components/shared/CertificateLinkActions'
 import { AnchorButton, Button, LinkButton } from '../components/ui/Button'
 import { api } from '../lib/api'
-import { publicBrand as brand, PRODUCT_NAME } from '../lib/brand'
+import { hafaClassBrand, publicBrand as brand } from '../lib/brand'
 import { CERTIFICATE_TITLE, type CertificateVerification } from '../lib/certificates'
 import { formatShortDate } from '../lib/format'
 
@@ -65,7 +65,7 @@ function VerificationPage({ code }: { code: string }) {
                   Sign in
                 </LinkButton>
                 <AnchorButton
-                  href={mailtoHref(brand.supportEmail, `${PRODUCT_NAME} certificate verification help`)}
+                  href={mailtoHref(brand.supportEmail, `${hafaClassBrand.productName} certificate verification help`)}
                   shape="brand"
                   variant="quiet"
                 >

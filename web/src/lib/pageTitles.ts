@@ -1,4 +1,4 @@
-import { HAFA_CLASS_SUPPORT_TITLE, PRODUCT_NAME, brand, hostPublicBrand, isSupportPath, type Brand, surfaceForPath } from './brand'
+import { HAFA_CLASS_SUPPORT_TITLE, brand, hafaClassBrand, isSupportPath, type Brand, surfaceForPath } from './brand'
 import { TERMS, pageTitle } from './glossary'
 
 /**
@@ -19,12 +19,12 @@ function routePattern(path: string): RegExp {
 
 /**
  * The page name for each route in App.tsx, used for the browser tab title
- * (README §2: "<Page> · CSG Learn"). Names match the nav and the page heading.
+ * ("<Page> · <Brand>"). Names match the nav and the page heading.
  * Paths are written as in App.tsx; pageTitles.test.ts checks every App route
  * has one.
  */
 export const ROUTE_TITLES: Array<[path: string, name: string]> = [
-  ['/', PRODUCT_NAME],
+  ['/', hafaClassBrand.productName],
   ['/courses', 'Focused courses'],
   ['/courses/:slug', 'Course'],
   ['/sign-in', 'Sign in'],
@@ -102,9 +102,10 @@ export function pageNameForPath(pathname: string): string | null {
 }
 
 /** The browser tab title for a path. */
-export function documentTitleForPath(pathname: string, legalBrand?: Readonly<Brand>): string {
+export function documentTitleForPath(pathname: string, legalBrand?: Readonly<Brand>, publicNotFound = false): string {
   if (isSupportPath(pathname)) return HAFA_CLASS_SUPPORT_TITLE
-  const publicPage = surfaceForPath(pathname) === 'public'
-  const source = publicPage ? legalBrand ?? hostPublicBrand : brand
-  return pageTitle(pathname === '/' ? null : pageNameForPath(pathname) ?? 'Page not found', source)
+  const pageName = pageNameForPath(pathname)
+  const publicPage = surfaceForPath(pathname) === 'public' || (!pageName && publicNotFound)
+  const source = publicPage ? legalBrand ?? hafaClassBrand : brand
+  return pageTitle(pathname === '/' ? null : pageName ?? 'Page not found', source)
 }

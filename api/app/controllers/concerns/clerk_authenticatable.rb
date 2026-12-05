@@ -356,7 +356,7 @@ module ClerkAuthenticatable
     when "identity_unverified"
       "Your verified email could not be confirmed. Try Google sign-in or contact #{SchoolBrand.current.short_name} support."
     else
-      "This account does not have access to #{SchoolBrand.current.product_name} yet. Ask a #{SchoolBrand.current.name} administrator to invite this email address."
+      "This account does not have access to #{SchoolBrand.current.platform_name} yet. Ask a #{SchoolBrand.current.name} administrator to invite this email address."
     end
   end
 

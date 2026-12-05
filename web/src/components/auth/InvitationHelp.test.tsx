@@ -8,7 +8,7 @@ describe('InvitationHelp', () => {
     const html = renderToStaticMarkup(<MemoryRouter><InvitationHelp /></MemoryRouter>)
     expect(html).toContain('Use the link in your invitation email')
     expect(html).toContain('Accept invitation')
-    expect(html).toContain('href="mailto:codeschoolofguam@gmail.com?subject=CSG%20Learn%20invitation"')
+    expect(html).toContain('href="mailto:codeschoolofguam@gmail.com?subject=Hafa%20Class%20invitation"')
     expect(html).toContain('href="/sign-in"')
   })
 })

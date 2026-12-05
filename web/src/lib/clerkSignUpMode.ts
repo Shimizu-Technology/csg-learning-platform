@@ -1,6 +1,6 @@
 /**
  * Clerk's sign-up mode for this instance: "public", "restricted" (invitation
- * only), or "waitlist". Production CSG Learn is restricted, so sign-up without
+ * only), or "waitlist". Production sign-up is restricted, so sign-up without
  * an invitation ticket only shows Clerk's "Access restricted" screen. Clerk
  * exposes the mode only on its environment object (not a stable API), so read
  * it defensively and fall back to "unknown", which keeps Clerk's own widget.
