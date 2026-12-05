@@ -70,6 +70,20 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.clearAllMocks() })
 
 describe('student submission cohort context', () => {
+  it('opens submitted work from the compact header for the same enrollment', async () => {
+    const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }], {
+      initialEntries: ['/admin/cohorts/2/students/6/overview'],
+    })
+    await act(async () => root.render(<RouterProvider router={router} />))
+    const link = [...container.querySelectorAll<HTMLAnchorElement>('header a')].find((item) => item.textContent === 'Submitted work')!
+    expect(link.classList.contains('lg:hidden')).toBe(true)
+    expect(link.getAttribute('href')).toBe('/admin/cohorts/2/students/6/work')
+    await act(async () => link.click())
+    expect(router.state.location.pathname).toBe('/admin/cohorts/2/students/6/work')
+    expect(container.textContent).toContain('Work from cohort B')
+    expect(container.textContent).not.toContain('Work from cohort A')
+  })
+
   it('counts only current attempts while keeping older work in history', async () => {
     vi.mocked(api.getStudentProgress).mockResolvedValue({ data: { ...progress, status: { ...progress.status!, ungraded_count: 0, next_review_submission_id: null } }, error: null })
     vi.mocked(api.getSubmissions).mockResolvedValue({ data: { submissions: [
