@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../../lib/api'
+import { configureSchoolTime } from '../../../lib/schoolTime'
 import type { Section } from '../../../lib/useSection'
 import type {
   CohortDetail,
@@ -882,57 +883,62 @@ describe('CurriculumTab', () => {
   })
 
   it('displays a fallback submission-window deadline in the school calendar day when UTC crosses midnight', async () => {
-    vi.mocked(api.getCourseOutline).mockResolvedValue({ data: null, error: 'Unavailable' })
-    const lateUtcClose = '2026-12-10T15:00:00Z' // Dec 11, 1:00 AM ChST (Pacific/Guam)
-    const fallbackProgress: StudentProgressResponse = {
-      ...progress,
-      personal_plan: null,
-      modules: [
-        {
-          ...progress.modules[0],
-          lessons: [
-            {
-              ...progress.modules[0].lessons[0],
-              id: 301,
-              title: 'Guam Midnight Fallback',
-              submission_window: {
-                submissions_closed: false,
-                submissions_close_at: lateUtcClose,
-                extended: false,
-                week_number: 1,
-                status: 'open',
+    configureSchoolTime({ time_zone: 'Asia/Tokyo', time_zone_label: 'JST' })
+    try {
+      vi.mocked(api.getCourseOutline).mockResolvedValue({ data: null, error: 'Unavailable' })
+      const lateUtcClose = '2026-12-10T15:30:00Z' // Dec 11, 12:30 AM in UTC+9 school time
+      const fallbackProgress: StudentProgressResponse = {
+        ...progress,
+        personal_plan: null,
+        modules: [
+          {
+            ...progress.modules[0],
+            lessons: [
+              {
+                ...progress.modules[0].lessons[0],
+                id: 301,
+                title: 'School Midnight Fallback',
+                submission_window: {
+                  submissions_closed: false,
+                  submissions_close_at: lateUtcClose,
+                  extended: false,
+                  week_number: 1,
+                  status: 'open',
+                },
               },
-            },
-          ],
-        },
-      ],
+            ],
+          },
+        ],
+      }
+
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/admin/cohorts/:cohortId/students/:studentId/curriculum',
+            element: (
+              <CurriculumTab
+                progress={fallbackProgress}
+                cohort={cohort}
+                submissionsSection={readySection}
+                submissions={[]}
+                lessonVideos={[]}
+                cohortId={1}
+                studentId={3}
+                returnTo="/admin/cohorts/1/students/3/curriculum"
+              />
+            ),
+          },
+        ],
+        { initialEntries: ['/admin/cohorts/1/students/3/curriculum?lesson=301'] },
+      )
+
+      await act(async () => root.render(<RouterProvider router={router} />))
+      expect(container.textContent).toContain('Due Dec 11')
+      expect(container.textContent).not.toContain('Due Dec 10')
+      const dialog = document.querySelector<HTMLElement>('dialog[open]')!
+      expect(dialog.textContent).toContain('Due Dec 11')
+    } finally {
+      configureSchoolTime()
     }
-
-    const router = createMemoryRouter(
-      [
-        {
-          path: '/admin/cohorts/:cohortId/students/:studentId/curriculum',
-          element: (
-            <CurriculumTab
-              progress={fallbackProgress}
-              cohort={cohort}
-              submissionsSection={readySection}
-              submissions={[]}
-              lessonVideos={[]}
-              cohortId={1}
-              studentId={3}
-              returnTo="/admin/cohorts/1/students/3/curriculum"
-            />
-          ),
-        },
-      ],
-      { initialEntries: ['/admin/cohorts/1/students/3/curriculum?lesson=301'] },
-    )
-
-    await act(async () => root.render(<RouterProvider router={router} />))
-    expect(container.textContent).toContain('Due Dec 11')
-    expect(container.textContent).not.toContain('Due Dec 10')
-    const dialog = document.querySelector<HTMLElement>('dialog[open]')!
-    expect(dialog.textContent).toContain('Due Dec 11')
   })
 })
