@@ -50,6 +50,21 @@ class PersonalPaceTest < ActionDispatch::IntegrationTest
     assert_not alumni.valid?
   end
 
+  test "the staff roster uses the same overdue milestones as self-paced Today" do
+    @cohort.update!(course_delivery: :self_paced)
+    fetch_today
+    choose(4)
+    travel_to NOW + 8.days
+    personal_pace = fetch_today.fetch("personal_pace")
+    assert_equal "behind", personal_pace.fetch("status")
+
+    get "/api/v1/dashboard", params: { include_student_pace: "true" }, headers: headers(@teacher)
+    assert_response :success
+    roster_pace = response.parsed_body.dig("dashboard", "student_paces", @enrollment.id.to_s)
+    overdue_lessons = personal_pace.fetch("milestones").select { |milestone| milestone["status"] == "behind" }.sum { |milestone| milestone.fetch("total") }
+    assert_equal({ "behind" => true, "weeks_behind" => personal_pace.fetch("weeks_behind"), "overdue_count" => overdue_lessons }, roster_pace)
+  end
+
   test "staff turn pace on and off through the cohort settings" do
     admin = person("admin", :admin)
     patch "/api/v1/cohorts/#{@cohort.id}", params: { learner_pace_weeks: [ 4, 3 ] }, headers: headers(admin), as: :json

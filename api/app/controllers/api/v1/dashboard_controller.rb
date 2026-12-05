@@ -271,12 +271,15 @@ module Api
         cohorts_scope = cohorts_scope.where(id: @selected_cohort.id) if @selected_cohort
         cohorts = cohorts_scope.to_a
 
-        attention = AttentionProjection.new(cohort_ids: cohorts.map(&:id), context: current_school_context).call
+        attention = AttentionProjection.new(cohort_ids: cohorts.map(&:id), context: current_school_context)
+          .call(include_student_pace: params[:include_student_pace] == "true")
+        student_paces = attention.delete(:student_paces)
+        roster_pace = student_paces ? { student_paces: student_paces } : {}
         today = InstructorToday.new(user: current_user, cohorts: cohorts, attention: attention, scoped: @selected_cohort.present?, admin: current_school_admin?).call
         @school_features = FeatureSwitches.school
 
         if cohorts.empty?
-          render json: { dashboard: { user: user_summary, cohorts: [], today: today, attention: attention.except(:enrollments) } }
+          render json: { dashboard: { user: user_summary, cohorts: [], today: today, attention: attention.except(:enrollments), **roster_pace } }
           return
         end
 
@@ -297,7 +300,8 @@ module Api
             cohort: primary[:cohort],
             students: primary[:students],
             ungraded_count: primary[:ungraded_count],
-            cohorts: cohorts_data
+            cohorts: cohorts_data,
+            **roster_pace
           }
         }
       end

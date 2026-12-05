@@ -92,6 +92,10 @@ class EndpointQueryCountsTest < ActionDispatch::IntegrationTest
     assert_flat_queries(@instructor, :get, "/api/v1/dashboard")
   end
 
+  test "staff dashboard with roster pace across cohorts" do
+    assert_flat_queries(@instructor, :get, "/api/v1/dashboard", include_student_pace: "true")
+  end
+
   test "Today stays flat at fifteen inbox rows with optional database latency" do
     travel_to FIXTURE_TIME.in_time_zone(LearningCalendar::TIMEZONE).beginning_of_day + 8.hours
     samples = [ 1, 15 ].map do |size|

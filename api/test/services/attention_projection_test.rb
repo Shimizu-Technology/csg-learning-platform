@@ -30,6 +30,50 @@ class AttentionProjectionTest < ActionDispatch::IntegrationTest
     assert row.fetch("next_action").fetch("enrollment_id")
   end
 
+  test "a recent joiner's roster pace agrees with Today even when no staff action is due" do
+    @cohort.update!(start_date: Date.new(2030, 6, 10), settings: { "features" => { "student_experience_v2" => true } })
+    @future.update!(release_day: 7)
+    [ 14, 21 ].each do |day|
+      lesson = @mod.lessons.create!(title: "Week of day #{day}", position: day, release_day: day)
+      lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+    end
+    @enrollment.update!(joined_at: @now - 1.day, enrolled_at: @now - 1.day)
+    headers = { "Authorization" => "Bearer test" }
+    as_user(@enrollment.user) { get "/api/v1/dashboard", headers: headers, params: { cohort_id: @cohort.id } }
+    assert_response :success
+    learner_pace = response.parsed_body.dig("dashboard", "student_today", "pace")
+    assert_equal({ "behind" => true, "weeks_behind" => 4, "overdue_count" => 4 }, learner_pace)
+
+    as_user(@staff) { get "/api/v1/dashboard", headers: headers }
+    assert_response :success
+    refute response.parsed_body.fetch("dashboard").key?("student_paces")
+
+    as_user(@staff) { get "/api/v1/dashboard", headers: headers, params: { include_student_pace: "true" } }
+    assert_response :success
+    dashboard = response.parsed_body.fetch("dashboard")
+    row = dashboard.fetch("students").find { |student| student["enrollment_id"] == @enrollment.id }
+    assert_equal "On track", row.fetch("status_label") # The legacy attention label is separate from pace.
+    refute row.fetch("needs_attention")
+    assert_equal learner_pace, dashboard.fetch("student_paces").fetch(@enrollment.id.to_s)
+  end
+
+  test "self-paced Pass/Redo without a plan has no pace and inactive enrollments are excluded" do
+    @curriculum.update!(grading_scale: "pass_redo")
+    @cohort.update!(course_delivery: :self_paced)
+    submission(grade: "R")
+    learner("paused", status: :paused)
+    learner("completed", status: :completed)
+    learner("expired", access_expires_at: @now - 1.day)
+
+    as_user(@staff) do
+      get "/api/v1/dashboard", headers: { "Authorization" => "Bearer test" }, params: { include_student_pace: "true" }
+    end
+    assert_response :success
+    dashboard = response.parsed_body.fetch("dashboard")
+    assert_equal({ @enrollment.id.to_s => nil }, dashboard.fetch("student_paces"))
+    assert_equal "Redo open", dashboard.fetch("students").find { |row| row["enrollment_id"] == @enrollment.id }.fetch("status_label")
+  end
+
   test "healthy learners, new invites and future releases do not create attention at any progress percentage" do
     Progress.create!(user: @enrollment.user, enrollment: @enrollment, content_block: @block, status: :completed, completed_at: @now - 10.days)
     fresh = learner("fresh", joined_at: nil, invited_at: @now - 1.day)

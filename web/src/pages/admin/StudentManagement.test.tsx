@@ -61,6 +61,32 @@ describe('student list keeps its search and filter in the URL', () => {
   beforeEach(() => { probe.search = '' })
   afterEach(() => vi.clearAllMocks())
 
+  it('filters by enrollment pace independently of support attention', async () => {
+    const cohort = { id: 2, name: 'Pilot', start_date: '2026-10-10', status: 'active', enrolled_count: 2, active_count: 2 }
+    const joined_at = '2026-10-19T00:00:00Z'
+    vi.mocked(api.getDashboard).mockResolvedValueOnce({ data: { dashboard: {
+      student_paces: { 15: { behind: true, weeks_behind: 4, overdue_count: 8 }, 16: null },
+      cohorts: [{ cohort, ungraded_count: 0, students: [
+        student(5, 'Recent Joiner', { enrollment_id: 15, joined_at, status_label: 'On track', needs_attention: false }),
+        student(6, 'Self Paced', { enrollment_id: 16, joined_at, status_label: 'Redo open', needs_attention: true }),
+      ] }],
+    } }, error: null } as any)
+    const { container, cleanup } = await mount('/admin/students?cohort_id=2')
+    expect(container.textContent).toContain('About 4 weeks behind')
+    expect(container.textContent).toContain('No support action')
+    expect(container.textContent).toContain('No pace target')
+    expect(container.textContent).toContain('Redo open')
+    expect(container.textContent).not.toContain('On track')
+    const chip = [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
+      .find((button) => button.textContent?.startsWith('Behind on planned work'))!
+    act(() => chip.click())
+    expect(container.textContent).toContain('Recent Joiner')
+    expect(container.textContent).not.toContain('Self Paced')
+    expect(new URLSearchParams(probe.search).get('filter')).toBe('behind')
+    expect(new URLSearchParams(probe.search).get('cohort_id')).toBe('2')
+    cleanup()
+  })
+
   it('restores search and filter from the URL and keeps unrelated params', async () => {
     const { container, cleanup } = await mount('/admin/students?q=bart&filter=never-signed-in&cohort_id=2')
     const input = container.querySelector<HTMLInputElement>('input[placeholder^="Search students"]')!

@@ -185,6 +185,7 @@ export function SupportQueue() {
       {!back.fallback && <Link to={back.to} className="app-link mb-4 inline-flex min-h-11 items-center">{back.label}</Link>}
       <PageHeader
         title="Support"
+        actions={<LinkButton variant="secondary" to={`/admin/students?filter=behind${cohortId ? `&cohort_id=${cohortId}` : ''}`}>Behind on planned work</LinkButton>}
         description={<>{queue.summary.open_help_count === 1 ? '1 open request' : `${queue.summary.open_help_count} open requests`}{cohortId ? <> in {cohorts.find((cohort) => cohort.id === cohortId)?.name || 'this cohort'}</> : null} · Student requests first, then signals from current learning activity</>}
         scope={<ScopeControl value={cohortId ? String(cohortId) : ''} options={cohortScopeOptions(!cohortId || cohorts.some((cohort) => cohort.id === cohortId) ? cohorts : [...cohorts, { id: cohortId, name: 'Not one of your cohorts' }])} onChange={(value) => { const next = new URLSearchParams(searchParams); if (value) next.set('cohort_id', value); else next.delete('cohort_id'); setSearchParams(next) }} />}
         menu={[{ key: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', icon: <RefreshCw aria-hidden="true" />, onSelect: () => void loadQueue() }]}

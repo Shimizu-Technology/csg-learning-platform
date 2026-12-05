@@ -39,7 +39,7 @@ class AttentionProjection
     @school_zones = {}
   end
 
-  def call
+  def call(include_student_pace: false)
     enrollments = (@enrollment_scope || Enrollment.active).joins(:cohort, :user).merge(User.not_archived)
     enrollments = enrollments.merge(Cohort.active(on: school_date(@context&.school_id))) unless @enrollment_scope
     enrollments = enrollments.where(cohort_id: @cohort_ids) if @cohort_ids
@@ -76,7 +76,15 @@ class AttentionProjection
         redo_count: rows.sum { |row| row[:redo_count] },
         reason_counts: attention.flat_map { |row| row[:reasons].map { |reason| reason[:code] } }.tally
       }
-    }
+    }.tap do |result|
+      if include_student_pace
+        result[:student_paces] = enrollments.select(&:active?).to_h do |enrollment|
+          learner = @learner_progress.fetch(enrollment.id)
+          summary = learner.pace_summary(require_target: true) if enrollment.joined_at
+          [ enrollment.id, summary ]
+        end
+      end
+    end
   end
 
   private

@@ -5077,7 +5077,10 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Include pace summaries for the staff Students roster. */
+                    include_student_pace?: boolean;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -13817,6 +13820,11 @@ export interface components {
         WeeklyPlanResponse: {
             weekly_plan: components["schemas"]["WeeklyPlan"];
         };
+        LearnerPaceSummary: {
+            behind: boolean;
+            weeks_behind: number;
+            overdue_count: number;
+        } | null;
         DashboardData: {
             /** @description Present for enrolled student dashboards. */
             enrollment_status?: string;
@@ -13826,6 +13834,10 @@ export interface components {
             support_instructor_id?: number | null;
             /** @description Present for enrolled student dashboards; personal_plan can be null. */
             personal_plan?: components["schemas"]["PersonalLearningPlan"] | null;
+            /** @description Active enrollment pace keyed by enrollment ID. Only included on staff dashboards requested with include_student_pace. A null entry means the learner has not joined or has no pace target. */
+            student_paces?: {
+                [key: string]: components["schemas"]["LearnerPaceSummary"];
+            };
             /** @description Present for staff dashboards. */
             attention?: components["schemas"]["StaffAttention"];
             /** @description Present for students without an accessible enrollment. */
@@ -16363,11 +16375,7 @@ export interface components {
                 completed: number;
                 ends_on: string;
             } | null;
-            pace: {
-                behind: boolean;
-                weeks_behind: number;
-                overdue_count: number;
-            } | null;
+            pace: components["schemas"]["LearnerPaceSummary"];
             catch_up_plan: {
                 title: string;
                 target_date: string | null;

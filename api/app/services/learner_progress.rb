@@ -410,11 +410,20 @@ class LearnerProgress
     weeks = (overdue.size.to_f / typical).round
     this_week = scheduled.select { |_, on| on >= week_start && on <= week_start + 6.days }.map(&:first)
     @pace = {
+      has_target: scheduled.any?,
       behind: weeks >= 1,
       weeks_behind: weeks,
       overdue_lessons: overdue,
       this_week: { total: this_week.size, completed: this_week.count { |lesson| lesson_progress(lesson).completed }, ends_on: week_start + 6.days }
     }
+  end
+
+  def pace_summary(require_target: false)
+    result = pace
+    return unless result
+    return if require_target && !result[:has_target]
+
+    result.slice(:behind, :weeks_behind).merge(overdue_count: result[:overdue_lessons].size)
   end
 
   # Where a learner stands against their plan's milestones (personal pace).
@@ -455,6 +464,7 @@ class LearnerProgress
     overdue = behind.flat_map { |milestone| milestone[:lessons].reject { |lesson| lesson_progress(lesson).completed || !lesson_progress(lesson).available } }
     covering = milestones.find { |milestone| milestone[:due_on] >= @today }
     {
+      has_target: milestones.any? { |milestone| milestone[:total].positive? },
       behind: behind.any?,
       # Weeks, not milestones: a week's lessons and the final project can share a date.
       weeks_behind: behind.map { |milestone| milestone[:due_on] }.uniq.size,
