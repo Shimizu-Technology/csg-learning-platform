@@ -1383,10 +1383,11 @@ export const api = {
     fetchApi<ModuleResponse>(`/api/v1/modules/${id}${queryString({ cohort_id: cohortId })}`),
 
   // Lessons
-  getLesson: (id: number, cohortId?: number, options?: { view?: 'student' }) => {
-    const view = schoolAuthoringActive ? options?.view : undefined;
+  getLesson: (id: number, cohortId?: number, options?: { view?: 'student'; studentId?: number | null }) => {
+    const view = options?.view === 'student' && (schoolAuthoringActive || options.studentId) ? 'student' : undefined;
+    const student_id = view === 'student' && options?.studentId ? options.studentId : undefined;
     return fetchApi<LessonResponse>(
-      `/api/v1/lessons/${id}${queryString({ cohort_id: cohortId, view })}`,
+      `/api/v1/lessons/${id}${queryString({ cohort_id: cohortId, view, student_id })}`,
       view === 'student' ? { cache: 'no-store' } : {},
     );
   },

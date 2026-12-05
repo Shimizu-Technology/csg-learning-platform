@@ -35,26 +35,40 @@ module Api
 
       # GET /api/v1/lessons/:id
       def show
-        # Include user progress if student
+        # Include user progress if student or staff previewing one student's enrollment
         progress_map = {}
         submission_map = {}
         knowledge_check_attempt_map = {}
+        learner_enrollment = current_school_student? ? @lesson_enrollment : @preview_enrollment
+        learner_user = current_school_student? ? current_user : @preview_student
+        preview_learner_progress = nil
+        preview_available = true
 
-        if current_school_student?
+        if @preview_enrollment
+          feature_school = current_school_context ? FeatureSwitches.for_setting(current_school_setting) : nil
+          preview_learner_progress = LearnerProgress.new(@preview_enrollment, school_features: feature_school)
+          assigned_lesson = preview_learner_progress.lessons.find { |item| item.id == @lesson.id }
+          preview_available = assigned_lesson.present? && preview_learner_progress.available?(assigned_lesson)
+        end
+
+        if learner_enrollment && learner_user && preview_available
           block_ids = scoped_lesson_blocks(@lesson).pluck(:id)
-          progress_map = current_user.progresses
-            .where(enrollment_id: @lesson_enrollment.id, content_block_id: block_ids)
+          progress_scope = current_school_context ? current_school_context.scope(Progress) : Progress.all
+          progress_map = progress_scope
+            .where(user_id: learner_user.id, enrollment_id: learner_enrollment.id, content_block_id: block_ids)
             .index_by(&:content_block_id)
 
-          submission_map = current_user.submissions
-            .where(enrollment_id: @lesson_enrollment.id, content_block_id: block_ids)
+          submission_scope = current_school_context ? current_school_context.scope(Submission) : Submission.all
+          submission_map = submission_scope
+            .where(user_id: learner_user.id, enrollment_id: learner_enrollment.id, content_block_id: block_ids)
             .order(Submission::LATEST_FIRST)
             .group_by(&:content_block_id)
 
           check_scope = current_school_context ? current_school_context.scope(KnowledgeCheck).where(curriculum_id: @lesson.curriculum_id) : KnowledgeCheck.all
           check_ids = check_scope.where(content_block_id: block_ids).pluck(:id)
-          knowledge_check_attempt_map = current_user.knowledge_check_attempts
-            .where(enrollment_id: @lesson_enrollment.id, knowledge_check_id: check_ids)
+          attempt_scope = current_school_context ? current_school_context.scope(KnowledgeCheckAttempt) : KnowledgeCheckAttempt.all
+          knowledge_check_attempt_map = attempt_scope
+            .where(user_id: learner_user.id, enrollment_id: learner_enrollment.id, knowledge_check_id: check_ids)
             .order(created_at: :desc)
             .group_by(&:knowledge_check_id)
             .transform_values { |attempts| { attempt: attempts.first, count: attempts.length } }
@@ -67,15 +81,18 @@ module Api
           submission_map: submission_map,
           knowledge_check_attempt_map: knowledge_check_attempt_map,
           student_preview: student_preview_request?,
-          preview_cohort: @preview_cohort
+          preview_cohort: @preview_cohort,
+          preview_enrollment: @preview_enrollment,
+          learner_progress: preview_learner_progress,
+          preview_available: preview_available
         )
-        if @lesson_enrollment&.active? && json.dig(:capabilities, :features, "github_app") == true
+        if learner_enrollment&.active? && preview_available && json.dig(:capabilities, :features, "github_app") == true
           github_blocks = json[:content_blocks].select do |block|
             %w[exercise code_challenge].include?(block[:block_type]) && block[:submission_type] == "prework_github_sync"
           end
           if github_blocks.any?
             json[:github_repository_status] = GithubLessonStatus.for(
-              enrollment: @lesson_enrollment, lesson: @lesson, blocks: github_blocks, submissions: submission_map
+              enrollment: learner_enrollment, lesson: @lesson, blocks: github_blocks, submissions: submission_map
             )
           end
         end
@@ -702,13 +719,28 @@ module Api
       end
 
       def authorize_student_preview_cohort!
-        cohort = school_cohorts.where(curriculum_id: @lesson.curriculum_id).find(params[:cohort_id])
+        curriculum_id = @lesson.curriculum_id || @lesson.curriculum_module.curriculum_id
+        cohort = school_cohorts.where(curriculum_id: curriculum_id).find(params[:cohort_id])
         unless cohort_scope.visible?(cohort.id)
           render_forbidden("Cannot access this cohort")
           return
         end
 
         @preview_cohort = cohort
+        return if params[:student_id].blank?
+
+        enrollments = current_school_context ? cohort.roster(context: current_school_context) : cohort.enrollments
+        enrollment = enrollments.includes(
+          :user,
+          :module_assignments,
+          :lesson_assignments,
+          :learner_extensions,
+          :learning_plan
+        ).find_by(user_id: params[:student_id])
+        raise ActiveRecord::RecordNotFound unless enrollment
+
+        @preview_enrollment = enrollment
+        @preview_student = enrollment.user
       end
 
       def normalized_submission_type_for_create
@@ -725,11 +757,13 @@ module Api
       end
 
       def student_preview_request?
-        SchoolContext.enabled? && current_school_staff? && params[:view].to_s == "student"
+        return false unless current_school_staff? && params[:view].to_s == "student"
+
+        SchoolContext.enabled? || params[:student_id].present?
       end
 
       def no_store_staff_lesson_response!
-        return if action_name == "show" && student_preview_request?
+        return if action_name == "show" && student_preview_request? && @preview_enrollment.nil?
 
         no_store_staff_response!
       end

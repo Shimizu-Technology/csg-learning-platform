@@ -378,13 +378,16 @@ function CurriculumLessonRowItem({
     <li
       id={`curriculum-lesson-${row.id}`}
       data-current-lesson={row.isCurrent ? 'true' : undefined}
+      data-unassigned={row.assigned === false ? 'true' : undefined}
       className={
         'scroll-mt-24 transition-colors ' +
         (row.isCurrent
           ? 'border-l-4 border-l-action-primary bg-primary-soft/30'
           : selected
             ? 'bg-surface-sunken/80'
-            : 'hover:bg-surface-sunken/50')
+            : row.assigned === false
+              ? 'bg-surface-sunken/40 hover:bg-surface-sunken/70'
+              : 'hover:bg-surface-sunken/50')
       }
     >
       <div className="px-4 py-3.5 sm:px-6">
@@ -398,7 +401,12 @@ function CurriculumLessonRowItem({
         >
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-ink group-hover:text-primary-ink [overflow-wrap:anywhere]">
+              <span
+                className={
+                  'font-semibold group-hover:text-primary-ink [overflow-wrap:anywhere] ' +
+                  (row.assigned === false ? 'text-ink-muted' : 'text-ink')
+                }
+              >
                 <LessonTitle id={row.id}>{row.title}</LessonTitle>
               </span>
               {row.isCurrent && <Badge tone="info">Current</Badge>}
@@ -406,7 +414,7 @@ function CurriculumLessonRowItem({
                 {row.required ? 'Required' : 'Optional'}
                 {row.planOverride ? ' · Plan' : ''}
               </Badge>
-              {row.assigned === false && <Badge tone="neutral">Not assigned</Badge>}
+              {row.assigned === false && <Badge tone="neutral">Not assigned to this student</Badge>}
               {!row.available && row.assigned !== false && (
                 <Badge tone="neutral" icon={<Lock className="h-3 w-3" aria-hidden="true" />}>
                   {row.opensOn ? `Opens ${formatShortDate(row.opensOn, '', { withYear: false })}` : 'Locked'}

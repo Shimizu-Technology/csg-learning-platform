@@ -360,7 +360,7 @@ describe('CohortStudentView routing', () => {
     )
     await act(async () => { root.render(<RouterProvider key="off" router={router} />) })
     await vi.waitFor(() => expect(container.querySelector('[data-related-row="your_work"]')).not.toBeNull())
-    expect(api.getLesson).toHaveBeenCalledWith(99, 4, { view: 'student' })
+    expect(api.getLesson).toHaveBeenCalledWith(99, 4, { view: 'student', studentId: 12 })
     expect(Array.from(container.querySelectorAll('a')).find((link) => link.textContent?.trim() === 'Back to curriculum')
       ?.getAttribute('href')).toBe(curriculumReturn)
 

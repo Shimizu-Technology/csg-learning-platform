@@ -14873,6 +14873,7 @@ export interface components {
                 name: string;
                 module_type: string;
                 position: number;
+                day_offset: number | null;
                 total_blocks: number;
                 completed_blocks: number;
                 progress_percentage: number;
@@ -14884,6 +14885,7 @@ export interface components {
                     lesson_type: string;
                     position: number;
                     release_day: number;
+                    week_number: number;
                     required: boolean;
                     review_status: string | null;
                     learner_status: components["schemas"]["LearnerLessonStatus"] | null;

@@ -347,112 +347,191 @@ export function buildStudentCurriculumModel(params: {
     return row
   }
 
-  const modules: StudentCurriculumModule[] = []
-  const seenLessonIds = new Set<number>()
-  const moduleIndexById = new Map<number, number>()
+  const mode: CourseOutlineMode = outline?.mode ?? fallbackMode(progress)
+  const isProgramMode = mode === 'program'
 
+  // Index outline lessons and module/week metadata so assigned lessons keep their exact
+  // outline status, dates, and current/this-week flags while every curriculum lesson stays
+  // in its true course position and week/part group.
+  const outlineLessonById = new Map<
+    number,
+    {
+      lesson: CourseOutlineLesson
+      week: number | null
+      opensOn: string | null
+      thisWeek: boolean
+      current: boolean
+      groupKey: string
+    }
+  >()
+  const outlineGroupByModWeek = new Map<
+    string,
+    { key: string; opensOn: string | null; thisWeek: boolean; current: boolean }
+  >()
   if (outline) {
     for (const outlineMod of outline.modules) {
-      const groups: StudentCurriculumGroup[] = outlineMod.groups.map((group) => ({
-        key: group.key,
-        label: group.label,
-        week: group.week,
-        opensOn: group.opens_on,
-        thisWeek: group.this_week,
-        isCurrentGroup: group.current,
-        lessons: group.lessons.map((outlineLesson) => {
-          seenLessonIds.add(outlineLesson.id)
-          const progressEntry = progressLessonById.get(outlineLesson.id)
-          return buildRow({
-            id: outlineLesson.id,
-            title: outlineLesson.title,
-            moduleId: outlineMod.id,
-            moduleName: outlineMod.name,
-            groupKey: group.key,
-            groupLabel: group.label,
-            week: group.week,
-            outlineLesson,
-            progressLesson: progressEntry?.lesson,
+      for (const group of outlineMod.groups) {
+        if (group.week !== null) {
+          outlineGroupByModWeek.set(`${outlineMod.id}:${group.week}`, {
+            key: group.key,
+            opensOn: group.opens_on,
+            thisWeek: group.this_week,
+            current: group.current,
           })
-        }),
-      }))
+        }
+        for (const outlineLesson of group.lessons) {
+          outlineLessonById.set(outlineLesson.id, {
+            lesson: outlineLesson,
+            week: group.week,
+            opensOn: group.opens_on,
+            thisWeek: group.this_week,
+            current: group.current,
+            groupKey: group.key,
+          })
+        }
+      }
+    }
+  }
 
-      moduleIndexById.set(outlineMod.id, modules.length)
+  // Compute true course-order modules and lessons from progress.modules (sorted by module
+  // position; lessons ordered by release_day, position, id). Fall back to outline.modules
+  // only if progress.modules has no entries.
+  const orderedProgressModules = [...progress.modules].sort((a, b) => a.position - b.position)
+  const modules: StudentCurriculumModule[] = []
+  const seenLessonIds = new Set<number>()
+
+  // Track 1-based course positions across all curriculum lessons for self-paced/library parts.
+  let coursePosition = 0
+
+  for (const [modIndex, progressMod] of orderedProgressModules.entries()) {
+    const orderedLessons = [...progressMod.lessons].sort((a, b) => {
+      if (a.release_day !== b.release_day) return a.release_day - b.release_day
+      if (a.position !== b.position) return a.position - b.position
+      return a.id - b.id
+    })
+    if (!orderedLessons.length) continue
+
+    // Infer a module's day offset if the API payload did not include day_offset or week_number.
+    let inferredDayOffset = progressMod.day_offset ?? null
+    if (inferredDayOffset === null) {
+      for (const lesson of orderedLessons) {
+        const outlineEntry = outlineLessonById.get(lesson.id)
+        if (outlineEntry?.week) {
+          inferredDayOffset = (outlineEntry.week - 1) * 7 - Math.floor(lesson.release_day / 7) * 7
+          break
+        }
+      }
+    }
+
+    const positioned = orderedLessons.map((lesson) => {
+      coursePosition += 1
+      const outlineEntry = outlineLessonById.get(lesson.id)
+      const curriculumWeek =
+        lesson.week_number ??
+        outlineEntry?.week ??
+        Math.floor(((inferredDayOffset ?? 0) + lesson.release_day) / 7) + 1
+      return { lesson, outlineEntry, curriculumWeek, coursePosition }
+    })
+
+    const weekBuckets = new Map<number, typeof positioned>()
+    for (const item of positioned) {
+      const bucket = weekBuckets.get(item.curriculumWeek) ?? []
+      bucket.push(item)
+      weekBuckets.set(item.curriculumWeek, bucket)
+    }
+
+    const sortedWeeks = Array.from(weekBuckets.keys()).sort((a, b) => a - b)
+    const collapseToSingleGroup = !isProgramMode && sortedWeeks.length < 2
+    const rawGroups: Array<{ week: number | null; items: typeof positioned }> = collapseToSingleGroup
+      ? [{ week: null, items: positioned }]
+      : sortedWeeks.map((week) => ({ week, items: weekBuckets.get(week)! }))
+
+    const groups: StudentCurriculumGroup[] = rawGroups.map((bucket, groupIndex) => {
+      const outlineGroupMeta =
+        bucket.week !== null ? outlineGroupByModWeek.get(`${progressMod.id}:${bucket.week}`) : undefined
+      const firstPos = bucket.items[0].coursePosition
+      const lastPos = bucket.items[bucket.items.length - 1].coursePosition
+      const groupLabel = isProgramMode
+        ? `Week ${bucket.week}`
+        : collapseToSingleGroup
+          ? null
+          : `Part ${groupIndex + 1} · positions ${firstPos}–${lastPos} in this course`
+      const groupKey = outlineGroupMeta?.key ?? `m${progressMod.id}-${groupIndex + 1}`
+      const groupWeek = isProgramMode ? bucket.week : null
+
+      const rows = bucket.items.map(({ lesson, outlineEntry }) => {
+        seenLessonIds.add(lesson.id)
+        return buildRow({
+          id: lesson.id,
+          title: lesson.title,
+          moduleId: progressMod.id,
+          moduleName: progressMod.name,
+          groupKey,
+          groupLabel,
+          week: groupWeek,
+          outlineLesson: outlineEntry?.lesson,
+          progressLesson: lesson,
+        })
+      })
+
+      return {
+        key: groupKey,
+        label: groupLabel,
+        week: groupWeek,
+        opensOn: isProgramMode ? (outlineGroupMeta?.opensOn ?? null) : null,
+        thisWeek: isProgramMode ? Boolean(outlineGroupMeta?.thisWeek) : false,
+        isCurrentGroup: outlineGroupMeta?.current ?? rows.some((row) => row.isCurrent),
+        lessons: rows,
+      }
+    })
+
+    modules.push({
+      id: progressMod.id,
+      name: progressMod.name,
+      number: modIndex + 1,
+      groups,
+    })
+  }
+
+  // Fallback if outline contains any module/lessons not present in progress.modules.
+  if (outline) {
+    for (const outlineMod of outline.modules) {
+      const groups: StudentCurriculumGroup[] = []
+      for (const group of outlineMod.groups) {
+        const missing = group.lessons.filter((lesson) => !seenLessonIds.has(lesson.id))
+        if (!missing.length) continue
+        groups.push({
+          key: group.key,
+          label: group.label,
+          week: group.week,
+          opensOn: group.opens_on,
+          thisWeek: group.this_week,
+          isCurrentGroup: group.current,
+          lessons: missing.map((outlineLesson) => {
+            seenLessonIds.add(outlineLesson.id)
+            return buildRow({
+              id: outlineLesson.id,
+              title: outlineLesson.title,
+              moduleId: outlineMod.id,
+              moduleName: outlineMod.name,
+              groupKey: group.key,
+              groupLabel: group.label,
+              week: group.week,
+              outlineLesson,
+              progressLesson: progressLessonById.get(outlineLesson.id)?.lesson,
+            })
+          }),
+        })
+      }
+      if (!groups.length) continue
       modules.push({
         id: outlineMod.id,
         name: outlineMod.name,
-        number: outlineMod.number,
+        number: modules.length + 1,
         groups,
       })
     }
   }
-
-  // Append any curriculum lessons present in progress.modules that were not in the outline
-  // (for example, unassigned modules/lessons or fallback if outline failed to load).
-  for (const [modIndex, progressMod] of progress.modules.entries()) {
-    const missingLessons = progressMod.lessons.filter((lesson) => !seenLessonIds.has(lesson.id))
-    if (!missingLessons.length) continue
-
-    const groupKey = `m${progressMod.id}-other`
-    const hasAssignedInMod = moduleIndexById.has(progressMod.id)
-    const groupLabel = hasAssignedInMod
-      ? 'Not currently assigned'
-      : missingLessons.every((lesson) => lesson.assigned === false)
-        ? 'Not currently assigned'
-        : null
-
-    const rows = missingLessons.map((lesson) => {
-      seenLessonIds.add(lesson.id)
-      return buildRow({
-        id: lesson.id,
-        title: lesson.title,
-        moduleId: progressMod.id,
-        moduleName: progressMod.name,
-        groupKey,
-        groupLabel,
-        week: null,
-        progressLesson: lesson,
-      })
-    })
-
-    const existingIdx = moduleIndexById.get(progressMod.id)
-    if (existingIdx !== undefined) {
-      modules[existingIdx].groups.push({
-        key: groupKey,
-        label: groupLabel,
-        week: null,
-        opensOn: null,
-        thisWeek: false,
-        isCurrentGroup: rows.some((row) => row.isCurrent),
-        lessons: rows,
-      })
-    } else {
-      moduleIndexById.set(progressMod.id, modules.length)
-      modules.push({
-        id: progressMod.id,
-        name: progressMod.name,
-        number: modIndex + 1,
-        groups: [
-          {
-            key: groupKey,
-            label: groupLabel,
-            week: null,
-            opensOn: null,
-            thisWeek: false,
-            isCurrentGroup: rows.some((row) => row.isCurrent),
-            lessons: rows,
-          },
-        ],
-      })
-    }
-  }
-
-  // Ensure module order follows curriculum order from progress.modules when both are present.
-  const progressOrder = new Map(progress.modules.map((mod, idx) => [mod.id, idx]))
-  modules.sort((a, b) => (progressOrder.get(a.id) ?? a.number) - (progressOrder.get(b.id) ?? b.number))
-  modules.forEach((mod, idx) => {
-    mod.number = idx + 1
-  })
 
   const allRows = Array.from(lessonsById.values())
   const counts: StudentCurriculumCounts = {
@@ -465,7 +544,7 @@ export function buildStudentCurriculumModel(params: {
   }
 
   return {
-    mode: outline?.mode ?? fallbackMode(progress),
+    mode,
     currentLessonId,
     modules,
     lessonsById,

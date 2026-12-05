@@ -177,6 +177,35 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     plan = response.parsed_body.fetch("personal_plan")
     assert_equal [ { "lesson_id" => @redo.id, "title" => @redo.title, "required" => false, "reason" => "Covered in class" } ], plan["requirement_changes"]
     assert_equal "Loops first", plan["milestones"].first["title"]
+    modules_json = response.parsed_body.fetch("modules")
+    assert_equal [ 0, 14 ], modules_json.map { |mod| mod["day_offset"] }
+    assert_equal [ 1, 1, 1, 2, 2 ], modules_json.first["lessons"].map { |item| item["week_number"] }
+    assert_equal [ 3 ], modules_json.second["lessons"].map { |item| item["week_number"] }
+
+    # Enrollment-scoped student preview returns this student's block completion, submissions, and locks without staff solutions.
+    @redo.content_blocks.last.update!(solution: "SECRET_REDO_SOLUTION")
+    @enrollment.update_column(:first_opened_at, nil)
+    get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    lesson_payload = response.parsed_body.fetch("lesson")
+    assert_equal false, lesson_payload["required"], "reflects personal-plan requirement override"
+    assert_equal "awaiting_review", lesson_payload["learner_status"]
+    refute_includes response.body, "SECRET_REDO_SOLUTION"
+    exercise_block = lesson_payload.fetch("content_blocks").find { |b| b["id"] == @redo.content_blocks.last.id }
+    assert_equal "submitted", exercise_block["learner_state"]
+    assert_equal [ second_attempt.id, @redo_submission.id ], exercise_block.fetch("submissions").map { |s| s["id"] }
+    assert_nil @enrollment.reload.first_opened_at, "staff student preview must remain read-only"
+
+    # Locked lesson for this student hides content blocks in enrollment-scoped preview.
+    get "/api/v1/lessons/#{@locked.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    assert_equal [], response.parsed_body.dig("lesson", "content_blocks")
+    assert_equal "upcoming", response.parsed_body.dig("lesson", "learner_status")
+
+    # Non-enrolled student_id returns 404.
+    unenrolled = person("stranger", :student)
+    get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: unenrolled.id }, headers: headers(@teacher)
+    assert_response :not_found
 
     get "/api/v1/submissions", params: { cohort_id: @cohort.id, user_id: @student.id }, headers: headers(@teacher)
     assert_response :success
@@ -184,7 +213,7 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     assert_includes attempt_ids, @redo_submission.id
     assert_includes attempt_ids, second_attempt.id
 
-    # Unassigned instructor is denied access to this cohort's student curriculum data.
+    # Unassigned instructor is denied access to this cohort's student curriculum data and lesson preview.
     get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: headers(outsider)
     assert_response :forbidden
     get "/api/v1/progress/student/#{@student.id}", params: { cohort_id: @cohort.id }, headers: headers(outsider)
@@ -193,6 +222,8 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     get "/api/v1/watch_progress/student/#{@student.id}/lesson_videos", params: { cohort_id: @cohort.id }, headers: headers(outsider)
     assert_response :not_found
+    get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(outsider)
+    assert_response :forbidden
   end
 
   test "staff curriculum reads stay flat at 220 lessons" do

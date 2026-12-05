@@ -501,11 +501,197 @@ describe('buildStudentCurriculumModel', () => {
     expect(l220.status).toBe('in_progress')
     expect(l220.lastActivityAt).toBe('2026-12-05T02:00:00Z')
 
-    // Unassigned lesson from progress.modules is appended under its module so every curriculum lesson appears.
+    // Unassigned lesson stays in its true curriculum week group (Week 3) rather than a trailing bucket.
     const l225 = model.lessonsById.get(225)!
     expect(l225.assigned).toBe(false)
     expect(l225.status).toBe('not_started')
-    expect(l225.groupLabel).toBe('Not currently assigned')
+    expect(l225.groupLabel).toBe('Week 3')
+    expect(l225.week).toBe(3)
+  })
+
+  it('preserves true course order and week/part grouping when assignments are partial', () => {
+    const partialProgress: StudentProgressResponse = {
+      ...progress,
+      modules: [
+        {
+          id: 1,
+          name: 'Foundations',
+          module_type: 'prework',
+          position: 0,
+          day_offset: 0,
+          total_blocks: 2,
+          completed_blocks: 1,
+          progress_percentage: 50,
+          lessons: [
+            {
+              id: 101,
+              title: 'Day 1 Assigned',
+              lesson_type: 'reading',
+              position: 0,
+              release_day: 0,
+              week_number: 1,
+              required: true,
+              assigned: true,
+              available: true,
+              unlock_date: '2026-11-01',
+              total_blocks: 1,
+              completed_blocks: 1,
+              completed: true,
+              learner_status: 'done',
+              lesson_assignment: null,
+              blocks: [],
+            },
+            {
+              id: 102,
+              title: 'Day 2 Unassigned Middle',
+              lesson_type: 'exercise',
+              position: 1,
+              release_day: 1,
+              week_number: 1,
+              required: true,
+              assigned: false,
+              available: false,
+              unlock_date: null,
+              total_blocks: 1,
+              completed_blocks: 0,
+              completed: false,
+              lesson_assignment: null,
+              blocks: [],
+            },
+            {
+              id: 103,
+              title: 'Day 3 Assigned',
+              lesson_type: 'exercise',
+              position: 2,
+              release_day: 2,
+              week_number: 1,
+              required: true,
+              assigned: true,
+              available: true,
+              unlock_date: '2026-11-03',
+              total_blocks: 1,
+              completed_blocks: 0,
+              completed: false,
+              learner_status: 'open',
+              lesson_assignment: null,
+              blocks: [],
+            },
+            {
+              id: 104,
+              title: 'Week 2 Unassigned Only',
+              lesson_type: 'exercise',
+              position: 0,
+              release_day: 7,
+              week_number: 2,
+              required: true,
+              assigned: false,
+              available: false,
+              unlock_date: null,
+              total_blocks: 1,
+              completed_blocks: 0,
+              completed: false,
+              lesson_assignment: null,
+              blocks: [],
+            },
+            {
+              id: 106,
+              title: 'Week 3 Assigned',
+              lesson_type: 'exercise',
+              position: 0,
+              release_day: 14,
+              week_number: 3,
+              required: true,
+              assigned: true,
+              available: true,
+              unlock_date: '2026-11-15',
+              total_blocks: 1,
+              completed_blocks: 0,
+              completed: false,
+              learner_status: 'open',
+              lesson_assignment: null,
+              blocks: [],
+            },
+          ],
+        },
+      ],
+    }
+
+    const partialOutline: CourseOutline = {
+      ...outline,
+      mode: 'program',
+      modules: [
+        {
+          id: 1,
+          name: 'Foundations',
+          number: 1,
+          available: true,
+          counts: { completed_lessons: 1, total_lessons: 3 },
+          groups: [
+            {
+              key: 'm1-1',
+              label: 'Week 1',
+              week: 1,
+              opens_on: '2026-11-01',
+              available: true,
+              current: true,
+              this_week: true,
+              counts: { completed_lessons: 1, total_lessons: 2 },
+              lessons: [
+                { id: 101, title: 'Day 1 Assigned', kind: 'reading', number: 1, status: 'done', required: true, available: true, opens_on: null, todo: false, redo_block_id: null },
+                { id: 103, title: 'Day 3 Assigned', kind: 'exercise', number: 2, status: 'open', required: true, available: true, opens_on: null, todo: true, redo_block_id: null },
+              ],
+            },
+            {
+              key: 'm1-2',
+              label: 'Week 3',
+              week: 3,
+              opens_on: '2026-11-15',
+              available: true,
+              current: false,
+              this_week: false,
+              counts: { completed_lessons: 0, total_lessons: 1 },
+              lessons: [
+                { id: 106, title: 'Week 3 Assigned', kind: 'exercise', number: 3, status: 'open', required: true, available: true, opens_on: null, todo: true, redo_block_id: null },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    const programModel = buildStudentCurriculumModel({
+      progress: partialProgress,
+      outline: partialOutline,
+      submissions: [],
+      lessonVideos: [],
+    })
+    const programGroups = programModel.modules[0].groups
+    expect(programGroups.map((g) => g.label)).toEqual(['Week 1', 'Week 2', 'Week 3'])
+    expect(programGroups[0].lessons.map((l) => [l.id, l.assigned])).toEqual([
+      [101, true],
+      [102, false],
+      [103, true],
+    ])
+    expect(programGroups[1].lessons.map((l) => [l.id, l.assigned])).toEqual([[104, false]])
+    expect(programGroups[2].lessons.map((l) => [l.id, l.assigned])).toEqual([[106, true]])
+
+    // Self-paced mode preserves course order across multi-week parts with unassigned lessons in place.
+    const selfPacedModel = buildStudentCurriculumModel({
+      progress: {
+        ...partialProgress,
+        cohort: { ...partialProgress.cohort, course_delivery: 'self_paced' },
+      },
+      outline: { ...partialOutline, mode: 'self_paced' },
+      submissions: [],
+      lessonVideos: [],
+    })
+    const selfPacedGroups = selfPacedModel.modules[0].groups
+    expect(selfPacedGroups.map((g) => g.label)).toEqual([
+      'Part 1 · positions 1–3 in this course',
+      'Part 2 · positions 4–4 in this course',
+      'Part 3 · positions 5–5 in this course',
+    ])
+    expect(selfPacedGroups[0].lessons.map((l) => l.id)).toEqual([101, 102, 103])
   })
 
   it('shows the newest attempt while keeping the review shortcut on the block that needs a redo', () => {

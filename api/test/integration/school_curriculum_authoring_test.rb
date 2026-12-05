@@ -1376,6 +1376,33 @@ class SchoolCurriculumAuthoringTest < ActionDispatch::IntegrationTest
     refute student_check.key?("explanation")
     assert_equal 0, student_check.dig("latest_attempt", "correct_option")
     assert_equal "SECRET_EXPLANATION_CSG", student_check.dig("latest_attempt", "explanation")
+
+    # Enrollment-scoped view=student&student_id returns that student's block state with Cache-Control: no-store
+    # and enforces both instructor cohort scoping and admin school scoping.
+    Progress.create!(enrollment: @enrollment, user: @student, content_block: @exercise_block, status: :completed, completed_at: 1.hour.ago, school_id: @csg.id)
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: auth(@admin, "csg")
+    assert_response :ok
+    assert_includes response.headers["Cache-Control"].to_s, "no-store"
+    refute_includes response.body, "SECRET_STAFF_SOLUTION_CSG"
+    preview_blocks = response.parsed_body.dig("lesson", "content_blocks")
+    exercise_preview = preview_blocks.find { |b| b["id"] == @exercise_block.id }
+    assert_equal "completed", exercise_preview.dig("progress", "status")
+    check_preview = preview_blocks.find { |b| b["block_type"] == "checkpoint" }.fetch("knowledge_check")
+    assert_equal 1, check_preview["attempt_count"]
+    refute check_preview.key?("correct_option")
+
+    # Unassigned instructor in the same school gets 403; foreign cohort, foreign student, or cross-school admin gets 404.
+    foreign_student = User.create!(email: "other-student@example.test", clerk_id: "w2p3-other-student", role: :student, first_name: "Other", last_name: "Learner")
+    @other.school_memberships.create!(user: foreign_student, role: :student, state: :active)
+    Enrollment.create!(user: foreign_student, cohort: @foreign_cohort, status: :active, school_id: @other.id)
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: auth(unassigned_inst, "csg")
+    assert_response :forbidden
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @foreign_cohort.id, view: "student", student_id: @student.id }, headers: auth(@admin, "csg")
+    assert_response :not_found
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student", student_id: foreign_student.id }, headers: auth(@admin, "csg")
+    assert_response :not_found
+    get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: auth(@foreign_admin, @other.slug)
+    assert_response :not_found
   end
 
   test "authoring clone rejects incomplete source ownership and commits neither tree nor receipt" do

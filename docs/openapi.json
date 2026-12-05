@@ -28899,6 +28899,16 @@
                 "position": {
                   "type": "integer"
                 },
+                "day_offset": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "total_blocks": {
                   "type": "integer"
                 },
@@ -28932,6 +28942,9 @@
                         "type": "integer"
                       },
                       "release_day": {
+                        "type": "integer"
+                      },
+                      "week_number": {
                         "type": "integer"
                       },
                       "required": {
@@ -29132,6 +29145,7 @@
                       "lesson_type",
                       "position",
                       "release_day",
+                      "week_number",
                       "required",
                       "review_status",
                       "learner_status",
@@ -29154,6 +29168,7 @@
                 "name",
                 "module_type",
                 "position",
+                "day_offset",
                 "total_blocks",
                 "completed_blocks",
                 "progress_percentage",

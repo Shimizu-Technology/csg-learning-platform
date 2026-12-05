@@ -593,7 +593,175 @@ describe('CurriculumTab', () => {
     expect(document.querySelector('dialog[open]')?.textContent).toContain('This lesson is currently locked')
   })
 
-  it('opens the lesson detail drawer with student-facing content, all attempts, feedback, and grade links', async () => {
+  it('renders unassigned lessons in place with muted styling and opens without fetching student blocks', async () => {
+    const partialProgress: StudentProgressResponse = {
+      ...progress,
+      modules: [
+        progress.modules[0],
+        {
+          ...progress.modules[1],
+          lessons: [
+            progress.modules[1].lessons[0],
+            {
+              id: 2185,
+              title: 'Middle Unassigned Practice',
+              lesson_type: 'exercise',
+              position: 1,
+              release_day: 7,
+              week_number: 2,
+              required: true,
+              assigned: false,
+              available: false,
+              unlock_date: null,
+              total_blocks: 1,
+              completed_blocks: 0,
+              completed: false,
+              lesson_assignment: null,
+              blocks: [],
+            },
+            { ...progress.modules[1].lessons[1], position: 2 },
+          ],
+        },
+      ],
+    }
+
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/admin/cohorts/:cohortId/students/:id/:tab',
+          element: (
+            <CurriculumTab
+              progress={partialProgress}
+              cohort={cohort}
+              submissionsSection={readySection}
+              submissions={submissions}
+              lessonVideos={[]}
+              cohortId={1}
+              studentId={3}
+              returnTo="/admin/cohorts/1/students/3/curriculum"
+            />
+          ),
+        },
+      ],
+      { initialEntries: ['/admin/cohorts/1/students/3/curriculum'] },
+    )
+    await act(async () => root.render(<RouterProvider router={router} />))
+
+    const rows = Array.from(container.querySelectorAll('li[id^="curriculum-lesson-"]')).map((el) => el.id)
+    expect(rows).toEqual([
+      'curriculum-lesson-105',
+      'curriculum-lesson-218',
+      'curriculum-lesson-2185',
+      'curriculum-lesson-219',
+    ])
+    const unassignedRow = container.querySelector<HTMLLIElement>('li#curriculum-lesson-2185')!
+    expect(unassignedRow.dataset.unassigned).toBe('true')
+    expect(unassignedRow.textContent).toContain('Not assigned to this student')
+
+    const openBtn = unassignedRow.querySelector<HTMLButtonElement>('button')!
+    await act(async () => openBtn.click())
+    expect(api.getLesson).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog[open]')?.textContent).toContain(
+      'This lesson is not assigned to Lance Student',
+    )
+  })
+
+  it('opens the lesson detail drawer with this student enrollment block state, completion, and locks', async () => {
+    vi.mocked(api.getLesson).mockResolvedValueOnce({
+      data: {
+        lesson: {
+          id: 218,
+          module_id: 2,
+          title: 'Create the Organizer React Client',
+          lesson_type: 'exercise',
+          position: 0,
+          release_day: 7,
+          required: true,
+          requires_submission: true,
+          requires_github: false,
+          published: true,
+          archived_at: null,
+          capabilities: {
+            read_only: true,
+            features: { student_experience_v2: true },
+          },
+          submission_window: {
+            submissions_closed: true,
+            submissions_close_at: '2026-12-04T23:59:00Z',
+            week_number: 2,
+            extended: false,
+          },
+          content_blocks: [
+            {
+              id: 2017,
+              block_type: 'text',
+              position: 0,
+              title: 'Setup Guide',
+              body: 'Read the setup notes first.',
+              video_url: null,
+              filename: null,
+              submission_type: 'manual_complete',
+              effective_submission_type: 'manual_complete',
+              submission_config: {},
+              language_hint: null,
+              s3_video_key: null,
+              s3_video_url: null,
+              s3_video_content_type: null,
+              s3_video_size: null,
+              s3_video_duration_seconds: null,
+              solution: null,
+              metadata: {},
+              learner_state: 'complete',
+              progress: { status: 'completed', completed_at: '2026-12-02T05:00:00Z' },
+              submissions: [],
+              rubric: null,
+              knowledge_check: null,
+              linked_recordings: [],
+              video_sections: [],
+            },
+            {
+              id: 2018,
+              block_type: 'exercise',
+              position: 1,
+              title: 'Organizer App Prompt',
+              body: 'Build the React organizer client with add and filter controls.',
+              video_url: null,
+              filename: null,
+              submission_type: 'repo_and_live_url_submission',
+              effective_submission_type: 'repo_and_live_url_submission',
+              submission_config: {},
+              language_hint: null,
+              s3_video_key: null,
+              s3_video_url: null,
+              s3_video_content_type: null,
+              s3_video_size: null,
+              s3_video_duration_seconds: null,
+              solution: 'SECRET STAFF SOLUTION',
+              metadata: {},
+              learner_state: 'redo_requested',
+              progress: { status: 'in_progress', completed_at: null },
+              submissions: [
+                {
+                  id: 62,
+                  text: 'Updated client state and added API error banner.',
+                  grade: 'R',
+                  feedback: 'Handle loading spinner on refresh.',
+                  graded_at: '2026-12-03T14:00:00Z',
+                  num_submissions: 2,
+                  created_at: '2026-12-03T12:00:00Z',
+                },
+              ],
+              rubric: null,
+              knowledge_check: null,
+              linked_recordings: [],
+              video_sections: [],
+            },
+          ],
+        },
+      } as never,
+      error: null,
+    })
+
     const router = renderCurriculum('/admin/cohorts/1/students/3/curriculum?q=%23218&status=redo')
     await act(async () => root.render(<RouterProvider router={router} />))
 
@@ -604,7 +772,7 @@ describe('CurriculumTab', () => {
       openBtn.click()
     })
 
-    expect(api.getLesson).toHaveBeenCalledWith(218, 1, { view: 'student' })
+    expect(api.getLesson).toHaveBeenCalledWith(218, 1, { view: 'student', studentId: 3 })
     const dialog = document.querySelector<HTMLElement>('dialog[open]')!
     expect(dialog).toBeTruthy()
     expect(dialog.textContent).toContain('218 · Create the Organizer React Client')
@@ -613,6 +781,11 @@ describe('CurriculumTab', () => {
     expect(dialog.textContent).toContain('Handle loading spinner on refresh.')
     expect(dialog.textContent).toContain('First attempt feedback: add empty state.')
     expect(dialog.textContent).toContain('Build the React organizer client with add and filter controls.')
+    expect(dialog.textContent).toContain('enrollment is currently read-only')
+    expect(dialog.textContent).toContain('Submissions are closed for Lance Student (Week 2)')
+    expect(dialog.querySelector('[data-student-block="2017"]')?.textContent).toContain('Completed Dec 2')
+    expect(dialog.querySelector('[data-student-block="2018"]')?.textContent).toContain('Redo requested')
+    expect(dialog.querySelector('[data-student-block="2018"]')?.textContent).toContain('Submissions closed')
     expect(dialog.textContent).not.toContain('SECRET STAFF SOLUTION')
     const review = dialog.querySelector<HTMLAnchorElement>('a[href*="/admin/submissions/62"]')!
     expect(new URL(review.href).searchParams.get('return_to')).toBe(

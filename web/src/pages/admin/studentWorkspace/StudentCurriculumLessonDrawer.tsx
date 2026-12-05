@@ -18,6 +18,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ContentBlockRenderer } from '../../../components/shared/ContentBlockRenderer'
+import type { ContentBlock } from '../../../components/shared/contentBlockTypes'
 import { FeedbackBody } from '../../../components/shared/FeedbackBody'
 import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
@@ -32,13 +33,60 @@ import { cohortStudentViewLessonPath, lessonRecordPath, submissionPath } from '.
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
 import { StudentExperienceProvider, studentExperienceOn } from '../../../lib/studentExperience'
 import { isBlankFeedback } from '../../../lib/submissionQueue'
-import type { CohortDetail, ContentBlock, Submission } from '../../../types/api'
+import type { CohortDetail, LessonDetail, Submission } from '../../../types/api'
 import { SubmissionStatus } from './presentation'
 import type { StudentCurriculumLessonRow, StudentCurriculumStatus } from './studentCurriculumModel'
 
 const ARTIFACT_LINK_CLASS =
   'inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-line bg-surface-sunken ' +
   'px-3 py-1.5 text-xs font-semibold text-ink hover:border-line-strong hover:bg-surface-raised'
+
+function isWorkSubmissionBlock(block: ContentBlock, requiresGithub?: boolean, requiresSubmission?: boolean): boolean {
+  const effectiveType =
+    block.effective_submission_type ??
+    block.submission_type ??
+    (requiresGithub ? 'prework_github_sync' : requiresSubmission ? 'text_submission' : 'manual_complete')
+  if (block.block_type === 'exercise' || block.block_type === 'code_challenge') {
+    return effectiveType !== 'manual_complete'
+  }
+  return (
+    block.block_type === 'checkpoint' &&
+    !block.knowledge_check &&
+    ['text_submission', 'repo_url_submission', 'repo_and_live_url_submission'].includes(effectiveType || '')
+  )
+}
+
+function studentBlockStateBadge(block: ContentBlock) {
+  const state = block.learner_state
+  if (state === 'redo_requested') {
+    return (
+      <Badge tone="warning" icon={<RotateCcw className="h-3 w-3" aria-hidden="true" />}>
+        Redo requested
+      </Badge>
+    )
+  }
+  if (state === 'submitted') {
+    return (
+      <Badge tone="pending" icon={<Clock3 className="h-3 w-3" aria-hidden="true" />}>
+        Waiting for review
+      </Badge>
+    )
+  }
+  if (state === 'complete' || block.progress?.status === 'completed') {
+    const completedDate = block.progress?.completed_at
+      ? formatShortDate(block.progress.completed_at, '', { withYear: false })
+      : null
+    return (
+      <Badge tone="success" icon={<CheckCircle2 className="h-3 w-3" aria-hidden="true" />}>
+        {completedDate ? `Completed ${completedDate}` : 'Completed'}
+      </Badge>
+    )
+  }
+  if (state === 'in_progress' || block.progress?.status === 'in_progress') {
+    return <Badge tone="info">In progress</Badge>
+  }
+  return <Badge tone="neutral">Not started</Badge>
+}
 
 function safeHttpUrl(url: string | null | undefined): string | null {
   if (!url?.trim()) return null
@@ -101,13 +149,15 @@ export function StudentCurriculumLessonDrawer({
 }: StudentCurriculumLessonDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const [studentLesson, setStudentLesson] = useState<LessonDetail | null>(null)
   const [lessonBlocks, setLessonBlocks] = useState<ContentBlock[] | null>(null)
   const [loadingLesson, setLoadingLesson] = useState(false)
   const [lessonError, setLessonError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   const lessonId = row?.id ?? null
-  const available = row?.available ?? false
+  const assigned = row?.assigned !== false
+  const available = assigned && (row?.available ?? false)
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -126,6 +176,7 @@ export function StudentCurriculumLessonDrawer({
 
   useEffect(() => {
     if (!lessonId || !available) {
+      setStudentLesson(null)
       setLessonBlocks(null)
       setLessonError(null)
       setLoadingLesson(false)
@@ -134,19 +185,22 @@ export function StudentCurriculumLessonDrawer({
     let active = true
     setLoadingLesson(true)
     setLessonError(null)
+    setStudentLesson(null)
     setLessonBlocks(null)
 
     void api
-      .getLesson(lessonId, cohortId, { view: 'student' })
+      .getLesson(lessonId, cohortId, { view: 'student', studentId })
       .then((result) => {
         if (!active) return
         if (result.data) {
-          const blocks = result.data.lesson.content_blocks.map((block) => ({
+          const detail = result.data.lesson
+          const blocks: ContentBlock[] = detail.content_blocks.map((block) => ({
             ...block,
             lesson_id: lessonId,
             solution: null,
             metadata: block.metadata || {},
           }))
+          setStudentLesson(detail)
           setLessonBlocks(blocks)
         } else {
           setLessonError(result.error || 'Could not load lesson preview.')
@@ -162,7 +216,7 @@ export function StudentCurriculumLessonDrawer({
     return () => {
       active = false
     }
-  }, [available, cohortId, lessonId, reloadKey])
+  }, [available, cohortId, lessonId, reloadKey, studentId])
 
   if (!row) return null
 
@@ -235,7 +289,7 @@ export function StudentCurriculumLessonDrawer({
                     Due {formatShortDate(row.dueOn, '', { withYear: false })}
                   </Badge>
                 )}
-                {row.assigned === false && <Badge tone="neutral">Not currently assigned</Badge>}
+                {row.assigned === false && <Badge tone="neutral">Not assigned to this student</Badge>}
                 {!row.available && row.assigned !== false && (
                   <Badge tone="neutral" icon={<Lock className="h-3.5 w-3.5" aria-hidden="true" />}>
                     {row.opensOn ? `Opens ${formatShortDate(row.opensOn, '', { withYear: false })}` : 'Locked'}
@@ -316,12 +370,45 @@ export function StudentCurriculumLessonDrawer({
               <span className="text-xs text-ink-muted">Read-only student view</span>
             </div>
 
-            {!row.available && (
+            {row.assigned === false ? (
+              <div className="rounded-2xl border border-line bg-surface-sunken/60 px-4 py-3 text-xs font-medium text-ink-secondary">
+                This lesson is not assigned to {studentName}, so it is hidden from their course view.
+              </div>
+            ) : !row.available ? (
               <div className="rounded-2xl border border-warning-line bg-warning-soft px-4 py-3 text-xs font-medium text-warning-ink">
                 This lesson is currently locked for {studentName}
                 {row.opensOn ? ` (scheduled to open ${formatShortDate(row.opensOn)})` : ''}.
               </div>
+            ) : null}
+
+            {studentLesson?.capabilities?.read_only && (
+              <div className="rounded-2xl border border-line bg-surface-sunken/70 px-4 py-3 text-xs font-medium text-ink-secondary">
+                {studentName}&apos;s enrollment is currently read-only. They can review visible lesson content and
+                saved work, but completion and submission actions are locked.
+              </div>
             )}
+
+            {studentLesson?.submission_window?.submissions_closed ? (
+              <div className="rounded-2xl border border-warning-line bg-warning-soft px-4 py-3 text-xs font-medium text-warning-ink">
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  Submissions are closed for {studentName}
+                  {studentLesson.submission_window.week_number
+                    ? ` (Week ${studentLesson.submission_window.week_number})`
+                    : ''}
+                  {studentLesson.submission_window.submissions_close_at
+                    ? ` · Closed ${formatShortDateTime(studentLesson.submission_window.submissions_close_at)}`
+                    : ''}
+                  .
+                </span>
+              </div>
+            ) : studentLesson?.submission_window?.submissions_close_at ? (
+              <div className="rounded-2xl border border-line bg-surface-sunken/60 px-4 py-3 text-xs font-medium text-ink-secondary">
+                Submission deadline for {studentName}:{' '}
+                {formatShortDateTime(studentLesson.submission_window.submissions_close_at)}
+                {studentLesson.submission_window.extended ? ' (personal extension)' : ''}
+              </div>
+            ) : null}
 
             {loadingLesson && <LoadingSpinner message="Loading lesson content…" />}
             {lessonError && (
@@ -339,17 +426,56 @@ export function StudentCurriculumLessonDrawer({
                 </Button>
               </div>
             )}
-            {lessonBlocks && lessonBlocks.length === 0 && (
+            {lessonBlocks && lessonBlocks.length === 0 && available && (
               <p className="rounded-2xl border border-line bg-surface-sunken/60 px-4 py-4 text-sm text-ink-muted">
-                This lesson has no content blocks yet.
+                No visible content blocks for {studentName} on this lesson.
               </p>
             )}
             {lessonBlocks && lessonBlocks.length > 0 && (
               <StudentExperienceProvider v2={previewV2}>
                 <div className="space-y-4">
-                  {lessonBlocks.map((block) => (
-                    <ContentBlockRenderer key={block.id} block={block} readOnly />
-                  ))}
+                  {lessonBlocks.map((block) => {
+                    const submissionsClosed = Boolean(studentLesson?.submission_window?.submissions_closed)
+                    const blockLocked =
+                      submissionsClosed &&
+                      isWorkSubmissionBlock(
+                        block,
+                        studentLesson?.requires_github,
+                        studentLesson?.requires_submission,
+                      )
+                    return (
+                      <div key={block.id} className="space-y-2" data-student-block={block.id}>
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {studentBlockStateBadge(block)}
+                            {blockLocked && (
+                              <Badge tone="warning" icon={<Lock className="h-3 w-3" aria-hidden="true" />}>
+                                Submissions closed
+                              </Badge>
+                            )}
+                          </div>
+                          {block.block_type === 'video' &&
+                            typeof block.progress?.video_total_watched === 'number' &&
+                            block.progress.video_total_watched > 0 && (
+                              <span className="text-xs tabular-nums text-ink-muted">
+                                Watched {Math.round(block.progress.video_total_watched / 60)} min
+                              </span>
+                            )}
+                        </div>
+                        <ContentBlockRenderer
+                          block={block}
+                          cohortId={cohortId}
+                          requiresGithub={studentLesson?.requires_github}
+                          requiresSubmission={studentLesson?.requires_submission}
+                          repositoryName={studentLesson?.repository_name}
+                          submissionsLocked={submissionsClosed}
+                          submissionsCloseAt={studentLesson?.submission_window?.submissions_close_at}
+                          submissionWeekNumber={studentLesson?.submission_window?.week_number ?? undefined}
+                          readOnly
+                        />
+                      </div>
+                    )
+                  })}
                 </div>
               </StudentExperienceProvider>
             )}

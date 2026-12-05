@@ -553,7 +553,14 @@ function ProfilePreview({ data }: { data: CohortStudentViewData }) {
 }
 
 export function PreviewLesson({ lessonId, data }: { lessonId: number; data: CohortStudentViewData }) {
-  const [lesson, setLesson] = useState<{ title: string; content_blocks: ContentBlock[] } | null>(null)
+  const [lesson, setLesson] = useState<{
+    title: string
+    requires_github?: boolean
+    requires_submission?: boolean
+    repository_name?: string | null
+    submission_window?: { submissions_closed?: boolean; submissions_close_at?: string | null; week_number?: number | null }
+    content_blocks: ContentBlock[]
+  } | null>(null)
   const [error, setError] = useState('')
   const location = useLocation()
   const module = (data.dashboard.modules || []).find((item) => item.lessons.some((entry) => entry.id === lessonId))
@@ -564,13 +571,14 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   const related = useRecordRelated('lesson', available && studentId ? lessonId : null, { cohortId: data.cohort.id, studentId })
   useEffect(() => {
     let active = true
-    if (available) void api.getLesson(lessonId, data.cohort.id, { view: 'student' }).then((result) => {
+    const previewOptions = studentId ? { view: 'student' as const, studentId } : { view: 'student' as const }
+    if (available) void api.getLesson(lessonId, data.cohort.id, previewOptions).then((result) => {
       if (!active) return
       if (result.data) setLesson({ ...result.data.lesson, content_blocks: result.data.lesson.content_blocks.map((block) => ({ ...block, lesson_id: lessonId, solution: null, metadata: block.metadata || {} })) })
       else setError(result.error || 'Could not load lesson.')
     }).catch(() => { if (active) setError('Could not load lesson. Return to Learn and try again.') })
     return () => { active = false }
-  }, [available, lessonId, data.cohort.id])
+  }, [available, lessonId, data.cohort.id, studentId])
   if (!available) return <p>This lesson is not available to this student yet.</p>
   if (error) return <p role="alert">{error}</p>
   if (!lesson) return <LoadingSpinner />
@@ -596,7 +604,20 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
         titleText={formatLessonTitle(lessonId, lesson.title)}
         copyPath={false}
       />
-      {lesson.content_blocks.map((block) => <ContentBlockRenderer key={block.id} block={block} readOnly />)}
+      {lesson.content_blocks.map((block) => (
+        <ContentBlockRenderer
+          key={block.id}
+          block={block}
+          cohortId={data.cohort.id}
+          requiresGithub={lesson.requires_github}
+          requiresSubmission={lesson.requires_submission}
+          repositoryName={lesson.repository_name}
+          submissionsLocked={Boolean(lesson.submission_window?.submissions_closed)}
+          submissionsCloseAt={lesson.submission_window?.submissions_close_at}
+          submissionWeekNumber={lesson.submission_window?.week_number ?? undefined}
+          readOnly
+        />
+      ))}
       {studentId && <RelatedPanel rows={rows} loading={related.loading} error={related.error} truncateValues={previewV2} />}
     </section>
   </StudentExperienceProvider>
