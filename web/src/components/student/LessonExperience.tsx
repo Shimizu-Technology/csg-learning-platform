@@ -192,8 +192,8 @@ export function LessonExperience({
       cohortId={lesson.cohort_id}
       contextType="lesson"
       contextId={lesson.id}
-      contexts={[{ type: 'lesson', id: lesson.id, label: `Lesson: ${lesson.title}` }, ...lesson.content_blocks.filter(block => ['exercise', 'code_challenge', 'project', 'checkpoint'].includes(block.block_type) || helpRequests.some(request => request.cohort.id === lesson.cohort_id && request.context_type === 'exercise' && request.context_id === block.id)).map((block, index) => ({ type: 'exercise' as const, id: block.id, label: `Exercise ${index + 1}: ${block.title || 'Your answer'}` }))]}
-      contextLabel={lesson.title}
+      contexts={[{ type: 'lesson', id: lesson.id, label: `Lesson: ${formatLessonTitle(lesson.id, lesson.title)}` }, ...lesson.content_blocks.filter(block => ['exercise', 'code_challenge', 'project', 'checkpoint'].includes(block.block_type) || helpRequests.some(request => request.cohort.id === lesson.cohort_id && request.context_type === 'exercise' && request.context_id === block.id)).map((block, index) => ({ type: 'exercise' as const, id: block.id, label: `Exercise ${index + 1}: ${block.title || 'Your answer'}` }))]}
+      contextLabel={formatLessonTitle(lesson.id, lesson.title)}
       contextPath={`${window.location.origin}${paths.lesson(lesson.id)}`}
       requests={helpRequests}
       requestsLoading={helpRequestsLoading}
