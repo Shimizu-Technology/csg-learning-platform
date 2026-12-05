@@ -3,7 +3,7 @@
 Captured in Chromium against the local loopback synthetic QA fixture (`scripts/qa/run` + `scripts/qa/where-used-fixtures.rb`). No real learner, cohort, or production data is pictured.
 
 - **Before:** `origin/main` (`ff05a1ab`)
-- **After:** `feat/ux-quick-wins` (`e2acef66`)
+- **After:** `feat/ux-quick-wins` (`b5fb8301`)
 
 ## 1. Phone student header: Submitted work action (390×844)
 
