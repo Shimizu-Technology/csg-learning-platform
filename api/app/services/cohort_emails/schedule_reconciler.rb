@@ -83,9 +83,10 @@ module CohortEmails
         return stop_occurrence(plan, "review_required", "schedule_entry_invalid")
       end
 
-      school_zone = ActiveSupport::TimeZone[entry.fetch("school_time_zone")]
+      window = WindowCalculator.new(school_zone: entry.fetch("school_time_zone"), window: entry.fetch("send_window"),
+        quiet_window: @cohort.quiet_window)
       cutoff_date = Date.iso8601(entry["cutoff_date"]) if entry["cutoff_date"]
-      cutoff = end_of_date(cutoff_date, school_zone) if cutoff_date
+      cutoff = window.school_cutoff(cutoff_date)
       scheduled_at = target ? Time.utc(target.year, target.month, target.day) - 14.hours : event.occurred_at
       if cutoff && cutoff <= @now
         return stop_occurrence(plan.merge(cutoff:), "expired", "cutoff_expired")
@@ -103,8 +104,7 @@ module CohortEmails
       occurrence.save!
       resolve_review(occurrence:, code: "reapproved")
 
-      plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: timing_changed || reopening, future:,
-        window: TimelineWindowReview.new(@cohort, school_zone: school_zone.tzinfo.identifier, window: entry.fetch("send_window")))
+      plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: timing_changed || reopening, future:, window:)
     end
 
     def stop_occurrence(plan, state, reason)
@@ -169,26 +169,26 @@ module CohortEmails
     end
 
     def revised_timing(delivery, plan)
-      entry, prior, target, event, cutoff_date, cutoff, window = plan.values_at(:entry, :prior, :target, :event, :cutoff_date, :cutoff, :window)
-      frozen_zone = delivery.dispatch_timing["send_zone"] if prior.nil? || recipient_local?(prior)
-      zone = window.zone_for(frozen_zone || learner_zone(delivery), recipient_local?(entry))
-      if event
-        offset = entry.dig("rules", "trigger", "offset_days") || 0
-        target = zone.to_local(event.occurred_at).to_date + offset
-      end
-      nominal = window.first_tick(target, cutoff_date, zone, not_before: event&.occurred_at)
-      cutoff ||= end_of_date(zone.to_local(nominal).to_date, ActiveSupport::TimeZone[zone.identifier]) if nominal
+      entry, prior, target, event, cutoff_date, window = plan.values_at(:entry, :prior, :target, :event, :cutoff_date, :window)
+      local = recipient_local?(entry)
+      frozen = delivery.dispatch_timing if prior.nil? || recipient_local?(prior)
+      saved_zone = (frozen&.fetch("send_zone", nil) || learner_zone(delivery)) if local && !frozen&.fetch("school_fallback", false)
+      profile_zone = window.profile_zone(saved_zone)
+      zone = profile_zone || window.school_zone
+      offset_days = entry.dig("rules", "trigger", "offset_days") || 0
+      timing = window.plan(target:, cutoff: cutoff_date, zone:, event_at: event&.occurred_at, offset_days:)
+      nominal, cutoff = timing.values_at(:next_eligible_at, :resolved_cutoff_at)
+      timing.fetch(:dispatch_timing).merge!("school_zone" => window.school_zone.identifier, "school_fallback" => !!(local && !profile_zone))
+
       next_tick = nominal
       if nominal && nominal < @now
-        next_tick = window.first_tick(target, cutoff_date, zone, not_before: @now) if cutoff > @now
+        target_date = Date.iso8601(timing.fetch(:dispatch_timing).fetch("local_target_date"))
+        next_tick = window.find_tick(zone, target_date, @now, cutoff)
       end
-      start_minute = entry.fetch("send_window").fetch("start_minute", 0)
-      timing = { send_zone: zone.identifier, local_target_date: target, local_target_time: format("%02d:%02d", *start_minute.divmod(60)),
-        first_eligible_utc_at: nominal, window_rule: entry.fetch("send_window").presence || TimelineWindowReview::DEFAULT }
-      if cutoff && (cutoff <= @now || (nominal && (!next_tick || next_tick >= cutoff)))
-        return { dispatch_timing: timing, next_eligible_at: nil, resolved_cutoff_at: cutoff, state: "expired", reason_code: "cutoff_expired" }
+      if cutoff && (cutoff <= @now || (nominal && !next_tick))
+        return timing.merge(next_eligible_at: nil, state: "expired", reason_code: "cutoff_expired")
       end
-      { dispatch_timing: timing, next_eligible_at: next_tick, resolved_cutoff_at: cutoff }.tap do |attributes|
+      timing.merge(next_eligible_at: next_tick).tap do |attributes|
         attributes.merge!(state: "review_required", reason_code: "no_eligible_tick") unless next_tick
       end
     end
@@ -202,11 +202,6 @@ module CohortEmails
     def learner_zones
       @learner_zones ||= Enrollment.where(cohort_id: @cohort.id, school_id: @cohort.school_id).joins(:user)
         .pluck(:user_id, "users.time_zone").to_h
-    end
-
-    def end_of_date(date, zone)
-      following = date + 1
-      zone.local(following.year, following.month, following.day).utc
     end
 
     def recipient_local?(entry)

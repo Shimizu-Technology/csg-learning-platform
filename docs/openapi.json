@@ -11341,6 +11341,40 @@
             "type": "string",
             "description": "HTML-escaped body text with safe link markup."
           },
+          "timing": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "send_at", "send_zone", "school_zone", "target_date", "cutoff_at", "school_fallback", "linked_lesson_access"],
+            "properties": {
+              "status": {
+                "enum": ["projected", "frozen", "awaiting_event"]
+              },
+              "send_at": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "send_zone": {
+                "type": "string"
+              },
+              "school_zone": {
+                "type": "string"
+              },
+              "target_date": {
+                "type": ["string", "null"],
+                "format": "date"
+              },
+              "cutoff_at": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "school_fallback": {
+                "type": "boolean"
+              },
+              "linked_lesson_access": {
+                "enum": ["open", "locked", null]
+              }
+            }
+          },
           "signature": {
             "type": "object",
             "description": "Plain-text sender signature to append at the end. Both values are null when the body ends with a sender sign-off, indicated by {sender_name} or {sender_title} on the last non-blank line. An unavailable detail is also null.",
@@ -43776,6 +43810,19 @@
                     "type": "string"
                   }
                 },
+                "send_projections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["zone", "count", "send_at", "cutoff_at"],
+                    "properties": {
+                      "zone": { "type": "string" },
+                      "count": { "type": "integer" },
+                      "send_at": { "type": ["string", "null"], "format": "date-time" },
+                      "cutoff_at": { "type": ["string", "null"], "format": "date-time" }
+                    }
+                  }
+                },
                 "warnings": {
                   "type": "array",
                   "items": {
@@ -43787,6 +43834,8 @@
                           "date_shift",
                           "recipient_before_session",
                           "recipient_at_or_after_session",
+                          "recipient_before_phase",
+                          "recipient_at_or_after_phase",
                           "no_eligible_tick"
                         ]
                       },

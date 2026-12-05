@@ -22,8 +22,8 @@ module CohortEmails
       LearnerProgress.lesson_counts(counted.map { |lesson| projection.lesson_progress(lesson) })
     end
 
-    def projection(enrollment)
-      LearnerProgress.new(enrollment, now: @now, school_features: @school_features)
+    def projection(enrollment, now: @now)
+      LearnerProgress.new(enrollment, now:, school_features: @school_features)
     end
 
     def projections(recipients)

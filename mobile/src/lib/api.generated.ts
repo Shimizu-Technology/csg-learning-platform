@@ -10907,6 +10907,21 @@ export interface components {
             subject: string;
             /** @description HTML-escaped body text with safe link markup. */
             body: string;
+            timing?: {
+                /** @enum {unknown} */
+                status: "projected" | "frozen" | "awaiting_event";
+                /** Format: date-time */
+                send_at: string | null;
+                send_zone: string;
+                school_zone: string;
+                /** Format: date */
+                target_date: string | null;
+                /** Format: date-time */
+                cutoff_at: string | null;
+                school_fallback: boolean;
+                /** @enum {unknown} */
+                linked_lesson_access: "open" | "locked" | null;
+            };
             /** @description Plain-text sender signature to append at the end. Both values are null when the body ends with a sender sign-off, indicated by {sender_name} or {sender_title} on the last non-blank line. An unavailable detail is also null. */
             signature: {
                 name: string | null;
@@ -18163,9 +18178,17 @@ export interface components {
                 /** @enum {string} */
                 category?: "optional" | "required_logistics";
                 variants?: string[];
+                send_projections?: {
+                    zone: string;
+                    count: number;
+                    /** Format: date-time */
+                    send_at: string | null;
+                    /** Format: date-time */
+                    cutoff_at: string | null;
+                }[];
                 warnings: {
                     /** @enum {string} */
-                    code: "date_shift" | "recipient_before_session" | "recipient_at_or_after_session" | "no_eligible_tick";
+                    code: "date_shift" | "recipient_before_session" | "recipient_at_or_after_session" | "recipient_before_phase" | "recipient_at_or_after_phase" | "no_eligible_tick";
                     zone: string;
                     count: number;
                     /** Format: date */

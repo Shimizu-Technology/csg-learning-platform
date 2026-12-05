@@ -125,6 +125,19 @@ it('requires acknowledgment for the displayed date differences', async () => {
   expect(button('Approve reviewed schedule')?.disabled).toBe(false)
 })
 
+it('warns about an unreachable window in the timeline and at approval', async () => {
+  const entry = baseline.entries[0]
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: { ...baseline, entries: [{ ...entry, warnings: [{ code: 'no_eligible_tick', count: 1, zone: 'Asia/Kolkata' }] }] },
+    error: null,
+  })
+  await mount()
+  expect(host.textContent).toContain('No eligible send time in Asia/Kolkata for 1 recipient.')
+  expect(host.textContent).toContain('Some zones have no eligible send time under the current rules.')
+  expect(host.querySelector('input[type=checkbox]')).toBeNull()
+  expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+})
+
 it('explains session crossings without repeating dates and requires acknowledgment', async () => {
   const entry = baseline.entries[0]
   const schoolTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone: 'America/Chicago' })
