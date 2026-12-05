@@ -347,11 +347,14 @@ describe('New DM and Manage members targeting in All chats vs single workspace',
     expect(getAvailableDirectUsers).toHaveBeenCalledWith(night.id)
     expect(dialog.textContent).toContain('In Night Class')
     expect(dialog.textContent).toContain('Sam Night')
-
-    // Change returns to the workspace chooser.
+    // The chosen option unmounts, so focus moves to Change, which names the workspace.
     const changeButton = dialog.querySelector('[aria-label="Change cohort or community (currently Night Class)"]')
+    expect(document.activeElement).toBe(changeButton)
+
+    // Change returns to the workspace chooser, with focus on its first option.
     await click(changeButton)
     expect(dialog.textContent).toContain('Choose a cohort or community first.')
+    expect(document.activeElement).toBe(dialog.querySelector('[aria-label="Choose a cohort or community"] button'))
 
     // Choose Night Class again and start the DM.
     await click(Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.includes('Night Class')))
@@ -446,6 +449,6 @@ describe('New DM and Manage members targeting in All chats vs single workspace',
     await tick()
 
     expect(dialog.textContent).toContain('Staff Lounge members')
-    expect(dialog.querySelector('[aria-label="Change community (currently Staff Lounge)"]')).not.toBeNull()
+    expect(document.activeElement).toBe(dialog.querySelector('[aria-label="Change community (currently Staff Lounge)"]'))
   })
 })

@@ -1,4 +1,5 @@
 import { CheckCheck, Check, ChevronLeft, ChevronRight, Download, Hash, Inbox, MessageCircle, SmilePlus, Users, X } from 'lucide-react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { MessageAuthorContext } from '../../../components/shared/MessageAuthorContext';
 import { Modal } from '../../../components/shared/Modal';
 import { Avatar } from '../../../components/ui/Avatar';
@@ -32,6 +33,26 @@ type MessagesDialogsProps = {
   mutations: Pick<MessageMutations, 'deleteMessage' | 'copyMessage' | 'copyMessageLink' | 'reportMessage' | 'reportUser' | 'blockMessageAuthor' | 'togglePin' | 'toggleReaction'>
 }
 
+/**
+ * A dialog that swaps between a workspace chooser and the chosen workspace's
+ * form unmounts the button that made the switch, so move focus to the new
+ * view's first control (the chooser's first option, or Change) rather than
+ * leaving it on the page behind the dialog.
+ */
+function useChooserFocus(open: boolean, choosing: boolean, chooser: RefObject<HTMLElement | null>, change: RefObject<HTMLElement | null>) {
+  const shown = useRef<boolean | null>(null)
+  useEffect(() => {
+    if (!open) {
+      shown.current = null
+      return
+    }
+    if (shown.current !== null && shown.current !== choosing) {
+      (choosing ? chooser.current?.querySelector<HTMLElement>('button') : change.current)?.focus()
+    }
+    shown.current = choosing
+  }, [open, choosing, chooser, change])
+}
+
 /** Every dialog the messages page opens: reactions, workspaces and members, channels, delete, message actions, new DM, author context and the image lightbox. */
 export function MessagesDialogs({ toast, sourceRecord, conversation, directory, feed, overlays, lightbox, mutations }: MessagesDialogsProps) {
   const { isStaff, isAdmin, workspaces, availableUsers, selectedWorkspaceId, showingAllWorkspaces, showAllWorkspaces, totalWorkspaceUnreadCount, creatingChannel, creatingWorkspace, showChannelForm, setShowChannelForm, showDmForm, setShowDmForm, dmWorkspaceId, setDmWorkspaceId, dmWorkspace, showWorkspaceForm, setShowWorkspaceForm, showWorkspaceSwitcher, setShowWorkspaceSwitcher, showWorkspaceMembers, setShowWorkspaceMembers, membersWorkspaceId, setMembersWorkspaceId, activeMembersDetail, membersWorkspaceStatus, retryMembersWorkspace, manageableWorkspaces, workspaceError, setWorkspaceError, channelError, setChannelError, dmUserIds, setDmUserIds, recipientsStatus, retryRecipients, memberToAddId, setMemberToAddId, workspaceForm, setWorkspaceForm, channelForm, setChannelForm, selected, selectedDmStudent, canManageChannels, sortedWorkspaceCards, memberCandidates, markWorkspaceRead, selectWorkspace, handleCreateChannel, handleCreateWorkspace, handleAddWorkspaceMember, handleRemoveWorkspaceMember, handleCreateDm } = directory
@@ -47,6 +68,12 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
     : membersModalWorkspaceType === 'community'
       ? 'Choose who belongs to this community.'
       : 'Members follow active enrollment in this cohort.'
+  const dmChooserRef = useRef<HTMLDivElement>(null)
+  const dmChangeRef = useRef<HTMLButtonElement>(null)
+  const membersChooserRef = useRef<HTMLDivElement>(null)
+  const membersChangeRef = useRef<HTMLButtonElement>(null)
+  useChooserFocus(showDmForm, needsDmWorkspaceChoice, dmChooserRef, dmChangeRef)
+  useChooserFocus(showWorkspaceMembers, needsMembersWorkspaceChoice, membersChooserRef, membersChangeRef)
   const { conversationReturnContext, replyToMessage } = feed
   const { setReactionDetails, reactionDetailsMessage, selectedReaction, authorContext, setAuthorContext, mobileActionsMessage, setMobileActionsMessageId, messagePendingDelete, setMessagePendingDelete } = overlays
   const { lightboxAttachments, lightboxIndex, lightboxAttachment, lightboxTouchStartX, showPreviousLightboxImage, showNextLightboxImage, closeLightbox, downloadLightboxAttachment } = lightbox
@@ -286,7 +313,7 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
       >
         {needsMembersWorkspaceChoice ? (
           <div className="space-y-4">
-            <div role="group" aria-label="Choose a community" className="space-y-2">
+            <div ref={membersChooserRef} role="group" aria-label="Choose a community" className="space-y-2">
               {manageableWorkspaces.map((workspace) => (
                 <div key={workspace.id} className="rounded-2xl border border-line bg-surface-raised">
                   <RowButton
@@ -328,6 +355,7 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
                   Community: <span className="font-semibold text-ink">{activeMembersDetail?.name || targetMembersWorkspace?.name}</span>
                 </span>
                 <Button
+                  ref={membersChangeRef}
                   variant="quiet"
                   size="sm"
                   aria-label={`Change community (currently ${activeMembersDetail?.name || targetMembersWorkspace?.name || ''})`}
@@ -541,7 +569,7 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
     >
       {needsDmWorkspaceChoice ? (
         <div className="space-y-4">
-          <div role="group" aria-label="Choose a cohort or community" className="space-y-2">
+          <div ref={dmChooserRef} role="group" aria-label="Choose a cohort or community" className="space-y-2">
             {sortedWorkspaceCards.map(({ workspace }) => (
               <div key={workspace.id} className="rounded-2xl border border-line bg-surface-raised">
                 <RowButton
@@ -581,6 +609,7 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
                 In <span className="font-semibold text-ink">{dmWorkspace.name}</span>
               </span>
               <Button
+                ref={dmChangeRef}
                 variant="quiet"
                 size="sm"
                 aria-label={`Change cohort or community (currently ${dmWorkspace.name})`}
