@@ -1,3 +1,4 @@
+import { cohortStudentAccess, JOINED_COHORT, NOT_YET_JOINED } from '../../lib/cohortStudentAccess'
 import { CheckCircle2, Circle } from 'lucide-react'
 import { PreviewLink as Link } from '../../contexts/PreviewNavigationContext'
 import { formatShortDate } from '../../lib/format'
@@ -41,45 +42,24 @@ function LegacyCohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
     .sort()[0]
 
   const totalStudents = cohort.students.length
-  const signedInStudents = cohort.students.filter((student) => Boolean(student.last_sign_in_at)).length
-  const failedInvites = cohort.students.filter(
-    (student) => !student.last_sign_in_at && student.invite_delivery_status === 'failed',
-  ).length
-  const expiredInvites = cohort.students.filter(
-    (student) => !student.last_sign_in_at && student.invite_delivery_status !== 'failed' && student.invite_state === 'expired',
-  ).length
-  const uninvitedStudents = cohort.students.filter((student) => {
-    if (student.last_sign_in_at || student.invite_delivery_status === 'failed' || student.invite_state === 'expired') return false
-    if (student.invite_delivery_status === 'not_sent') return true
-    if (student.invite_delivery_status === 'sent' || student.invite_delivery_status === 'queued' || student.invite_delivery_status === 'accepted') {
-      return false
-    }
-    return !student.invite_pending && !student.invited_at
-  }).length
-  const pendingInvites = totalStudents - signedInStudents - failedInvites - expiredInvites - uninvitedStudents
-
-  const invitationsReady = totalStudents > 0 && failedInvites === 0 && expiredInvites === 0 && uninvitedStudents === 0
-  let invitationsDetail: string
-  let invitationsActionLabel: string
-  if (totalStudents === 0) {
-    invitationsDetail = 'No students enrolled yet. Add your roster, then send invitations from the Students tab.'
-    invitationsActionLabel = 'Add students'
-  } else if (failedInvites > 0) {
-    invitationsDetail = `${failedInvites} ${failedInvites === 1 ? 'invitation failed' : 'invitations failed'} and needs retry on the Students tab.${expiredInvites > 0 ? ` ${expiredInvites} expired.` : ''}${uninvitedStudents > 0 ? ` ${uninvitedStudents} not yet invited.` : ''}`
-    invitationsActionLabel = 'Retry failed invites'
-  } else if (expiredInvites > 0) {
-    invitationsDetail = `${expiredInvites} ${expiredInvites === 1 ? 'invitation expired' : 'invitations expired'} and needs to be resent on the Students tab.${uninvitedStudents > 0 ? ` ${uninvitedStudents} not yet invited.` : ''}`
-    invitationsActionLabel = 'Resend expired invites'
-  } else if (uninvitedStudents > 0) {
-    invitationsDetail = `${uninvitedStudents} enrolled ${uninvitedStudents === 1 ? 'student has' : 'students have'} not been invited yet.${pendingInvites > 0 ? ` ${pendingInvites} awaiting sign-in.` : ''}`
-    invitationsActionLabel = 'Send invitations'
-  } else if (pendingInvites > 0) {
-    invitationsDetail = `${signedInStudents} signed in · ${pendingInvites} invited and awaiting sign-in.`
-    invitationsActionLabel = 'View invitations'
-  } else {
-    invitationsDetail = `All ${signedInStudents} enrolled ${signedInStudents === 1 ? 'student has' : 'students have'} signed in.`
-    invitationsActionLabel = 'View students'
+  const access = cohort.students.map(cohortStudentAccess)
+  const accountsReady = access.filter((student) => student.accountReady).length
+  const joined = cohort.students.filter((student) => student.joined_at).length
+  const emailCounts = new Map<string, number>()
+  for (const student of access) {
+    emailCounts.set(student.emailLabel, (emailCounts.get(student.emailLabel) ?? 0) + 1)
   }
+  const emailSummary = [...emailCounts].map(([label, count]) => `${label} (${count})`).join(' · ')
+
+  const studentAccessReady = totalStudents > 0 && access.every((student) => student.accessReady)
+  const accessDetail = totalStudents === 0
+    ? 'No students enrolled yet.'
+    : `Accounts ready (${accountsReady} of ${totalStudents}) · ${JOINED_COHORT} (${joined}) · ${NOT_YET_JOINED} (${totalStudents - joined}). ${emailSummary}.`
+  let accessActionLabel = 'View students'
+  if (totalStudents === 0) accessActionLabel = 'Add students'
+  else if (access.some((student) => !student.accountReady && (student.state === 'failed' || student.actionLabel === 'Retry invite'))) accessActionLabel = 'Retry failed invites'
+  else if (access.some((student) => student.state === 'expired')) accessActionLabel = 'Resend expired invites'
+  else if (access.some((student) => student.actionLabel === 'Send invite')) accessActionLabel = 'Send invitations'
 
   const readiness = cohort.offering_readiness
   const curriculumReady = Boolean(readiness ? readiness.published_content && readiness.curriculum_assigned : assignedModules.length > 0)
@@ -145,11 +125,11 @@ function LegacyCohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
     },
     {
       key: 'invites',
-      label: 'Student invitations',
-      ready: invitationsReady,
-      detail: invitationsDetail,
+      label: 'Student access',
+      ready: studentAccessReady,
+      detail: accessDetail,
       to: cohortPath(cohort.id, 'students'),
-      actionLabel: invitationsActionLabel,
+      actionLabel: accessActionLabel,
     },
   ]
 

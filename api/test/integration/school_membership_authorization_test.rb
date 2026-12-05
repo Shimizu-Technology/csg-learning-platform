@@ -587,6 +587,11 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       start_date: Date.current, school_id: @csg.id)
     headers = auth(@admin, "csg")
 
+    existing = account("existing-learner", role: :student)
+    @csg.school_memberships.create!(user: existing, role: :student, state: :active)
+    post "/api/v1/cohorts/#{cohort.id}/enrollments", params: { user_id: existing.id, send_invite: false }, headers: headers, as: :json
+    assert_response :created
+
     with_fake_invitation_delivery do |clerk_calls, mail|
       [ true, false ].each do |send_invite|
         email = "single-#{send_invite}@example.test"
@@ -608,8 +613,10 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
 
       get "/api/v1/cohorts/#{cohort.id}", headers: headers
       assert_response :ok
-      assert_equal({ "single-false@example.test" => "not_sent", "single-true@example.test" => "sent" },
-        body.dig("cohort", "students").map { |row| row.values_at("email", "invite_delivery_status") }.to_h)
+      students = body.dig("cohort", "students").index_by { |row| row.fetch("email") }
+      assert_equal [ false, "not_sent", nil ], students.fetch(existing.email).values_at("invite_pending", "invite_delivery_status", "joined_at")
+      assert_equal [ true, "not_sent" ], students.fetch("single-false@example.test").values_at("invite_pending", "invite_delivery_status")
+      assert_equal [ true, "sent" ], students.fetch("single-true@example.test").values_at("invite_pending", "invite_delivery_status")
       email = "single-true@example.test"
       invite = assert_school_enrollment_invite(clerk_calls, mail, email)
       @new_identities["verified-cohort-student"] = { email: email, email_verified: true }
@@ -617,6 +624,19 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       assert_response :ok
       assert_equal cohort.id, body.fetch("enrollments").sole.dig("cohort", "id")
       assert User.find_by!(email: email).csg_membership.active?
+
+      get "/api/v1/cohorts/#{cohort.id}", headers: headers
+      assert_response :ok
+      accepted = body.dig("cohort", "students").find { |row| row["email"] == email }
+      assert_equal [ false, "sent", "accepted" ], accepted.values_at("invite_pending", "invite_delivery_status", "invite_state")
+      assert accepted["invite_sent_at"]
+
+      unsent = User.find_by!(email: "single-false@example.test").csg_membership
+      unsent.update_columns(invitation_dispatch: { "revision" => unsent.updated_at.utc.iso8601(6) })
+      get "/api/v1/cohorts/#{cohort.id}", headers: headers
+      assert_response :ok
+      failed = body.dig("cohort", "students").find { |row| row["email"] == unsent.user.email }
+      assert_equal [ true, "failed", nil ], failed.values_at("invite_pending", "invite_delivery_status", "invite_sent_at")
     end
   end
 

@@ -1,3 +1,4 @@
+import { JOINED_COHORT, NOT_YET_JOINED } from '../../lib/cohortStudentAccess'
 import { ScheduledSessionCalendar } from '../shared/AddToCalendar'
 import { ViewerTimeText } from '../shared/ViewerTimeText'
 import { Link } from 'react-router-dom'
@@ -26,7 +27,7 @@ export function CohortHomePanel({ home }: { home: CohortHome }) {
 
   return <div className="@container space-y-5">
     <section aria-labelledby="cohort-at-glance" className="space-y-3"><div className="flex flex-wrap items-end justify-between gap-2"><div><p className="text-xs font-semibold text-ink-muted">This cohort</p><h2 id="cohort-at-glance" className="mt-1 text-lg font-bold text-ink">At a glance</h2></div><div className="flex min-w-0 flex-wrap items-center gap-x-4"><span className="min-w-0 truncate text-sm font-medium text-ink-muted" title={home.cohort.curriculum_name}>{home.cohort.curriculum_name}</span><Link to={cohortPath(cohortId, 'insights')} className="app-link inline-flex min-h-11 items-center gap-1 text-sm">View insights <ArrowRight className="h-4 w-4" aria-hidden="true" /></Link></div></div>
-      {counts && <div className="grid gap-3 @md:grid-cols-2 @2xl:grid-cols-3"><ActionCard value={counts.ungraded} label="Ready to grade" detail="Review submitted work" to={`/admin/grading?cohort_id=${cohortId}`} icon={ClipboardCheck} /><ActionCard value={counts.open_help} label="Open help requests" detail="Respond to students" to={`/admin/support?cohort_id=${cohortId}`} icon={LifeBuoy} /><ActionCard value={counts.active_students} label="Active students" detail={`${counts.joined} joined cohort · ${counts.invited} added, not yet opened`} to={cohortPath(cohortId, 'students')} icon={Users} /></div>}
+      {counts && <div className="grid gap-3 @md:grid-cols-2 @2xl:grid-cols-3"><ActionCard value={counts.ungraded} label="Ready to grade" detail="Review submitted work" to={`/admin/grading?cohort_id=${cohortId}`} icon={ClipboardCheck} /><ActionCard value={counts.open_help} label="Open help requests" detail="Respond to students" to={`/admin/support?cohort_id=${cohortId}`} icon={LifeBuoy} /><ActionCard value={counts.active_students} label="Active students" detail={`${counts.joined} ${JOINED_COHORT.toLowerCase()} · ${counts.invited} ${NOT_YET_JOINED.toLowerCase()}`} to={cohortPath(cohortId, 'students')} icon={Users} /></div>}
     </section>
 
     <div className="grid gap-5 @3xl:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.85fr)]">

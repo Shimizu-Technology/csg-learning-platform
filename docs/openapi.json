@@ -29906,6 +29906,7 @@
                       ]
                     },
                     "invite_sent_at": {
+                      "description": "Recorded invite email send time. May remain present after school membership becomes active.",
                       "anyOf": [
                         {
                           "type": "string"
@@ -29936,9 +29937,11 @@
                       ]
                     },
                     "invite_pending": {
+                      "description": "Whether school membership or legacy app account access is pending.",
                       "type": "boolean"
                     },
                     "invite_delivery_status": {
+                      "description": "Recorded invitation email delivery status. Legacy accepted status describes account acceptance; use invite_sent_at for evidence of a send.",
                       "anyOf": [
                         {
                           "type": "string"

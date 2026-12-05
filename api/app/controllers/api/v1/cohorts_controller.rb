@@ -838,6 +838,13 @@ module Api
         end
       end
 
+      def school_invite_state(pending, expires_at, delivery_status)
+        return "accepted" unless pending
+        return "expired" if expires_at && expires_at <= Time.current
+
+        delivery_status
+      end
+
       def cohort_json(cohort, include_students: false, include_modules: false)
         active_office_hours = OfficeHourSerializer.active_for(cohort)
         office_hours_payload = OfficeHourSerializer.collection_json(active_office_hours)
@@ -902,7 +909,7 @@ module Api
           enrollments = cohort.roster(context: current_school_context).includes(:user, module_assignments: :curriculum_module).to_a
           # The one "last active" staff see everywhere (LearnerActivity).
           last_active = LearnerActivity.for_all(enrollments)
-          pending_learners = current_school_context&.memberships&.pending&.where(user_id: enrollments.map(&:user_id))&.index_by(&:user_id)
+          learner_memberships = current_school_context&.memberships&.student&.where(user_id: enrollments.map(&:user_id))&.index_by(&:user_id)
           class_zone = LearningCalendar.time_zone(school_id: cohort.school_id)
           attendance = if features["attendance"] && current_user.can_teach_cohort?(cohort)
             AttendanceCounts.new(cohort, school_setting: current_school_setting).for_enrollments(enrollments.map(&:id))
@@ -910,10 +917,21 @@ module Api
             {}
           end
           json[:students] = enrollments.map { |e|
-            pending = pending_learners&.[](e.user_id)
-            sent_at = pending&.current_invitation_sent_at
-            expires_at = sent_at && sent_at + User::INVITE_LINK_LIFETIME
-            delivery_status = pending ? (sent_at ? "sent" : "not_sent") : "accepted"
+            membership = learner_memberships&.[](e.user_id)
+            pending = membership&.pending?
+            sent_at = pending ? membership.current_invitation_sent_at : membership&.invitation_sent_at
+            expires_at = pending && sent_at ? sent_at + User::INVITE_LINK_LIFETIME : nil
+            attempt = pending ? membership.invitation_dispatch : nil
+            # A released attempt for the current revision completed without a recorded send.
+            failed = attempt && !attempt["lease"] && attempt["revision"] == membership.updated_at.utc.iso8601(6)
+            suppressed = !sent_at && membership&.invitation_suppressed?
+            delivery_status = if sent_at
+              "sent"
+            elsif failed && !suppressed
+              "failed"
+            else
+              "not_sent"
+            end
             zone = SchoolTime.staff_learner_zone(e.user, staff: current_user, school_zone: class_zone) if current_school_staff? && !pending
             {
               **(zone ? { time_zone: zone } : {}),
@@ -930,12 +948,12 @@ module Api
               last_sign_in_at: current_school_context ? nil : e.user.last_sign_in_at,
               last_seen_at: current_school_context ? nil : e.user.last_seen_at,
               last_active_at: last_active[e.id],
-              invite_pending: current_school_context ? pending.present? : (e.user.clerk_id&.start_with?("pending_") || false),
+              invite_pending: current_school_context ? !!pending : e.user.invite_pending?,
               invite_delivery_status: current_school_context ? delivery_status : e.user.invite_delivery_status,
-              invite_state: current_school_context ? (expires_at && expires_at <= Time.current ? "expired" : delivery_status) : e.user.invite_state,
+              invite_state: current_school_context ? school_invite_state(pending, expires_at, delivery_status) : e.user.invite_state,
               invite_sent_at: current_school_context ? sent_at : e.user.invite_sent_at,
               invite_expires_at: current_school_context ? expires_at : e.user.invite_expires_at,
-              invite_last_error: current_school_context ? (UserInviteEmailService::SUPPRESSED_MESSAGE if pending&.invitation_suppressed? && !sent_at) : e.user.invite_last_error,
+              invite_last_error: current_school_context ? (UserInviteEmailService::SUPPRESSED_MESSAGE if suppressed) : e.user.invite_last_error,
               module_assignments: e.checked_teaching_assignments(e.module_assignments, context: current_school_context).map { |assignment|
                 {
                   id: assignment.id,

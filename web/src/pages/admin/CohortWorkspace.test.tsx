@@ -77,7 +77,7 @@ describe('cohort access roster', () => {
     expect(retry).toBeDefined()
     await act(async () => retry!.click())
     expect(resend).toHaveBeenCalledWith(11)
-    expect(container.textContent).toContain('Sending invite')
+    expect(container.textContent).toContain('Invite email queued')
     expect(container.textContent).not.toContain('Not delivered: Delivery rejected')
   })
 
@@ -103,10 +103,10 @@ describe('cohort access roster', () => {
     await act(async () => { root.render(<RouterProvider router={router} />) })
     await act(async () => { await Promise.resolve() })
 
-    expect(container.textContent).toContain('Signed in to app')
-    expect(container.textContent).toContain('App invite sent')
+    expect(container.textContent).toContain('Account access ready')
+    expect(container.textContent).toContain('Invite email sent')
     expect(container.textContent).toContain('Joined cohort')
-    expect(container.textContent).toContain('Added, not yet opened')
+    expect(container.textContent).toContain('Not yet joined')
     expect(container.textContent).toContain('Joined GitHub org')
     expect(container.textContent).toContain('GitHub invite pending')
 
@@ -142,8 +142,8 @@ describe('cohort access roster', () => {
 
     expect(select.value).toBe('all')
     expect(container.textContent).toContain('Showing 2 of 2 enrolled')
-    expect(container.textContent).toContain('Signed in to app')
-    expect(container.textContent).toContain('App invite sent')
+    expect(container.textContent).toContain('Account access ready')
+    expect(container.textContent).toContain('Invite email sent')
     expect(container.textContent).toContain('GitHub status unavailable')
     expect(Array.from(container.querySelectorAll('span')).some((span) => span.textContent === 'Joined GitHub org')).toBe(false)
     expect(container.textContent).not.toContain('GitHub checked')

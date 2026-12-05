@@ -13,7 +13,7 @@ import { useAuthContext } from '../../../contexts/AuthContext'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { api } from '../../../lib/api'
 import { formatShortDateTime } from '../../../lib/format'
-import { inviteStatusPresentation } from '../../../lib/inviteStatus'
+import { cohortStudentAccess, JOINED_COHORT, NOT_YET_JOINED } from '../../../lib/cohortStudentAccess'
 import { presenceStatus, usePresenceNow } from '../../../lib/presence'
 import { subscribeToStaffPresence } from '../../../lib/realtime'
 import { useRememberRoster } from '../../../lib/recordQueue'
@@ -65,10 +65,6 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
       const result = await api.resendInvite(userId)
       if (result.error || !result.data) {
         const email = cohort.students.find((student) => student.user_id === userId)?.email
-        setInviteUpdates((current) => ({
-          ...current,
-          [userId]: { ...current[userId], invite_delivery_status: 'failed', invite_last_error: result.error },
-        }))
         setInviteMessage(
           `${email ? `Could not send the invitation to ${email}` : 'Could not send the invitation'}: ${result.error || 'try again.'}`,
         )
@@ -79,7 +75,7 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
         ...current,
         [userId]: {
           invite_state: undefined,
-          invite_delivery_status: invitation.status as 'sent' | 'failed' | 'queued',
+          invite_delivery_status: invitation.status as CohortDetail['students'][number]['invite_delivery_status'],
           invite_sent_at: invitation.sent_at,
           invite_expires_at: undefined,
           invite_last_error: invitation.error,
@@ -128,7 +124,7 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
       filter === 'all' ||
       (filter === 'cohort_joined' && Boolean(student.joined_at)) ||
       (filter === 'cohort_not_opened' && !student.joined_at) ||
-      (filter === 'app_pending' && !student.last_sign_in_at) ||
+      (filter === 'app_pending' && !cohortStudentAccess(student).accountReady) ||
       (filter === 'github_member' && status(student.user_id) === 'member') ||
       (filter === 'github_invited' && status(student.user_id) === 'invited') ||
       (filter === 'github_followup' && ['not_invited', 'username_missing'].includes(status(student.user_id)))
@@ -168,7 +164,7 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
           <div>
             <h2 className="text-lg font-bold text-ink">Access and invitations</h2>
             <p className="mt-1 text-sm text-ink-secondary">
-              Cohort entry, app account invitation, and GitHub organization membership are tracked separately.
+              Check account access, invite email status, and who has joined the cohort.
               {cohort.github_organization_name && ' GitHub organization membership is separate from personal repository access used for exercise sync.'}
             </p>
           </div>
@@ -202,19 +198,19 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
             <p className="text-xl font-bold tabular-nums text-ink">
               {cohort.students.filter((student) => student.joined_at).length}
             </p>
-            <p className="text-xs font-semibold text-ink-secondary">joined cohort</p>
+            <p className="text-xs font-semibold text-ink-secondary">{JOINED_COHORT.toLowerCase()}</p>
           </div>
           <div className="rounded-xl border border-warning-line bg-warning-soft px-4 py-3">
             <p className="text-xl font-bold tabular-nums text-warning-ink">
               {cohort.students.filter((student) => !student.joined_at).length}
             </p>
-            <p className="text-xs font-semibold text-warning-ink">added, not yet opened</p>
+            <p className="text-xs font-semibold text-warning-ink">{NOT_YET_JOINED.toLowerCase()}</p>
           </div>
           <div className="rounded-xl border border-line bg-surface-sunken px-4 py-3">
             <p className="text-xl font-bold tabular-nums text-ink">
-              {cohort.students.filter((student) => student.last_sign_in_at).length}
+              {cohort.students.filter((student) => cohortStudentAccess(student).accountReady).length}
             </p>
-            <p className="text-xs font-semibold text-ink-secondary">signed in to app</p>
+            <p className="text-xs font-semibold text-ink-secondary">accounts ready</p>
           </div>
           <div className="rounded-xl border border-line bg-surface-sunken px-4 py-3">
             <p className="text-xl font-bold tabular-nums text-ink">
@@ -237,9 +233,9 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
             <span className="sr-only">Filter access status</span>
             <select value={filter} onChange={(event) => setFilter(event.target.value)} className="app-control w-full">
               <option value="all">All enrolled</option>
-              <option value="cohort_joined">Joined cohort</option>
-              <option value="cohort_not_opened">Added, not yet opened</option>
-              <option value="app_pending">Not signed in to app</option>
+              <option value="cohort_joined">{JOINED_COHORT}</option>
+              <option value="cohort_not_opened">{NOT_YET_JOINED}</option>
+              <option value="app_pending">Account access pending</option>
               <option value="github_member" disabled={!github}>
                 Joined GitHub org
               </option>
@@ -272,21 +268,9 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
       <div className="divide-y divide-line">
         {visible.map((original) => {
           const student = { ...original, ...inviteUpdates[original.user_id] }
-          const invite = inviteStatusPresentation(student)
+          const invite = cohortStudentAccess(student)
           const lastSeen = seen[student.user_id] || student.last_seen_at
           const githubStatus = status(student.user_id)
-          const appLabel = student.last_sign_in_at
-            ? 'Signed in to app'
-            : student.invite_pending
-              ? 'App invite ' +
-                (student.invite_delivery_status === 'failed'
-                  ? 'failed'
-                  : student.invite_delivery_status === 'queued'
-                    ? 'queued'
-                    : student.invite_delivery_status === 'not_sent'
-                      ? 'not sent'
-                      : 'sent')
-              : 'App account ready · no sign-in'
           return (
             <div
               key={student.enrollment_id}
@@ -314,20 +298,12 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
                   <LearnerLocalTime name={student.full_name || student.email} zone={student.time_zone} />
                   <div className="mt-2 flex flex-wrap gap-2">
                     <Badge tone={student.joined_at ? 'success' : 'warning'}>
-                      {student.joined_at ? 'Joined cohort' : 'Added, not yet opened'}
+                      {student.joined_at ? JOINED_COHORT : NOT_YET_JOINED}
                     </Badge>
-                    <Badge
-                      tone={
-                        student.last_sign_in_at
-                          ? 'neutral'
-                          : student.invite_delivery_status === 'failed'
-                            ? 'danger'
-                            : 'warning'
-                      }
-                    >
-                      {appLabel}
+                    <Badge tone={invite.accountReady ? 'success' : 'warning'}>
+                      {invite.accountReady ? 'Account access ready' : 'Account access pending'}
                     </Badge>
-                    <Badge tone={invite.tone}>{invite.label}</Badge>
+                    <Badge tone={invite.tone}>{invite.emailLabel}</Badge>
                     <PresenceBadge status={presenceStatus(lastSeen, now)} />
                     {cohort.github_organization_name && (
                       <Badge tone={githubTones[githubStatus]}>{githubLabels[githubStatus]}</Badge>
@@ -335,7 +311,7 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
                   </div>
                   {invite.detail && <p className="mt-1 text-sm text-ink-secondary">{invite.detail}</p>}
                   <p className="mt-1 text-xs text-ink-muted">
-                    Last sign-in: {formatShortDateTime(student.last_sign_in_at, 'Never')} · Last active:{' '}
+                    Last sign-in: {formatShortDateTime(student.last_sign_in_at, 'Not recorded')} · Last active:{' '}
                     {student.last_active_at !== undefined
                       ? formatShortDateTime(student.last_active_at, 'No learning activity yet')
                       : formatShortDateTime(lastSeen, 'Never')}
