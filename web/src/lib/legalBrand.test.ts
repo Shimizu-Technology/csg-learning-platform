@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest'
-import { createBrand, hafaClassBrand, hostPublicBrand, publicBrand } from './brand'
+import { createBrand, hafaClassBrand, publicBrand } from './brand'
 import { isNonCsgSchool, legalBrandForSchool, publishedPolicyUrl } from './legalBrand'
 
-it('uses the host for unresolved sessions and the CSG brand for CSG sessions', () => {
+it('uses the platform brand for unresolved sessions and the CSG brand for CSG sessions', () => {
   expect(isNonCsgSchool(undefined)).toBe(false)
   expect(isNonCsgSchool('csg')).toBe(false)
   expect(isNonCsgSchool('demo')).toBe(true)
-  expect(legalBrandForSchool(null, hafaClassBrand)).toBe(hostPublicBrand)
+  expect(legalBrandForSchool(null, hafaClassBrand)).toBe(hafaClassBrand)
   expect(legalBrandForSchool('csg', hafaClassBrand)).toBe(publicBrand)
 })
 
