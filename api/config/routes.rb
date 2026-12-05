@@ -310,6 +310,7 @@ Rails.application.routes.draw do
         get "email_role_assignments", to: "cohort_email_role_assignments#show"
         patch "email_role_assignments", to: "cohort_email_role_assignments#update"
         get "email_timeline", to: "cohort_email_schedules#show"
+        get "email_deliveries", to: "cohort_email_deliveries#index"
         post "email_schedule/approve", to: "cohort_email_schedules#approve"
         patch "email_schedule/template", to: "cohort_email_schedules#adopt_template"
         # "Make a copy for this cohort": GET previews, POST copies.

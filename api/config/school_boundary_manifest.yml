@@ -5369,6 +5369,24 @@ api/v1/cohort_email_test_sends#create:
   tests: ["test/integration/cohort_email_test_sends_test.rb"]
   reviewed_lookups: *cohort_email_test_lookups
 
+api/v1/cohort_email_deliveries#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Selected school admins only. Previously enabled schools retain read-only history."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_deliveries(.:format)"
+  tests: ["test/integration/cohort_email_deliveries_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "index: Cohort.where(school_id: context.school_id).find(params[:cohort_id])"
+      guard: "Limits cohort lookup to the selected school after requiring the school admin role."
+
 api/v1/cohort_email_schedules#show:
   observer: deny
   scope: school_scoped

@@ -59,6 +59,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     user,
     enabled,
     cohortEmailEnabled,
+    showCohortEmailHistory,
     scheduleSetupEnabled,
     calendarEnabled,
     scheduleContentEnabled,
@@ -326,6 +327,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             messages={enabled('class_channels')}
             announcements={enabled('announcements')}
             cohortEmailEnabled={cohortEmailEnabled}
+            showCohortEmailHistory={showCohortEmailHistory}
             canConfigureEmail={Boolean(user?.is_admin)}
             canManageEmailSigners={Boolean(user?.is_admin || user?.is_platform_owner)}
           />

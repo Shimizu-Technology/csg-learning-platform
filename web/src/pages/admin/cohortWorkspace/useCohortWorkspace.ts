@@ -50,6 +50,23 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const [cohort, setCohort] = useState<CohortDetail | null>(null)
   const features = cohorts?.find((cohort) => cohort.id === cohortId)?.features || schoolFeatures
   const cohortEmailEnabled = Boolean(schoolSlug && schoolFeatures?.cohort_emails === true)
+  const historyScope = schoolSlug && user?.is_admin && !cohortEmailEnabled && Number.isInteger(cohortId) && cohortId > 0
+    ? `${schoolSlug}:${user.id}:${cohortId}`
+    : null
+  const [availableHistoryScope, setAvailableHistoryScope] = useState<string | null>(null)
+  useEffect(() => {
+    if (!historyScope) return
+
+    const controller = new AbortController()
+    void api.getCohortEmailHistory(cohortId, { limit: 1 }, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setAvailableHistoryScope(result.data && !result.error ? historyScope : null)
+    }).catch(() => {
+      if (!controller.signal.aborted) setAvailableHistoryScope(null)
+    })
+    return () => controller.abort()
+  }, [cohortId, historyScope])
+  const showCohortEmailHistory = Boolean(schoolSlug && user?.is_admin &&
+    (cohortEmailEnabled || (historyScope && availableHistoryScope === historyScope)))
   const calendarEnabled = Boolean(schoolSlug && (user?.role === 'instructor' || user?.role === 'admin') && schoolFeatures?.calendar_subscriptions === true)
   const scheduleSetupEnabled = Boolean(schoolSlug && user?.is_staff && schoolFeatures?.class_templates === true)
   const skipDatesEnabled = Boolean(schoolSlug && user?.is_admin && (cohort?.features?.learning_skip_dates ?? features?.learning_skip_dates) === true)
@@ -62,7 +79,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
       (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
       (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled || calendarEnabled) &&
-      (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled),
+      (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled || showCohortEmailHistory),
   )
   const requestedTab = searchParams.get('tab')
   // An unknown tab, or one this viewer can't open (Teaching team is admin-only), shows the overview.
@@ -172,6 +189,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     user,
     enabled,
     cohortEmailEnabled,
+    showCohortEmailHistory,
     scheduleSetupEnabled,
     calendarEnabled,
     scheduleContentEnabled,

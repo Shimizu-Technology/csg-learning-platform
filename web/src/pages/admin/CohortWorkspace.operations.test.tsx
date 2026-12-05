@@ -12,6 +12,7 @@ vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => vi.fn() }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn() }) }))
 vi.mock('../../lib/api', () => ({ api: {
   getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
+  getCohortEmailHistory: vi.fn(async () => ({ data: null, error: "Unavailable", status: 403 })),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
   getCohortQuietWindow: async () => ({ data: { time_zone: 'America/Chicago', quiet_window: null } }),
   getFeatureSettings: async () => ({ data: { defaults: { voice_dictation: true }, features: { voice_dictation: false } } }),
@@ -265,5 +266,36 @@ it('renders both instructor settings panels without duplicate keys', async () =>
     errors.mockRestore()
     state.role = undefined
     state.schoolSlug = undefined
+  }
+})
+
+it.each([true, false])('mounts disabled-school history on Communication only for a school admin (%s)', async (admin) => {
+  state.admin = admin
+  state.role = admin ? 'admin' : 'instructor'
+  state.schoolSlug = 'example-school'
+  state.features = { class_channels: false, announcements: false, cohort_emails: false }
+  const history = vi.mocked(api.getCohortEmailHistory)
+  history.mockClear()
+  history.mockResolvedValue({ data: { deliveries: [], next_cursor: null }, error: null })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=communication'],
+  })
+
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.querySelector('nav[aria-label="Cohort sections"] [aria-current="page"]')?.textContent)
+      .toBe(admin ? 'Communication' : 'Overview')
+    expect(Boolean(container.querySelector('#cohort-email-history'))).toBe(admin)
+    expect(history).toHaveBeenCalledTimes(admin ? 2 : 0)
+    if (admin) expect(container.textContent).toContain('Cohort email is off. History is read-only.')
+  } finally {
+    await act(async () => root.unmount())
+    history.mockResolvedValue({ data: null, error: 'Unavailable', status: 403 })
+    state.admin = false
+    state.role = undefined
+    state.schoolSlug = undefined
+    state.features = {}
   }
 })
