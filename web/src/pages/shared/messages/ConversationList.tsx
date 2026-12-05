@@ -19,8 +19,11 @@ import type { WorkspaceDirectory } from './useWorkspaceDirectory';
 
 export type InboxFilter = 'all' | 'unread' | 'dm' | 'channel'
 
+/** The inbox that lists every cohort and community together. */
+export const ALL_CONVERSATIONS_LABEL = 'All conversations'
+
 type ConversationListProps = {
-  directory: Pick<WorkspaceDirectory, 'currentUserId' | 'isAdmin' | 'workspaces' | 'workspaceDetail' | 'selectedWorkspaceId' | 'setShowChannelForm' | 'setShowDmForm' | 'setShowWorkspaceForm' | 'setShowWorkspaceSwitcher' | 'setShowWorkspaceMembers' | 'setWorkspaceError' | 'setChannelError' | 'setChannelForm' | 'recent' | 'selectedWorkspace' | 'canManageChannels' | 'totalWorkspaceUnreadCount' | 'loadLists'>
+  directory: Pick<WorkspaceDirectory, 'currentUserId' | 'isAdmin' | 'workspaces' | 'workspaceDetail' | 'selectedWorkspaceId' | 'showingAllWorkspaces' | 'setShowChannelForm' | 'setShowDmForm' | 'setShowWorkspaceForm' | 'setShowWorkspaceSwitcher' | 'setShowWorkspaceMembers' | 'setWorkspaceError' | 'setChannelError' | 'setChannelForm' | 'recent' | 'selectedWorkspace' | 'canManageChannels' | 'totalWorkspaceUnreadCount' | 'loadLists'>
   conversation: Pick<ConversationState, 'selectedTarget' | 'sidebarCollapsed' | 'setSidebarCollapsed' | 'isDesktop' | 'selectTarget' | 'conversationView' | 'activeThreadRoot'>
   search: MessageSearch
   alerts: BrowserAlerts
@@ -42,7 +45,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
   const v2 = experience.v2 && (!directory.selectedWorkspace?.cohort_id || directory.selectedWorkspace.cohort_id === selectedCohortId)
   const back = useBackLink({ returnTo: '/dashboard', returnLabel: 'Today' }, { legacyInbox: v2 })
   const hasOrigin = !back.fallback
-  const { currentUserId, isAdmin, workspaces, workspaceDetail, selectedWorkspaceId, setShowChannelForm, setShowDmForm, setShowWorkspaceForm, setShowWorkspaceSwitcher, setShowWorkspaceMembers, setWorkspaceError, setChannelError, setChannelForm, recent, selectedWorkspace, canManageChannels, totalWorkspaceUnreadCount, loadLists } = directory
+  const { currentUserId, isAdmin, workspaces, workspaceDetail, selectedWorkspaceId, showingAllWorkspaces, setShowChannelForm, setShowDmForm, setShowWorkspaceForm, setShowWorkspaceSwitcher, setShowWorkspaceMembers, setWorkspaceError, setChannelError, setChannelForm, recent, selectedWorkspace, canManageChannels, totalWorkspaceUnreadCount, loadLists } = directory
   const { selectedTarget, sidebarCollapsed, setSidebarCollapsed, isDesktop, selectTarget, conversationView, activeThreadRoot } = conversation
   const { showInboxSearch, setShowInboxSearch, searchQuery, setSearchQuery, searchResults, clearSearchResults, searchStatus } = search
   const { pushEnabled, pushMessage, handleTogglePush } = alerts
@@ -102,7 +105,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
     { key: 'alerts', label: pushEnabled ? 'Turn off browser alerts' : 'Turn on browser alerts', icon: pushEnabled ? <BellRing aria-hidden="true" /> : <MonitorSmartphone aria-hidden="true" />, onSelect: () => void handleTogglePush() },
     ...(isDesktop ? [{ key: 'collapse', label: 'Collapse conversation list', icon: <PanelLeftClose aria-hidden="true" />, onSelect: () => setSidebarCollapsed(true) }] : []),
   ]
-  const workspaceName = selectedWorkspace?.name || 'Cohorts and communities'
+  const workspaceName = showingAllWorkspaces ? ALL_CONVERSATIONS_LABEL : selectedWorkspace?.name || 'Cohorts and communities'
   const showFilters = recent.length > 1 && (unreadConversationCount > 0 || filter !== 'all' || (hasGroupChats && hasDirectChats))
   const filterOptions: { key: InboxFilter; label: string; count?: number }[] = [
     { key: 'all', label: 'All' },
@@ -124,7 +127,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
               onClick={() => setShowWorkspaceSwitcher(true)}
               className="pressable flex min-h-11 min-w-0 flex-1 items-center justify-end gap-1 rounded-xl px-1.5 text-xs font-semibold text-ink-secondary hover:bg-surface-sunken hover:text-ink lg:min-h-9"
             >
-              <span className="truncate">{workspaceName}</span>
+              <span className="truncate">{showingAllWorkspaces ? 'All chats' : workspaceName}</span>
               <CountBadge count={totalWorkspaceUnreadCount} />
               <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </button>
@@ -213,7 +216,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
         {pushMessage && !selectedTarget && <p className="px-1.5 pb-1 text-xs text-ink-secondary" role="status">{pushMessage}</p>}
       </div>
 
-      <nav aria-label={`${workspaceName} conversations`} className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5">
+      <nav aria-label={showingAllWorkspaces ? ALL_CONVERSATIONS_LABEL : `${workspaceName} conversations`} className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5">
         {filteredRecent.length === 0 ? (
           <div className="px-3 py-6 text-center text-sm text-ink-muted">
             <p>{filter === 'unread' ? 'You’re all caught up.' : 'No conversations yet.'}</p>
@@ -279,6 +282,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
               latestAt={latest?.created_at}
               unread={summary.unread_count}
               muted={summary.muted}
+              context={showingAllWorkspaces ? summary.workspace_name : null}
               onSelect={() => selectTarget({ type, id: summary.id })}
             />
           )

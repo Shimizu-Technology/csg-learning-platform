@@ -1192,7 +1192,7 @@ exports[`preserves pre-split DOM: feedback:true:student 1`] = `
 </div>
 </details>
 </div>
-<p class="text-sm text-ink-secondary">Review complete. You can inspect your submitted work and feedback above.</p>
+<p class="text-sm text-ink-secondary">Exercise reviewed. Your work and feedback are above.</p>
 </div>
 </div>
 </div>"

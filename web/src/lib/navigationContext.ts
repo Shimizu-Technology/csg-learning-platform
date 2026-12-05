@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 import { activityReturnPath, safeInternalReturnPath } from './routes'
 
@@ -92,14 +92,23 @@ export function shouldRestoreList(navigationType: string, state: unknown) {
 /**
  * Saves the window scroll position for this list URL while the user scrolls,
  * and restores it once `ready` (rows rendered) when the user comes back.
+ * Returns whether this visit restores a saved position, so the list can skip
+ * its own initial scroll.
  */
-export function useListScrollMemory(ready: boolean) {
+export function useListScrollMemory(ready: boolean): boolean {
   const location = useLocation()
   const navigationType = useNavigationType()
   const pathname = location.pathname
   const key = SCROLL_PREFIX + pathname
   const restoreRef = useRef(shouldRestoreList(navigationType, location.state))
   const restoredRef = useRef(false)
+  const [restoresSaved] = useState(() => {
+    if (!restoreRef.current) return false
+    const raw = storage()?.getItem(key)
+    if (!raw) return false
+    const saved = Number(raw)
+    return Number.isFinite(saved) && saved >= 0
+  })
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -143,6 +152,8 @@ export function useListScrollMemory(ready: boolean) {
     if (!Number.isFinite(saved) || saved <= 0) return
     requestAnimationFrame(() => window.scrollTo({ top: saved, behavior: 'instant' as ScrollBehavior }))
   }, [key, ready])
+
+  return restoresSaved
 }
 
 /** True when a key press belongs to a text field, select, or rich-text editor rather than a page shortcut. */

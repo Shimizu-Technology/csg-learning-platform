@@ -169,7 +169,7 @@ describe('checkpoint submissions', () => {
 
   it('keeps passing reviewed work inspectable without creating another attempt', () => {
     const html = renderToStaticMarkup(<ContentBlockRenderer block={checkpoint({ submissions: [submission({ grade: 'A' })] })} cohortId={2} />)
-    expect(html).toContain('Review complete.')
+    expect(html).toContain('Exercise reviewed.')
     expect(html).toContain('Your submission')
     expect(html).not.toContain('data-editor="editable"')
     expect(html).not.toContain('Update submission</button>')
@@ -876,7 +876,7 @@ it.each([
   if (submission_type === 'manual_complete') {
     expect(html).not.toContain('Your submission')
     expect(html).not.toContain('No inline code text submitted')
-    expect(html).not.toContain('Review complete.')
+    expect(html).not.toContain('Exercise reviewed.')
   }
 })
 

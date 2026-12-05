@@ -600,3 +600,48 @@ it('renders the Curriculum tab in course order and opens lesson details on click
   expect(container.textContent).toContain('Waiting for review')
   expect(api.getCourseOutline).toHaveBeenCalledWith(1, 6, { includeUnassigned: true })
 })
+
+it('opens a Curriculum lesson\'s Work for the same enrollment, clears it, and Back returns to the filtered list', async () => {
+  window.sessionStorage.clear()
+  vi.mocked(api.getCourseOutline).mockResolvedValue({ data: null, error: 'Unavailable' })
+  const otherLesson: Submission = { ...submission, id: 23, lesson_id: 9, lesson_title: 'Other lesson', content_block_title: 'Other exercise' }
+  vi.mocked(api.getSubmissions).mockResolvedValue({ data: { submissions: [otherLesson, submission] }, error: null })
+  window.requestAnimationFrame = ((callback: FrameRequestCallback) => { callback(0); return 1 }) as typeof window.requestAnimationFrame
+  const scrollIntoView = vi.fn()
+  HTMLElement.prototype.scrollIntoView = scrollIntoView
+  const curriculumPath = '/admin/cohorts/1/students/6/curriculum'
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }], { initialEntries: [`${curriculumPath}?status=not_started`] })
+  await act(async () => root.render(<RouterProvider router={router} />))
+  window.sessionStorage.setItem(`csg:list-scroll:${curriculumPath}`, '640')
+  scrollIntoView.mockClear()
+
+  const link = container.querySelector<HTMLAnchorElement>('#curriculum-lesson-4 a[href*="/work"]')!
+  expect(link.getAttribute('href')).toBe('/admin/cohorts/1/students/6/work?lesson=4')
+  await act(async () => link.click())
+  expect(router.state.location.pathname + router.state.location.search).toBe('/admin/cohorts/1/students/6/work?lesson=4')
+  const workHeading = () => [...container.querySelectorAll('h2')].map((heading) => heading.textContent).find((text) => text?.includes('ubmitted work'))
+  expect(workHeading()).toBe('Submitted work: 4 · Shared lesson')
+  expect(container.querySelector('h2 a[href*="/admin/lessons/4"]')?.textContent).toBe('4 · Shared lesson')
+  expect(container.querySelector('a[href*="/submissions/21"]')).toBeTruthy()
+  expect(container.querySelector('a[href*="/submissions/23"]')).toBeNull()
+  const clear = [...container.querySelectorAll('a')].find((item) => item.textContent === 'All submitted work')!
+  expect(clear.getAttribute('href')).toBe('/admin/cohorts/1/students/6/work')
+  // In-workspace tab navigation keeps the student page's Back link instead of overwriting it with the student's own name.
+  expect(container.querySelector('a[href="/admin/students"]')?.textContent).toContain('Back to Students')
+
+  await act(async () => router.navigate(-1))
+  expect(router.state.location.pathname + router.state.location.search).toBe(`${curriculumPath}?status=not_started`)
+  expect(container.querySelector('button[aria-pressed="true"]')?.textContent).toContain('Not started')
+  expect(window.scrollTo).toHaveBeenCalledWith({ top: 640, behavior: 'instant' })
+  expect(scrollIntoView).not.toHaveBeenCalled()
+
+  await act(async () => router.navigate('/admin/cohorts/1/students/6/work?lesson=4&filter=redo'))
+  expect(container.textContent).toContain('No matching work')
+  expect(container.querySelector('h2 a[href*="/admin/lessons/4"]')?.parentElement?.textContent).toBe('Redo requested: 4 · Shared lesson')
+  expect(container.querySelector('a[href*="/submissions/21"]')).toBeNull()
+  await act(async () => [...container.querySelectorAll('a')].find((item) => item.textContent === 'All submitted work')!.click())
+  expect(container.querySelector('a[href*="/submissions/23"]')).toBeTruthy()
+  expect(workHeading()).toBe('All submitted work')
+  expect(container.querySelector('a[href="/admin/students"]')?.textContent).toContain('Back to Students')
+  window.sessionStorage.clear()
+})

@@ -27,7 +27,7 @@ type ConversationHeaderProps = {
   selected: ChannelSummary | DirectConversationSummary
   route: Pick<MessagesRoute, 'navigate' | 'sourceRecord' | 'sourceRecordPath'>
   conversation: Pick<ConversationState, 'isDesktop' | 'sidebarCollapsed' | 'setSidebarCollapsed' | 'conversationView' | 'setConversationView' | 'activeThreadRoot' | 'setActiveThreadRootId' | 'setMobilePane' | 'selectedPinnedMessages'>
-  directory: Pick<WorkspaceDirectory, 'currentUserId' | 'isStaff' | 'selectedChannel' | 'selectedDm' | 'selectedDmStudent' | 'selectedLabel' | 'selectedMuted' | 'isNavigationPending' | 'toggleMute'>
+  directory: Pick<WorkspaceDirectory, 'currentUserId' | 'isStaff' | 'selectedChannel' | 'selectedDm' | 'selectedDmStudent' | 'selectedLabel' | 'selectedMuted' | 'isNavigationPending' | 'toggleMute' | 'showingAllWorkspaces'>
   alerts: Pick<BrowserAlerts, 'pushEnabled' | 'pushMessage' | 'handleTogglePush'>
   onlineUserIds: ReadonlySet<number>
   conversationReturnContext: ConversationWindow['conversationReturnContext']
@@ -46,7 +46,8 @@ export function ConversationHeader({ selectedTarget, selected, route, conversati
   const hasOrigin = !originBack.fallback
   const returnTo = v2 ? hasOrigin ? originBack.to : '' : safeInternalReturnPath(new URLSearchParams(location.search).get('return_to'), '')
   const workspaceId = selected.workspace_id
-  const listPath = v2 && workspaceId ? `/messages?workspace_id=${workspaceId}` : '/messages'
+  // Back returns to the list it came from: one workspace, or all of them.
+  const listPath = v2 && workspaceId && !directory.showingAllWorkspaces ? `/messages?workspace_id=${workspaceId}` : '/messages'
   const { navigate, sourceRecord, sourceRecordPath } = route
   const { isDesktop, sidebarCollapsed, setSidebarCollapsed, conversationView, setConversationView, activeThreadRoot, setActiveThreadRootId, setMobilePane, selectedPinnedMessages } = conversation
   const { currentUserId, isStaff, selectedChannel, selectedDm, selectedDmStudent, selectedLabel, selectedMuted, isNavigationPending, toggleMute } = directory
@@ -70,7 +71,7 @@ export function ConversationHeader({ selectedTarget, selected, route, conversati
     event.preventDefault()
     const context = readReturnContext(conversationReturnContext())
     // Keep the anchor on this history entry too, so browser Back resolves the same message.
-    if (context) navigate(`${location.pathname}${location.search}`, { replace: true, state: context })
+    if (context) navigate(`${location.pathname}${location.search}`, { replace: true, state: { ...location.state, ...context } })
     navigate(to, { state: context })
   }
 
@@ -84,7 +85,12 @@ export function ConversationHeader({ selectedTarget, selected, route, conversati
           </IconButton>
         )}
         {!isDesktop && (
-          <IconButton label="Back to conversations" onClick={() => navigate(listPath, v2 ? { replace: true, state: backLinkOrigin(location.state, location.search, { legacyInbox: true }) || undefined } : { replace: true })}>
+          <IconButton label="Back to conversations" onClick={() => navigate(listPath, {
+            replace: true,
+            state: directory.showingAllWorkspaces
+              ? { ...backLinkOrigin(location.state, location.search, { legacyInbox: v2 }), messagesInboxScope: 'all' }
+              : v2 ? backLinkOrigin(location.state, location.search, { legacyInbox: true }) || undefined : undefined,
+          })}>
             <ChevronLeft className="h-5 w-5" />
           </IconButton>
         )}

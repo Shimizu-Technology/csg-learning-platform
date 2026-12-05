@@ -221,12 +221,13 @@ function Workspace() {
             cohortId={cohortId}
             studentId={studentId}
             returnTo={location.pathname}
+            returnState={returnState}
           />
         )}
         {activeTab === 'activity' && <ActivityTimeline userId={studentId} cohortId={cohortId} submissions={submissions} />}
         {activeTab === 'work' && (
           <SectionBoundary section={submissionsSection} label="Submissions">
-            <WorkTab submissions={submissions} cohortId={cohortId} studentId={studentId} returnTo={location.pathname} />
+            <WorkTab submissions={submissions} cohortId={cohortId} studentId={studentId} returnTo={location.pathname} returnState={returnState} />
           </SectionBoundary>
         )}
         {activeTab === 'learning' && (

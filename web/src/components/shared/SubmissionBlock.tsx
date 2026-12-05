@@ -122,7 +122,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
               </p>
             </div>
           ) : submissionType === 'manual_complete' ? null : !canEditSubmission ? (
-            <p className="text-sm text-ink-secondary">Review complete. You can inspect your submitted work and feedback above.</p>
+            <p className="text-sm text-ink-secondary">Exercise reviewed. Your work and feedback are above.</p>
           ) : !editAnswer ? null : usesTextSubmission ? (
             <div className="space-y-3 rounded-xl border border-line bg-surface-sunken/60 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

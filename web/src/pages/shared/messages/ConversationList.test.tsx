@@ -90,6 +90,7 @@ describe('ConversationList filter chips Off/v2 parity', () => {
                 workspaces: [workspace],
                 workspaceDetail: null,
                 selectedWorkspaceId: 1,
+                showingAllWorkspaces: false,
                 setShowChannelForm: vi.fn(),
                 setShowDmForm: vi.fn(),
                 setShowWorkspaceForm: vi.fn(),

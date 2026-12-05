@@ -547,6 +547,18 @@ describe('CurriculumTab', () => {
     expect(scrollIntoViewSpy).toHaveBeenCalled()
   })
 
+  it('links a lesson row to this student\'s Work for that lesson only when there is work', async () => {
+    const router = renderCurriculum()
+    await act(async () => root.render(<RouterProvider router={router} />))
+
+    const workLink = (lessonId: number) => container.querySelector<HTMLAnchorElement>(`#curriculum-lesson-${lessonId} a[href*="/work"]`)
+    expect(workLink(218)?.getAttribute('href')).toBe('/admin/cohorts/1/students/3/work?lesson=218')
+    expect(workLink(218)?.textContent).toBe('Submitted work')
+    expect(workLink(218)?.getAttribute('aria-label')).toBe('Submitted work for 218 · Create the Organizer React Client')
+    expect(workLink(219)?.getAttribute('href')).toBe('/admin/cohorts/1/students/3/work?lesson=219')
+    expect(workLink(105)).toBeNull()
+  })
+
   it('filters by lesson number (#218, lesson 218) and status chips', async () => {
     const router = renderCurriculum()
     await act(async () => root.render(<RouterProvider router={router} />))

@@ -112,3 +112,9 @@ it('shows My meetings for configured self-paced cohorts and hides it when unconf
   const disabledWithoutUpcoming = { ...disabledWithUpcoming, has_upcoming_private_meeting: false }
   expect(labels(shellNavigation({ staff: false, admin: false, cohort: disabledWithoutUpcoming, cohorts: [disabledWithoutUpcoming] }))).not.toContain('My meetings')
 })
+
+it('learner Messages opens the unscoped inbox the badge counts, not only the selected cohort', () => {
+  for (const features of [{ student_experience_v2: true }, { student_experience_v2: false }]) {
+    expect(shellNavigation({ staff: false, admin: false, cohort: cohort(true, features) }).primary.find(item => item.label === 'Messages')?.to).toBe('/messages')
+  }
+})
