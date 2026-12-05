@@ -199,17 +199,14 @@ test('Today shows the behind line for a self-paced learner on a staff-set plan w
   expect(behindScreen.getAllByText('You’re about 1 week behind.')).toHaveLength(1);
   behindScreen.unmount();
 
-  const onTrackDashboard = {
-    cohort: { id: 3 },
-    student_today: {
-      mode: 'self_paced',
-      next_lesson: { id: 42, title: 'Variables', module_name: 'Foundations', week: null, status: 'open' },
-      pace: { behind: false, weeks_behind: 0, overdue_count: 0 },
-      catch_up_plan: plan,
-      needs_you: { items: [], count: 0 },
-      waiting: { items: [], count: 0 },
-    },
-  } as unknown as StudentDashboard;
-  const onTrackScreen = withQuery(<StudentTodayV2 dashboard={onTrackDashboard} githubApp={false} refresh={jest.fn()} />);
-  expect(onTrackScreen.queryByText(/behind/i)).toBeNull();
+  for (const overrides of [
+    { pace: { behind: false, weeks_behind: 0, overdue_count: 0 } },
+    { mode: 'program' as const },
+  ]) {
+    const dashboard = { ...behindDashboard, student_today: { ...behindDashboard.student_today!, ...overrides } };
+    const screen = withQuery(<StudentTodayV2 dashboard={dashboard} githubApp={false} refresh={jest.fn()} />);
+    expect(screen.getByText('Staff catch-up plan')).toBeTruthy();
+    expect(screen.queryByText(/behind/i)).toBeNull();
+    screen.unmount();
+  }
 });

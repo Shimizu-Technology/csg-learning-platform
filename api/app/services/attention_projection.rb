@@ -80,7 +80,7 @@ class AttentionProjection
       if include_student_pace
         result[:student_paces] = enrollments.select(&:active?).to_h do |enrollment|
           learner = @learner_progress.fetch(enrollment.id)
-          summary = learner.pace_summary(require_target: true) if enrollment.joined_at
+          summary = learner.pace_summary(require_target: true, include_self_paced_staff_plan: true) if enrollment.joined_at
           [ enrollment.id, summary ]
         end
       end
