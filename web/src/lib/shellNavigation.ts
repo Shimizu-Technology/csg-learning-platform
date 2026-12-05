@@ -58,7 +58,8 @@ export function shellNavigation({ staff, admin, cohort, cohorts, schoolFeatures,
       // My work is part of the redesign (L-1.2); only an explicit on shows it.
       // Only the cohort's own resolved switch counts, never the school default: a link that redirects away is no link.
       ...(cohort && (cohort.capabilities?.features || cohort.features)?.student_experience_v2 === true ? [{ to: `/my-work?cohort_id=${cohort.id}`, icon: FileCheck2, label: 'My work' }] : []),
-      { to: cohort?.workspace_id ? `/messages?workspace_id=${cohort.workspace_id}` : '/messages', icon: MessageCircle, label: 'Messages' },
+      // The badge counts every cohort and community, so the inbox opens on all of them, never just the selected cohort's.
+      { to: '/messages', icon: MessageCircle, label: 'Messages' },
     ],
     more: [
       // The redesign folds cohort home into Learn (C-2), so the item goes with it. Only an explicit on does.

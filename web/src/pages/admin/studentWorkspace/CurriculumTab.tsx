@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Compass,
   ExternalLink,
+  FileCheck2,
   GitBranch,
   Globe,
   Lock,
@@ -18,9 +19,12 @@ import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { Badge } from '../../../components/ui/Badge'
 import { Button } from '../../../components/ui/Button'
+import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { api } from '../../../lib/api'
 import { formatShortDate } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
+import { useListScrollMemory, type ReturnContext } from '../../../lib/navigationContext'
+import { cohortStudentPath } from '../../../lib/routes'
 import { prefersReducedMotion } from '../../../lib/motion'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
 import { urlParsers, useUrlState } from '../../../lib/useUrlState'
@@ -81,6 +85,7 @@ interface CurriculumTabProps {
   cohortId: number
   studentId: number
   returnTo: string
+  returnState?: ReturnContext
 }
 
 export function CurriculumTab({
@@ -92,6 +97,7 @@ export function CurriculumTab({
   cohortId,
   studentId,
   returnTo,
+  returnState,
 }: CurriculumTabProps) {
   const { search } = useLocation()
   const [{ q: query, status: statusFilter, lesson: selectedLessonId }, setFilters] = useUrlState(FILTER_PARAMS)
@@ -121,6 +127,8 @@ export function CurriculumTab({
     () => filterStudentCurriculumModules(model.modules, { query, statusFilter }),
     [model.modules, query, statusFilter],
   )
+  // Back from a lesson's Work returns to the same place in this list.
+  const restoringList = useListScrollMemory(outlineSection.status !== 'loading')
 
   const selectedRow = selectedLessonId ? (model.lessonsById.get(selectedLessonId) ?? null) : null
   const currentRow = model.currentLessonId ? (model.lessonsById.get(model.currentLessonId) ?? null) : null
@@ -141,11 +149,12 @@ export function CurriculumTab({
     if (outlineSection.status === 'loading') return
     if (scrolledScopeRef.current === scope) return
     scrolledScopeRef.current = scope
+    if (restoringList && !selectedLessonId) return
     const targetId = selectedLessonId ?? (!query.trim() && statusFilter === 'all' ? model.currentLessonId : null)
     if (!targetId) return
     const frame = requestAnimationFrame(() => scrollToLesson(targetId, 'instant'))
     return () => cancelAnimationFrame(frame)
-  }, [outlineSection.status, scope, model.currentLessonId, selectedLessonId, query, statusFilter, scrollToLesson])
+  }, [outlineSection.status, scope, model.currentLessonId, selectedLessonId, query, statusFilter, scrollToLesson, restoringList])
 
   const handleJumpToCurrent = () => {
     if (!model.currentLessonId) return
@@ -336,6 +345,8 @@ export function CurriculumTab({
                           row={row}
                           selected={selectedRow?.id === row.id}
                           onOpen={openLesson}
+                          workPath={row.attempts.length ? `${cohortStudentPath(cohortId, studentId, 'work')}?lesson=${row.id}` : null}
+                          workState={returnState}
                         />
                       ))}
                     </ul>
@@ -365,10 +376,15 @@ function CurriculumLessonRowItem({
   row,
   selected,
   onOpen,
+  workPath,
+  workState,
 }: {
   row: StudentCurriculumLessonRow
   selected: boolean
   onOpen: (lessonId: number) => void
+  /** This student's Work, filtered to the lesson, when they have submitted any. */
+  workPath: string | null
+  workState?: ReturnContext
 }) {
   const preview = row.submissionPreview
   const repoUrl = safeHttpUrl(preview?.repoUrl)
@@ -495,8 +511,19 @@ function CurriculumLessonRowItem({
           </div>
         </button>
 
-        {hasPreviewLinks && (
+        {(workPath || hasPreviewLinks) && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
+            {workPath && (
+              <Link
+                to={workPath}
+                state={workState ?? null}
+                aria-label={`Submitted work for ${formatLessonTitle(row.id, row.title)}`}
+                className={LINK_CHIP_CLASS}
+              >
+                <FileCheck2 className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                Submitted work
+              </Link>
+            )}
             {repoUrl && (
               <a href={repoUrl} target="_blank" rel="noopener noreferrer" className={LINK_CHIP_CLASS}>
                 <GitBranch className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />

@@ -8,6 +8,7 @@ type ConversationRoute = {
   channelId?: string
   dmId?: string
   navigate: NavigateFunction
+  allWorkspacesRequested?: boolean
   setSourceContextHidden: (hidden: boolean) => void
 }
 
@@ -16,7 +17,7 @@ type ConversationRoute = {
  * its loaded messages, the open thread, the pane layout and the message being
  * edited. Loading, realtime and mutations each change these through the setters.
  */
-export function useConversationState({ channelId, dmId, navigate, setSourceContextHidden }: ConversationRoute) {
+export function useConversationState({ channelId, dmId, navigate, allWorkspacesRequested, setSourceContextHidden }: ConversationRoute) {
   const [selectedTarget, setSelectedTarget] = useState<Target | null>(dmId ? { type: 'dm', id: Number(dmId) } : channelId ? { type: 'channel', id: Number(channelId) } : null)
   const [messages, setMessages] = useState<LocalMessage[]>([])
   const [pinnedMessages, setPinnedMessages] = useState<LocalMessage[]>([])
@@ -92,12 +93,13 @@ export function useConversationState({ channelId, dmId, navigate, setSourceConte
     if (!isDesktop) setSidebarCollapsed(false)
   }, [isDesktop])
 
-  const selectTarget = (target: Target, options: TargetLoadOptions = {}) => {
+  const selectTarget = (target: Target, options: TargetLoadOptions & { workspaceOnly?: boolean } = {}) => {
     setSourceContextHidden(true)
     setActiveThreadRootId(null)
     setEditing(null)
     setConversationView('messages')
-    navigate(conversationPath(target, options.aroundMessageId))
+    const state = allWorkspacesRequested && !options.workspaceOnly ? { messagesInboxScope: 'all' } : undefined
+    navigate(conversationPath(target, options.aroundMessageId), { state })
   }
 
   /** No conversation open (a workspace without one). The caller navigates to /messages first. */

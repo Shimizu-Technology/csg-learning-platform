@@ -17,7 +17,16 @@ export function useMessagesRoute() {
   const routedThreadId = Number(destinationParams.get('thread_id')) || null
   const requestedAnchorOffset = destinationParams.has('message_offset') ? Number(destinationParams.get('message_offset')) : NaN
   const routedAnchorOffset = Number.isFinite(requestedAnchorOffset) && Math.abs(requestedAnchorOffset) <= 10000 ? requestedAnchorOffset : undefined
+  const inboxScope = location.state?.messagesInboxScope
   const requestedWorkspaceId = Number(searchParams.get('workspace_id')) || null
+  const requestedCohortId = Number(searchParams.get('cohort_id')) || undefined
+  const requestedStudentId = Number(searchParams.get('student_id')) || undefined
+  const bareInbox = !requestedWorkspaceId && !requestedCohortId && !requestedStudentId && !channelId && !dmId
+  // In-app conversation links carry the list scope through Back and Forward.
+  const allWorkspacesRequested = !requestedWorkspaceId && !requestedStudentId
+    && (inboxScope === 'all' || (bareInbox && navigationType !== 'REPLACE'))
+  // A bare entry opened by the Messages nav uses the fresh-inbox selection rule.
+  const bareInboxEntry = bareInbox && inboxScope !== 'all' && allWorkspacesRequested ? location.key : null
   const routedDestinationKey = `${routedMessageId}:${routedThreadId}:${routedAnchorOffset}`
   const [sourceContextHidden, setSourceContextHidden] = useState(false)
   const sourceRecord = useMemo(() => {
@@ -38,14 +47,17 @@ export function useMessagesRoute() {
     channelId,
     dmId,
     navigate,
+    allWorkspacesRequested,
+    bareInboxEntry,
+    locationState: location.state,
     locationSearch: location.search,
     routedMessageId,
     routedThreadId,
     routedAnchorOffset,
     routedDestinationKey,
     requestedWorkspaceId,
-    requestedCohortId: Number(searchParams.get('cohort_id')) || undefined,
-    requestedStudentId: Number(searchParams.get('student_id')) || undefined,
+    requestedCohortId,
+    requestedStudentId,
     sourceRecord,
     sourceRecordPath,
     setSourceContextHidden,

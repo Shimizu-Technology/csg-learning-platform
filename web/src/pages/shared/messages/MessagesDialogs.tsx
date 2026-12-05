@@ -1,4 +1,4 @@
-import { CheckCheck, Check, ChevronLeft, ChevronRight, Download, Hash, MessageCircle, SmilePlus, Users, X } from 'lucide-react';
+import { CheckCheck, Check, ChevronLeft, ChevronRight, Download, Hash, Inbox, MessageCircle, SmilePlus, Users, X } from 'lucide-react';
 import { MessageAuthorContext } from '../../../components/shared/MessageAuthorContext';
 import { Modal } from '../../../components/shared/Modal';
 import { Avatar } from '../../../components/ui/Avatar';
@@ -9,6 +9,7 @@ import { TabList } from '../../../components/ui/Motion';
 import { CountBadge, RowButton } from '../../../components/ui/RowButton';
 import { formatFileSize } from '../../../lib/uploadToS3';
 import { WorkspaceMemberIdentity } from './ConversationControls';
+import { ALL_CONVERSATIONS_LABEL } from './ConversationList';
 import { DirectMessagePicker } from './DirectMessagePicker';
 import { channelInitials, formatTime, preview, REACTIONS_BY_VALUE } from './helpers';
 import { MessageActionsSheet } from './MessageActionsSheet';
@@ -33,7 +34,7 @@ type MessagesDialogsProps = {
 
 /** Every dialog the messages page opens: reactions, workspaces and members, channels, delete, message actions, new DM, author context and the image lightbox. */
 export function MessagesDialogs({ toast, sourceRecord, conversation, directory, feed, overlays, lightbox, mutations }: MessagesDialogsProps) {
-  const { isStaff, isAdmin, workspaces, workspaceDetail, availableUsers, selectedWorkspaceId, creatingChannel, creatingWorkspace, showChannelForm, setShowChannelForm, showDmForm, setShowDmForm, showWorkspaceForm, setShowWorkspaceForm, showWorkspaceSwitcher, setShowWorkspaceSwitcher, showWorkspaceMembers, setShowWorkspaceMembers, workspaceError, setWorkspaceError, channelError, setChannelError, dmUserIds, setDmUserIds, recipientsStatus, retryRecipients, memberToAddId, setMemberToAddId, workspaceForm, setWorkspaceForm, channelForm, setChannelForm, selected, selectedDmStudent, selectedWorkspace, canManageChannels, sortedWorkspaceCards, memberCandidates, markWorkspaceRead, selectWorkspace, handleCreateChannel, handleCreateWorkspace, handleAddWorkspaceMember, handleRemoveWorkspaceMember, handleCreateDm } = directory
+  const { isStaff, isAdmin, workspaces, workspaceDetail, availableUsers, selectedWorkspaceId, showingAllWorkspaces, showAllWorkspaces, totalWorkspaceUnreadCount, creatingChannel, creatingWorkspace, showChannelForm, setShowChannelForm, showDmForm, setShowDmForm, showWorkspaceForm, setShowWorkspaceForm, showWorkspaceSwitcher, setShowWorkspaceSwitcher, showWorkspaceMembers, setShowWorkspaceMembers, workspaceError, setWorkspaceError, channelError, setChannelError, dmUserIds, setDmUserIds, recipientsStatus, retryRecipients, memberToAddId, setMemberToAddId, workspaceForm, setWorkspaceForm, channelForm, setChannelForm, selected, selectedDmStudent, selectedWorkspace, canManageChannels, sortedWorkspaceCards, memberCandidates, markWorkspaceRead, selectWorkspace, handleCreateChannel, handleCreateWorkspace, handleAddWorkspaceMember, handleRemoveWorkspaceMember, handleCreateDm } = directory
   const { conversationReturnContext, replyToMessage } = feed
   const { setReactionDetails, reactionDetailsMessage, selectedReaction, authorContext, setAuthorContext, mobileActionsMessage, setMobileActionsMessageId, messagePendingDelete, setMessagePendingDelete } = overlays
   const { lightboxAttachments, lightboxIndex, lightboxAttachment, lightboxTouchStartX, showPreviousLightboxImage, showNextLightboxImage, closeLightbox, downloadLightboxAttachment } = lightbox
@@ -108,8 +109,31 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
       size="lg"
     >
       <div className="space-y-3">
+        <div className={`flex items-stretch gap-2 rounded-2xl border ${showingAllWorkspaces || totalWorkspaceUnreadCount > 0 ? 'border-line-strong' : 'border-line'} bg-surface-raised`}>
+          <RowButton
+            selected={showingAllWorkspaces}
+            aria-current={showingAllWorkspaces ? 'true' : undefined}
+            onClick={() => {
+              showAllWorkspaces()
+              setShowWorkspaceSwitcher(false)
+            }}
+            className="group flex flex-1 items-center gap-4 rounded-2xl px-4 py-4"
+          >
+            <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${showingAllWorkspaces ? 'bg-line-strong text-ink' : 'bg-line text-ink-secondary'}`} aria-hidden="true">
+              <Inbox className="h-5 w-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 truncate text-sm font-semibold text-ink">{ALL_CONVERSATIONS_LABEL}</span>
+                <CountBadge count={totalWorkspaceUnreadCount} label="unread" />
+                {showingAllWorkspaces && <Badge icon={<Check className="h-3 w-3" aria-hidden="true" />}>Current</Badge>}
+              </span>
+              <span className="mt-1 block text-xs text-ink-muted">Every cohort and community in one list.</span>
+            </span>
+          </RowButton>
+        </div>
         {sortedWorkspaceCards.map(({ workspace, channelCount, dmCount, unreadChannelCount, unreadDmCount, unreadCount }) => {
-          const active = workspace.id === selectedWorkspaceId
+          const active = !showingAllWorkspaces && workspace.id === selectedWorkspaceId
 
           return (
             <div

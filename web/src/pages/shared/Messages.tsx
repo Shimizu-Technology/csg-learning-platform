@@ -28,12 +28,14 @@ export function Messages() {
   const controller = useMessagesController()
   const { toast, route, conversation, overlays, search, lightbox, directory, alerts, feed, realtime, mutations } = controller
   const { selectedTarget, isDesktop, sidebarCollapsed, setSidebarCollapsed, selectTarget, activeThreadRootId, setActiveThreadRootId } = conversation
-  const { recent, selected, selectedWorkspaceId, currentUserId } = directory
+  const { recent, selected, selectedWorkspaceId, showingAllWorkspaces, currentUserId } = directory
+  // Opening a conversation from the all-workspaces list moves the selected workspace but not the list.
+  const listedWorkspaceId = showingAllWorkspaces ? null : selectedWorkspaceId
 
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all')
-  const [filterWorkspaceId, setFilterWorkspaceId] = useState<number | null>(selectedWorkspaceId)
-  if (filterWorkspaceId !== selectedWorkspaceId) {
-    setFilterWorkspaceId(selectedWorkspaceId)
+  const [filterWorkspaceId, setFilterWorkspaceId] = useState<number | null>(listedWorkspaceId)
+  if (filterWorkspaceId !== listedWorkspaceId) {
+    setFilterWorkspaceId(listedWorkspaceId)
     if (inboxFilter !== 'all') setInboxFilter('all')
   }
 
