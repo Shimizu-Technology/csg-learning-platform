@@ -49,7 +49,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByRole('main').getByText('QA Program', { exact: true }).first()).toBeVisible()
       await page.locator('main a').filter({ hasText: /^Back to/ }).first().click()
       await expect(page).toHaveURL(/\/admin\/cohorts\/1\/students\/3\/overview/)
-      await page.getByRole('button', { name: 'Start follow-up plan', exact: true }).click()
+      await page.getByRole('button', { name: 'Start staff follow-up', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: 'Start follow-up plan', exact: true })
       const summary = `QA ${role} ${theme} ${info.project.name}: review the fictional counter`
       await dialog.getByRole('textbox', { name: 'Next step', exact: true }).fill(summary)
@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark'] as const) {
       expect(plan.owner.id).toBe(user)
       expect(plan.action_summary).toBe(summary)
       await page.getByRole('link', { name: /^Back to (QA Program|Cohort)$/ }).click()
-      await expect(page.getByRole('link', { name: 'Open follow-up plan', exact: true })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Open staff follow-up', exact: true })).toBeVisible()
       results.push({ case: 'follow-up', role, theme, width: info.project.use.viewport?.width, passed: true, plan: plan.id })
     })
     test(`${role} ${theme}: module cards and objective context`, async ({ page }, info) => {
@@ -237,7 +237,7 @@ for (const theme of ['light', 'dark'] as const) for (const staff of [1, 2]) {
     await page.keyboard.press('Tab')
     await expect(page.getByRole('link', { name: /Grade next/ })).toBeFocused()
     expect(await page.getByRole('link', { name: /Grade next/ }).evaluate(element => element.matches(':focus-visible'))).toBe(true)
-    await page.getByRole('button', { name: 'Start follow-up plan', exact: true }).click()
+    await page.getByRole('button', { name: 'Start staff follow-up', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Start follow-up plan', exact: true })
     const summary = `Retain this keyboard draft ${staff} ${theme}`
     await dialog.getByRole('textbox', { name: 'Next step', exact: true }).fill(summary)
@@ -253,7 +253,7 @@ for (const theme of ['light', 'dark'] as const) for (const staff of [1, 2]) {
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.getByRole('button', { name: 'Discard', exact: true }).click()
     await expect(dialog).toHaveCount(0)
-    await page.getByRole('button', { name: 'Start follow-up plan', exact: true }).click()
+    await page.getByRole('button', { name: 'Start staff follow-up', exact: true }).click()
     await expect(dialog.getByRole('textbox', { name: 'Next step', exact: true })).toHaveValue('')
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   })

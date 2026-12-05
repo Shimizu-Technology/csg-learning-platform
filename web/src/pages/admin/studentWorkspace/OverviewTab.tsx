@@ -17,7 +17,7 @@ import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { formatShortDateTime } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
 import { lessonsLabel } from '../../../lib/progressLabel'
-import { cohortStudentPath, helpRequestPath, submissionPath } from '../../../lib/routes'
+import { cohortStudentPath, helpRequestPath, learningPlanEditorPath, submissionPath } from '../../../lib/routes'
 import { SectionBoundary, type Section } from '../../../lib/useSection'
 import type {
   HelpRequest,
@@ -136,6 +136,13 @@ export function OverviewTab({
               All modules
             </Link>
           </div>
+          <Link
+            className="app-link inline-flex min-h-11 items-center text-sm"
+            to={learningPlanEditorPath(cohortId, studentId)}
+            state={returnState}
+          >
+            View or edit personal learning plan
+          </Link>
           <div className="mt-5">
             <ProgressBar value={progress.overall_progress.percentage} size="md" />
           </div>

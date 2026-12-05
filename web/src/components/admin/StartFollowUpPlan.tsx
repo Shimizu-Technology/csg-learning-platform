@@ -41,15 +41,15 @@ export function StartFollowUpPlan({ enrollmentId, studentName, returnTo, activeP
     } catch { if (active.current) setError('Could not start the follow-up plan. Your draft is still here. Try again.') }
     finally { if (active.current) setSaving(false) }
   }
-  if (activePlanId) return <LinkButton size="sm" variant="secondary" to={interventionPath(activePlanId, returnTo)}><Flag className="h-4 w-4" aria-hidden="true" />Open follow-up plan</LinkButton>
+  if (activePlanId) return <LinkButton size="sm" variant="secondary" to={interventionPath(activePlanId, returnTo)}><Flag className="h-4 w-4" aria-hidden="true" />Open staff follow-up</LinkButton>
   return <>
-    <Button size="sm" variant="secondary" onClick={() => setOpen(true)}><Flag className="h-4 w-4" aria-hidden="true" />Start follow-up plan</Button>
+    <Button size="sm" variant="secondary" onClick={() => setOpen(true)}><Flag className="h-4 w-4" aria-hidden="true" />Start staff follow-up</Button>
     <UnsavedChangesGuard dirty={dirty && !saving} />
     <Modal open={open} onClose={() => void close()} title="Start follow-up plan" subtitle={studentName}>
       <form onSubmit={submit} className="space-y-4">
         <label className="block text-sm font-semibold">Next step<textarea required maxLength={2000} rows={4} className="app-control mt-2 w-full" value={summary} onChange={event => setSummary(event.target.value)} disabled={saving} /></label>
         <label className="block text-sm font-semibold">Next follow-up ({schoolTimeGenericLabel()})<input required type="datetime-local" className="app-control mt-2 w-full" value={followUp} onChange={event => setFollowUp(event.target.value)} disabled={saving} /></label>
-        <p className="text-sm text-ink-secondary">You will own this plan. Only staff can see the next step and follow-up date.</p>
+        <p className="text-sm text-ink-secondary">Schedule a follow-up with this student. Only staff can see the next step and date.</p>
         {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
         <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving || !summary.trim() || !followUp}>{saving ? 'Starting…' : 'Start follow-up plan'}</Button><Button type="button" variant="secondary" disabled={saving} onClick={() => void close()}>Cancel</Button></div>
       </form>

@@ -107,6 +107,21 @@ describe('student submission cohort context', () => {
     expect(row()).toBeTruthy()
   })
 
+  it('opens and focuses the existing personal plan section from Overview', async () => {
+    vi.mocked(api.getLearningInsights).mockResolvedValue({ data: null, error: 'No objective evidence' })
+    vi.mocked(api.getLearningPlan).mockResolvedValue({ data: { learning_plan: null, lessons: [], revisions: [] }, error: null })
+    const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }], {
+      initialEntries: ['/admin/cohorts/2/students/6/overview'],
+    })
+    await act(async () => root.render(<RouterProvider router={router} />))
+    const link = [...container.querySelectorAll('a')].find((item) => item.textContent?.trim() === 'View or edit personal learning plan')!
+    expect(link.getAttribute('href')).toBe('/admin/cohorts/2/students/6/learning#learning-plan')
+    await act(async () => link.click())
+    expect(api.getLearningPlan).toHaveBeenCalledWith(12)
+    expect(document.activeElement?.id).toBe('learning-plan')
+    expect(document.activeElement?.textContent).toContain('Customize plan')
+  })
+
   it('counts only current attempts while keeping older work in history', async () => {
     vi.mocked(api.getStudentProgress).mockResolvedValue({ data: { ...progress, status: { ...progress.status!, ungraded_count: 0, next_review_submission_id: null } }, error: null })
     vi.mocked(api.getSubmissions).mockResolvedValue({ data: { submissions: [
@@ -453,7 +468,7 @@ it('starts an enrollment-scoped follow-up and keeps a failed draft for retry', a
   vi.mocked(api.createIntervention).mockResolvedValueOnce({ data: null, error: 'Save failed' }).mockResolvedValueOnce({ data: { intervention: { id: 42 } }, error: null } as never)
   const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }, { path: '/admin/interventions/:id', element: <p>Saved plan</p> }], { initialEntries: ['/admin/cohorts/1/students/6/overview'] })
   await act(async () => root.render(<RouterProvider router={router} />))
-  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Start follow-up plan')!.click())
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Start staff follow-up')!.click())
   const modal = document.querySelector('[role="dialog"]')!
   await act(async () => {
     const textarea = modal.querySelector('textarea')!
@@ -477,9 +492,9 @@ it('opens an existing follow-up instead of offering a duplicate plan', async () 
   vi.mocked(api.getStudentProgress).mockResolvedValue({ data: { ...progress, status: { ...progress.status!, active_intervention_id: 42, active_intervention_count: 1 } }, error: null })
   const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }], { initialEntries: ['/admin/cohorts/1/students/6/overview'] })
   await act(async () => root.render(<RouterProvider router={router} />))
-  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Start follow-up plan')).toBe(false)
+  expect([...container.querySelectorAll('button')].some(button => button.textContent === 'Start staff follow-up')).toBe(false)
   const link = container.querySelector('a[href*="/interventions/42"]')!
-  expect(link.textContent).toBe('Open follow-up plan')
+  expect(link.textContent).toBe('Open staff follow-up')
   expect(new URL(link.getAttribute('href')!, 'https://local').searchParams.get('return_to')).toBe('/admin/cohorts/1/students/6/overview')
 })
 
@@ -498,7 +513,7 @@ it('does not redirect to an old student plan when a save finishes after changing
   vi.mocked(api.getStudentProgress).mockImplementation(async (id) => ({ data: { ...progress, user: { ...progress.user, id, full_name: `Learner ${id}` } }, error: null }))
   const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }, { path: '/admin/interventions/:id', element: <p>Old saved plan</p> }], { initialEntries: ['/admin/cohorts/1/students/6/overview'] })
   await act(async () => root.render(<RouterProvider router={router} />))
-  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Start follow-up plan')!.click())
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Start staff follow-up')!.click())
   const modal = document.querySelector('[role="dialog"]')!
   await act(async () => {
     const textarea = modal.querySelector('textarea')!
