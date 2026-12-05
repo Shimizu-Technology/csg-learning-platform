@@ -547,6 +547,34 @@ battery, or network drop can still leave an incomplete upload in S3. The
 lifecycle rule lets S3 clean those parts automatically instead of keeping
 orphaned storage indefinitely.
 
+### Cohort email recipient key rotation
+
+Store `COHORT_EMAIL_RECIPIENT_KEY_RING` as a secret JSON object with a `current`
+generation name and a `keys` object mapping generation names to hex-encoded
+secrets. Each key must be at least 32 bytes (64 hex characters). Use fresh random
+key material for each generation and keep a secure backup.
+
+1. Add the new generation to `keys` while keeping `current` pinned. Roll out the
+   expanded ring to every web, worker, and cron process.
+2. Once all processes know both generations, deploy the new `current`. Keep
+   the previous generation in `keys` for verification. Only `current` mints new
+   recipient and source keys. Matching looks at all configured generations,
+   including keys on scrubbed history.
+3. Before removing a generation, confirm every process has switched away from
+   it and any runs using it have drained. Run this check from the deployed API
+   environment against the target database with the retired key still configured:
+
+   ```bash
+   bin/rails 'cohort_emails:recipient_keys:check_retirement[v1]'
+   ```
+
+   Replace `v1` with the generation being checked. The read-only check reports
+   how many history tables reference it and exits with status 1 if either table
+   still does. If it reports references, times out, or fails, keep that generation
+   configured. Remove it only after a successful check reports zero. Scrubbed
+   rows can retain these keys indefinitely, so a key may need to remain available
+   for verification indefinitely.
+
 ### Deploy Process
 
 1. Push to `main` triggers auto-deploy on Render
@@ -1086,6 +1114,11 @@ acceptance are unchanged both before and after activating `csg`.
    and fields are left untouched, and any previously non-`NULL` `logo_url`
    cleared by `OVERWRITE=1` is reported under `untouched` as `"not_restorable"`
    because audit events redact URLs.
+
+## Key Rotation Deploy Checklist
+
+- [ ] Before deploying removal of a recipient key generation, confirm all writers
+  have switched away from it and follow the [retirement check](#cohort-email-recipient-key-rotation).
 
 ## Post-Deploy Checklist
 

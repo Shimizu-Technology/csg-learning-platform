@@ -36,6 +36,8 @@ class CohortEmails::RecipientKeyTest < ActiveSupport::TestCase
 
     ENV[KEY_RING_ENV] = { current: "v2", keys: SYNTHETIC_KEYS }.to_json
     v2 = CohortEmails::RecipientKey.current_for(**input)
+    source = CohortEmails::RecipientKey.source_key_for(school_id: school.id, kind: "first_enrollment", raw_id: 1)
+    assert_match(/\Av2:[0-9a-f]{64}\z/, source)
     assert_match(/\Av2:[0-9a-f]{64}\z/, v2)
     refute_equal v1, v2
     assert_equal [ v1, v2 ], CohortEmails::RecipientKey.all_for(**input)
@@ -64,6 +66,45 @@ class CohortEmails::RecipientKeyTest < ActiveSupport::TestCase
       key
     end
     assert_equal 5, [ first, *sources ].uniq.size
+  end
+
+  test "short or malformed current and verify-only keys fail at load" do
+    [ :v1, :v2 ].each do |generation|
+      [ "ab" * 31, "a" * 65, "xy" * 32 ].each do |invalid_key|
+        ENV[KEY_RING_ENV] = { current: "v1", keys: SYNTHETIC_KEYS.merge(generation => invalid_key) }.to_json
+        error = assert_raises(CohortEmails::RecipientKey::InvalidConfiguration) { CohortEmails::RecipientKey.from_env }
+        assert_includes error.message, "at least 32 bytes (64 hex characters)"
+        refute_includes error.message, invalid_key
+      end
+    end
+  end
+
+  test "all key methods reject each blank input" do
+    ring = CohortEmails::RecipientKey.new({ current: "v1", keys: SYNTHETIC_KEYS }.to_json)
+    {
+      current_for: { school_id: 12, user_id: 34 },
+      all_for: { school_id: 12, user_id: 34 },
+      source_key_for: { school_id: 12, kind: "first_enrollment", raw_id: 34 },
+      source_key_all_for: { school_id: 12, kind: "first_enrollment", raw_id: 34 }
+    }.each do |method, input|
+      input.each_key do |field|
+        [ nil, "", " \t" ].each do |blank|
+          assert_raises(ArgumentError) { ring.public_send(method, **input.merge(field => blank)) }
+        end
+      end
+    end
+  end
+
+  test "loading the key ring issues no SQL" do
+    ENV[KEY_RING_ENV] = { current: "v2", keys: SYNTHETIC_KEYS }.to_json
+    queries = []
+    listener = ->(*args) { queries << args.last.fetch(:sql) }
+
+    ActiveSupport::Notifications.subscribed(listener, "sql.active_record") do
+      CohortEmails::RecipientKey.from_env
+    end
+
+    assert_empty queries
   end
 
   test "invalid keyring config fails without printing the supplied value" do

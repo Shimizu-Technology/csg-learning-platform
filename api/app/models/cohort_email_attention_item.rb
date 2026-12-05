@@ -9,6 +9,7 @@ class CohortEmailAttentionItem < ApplicationRecord
   attr_readonly :school_id, :cohort_id, :dedupe_key
 
   validates :dedupe_key, :reason_code, presence: true
+  validate :references_belong_to_cohort, on: :create
 
   scope :open, -> { where(resolved_at: nil) }
 
@@ -18,19 +19,36 @@ class CohortEmailAttentionItem < ApplicationRecord
 
     identity = { school_id: cohort.school_id, cohort_id: cohort.id, dedupe_key: dedupe_key }
     items = open.where(identity)
+    attributes = identity.merge(reason_code: reason_code, schedule_revision_id: schedule_revision_id,
+      occurrence_id: occurrence_id, recipient_delivery_id: recipient_delivery_id)
 
-    cohort.with_lock("FOR SHARE") do
+    transaction do
+      locked_cohort = Cohort.lock("FOR SHARE").find(cohort.id)
       uncached do
         loop do
           existing = items.first
           break existing if existing
 
-          inserted = insert(identity.merge(reason_code: reason_code, schedule_revision_id: schedule_revision_id,
-            occurrence_id: occurrence_id, recipient_delivery_id: recipient_delivery_id), returning: %w[id])
+          new(attributes.merge(cohort: locked_cohort)).validate!
+
+          inserted = insert(attributes, returning: %w[id])
           break find(inserted.rows.sole.sole) if inserted.any?
           # If the other writer's item resolved before the read, try opening a new one.
         end
       end
+    end
+  end
+
+  private
+
+  def references_belong_to_cohort
+    if occurrence && occurrence.cohort_id != cohort_id
+      errors.add(:occurrence, "must belong to the attention item's cohort")
+    end
+
+    delivery_occurrence = recipient_delivery&.occurrence
+    if delivery_occurrence && delivery_occurrence.cohort_id != cohort_id
+      errors.add(:recipient_delivery, "must belong to the attention item's cohort")
     end
   end
 end
