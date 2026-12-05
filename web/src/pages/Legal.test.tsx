@@ -35,8 +35,8 @@ it('renders platform legal copy and the home link for signed-out visitors', () =
   expect(html).toContain('mailto:support@shimizu-technology.com')
 })
 
-it('keeps CSG legal copy and local navigation even if the CSG session supplies policy URLs', () => {
-  Object.assign(auth, { isSignedIn: true, schoolSlug: 'csg', user: { community_policy: { privacy_url: 'https://example.test/privacy', terms_url: 'https://example.test/terms' } } })
+it.each(['csg', null])('keeps CSG legal copy and local navigation for a signed-in CSG session with slug %s', (schoolSlug) => {
+  Object.assign(auth, { isSignedIn: true, schoolSlug, user: { community_policy: { privacy_url: 'https://example.test/privacy', terms_url: 'https://example.test/terms' } } })
   const html = pages()
   expect(html).toContain('Code School of Guam mobile app')
   expect(html).toContain('href="/privacy"')

@@ -4,15 +4,26 @@ export function isNonCsgSchool(slug?: string | null) {
   return Boolean(slug && slug !== 'csg')
 }
 
-export function legalBrandForSchool(slug: string | null | undefined, schoolBrand: Readonly<Brand>): Readonly<Brand> {
-  if (!slug) return hafaClassBrand
-  if (!isNonCsgSchool(slug)) return publicBrand
-  return {
-    ...schoolBrand,
-    siteUrl: hafaClassBrand.siteUrl,
-    siteHost: hafaClassBrand.siteHost,
-    privacyEmail: hafaClassBrand.privacyEmail,
+export function legalContextForViewer(
+  hasSchoolSession: boolean,
+  schoolSlug: string | null | undefined,
+  schoolBrand: Readonly<Brand & { source: 'deployment' | 'school' }>,
+) {
+  if (!hasSchoolSession) {
+    return { brand: hafaClassBrand, nonCsgSchool: false, platformDeletion: true }
   }
+
+  // Legacy CSG sessions have an authenticated user but no school slug.
+  const nonCsgSchool = schoolSlug ? isNonCsgSchool(schoolSlug) : schoolBrand.source === 'school'
+  const brand = nonCsgSchool
+    ? {
+      ...schoolBrand,
+      siteUrl: hafaClassBrand.siteUrl,
+      siteHost: hafaClassBrand.siteHost,
+      privacyEmail: hafaClassBrand.privacyEmail,
+    }
+    : publicBrand
+  return { brand, nonCsgSchool, platformDeletion: nonCsgSchool }
 }
 
 export function publishedPolicyUrl(url?: string | null, origin = globalThis.location?.origin) {

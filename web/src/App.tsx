@@ -9,7 +9,7 @@ import { createBrowserRouter, RouterProvider, Navigate, Routes, Route, useLocati
 import { applySurface, invitationDestination } from './lib/brand'
 import { applySchoolFavicon, isSchoolBrandPending, useSchoolBrand } from './lib/schoolBrand'
 import { documentTitleForPath } from './lib/pageTitles'
-import { legalBrandForSchool } from './lib/legalBrand'
+import { legalContextForViewer } from './lib/legalBrand'
 import { useAuthContext } from './contexts/AuthContext'
 import { HomePage } from './pages/Home'
 import { PostHogPageView } from './providers/PostHogProvider'
@@ -101,19 +101,21 @@ export function RouteTitle() {
   const location = useLocation()
   // The school brand can arrive after the first render (session sync).
   const schoolBrand = useSchoolBrand()
-  const { productName, logoSrc, accentColor } = schoolBrand
+  const { productName, logoSrc, accentColor, source } = schoolBrand
   const { isSignedIn, user, schoolSlug, accessDenied } = useAuthContext()
-  const legalSlug = isSignedIn && user && /^\/(privacy|terms|account-deletion)\/?$/.test(location.pathname) ? schoolSlug : null
+  const hasSchoolSession = Boolean(isSignedIn && user)
   const pending = isSchoolBrandPending()
 
   useLayoutEffect(() => {
     delete document.documentElement.dataset.bootBrand
     const surface = applySurface(location.pathname)
-    const legalBrand = legalSlug ? legalBrandForSchool(legalSlug, schoolBrand) : undefined
+    const legalBrand = /^\/(privacy|terms|account-deletion)\/?$/.test(location.pathname)
+      ? legalContextForViewer(hasSchoolSession, schoolSlug, schoolBrand).brand
+      : undefined
     document.title = pending && surface === 'app' ? 'Loading…'
       : documentTitleForPath(location.pathname, legalBrand, !isSignedIn || accessDenied)
     applySchoolFavicon(location.pathname)
-  }, [location.pathname, productName, logoSrc, accentColor, pending, legalSlug, schoolBrand, isSignedIn, accessDenied])
+  }, [location.pathname, productName, logoSrc, accentColor, source, pending, hasSchoolSession, schoolSlug, schoolBrand, isSignedIn, accessDenied])
 
   return null
 }

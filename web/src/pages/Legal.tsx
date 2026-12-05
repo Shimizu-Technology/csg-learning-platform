@@ -2,7 +2,7 @@ import { mailtoHref } from '../lib/mailto'
 import { useAuthContext } from '../contexts/AuthContext'
 import { useStudentExperience } from '../lib/studentExperience'
 import { HAFA_CLASS_DELETION_SUPPORT, hafaClassBrand, type Brand } from '../lib/brand'
-import { isNonCsgSchool, legalBrandForSchool, publishedPolicyUrl } from '../lib/legalBrand'
+import { legalContextForViewer, publishedPolicyUrl } from '../lib/legalBrand'
 import { useSchoolBrand } from '../lib/schoolBrand'
 import { Link } from 'react-router-dom'
 import { Mail, ShieldCheck } from 'lucide-react'
@@ -16,14 +16,8 @@ const privacyUpdatedAt = 'December 3, 2026'
 function useLegalContext() {
   const { isSignedIn, schoolSlug, user } = useAuthContext()
   const school = useSchoolBrand()
-  const slug = isSignedIn && user ? schoolSlug : null
-  const nonCsgSchool = isNonCsgSchool(slug)
-  return {
-    brand: legalBrandForSchool(slug, school),
-    nonCsgSchool,
-    policy: nonCsgSchool ? user?.community_policy : undefined,
-    platformDeletion: !slug || nonCsgSchool,
-  }
+  const context = legalContextForViewer(Boolean(isSignedIn && user), schoolSlug, school)
+  return { ...context, policy: context.nonCsgSchool ? user?.community_policy : undefined }
 }
 
 function LegalShell({ brand, eyebrow, title, intro, children, published, lastUpdated = updatedAt }: { brand: Readonly<Brand>; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean; lastUpdated?: string }) {
