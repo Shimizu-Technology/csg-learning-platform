@@ -11,7 +11,11 @@ import { CohortWorkspace } from './CohortWorkspace'
 
 const auth = vi.hoisted(() => ({ isAdmin: true }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_admin: auth.isAdmin } }) }))
-vi.mock('./CohortDetail', () => ({ CohortSettings: () => null }))
+vi.mock('./CohortDetail', () => ({
+  CohortSettings: ({ onSaved }: { onSaved: () => Promise<unknown> }) => (
+    <button onClick={() => { void onSaved() }}>Save test settings</button>
+  ),
+}))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }))
 vi.mock('../../lib/realtime', () => ({ subscribeToStaffPresence: async () => () => {} }))
 
@@ -112,6 +116,57 @@ describe('cohort access roster', () => {
     expect(container.textContent).toContain(label)
     expect(container.textContent).toContain(success ? 'link works until' : 'Retry invite')
     expect(getCohort).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['settings', 'resend'] as const)('discards a superseded %s refresh without reporting it as applied', async (older) => {
+    const now = new Date()
+    const expired = {
+      ...cohort.students[1],
+      invite_state: 'expired' as const,
+      invite_sent_at: '2020-01-01T00:00:00Z',
+      invite_expires_at: '2020-01-31T00:00:00Z',
+    }
+    const sent = {
+      ...expired,
+      invite_state: 'sent' as const,
+      invite_sent_at: now.toISOString(),
+      invite_expires_at: new Date(now.getTime() + 86_400_000).toISOString(),
+    }
+    const expiredResponse = { data: { cohort: { ...cohort, students: [expired] } }, error: null }
+    const sentResponse = { data: { cohort: { ...cohort, students: [sent] } }, error: null }
+    let finishOlder!: (result: Awaited<ReturnType<typeof api.getCohort>>) => void
+    const pendingRefresh = new Promise<Awaited<ReturnType<typeof api.getCohort>>>((resolve) => {
+      finishOlder = resolve
+    })
+    const getCohort = vi.mocked(api.getCohort)
+      .mockResolvedValueOnce(expiredResponse)
+      .mockReturnValueOnce(pendingRefresh)
+      .mockResolvedValueOnce(older === 'settings' ? sentResponse : { data: null, error: 'Temporary outage', status: 503 })
+    vi.spyOn(api, 'resendInvite').mockResolvedValue({
+      data: { message: 'School invitation sent', invitation: { status: 'sent', sent_at: now.toISOString(), error: null } },
+      error: null,
+    })
+    const tabs = { settings: '/admin/cohorts/4?tab=settings', resend: '/admin/cohorts/4?tab=students' }
+    const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], { initialEntries: [tabs[older]] })
+    const click = async (label: string) => {
+      await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === label)!.click())
+    }
+
+    await act(async () => root.render(<RouterProvider router={router} />))
+    await click(older === 'settings' ? 'Save test settings' : 'Send new invite')
+    expect(getCohort).toHaveBeenCalledTimes(2)
+    await act(async () => { await router.navigate(tabs[older === 'settings' ? 'resend' : 'settings']) })
+    await click(older === 'settings' ? 'Send new invite' : 'Save test settings')
+    expect(getCohort).toHaveBeenCalledTimes(3)
+    await act(async () => finishOlder(older === 'settings' ? expiredResponse : sentResponse))
+
+    if (older === 'resend') {
+      await act(async () => { await router.navigate(tabs.resend) })
+      expect(container.textContent).toContain('Invite link expired')
+    } else {
+      expect(container.textContent).toContain('Invite email sent')
+      expect(container.textContent).not.toContain('Invite link expired')
+    }
   })
 
   it.each(['single', 'bulk'])('refreshes home counts after %s enrollment', async (mode) => {

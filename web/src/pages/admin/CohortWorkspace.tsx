@@ -1,5 +1,5 @@
 import { CohortDictationSetting } from './cohortSettings/CohortDictationSetting'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { CohortAttendance } from '../../components/attendance/CohortAttendance'
 import { Eye, Settings2, Users } from 'lucide-react'
 import { useParams } from 'react-router-dom'
@@ -30,7 +30,6 @@ import { RelatedPanel } from '../../components/shared/RelatedPanel'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { ScrollableNavStrip } from '../../components/ui/Motion'
 import { PreviewLink as Link, ReturnOrigin } from '../../contexts/PreviewNavigationContext'
-import { api } from '../../lib/api'
 import { forwardReturnState } from '../../lib/navigationContext'
 import { relatedRows } from '../../lib/recordRelated'
 import { cohortPath, cohortSettingsPath, cohortStudentViewPath } from '../../lib/routes'
@@ -51,7 +50,6 @@ export function CohortWorkspace() {
 
 function Workspace({ cohortId }: { cohortId: number }) {
   const workspace = useCohortWorkspace({ cohortId })
-  const cohortRefresh = useRef(0)
   const [scheduleRevision, setScheduleRevision] = useState(0)
   const [meetingsRevision, setMeetingsRevision] = useState(0)
   const [meetingsSetupPending, setMeetingsSetupPending] = useState(false)
@@ -70,7 +68,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     canEditQuietWindow,
     activeTab,
     cohort,
-    setCohort,
+    refreshCohort,
     home,
     homeLoading,
     homeError,
@@ -88,18 +86,6 @@ function Workspace({ cohortId }: { cohortId: number }) {
     loadInsights,
     activeStudents,
   } = workspace
-  async function refreshCohort() {
-    const request = ++cohortRefresh.current
-    try {
-      const result = await api.getCohort(cohortId)
-      if (!result.data || result.error || result.fromCache) return false
-      if (request === cohortRefresh.current) setCohort(result.data.cohort)
-      return true
-    } catch {
-      return false
-    }
-  }
-
   function enrollmentSaved() {
     retryHome()
     return refreshCohort()
@@ -211,12 +197,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
           <CohortSetupDateSettings cohortId={cohort.id} />
         )}
         {activeTab === 'settings' && user?.is_admin && (
-          <CohortSettings
-            onSaved={async () => {
-              const result = await api.getCohort(cohortId)
-              if (result.data) setCohort(result.data.cohort)
-            }}
-          />
+          <CohortSettings onSaved={refreshCohort} />
         )}
         {activeTab === 'overview' && (user?.is_admin || (user?.is_staff && cohort.class_setup_available)) && (
           <div className="space-y-6">
@@ -224,11 +205,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             {user?.is_admin && cohort.course_delivery === 'self_paced' && (
               <SetupWizard
                 cohort={cohort}
-                onSaved={() => {
-                  void api.getCohort(cohort.id).then((r) => {
-                    if (r.data) setCohort(r.data.cohort)
-                  })
-                }}
+                onSaved={refreshCohort}
               />
             )}
           </div>
