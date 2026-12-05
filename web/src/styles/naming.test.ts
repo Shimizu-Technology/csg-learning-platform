@@ -129,6 +129,8 @@ describe('sentence case', () => {
   it('detects Title Case', () => {
     expect(titleCaseWords('Save Changes')).toEqual(['Changes'])
     expect(titleCaseWords('Add team member')).toEqual([])
+    expect(titleCaseWords('Add to Google Calendar')).toEqual([])
+    expect(titleCaseWords('Add to Calendar')).toEqual(['Calendar'])
     expect(titleCaseWords('Back to Today')).toEqual([])
     expect(titleCaseWords('Week 2 · Loops')).toEqual([])
     expect(titleCaseWords('Message Audreana', new Set([...['Audreana']]))).toEqual([])

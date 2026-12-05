@@ -1,4 +1,4 @@
-import { LiveClassCalendar } from '@/components/add-to-calendar';
+import { ScheduledSessionCalendar } from '@/components/add-to-calendar';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRouter, type Href } from 'expo-router';
 import {
@@ -478,7 +478,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
             {nextSession.meeting_url && <ArrowRight color={c.text.muted} size={18} />}
           </View>
         </LearningCard>
-        <LiveClassCalendar session={nextSession} schoolSlug={school?.slug} path={dashboard.cohort?.id ? `/dashboard?cohort_id=${dashboard.cohort.id}` : '/dashboard'} />
+        <ScheduledSessionCalendar session={nextSession} schoolSlug={school?.slug} path={dashboard.cohort?.id ? `/dashboard?cohort_id=${dashboard.cohort.id}` : '/dashboard'} />
       </>)}
 
       {thisWeek && thisWeek.total > 0 && (

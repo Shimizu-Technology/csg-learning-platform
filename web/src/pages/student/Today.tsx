@@ -1,4 +1,4 @@
-import { LiveClassCalendar } from '../../components/shared/AddToCalendar'
+import { ScheduledSessionCalendar } from '../../components/shared/AddToCalendar'
 import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { mailtoHref } from '../../lib/mailto'
 import { CourseCompletionStatus } from '../../components/student/CourseCompletionCards'
@@ -520,7 +520,7 @@ function NextSession({ session, cohortId }: { session: NonNullable<StudentToday[
       <p className="mt-2 font-semibold tabular-nums text-ink"><ViewerTimeText value={formatViewerDateTime(session.starts_at, 'TBD', session.timezone, legacyTime)} /></p>
       <p className="text-sm text-ink-secondary [overflow-wrap:anywhere]">{session.title}</p>
       {session.description && <p className="mt-1 line-clamp-2 text-sm text-ink-muted">{session.description}</p>}
-      <LiveClassCalendar session={session} path={`/dashboard${cohortQuery(cohortId)}`} />
+      <ScheduledSessionCalendar session={session} path={`/dashboard${cohortQuery(cohortId)}`} />
       {url && <AnchorButton href={url} target="_blank" rel="noopener noreferrer" variant="primary" className="mt-3">Join<ExternalLink className="h-4 w-4" aria-hidden="true" /></AnchorButton>}
     </section>
   )

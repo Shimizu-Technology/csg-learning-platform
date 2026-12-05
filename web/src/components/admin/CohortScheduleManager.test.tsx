@@ -52,7 +52,7 @@ it('stacks the session details above all row actions on phones and shows recorde
     expect(details.querySelector('p')?.textContent).toContain('Live class')
     expect(actions.classList.contains('flex-wrap')).toBe(true)
     expect([...actions.querySelectorAll('a, button')].map((control) => control.getAttribute('aria-label') || control.textContent)).toEqual([
-      'Edit attendance', 'Edit Example live class', 'Delete Example live class', 'Add to calendar',
+      'Edit attendance', 'Edit Example live class', 'Delete Example live class', 'Add to calendar', 'Add to Google Calendar',
     ])
     expect(actions.textContent).toContain('Taken')
     expect(actions.querySelector('a')?.search).toContain(encodeURIComponent(starts))
