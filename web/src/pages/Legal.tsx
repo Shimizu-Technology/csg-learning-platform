@@ -14,10 +14,10 @@ import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 const updatedAt = 'August 17, 2026'
 const privacyUpdatedAt = 'December 3, 2026'
 function useLegalContext() {
-  const { isSignedIn, schoolSlug, user } = useAuthContext()
+  const viewer = useAuthContext()
   const school = useSchoolBrand()
-  const context = legalContextForViewer(Boolean(isSignedIn && user), schoolSlug, school)
-  return { ...context, policy: context.nonCsgSchool ? user?.community_policy : undefined }
+  const context = legalContextForViewer(viewer, school)
+  return { ...context, policy: context.nonCsgSchool ? viewer.user?.community_policy : undefined }
 }
 
 function LegalShell({ brand, eyebrow, title, intro, children, published, lastUpdated = updatedAt }: { brand: Readonly<Brand>; eyebrow: string; title: string; intro: string; children: ReactNode; published?: boolean; lastUpdated?: string }) {

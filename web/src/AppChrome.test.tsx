@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const auth = vi.hoisted(() => ({ isSignedIn: false, isLoading: true, schoolSlug: null, user: null as object | null }))
+const auth = vi.hoisted(() => ({ isSignedIn: false, isLoading: true, schoolSlug: null as string | null, user: null as object | null }))
 vi.mock('./contexts/AuthContext', () => ({ useAuthContext: () => auth }))
 vi.mock('./pages/Home', () => ({ HomePage: () => <p>Marketing landing</p> }))
 vi.mock('@clerk/clerk-react', async (importOriginal) => ({
@@ -26,7 +26,7 @@ async function mount(path: string, element: ReactNode) {
 }
 afterEach(async () => {
   while (roots.length) await roots.pop()!()
-  Object.assign(auth, { isSignedIn: false, isLoading: true, user: null })
+  Object.assign(auth, { isSignedIn: false, isLoading: true, schoolSlug: null, user: null })
 })
 
 describe('route loading fallback (S-19)', () => {
@@ -44,6 +44,15 @@ describe('route loading fallback (S-19)', () => {
 })
 
 describe('RouteTitle', () => {
+  it.each([
+    { isLoading: true, schoolSlug: null },
+    { isLoading: false, schoolSlug: 'demo' },
+  ])('uses the platform policy title during session reload or a stale school brand (%j)', async (state) => {
+    Object.assign(auth, { isSignedIn: true, user: {} }, state)
+    await mount('/privacy', <RouteTitle />)
+    expect(document.title).toBe('Privacy policy · Hafa Class')
+  })
+
   it.each([
     ['/privacy', 'Privacy policy'],
     ['/terms', 'Terms and community guidelines'],

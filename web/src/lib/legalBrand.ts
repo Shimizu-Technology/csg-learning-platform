@@ -4,17 +4,24 @@ export function isNonCsgSchool(slug?: string | null) {
   return Boolean(slug && slug !== 'csg')
 }
 
+interface LegalViewer {
+  isLoading: boolean
+  isSignedIn: boolean
+  schoolSlug?: string | null
+  user: object | null
+}
+
 export function legalContextForViewer(
-  hasSchoolSession: boolean,
-  schoolSlug: string | null | undefined,
+  { isLoading, isSignedIn, schoolSlug, user }: LegalViewer,
   schoolBrand: Readonly<Brand & { source: 'deployment' | 'school' }>,
 ) {
-  if (!hasSchoolSession) {
+  // A resolved legacy CSG session can have no slug. A scoped non-CSG session
+  // needs a school brand before we can show that school's policies.
+  const nonCsgSchool = schoolSlug ? isNonCsgSchool(schoolSlug) : schoolBrand.source === 'school'
+  if (isLoading || !isSignedIn || !user || (nonCsgSchool && schoolBrand.source !== 'school')) {
     return { brand: hafaClassBrand, nonCsgSchool: false, platformDeletion: true }
   }
 
-  // Legacy CSG sessions have an authenticated user but no school slug.
-  const nonCsgSchool = schoolSlug ? isNonCsgSchool(schoolSlug) : schoolBrand.source === 'school'
   const brand = nonCsgSchool
     ? {
       ...schoolBrand,

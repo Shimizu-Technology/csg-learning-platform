@@ -20,7 +20,7 @@ const school = {
 } as SessionSchoolBrand
 
 afterEach(() => {
-  Object.assign(auth, { isSignedIn: false, schoolSlug: null, user: null })
+  Object.assign(auth, { isSignedIn: false, isLoading: false, schoolSlug: null, user: null })
   resetSchoolBrand()
 })
 
@@ -42,6 +42,18 @@ it.each(['csg', null])('keeps CSG legal copy and local navigation for a signed-i
   expect(html).toContain('href="/privacy"')
   expect(html).not.toContain('https://example.test')
   expect(html).not.toContain('Hafa Class support')
+})
+
+it.each([
+  { isLoading: true, schoolSlug: null },
+  { isLoading: false, schoolSlug: 'demo' },
+])('uses platform policy copy while session scope or school branding is unresolved (%j)', (state) => {
+  const policy = { privacy_url: 'https://example.test/privacy', terms_url: 'https://example.test/terms' }
+  Object.assign(auth, { isSignedIn: true, user: { community_policy: policy } }, state)
+  const html = pages()
+  expect(html).toContain('Hafa Class for participating schools')
+  expect(html).not.toContain('Code School of Guam mobile app')
+  expect(html).not.toContain('https://example.test')
 })
 
 it('presents published non-CSG policies under the school brand', () => {

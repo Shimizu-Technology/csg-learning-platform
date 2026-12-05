@@ -102,20 +102,19 @@ export function RouteTitle() {
   // The school brand can arrive after the first render (session sync).
   const schoolBrand = useSchoolBrand()
   const { productName, logoSrc, accentColor, source } = schoolBrand
-  const { isSignedIn, user, schoolSlug, accessDenied } = useAuthContext()
-  const hasSchoolSession = Boolean(isSignedIn && user)
+  const { isLoading, isSignedIn, user, schoolSlug, accessDenied } = useAuthContext()
   const pending = isSchoolBrandPending()
 
   useLayoutEffect(() => {
     delete document.documentElement.dataset.bootBrand
     const surface = applySurface(location.pathname)
     const legalBrand = /^\/(privacy|terms|account-deletion)\/?$/.test(location.pathname)
-      ? legalContextForViewer(hasSchoolSession, schoolSlug, schoolBrand).brand
+      ? legalContextForViewer({ isLoading, isSignedIn, schoolSlug, user }, schoolBrand).brand
       : undefined
     document.title = pending && surface === 'app' ? 'Loading…'
       : documentTitleForPath(location.pathname, legalBrand, !isSignedIn || accessDenied)
     applySchoolFavicon(location.pathname)
-  }, [location.pathname, productName, logoSrc, accentColor, source, pending, hasSchoolSession, schoolSlug, schoolBrand, isSignedIn, accessDenied])
+  }, [location.pathname, productName, logoSrc, accentColor, source, pending, schoolBrand, isLoading, isSignedIn, schoolSlug, user, accessDenied])
 
   return null
 }
