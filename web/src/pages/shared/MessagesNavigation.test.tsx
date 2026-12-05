@@ -521,7 +521,7 @@ it('desktop has one Notifications Back while the conversation list is visible', 
 it('keeps learner Messages search interactive while the browser subscription lookup hangs', async () => {
   fixture.staff = false
   fixture.v2 = true
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
   const getSubscription = vi.fn(() => new Promise(() => {}))
   vi.stubGlobal('PushManager', vi.fn())
   vi.stubGlobal('Notification', vi.fn())
@@ -540,7 +540,9 @@ it('keeps learner Messages search interactive while the browser subscription loo
     await act(async () => search.click())
     expect(container.querySelector('input[aria-label="Search messages"]')).not.toBeNull()
     await act(async () => vi.advanceTimersByTimeAsync(3000))
-    expect(container.textContent).toContain('Browser alert status couldn’t be checked.')
+    expect([...container.querySelectorAll('[role="status"]')].some(
+      (status) => status.textContent === 'Browser alert status couldn’t be checked.',
+    )).toBe(true)
     const closeSearch = container.querySelector<HTMLButtonElement>('button[aria-label="Close message search"]')!
     await act(async () => closeSearch.click())
     expect(container.querySelector('input[aria-label="Search messages"]')).toBeNull()

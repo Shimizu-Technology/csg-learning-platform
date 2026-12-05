@@ -14,7 +14,7 @@ import { PlatformByline } from '../brand/PlatformByline'
 import { useCohortContext } from '../../contexts/CohortContext'
 import { api } from '../../lib/api'
 import { lockBodyScroll } from '../../lib/bodyScrollLock'
-import { refreshExistingPushSubscription, pushSupported, webPushPreferenceEnabled } from '../../lib/pushNotifications'
+import { afterPushCheckPaint, refreshExistingPushSubscription, pushSupported, webPushPreferenceEnabled } from '../../lib/pushNotifications'
 import { subscribeToUserMessages } from '../../lib/realtime'
 import { isVisiblePage } from '../../lib/backgroundActivity'
 import { isAlumniOnlyEnrollment } from '../../lib/enrollments'
@@ -174,22 +174,19 @@ export function Layout({ children }: LayoutProps) {
   useEffect(() => {
     if (!user || !pushSupported() || Notification.permission !== 'granted') return
 
-    let active = true
+    return afterPushCheckPaint(async (signal) => {
+      try {
+        const config = await api.getPushConfig()
+        if (signal.aborted) return
 
-    api.getPushConfig().then((config) => {
-      if (!active) return
+        const publicKey = config.data?.public_key || import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY
+        if (!config.data?.configured || !publicKey || !webPushPreferenceEnabled(config.data)) return
 
-      const publicKey = config.data?.public_key || import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY
-      if (!config.data?.configured || !publicKey || !webPushPreferenceEnabled(config.data)) return
-
-      refreshExistingPushSubscription(publicKey).catch((error) => {
-        console.warn('Push subscription refresh failed:', error)
-      })
+        await refreshExistingPushSubscription(publicKey, signal)
+      } catch (error) {
+        if (!signal.aborted) console.warn('Push subscription refresh failed:', error)
+      }
     })
-
-    return () => {
-      active = false
-    }
   }, [user])
 
   useEffect(() => {

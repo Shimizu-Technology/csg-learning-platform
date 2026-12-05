@@ -6,10 +6,9 @@ import { Link, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Announcement, NotificationEntry } from '../../types/api'
 
-const mocks = vi.hoisted(() => ({ confirm: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), cohorts: [{ id: 4, name: 'Python' }] as { id: number; name: string; enrolled_count?: number }[], list: vi.fn(), detail: vi.fn(), inbox: vi.fn(), read: vi.fn(), all: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, user: { id: 1, is_staff: false, role: 'instructor' }, cohort: { selectedCohortId: 4, setSelectedCohort: vi.fn() } }))
+const mocks = vi.hoisted(() => ({ pushConfig: vi.fn(), confirm: vi.fn(), create: vi.fn(), update: vi.fn(), archive: vi.fn(), cohorts: [{ id: 4, name: 'Python' }] as { id: number; name: string; enrolled_count?: number }[], list: vi.fn(), detail: vi.fn(), inbox: vi.fn(), read: vi.fn(), all: vi.fn(), toast: { success: vi.fn(), error: vi.fn() }, user: { id: 1, is_staff: false, role: 'instructor' }, cohort: { selectedCohortId: 4, setSelectedCohort: vi.fn() } }))
 vi.mock('../../components/shared/LazyMarkdownEditor', async () => ({ LazyMarkdownEditor: (await import('../../components/shared/MarkdownEditor')).MarkdownEditor }))
-vi.mock('../../lib/api', () => ({ api: { getAnnouncements: mocks.list, getAnnouncement: mocks.detail, getNotifications: mocks.inbox, markNotificationRead: mocks.read, markAllNotificationsRead: mocks.all, getCohorts: async () => ({ data: { cohorts: mocks.cohorts } }), createAnnouncement: mocks.create, updateAnnouncement: mocks.update, archiveAnnouncement: mocks.archive } }))
-vi.mock('../../lib/pushNotifications', () => ({ pushSupported: () => false }))
+vi.mock('../../lib/api', () => ({ api: { getPushConfig: mocks.pushConfig, getAnnouncements: mocks.list, getAnnouncement: mocks.detail, getNotifications: mocks.inbox, markNotificationRead: mocks.read, markAllNotificationsRead: mocks.all, getCohorts: async () => ({ data: { cohorts: mocks.cohorts } }), createAnnouncement: mocks.create, updateAnnouncement: mocks.update, archiveAnnouncement: mocks.archive } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: mocks.user }) }))
 vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => mocks.cohort }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => mocks.toast }))
@@ -53,6 +52,47 @@ describe('Updates reader', () => {
     expect(element, text).toBeTruthy()
     await act(async () => element!.click())
   }
+  it.each(['pending', 'late'])('keeps Updates usable with a %s browser subscription lookup', async (status) => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+    let resolveLookup!: (subscription: object) => void
+    const lookup = new Promise<object>((resolve) => { resolveLookup = resolve })
+    const getSubscription = vi.fn(() => lookup)
+    mocks.pushConfig.mockResolvedValue({ data: { web_push_notifications_enabled: true }, error: null })
+    vi.stubGlobal('PushManager', vi.fn())
+    vi.stubGlobal('Notification', vi.fn())
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { ready: Promise.resolve({ pushManager: { getSubscription } }) },
+    })
+    try {
+      await mount('/announcements')
+      const alerts = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Turn on browser alerts'))
+      const hasUnknownStatus = () => [...container.querySelectorAll('[role="status"]')].some(
+        (element) => element.textContent === 'Browser alert status couldn’t be checked.',
+      )
+      expect(alerts).toBeDefined()
+      expect(getSubscription).not.toHaveBeenCalled()
+      await act(async () => vi.advanceTimersByTimeAsync(50))
+      expect(getSubscription).toHaveBeenCalledTimes(1)
+      await click('School notice')
+      expect(container.querySelector('[aria-label="Update"]')?.textContent).toContain('Keep this detail visible')
+      expect(hasUnknownStatus()).toBe(false)
+
+      await act(async () => vi.advanceTimersByTimeAsync(3000))
+      expect(hasUnknownStatus()).toBe(true)
+      if (status === 'late') await act(async () => resolveLookup({}))
+      expect(alerts?.textContent).toContain('Turn on browser alerts')
+      expect(hasUnknownStatus()).toBe(true)
+      expect(getSubscription).toHaveBeenCalledTimes(1)
+      await click('Back to Updates')
+      expect(container.querySelector('output')?.textContent).toBe('/announcements')
+    } finally {
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
   it('guards Cancel and browser unload while editing an update on the same path', async () => {
     mocks.user.is_staff = true
     const editable = { ...announcement, can_edit: true }

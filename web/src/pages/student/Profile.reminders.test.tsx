@@ -147,9 +147,11 @@ function mockBrowserSubscription(getSubscription: () => Promise<unknown>) {
   })
 }
 
-it.each(['pending', 'resolved'])('keeps Profile usable with a %s browser subscription lookup', async (status) => {
+it.each(['pending', 'resolved', 'late'])('keeps Profile usable with a %s browser subscription lookup', async (status) => {
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
-  const getSubscription = vi.fn(() => status === 'pending' ? new Promise(() => {}) : Promise.resolve({}))
+  let resolveLookup!: (subscription: object) => void
+  const pendingLookup = new Promise<object>((resolve) => { resolveLookup = resolve })
+  const getSubscription = vi.fn(() => status === 'resolved' ? Promise.resolve({}) : pendingLookup)
   mockBrowserSubscription(getSubscription)
   try {
     vi.mocked(api.getNudgePreference).mockResolvedValue({ data: { learner_nudges_enabled: true }, error: null })
@@ -175,6 +177,11 @@ it.each(['pending', 'resolved'])('keeps Profile usable with a %s browser subscri
     expect(reminderSwitch()?.getAttribute('aria-checked')).toBe('false')
     await act(async () => vi.advanceTimersByTimeAsync(3000))
     expect(container.textContent).toContain('Browser alert status couldn’t be checked.')
+    if (status === 'late') {
+      await act(async () => resolveLookup({}))
+      expect(alerts?.getAttribute('aria-checked')).toBe('false')
+      expect(container.textContent).toContain('Browser alert status couldn’t be checked.')
+    }
     await act(async () => reminderSwitch()!.click())
     expect(reminderSwitch()?.getAttribute('aria-checked')).toBe('true')
     expect(getSubscription).toHaveBeenCalledTimes(1)

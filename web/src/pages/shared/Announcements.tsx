@@ -10,7 +10,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Bell, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, Eye, Megaphone, PenLine, Pin, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
-import { browserPushEnabled, disablePushNotifications, enablePushNotifications, pushConfigurationHint, pushSupported } from '../../lib/pushNotifications'
+import { pushSupported } from '../../lib/pushNotifications'
+import { useBrowserAlerts } from './messages/useBrowserAlerts'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useCohortContext } from '../../contexts/CohortContext'
@@ -184,8 +185,7 @@ function AnnouncementFeed() {
   const [detailNotice, setDetailNotice] = useState({ id: 0, text: '' })
   const listRequest = useRef(0)
   const [removingId, setRemovingId] = useState<number | null>(null)
-  const [pushMessage, setPushMessage] = useState('')
-  const [pushEnabled, setPushEnabled] = useState(false)
+  const { pushEnabled, pushMessage, handleTogglePush } = useBrowserAlerts()
   const [form, setForm] = useState<UpdateForm>(EMPTY_UPDATE_FORM)
   const [editForm, setEditForm] = useState<UpdateForm>(EMPTY_UPDATE_FORM)
   const [editBaseline, setEditBaseline] = useState('')
@@ -297,17 +297,6 @@ function AnnouncementFeed() {
   }, [isStaff])
 
   useEffect(() => {
-    if (!pushSupported()) return
-
-    Promise.all([
-      api.getPushConfig(),
-      navigator.serviceWorker.ready.then((registration) => registration.pushManager.getSubscription()),
-    ])
-      .then(([config, subscription]) => setPushEnabled(browserPushEnabled(config.data, subscription)))
-      .catch(() => setPushEnabled(false))
-  }, [])
-
-  useEffect(() => {
     let active = true
     if (!selectedId) return
     setDetailNotice({ id: 0, text: '' })
@@ -406,46 +395,6 @@ function AnnouncementFeed() {
     const res = await api.markAllNotificationsRead('announcement')
     if (res.error) toast.error(res.error)
     else await loadAnnouncements({ background: true })
-  }
-
-  const handleTogglePush = async () => {
-    setPushMessage('')
-    if (pushEnabled) {
-      try {
-        await disablePushNotifications()
-        setPushEnabled(false)
-        setPushMessage('Browser alerts are off on your account. Message emails are unchanged.')
-      } catch (error) {
-        setPushMessage(error instanceof Error ? error.message : 'Could not turn off notifications.')
-      }
-      return
-    }
-
-    const config = await api.getPushConfig()
-    if (config.error) {
-      setPushMessage(config.error)
-      return
-    }
-
-    const configured = Boolean(config.data?.configured)
-    const publicKey = config.data?.public_key || import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY
-    if (!configured || !publicKey) {
-      setPushMessage(pushConfigurationHint({
-        configured,
-        missing: config.data?.missing || [],
-        publicKey,
-        admin: Boolean(user?.is_admin),
-      }))
-      return
-    }
-
-    try {
-      await enablePushNotifications(publicKey)
-      setPushEnabled(true)
-      setPushMessage('Browser alerts are on for this browser. Message emails are unchanged.')
-    } catch (error) {
-      setPushMessage(error instanceof Error ? error.message : 'Could not enable notifications.')
-    }
   }
 
   if (loading && !selectedId) return <LoadingSpinner message="Loading updates…" />
@@ -551,7 +500,7 @@ function AnnouncementFeed() {
         </>) : <><Link to={back.to} className="inline-flex min-h-11 items-center gap-2 font-semibold text-ink"><ChevronLeft size={18} />{back.label}</Link>{detailError.id === selectedId && detailError.message ? <div role="alert"><p>{detailError.message}</p><Button variant="secondary" onClick={() => { setDetailError({ id: 0, message: '' }); setDetailAttempt((value) => value + 1) }}>Try again</Button></div> : <p role="status">Loading update…</p>}</>}
       </section>}
       {loadError && <div role="alert" className="app-surface p-4"><p>{loadError}</p><Button variant="secondary" onClick={() => void loadAnnouncements()}>Retry feed</Button></div>}
-      {pushMessage && (
+      {!manageMode && pushMessage && (
         <div role="status" className="rounded-xl border border-info-line bg-info-soft px-4 py-3 text-sm text-info-ink">
           {pushMessage}
         </div>
