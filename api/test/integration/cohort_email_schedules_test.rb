@@ -169,6 +169,9 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       assert_equal Time.utc(2027, 3, 24, 5), pending.resolved_cutoff_at
       assert_equal recipient_zone, pending.dispatch_timing["send_zone"]
       assert_equal "2027-03-16", pending.dispatch_timing["local_target_date"]
+      assert_equal pending.next_eligible_at.iso8601, pending.dispatch_timing["first_eligible_utc_at"]
+      assert_equal @school.time_zone, pending.dispatch_timing["school_zone"]
+      assert_equal false, pending.dispatch_timing["school_fallback"]
       assert_nil pending.queue_lease_token
       assert_equal "reapproved", obsolete_review.reload.resolution_code
       assert_equal @admin.id, obsolete_review.resolved_by_id
@@ -607,9 +610,24 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_equal "date_shift_acknowledgment_required", payload["code"]
     end
+    projections = review.dig("entries", 0, "send_projections")
+    assert_equal Time.utc(2027, 3, 14, 23), Time.iso8601(projections.sole.fetch("send_at"))
     approve(review, acknowledge_date_shift_warnings: true)
     assert_response :ok
     assert CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
+  end
+
+  test "an unreachable fractional send window warns at approval" do
+    @learner.update!(time_zone: "Asia/Kolkata")
+    @configuration.update!(send_window_override: { "weekdays" => %w[monday], "start_minute" => 540, "end_minute" => 555 })
+    review = read
+    assert_equal({ "code" => "no_eligible_tick", "zone" => "Asia/Kolkata", "count" => 1 },
+      review.dig("entries", 0, "warnings").sole)
+    assert_nil review.dig("entries", 0, "send_projections", 0, "send_at")
+    approve(review)
+    assert_response :ok
+    assert_equal "no_eligible_tick", payload.dig("entries", 0, "warnings", 0, "code")
+    refute CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
   end
 
   test "same-date recipient timing before a session can be approved without acknowledgment" do

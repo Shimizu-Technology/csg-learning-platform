@@ -48,8 +48,7 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
       ],
       meetings: { duration_minutes: 30, weeks: 4, host_id: @foreign_staff.id, meeting_url: "https://source.example.test" },
       attendance: { attendance_absence_threshold: 4, attendance_lates_per_absence: 2 },
-      reminders: { learner_nudges: true },
-      checklist: [ { key: "orientation", label: "Check orientation dates" } ]
+      reminders: { learner_nudges: true }
     }
   end
 
@@ -81,14 +80,25 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
   end
 
   test "a pinned version creates a school-calendar draft, applies reusable defaults and stays empty" do
-    first = create_template
+    legacy_items = [ { "key" => "orientation", "label" => "Check orientation dates" } ]
+    first = create_template(defaults: @defaults.merge(checklist: legacy_items))
     OpenapiContract.validate_request!(request)
+    assert_not first.fetch("defaults").key?("checklist")
+    stored = ClassTemplate.find(first.fetch("id"))
+    assert_not stored.defaults.key?("checklist")
+
+    # Simulate an immutable version saved before checklist items were retired.
+    ClassTemplate.where(id: stored.id).update_all(defaults: stored.defaults.merge("checklist" => legacy_items))
+    get "/api/v1/class_templates", headers: auth
+    assert_response :ok
+    assert_not response.parsed_body.fetch("templates").first.fetch("defaults").key?("checklist")
     patch "/api/v1/class_templates/#{first.fetch('id')}", params: { name: "Version two", curriculum_id: @curriculum.id,
-      defaults: @defaults.deep_merge(attendance: { attendance_absence_threshold: 6 }) }, headers: auth, as: :json
+      defaults: @defaults.deep_merge(attendance: { attendance_absence_threshold: 6 }, checklist: legacy_items) }, headers: auth, as: :json
     assert_response :created
     OpenapiContract.validate_request!(request)
     second = response.parsed_body.fetch("template")
     assert_equal [ first.fetch("template_key"), 2 ], second.values_at("template_key", "version")
+    assert_not ClassTemplate.find(second.fetch("id")).defaults.key?("checklist")
 
     get "/api/v1/class_templates", headers: auth
     assert_response :ok
@@ -128,7 +138,8 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
       assert_equal %w[cohort staff], snapshot.dig("applied_defaults", "chat").pluck("visibility")
       assert_equal %w[lead teacher], snapshot.fetch("confirmed_staff").keys.sort
       assert_equal "Program coordinator", snapshot.dig("applied_defaults", "roles", 1, "title")
-      assert_equal [ "orientation" ], snapshot.dig("applied_defaults", "checklist").pluck("key")
+      assert_not snapshot.fetch("applied_defaults").key?("checklist")
+      assert_equal legacy_items, stored.reload.defaults.fetch("checklist")
       assert_equal({ "duration_minutes" => 30, "weeks" => 4, "timezone" => "America/Chicago" }, snapshot.fetch("meetings"))
       assert_not_includes snapshot.to_json, "source.example"
       assert_not_includes ClassTemplate.find(first.fetch("id")).defaults.to_json, "host_id"

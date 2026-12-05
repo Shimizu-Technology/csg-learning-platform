@@ -132,10 +132,23 @@ class CalendarSubscriptionRacesTest < ActionDispatch::IntegrationTest
     assert_refresh_denied_after(issued, contains_event: true) { lesson.update_column(:published, false) }
   end
 
+  test "in-flight teaching refresh is discarded when the holder loses the assignment" do
+    @learner.update!(role: :instructor)
+    @school.school_memberships.find_by!(user: @learner).update!(role: :instructor)
+    assignment = @cohort.cohort_instructor_assignments.create!(user: @learner)
+    mod = @curriculum.modules.create!(name: "Teaching week", school_id: @school.id, total_days: 7)
+    @cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 1, submissions_close_at: 1.day.from_now)
+    management = CalendarSubscriptionManagement.new(user: @learner, school_id: @school.id, cohort_id: @cohort.id)
+    issued = management.issue(generation: management.status.fetch(:generation))
+
+    # Leave the token active to prove that the refresh independently checks the assignment.
+    assert_refresh_denied_after(issued, contains_event: true) { assignment.delete }
+  end
+
   private
 
   def subscription
-    LearnerCalendarSubscription.new(user: User.find(@learner.id), school_id: @school.id)
+    CalendarSubscriptionManagement.new(user: User.find(@learner.id), school_id: @school.id)
   end
 
   def competing_writes(action, generation)
@@ -154,9 +167,9 @@ class CalendarSubscriptionRacesTest < ActionDispatch::IntegrationTest
 
   def try_write(action, generation)
     subscription.public_send(action, generation: generation)
-  rescue LearnerCalendarSubscription::StaleGeneration
+  rescue CalendarSubscriptionManagement::StaleGeneration
     :stale
-  rescue LearnerCalendarSubscription::Unavailable
+  rescue CalendarSubscriptionManagement::Unavailable
     :unavailable
   end
 

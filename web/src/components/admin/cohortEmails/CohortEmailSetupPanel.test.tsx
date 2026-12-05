@@ -306,7 +306,10 @@ it('previews the selected saved email for an eligible learner and displays escap
   })
   const preview = vi.spyOn(api, 'previewCohortEmail').mockResolvedValue({
     data: { subject: 'Hello &lt;Ada&gt;', body: '<img src=x onerror=alert(1)>See <a href="https://example.test/dashboard">class</a>',
-      signature: { name: 'Casey <Coach>', title: 'Lead instructor' } },
+      signature: { name: 'Casey <Coach>', title: 'Lead instructor' },
+      timing: { status: 'frozen', send_at: '2027-03-14T23:00:00Z', send_zone: 'Pacific/Guam',
+        school_zone: 'America/Chicago', school_fallback: false, target_date: '2027-03-15',
+        cutoff_at: '2027-03-15T14:00:00Z', linked_lesson_access: 'locked' } },
     error: null,
   })
   await act(async () => root.render(
@@ -320,6 +323,12 @@ it('previews the selected saved email for an eligible learner and displays escap
   await act(async () => button('Preview for learner').click())
   expect(preview).toHaveBeenCalledWith(17, { template_key: 'welcome', recipient_user_id: 9 })
   expect(host.textContent).toContain('Subject Hello <Ada>')
+  expect(host.textContent).toContain('Saved send plan')
+  expect(host.textContent).toContain('Local time · Pacific/Guam')
+  expect(host.textContent).toContain('School time · America/Chicago')
+  expect(host.textContent).toContain('GMT+10')
+  expect(host.textContent).toContain('GMT-5')
+  expect(host.textContent).toContain('The linked lesson will be locked at the planned send time.')
   expect(host.textContent).toContain('Casey <Coach>')
   expect(host.textContent).toContain('Lead instructor')
   expect(host.querySelector('[aria-live="polite"] a')?.getAttribute('href')).toBe('https://example.test/dashboard')

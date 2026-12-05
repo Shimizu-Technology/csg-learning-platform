@@ -21,7 +21,7 @@ const template: components['schemas']['ClassTemplate'] = {
   defaults: {
     course_delivery: 'program', require_end_date: false, end: null,
     date_inputs: [], modules: [], phases: [], roles: [], chat: [], sessions: [], meetings: null,
-    attendance: {}, reminders: {}, checklist: [],
+    attendance: {}, reminders: {},
   },
 }
 

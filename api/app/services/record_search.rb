@@ -49,6 +49,7 @@ class RecordSearch
     @cohort_ids = @cohorts.map(&:id)
     @school = FeatureSwitches.school
     @enrollments = viewer_staff? ? [] : viewer_enrollments.with_read_access.includes(*LessonReadAccess::ENROLLMENT_INCLUDES, module_assignments: :curriculum_module, lesson_assignments: :lesson).order(enrolled_at: :desc, id: :desc).to_a
+    @release_dates = CohortLearningDateLookup.releases_for_cohorts(@enrollments.map(&:cohort))
     if @enrollments.any?
       @school_zone = LearningCalendar.time_zone(school_id: school_context&.school_id)
       @school_date = Time.current.in_time_zone(@school_zone).to_date
@@ -197,17 +198,19 @@ class RecordSearch
       end
     end
     add("module", matched(mods, "name"), prepare: prepare_modules) do |r|
+      lessons = module_lessons.fetch(r.id, [])
+      lessons = lessons.select { |lesson| school_context.owns?(lesson) && lesson.curriculum_id == r.curriculum_id } if school_context
       enrollment = @enrollments.find do |e|
         next false unless e.cohort.curriculum_id == r.curriculum_id
 
         assignment = e.module_assignments.find { |a| a.module_id == r.id }
-        assigned = e.module_reachable_for_read?(assignment, on: @school_date) || e.lesson_assignments.any? { |a| a.lesson.module_id == r.id && !a.lesson.archived? && a.lesson.published? }
-        lessons = module_lessons.fetch(r.id, [])
-        assigned && (lessons.empty? || lessons.any? do |lesson|
+        next e.module_reachable_for_read?(assignment, on: @school_date) if lessons.empty?
+
+        lessons.any? do |lesson|
           check_deadline!
           lesson_assignment = e.lesson_assignments.find { |a| a.lesson_id == lesson.id }
-          LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment, on: @school_date, zone: @school_zone)
-        end)
+          LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment, on: @school_date, zone: @school_zone, release_dates: @release_dates.fetch(e.cohort_id, {}))
+        end
       end unless viewer_staff?
       next unless viewer_staff? || enrollment
 
@@ -224,7 +227,7 @@ class RecordSearch
 
         assignment = e.module_assignments.find { |a| a.module_id == lesson.module_id }
         lesson_assignment = e.lesson_assignments.find { |a| a.lesson_id == lesson.id }
-        LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment, on: @school_date, zone: @school_zone)
+        LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment, on: @school_date, zone: @school_zone, release_dates: @release_dates.fetch(e.cohort_id, {}))
       end
       LessonReadAccess::Result.new(enrollment: enrollment, error: enrollment ? nil : LessonReadAccess::NOT_ACCESSIBLE)
     end

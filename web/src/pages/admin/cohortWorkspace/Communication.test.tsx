@@ -58,13 +58,14 @@ it.each(['loading', 'unavailable', 'empty'] as const)(
 )
 
 it('shows and loads email setup only when cohort email is enabled for the school', async () => {
+  const errors = vi.spyOn(console, 'error')
   const getDraft = vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data: null, error: 'Draft unavailable' })
   const getTimeline = vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: null, error: 'Timeline unavailable' })
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   const render = (enabled: boolean) => act(async () => root.render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={['/admin/cohorts/17?tab=communication#email-timeline']}>
       <Communication
         cohort={{ id: 17 } as CohortDetail}
         home={null}
@@ -87,11 +88,14 @@ it('shows and loads email setup only when cohort email is enabled for the school
 
     await render(true)
     expect(host.textContent).toContain('Cohort email setup')
+    expect(document.activeElement?.id).toBe('email-timeline')
     expect(getDraft).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
     expect(getTimeline).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
+    expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('same key'), expect.anything())
   } finally {
     await act(async () => root.unmount())
     host.remove()
+    errors.mockRestore()
     getDraft.mockRestore()
     getTimeline.mockRestore()
   }

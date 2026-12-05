@@ -235,6 +235,7 @@ class RecordUsage
     objectives = LearningObjective.joins(:objective_alignments).where(objective_alignments: { lesson_id: lesson.id })
       .order(:position, :code, :id).pluck(:id, :code, :title).uniq
 
+    release_dates = CohortLearningDateLookup.releases_for_cohorts(cohorts)
     {
       type: "lesson",
       id: lesson.id,
@@ -253,7 +254,7 @@ class RecordUsage
       cohorts: cohorts.map do |cohort|
         cohort_json(cohort).merge(
           assigned: module_assigned?(cohort, mod),
-          release_date: lesson.archived? || cohort.self_paced? ? nil : lesson.unlock_date(cohort)&.iso8601,
+          release_date: lesson.archived? || cohort.self_paced? ? nil : lesson.unlock_date(cohort, release_dates: release_dates.fetch(cohort.id, {}))&.iso8601,
           submissions: attempts.fetch(cohort.id, 0),
           waiting: waiting.fetch(cohort.id, 0),
           open_help: help[cohort.id]

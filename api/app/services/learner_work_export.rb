@@ -265,13 +265,14 @@ class LearnerWorkExport
   def course_snapshot(enrollment)
     cohort = enrollment.cohort
     modules = owned(cohort.curriculum.modules).to_a
-    content = AssignedLearningContent.new(enrollment, modules: modules)
+    release_dates = CohortLearningDateLookup.releases_for_cohort(cohort)
+    content = AssignedLearningContent.new(enrollment, modules: modules, release_dates: release_dates)
     cutoff = [ @now, enrollment.access_expires_at && enrollment.access_expires_at - 1.second ].compact.min
     on = LearningCalendar.today(at: cutoff, school_id: cohort.school_id)
     visible = content.modules.to_h do |mod|
       lessons = content.lessons_for(mod).select do |lesson|
         owned_record?(lesson) && LessonReadAccess.readable?(enrollment, lesson,
-          content.module_assignments[mod.id], content.lesson_assignments[lesson.id], on: on)
+          content.module_assignments[mod.id], content.lesson_assignments[lesson.id], on: on, release_dates: release_dates)
       end
       [ mod, lessons ]
     end

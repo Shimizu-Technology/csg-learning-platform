@@ -14,14 +14,12 @@ class DailyUnlockNotifications
 
   def self.eligible_lessons_for_enrollment(enrollment, progress:, date_range:, on:, scheduled_at: nil)
     progress.lessons.select do |lesson|
-      ma = progress.content.module_assignments[lesson.module_id]
-      la = progress.content.lesson_assignments[lesson.id]
       date = progress.scheduled_on(lesson)
       next false unless date && date_range.cover?(date)
       next false if progress.plan && !progress.required?(lesson)
       next false if scheduled_at && enrollment.access_expires_at.present? && enrollment.access_expires_at <= scheduled_at
 
-      on == progress.today ? progress.available?(lesson) : LessonReadAccess.readable?(enrollment, lesson, ma, la, on: on, zone: progress.school_zone)
+      on == progress.today ? progress.available?(lesson) : progress.readable?(lesson, on: on)
     end.uniq(&:id)
   end
 
@@ -94,7 +92,9 @@ class DailyUnlockNotifications
 
     # Resolve every recipient's brand before reserving anything. A failed
     # lookup leaves all recipients eligible for the next attempt.
-    brands = SchoolBranding.for_users(deliveries.map { |delivery| delivery[:enrollment].user })
+    enrollments = deliveries.pluck(:enrollment)
+    brands = SchoolBranding.for_users(enrollments.map(&:user))
+    release_dates = CohortLearningDateLookup.releases_for_cohorts(enrollments.map(&:cohort))
     # Reserve a recipient/day and its lesson identities in one short primary
     # transaction. A partial task retry must not send newly released content to
     # somebody who already received (or ambiguously attempted) today's digest.
@@ -122,7 +122,7 @@ class DailyUnlockNotifications
 
       begin
         result = NotificationEmailService.send_daily_unlock_for_enrollment(enrollment: enrollment, lessons: lessons, on: today,
-                                                                             school_brand: brands[enrollment.user_id])
+                                                                             school_brand: brands[enrollment.user_id], release_dates: release_dates.fetch(enrollment.cohort_id, {}))
         if result.nil?
           released.concat(lessons.map { |lesson| claim_key(enrollment, lesson) })
           released << digest_key(enrollment, today)

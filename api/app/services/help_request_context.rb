@@ -89,8 +89,9 @@ class HelpRequestContext
     lesson_assignments = @scoped ? enrollment.checked_teaching_assignments(enrollment.lesson_assignments, context: @context) : enrollment.lesson_assignments
     module_assignment = module_assignments.find { |assignment| assignment.module_id == lesson.module_id }
     lesson_assignment = lesson_assignments.find { |assignment| assignment.lesson_id == lesson.id }
-    allowed = (module_assignment&.accessible?(enrollment.cohort) || lesson_assignment.present?) && lesson.available?(enrollment.cohort, module_assignment, lesson_assignment)
-    raise InvalidContext, "This lesson is not available" unless allowed
+    unless LessonReadAccess.readable?(enrollment, lesson, module_assignment, lesson_assignment)
+      raise InvalidContext, "This lesson is not available"
+    end
   end
 
   def reject_legacy!

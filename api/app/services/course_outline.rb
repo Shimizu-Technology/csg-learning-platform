@@ -112,7 +112,7 @@ class CourseOutline
         key: "m#{mod.id}-#{index + 1}",
         label: group_label(week, index, grouped.size, lessons),
         week: program? ? week : nil,
-        opens_on: program? || personal_pace? ? opens_on(mod, items) : nil,
+        opens_on: program? || personal_pace? ? opens_on(items) : nil,
         available: items.any?(&:available),
         current: next_lesson.present? && items.any? { |entry| entry.lesson.id == next_lesson.id },
         this_week: false,
@@ -172,8 +172,8 @@ class CourseOutline
     LearnerProgress.lesson_counts(entries.select { |entry| @progress.counted?(entry.lesson) })
   end
 
-  def opens_on(mod, entries)
-    CourseWeeks.opens_on(@cohort, mod, entries.map(&:lesson), @content, zone: @progress.school_zone)
+  def opens_on(entries)
+    entries.filter_map { |entry| @progress.scheduled_on(entry.lesson) }.min
   end
 
   # "Week 11 of 16" for a dated program.

@@ -429,8 +429,7 @@ module Api
         end
         assignment = @learning_read_enrollment.teaching_assignment_scope(ModuleAssignment, context: current_school_context).find_by(module_id: lesson.module_id)
         lesson_assignment = @learning_read_enrollment.teaching_assignment_scope(LessonAssignment, context: current_school_context).find_by(lesson_id: lesson.id)
-        unless (@learning_read_enrollment.module_reachable_for_read?(assignment) || lesson_assignment.present?) &&
-            @learning_read_enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment)
+        unless LessonReadAccess.readable?(@learning_read_enrollment, lesson, assignment, lesson_assignment)
           render_forbidden("Lesson is not available")
         end
       end

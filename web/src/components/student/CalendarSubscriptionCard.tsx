@@ -14,21 +14,29 @@ const CALENDAR_LINK_HELP =
 const DIALOG_PROVIDER_NOTE =
   'Your calendar provider may keep events it already downloaded until you remove them.'
 
-export function CalendarSubscriptionCard() {
-  const { user, schoolSlug, schools, schoolFeatures } = useAuthContext()
-  const schoolBrand = useSchoolBrand()
-  const confirmAction = useConfirm()
+type CohortCalendar = { id: number; name: string }
 
-  const enabled = Boolean(
-    user &&
-    user.role === 'student' &&
-    schoolSlug &&
-    schoolFeatures?.calendar_subscriptions === true,
-  )
-  const scopeKey = enabled ? `${user!.id}:${schoolSlug}` : null
-  const schoolName =
-    schools?.find((item) => item.slug === schoolSlug)?.name ||
-    schoolBrand.schoolName
+export function CalendarSubscriptionCard({ cohort }: { cohort?: CohortCalendar } = {}) {
+  const { user, schoolSlug, schools, schoolFeatures } = useAuthContext()
+
+  const { schoolName: fallbackSchoolName } = useSchoolBrand()
+  const allowedRole = cohort ? user?.role === 'instructor' || user?.role === 'admin' : user?.role === 'student'
+  if (!user || !schoolSlug || !allowedRole || schoolFeatures?.calendar_subscriptions !== true) return null
+
+  const scopeKey = `${user.id}:${schoolSlug}:${cohort?.id ?? 'learner'}`
+  const scopeName = cohort?.name ?? schools?.find((item) => item.slug === schoolSlug)?.name ?? fallbackSchoolName
+  return <CalendarSubscriptionControls key={scopeKey} scopeKey={scopeKey} scopeName={scopeName} cohortId={cohort?.id} />
+}
+
+function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId }: {
+  scopeKey: string
+  scopeName: string
+  cohortId?: number
+}) {
+  const confirmAction = useConfirm()
+  const isTeachingCalendar = cohortId !== undefined
+  const heading = isTeachingCalendar ? 'Teaching calendar' : 'Private calendar'
+  const summary = isTeachingCalendar ? 'shared due dates, teaching sessions, and meetings you can access' : 'your due dates and schedule'
 
   const [status, setStatus] = useState<CalendarSubscriptionStatus | null>(null)
   const [loading, setLoading] = useState(false)
@@ -85,7 +93,7 @@ export function CalendarSubscriptionCard() {
     setLoading(true)
     setLoadError(null)
     try {
-      const response = await api.getCalendarSubscription(controller.signal)
+      const response = await api.getCalendarSubscription(controller.signal, cohortId)
       if (
         controller.signal.aborted ||
         scopeVersionRef.current !== expectedVersion ||
@@ -120,7 +128,7 @@ export function CalendarSubscriptionCard() {
         setLoading(false)
       }
     }
-  }, [clearRevealedUrl])
+  }, [clearRevealedUrl, cohortId])
 
   useEffect(() => {
     scopeVersionRef.current += 1
@@ -133,16 +141,6 @@ export function CalendarSubscriptionCard() {
     setStatus(null)
     setLoadError(null)
     resetEphemeralState()
-
-    if (!scopeKey) {
-      setLoading(false)
-      return () => {
-        scopeVersionRef.current += 1
-        abortRef.current?.abort()
-        restoreFocusRef.current = false
-        clearCopiedTimer()
-      }
-    }
 
     const invalidateAndClearBearer = () => {
       scopeVersionRef.current += 1
@@ -197,8 +195,6 @@ export function CalendarSubscriptionCard() {
     }
   }, [loading, mutating, status])
 
-  if (!enabled || !scopeKey) return null
-
   const runMutation = async (
     kind: 'issue' | 'rotate' | 'revoke',
     generation: string,
@@ -217,10 +213,10 @@ export function CalendarSubscriptionCard() {
     try {
       const response =
         kind === 'issue'
-          ? await api.issueCalendarSubscription(generation, controller.signal)
+          ? await api.issueCalendarSubscription(generation, controller.signal, cohortId)
           : kind === 'rotate'
-            ? await api.rotateCalendarSubscription(generation, controller.signal)
-            : await api.revokeCalendarSubscription(generation, controller.signal)
+            ? await api.rotateCalendarSubscription(generation, controller.signal, cohortId)
+            : await api.revokeCalendarSubscription(generation, controller.signal, cohortId)
 
       if (
         controller.signal.aborted ||
@@ -306,7 +302,7 @@ export function CalendarSubscriptionCard() {
 
     const confirmed = await confirmAction({
       title: 'Replace calendar link?',
-      description: `Your current private calendar link for ${schoolName} will stop working right away. The new link is shown only once.`,
+      description: `Your current private calendar link for ${scopeName} will stop working right away. The new link is shown only once.`,
       note: DIALOG_PROVIDER_NOTE,
       confirmLabel: 'Replace link',
       icon: 'calendar',
@@ -333,7 +329,7 @@ export function CalendarSubscriptionCard() {
 
     const confirmed = await confirmAction({
       title: 'Revoke calendar link?',
-      description: `Your private calendar link for ${schoolName} will stop updating immediately.`,
+      description: `Your private calendar link for ${scopeName} will stop updating immediately.`,
       note: DIALOG_PROVIDER_NOTE,
       confirmLabel: 'Revoke link',
       tone: 'danger',
@@ -402,7 +398,7 @@ export function CalendarSubscriptionCard() {
     <section
       id="calendar-subscription"
       className="app-surface overflow-hidden"
-      aria-labelledby="profile-calendar-title"
+      aria-labelledby="calendar-subscription-title"
     >
       <div className="border-b border-line px-5 py-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -410,11 +406,11 @@ export function CalendarSubscriptionCard() {
             <Calendar className="h-4 w-4 text-ink-muted" aria-hidden="true" />
             <h2
               ref={headingRef}
-              id="profile-calendar-title"
+              id="calendar-subscription-title"
               tabIndex={-1}
               className="rounded-sm text-lg font-bold tracking-tight text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
             >
-              Private calendar
+              {heading}
             </h2>
           </div>
           {status?.available && (
@@ -424,7 +420,7 @@ export function CalendarSubscriptionCard() {
           )}
         </div>
         <p className="mt-1 text-sm leading-6 text-ink-secondary">
-          For <span className="font-medium text-ink">{schoolName}</span>. Subscribe in an external calendar app to see your due dates and schedule.
+          For <span className="font-medium text-ink">{scopeName}</span>. Subscribe in an external calendar app to see {summary}.
         </p>
       </div>
 
@@ -449,12 +445,12 @@ export function CalendarSubscriptionCard() {
           </div>
         ) : !status?.available ? (
           <p className="text-sm leading-6 text-ink-secondary">
-            Private calendar subscriptions aren’t available for {schoolName} right now.
+            Private calendar subscriptions aren’t available for {scopeName} right now.
           </p>
         ) : !status.active ? (
           <div className="space-y-4">
             <p className="text-sm leading-6 text-ink-secondary">
-              Create a private calendar link for your {schoolName} schedule. Keep this link private—anyone with it can view your due dates.
+              Keep this link private. Anyone with it can view the events in this calendar.
             </p>
             <div>
               <Button
@@ -502,7 +498,7 @@ export function CalendarSubscriptionCard() {
               </div>
             ) : (
               <p className="text-sm leading-6 text-ink-secondary">
-                Your private calendar link for {schoolName} is active. For security, the link isn’t shown again. If you need a new copy, replace it to stop the old link and create a new one.
+                Your private calendar link for {scopeName} is active. For security, the link isn’t shown again. If you need a new copy, replace it to stop the old link and create a new one.
               </p>
             )}
 

@@ -6,13 +6,15 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../../lib/api'
 import type { OfficeHour } from '../../types/api'
 import { CohortWorkspace } from './CohortWorkspace'
-const state = vi.hoisted(() => ({ admin: false, owner: false, schoolSlug: undefined as string | undefined, features: {} as Record<string, boolean> }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: state.admin, is_platform_owner: state.owner }, schoolSlug: state.schoolSlug, schoolFeatures: state.features }) }))
+const state = vi.hoisted(() => ({ admin: false, owner: false, role: undefined as string | undefined, schoolSlug: undefined as string | undefined, features: {} as Record<string, boolean> }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, role: state.role, is_staff: true, is_admin: state.admin, is_platform_owner: state.owner }, schoolSlug: state.schoolSlug, schoolFeatures: state.features }) }))
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => vi.fn() }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn() }) }))
 vi.mock('../../lib/api', () => ({ api: {
   getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
+  getCohortQuietWindow: async () => ({ data: { time_zone: 'America/Chicago', quiet_window: null } }),
+  getFeatureSettings: async () => ({ data: { defaults: { voice_dictation: true }, features: { voice_dictation: false } } }),
   getAttendanceSummary: vi.fn(async () => ({ data: { learners: [] }, error: null })),
   getChannels: async () => ({ data: { channels: [{ id: 21, cohort_id: 4, name: 'Class Chat', visibility: 'cohort' }, { id: 22, cohort_id: 5, name: 'Elsewhere', visibility: 'cohort' }] } }),
   getOfficeHours: vi.fn(async () => ({ data: { office_hours: [], upcoming: [] }, error: null })),
@@ -241,5 +243,27 @@ it.each([false, true])('hides email preview in a disabled school when platform o
     state.owner = false
     state.schoolSlug = undefined
     state.features = {}
+  }
+})
+
+it('renders both instructor settings panels without duplicate keys', async () => {
+  state.role = 'instructor'
+  state.schoolSlug = 'sample'
+  const errors = vi.spyOn(console, 'error')
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=settings'],
+  })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.textContent).toContain('Use a quiet window')
+    expect(container.textContent).toContain('Voice dictation')
+    expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('same key'), expect.anything())
+  } finally {
+    await act(async () => root.unmount())
+    errors.mockRestore()
+    state.role = undefined
+    state.schoolSlug = undefined
   }
 })

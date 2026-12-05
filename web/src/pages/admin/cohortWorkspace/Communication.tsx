@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { ArrowRight, MessageSquareText } from 'lucide-react'
 import { CohortEmailTimeline } from '../../../components/admin/cohortEmails/CohortEmailTimeline'
 import { CohortEmailSetupPanel } from '../../../components/admin/cohortEmails/CohortEmailSetupPanel'
@@ -34,6 +35,15 @@ export function Communication({
 }) {
   const [timelineVersion, setTimelineVersion] = useState(0)
   const [setupVersion, setSetupVersion] = useState(0)
+  const { hash } = useLocation()
+
+  useEffect(() => {
+    if (!cohortEmailEnabled || (hash !== '#email-timeline' && hash !== '#cohort-email-setup')) return
+
+    const target = document.getElementById(hash.slice(1))
+    target?.scrollIntoView?.()
+    target?.focus({ preventScroll: true })
+  }, [cohortEmailEnabled, hash])
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -98,9 +108,9 @@ export function Communication({
       )}
       {cohortEmailEnabled && (
         <div className="min-w-0 space-y-4 lg:col-span-2">
-          <CohortEmailTimeline key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} refreshKey={timelineVersion}
+          <CohortEmailTimeline key={`timeline-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} refreshKey={timelineVersion}
             onTemplateAdopted={() => setSetupVersion((version) => version + 1)} />
-          <CohortEmailSetupPanel key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
+          <CohortEmailSetupPanel key={`setup-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
             refreshKey={setupVersion} onDraftSaved={() => setTimelineVersion((version) => version + 1)} />
         </div>
       )}

@@ -111,7 +111,7 @@ class ClassTemplateCohortSetup
     snapshot = {
       "source" => { "template_key" => @template.template_key, "version" => @template.version, "name" => @template.name },
       "time_zone" => @zone, "dates" => dates.merge("end_date" => end_date),
-      "applied_defaults" => @defaults.except("sessions", "meetings").merge("phases" => phases, "module_start_dates" => schedules),
+      "applied_defaults" => @defaults.except("sessions", "meetings", "checklist").merge("phases" => phases, "module_start_dates" => schedules),
       "confirmed_staff" => roster.transform_values(&:id),
       "meetings" => meetings, "setup_needed" => @needed
     }

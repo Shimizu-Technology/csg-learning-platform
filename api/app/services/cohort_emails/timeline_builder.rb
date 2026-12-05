@@ -59,12 +59,22 @@ module CohortEmails
 
     def fingerprint
       @fingerprint ||= digest([ @cohort.id, activation_version, latest_revision&.id, @cohort.start_date, @cohort.end_date, @phases, snapshot_entries, errors,
-        entries.map { |entry| entry.fetch(:warnings) } ])
+        entries.map { |entry| entry.values_at(:warnings, :send_projections) } ])
     end
 
     def timing_warning?
       entries.any? do |entry|
         entry[:warnings].any? { |warning| TimelineWindowReview::REVIEWABLE_WARNING_CODES.include?(warning[:code]) }
+      end
+    end
+
+    def required_timing_issues
+      entries.count do |entry|
+        next false unless entry.fetch(:warnings).any? { |warning| warning[:code] == "no_eligible_tick" }
+
+        rules = entry.fetch(:snapshot).fetch(:rules)
+        rules["category"] == "required_logistics" ||
+          rules.fetch("variants").any? { |variant| variant["category"] == "required_logistics" }
       end
     end
 
@@ -75,6 +85,11 @@ module CohortEmails
         @versions.none? { |entry| entry[:template] && entry[:template].rules.dig("trigger", "kind") != "manual" }
       result << issue("schedule", "archived_cohort", "Archived cohorts cannot approve email.") if @cohort.archived?
       result.uniq
+    end
+
+    def signers_ready?
+      entries
+      !@missing_signer
     end
 
     def snapshot_entries = entries.filter_map { |entry| entry[:snapshot] }
@@ -148,8 +163,8 @@ module CohortEmails
       estimate, learners = @audience.estimate(rules, pending_allowed: rules.dig("audience", "include_pending_students"))
       recipient_local = rules.fetch("recipient_local_send_window") && rules.dig("audience", "students")
       session = bound_session(trigger["phase_key"])
-      warnings = @window_review.warnings(target, cutoff, learners, staff_count: estimate.fetch(:staff),
-        recipient_local:, session_at: session&.starts_at)
+      send_projections, warnings = @window_review.projections(target, cutoff, learners, staff_count: estimate.fetch(:staff),
+        recipient_local:, session_at: session&.starts_at, phase_start: @phases.dig(trigger["phase_key"], :start_date))
       inputs = {
         template_version_id: template.id, rules: rules, target_date: target, cutoff_date: cutoff,
         school_time_zone: @school_zone, send_window: @window, quiet_window: @cohort.settings["quiet_window"],
@@ -165,7 +180,7 @@ module CohortEmails
       {
         key: key, template: template_data(template, compare: @admin), newer_template: newer_template(template),
         audience: estimate, trigger: trigger, cutoff: cutoff, date: target, recipient_local: recipient_local,
-        warnings: warnings, category: rules["category"], variants: rules.fetch("variants").pluck("key"), snapshot: snapshot
+        warnings: warnings, send_projections: send_projections, category: rules["category"], variants: rules.fetch("variants").pluck("key"), snapshot: snapshot
       }
     rescue Preview::Unavailable => error
       @errors << issue(path, error.code, error.message)
@@ -196,6 +211,7 @@ module CohortEmails
       @signers ||= {}
       roles = role_keys.map { |role| @signers[role] ||= @signer_resolver.resolve([ role ]).first }
       if (signer_issue = @signers.dig(key, :issue))
+        @missing_signer = true
         message = signer_issue[:code] == "unavailable_signer" ? "Signer is unavailable." : signer_issue[:message]
         @errors << issue(path, signer_issue[:code], message)
       end
@@ -204,6 +220,7 @@ module CohortEmails
         if !rules.dig("fields", field).present? && (role_key || SchoolDefaults::ROLE_ALIASES.key?(field))
           attribute = field.end_with?("title") ? :title : :name
           unless @signers.dig(role_key, :signature, attribute).present?
+            @missing_signer = true
             @errors << issue(path, "unresolved_field", "Set a signer value or an explicit fallback for {#{field}}.")
           end
         end

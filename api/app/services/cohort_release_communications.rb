@@ -293,14 +293,12 @@ class CohortReleaseCommunications
       lessons_by_future_date = Hash.new { |h, k| h[k] = [] }
 
       progress.lessons.each do |lesson|
-        ma = progress.content.module_assignments[lesson.module_id]
-        la = progress.content.lesson_assignments[lesson.id]
-        unlock_on = lesson.assigned_unlock_date(@cohort, ma, la, zone: @zone)
+        unlock_on = progress.scheduled_on(lesson)
         next unless unlock_on && unlock_on > @today
         next if progress.plan && !progress.required?(lesson)
         next if enrollment.access_expires_at.present? && enrollment.access_expires_at <= scheduled_time_on(unlock_on)
         next if claimed_lesson_keys.include?(DailyUnlockNotifications.claim_key(enrollment.id, lesson.id))
-        next unless LessonReadAccess.readable?(enrollment, lesson, ma, la, on: unlock_on, zone: @zone)
+        next unless progress.readable?(lesson, on: unlock_on)
 
         lessons_by_future_date[unlock_on] << lesson
       end
@@ -352,12 +350,13 @@ class CohortReleaseCommunications
     modules_by_id = modules.index_by(&:id)
     by_date = Hash.new { |h, k| h[k] = [] }
 
+    release_dates = CohortLearningDateLookup.releases_for_cohort(@cohort)
     assigned_modules.each do |mod|
       mod.lessons.each do |lesson|
         next if lesson.archived?
 
         lesson.association(:curriculum_module).target = mod
-        unlock_on = lesson.unlock_date(@cohort)
+        unlock_on = lesson.unlock_date(@cohort, release_dates: release_dates)
         next unless unlock_on && unlock_on >= @today
 
         by_date[unlock_on] << lesson

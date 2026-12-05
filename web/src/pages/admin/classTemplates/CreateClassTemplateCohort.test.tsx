@@ -24,7 +24,7 @@ const library: components['schemas']['ClassTemplateLibrary'] = {
       course_delivery: 'program', require_end_date: false, end: null,
       date_inputs: [{ key: 'orientation', label: 'Orientation', required: true }],
       roles: [{ key: 'teacher', label: 'Lead instructor', required: true }],
-      modules: [], phases: [], chat: [], sessions: [], meetings: null, attendance: {}, reminders: {}, checklist: [],
+      modules: [], phases: [], chat: [], sessions: [], meetings: null, attendance: {}, reminders: {},
     },
   }],
 }

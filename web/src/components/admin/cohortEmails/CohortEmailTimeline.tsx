@@ -4,6 +4,7 @@ import { api } from '../../../lib/api'
 import { COHORT_EMAIL_PROGRESS_FILTER_LABELS, humanize } from '../../../lib/glossary'
 import type { components } from '../../../types/api.generated'
 import { Button } from '../../ui/Button'
+import { sendTimeLabel } from './sendTiming'
 
 type Timeline = components['schemas']['CohortEmailTimeline']
 type Entry = Timeline['entries'][number]
@@ -69,12 +70,15 @@ function warningLabel(warning: Entry['warnings'][number], schoolZone: string) {
     case 'date_shift':
       return `${warning.count} in ${warning.zone} · ${dateLabel(warning.recipient_date)} locally · ${dateLabel(warning.school_date)} at school`
     case 'recipient_before_session':
-    case 'recipient_at_or_after_session': {
-      const timing = warning.code === 'recipient_before_session' ? 'before the session starts' : 'at or after the session starts'
-      return `${warning.count} in ${warning.zone} · The local send is ${timing}. Recipient send at ${timeLabel(warning.recipient_send_at, warning.zone)} local time, school send at ${timeLabel(warning.school_send_at, schoolZone)} and session start at ${timeLabel(warning.session_at, schoolZone)} school time.`
+    case 'recipient_at_or_after_session':
+    case 'recipient_before_phase':
+    case 'recipient_at_or_after_phase': {
+      const anchor = warning.code.endsWith('_phase') ? 'phase' : 'session'
+      const timing = warning.code.startsWith('recipient_before_') ? `before the ${anchor} starts` : `at or after the ${anchor} starts`
+      return `${warning.count} in ${warning.zone} · The local send is ${timing}. Recipient send at ${timeLabel(warning.recipient_send_at, warning.zone)} local time, school send at ${timeLabel(warning.school_send_at, schoolZone)} and ${anchor} start at ${timeLabel(warning.session_at, schoolZone)} school time.`
     }
     case 'no_eligible_tick':
-      return `No eligible time in ${warning.zone} before the cutoff.`
+      return `No eligible send time in ${warning.zone}${warning.count ? ` for ${warning.count} ${warning.count === 1 ? 'recipient' : 'recipients'}` : ''}.`
   }
 }
 
@@ -182,11 +186,13 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
   }
 
   if (hidden) return null
-  const timingWarning = timeline?.entries.some(({ warnings }) => warnings.some(({ code }) => code !== 'no_eligible_tick'))
+  const timingWarnings = timeline?.entries.flatMap(({ warnings }) => warnings) ?? []
+  const timingWarning = timingWarnings.some(({ code }) => code !== 'no_eligible_tick')
+  const hasUnreachableWindow = timingWarnings.some(({ code }) => code === 'no_eligible_tick')
   const approval = timeline?.last_approval
 
   return (
-    <section aria-labelledby="email-timeline-heading" className="app-surface min-w-0 space-y-5 p-5 sm:p-6">
+    <section id="email-timeline" tabIndex={-1} aria-labelledby="email-timeline-heading" className="app-surface min-w-0 scroll-mt-20 space-y-5 p-5 sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <CalendarClock className="mt-1 size-5 shrink-0 text-ink-secondary" aria-hidden="true" />
@@ -273,6 +279,16 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
                   {Boolean(entry.variants?.length) && ` · Variants ${entry.variants?.join(', ')}`}
                 </dd></div>
               </dl>}
+              {Boolean(entry.send_projections?.some(({ send_at }) => send_at)) && <details className="text-sm text-ink-secondary">
+                <summary className="min-h-11 cursor-pointer py-3 font-semibold text-ink">Projected send times</summary>
+                <ul className="space-y-2 py-2">
+                  {entry.send_projections?.map(({ zone, count, send_at }) => send_at && <li className="break-words" key={zone}>
+                    <span className="font-semibold text-ink">{zone} · {count} {count === 1 ? 'recipient' : 'recipients'}</span>
+                    <p><time dateTime={send_at}>{sendTimeLabel(send_at, zone)}</time> local</p>
+                    {zone !== timeline.school_time_zone && <p><time dateTime={send_at}>{sendTimeLabel(send_at, timeline.school_time_zone)}</time> at school</p>}
+                  </li>)}
+                </ul>
+              </details>}
               {entry.warnings.map((warning) => <p key={`${warning.code}:${warning.zone}`} className="rounded-xl bg-surface-sunken p-3 text-sm text-ink-secondary">
                 {warningLabel(warning, timeline.school_time_zone)}
               </p>)}
@@ -302,6 +318,9 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
             Revision {approval.revision} approved {approvalFormat.format(new Date(approval.approved_at))}
           </p>}
           {canEdit && timeline.can_approve && <>
+            {hasUnreachableWindow && <p className="text-sm text-ink-secondary">
+              Review the send windows above. Some zones have no eligible send time under the current rules.
+            </p>}
             {timingWarning && <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-ink">
               <input type="checkbox" checked={acknowledged === timeline.draft_fingerprint} onChange={(event) => setAcknowledged(event.target.checked ? timeline.draft_fingerprint : null)} />
               I reviewed how recipient time zones affect delivery timing.

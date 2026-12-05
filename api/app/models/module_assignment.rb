@@ -25,9 +25,10 @@ class ModuleAssignment < ApplicationRecord
       previous.assign_attributes(unlocked: unlocked_in_database, unlock_date_override: unlock_date_override_in_database)
       # A date edit can release a later lesson even when the module is already open.
       dates = [ LearningCalendar.today(school_id: enrollment[:school_id]), enrollment.read_cutoff_date ].compact.uniq
+      release_dates = CohortLearningDateLookup.releases_for_cohort(enrollment.cohort)
       newly_available = dates.any? do |date|
         (accessible?(on: date) && !previous.accessible?(on: date)) || curriculum_module.lessons.any? do |lesson|
-          lesson.available?(enrollment.cohort, self, on: date) && !lesson.available?(enrollment.cohort, previous, on: date)
+          lesson.available?(enrollment.cohort, self, on: date, release_dates: release_dates) && !lesson.available?(enrollment.cohort, previous, on: date, release_dates: release_dates)
         end
       end
       self.availability_changed_at = newly_available ? Time.current : (availability_changed_at || updated_at_in_database)
@@ -56,16 +57,17 @@ class ModuleAssignment < ApplicationRecord
     start_date.present? && on >= start_date
   end
 
-  def available_for?(cohort, on: LearningCalendar.today(school_id: cohort[:school_id]))
-    return false unless accessible?(cohort, on: on)
-    return true if curriculum_module.lessons.empty?
+  def available_for?(cohort, on: LearningCalendar.today(school_id: cohort[:school_id]), release_dates: nil)
+    return accessible?(cohort, on: on) if curriculum_module.lessons.empty?
 
-    curriculum_module.lessons.any? { |lesson| lesson.available?(cohort, self, on: on) }
+    release_dates ||= CohortLearningDateLookup.releases_for_cohort(cohort)
+    curriculum_module.lessons.any? { |lesson| lesson.available?(cohort, self, on: on, release_dates: release_dates) }
   end
 
-  def next_unlock_date(cohort)
+  def next_unlock_date(cohort, release_dates: nil)
     return nil if curriculum_module.lessons.empty?
 
-    curriculum_module.lessons.map { |lesson| lesson.unlock_date(cohort, self) }.min
+    release_dates ||= CohortLearningDateLookup.releases_for_cohort(cohort)
+    curriculum_module.lessons.map { |lesson| lesson.unlock_date(cohort, self, release_dates: release_dates) }.min
   end
 end

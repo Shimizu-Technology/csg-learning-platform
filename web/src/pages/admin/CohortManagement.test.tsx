@@ -130,3 +130,37 @@ it.each([true, false])('shows the appropriate cohort actions with class template
       : statuses.map(status => ['Clone cohort', `Clone Example ${status}`]),
   )
 })
+
+it.each([
+  ['Start from a class template', 'pointer'],
+  ['Start from a class template', 'keyboard'],
+  ['Copy cohort setup', 'pointer'],
+  ['Copy cohort setup', 'keyboard'],
+  ['Example active', 'pointer'],
+])('returns focus to %s after %s activation', async (label, inputMethod) => {
+  state.templatesEnabled = true
+  state.getCohorts.mockResolvedValue({ data: { cohorts } })
+  state.getClassTemplates.mockResolvedValueOnce({ data: { templates: [{ id: 42 }] } })
+  await render('/?create=true')
+
+  if (label === 'Example active') {
+    await act(async () => container.querySelector('summary')!.click())
+  }
+  const opener = [...container.querySelectorAll('button')].find(button => button.textContent === label)!
+  if (inputMethod === 'keyboard') opener.focus()
+  else expect(document.activeElement).not.toBe(opener)
+
+  // jsdom does not synthesize a click from Enter. Dispatch the click a keyboard
+  // activation produces, or a pointer click that leaves focus alone like WebKit.
+  await act(async () => opener.dispatchEvent(new MouseEvent('click', {
+    bubbles: true,
+    detail: inputMethod === 'keyboard' ? 0 : 1,
+  })))
+  const close = container.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label^="Close "]')!
+  close.focus()
+  expect(document.activeElement).toBe(close)
+  await act(async () => close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+
+  expect(container.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(opener)
+})

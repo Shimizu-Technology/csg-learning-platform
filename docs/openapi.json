@@ -1058,6 +1058,374 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/calendar_subscription": {
+      "get": {
+        "operationId": "getTeachingCalendarSubscription",
+        "summary": "Read the holder\u2019s teaching calendar subscription status",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current subscription status and generation",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionStatus"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires a current school admin or an assigned instructor in the selected school. Manages only the signed-in holder\u2019s link."
+      },
+      "post": {
+        "operationId": "issueTeachingCalendarSubscription",
+        "summary": "Issue a private teaching calendar link",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarSubscriptionGeneration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Current subscription status and generation with the private URL shown once",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Subscription unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription generation is stale",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires a current school admin or an assigned instructor in the selected school. Manages only the signed-in holder\u2019s link."
+      },
+      "delete": {
+        "operationId": "revokeTeachingCalendarSubscription",
+        "summary": "Revoke the private teaching calendar link",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarSubscriptionGeneration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current subscription status and generation",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Subscription unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription generation is stale",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires a current school admin or an assigned instructor in the selected school. Manages only the signed-in holder\u2019s link."
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/calendar_subscription/rotate": {
+      "post": {
+        "operationId": "rotateTeachingCalendarSubscription",
+        "summary": "Replace the private teaching calendar link",
+        "security": [
+          {
+            "calendarClerkBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Required when the account has multiple active schools.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarSubscriptionGeneration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Current subscription status and generation with the private URL shown once",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Subscription unavailable",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Subscription generation is stale",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CalendarPrivateCacheControl"
+              },
+              "Referrer-Policy": {
+                "$ref": "#/components/headers/CalendarNoReferrer"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/CalendarNosniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarSubscriptionError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires a current school admin or an assigned instructor in the selected school. Manages only the signed-in holder\u2019s link."
+      }
+    },
     "/api/v1/calendar/feed.ics": {
       "get": {
         "operationId": "getPrivateCalendarFeed",
@@ -10972,6 +11340,40 @@
           "body": {
             "type": "string",
             "description": "HTML-escaped body text with safe link markup."
+          },
+          "timing": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "send_at", "send_zone", "school_zone", "target_date", "cutoff_at", "school_fallback", "linked_lesson_access"],
+            "properties": {
+              "status": {
+                "enum": ["projected", "frozen", "awaiting_event"]
+              },
+              "send_at": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "send_zone": {
+                "type": "string"
+              },
+              "school_zone": {
+                "type": "string"
+              },
+              "target_date": {
+                "type": ["string", "null"],
+                "format": "date"
+              },
+              "cutoff_at": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "school_fallback": {
+                "type": "boolean"
+              },
+              "linked_lesson_access": {
+                "enum": ["open", "locked", null]
+              }
+            }
           },
           "signature": {
             "type": "object",
@@ -37118,8 +37520,7 @@
           "sessions",
           "meetings",
           "attendance",
-          "reminders",
-          "checklist"
+          "reminders"
         ],
         "properties": {
           "course_delivery": {
@@ -37408,24 +37809,6 @@
             "properties": {
               "learner_nudges": {
                 "type": "boolean"
-              }
-            }
-          },
-          "checklist": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "key",
-                "label"
-              ],
-              "properties": {
-                "key": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                }
               }
             }
           }
@@ -37808,6 +38191,87 @@
                 "type": "null"
               }
             ]
+          },
+          "email": {
+            "type": "object",
+            "description": "Present for template and copy setup when the school has switched on cohort email. Delivery follow-up counts are restricted to school admins.",
+            "required": [
+              "configured",
+              "sender_ready",
+              "reply_to_configured",
+              "schedule",
+              "review_blocked",
+              "required_timing_issues",
+              "personal_rules"
+            ],
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "signers_ready": {
+                "type": "boolean"
+              },
+              "sender_ready": {
+                "type": "boolean"
+              },
+              "reply_to_configured": {
+                "type": "boolean"
+              },
+              "schedule": {
+                "type": "string",
+                "enum": [
+                  "needs_review",
+                  "approved",
+                  "needs_reapproval"
+                ]
+              },
+              "review_blocked": {
+                "type": "boolean"
+              },
+              "required_timing_issues": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "open_delivery_issues": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "personal_rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "name",
+                    "event",
+                    "offset_days",
+                    "recipient_local"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string",
+                      "enum": [
+                        "purchase_fulfillment",
+                        "first_course_open"
+                      ]
+                    },
+                    "offset_days": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "recipient_local": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           },
           "invitations": {
             "type": "object",
@@ -43346,6 +43810,19 @@
                     "type": "string"
                   }
                 },
+                "send_projections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["zone", "count", "send_at", "cutoff_at"],
+                    "properties": {
+                      "zone": { "type": "string" },
+                      "count": { "type": "integer" },
+                      "send_at": { "type": ["string", "null"], "format": "date-time" },
+                      "cutoff_at": { "type": ["string", "null"], "format": "date-time" }
+                    }
+                  }
+                },
                 "warnings": {
                   "type": "array",
                   "items": {
@@ -43357,6 +43834,8 @@
                           "date_shift",
                           "recipient_before_session",
                           "recipient_at_or_after_session",
+                          "recipient_before_phase",
+                          "recipient_at_or_after_phase",
                           "no_eligible_tick"
                         ]
                       },

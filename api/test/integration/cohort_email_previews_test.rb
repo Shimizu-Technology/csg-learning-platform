@@ -104,6 +104,55 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "Guam preview shows the locked Chicago lesson and keeps the saved plan after a profile edit" do
+    @cohort.update!(start_date: Date.new(2027, 3, 15))
+    @learner.update!(time_zone: "Pacific/Guam")
+    lesson = add_lesson(@mod, "Monday lesson")
+    copy = template("monday", body: "Read {first_lesson_link}", rules: {
+      "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 }
+    })
+    window = { "weekdays" => %w[monday], "start_minute" => 540, "end_minute" => 600 }
+    @config.update!(send_window_override: window, sequence_overrides: { "mode" => "custom", "entries" => [
+      { "key" => "monday", "template_key" => copy.template_key, "template_version_id" => copy.id, "variant_overrides" => {} }
+    ], "omitted_keys" => [] })
+    occurrence_attributes = {
+      school: @school, cohort: @cohort, source_kind: "fixed_schedule", source_key: "monday", activation_version: 0,
+      template_key: copy.template_key, sequence_entry_key: "monday", template_version: copy, state: "planned",
+      message_snapshot: { "school_time_zone" => @school.time_zone, "rules" => copy.rules, "send_window" => window }
+    }
+    key_ring = CohortEmails::RecipientKey.new({ current: "test", keys: { test: "f0" * 32 } }.to_json)
+
+    travel_to Time.utc(2027, 3, 13, 5) do
+      preview(entry_key: "monday", template_key: nil)
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+      assert_equal "projected", payload.dig("timing", "status")
+      assert_equal "locked", payload.dig("timing", "linked_lesson_access")
+      assert_includes payload.fetch("body"), "/lessons/#{lesson.id}?"
+      assert_equal "2027-03-14T23:00:00Z", payload.dig("timing", "send_at")
+
+      intent = CohortEmailOccurrence.create!(**occurrence_attributes, occurrence_key: "first", anchor_date: @cohort.start_date)
+      planned = CohortEmailRecipientDelivery.plan_for_recipient!(occurrence: intent, recipient_user: @learner, learner: true, key_ring: key_ring)
+      @learner.update!(time_zone: "America/Chicago")
+      assert_no_difference "CohortEmailRecipientDelivery.count" do
+        assert_equal planned.id, CohortEmailRecipientDelivery.plan_for_recipient!(occurrence: intent, recipient_user: @learner,
+          learner: true, key_ring: key_ring).id
+      end
+      preview(entry_key: "monday", template_key: nil)
+      assert_response :ok
+      assert_equal "frozen", payload.dig("timing", "status")
+      assert_equal "Pacific/Guam", payload.dig("timing", "send_zone")
+      assert_equal "2027-03-14T23:00:00Z", payload.dig("timing", "send_at")
+      assert_equal "locked", payload.dig("timing", "linked_lesson_access")
+
+      later = CohortEmailOccurrence.create!(**occurrence_attributes, occurrence_key: "later", anchor_date: @cohort.start_date + 7)
+      future = CohortEmailRecipientDelivery.plan_for_recipient!(occurrence: later, recipient_user: @learner, learner: true, key_ring: key_ring)
+      assert_equal "America/Chicago", future.dispatch_timing.fetch("send_zone")
+      assert_equal Time.utc(2027, 3, 22, 14), future.next_eligible_at
+      assert_equal "Pacific/Guam", planned.reload.dispatch_timing.fetch("send_zone")
+    end
+  end
+
   test "schedule includes only published breaks for this cohort and school" do
     skip "Requires published skip-date storage from B1.01a" unless defined?(LearningSkipDate) && LearningSkipDate.table_exists?
 

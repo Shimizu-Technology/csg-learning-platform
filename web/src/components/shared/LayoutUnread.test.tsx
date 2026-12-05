@@ -26,7 +26,7 @@ vi.mock('../../lib/unread', async (original) => {
   const actual = await original<typeof import('../../lib/unread')>()
   return { ...actual, subscribeUnreadRefresh: (refresh: NonNullable<typeof fixture.refresh>) => { fixture.refresh = refresh; return actual.subscribeUnreadRefresh(refresh) } }
 })
-vi.mock('../../lib/api', () => ({ api: { getNotifications: () => fixture.notifications, getChannels: () => { fixture.channelCalls++; return fixture.channels }, getDirectConversations: () => { fixture.dmCalls++; return fixture.dms }, updatePresence: vi.fn() } }))
+vi.mock('../../lib/api', () => ({ api: { getPushConfig: vi.fn(), createPushSubscription: vi.fn(), getNotifications: () => fixture.notifications, getChannels: () => { fixture.channelCalls++; return fixture.channels }, getDirectConversations: () => { fixture.dmCalls++; return fixture.dms }, updatePresence: vi.fn() } }))
 vi.mock('../../lib/realtime', () => ({ subscribeToUserMessages: async (callback: typeof fixture.realtime) => { fixture.realtime = callback; return vi.fn() } }))
 vi.mock('./CommandPalette', () => ({ CommandPalette: () => null }))
 vi.mock('./CohortSwitcher', () => ({ CohortSwitcher: ({ compact, iconOnly }: { compact?: boolean; iconOnly?: boolean }) => <span data-cohort-switcher={compact ? 'phone' : iconOnly ? 'icon' : 'sidebar'} /> }))
@@ -137,6 +137,43 @@ function deferred<T>() {
   const promise = new Promise<T>((finish) => { resolve = finish })
   return { promise, resolve }
 }
+it.each(['within the deadline', 'after the deadline'])('refreshes an existing browser subscription only when found %s', async (timing) => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  const lookup = deferred<unknown>()
+  const getSubscription = vi.fn(() => lookup.promise)
+  vi.stubGlobal('PushManager', vi.fn())
+  vi.stubGlobal('Notification', { permission: 'granted' })
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { ready: Promise.resolve({ pushManager: { getSubscription } }) },
+  })
+  const getConfig = vi.mocked(api.getPushConfig).mockResolvedValue({
+    data: { configured: true, public_key: 'key', missing: [], web_push_notifications_enabled: true },
+    error: null,
+  })
+  const save = vi.mocked(api.createPushSubscription).mockResolvedValue({ data: null, error: null })
+  const payload = { endpoint: 'https://example.invalid/push', keys: { p256dh: 'public', auth: 'auth' } }
+  try {
+    await act(async () => root.render(<MemoryRouter><Layout /></MemoryRouter>))
+    expect(getConfig).not.toHaveBeenCalled()
+    expect(getSubscription).not.toHaveBeenCalled()
+    await act(async () => vi.advanceTimersByTimeAsync(50))
+    expect(getSubscription).toHaveBeenCalledTimes(1)
+
+    if (timing === 'after the deadline') await act(async () => vi.advanceTimersByTimeAsync(3000))
+    await act(async () => lookup.resolve({ options: {}, toJSON: () => payload }))
+
+    expect(getSubscription).toHaveBeenCalledTimes(1)
+    if (timing === 'within the deadline') expect(save).toHaveBeenCalledExactlyOnceWith(payload)
+    else expect(save).not.toHaveBeenCalled()
+  } finally {
+    getConfig.mockReset()
+    save.mockReset()
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+    vi.unstubAllGlobals()
+  }
+})
+
 const messageBadge = () => [...document.querySelectorAll('a[href="/messages"]')].at(-1)?.textContent?.replace(/\D/g, '')
 
 it.each(['channel', 'dm'] as const)('applies unrelated server truth during a %s Cable event and runs one trailing refresh', async (type) => {
