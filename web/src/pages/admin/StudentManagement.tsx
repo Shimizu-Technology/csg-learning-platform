@@ -52,8 +52,8 @@ function enrollmentLabel(enrollment: Pick<UserEnrollment, 'status' | 'cohort_sta
 }
 
 function AttentionBadge({ student }: { student: Student }) {
-  if (!student.needs_attention) return <span className="text-xs text-ink-muted">No support action</span>
-  return <Badge tone="warning" multiline>{student.status_label || 'Needs attention'}</Badge>
+  if (!student.needs_attention) return <span className="text-xs text-ink-muted md:whitespace-nowrap">No support action</span>
+  return <Badge tone="warning" multiline className="md:whitespace-nowrap">{student.status_label || 'Needs attention'}</Badge>
 }
 
 function PaceBadge({ pace, student, enrollment }: { pace: StudentPace | undefined; student: Student; enrollment: string }) {
@@ -467,7 +467,7 @@ export function StudentManagement() {
                                 <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Student</th>
                                 <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Progress</th>
                                 <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-ink-muted lg:table-cell">Last active</th>
-                                <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-ink-muted xl:table-cell">Last 7 days</th>
+                                <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-ink-muted 2xl:table-cell">Last 7 days</th>
                                 <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Pace</th>
                                 <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Attention</th>
                                 <th className="px-3 py-2.5"><span className="sr-only">Actions</span></th>
@@ -519,7 +519,7 @@ export function StudentManagement() {
                                   <td className="hidden px-4 py-3 lg:table-cell">
                                     <span className="whitespace-nowrap text-sm tabular-nums text-ink-muted">{formatLastActivity(student.last_activity_at)}</span>
                                   </td>
-                                  <td className="hidden px-4 py-3 xl:table-cell">
+                                  <td className="hidden px-4 py-3 2xl:table-cell">
                                     <p className="whitespace-nowrap text-sm tabular-nums text-ink-secondary">
                                       {student.submissions_this_week} {student.submissions_this_week === 1 ? 'submission' : 'submissions'}
                                     </p>

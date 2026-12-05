@@ -77,6 +77,13 @@ describe('student list keeps its search and filter in the URL', () => {
     expect(container.textContent).toContain('No pace target')
     expect(container.textContent).toContain('Redo open')
     expect(container.textContent).not.toContain('On track')
+    const last7Header = [...container.querySelectorAll('th')].find((th) => th.textContent === 'Last 7 days')
+    expect(last7Header?.classList.contains('2xl:table-cell')).toBe(true)
+    expect(last7Header?.classList.contains('xl:table-cell')).toBe(false)
+    const attentionBadge = [...container.querySelectorAll('td span')].find((el) => el.textContent === 'Redo open')
+    expect(attentionBadge?.classList.contains('md:whitespace-nowrap')).toBe(true)
+    const noSupportAction = [...container.querySelectorAll('td span')].find((el) => el.textContent === 'No support action')
+    expect(noSupportAction?.classList.contains('md:whitespace-nowrap')).toBe(true)
     const chip = [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
       .find((button) => button.textContent?.startsWith('Behind on planned work'))!
     act(() => chip.click())
