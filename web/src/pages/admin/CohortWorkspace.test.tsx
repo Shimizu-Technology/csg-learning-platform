@@ -6,13 +6,13 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '../../lib/api'
-import type { CohortDetail } from '../../types/api'
+import type { CohortDetail, CohortHome } from '../../types/api'
 import { CohortWorkspace } from './CohortWorkspace'
 
 const auth = vi.hoisted(() => ({ isAdmin: true }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_admin: auth.isAdmin } }) }))
 vi.mock('./CohortDetail', () => ({ CohortSettings: () => null }))
-vi.mock('../../components/admin/CohortEnrollment', () => ({ CohortEnrollment: () => null }))
+vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }))
 vi.mock('../../lib/realtime', () => ({ subscribeToStaffPresence: async () => () => {} }))
 
 const cohort = {
@@ -67,18 +67,117 @@ describe('cohort access roster', () => {
     expect(container.textContent).toContain('Ask an admin to resend')
   })
 
-  it('retries a failed invite from Students and shows delivery failure details', async () => {
-    vi.mocked(api.getCohort).mockResolvedValue({ data: { cohort: { ...cohort, students: [{ ...cohort.students[1], invite_delivery_status: 'failed', invite_last_error: 'Delivery rejected' }] } }, error: null })
-    const resend = vi.spyOn(api, 'resendInvite').mockResolvedValue({ data: { message: 'Invite queued', invitation: { status: 'queued', sent_at: null, error: null } }, error: null })
+  it.each([
+    { outcome: '503', status: 'failed', action: 'Resend', label: 'Invite email send unconfirmed' },
+    { outcome: 'success', status: 'sent', action: 'Send new invite', label: 'Invite email sent' },
+  ] as const)('refreshes checklist and roster from the cohort GET after $outcome', async ({ outcome, status, action, label }) => {
+    const success = outcome === 'success'
+    const now = new Date()
+    const expires = new Date(now.getTime() + 86_400_000).toISOString()
+    const original = {
+      ...cohort.students[1],
+      invite_state: success ? 'expired' as const : 'sent' as const,
+      invite_sent_at: '2020-01-01T00:00:00Z',
+      invite_expires_at: success ? '2020-01-31T00:00:00Z' : expires,
+    }
+    const refreshed = {
+      ...original,
+      invite_state: status,
+      invite_delivery_status: status,
+      invite_sent_at: success ? now.toISOString() : null,
+      invite_expires_at: success ? expires : null,
+    }
+    const getCohort = vi.mocked(api.getCohort)
+    getCohort
+      .mockResolvedValueOnce({ data: { cohort: { ...cohort, students: [original] } }, error: null })
+      .mockResolvedValue({ data: { cohort: { ...cohort, students: [refreshed] } }, error: null })
+    const resend = vi.spyOn(api, 'resendInvite').mockResolvedValue(success
+      ? { data: { message: 'School invitation sent', invitation: { status: 'sent', sent_at: now.toISOString(), error: null } }, error: null }
+      : { data: null, error: 'The school invitation could not be sent. Try again.', status: 503 })
     const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], { initialEntries: ['/admin/cohorts/4?tab=students'] })
     await act(async () => root.render(<RouterProvider router={router} />))
-    expect(container.textContent).toContain('Not delivered: Delivery rejected')
-    const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry invite')
-    expect(retry).toBeDefined()
-    await act(async () => retry!.click())
+    expect(container.textContent).toContain(success ? 'Invite link expired' : 'link works until')
+    await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === action)!.click())
     expect(resend).toHaveBeenCalledWith(11)
-    expect(container.textContent).toContain('Invite email queued')
-    expect(container.textContent).not.toContain('Not delivered: Delivery rejected')
+    expect(getCohort).toHaveBeenCalledTimes(2)
+    expect(container.textContent).toContain(success ? 'School invitation sent' : 'Could not confirm the invitation was sent.')
+    expect(container.textContent).toContain(label)
+    if (!success) expect(container.textContent).not.toContain('link works until')
+
+    await act(async () => { await router.navigate('/admin/cohorts/4') })
+    expect(container.textContent).toContain(`${label} (1)`)
+    expect(container.textContent).toContain(success ? 'Ready: Student access' : 'Needed: Student access')
+
+    await act(async () => { await router.navigate('/admin/cohorts/4?tab=students') })
+    expect(container.textContent).toContain(label)
+    expect(container.textContent).toContain(success ? 'link works until' : 'Retry invite')
+    expect(getCohort).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['single', 'bulk'])('refreshes home counts after %s enrollment', async (mode) => {
+    const ready = {
+      ...cohort.students[0],
+      enrollment_id: 3,
+      user_id: 12,
+      full_name: 'New enrollment',
+      email: 'new-enrollment@example.test',
+      invite_sent_at: null,
+      joined_at: null,
+      last_sign_in_at: null,
+    }
+    const home: CohortHome = {
+      cohort: { ...cohort, workspace_id: null },
+      upcoming_events: [],
+      recent_announcements: [],
+      counts: { active_students: 2, joined: 1, invited: 1, ungraded: 0, redos: 0, open_help: 0 },
+    }
+    vi.spyOn(api, 'getCohortHome')
+      .mockResolvedValueOnce({ data: { home }, error: null })
+      .mockResolvedValue({ data: { home: { ...home, counts: { ...home.counts!, active_students: 3, invited: 2 } } }, error: null })
+    vi.mocked(api.getCohort)
+      .mockResolvedValueOnce({ data: { cohort }, error: null })
+      .mockResolvedValue({ data: { cohort: { ...cohort, students: [...cohort.students, ready] } }, error: null })
+
+    const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], { initialEntries: ['/admin/cohorts/4'] })
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.textContent).toContain('1 joined cohort · 1 not yet joined')
+    await act(async () => { await router.navigate('/admin/cohorts/4?tab=students') })
+    const button = (label: string) => [...container.querySelectorAll('button')].find(control => control.textContent === label)!
+    if (mode === 'single') {
+      vi.spyOn(api, 'createUser').mockResolvedValue({ data: { user: { id: ready.user_id } } as Awaited<ReturnType<typeof api.createUser>>['data'], error: null })
+      const enroll = vi.spyOn(api, 'createEnrollment').mockResolvedValue({ data: null, error: null, status: 201 })
+      await act(async () => button('Add student').click())
+      const email = container.querySelector<HTMLInputElement>('#add-student-email')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(email, ready.email)
+        email.dispatchEvent(new Event('input', { bubbles: true }))
+        email.form!.querySelector<HTMLInputElement>('[type="checkbox"]')!.click()
+      })
+      await act(async () => email.form!.requestSubmit())
+      expect(enroll).toHaveBeenCalledWith(cohort.id, ready.user_id, false)
+    } else {
+      const enroll = vi.spyOn(api, 'bulkEnroll').mockResolvedValue({
+        data: { results: [{ row: 1, email: ready.email, user_id: ready.user_id, status: 'enrolled' }] },
+        error: null,
+      })
+      const emails = container.querySelector('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(emails, ready.email)
+        emails.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => button('Preview students').click())
+      await act(async () => {
+        emails.closest('details')!.querySelector<HTMLInputElement>('[type="checkbox"]')!.click()
+      })
+      await act(async () => button('Add 1 students').click())
+      expect(enroll).toHaveBeenCalledWith(cohort.id, [expect.objectContaining({ email: ready.email })], false, expect.any(Function), undefined)
+    }
+    expect(container.textContent).toContain('New enrollment')
+    expect(container.textContent).toContain('Account access ready')
+    expect(container.textContent).toContain('No invite email recorded')
+    await act(async () => { await router.navigate('/admin/cohorts/4') })
+    expect(container.textContent).toContain('1 joined cohort · 2 not yet joined')
+    expect(container.textContent).toContain('Accounts ready (2 of 3)')
   })
 
   it('shows load errors and retries the cohort without a blank page', async () => {

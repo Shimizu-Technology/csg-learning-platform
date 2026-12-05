@@ -1,5 +1,5 @@
 import { CohortDictationSetting } from './cohortSettings/CohortDictationSetting'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { CohortAttendance } from '../../components/attendance/CohortAttendance'
 import { Eye, Settings2, Users } from 'lucide-react'
 import { useParams } from 'react-router-dom'
@@ -51,6 +51,7 @@ export function CohortWorkspace() {
 
 function Workspace({ cohortId }: { cohortId: number }) {
   const workspace = useCohortWorkspace({ cohortId })
+  const cohortRefresh = useRef(0)
   const [scheduleRevision, setScheduleRevision] = useState(0)
   const [meetingsRevision, setMeetingsRevision] = useState(0)
   const [meetingsSetupPending, setMeetingsSetupPending] = useState(false)
@@ -87,6 +88,23 @@ function Workspace({ cohortId }: { cohortId: number }) {
     loadInsights,
     activeStudents,
   } = workspace
+  async function refreshCohort() {
+    const request = ++cohortRefresh.current
+    try {
+      const result = await api.getCohort(cohortId)
+      if (!result.data || result.error || result.fromCache) return false
+      if (request === cohortRefresh.current) setCohort(result.data.cohort)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function enrollmentSaved() {
+    retryHome()
+    return refreshCohort()
+  }
+
   if (noAccess) return <NoAccess />
   if (loading) return <LoadingSpinner message="Loading cohort…" />
   if (!cohort || error)
@@ -241,11 +259,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
                 cohortId={cohort.id}
                 seatLimit={cohort.seat_limit}
                 seatsTaken={cohort.seats_taken}
-                onSaved={() => {
-                  void api.getCohort(cohort.id).then((r) => {
-                    if (r.data) setCohort(r.data.cohort)
-                  })
-                }}
+                onSaved={enrollmentSaved}
               />
             )}
             {user?.is_admin && (
@@ -253,14 +267,10 @@ function Workspace({ cohortId }: { cohortId: number }) {
                 cohortId={cohort.id}
                 seatLimit={cohort.seat_limit}
                 seatsTaken={cohort.seats_taken}
-                onSaved={() =>
-                  api.getCohort(cohort.id).then((result) => {
-                    if (result.data) setCohort(result.data.cohort)
-                  })
-                }
+                onSaved={enrollmentSaved}
               />
             )}
-            <Students key={cohort.id} cohort={cohort} />
+            <Students key={cohort.id} cohort={cohort} refreshCohort={refreshCohort} />
           </>
         )}
         {activeTab === 'learning' && <Learning cohort={cohort} isAdmin={Boolean(user?.is_admin)} />}

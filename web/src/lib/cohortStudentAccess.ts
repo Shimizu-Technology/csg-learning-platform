@@ -5,7 +5,7 @@ export const NOT_YET_JOINED = 'Not yet joined'
 
 export function cohortStudentAccess(student: InviteFields) {
   const accountReady = student.invite_pending === false
-  // Acceptance describes access. A recorded send is separate evidence of email delivery.
+  // Acceptance describes access. A recorded send is separate evidence that the email was sent.
   const delivery = student.invite_delivery_status === 'accepted'
     ? student.invite_sent_at ? 'sent' : 'unrecorded'
     : student.invite_delivery_status ?? 'unrecorded'
@@ -16,7 +16,7 @@ export function cohortStudentAccess(student: InviteFields) {
     unrecorded: 'No invite email recorded',
     queued: 'Invite email queued',
     sent: 'Invite email sent',
-    failed: 'Invite email failed',
+    failed: student.invite_last_error ? 'Invite email failed' : 'Invite email send unconfirmed',
     expired: 'Invite link expired',
   }
 
@@ -31,7 +31,9 @@ export function cohortStudentAccess(student: InviteFields) {
     state,
     emailLabel: labels[state],
     tone: invite.tone,
-    detail: accountReady || state === 'unrecorded' ? null : invite.detail,
+    detail: accountReady || state === 'unrecorded' ? null
+      : state === 'failed' && !student.invite_last_error ? 'No send was confirmed for this attempt. You can retry the invite.'
+      : invite.detail,
     actionLabel: accountReady ? null : invite.actionLabel,
   }
 }

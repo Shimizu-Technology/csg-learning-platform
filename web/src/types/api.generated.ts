@@ -15137,7 +15137,7 @@ export interface components {
                     invite_last_error: string | null;
                     /** @description Whether school membership or legacy app account access is pending. */
                     invite_pending: boolean;
-                    /** @description Recorded invitation email delivery status. Legacy accepted status describes account acceptance; use invite_sent_at for evidence of a send. */
+                    /** @description Invitation status. Accepted describes ready account access. Use invite_sent_at for evidence of a recorded send. */
                     invite_delivery_status: string | null;
                     invite_state: string;
                     module_assignments: {

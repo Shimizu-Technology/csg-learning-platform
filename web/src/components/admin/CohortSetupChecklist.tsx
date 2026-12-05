@@ -57,7 +57,7 @@ function LegacyCohortSetupChecklist({ cohort }: { cohort: CohortDetail }) {
     : `Accounts ready (${accountsReady} of ${totalStudents}) · ${JOINED_COHORT} (${joined}) · ${NOT_YET_JOINED} (${totalStudents - joined}). ${emailSummary}.`
   let accessActionLabel = 'View students'
   if (totalStudents === 0) accessActionLabel = 'Add students'
-  else if (access.some((student) => !student.accountReady && (student.state === 'failed' || student.actionLabel === 'Retry invite'))) accessActionLabel = 'Retry failed invites'
+  else if (access.some((student) => !student.accountReady && (student.state === 'failed' || student.actionLabel === 'Retry invite'))) accessActionLabel = 'Retry invitations'
   else if (access.some((student) => student.state === 'expired')) accessActionLabel = 'Resend expired invites'
   else if (access.some((student) => student.actionLabel === 'Send invite')) accessActionLabel = 'Send invitations'
 

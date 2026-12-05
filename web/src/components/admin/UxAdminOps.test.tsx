@@ -401,14 +401,14 @@ describe('UX Wave D admin ops components', () => {
         <MemoryRouter>
           <CohortSetupChecklist
             cohort={makeCohort([
-              { enrollment_id: 1, user_id: 10, full_name: 'Uninvited Learner', email: 'u@example.com', last_sign_in_at: null, invited_at: null, invite_pending: false, invite_delivery_status: 'not_sent' },
+              { enrollment_id: 1, user_id: 10, full_name: 'Uninvited Learner', email: 'u@example.com', last_sign_in_at: null, invited_at: null, invite_pending: false, invite_delivery_status: 'accepted' },
             ]) as unknown as CohortDetail}
           />
         </MemoryRouter>,
       )
     })
     expect(container.textContent).toContain('Ready: Student access')
-    expect(container.textContent).toContain('Accounts ready (1 of 1) · Joined cohort (0) · Not yet joined (1). Invite email not sent (1).')
+    expect(container.textContent).toContain('Accounts ready (1 of 1) · Joined cohort (0) · Not yet joined (1). No invite email recorded (1).')
 
     // 3. Pending invite awaiting sign-in -> ready with pending summary
     await act(async () => {
@@ -454,8 +454,8 @@ describe('UX Wave D admin ops components', () => {
       )
     })
     expect(container.textContent).toContain('Needed: Student access')
-    expect(container.textContent).toContain('Invite email failed (1)')
-    expect(container.textContent).toContain('Retry failed invites')
+    expect(container.textContent).toContain('Invite email send unconfirmed (1)')
+    expect(container.textContent).toContain('Retry invitations')
 
     // 4b. Expired invite -> needed with resend CTA (never marked ready)
     await act(async () => {
@@ -480,14 +480,14 @@ describe('UX Wave D admin ops components', () => {
           <CohortSetupChecklist
             cohort={makeCohort([
               { enrollment_id: 1, user_id: 10, full_name: 'A', email: 'a@example.com', last_sign_in_at: '2026-11-24T01:00:00Z', invited_at: '2026-11-23T00:00:00Z', invite_pending: false, invite_delivery_status: 'accepted' },
-              { enrollment_id: 2, user_id: 11, joined_at: '2026-11-24T02:00:00Z', full_name: 'B', email: 'b@example.com', last_sign_in_at: '2026-11-24T02:00:00Z', invited_at: '2026-11-23T00:00:00Z', invite_pending: false, invite_delivery_status: 'accepted' },
+              { enrollment_id: 2, user_id: 11, joined_at: '2026-11-24T02:00:00Z', full_name: 'B', email: 'b@example.com', last_sign_in_at: '2026-11-24T02:00:00Z', invited_at: '2026-11-23T00:00:00Z', invite_pending: false, invite_delivery_status: 'accepted', invite_sent_at: '2026-11-23T00:00:00Z' },
             ]) as unknown as CohortDetail}
           />
         </MemoryRouter>,
       )
     })
     expect(container.textContent).toContain('Ready: Student access')
-    expect(container.textContent).toContain('Accounts ready (2 of 2) · Joined cohort (1) · Not yet joined (1). No invite email recorded (2).')
+    expect(container.textContent).toContain('Accounts ready (2 of 2) · Joined cohort (1) · Not yet joined (1). No invite email recorded (1) · Invite email sent (1).')
     expect(container.textContent).toContain('View students')
   })
 

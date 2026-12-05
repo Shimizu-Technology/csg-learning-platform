@@ -35,13 +35,12 @@ export type RosterFilter = (typeof ROSTER_FILTERS)[number]
 
 export const ROSTER_URL = { access: urlParsers.oneOf(ROSTER_FILTERS, 'all') }
 
-export function Students({ cohort }: { cohort: CohortDetail }) {
+export function Students({ cohort, refreshCohort }: { cohort: CohortDetail; refreshCohort: () => Promise<boolean> }) {
   const { user } = useAuthContext()
   const now = usePresenceNow()
   const [seen, setSeen] = useState<Record<number, string>>({})
   const [inviteBusy, setInviteBusy] = useState<number | null>(null)
   const [inviteMessage, setInviteMessage] = useState('')
-  const [inviteUpdates, setInviteUpdates] = useState<Record<number, Partial<CohortDetail['students'][number]>>>({})
   useEffect(() => {
     let active = true
     let unsubscribe: (() => void) | undefined
@@ -63,28 +62,12 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
     setInviteMessage('')
     try {
       const result = await api.resendInvite(userId)
-      if (result.error || !result.data) {
-        const email = cohort.students.find((student) => student.user_id === userId)?.email
-        setInviteMessage(
-          `${email ? `Could not send the invitation to ${email}` : 'Could not send the invitation'}: ${result.error || 'try again.'}`,
-        )
-        return
-      }
-      const invitation = result.data.invitation
-      setInviteUpdates((current) => ({
-        ...current,
-        [userId]: {
-          invite_state: undefined,
-          invite_delivery_status: invitation.status as CohortDetail['students'][number]['invite_delivery_status'],
-          invite_sent_at: invitation.sent_at,
-          invite_expires_at: undefined,
-          invite_last_error: invitation.error,
-        },
-      }))
-      setInviteMessage(result.data.message)
+      setInviteMessage(result.data?.message || 'Could not confirm the invitation was sent. Check the student’s invite status before retrying.')
     } catch {
-      setInviteMessage('Could not send invitation. Try again.')
+      setInviteMessage('Could not confirm the invitation was sent. Check the student’s invite status before retrying.')
     } finally {
+      const refreshed = await refreshCohort()
+      if (!refreshed) setInviteMessage((message) => `${message} Could not refresh invite status.`)
       setInviteBusy(null)
     }
   }
@@ -266,8 +249,7 @@ export function Students({ cohort }: { cohort: CohortDetail }) {
         {inviteMessage}
       </p>
       <div className="divide-y divide-line">
-        {visible.map((original) => {
-          const student = { ...original, ...inviteUpdates[original.user_id] }
+        {visible.map((student) => {
           const invite = cohortStudentAccess(student)
           const lastSeen = seen[student.user_id] || student.last_seen_at
           const githubStatus = status(student.user_id)

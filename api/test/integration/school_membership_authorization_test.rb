@@ -614,7 +614,12 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       get "/api/v1/cohorts/#{cohort.id}", headers: headers
       assert_response :ok
       students = body.dig("cohort", "students").index_by { |row| row.fetch("email") }
-      assert_equal [ false, "not_sent", nil ], students.fetch(existing.email).values_at("invite_pending", "invite_delivery_status", "joined_at")
+      ready = students.fetch(existing.email)
+      assert_equal [ false, "accepted", "accepted", nil, nil, nil ],
+        ready.values_at("invite_pending", "invite_delivery_status", "invite_state", "invite_sent_at", "joined_at", "last_sign_in_at")
+      # StaffAccessScreen in installed native builds uses this expression for admins.
+      native_resend = !ready["last_sign_in_at"] && (ready["invite_pending"] || ready["invite_delivery_status"].in?(%w[failed not_sent]))
+      refute native_resend
       assert_equal [ true, "not_sent" ], students.fetch("single-false@example.test").values_at("invite_pending", "invite_delivery_status")
       assert_equal [ true, "sent" ], students.fetch("single-true@example.test").values_at("invite_pending", "invite_delivery_status")
       email = "single-true@example.test"
@@ -628,15 +633,46 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
       get "/api/v1/cohorts/#{cohort.id}", headers: headers
       assert_response :ok
       accepted = body.dig("cohort", "students").find { |row| row["email"] == email }
-      assert_equal [ false, "sent", "accepted" ], accepted.values_at("invite_pending", "invite_delivery_status", "invite_state")
+      assert_equal [ false, "accepted", "accepted" ], accepted.values_at("invite_pending", "invite_delivery_status", "invite_state")
       assert accepted["invite_sent_at"]
 
       unsent = User.find_by!(email: "single-false@example.test").csg_membership
-      unsent.update_columns(invitation_dispatch: { "revision" => unsent.updated_at.utc.iso8601(6) })
+      revision_time = unsent.updated_at
+      revision = revision_time.utc.iso8601(6)
+      current_attempt = { "revision" => revision }
+      expired_lease = { "lease" => "expired", "lease_until" => 1.second.ago.utc.iso8601(6) }
+      active_lease = { "lease" => "active", "lease_until" => 2.minutes.from_now.utc.iso8601(6) }
+      attempts = {
+        released: [ current_attempt, "failed" ],
+        expired: [ current_attempt.merge(expired_lease), "failed" ],
+        active: [ current_attempt.merge(active_lease), "not_sent" ],
+        stale: [ current_attempt.merge("revision" => (revision_time - 1.second).utc.iso8601(6)), "not_sent" ],
+        suppressed: [ current_attempt.merge(expired_lease, "suppressed_at" => revision), "not_sent" ],
+        malformed: [ [ current_attempt ], "not_sent" ],
+        invalid_lease_time: [ current_attempt.merge("lease" => "invalid", "lease_until" => "tomorrow"), "not_sent" ],
+        partial_lease: [ current_attempt.merge("lease_until" => expired_lease["lease_until"]), "not_sent" ]
+      }
+      attempts.each do |scenario, (attempt, status)|
+        unsent.update_columns(invitation_dispatch: attempt, invitation_sent_at: revision_time - 1.second)
+        get "/api/v1/cohorts/#{cohort.id}", headers: headers
+        assert_response :ok
+        row = body.dig("cohort", "students").find { |student| student["email"] == unsent.user.email }
+        assert_equal [ true, status, status, nil, nil ],
+          row.values_at("invite_pending", "invite_delivery_status", "invite_state", "invite_sent_at", "invite_expires_at"), scenario
+        if scenario == :suppressed
+          assert_equal UserInviteEmailService::SUPPRESSED_MESSAGE, row["invite_last_error"]
+        else
+          assert_nil row["invite_last_error"], scenario
+        end
+      end
+
+      expired_link = (User::INVITE_LINK_LIFETIME + 1.day).ago
+      unsent.update_columns(updated_at: expired_link, invitation_sent_at: expired_link, invitation_dispatch: nil)
       get "/api/v1/cohorts/#{cohort.id}", headers: headers
       assert_response :ok
-      failed = body.dig("cohort", "students").find { |row| row["email"] == unsent.user.email }
-      assert_equal [ true, "failed", nil ], failed.values_at("invite_pending", "invite_delivery_status", "invite_sent_at")
+      row = body.dig("cohort", "students").find { |student| student["email"] == unsent.user.email }
+      assert_equal [ true, "sent", "expired" ], row.values_at("invite_pending", "invite_delivery_status", "invite_state")
+      assert row["invite_expires_at"]
     end
   end
 

@@ -838,8 +838,7 @@ module Api
         end
       end
 
-      def school_invite_state(pending, expires_at, delivery_status)
-        return "accepted" unless pending
+      def school_invite_state(expires_at, delivery_status)
         return "expired" if expires_at && expires_at <= Time.current
 
         delivery_status
@@ -921,13 +920,13 @@ module Api
             pending = membership&.pending?
             sent_at = pending ? membership.current_invitation_sent_at : membership&.invitation_sent_at
             expires_at = pending && sent_at ? sent_at + User::INVITE_LINK_LIFETIME : nil
-            attempt = pending ? membership.invitation_dispatch : nil
-            # A released attempt for the current revision completed without a recorded send.
-            failed = attempt && !attempt["lease"] && attempt["revision"] == membership.updated_at.utc.iso8601(6)
             suppressed = !sent_at && membership&.invitation_suppressed?
-            delivery_status = if sent_at
+            # Installed native clients use "accepted" to hide resend for ready accounts.
+            delivery_status = if !pending
+              "accepted"
+            elsif sent_at
               "sent"
-            elsif failed && !suppressed
+            elsif membership.invitation_attempt_unconfirmed?
               "failed"
             else
               "not_sent"
@@ -950,7 +949,7 @@ module Api
               last_active_at: last_active[e.id],
               invite_pending: current_school_context ? !!pending : e.user.invite_pending?,
               invite_delivery_status: current_school_context ? delivery_status : e.user.invite_delivery_status,
-              invite_state: current_school_context ? school_invite_state(pending, expires_at, delivery_status) : e.user.invite_state,
+              invite_state: current_school_context ? school_invite_state(expires_at, delivery_status) : e.user.invite_state,
               invite_sent_at: current_school_context ? sent_at : e.user.invite_sent_at,
               invite_expires_at: current_school_context ? expires_at : e.user.invite_expires_at,
               invite_last_error: current_school_context ? (UserInviteEmailService::SUPPRESSED_MESSAGE if suppressed) : e.user.invite_last_error,
