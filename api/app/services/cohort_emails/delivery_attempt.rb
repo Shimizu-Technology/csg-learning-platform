@@ -14,7 +14,7 @@ module CohortEmails
     # Prefetch a people-role signer's id before calling. A changed assignment
     # rejects this claim so the caller can retry with fresh inputs in a new transaction.
     # The final predicate consumes these locked records and the fresh delivery.
-    # It must not take additional row locks or perform external work.
+    # It must not take additional row locks, perform external work, or change a replay variant.
     def call(delivery, body: nil, queue_token: nil, signer_role_key: nil, signer_user_id: nil, &authorize)
       raise ArgumentError, "Attempt authorization is required" unless authorize
       if signer_role_key.nil? != signer_user_id.nil?
@@ -81,12 +81,24 @@ module CohortEmails
           next if delivery.next_eligible_at && now < delivery.next_eligible_at
           quiet_window = locks.cohort.quiet_window
           next unless window_open?(delivery, now, quiet_window)
-          next unless authorize.call(delivery, locks)
 
           replay = delivery.first_attempted_at || delivery.attempt_number.positive? ||
             delivery.ever_ambiguous? || delivery.replay_body.present?
-          approval_digest = approval_digest(occurrence, delivery)
-          required = required_by_snapshot?(occurrence, delivery)
+          if replay
+            approval_digest = approval_digest(occurrence, delivery)
+            required = required_by_snapshot?(occurrence, delivery)
+            unless replay_allowed?(delivery, occurrence, approval_digest, required, body)
+              reject_replay(delivery, now, current_required: required)
+              next
+            end
+          end
+
+          request = replay ? delivery.replay_body : body
+          next if request.blank?
+
+          variant = delivery.variant_key
+          next unless authorize.call(delivery, locks)
+          raise ArgumentError, "A replay must keep its authorized variant" if replay && delivery.variant_key != variant
 
           now = @clock.call
           if (reason = elapsed_deadline(delivery, now))
@@ -95,13 +107,10 @@ module CohortEmails
           end
           next unless window_open?(delivery, now, quiet_window)
 
-          if replay && !replay_allowed?(delivery, occurrence, approval_digest, required, body)
-            reject_replay(delivery, now)
-            next
+          unless replay
+            approval_digest = approval_digest(occurrence, delivery)
+            required = required_by_snapshot?(occurrence, delivery)
           end
-
-          request = replay ? delivery.replay_body : body
-          next if request.blank?
 
           deadline = delivery.replay_deadline_at || now + 23.hours
           delivery.update!(state: "authorized", reason_code: nil, attempt_token: SecureRandom.uuid,
@@ -214,8 +223,12 @@ module CohortEmails
       settle(delivery, now, state, reason)
       return unless required?(delivery)
 
-      occurrence = delivery.occurrence
       code = state == "uncertain" ? "required_mail_uncertain" : "required_mail_at_cutoff"
+      record_attention(delivery, code)
+    end
+
+    def record_attention(delivery, code)
+      occurrence = delivery.occurrence
       CohortEmailAttentionItem.create_or_find_open!(cohort: occurrence.cohort, dedupe_key: "#{code}:delivery:#{delivery.id}",
         reason_code: code, schedule_revision_id: occurrence.schedule_revision_id, occurrence_id: occurrence.id,
         recipient_delivery_id: delivery.id)
@@ -246,13 +259,14 @@ module CohortEmails
         (approved_message_digest(occurrence) || delivery.replay_body.b == body&.b)
     end
 
-    def reject_replay(delivery, now)
+    def reject_replay(delivery, now, current_required:)
       if delivery.ever_ambiguous?
         finish(delivery, now, "reapproval_after_ambiguous_attempt")
       else
         delivery.update!(state: "review_required", reason_code: "reapproval_required", replay_body: nil,
           next_eligible_at: nil, queue_lease_token: nil, queue_lease_expires_at: nil,
           attempt_token: nil, attempt_lease_expires_at: nil)
+        record_attention(delivery, "reapproval_required") if required?(delivery) || current_required
       end
     end
 

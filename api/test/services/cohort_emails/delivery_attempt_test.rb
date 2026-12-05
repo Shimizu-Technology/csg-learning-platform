@@ -155,7 +155,9 @@ module CohortEmails
         lease_delivery
 
         @transport.stub(:post!, ->(*, **) { flunk "reapproval must prevent a second transport" }) do
-          assert_nil @service.call(@delivery, body: '{"copy":"replacement"}', queue_token: @delivery.queue_lease_token) { true }
+          assert_nil @service.call(@delivery, body: '{"copy":"replacement"}', queue_token: @delivery.queue_lease_token) {
+            flunk "stale replay must not reach the authorization predicate"
+          }
         end
 
         assert_quarantined
@@ -187,20 +189,28 @@ module CohortEmails
       assert_nil @delivery.attempt_approval_digest
     end
 
-    test "manual replay requires the current approved bytes and releases a proven unstarted lease on mismatch" do
-      @transport.stub(:post!, ->(*, **) { raise Transport::NotStarted }) do
+    [ true, false ].each do |required|
+      test "manual replay releases a proven unstarted lease on mismatch when required is #{required}" do
+        unless required
+          @occurrence.update!(message_snapshot: { "rules" => { "category" => "optional" } })
+        end
+        @transport.stub(:post!, ->(*, **) { raise Transport::NotStarted }) do
+          assert_nil send_attempt
+        end
+        first = @delivery.reload.values_at(:first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
+        lease_delivery
+
+        assert_nil @service.call(@delivery, body: '{"copy":"replacement"}', queue_token: @delivery.queue_lease_token) { true }
+
+        assert_equal [ "review_required", "reapproval_required", false, 1, nil ],
+          @delivery.reload.values_at(:state, :reason_code, :ever_ambiguous, :attempt_number, :replay_body)
+        assert_equal first, @delivery.values_at(:first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
+        assert_queue_released
         assert_nil send_attempt
+        items = CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+        assert_equal(required ? [ [ "reapproval_required", "reapproval_required:delivery:#{@delivery.id}" ] ] : [],
+          items.pluck(:reason_code, :dedupe_key))
       end
-      first = @delivery.reload.values_at(:first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
-      lease_delivery
-
-      assert_nil @service.call(@delivery, body: '{"copy":"replacement"}', queue_token: @delivery.queue_lease_token) { true }
-
-      assert_equal [ "review_required", "reapproval_required", false, 1, nil ],
-        @delivery.reload.values_at(:state, :reason_code, :ever_ambiguous, :attempt_number, :replay_body)
-      assert_equal first, @delivery.values_at(:first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
-      assert_queue_released
-      assert_empty CohortEmailAttentionItem.where(recipient_delivery: @delivery)
     end
 
     test "a timeout with no valid retry tick stays uncertain and moves to attention" do
