@@ -517,3 +517,37 @@ it('desktop has one Notifications Back while the conversation list is visible', 
   await act(async () => root.render(<RouterProvider router={router} />))
   expect(container.querySelectorAll('a[href="/announcements?tab=inbox"]')).toHaveLength(1)
 })
+
+it('keeps learner Messages search interactive while the browser subscription lookup hangs', async () => {
+  fixture.staff = false
+  fixture.v2 = true
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const getSubscription = vi.fn(() => new Promise(() => {}))
+  vi.stubGlobal('PushManager', vi.fn())
+  vi.stubGlobal('Notification', vi.fn())
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { ready: Promise.resolve({ pushManager: { getSubscription } }) },
+  })
+  try {
+    await open('/messages/2', () => {
+      expect(container.querySelector('#message-201')).not.toBeNull()
+      expect(getSubscription).not.toHaveBeenCalled()
+    })
+    await act(async () => vi.advanceTimersByTimeAsync(50))
+    expect(getSubscription).toHaveBeenCalledTimes(1)
+    const search = container.querySelector<HTMLButtonElement>('button[aria-label="Search messages"]')!
+    await act(async () => search.click())
+    expect(container.querySelector('input[aria-label="Search messages"]')).not.toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(3000))
+    expect(container.textContent).toContain('Browser alert status couldn’t be checked.')
+    const closeSearch = container.querySelector<HTMLButtonElement>('button[aria-label="Close message search"]')!
+    await act(async () => closeSearch.click())
+    expect(container.querySelector('input[aria-label="Search messages"]')).toBeNull()
+    expect(getSubscription).toHaveBeenCalledTimes(1)
+  } finally {
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})

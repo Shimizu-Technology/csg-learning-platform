@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuthContext } from '../../../contexts/AuthContext';
 import { api } from '../../../lib/api';
 import type { PushConfigResponse } from '../../../types/api';
 import { browserPushEnabled, disablePushNotifications, enablePushNotifications, pushConfigurationHint, pushSupported } from '../../../lib/pushNotifications';
+
+const SUBSCRIPTION_TIMEOUT_MS = 3000
+const SUBSCRIPTION_UNKNOWN_MESSAGE = 'Browser alert status couldn’t be checked.'
 
 /**
  * Browser push alerts on this device: whether they're on, and turning them on
@@ -14,30 +17,62 @@ export function useBrowserAlerts(options: { config?: PushConfigResponse | null }
   const admin = Boolean(user?.is_admin)
   const [pushEnabled, setPushEnabled] = useState(false)
   const [pushMessage, setPushMessage] = useState('')
+  const cancelProbe = useRef<(() => void) | null>(null)
   const provided = 'config' in options
   const providedConfig = options.config
 
   useEffect(() => {
-    if (provided && !providedConfig) return
+    if ((provided && !providedConfig) || !pushSupported()) return
     let active = true
-    Promise.all([
-      provided ? Promise.resolve({ data: providedConfig }) : api.getPushConfig(),
-      pushSupported()
-        ? navigator.serviceWorker.ready.then((registration) => registration.pushManager.getSubscription()).catch(() => null)
-        : Promise.resolve(null),
-    ]).then(([config, subscription]) => {
-      if (!active) return
-      setPushEnabled(browserPushEnabled(config.data, subscription))
-    }).catch(() => {
-      if (active) setPushEnabled(false)
-    })
+    let afterPaint: number | undefined
+    let deadline: number | undefined
+    let stopWaiting: (() => void) | undefined
 
-    return () => {
-      active = false
+    const checkSubscription = async () => {
+      let expired = false
+      const timeout = new Promise<undefined>((resolve) => {
+        stopWaiting = () => resolve(undefined)
+        deadline = window.setTimeout(() => {
+          expired = true
+          setPushMessage(SUBSCRIPTION_UNKNOWN_MESSAGE)
+          resolve(undefined)
+        }, SUBSCRIPTION_TIMEOUT_MS)
+      })
+      const lookup = navigator.serviceWorker.ready.then((registration) =>
+        active && !expired ? registration.pushManager.getSubscription() : undefined,
+      ).catch(() => null)
+
+      try {
+        const [config, subscription] = await Promise.all([
+          provided ? { data: providedConfig } : api.getPushConfig(),
+          Promise.race([lookup, timeout]).finally(() => window.clearTimeout(deadline)),
+        ])
+        if (active && subscription !== undefined) {
+          setPushEnabled(browserPushEnabled(config.data, subscription))
+          setPushMessage((message) => message === SUBSCRIPTION_UNKNOWN_MESSAGE ? '' : message)
+        }
+      } catch {
+        if (active && !expired) setPushEnabled(false)
+      }
     }
+
+    // A timer queued from the animation frame lets the page paint first.
+    const frame = window.requestAnimationFrame(() => {
+      afterPaint = window.setTimeout(() => void checkSubscription(), 0)
+    })
+    const cancel = () => {
+      active = false
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(afterPaint)
+      window.clearTimeout(deadline)
+      stopWaiting?.()
+    }
+    cancelProbe.current = cancel
+    return cancel
   }, [provided, providedConfig])
 
   const handleTogglePush = async () => {
+    cancelProbe.current?.()
     setPushMessage('')
     if (pushEnabled) {
       try {
