@@ -14,7 +14,7 @@ import { presenceStatus, usePresenceNow, type PresenceStatus } from '../../lib/p
 import { subscribeToStaffPresence } from '../../lib/realtime'
 import { PresenceBadge } from '../../components/shared/PresenceBadge'
 import { Avatar } from '../../components/ui/Avatar'
-import { Badge, type BadgeTone } from '../../components/ui/Badge'
+import { Badge } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { FilterChip } from '../../components/ui/Choice'
 import { RowButton } from '../../components/ui/RowButton'
@@ -29,11 +29,15 @@ import { recipientKey, type BulkRecipient } from '../../lib/bulkMessage'
 type Student = import('../../types/api.generated').components['schemas']['SupportQueueStudent']
 type CohortGroup = { cohort: NonNullable<import('../../types/api').DashboardData['cohort']>; students: Student[]; ungraded_count: number }
 
-// Status comes from the server's attention list (T-3), never a client-side
-// rule: "Needs attention" here is exactly who Today and Support list.
-type StudentFilter = 'all' | 'needs-attention' | 'online' | 'never-signed-in'
-const STUDENT_FILTERS: StudentFilter[] = ['all', 'needs-attention', 'online', 'never-signed-in']
-const STUDENT_FILTER_LABELS: Record<StudentFilter, string> = { all: 'All', 'needs-attention': 'Needs attention', online: 'Online now', 'never-signed-in': 'Never signed in' }
+type StudentPace = import('../../types/api.generated').components['schemas']['LearnerPaceSummary']
+const STUDENT_FILTER_LABELS = {
+  all: 'All',
+  behind: 'Behind on planned work',
+  'needs-attention': 'Needs attention',
+  online: 'Online now',
+  'never-signed-in': 'Never signed in',
+}
+type StudentFilter = keyof typeof STUDENT_FILTER_LABELS
 // Links saved before T-3 used the client-side "at risk" filter.
 const LEGACY_FILTERS: Record<string, StudentFilter> = { 'at-risk': 'needs-attention' }
 type StudentWithStatus = Student & {
@@ -47,10 +51,25 @@ function enrollmentLabel(enrollment: Pick<UserEnrollment, 'status' | 'cohort_sta
   return enrollment.status === 'paused' ? 'Paused' : 'Active'
 }
 
-function StatusBadge({ student }: { student: Student }) {
-  const label = student.status_label || (student.needs_attention ? 'Needs attention' : 'On track')
-  const tone: BadgeTone = student.needs_attention ? 'warning' : label === 'On track' ? 'success' : 'neutral'
-  return <Badge tone={tone} icon={student.needs_attention ? <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" /> : undefined}>{label}</Badge>
+function AttentionBadge({ student }: { student: Student }) {
+  if (!student.needs_attention) return <span className="text-xs text-ink-muted md:whitespace-nowrap">No support action</span>
+  return <Badge tone="warning" multiline className="md:whitespace-nowrap">{student.status_label || 'Needs attention'}</Badge>
+}
+
+function PaceBadge({ pace, student, enrollment }: { pace: StudentPace | undefined; student: Student; enrollment: string }) {
+  if (enrollment !== 'Active') return <span className="text-xs text-ink-muted">—</span>
+  if (!student.joined_at) return <Badge>Not joined</Badge>
+  if (pace === undefined) return <span className="text-xs text-ink-muted">Pace unavailable</span>
+  if (pace === null) return <Badge>No pace target</Badge>
+
+  const weeks = pace.weeks_behind
+  return pace.behind ? (
+    <>
+      <Badge tone="warning" multiline className="md:whitespace-nowrap">About {weeks} {weeks === 1 ? 'week' : 'weeks'} behind</Badge>
+      <p className="mt-1 text-xs text-ink-muted">{pace.overdue_count} overdue {pace.overdue_count === 1 ? 'lesson' : 'lessons'}</p>
+      <p className="mt-1 text-xs text-ink-muted">Joined {formatShortDate(student.joined_at)}</p>
+    </>
+  ) : <Badge tone="success">On track</Badge>
 }
 
 function formatLastActivity(dateStr: string | null): string {
@@ -74,13 +93,14 @@ export function StudentManagement() {
   const presenceNow = usePresenceNow()
   const location = useLocation()
   const [cohortGroups, setCohortGroups] = useState<CohortGroup[]>([])
+  const [studentPaces, setStudentPaces] = useState<Record<number, StudentPace>>({})
   const [loading, setLoading] = useState(true)
   // Search and filter live in the URL so Back from a student returns to the same filtered list.
   const [searchParams, setSearchParams] = useSearchParams()
   // The box keeps its own state so fast typing never waits on a URL update; the URL mirrors it.
   const [search, setSearchValue] = useState(() => searchParams.get('q') || '')
   const filterParam = searchParams.get('filter') || ''
-  const filter: StudentFilter = STUDENT_FILTERS.includes(filterParam as StudentFilter) ? filterParam as StudentFilter : LEGACY_FILTERS[filterParam] || 'all'
+  const filter: StudentFilter = Object.hasOwn(STUDENT_FILTER_LABELS, filterParam) ? filterParam as StudentFilter : LEGACY_FILTERS[filterParam] || 'all'
   // Typing replaces the history entry; choosing a filter or cohort pushes one, so Back undoes it.
   const updateParam = (key: 'q' | 'filter' | 'cohort_id', value: string) => {
     setSearchParams((current) => {
@@ -123,11 +143,15 @@ export function StudentManagement() {
   const loadDashboard = useCallback(() => {
     setDashboardError(null)
     // The directory renders independently; an activity failure must never hide it.
-    return api.getDashboard().then((res) => {
+    return api.getDashboard(undefined, { includeStudentPace: true }).then((res) => {
       const dashboard = res.data?.dashboard
       if (res.error || !dashboard) {
         setDashboardError(res.error || 'Activity details are unavailable.')
-      } else if (dashboard.cohorts) {
+        setStudentPaces({})
+        return
+      }
+      setStudentPaces(dashboard.student_paces || {})
+      if (dashboard.cohorts) {
         setCohortGroups(dashboard.cohorts)
       } else if (dashboard.cohort && dashboard.students) {
         setCohortGroups([{
@@ -138,6 +162,7 @@ export function StudentManagement() {
       }
     }).catch((error: unknown) => {
       setDashboardError(error instanceof Error ? error.message : 'Activity details are unavailable.')
+      setStudentPaces({})
     }).finally(() => setLoading(false))
   }, [])
   useEffect(() => { void loadDashboard() }, [loadDashboard])
@@ -182,6 +207,8 @@ export function StudentManagement() {
     }))
   )
 
+  const isBehind = (student: Student) => studentPaces[student.enrollment_id]?.behind === true
+  const behindCount = allStudents.filter(isBehind).length
   const attentionCount = allStudents.filter(s => s.needs_attention).length
   const onlineCount = allStudents.filter(s => s.presence === 'online').length
   const neverSignedInCount = allStudents.filter(s => !s.last_sign_in_at).length
@@ -193,6 +220,7 @@ export function StudentManagement() {
       (s.github_username && s.github_username.toLowerCase().includes(search.toLowerCase()))
     const matchesFilter =
       filter === 'all' ||
+      (filter === 'behind' && isBehind(s)) ||
       (filter === 'needs-attention' && Boolean(s.needs_attention)) ||
       (filter === 'online' && s.presence === 'online') ||
       (filter === 'never-signed-in' && !s.last_sign_in_at)
@@ -212,6 +240,9 @@ export function StudentManagement() {
   const dashboardPairs = new Set(cohortGroups.flatMap((group) => group.students.map((student) => `${student.user_id}:${group.cohort.id}`)))
   const enrollmentFacts = new Map((directory.data || []).flatMap((student) =>
     (student.enrollments || []).map((enrollment) => [`${student.id}:${enrollment.cohort_id}`, enrollment] as const)))
+  const rowEnrollmentLabel = (student: Student, group: CohortGroup) =>
+    enrollmentLabel(enrollmentFacts.get(`${student.user_id}:${group.cohort.id}`) ||
+      { status: student.enrollment_status, cohort_status: group.cohort.status })
   const cohortOptions = new Map(cohortGroups.map((group) => [group.cohort.id, group.cohort.name]))
   for (const student of directory.data || []) for (const enrollment of student.enrollments || []) {
     cohortOptions.set(enrollment.cohort_id, enrollment.cohort_name)
@@ -267,6 +298,9 @@ export function StudentManagement() {
       )}
 
       <div role="group" aria-label="Filter students" className="flex flex-wrap items-center gap-2">
+        <FilterChip selected={filter === 'behind'} count={behindCount} onClick={() => setFilter(filter === 'behind' ? 'all' : 'behind')}>
+          {STUDENT_FILTER_LABELS.behind}
+        </FilterChip>
         <FilterChip selected={filter === 'needs-attention'} count={attentionCount} onClick={() => setFilter(filter === 'needs-attention' ? 'all' : 'needs-attention')}>
           Needs attention
         </FilterChip>
@@ -276,7 +310,7 @@ export function StudentManagement() {
         <FilterChip selected={filter === 'never-signed-in'} count={neverSignedInCount} onClick={() => setFilter(filter === 'never-signed-in' ? 'all' : 'never-signed-in')}>
           Never signed in
         </FilterChip>
-        {attentionCount > 0 && <Link to={`/admin/support${selectedCohort ? `?cohort_id=${selectedCohort}` : ''}`} className="app-link inline-flex min-h-11 items-center text-sm">See why in Support</Link>}
+        {attentionCount > 0 && <Link to={`/admin/support${selectedCohort ? `?cohort_id=${selectedCohort}` : ''}`} className="app-link inline-flex min-h-11 items-center text-sm">Open Support</Link>}
       </div>
 
       {selected.size > 0 && (
@@ -388,10 +422,19 @@ export function StudentManagement() {
                                 </div>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 pl-9">
-                                <Badge>{enrollmentLabel(enrollmentFacts.get(`${student.user_id}:${group.cohort.id}`) || { status: student.enrollment_status, cohort_status: group.cohort.status })}</Badge>
-                                <StatusBadge student={student} />
+                                <Badge>{rowEnrollmentLabel(student, group)}</Badge>
                                 <PresenceBadge status={student.presence} />
                               </div>
+                              <dl className="grid grid-cols-2 gap-2 pl-9">
+                                <div>
+                                  <dt className="mb-1 text-xs font-semibold text-ink-muted">Pace</dt>
+                                  <dd><PaceBadge pace={studentPaces[student.enrollment_id]} student={student} enrollment={rowEnrollmentLabel(student, group)} /></dd>
+                                </div>
+                                <div>
+                                  <dt className="mb-1 text-xs font-semibold text-ink-muted">Attention</dt>
+                                  <dd><AttentionBadge student={student} /></dd>
+                                </div>
+                              </dl>
                               <div className="space-y-1.5 pl-9">
                                 <ProgressBar value={student.progress_percentage} size="sm" />
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-ink-muted">
@@ -424,8 +467,9 @@ export function StudentManagement() {
                                 <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Student</th>
                                 <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Progress</th>
                                 <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-ink-muted lg:table-cell">Last active</th>
-                                <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-ink-muted xl:table-cell">Last 7 days</th>
-                                <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Status</th>
+                                <th className="hidden px-4 py-2.5 text-left text-xs font-semibold text-ink-muted 2xl:table-cell">Last 7 days</th>
+                                <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Pace</th>
+                                <th className="px-4 py-2.5 text-left text-xs font-semibold text-ink-muted">Attention</th>
                                 <th className="px-3 py-2.5"><span className="sr-only">Actions</span></th>
                               </tr>
                             </thead>
@@ -448,7 +492,7 @@ export function StudentManagement() {
                                         <p className="truncate text-xs text-ink-muted" title={student.email}>{student.email}</p>
                                       </div>
                                     </div>
-                                    <Badge>{enrollmentLabel(enrollmentFacts.get(`${student.user_id}:${group.cohort.id}`) || { status: student.enrollment_status, cohort_status: group.cohort.status })}</Badge>
+                                    <Badge>{rowEnrollmentLabel(student, group)}</Badge>
                                     <div className="mt-1 flex flex-wrap items-center gap-2">
                                       <PresenceBadge status={student.presence} />
                                       <span className="text-xs tabular-nums text-ink-muted lg:hidden">Last active: {formatLastActivity(student.last_activity_at)}</span>
@@ -475,13 +519,16 @@ export function StudentManagement() {
                                   <td className="hidden px-4 py-3 lg:table-cell">
                                     <span className="whitespace-nowrap text-sm tabular-nums text-ink-muted">{formatLastActivity(student.last_activity_at)}</span>
                                   </td>
-                                  <td className="hidden px-4 py-3 xl:table-cell">
+                                  <td className="hidden px-4 py-3 2xl:table-cell">
                                     <p className="whitespace-nowrap text-sm tabular-nums text-ink-secondary">
                                       {student.submissions_this_week} {student.submissions_this_week === 1 ? 'submission' : 'submissions'}
                                     </p>
                                   </td>
                                   <td className="px-4 py-3">
-                                    <StatusBadge student={student} />
+                                    <PaceBadge pace={studentPaces[student.enrollment_id]} student={student} enrollment={rowEnrollmentLabel(student, group)} />
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <AttentionBadge student={student} />
                                   </td>
                                   <td className="px-3 py-3">
                                     <Button size="sm" variant="secondary" onClick={() => void message.open(student.user_id, group.cohort.id)} disabled={message.opening === student.user_id} aria-label={`Message ${student.full_name}`}>

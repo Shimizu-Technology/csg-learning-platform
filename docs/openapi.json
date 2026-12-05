@@ -4760,6 +4760,17 @@
     },
     "/api/v1/dashboard": {
       "get": {
+        "parameters": [
+          {
+            "name": "include_student_pace",
+            "in": "query",
+            "required": false,
+            "description": "Include pace summaries for the staff Students roster.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Existing student or staff dashboard",
@@ -24291,6 +24302,34 @@
         ],
         "additionalProperties": false
       },
+      "LearnerPaceSummary": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "behind": {
+                "type": "boolean"
+              },
+              "weeks_behind": {
+                "type": "number"
+              },
+              "overdue_count": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "behind",
+              "weeks_behind",
+              "overdue_count"
+            ],
+            "additionalProperties": false,
+            "description": "LearnerProgress#pace: overdue required work measured in the course's typical week."
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "DashboardData": {
         "type": "object",
         "properties": {
@@ -24330,6 +24369,13 @@
               }
             ],
             "description": "Present for enrolled student dashboards; personal_plan can be null."
+          },
+          "student_paces": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LearnerPaceSummary"
+            },
+            "description": "Active enrollment pace keyed by enrollment ID. Only included on staff dashboards requested with include_student_pace. A null entry means the learner has not joined or has no pace target."
           },
           "attention": {
             "$ref": "#/components/schemas/StaffAttention",
@@ -35990,32 +36036,7 @@
             ]
           },
           "pace": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "behind": {
-                    "type": "boolean"
-                  },
-                  "weeks_behind": {
-                    "type": "number"
-                  },
-                  "overdue_count": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "behind",
-                  "weeks_behind",
-                  "overdue_count"
-                ],
-                "additionalProperties": false,
-                "description": "LearnerProgress#pace: overdue required work measured in the course's typical week."
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/LearnerPaceSummary"
           },
           "catch_up_plan": {
             "anyOf": [

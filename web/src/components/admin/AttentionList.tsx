@@ -29,6 +29,6 @@ export function AttentionRow({ student }: { student: SupportQueueStudent }) {
 
 export function AttentionList({ students, limit, viewAll }: { students: SupportQueueStudent[]; limit?: number; viewAll?: string }) {
   return <section className="app-surface overflow-hidden" aria-label="Needs attention"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4"><h2 className="text-lg font-bold text-ink">Needs attention</h2>{viewAll && students.length > 0 && <Link className="app-link inline-flex min-h-11 items-center text-sm" to={viewAll}>View all {students.length}</Link>}</div>
-    {students.length > 0 ? <div className="divide-y divide-line">{students.slice(0, limit).map((student) => <AttentionRow key={student.enrollment_id} student={student} />)}</div> : <div className="px-5 py-8"><p className="font-semibold text-ink">Everyone’s on track</p><p className="mt-2 text-sm leading-6 text-ink-muted">{ATTENTION_CHECKED}</p></div>}
+    {students.length > 0 ? <div className="divide-y divide-line">{students.slice(0, limit).map((student) => <AttentionRow key={student.enrollment_id} student={student} />)}</div> : <div className="px-5 py-8"><p className="font-semibold text-ink">No one needs follow-up right now</p><p className="mt-2 text-sm leading-6 text-ink-muted">{ATTENTION_CHECKED}</p></div>}
   </section>
 }

@@ -910,8 +910,11 @@ export const api = {
     fetchApi<{ last_seen_at: string }>('/api/v1/presence', { method: 'POST' }),
 
   // Dashboard
-  getDashboard: (cohortId?: number) =>
-    fetchApi<DashboardResponse>(`/api/v1/dashboard${queryString({ cohort_id: cohortId })}`),
+  getDashboard: (cohortId?: number, options?: { includeStudentPace?: boolean }) =>
+    fetchApi<DashboardResponse>(`/api/v1/dashboard${queryString({
+      cohort_id: cohortId,
+      include_student_pace: options?.includeStudentPace || undefined,
+    })}`),
   getWeeklyPlan: (cohortId?: number) =>
     fetchApi<WeeklyPlanResponse>(`/api/v1/weekly_plan${queryString({ cohort_id: cohortId })}`),
   /** Learn's course outline (redesigned student experience). Staff pass `studentId` to view one enrolled learner's. */

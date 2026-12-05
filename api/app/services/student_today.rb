@@ -140,9 +140,7 @@ class StudentToday
   def pace_json
     return nil unless program_active?
 
-    pace = @progress.pace
-    return nil unless pace
-    { behind: pace[:behind], weeks_behind: pace[:weeks_behind], overdue_count: pace[:overdue_lessons].size }
+    @progress.pace_summary
   end
 
   # The agreed plan: the saved, active learning plan the learner already sees,

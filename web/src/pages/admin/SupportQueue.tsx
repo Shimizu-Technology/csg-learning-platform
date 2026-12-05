@@ -185,6 +185,7 @@ export function SupportQueue() {
       {!back.fallback && <Link to={back.to} className="app-link mb-4 inline-flex min-h-11 items-center">{back.label}</Link>}
       <PageHeader
         title="Support"
+        actions={<LinkButton variant="secondary" to={`/admin/students?filter=behind${cohortId ? `&cohort_id=${cohortId}` : ''}`}>Behind on planned work</LinkButton>}
         description={<>{queue.summary.open_help_count === 1 ? '1 open request' : `${queue.summary.open_help_count} open requests`}{cohortId ? <> in {cohorts.find((cohort) => cohort.id === cohortId)?.name || 'this cohort'}</> : null} · Student requests first, then signals from current learning activity</>}
         scope={<ScopeControl value={cohortId ? String(cohortId) : ''} options={cohortScopeOptions(!cohortId || cohorts.some((cohort) => cohort.id === cohortId) ? cohorts : [...cohorts, { id: cohortId, name: 'Not one of your cohorts' }])} onChange={(value) => { const next = new URLSearchParams(searchParams); if (value) next.set('cohort_id', value); else next.delete('cohort_id'); setSearchParams(next) }} />}
         menu={[{ key: 'refresh', label: loading ? 'Refreshing…' : 'Refresh', icon: <RefreshCw aria-hidden="true" />, onSelect: () => void loadQueue() }]}
@@ -299,7 +300,7 @@ export function SupportQueue() {
           <h2 id="signals-heading" className="mt-1 text-lg font-bold text-ink">Needs attention</h2>
           <p className="mt-1 text-sm text-ink-muted">Students who may need a hand, with the reason and a next step.</p>
         </div>
-        {queue.students.length === 0 ? <p className="px-6 py-8 text-center text-sm text-ink-muted">Everyone’s on track. {ATTENTION_CHECKED}</p> : (
+        {queue.students.length === 0 ? <p className="px-6 py-8 text-center text-sm text-ink-muted">No one needs follow-up right now. {ATTENTION_CHECKED}</p> : (
           <div className="divide-y divide-line">
             {queue.students.map((student) => <StudentSignalRow key={`${student.cohort_id}-${student.user_id}`} student={student} onSelect={() => setSelectedStudent({ id: student.user_id, cohortId: student.cohort_id })} canCreate={interventionsEnabled} onCreate={() => startIntervention(student)} />)}
           </div>
