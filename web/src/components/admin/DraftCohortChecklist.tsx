@@ -23,8 +23,78 @@ const deliveryLabels = { program: TERMS.liveProgram, guided: TERMS.smallClass, s
 type Task = {
   label: string
   status: Status
+  statusLabel?: string
   details?: ReactNode[]
   action?: { label: string; to: string }
+}
+
+const emailScheduleLabels = {
+  needs_review: 'Needs review',
+  approved: 'Approved',
+  needs_reapproval: 'Needs reapproval',
+} as const
+
+function emailTasks(email: NonNullable<SetupChecklist['email']>, communication: string, isAdmin: boolean): Task[] {
+  const deliveryReady = email.sender_ready && email.reply_to_configured
+  const setupLink = `${communication}#cohort-email-setup`
+  const timelineLink = `${communication}#email-timeline`
+  const tasks: Task[] = [{
+    label: 'Cohort email setup',
+    status: email.configured ? 'ready' : 'needed',
+    statusLabel: email.configured ? 'Configured' : 'Needs setup',
+    details: email.configured ? [] : ['Choose the email templates for this cohort.'],
+    action: deliveryReady ? { label: isAdmin ? 'Configure email' : 'View email setup', to: setupLink } : undefined,
+  }]
+
+  if (email.signers_ready !== undefined) {
+    tasks.push({
+      label: 'Email signers',
+      status: email.signers_ready ? 'ready' : 'needed',
+      details: email.signers_ready ? [] : ['Choose current staff for the signing roles used in this sequence.'],
+      action: deliveryReady && isAdmin ? { label: 'Manage signers', to: setupLink } : undefined,
+    })
+  }
+
+  tasks.push({
+    label: 'School email sender',
+    status: deliveryReady ? 'ready' : 'needed',
+    details: [
+      ...(!email.sender_ready ? ['A verified school sender is required.'] : []),
+      ...(!email.reply_to_configured ? ['The platform owner must confirm a reply-to address.'] : []),
+    ],
+    action: isAdmin ? { label: 'View sending settings', to: '/admin/settings?tab=sending' } : undefined,
+  }, {
+    label: 'Email schedule review',
+    status: email.schedule === 'approved' ? 'ready' : 'needed',
+    statusLabel: emailScheduleLabels[email.schedule],
+    details: [
+      ...(email.review_blocked && email.configured ? ['Resolve the timeline issues before approval.'] : []),
+      ...email.personal_rules.map(rule => {
+        const event = rule.event === 'purchase_fulfillment' ? 'purchase fulfillment' : 'first course open'
+        const timing = rule.offset_days === 0 ? `on the day of ${event}`
+          : `${rule.offset_days} ${rule.offset_days === 1 ? 'day' : 'days'} after ${event}`
+        return `${rule.name} · ${timing} · ${rule.recipient_local ? 'Recipient’s local time' : 'School time'}`
+      }),
+    ],
+    action: deliveryReady ? { label: isAdmin ? 'Review email timeline' : 'View email timeline', to: timelineLink } : undefined,
+  })
+
+  const timing = email.required_timing_issues
+  const delivery = email.open_delivery_issues ?? 0
+  if (timing || delivery) {
+    tasks.push({
+      label: 'Required email delivery',
+      status: 'needed',
+      statusLabel: 'Needs attention',
+      details: [
+        ...(timing ? [`${timing} required ${timing === 1 ? 'email has' : 'emails have'} no eligible send time before the cutoff.`] : []),
+        ...(delivery ? [`${delivery} open delivery ${delivery === 1 ? 'issue' : 'issues'}.`] : []),
+      ],
+      action: deliveryReady ? { label: 'Check email timing', to: timelineLink } : undefined,
+    })
+  }
+
+  return tasks
 }
 
 function checklistTasks(setup: SetupChecklist, cohort: CohortDetail, isAdmin: boolean): Task[] {
@@ -97,6 +167,8 @@ function checklistTasks(setup: SetupChecklist, cohort: CohortDetail, isAdmin: bo
     })
   }
 
+  if (setup.email) tasks.push(...emailTasks(setup.email, cohortPath(id, 'communication'), isAdmin))
+
   const alreadyMembers = invitations.total - invitations.invited - invitations.not_invited
   const inviteCounts = [`${invitations.invited} invited`, `${invitations.accepted} accepted`]
   if (alreadyMembers > 0) inviteCounts.push(alreadyMembers === 1 ? '1 already a member' : `${alreadyMembers} already members`)
@@ -143,7 +215,7 @@ export function DraftCohortChecklist({ cohort, isAdmin, fallback }: {
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-semibold text-ink">{task.label}</h3>
-                    <Badge tone={tone} icon={<Icon className="size-3.5" aria-hidden="true" />}>{label}</Badge>
+                    <Badge tone={tone} icon={<Icon className="size-3.5" aria-hidden="true" />}>{task.statusLabel ?? label}</Badge>
                   </div>
                   {task.details?.map((detail, index) => (
                     <p key={index} className="break-words text-sm text-ink-secondary">{detail}</p>

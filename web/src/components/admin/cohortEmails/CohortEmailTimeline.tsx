@@ -186,7 +186,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
   const approval = timeline?.last_approval
 
   return (
-    <section aria-labelledby="email-timeline-heading" className="app-surface min-w-0 space-y-5 p-5 sm:p-6">
+    <section id="email-timeline" tabIndex={-1} aria-labelledby="email-timeline-heading" className="app-surface min-w-0 scroll-mt-20 space-y-5 p-5 sm:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <CalendarClock className="mt-1 size-5 shrink-0 text-ink-secondary" aria-hidden="true" />

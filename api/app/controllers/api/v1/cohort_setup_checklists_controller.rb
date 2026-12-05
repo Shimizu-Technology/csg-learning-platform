@@ -65,7 +65,8 @@ module Api
       end
 
       def projection
-        CohortSetupChecklist.new(@cohort, context: current_school_context, school_features: school_features)
+        CohortSetupChecklist.new(@cohort, context: current_school_context, school_features: school_features,
+          school_setting: current_school_setting)
       end
 
       def school_features

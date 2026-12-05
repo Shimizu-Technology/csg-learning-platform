@@ -16826,6 +16826,26 @@ export interface components {
                 office_hours?: number;
             };
             meetings: ("needed" | "ready") | null;
+            /** @description Present for template and copy setup when the school has switched on cohort email. Delivery follow-up counts are restricted to school admins. */
+            email?: {
+                configured: boolean;
+                signers_ready?: boolean;
+                sender_ready: boolean;
+                reply_to_configured: boolean;
+                /** @enum {string} */
+                schedule: "needs_review" | "approved" | "needs_reapproval";
+                review_blocked: boolean;
+                required_timing_issues: number;
+                open_delivery_issues?: number;
+                personal_rules: {
+                    key: string;
+                    name: string;
+                    /** @enum {string} */
+                    event: "purchase_fulfillment" | "first_course_open";
+                    offset_days: number;
+                    recipient_local: boolean;
+                }[];
+            };
             invitations: {
                 invited: number;
                 accepted: number;

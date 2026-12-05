@@ -2,7 +2,6 @@ require "test_helper"
 require "minitest/mock"
 require_relative "../support/query_counter"
 
-
 class CohortSetupChecklistsTest < ActionDispatch::IntegrationTest
   include QueryCounter
 
@@ -232,7 +231,133 @@ class CohortSetupChecklistsTest < ActionDispatch::IntegrationTest
     assert_equal baseline, count_queries { assert_equal 10, checklist(cohort).dig("invitations", "not_invited") }
   end
 
+  test "switching off cohort email preserves the baseline checklist even with a saved email sequence" do
+    cohort = template_draft
+    baseline = checklist(cohort)
+    refute baseline.key?("email")
+
+    enable_cohort_email!
+    assert_equal({ "configured" => false, "sender_ready" => true, "reply_to_configured" => true,
+      "schedule" => "needs_review", "review_blocked" => true, "required_timing_issues" => 0, "open_delivery_issues" => 0,
+      "personal_rules" => [] }, checklist(cohort).fetch("email"))
+    save_email_sequence(cohort)
+    assert checklist(cohort).dig("email", "configured")
+
+    @setting.update!(features: { "class_templates" => true, "cohort_emails" => false })
+    assert_equal baseline, checklist(cohort)
+  end
+
+  test "signers and sender readiness read current school state" do
+    enable_cohort_email!
+    cohort = template_draft
+    save_email_sequence(cohort, signer_role: "lead_instructor")
+    missing = checklist(cohort).fetch("email")
+    assert missing.fetch("configured")
+    refute missing.fetch("signers_ready")
+    assert missing.fetch("review_blocked")
+
+    CohortEmailRoleAssignment.create!(school: @school, cohort:, role_key: "lead_instructor", staff_user: @teacher)
+    assert checklist(cohort).dig("email", "signers_ready")
+    refute checklist(cohort).dig("email", "review_blocked")
+
+    ENV["RESEND_FROM_EMAIL"] = "unverified@example.test"
+    unready = checklist(cohort).fetch("email")
+    refute unready.fetch("sender_ready")
+    assert unready.fetch("configured")
+    assert unready.fetch("reply_to_configured")
+  end
+
+  test "checklist reflects timeline approval and reapproval after a date edit" do
+    enable_cohort_email!
+    cohort = template_draft
+    save_email_sequence(cohort)
+    assert_equal "needs_review", checklist(cohort).dig("email", "schedule")
+
+    get "/api/v1/cohorts/#{cohort.id}/email_timeline", headers: auth
+    assert_response :ok
+    review = response.parsed_body.slice("activation_version", "draft_fingerprint")
+    post "/api/v1/cohorts/#{cohort.id}/email_schedule/approve", headers: auth, params: review, as: :json
+    assert_response :ok
+    assert_equal "approved", checklist(cohort).dig("email", "schedule")
+
+    cohort.update!(start_date: @start + 1)
+    assert_equal "needs_reapproval", checklist(cohort).dig("email", "schedule")
+  end
+
+  test "self-paced copies show configured purchase rules with no live setup" do
+    enable_cohort_email!
+    cohort = copy_from("self_paced")
+    save_email_sequence(cohort, trigger: { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 3 })
+    summary = checklist(cohort)
+    assert_empty summary.fetch("sessions")
+    assert_nil summary.fetch("meetings")
+    assert_equal [ { "key" => "welcome-0", "name" => "Welcome 0", "event" => "purchase_fulfillment", "offset_days" => 3,
+      "recipient_local" => true } ], summary.dig("email", "personal_rules")
+  end
+
+  test "authorized staff see email review and only admins see open delivery follow-ups" do
+    enable_cohort_email!
+    cohort = template_draft
+    save_email_sequence(cohort, window: { "weekdays" => %w[monday], "start_minute" => 541, "end_minute" => 550 })
+    CohortEmailAttentionItem.create!(school: @school, cohort:, dedupe_key: "open", reason_code: "required_delivery_failed")
+    CohortEmailAttentionItem.create!(school: @school, cohort:, dedupe_key: "resolved", reason_code: "required_delivery_failed",
+      resolved_at: Time.current)
+    unrelated = template_draft
+    CohortEmailAttentionItem.create!(school: @school, cohort: unrelated, dedupe_key: "other", reason_code: "required_delivery_failed")
+
+    admin = checklist(cohort).fetch("email")
+    teacher = checklist(cohort, user: @teacher).fetch("email")
+    assert_equal 1, admin.fetch("open_delivery_issues")
+    assert_equal 1, admin.fetch("required_timing_issues")
+    assert_equal admin.except("open_delivery_issues"), teacher
+
+    get path(cohort), headers: auth(member("email-unassigned", :instructor))
+    assert_response :forbidden
+    get path(cohort), headers: auth(school: @other)
+    assert_response :not_found
+
+    plain = Cohort.create!(school_id: @school.id, curriculum: @curriculum, name: "Ordinary email draft", start_date: @start)
+    save_email_sequence(plain)
+    assert_legacy_checklist(plain)
+  end
+
+  test "email checklist query count stays flat as versions, signers, learners and delivery issues grow" do
+    enable_cohort_email!
+    cohort = template_draft
+    cohort.enrollments.create!(user: member("email-learner", :student))
+    CohortEmailRoleAssignment.create!(school: @school, cohort:, role_key: "lead_instructor", staff_user: @teacher)
+    save_email_sequence(cohort, signer_role: "lead_instructor")
+    checklist(cohort)
+    small = count_queries { assert checklist(cohort).dig("email", "signers_ready") }
+    8.times do |index|
+      cohort.enrollments.create!(user: member("email-learner-#{index}", :student))
+      CohortEmailAttentionItem.create!(school: @school, cohort:, dedupe_key: "open-#{index}", reason_code: "required_delivery_failed")
+    end
+    CohortEmailRoleAssignment.create!(school: @school, cohort:, role_key: "prework_instructor", staff_user: @admin)
+    save_email_sequence(cohort, count: 10, signer_role: "lead_instructor", other_signer: "prework_instructor")
+    assert_equal small, count_queries { assert_equal 8, checklist(cohort).dig("email", "open_delivery_issues") }
+  end
+
   private
+
+  def enable_cohort_email!
+    ENV["RESEND_FROM_EMAIL"] = SchoolBranding::SCHOOL_FROM_MAILBOX
+    @setting.update!(features: @setting.features.merge("cohort_emails" => true), cohort_email_reply_to: "reply@example.test")
+  end
+
+  def save_email_sequence(cohort, count: 1, signer_role: "school", other_signer: signer_role, window: {}, trigger: nil)
+    trigger ||= { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 }
+    entries = Array.new(count) do |index|
+      key = "welcome-#{index}"
+      template = CohortEmailTemplateVersion.find_or_create_by!(school: @school, template_key: key, version: 1) do |version|
+        version.assign_attributes(name: "Welcome #{index}", subject: "Welcome", body: "Welcome to the course.",
+          rules: { "trigger" => trigger, "signer_role_key" => index.even? ? signer_role : other_signer })
+      end
+      { "key" => key, "template_key" => key, "template_version_id" => template.id, "variant_overrides" => {} }
+    end
+    CohortEmailConfiguration.find_or_initialize_by(school: @school, cohort:).update!(
+      sequence_overrides: { "mode" => "custom", "entries" => entries, "omitted_keys" => [] }, send_window_override: window)
+  end
 
   def patch_after_school_lock(cohort)
     changed = false
