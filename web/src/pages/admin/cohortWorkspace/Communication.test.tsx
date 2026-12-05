@@ -64,7 +64,7 @@ it('shows and loads email setup only when cohort email is enabled for the school
   document.body.append(host)
   const root = createRoot(host)
   const render = (enabled: boolean) => act(async () => root.render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={['/admin/cohorts/17?tab=communication#email-timeline']}>
       <Communication
         cohort={{ id: 17 } as CohortDetail}
         home={null}
@@ -87,6 +87,7 @@ it('shows and loads email setup only when cohort email is enabled for the school
 
     await render(true)
     expect(host.textContent).toContain('Cohort email setup')
+    expect(document.activeElement?.id).toBe('email-timeline')
     expect(getDraft).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
     expect(getTimeline).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
   } finally {

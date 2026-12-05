@@ -37790,6 +37790,87 @@
               }
             ]
           },
+          "email": {
+            "type": "object",
+            "description": "Present for template and copy setup when the school has switched on cohort email. Delivery follow-up counts are restricted to school admins.",
+            "required": [
+              "configured",
+              "sender_ready",
+              "reply_to_configured",
+              "schedule",
+              "review_blocked",
+              "required_timing_issues",
+              "personal_rules"
+            ],
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "signers_ready": {
+                "type": "boolean"
+              },
+              "sender_ready": {
+                "type": "boolean"
+              },
+              "reply_to_configured": {
+                "type": "boolean"
+              },
+              "schedule": {
+                "type": "string",
+                "enum": [
+                  "needs_review",
+                  "approved",
+                  "needs_reapproval"
+                ]
+              },
+              "review_blocked": {
+                "type": "boolean"
+              },
+              "required_timing_issues": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "open_delivery_issues": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "personal_rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "key",
+                    "name",
+                    "event",
+                    "offset_days",
+                    "recipient_local"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string",
+                      "enum": [
+                        "purchase_fulfillment",
+                        "first_course_open"
+                      ]
+                    },
+                    "offset_days": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "recipient_local": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "invitations": {
             "type": "object",
             "required": [

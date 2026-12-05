@@ -4,10 +4,11 @@ class CohortSetupChecklist
     context&.owns?(cohort) && school_features["class_templates"] && cohort.class_setup_snapshot.present?
   end
 
-  def initialize(cohort, context:, school_features:)
+  def initialize(cohort, context:, school_features:, school_setting:)
     @cohort = cohort
     @context = context
     @school_features = school_features
+    @school_setting = school_setting
     @snapshot = cohort.class_setup_snapshot
     @needed = Array(@snapshot["setup_needed"])
   end
@@ -21,7 +22,11 @@ class CohortSetupChecklist
       sessions: sessions,
       meetings: meetings,
       invitations: invitations
-    }
+    }.tap do |checklist|
+      if @school_features[CohortEmails::Gate::SWITCH]
+        checklist[:email] = CohortEmails::SetupChecklist.new(@cohort, context: @context, setting: @school_setting).call
+      end
+    end
   end
 
   # The standard cohort dates remain editable in cohort settings. These are

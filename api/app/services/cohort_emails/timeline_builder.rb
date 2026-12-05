@@ -68,6 +68,16 @@ module CohortEmails
       end
     end
 
+    def required_timing_issues
+      entries.count do |entry|
+        next false unless entry.fetch(:warnings).any? { |warning| warning[:code] == "no_eligible_tick" }
+
+        rules = entry.fetch(:snapshot).fetch(:rules)
+        rules["category"] == "required_logistics" ||
+          rules.fetch("variants").any? { |variant| variant["category"] == "required_logistics" }
+      end
+    end
+
     def errors
       entries
       result = @errors.dup
@@ -75,6 +85,11 @@ module CohortEmails
         @versions.none? { |entry| entry[:template] && entry[:template].rules.dig("trigger", "kind") != "manual" }
       result << issue("schedule", "archived_cohort", "Archived cohorts cannot approve email.") if @cohort.archived?
       result.uniq
+    end
+
+    def signers_ready?
+      entries
+      !@missing_signer
     end
 
     def snapshot_entries = entries.filter_map { |entry| entry[:snapshot] }
@@ -196,6 +211,7 @@ module CohortEmails
       @signers ||= {}
       roles = role_keys.map { |role| @signers[role] ||= @signer_resolver.resolve([ role ]).first }
       if (signer_issue = @signers.dig(key, :issue))
+        @missing_signer = true
         message = signer_issue[:code] == "unavailable_signer" ? "Signer is unavailable." : signer_issue[:message]
         @errors << issue(path, signer_issue[:code], message)
       end
@@ -204,6 +220,7 @@ module CohortEmails
         if !rules.dig("fields", field).present? && (role_key || SchoolDefaults::ROLE_ALIASES.key?(field))
           attribute = field.end_with?("title") ? :title : :name
           unless @signers.dig(role_key, :signature, attribute).present?
+            @missing_signer = true
             @errors << issue(path, "unresolved_field", "Set a signer value or an explicit fallback for {#{field}}.")
           end
         end
