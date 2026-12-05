@@ -17,7 +17,8 @@ module CohortEmails
       @dates = TimelineDates.new(cohort, @phases)
       @school_zone = LearningCalendar.time_zone(school_id: cohort.school_id)
       @window = @configuration.send_window_override.presence || @resolver.default_for("send_window_override").presence || {}
-      @window_review = TimelineWindowReview.new(cohort, school_zone: @school_zone, window: @window)
+      identities = @versions.filter_map { |entry| [ entry.fetch(:key), entry[:template].template_key ] if entry[:template] }
+      @window_review = TimelineWindowReview.new(cohort, school_zone: @school_zone, window: @window, identities:, now:)
       @audience = TimelineAudience.new(cohort, context:, setting:, bindings: @bindings, phases: @phase_validator, now:)
       @signer_resolver = SignerResolver.new(cohort, school:, setting:)
       @validator = TemplateValidator.new(@resolver)
@@ -164,7 +165,8 @@ module CohortEmails
       recipient_local = rules.fetch("recipient_local_send_window") && rules.dig("audience", "students")
       session = bound_session(trigger["phase_key"])
       send_projections, warnings = @window_review.projections(target, cutoff, learners, staff_count: estimate.fetch(:staff),
-        recipient_local:, session_at: session&.starts_at, phase_start: @phases.dig(trigger["phase_key"], :start_date))
+        identity: [ key, template.template_key ], recipient_local:, session_at: session&.starts_at,
+        phase_start: @phases.dig(trigger["phase_key"], :start_date))
       inputs = {
         template_version_id: template.id, rules: rules, target_date: target, cutoff_date: cutoff,
         school_time_zone: @school_zone, send_window: @window, quiet_window: @cohort.settings["quiet_window"],

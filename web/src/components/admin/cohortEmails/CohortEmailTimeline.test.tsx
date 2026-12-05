@@ -163,6 +163,51 @@ it('explains session crossings without repeating dates and requires acknowledgme
   expect(button('Approve reviewed schedule')?.disabled).toBe(false)
 })
 
+it.each([
+  ['recipient_before_phase', 'before', '2027-03-15T05:00:00Z', '2027-03-15T04:00:00Z', 'America/New_York'],
+  ['recipient_at_or_after_phase', 'at or after', '2027-03-15T04:00:00Z', '2027-03-15T06:00:00Z', 'America/Los_Angeles'],
+] as const)('shows dates for %s and requires acknowledgment of the current review', async (code, side, schoolSend, recipientSend, zone) => {
+  const phaseStart = '2027-03-15T05:00:00Z'
+  const reviewed: Timeline = {
+    ...baseline,
+    entries: [{ ...baseline.entries[0], warnings: [{
+      code, count: 1, zone, phase_at: phaseStart, school_send_at: schoolSend, recipient_send_at: recipientSend,
+    }] }],
+  }
+  vi.spyOn(api, 'getCohortEmailTimeline')
+    .mockResolvedValueOnce({ data: reviewed, error: null })
+    .mockResolvedValueOnce({ data: { ...reviewed, draft_fingerprint: 'review-2' }, error: null })
+  const approve = vi.spyOn(api, 'approveCohortEmailSchedule').mockResolvedValue({ data: { ...reviewed, can_approve: false }, error: null })
+  const zonedTime = (instant: string, timeZone: string) =>
+    new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+      timeZone, timeZoneName: 'shortOffset',
+    }).format(new Date(instant))
+
+  await mount()
+  const warning = Array.from(host.querySelectorAll('p')).find((item) => item.textContent?.includes('the phase starts.'))
+  expect(warning?.textContent).toContain(`1 in ${zone} · The local send is ${side} the phase starts.`)
+  expect(warning?.textContent).toContain(`Recipient send at ${zonedTime(recipientSend, zone)} local time`)
+  expect(warning?.textContent).toContain(`school send at ${zonedTime(schoolSend, 'America/Chicago')}`)
+  expect(warning?.textContent).toContain(`phase start at ${zonedTime(phaseStart, 'America/Chicago')} school time`)
+
+  const acknowledgment = () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!
+  expect(button('Approve reviewed schedule')?.disabled).toBe(true)
+  await act(async () => acknowledgment().click())
+  expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+
+  await mount(true, 1)
+  expect(acknowledgment().checked).toBe(false)
+  expect(button('Approve reviewed schedule')?.disabled).toBe(true)
+  expect(approve).not.toHaveBeenCalled()
+
+  await act(async () => acknowledgment().click())
+  await click('Approve reviewed schedule')
+  expect(approve).toHaveBeenCalledWith(7, {
+    draft_fingerprint: 'review-2', activation_version: 3, acknowledge_date_shift_warnings: true,
+  })
+})
+
 it.each([false, true])('shows the inactivity reminder notice only when overlap is %s and leaves approval available', async (overlap) => {
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
     data: { ...baseline, inactivity_reminder_overlap: overlap },

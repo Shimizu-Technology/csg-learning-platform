@@ -10909,7 +10909,7 @@ export interface components {
             body: string;
             timing?: {
                 /** @enum {unknown} */
-                status: "projected" | "frozen" | "awaiting_event";
+                status: "projected" | "frozen" | "awaiting_event" | "unresolved_date";
                 /** Format: date-time */
                 send_at: string | null;
                 send_zone: string;
@@ -18197,6 +18197,8 @@ export interface components {
                     recipient_date?: string;
                     /** Format: date-time */
                     session_at?: string;
+                    /** Format: date-time */
+                    phase_at?: string;
                     /** Format: date-time */
                     school_send_at?: string;
                     /** Format: date-time */
