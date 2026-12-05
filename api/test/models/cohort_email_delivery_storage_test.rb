@@ -79,7 +79,14 @@ class CohortEmailDeliveryStorageTest < ActiveSupport::TestCase
     assert_db_error(ActiveRecord::StatementInvalid, "chk_cohort_email_deliveries_scrubbed_clean") do
       delivery.update_columns(state: "planned")
     end
+    { attempt_approval_digest: "a" * 64, attempt_required_logistics: false }.each do |field, value|
+      assert_db_error(ActiveRecord::StatementInvalid, "chk_cohort_email_deliveries_scrubbed_attempt_binding") do
+        delivery.update_columns(field => value)
+      end
+    end
     delivery.update_columns(state: "accepted")
+    assert_nil delivery.reload.attempt_approval_digest
+    assert_nil delivery.attempt_required_logistics
     assert_equal [ true, "accepted", *cleared.values ], delivery.reload.values_at(:scrubbed, :state, *cleared.keys)
 
     assert_db_error(ActiveRecord::RecordNotUnique, "idx_cohort_email_deliveries_occ_recipient") do

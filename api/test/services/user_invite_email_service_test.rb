@@ -21,7 +21,7 @@ class UserInviteEmailServiceTest < ActiveSupport::TestCase
     ENV["RESEND_FROM_EMAIL"] = @original_from
   end
 
-  test "invitation names CSG Learn and uses the CSG brand colours" do
+  test "invitation names Hafa Class and uses the CSG brand colours" do
     inviter = User.create!(clerk_id: "invite_inviter", email: "inviter@example.com", first_name: "Ana", last_name: "Admin", role: :admin)
     learner = User.create!(clerk_id: "pending_#{SecureRandom.uuid}", email: "new-learner@example.com", role: :student)
 
@@ -29,10 +29,10 @@ class UserInviteEmailServiceTest < ActiveSupport::TestCase
 
     request = @requests.sole
     assert_equal [ { name: "application", value: "csg_learn" } ], request[:tags]
-    assert_equal "You're invited to CSG Learn at Code School of Guam", request[:subject]
+    assert_equal "You're invited to Hafa Class at Code School of Guam", request[:subject]
     html = request[:html]
-    assert_includes html, "You're invited to CSG Learn"
-    assert_includes html, "Ana Admin added you as a <strong style=\"color: #0f172a;\">Student</strong> in CSG Learn"
+    assert_includes html, "You're invited to Hafa Class"
+    assert_includes html, "Ana Admin added you as a <strong style=\"color: #0f172a;\">Student</strong> in Code School of Guam's learning workspace on Hafa Class"
     assert_includes html, "new-learner@example.com"
     # The fallback link shows the same invitation URL it opens, so copying it keeps the ticket.
     assert_includes html, ">https://accounts.example.com/invite?ticket=abc</a>"

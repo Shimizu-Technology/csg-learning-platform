@@ -42,8 +42,9 @@ class GithubSyncService
       .to_a
       .select { |block| block.github_sync_submission?(requires_github: true) }
 
+    windows = SubmissionWindowContext.new(enrollment)
     closed_blocks, open_blocks = exercise_blocks.partition { |block|
-      SubmissionWindowStatus.closed_for_lesson?(cohort: cohort, lesson: block.lesson, enrollment: enrollment)
+      SubmissionWindowStatus.closed_for_lesson?(cohort: cohort, lesson: block.lesson, enrollment: enrollment, context: windows)
     }
     exercise_blocks = open_blocks
 

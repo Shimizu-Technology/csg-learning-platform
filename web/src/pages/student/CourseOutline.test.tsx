@@ -88,6 +88,15 @@ it('puts Continue first, opens only the current week and shows real kinds and se
   expect(Array.from(container.querySelectorAll('[role="group"][aria-label="Show"] button')).map((item) => item.textContent)).toEqual(['All', 'To do2', 'Needs redo1'])
 })
 
+it('shows the effective submission close from the API on an available program lesson', async () => {
+  const outline = program()
+  const open = outline.modules[0].groups[1].lessons[1]
+  open.submission_window = { week_number: 2, submissions_close_at: '2027-03-17T07:00:00Z', submissions_closed: false, status: 'scheduled' }
+  await render(outline)
+  expect(rows().find((row) => row.textContent?.includes(open.title))!.textContent)
+    .toContain('Submission deadline: Mar 17, 2027, 5:00 PM ChST')
+})
+
 it('opens a week from its row, keeps it in the URL and links a redo to its block', async () => {
   await render(program())
   await act(async () => button('Week 1').click())

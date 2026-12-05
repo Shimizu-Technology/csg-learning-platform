@@ -8,8 +8,10 @@ import type { PublicCourse } from '../lib/api'
 import { useAuthContext } from '../contexts/AuthContext'
 import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { LinkButton, AnchorButton } from '../components/ui/Button'
-import { PRODUCT_NAME, SCHOOL_COURSES_URL, SCHOOL_NAME } from '../lib/brand'
+import { SCHOOL_COURSES_URL, SCHOOL_NAME } from '../lib/brand'
 import { formatShortDate } from '../lib/format'
+
+const { productName: PRODUCT_NAME } = hafaClassBrand
 
 const gettingStarted = [
   {
@@ -78,7 +80,7 @@ function CsgHome() {
 
   const headerActions = hasAppAccess ? (
     <LinkButton to={dashboardPath} shape="brand">
-      Open {PRODUCT_NAME}
+      Open {brand.productName}
     </LinkButton>
   ) : (
     <>

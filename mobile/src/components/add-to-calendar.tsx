@@ -1,17 +1,20 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { CalendarPlus } from 'lucide-react-native';
 import { useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Linking, Platform, View } from 'react-native';
 
 import { Button } from '@/components/ui/button';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { brand } from '@/lib/brand';
-import { calendarFile, liveClassEvent, type CalendarEvent, type ClassOccurrence } from '@/lib/calendar-event';
+import { calendarFile, googleCalendarUrl, scheduledSessionEvent, type CalendarEvent, type ClassOccurrence } from '@/lib/calendar-event';
 
 export function AddToCalendar({ event, schoolSlug }: { event: CalendarEvent | null; schoolSlug?: string | null }) {
   const busy = useRef(false);
   const [sharing, setSharing] = useState(false);
   if (!event || !schoolSlug) return null;
+
+  const googleUrl = googleCalendarUrl(event, brand.schoolName, brand.appUrl);
 
   async function share() {
     if (busy.current || !event || !schoolSlug) return;
@@ -46,9 +49,26 @@ export function AddToCalendar({ event, schoolSlug }: { event: CalendarEvent | nu
       setSharing(false);
     }
   }
-  return <Button variant="secondary" loading={sharing} disabled={sharing} label="Add to calendar" onPress={() => void share()} />;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      <Button variant="secondary" loading={sharing} disabled={sharing} label="Add to calendar" onPress={() => void share()} style={{ maxWidth: '100%' }} />
+      {googleUrl && (
+        <Button
+          variant="secondary"
+          accessibilityLabel="Add to Google Calendar"
+          style={{ maxWidth: '100%' }}
+          onPress={() => void Linking.openURL(googleUrl).catch(() => {
+            Alert.alert('Could not open Google Calendar', 'Try adding it again.');
+          })}
+        >
+          <CalendarPlus size={16} color="currentColor" />
+          Add to Google Calendar
+        </Button>
+      )}
+    </View>
+  );
 }
 
-export function LiveClassCalendar({ session, schoolSlug, path }: { session: ClassOccurrence; schoolSlug?: string | null; path: string }) {
-  return <AddToCalendar event={liveClassEvent(session, path)} schoolSlug={schoolSlug} />;
+export function ScheduledSessionCalendar({ session, schoolSlug, path }: { session: ClassOccurrence; schoolSlug?: string | null; path: string }) {
+  return <AddToCalendar event={scheduledSessionEvent(session, path)} schoolSlug={schoolSlug} />;
 }

@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { ArrowUpRight } from 'lucide-react'
 
 /** The public or legal page’s logo and product name, linking home. */
-export function BrandLink({ compact = false, displayBrand = hostPublicBrand, logoSrc = displayBrand.logoSrc }: { compact?: boolean; displayBrand?: Readonly<Brand>; logoSrc?: string }) {
+export function BrandLink({ compact = false, displayBrand = hafaClassBrand, logoSrc = displayBrand.logoSrc }: { compact?: boolean; displayBrand?: Readonly<Brand>; logoSrc?: string }) {
   const { productName, schoolName } = displayBrand
   return (
     <Link
@@ -36,9 +36,11 @@ export function PublicHeader({ actions, displayBrand, logoSrc }: { actions?: Rea
   )
 }
 
-export function PublicFooter({ displayBrand = hostPublicBrand }: { displayBrand?: Readonly<Brand> }) {
-  const { operatorName, schoolName, productName, siteUrl, siteHost } = displayBrand
-  const neutral = displayBrand === hafaClassBrand
+export function PublicFooter({ displayBrand }: { displayBrand?: Readonly<Brand> }) {
+  const footerBrand = displayBrand ?? hafaClassBrand
+  const { operatorName, schoolName, productName } = footerBrand
+  const { siteUrl, siteHost } = displayBrand ?? hostPublicBrand
+  const neutral = footerBrand === hafaClassBrand
   const year = new Date().getFullYear()
   const linkClass =
     'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-md border border-brand-line bg-surface-raised px-3 hover:text-ink md:border-transparent md:bg-transparent md:px-2'

@@ -156,11 +156,12 @@ class CourseOutline
     }.tap do |json|
       json[:due_on] = due_dates[lesson.id] if personal_pace?
       effective = entry.submission_window
-      original = SubmissionWindowStatus.for_lesson(cohort: @enrollment.cohort, lesson: lesson)
-      if effective[:submissions_close_at].present? || effective != original
+      close_at = effective[:submissions_close_at]
+      personal_close = effective[:extended] || close_at != @progress.submission_windows.cohort_close_at(lesson)
+      if close_at || personal_close
         json[:submission_window] = effective
-        if effective != original && effective[:submissions_close_at]
-          json[:due_on] = effective[:submissions_close_at].in_time_zone(@progress.school_zone).to_date.iso8601
+        if personal_close && close_at
+          json[:due_on] = close_at.in_time_zone(@progress.school_zone).to_date.iso8601
         end
       end
     end

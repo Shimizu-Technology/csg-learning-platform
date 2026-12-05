@@ -1,6 +1,6 @@
 import { attendanceSessionPath } from '../../lib/attendance'
 import { QuietWindowWarning } from './QuietWindowWarning'
-import { LiveClassCalendar } from '../shared/AddToCalendar'
+import { ScheduledSessionCalendar } from '../shared/AddToCalendar'
 import { ViewerTimeText } from '../shared/ViewerTimeText'
 import { isValidTimeZone, schoolTimeZone, schoolWallTimeToIso } from '../../lib/schoolTime'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
@@ -143,7 +143,7 @@ export function CohortScheduleManager({ cohortId, canManage, canManageLearningSc
               <IconButton label={`Edit ${session.title}`} onClick={() => startEdit(session)}><Pencil className="h-4 w-4" /></IconButton>
               <IconButton label={`Delete ${session.title}`} variant="danger" onClick={() => void remove(session)}><Trash2 className="h-4 w-4" /></IconButton>
             </div>}
-            <LiveClassCalendar session={session.occurrences?.[0] ?? session} path={cohortPath(cohortId, 'schedule')} buttonClassName="" />
+            <ScheduledSessionCalendar session={session.occurrences?.[0] ?? session} path={cohortPath(cohortId, 'schedule')} buttonClassName="" />
           </div>
         </div>
       )

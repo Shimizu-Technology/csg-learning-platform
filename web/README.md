@@ -133,8 +133,6 @@ TypeScript is strict — `npx tsc --noEmit` should pass with zero errors before 
 
 ### Public host branding
 
-The default public brand is CSG Learn. `class.shimizu-technology.com` uses Hafa Class. Add extra neutral hostnames with the comma-separated build variable `VITE_NEUTRAL_HOSTS` (for example, `class-preview.example.com,localhost`). Use bare hostnames. The CSG production hostname always uses CSG Learn.
+Hafa Class is the platform brand for public pages, browser metadata, and the installable app. On `learn.codeschoolofguam.com`, the public landing page also presents Code School of Guam’s catalog and school links. The signed-in workspace uses the current school’s brand.
 
-Both hosts use the same build. The boot script selects the public theme, favicon, and manifest before the app mounts. The service worker selects the offline fallback and default Web Push artwork for its own host. Hafa Class assets live under `public/hafa-class/`. The files marked `PLACEHOLDER` are temporary pending the W3-APP icon decision.
-
-The shared static HTML carries CSG metadata and a CSG JavaScript-disabled fallback. Browsers with JavaScript enabled select Hafa Class metadata on the neutral host. Host-specific link previews for crawlers that skip JavaScript, and host-specific JavaScript-disabled text, need host-specific HTML at the hosting layer.
+Both hosts use the same build and the native app’s Hafa Class artwork under `public/hafa-class/`. `class.shimizu-technology.com` and extra neutral hostnames use the neutral landing page and palette. Configure extra neutral hostnames through the comma-separated `VITE_NEUTRAL_HOSTS` build variable. Use bare hostnames.

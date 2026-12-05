@@ -1,18 +1,36 @@
-import { hafaClassBrand, hostPublicBrand, publicBrand, type Brand } from './brand'
+import { hafaClassBrand, publicBrand, type Brand } from './brand'
 
 export function isNonCsgSchool(slug?: string | null) {
   return Boolean(slug && slug !== 'csg')
 }
 
-export function legalBrandForSchool(slug: string | null | undefined, schoolBrand: Readonly<Brand>): Readonly<Brand> {
-  if (!slug) return hostPublicBrand
-  if (!isNonCsgSchool(slug)) return publicBrand
-  return {
-    ...schoolBrand,
-    siteUrl: hafaClassBrand.siteUrl,
-    siteHost: hafaClassBrand.siteHost,
-    privacyEmail: hafaClassBrand.privacyEmail,
+interface LegalViewer {
+  isLoading: boolean
+  isSignedIn: boolean
+  schoolSlug?: string | null
+  user: object | null
+}
+
+export function legalContextForViewer(
+  { isLoading, isSignedIn, schoolSlug, user }: LegalViewer,
+  schoolBrand: Readonly<Brand & { source: 'deployment' | 'school' }>,
+) {
+  // A resolved legacy CSG session can have no slug. A scoped non-CSG session
+  // needs a school brand before we can show that school's policies.
+  const nonCsgSchool = schoolSlug ? isNonCsgSchool(schoolSlug) : schoolBrand.source === 'school'
+  if (isLoading || !isSignedIn || !user || (nonCsgSchool && schoolBrand.source !== 'school')) {
+    return { brand: hafaClassBrand, nonCsgSchool: false, platformDeletion: true }
   }
+
+  const brand = nonCsgSchool
+    ? {
+      ...schoolBrand,
+      siteUrl: hafaClassBrand.siteUrl,
+      siteHost: hafaClassBrand.siteHost,
+      privacyEmail: hafaClassBrand.privacyEmail,
+    }
+    : publicBrand
+  return { brand, nonCsgSchool, platformDeletion: nonCsgSchool }
 }
 
 export function publishedPolicyUrl(url?: string | null, origin = globalThis.location?.origin) {

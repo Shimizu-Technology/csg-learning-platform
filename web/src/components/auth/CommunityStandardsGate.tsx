@@ -6,6 +6,7 @@ import { Check, Loader2, LogOut, ShieldCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { PublicHeader } from '../brand/PublicChrome'
 import { Button } from '../ui/Button'
+import { hostPublicBrand } from '../../lib/brand'
 import { useSchoolBrand } from '../../lib/schoolBrand'
 import { SchoolMark } from '../brand/SchoolMark'
 import { useAuthContext } from '../../contexts/AuthContext'
@@ -24,7 +25,7 @@ const policyLink = 'app-link inline-flex min-h-11 items-center underline decorat
 /** A school's own header on its learners' first sign-in; CSG keeps the public header. */
 function GateHeader() {
   const brand = useSchoolBrand()
-  if (brand.source !== 'school') return <PublicHeader />
+  if (brand.source !== 'school') return <PublicHeader displayBrand={hostPublicBrand} />
   return (
     <header className="border-b border-brand-line bg-brand-cream" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
       <div className="safe-px mx-auto flex min-h-[72px] max-w-[1200px] items-center gap-3 py-2 sm:py-0">

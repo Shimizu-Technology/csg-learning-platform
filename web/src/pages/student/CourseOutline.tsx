@@ -10,7 +10,7 @@ import { useCohortContext } from '../../contexts/CohortContext'
 import { api } from '../../lib/api'
 import { learnerLearnPath } from '../../lib/routes'
 import { brand } from '../../lib/brand'
-import { formatShortDate } from '../../lib/format'
+import { formatShortDate, formatSubmissionDeadline } from '../../lib/format'
 import { LEARNER_STATUS } from '../../lib/learningStatus'
 import { listLinkState, shouldRestoreList, useListScrollMemory } from '../../lib/navigationContext'
 import { urlParsers, useUrlSearch, useUrlState } from '../../lib/useUrlState'
@@ -18,6 +18,7 @@ import { useLearnerPaths } from '../../lib/useRecordPath'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { LessonTitle } from '../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
+import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { StatusIcon } from '../../components/shared/StatusBadge'
 import { lessonMatchesSearchQuery, parseLessonNumberQuery } from '../../lib/lessonTitle'
 import { Badge } from '../../components/ui/Badge'
@@ -325,7 +326,10 @@ function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOu
         const kind = KINDS[lesson.kind]
         const KindIcon = kind.icon
         const current = outline.next_lesson?.id === lesson.id
-        const meta = [kind.label, !library && statusText(lesson), dueText(lesson), !lesson.required && 'Optional', current && 'Next up'].filter(Boolean).join(' · ')
+        const deadline = outline.mode === 'program' && lesson.available && lesson.status !== 'done' && lesson.status !== 'awaiting_review'
+          ? formatSubmissionDeadline(lesson.submission_window)
+          : null
+        const meta = [kind.label, !library && statusText(lesson), !deadline && dueText(lesson), !lesson.required && 'Optional', current && 'Next up'].filter(Boolean).join(' · ')
         const body = (
           <>
             {!library && (
@@ -338,6 +342,7 @@ function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOu
             <span className="min-w-0 flex-1">
               <span data-lesson-title className="block line-clamp-2 text-[15px] font-semibold leading-5 text-ink [overflow-wrap:anywhere] sm:truncate"><LessonTitle id={lesson.id}>{lesson.title}</LessonTitle></span>
               <span className="block truncate text-xs text-ink-muted">{meta}</span>
+              {deadline && <span className="block text-xs text-ink-muted"><ViewerTimeText value={deadline} /></span>}
             </span>
             {current && <span className="hidden rounded-xl bg-action-primary px-3 py-1.5 text-sm font-semibold text-on-action sm:inline-flex">Continue</span>}
             {lesson.available && !current && <ArrowRight className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />}

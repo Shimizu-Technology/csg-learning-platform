@@ -15,20 +15,23 @@ class CalendarDeadlineFeed
 
   def each_event
     ActiveRecord::Associations::Preloader.new(records: @enrollments, associations: PRELOAD).call
+    closes = CohortLearningDateLookup.closes_for_cohorts(@enrollments.map(&:cohort))
+    release_dates = CohortLearningDateLookup.releases_for_cohorts(@enrollments.select(&:paused?).map(&:cohort))
     @enrollments.each do |enrollment|
-      deadlines(enrollment).each { |event| yield event }
+      deadlines(enrollment, closes: closes.fetch(enrollment.cohort_id, {}),
+        release_dates: release_dates.fetch(enrollment.cohort_id, {})).each { |event| yield event }
     end
   end
 
   private
 
-  def deadlines(enrollment)
+  def deadlines(enrollment, closes:, release_dates:)
     # A paused enrollment normally has a frozen library. Leave legacy repair
     # to the authenticated learning surfaces if that snapshot is missing.
     return [] if enrollment.paused? && enrollment.paused_lesson_ids.nil?
 
-    content = AssignedLearningContent.new(enrollment, zone: @zone)
-    context = SubmissionWindowContext.new(enrollment, content: content, school: @school_features, zone: @zone)
+    content = AssignedLearningContent.new(enrollment, zone: @zone, release_dates: release_dates)
+    context = SubmissionWindowContext.new(enrollment, content: content, school: @school_features, zone: @zone, closes: closes)
     windows = enrollment.cohort.cohort_module_submission_windows
       .select { |window| @access.context.owns?(window) && window.curriculum_id == enrollment.curriculum_id }
       .index_by { |window| [ window.module_id, window.week_number ] }
@@ -44,7 +47,8 @@ class CalendarDeadlineFeed
 
         week = SubmissionWindowStatus.week_number_for_release_day(lesson.release_day)
         window = windows[[ mod.id, week ]]
-        key, title, changed_at = source(context, lesson, mod, window, starts_at)
+        close_fact = closes[CohortLearningDateAdjustment.week_close_key(mod.id, week)]
+        key, title, changed_at = source(context, lesson, mod, window, starts_at, close_fact)
         uid = deadline_uid(enrollment, key)
         url ||= destination(enrollment)
         event = PrivateCalendarFeed::Event.new(uid: uid, starts_at: starts_at, ends_at: nil, changed_at: changed_at, title: title, url: url)
@@ -55,7 +59,7 @@ class CalendarDeadlineFeed
     end
   end
 
-  def source(context, lesson, mod, window, starts_at)
+  def source(context, lesson, mod, window, starts_at, close_fact)
     enrollment = context.enrollment
     plan = enrollment.learning_plan
     extensions = enrollment.learner_extensions
@@ -75,8 +79,8 @@ class CalendarDeadlineFeed
     end
 
     lesson_grants += final_grants if final_grants.any? && context.final_lesson&.id == lesson.id
-    week_close = [ window.submissions_close_at, *week_grants.select(&:effective?).map(&:submissions_close_at) ].max
-    revision = [ window.updated_at, mod.updated_at, *week_grants.map(&:updated_at), *lesson_grants.map(&:updated_at) ].max
+    week_close = [ context.cohort_close_at(lesson), *week_grants.select(&:effective?).map(&:submissions_close_at) ].max
+    revision = [ window.updated_at, mod.updated_at, close_fact&.updated_at, *week_grants.map(&:updated_at), *lesson_grants.map(&:updated_at) ].compact.max
 
     if starts_at > week_close
       return [ "lesson-extension:#{lesson_grants.map(&:id).min}", "#{lesson.title} due", [ revision, lesson.updated_at ].max ]

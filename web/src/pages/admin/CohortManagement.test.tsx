@@ -66,6 +66,9 @@ it('offers both paths and opens the existing form when choosing Start blank', as
   state.getClassTemplates.mockResolvedValue({ data: { templates: [{ id: 42 }] } })
   await render('/?create=true')
   expect(container.textContent).toContain('Start from a class template')
+  const heading = container.querySelector('section h2')
+  expect(heading?.textContent).toBe('Create new cohort')
+  expect(document.activeElement).toBe(heading)
   expect(container.querySelector('form')).toBeNull()
   await click('Start blank')
   expect(container.querySelector('form h2')).toBe(document.activeElement)
@@ -110,8 +113,9 @@ it('finds a running cohort to copy from the New cohort panel even when filtering
   await render('/?status=inactive')
   await click('New cohort')
   const disclosure = container.querySelector('details')!
-  expect(disclosure.querySelector('summary')?.textContent).toBe('Copy a running cohort')
+  expect(disclosure.querySelector('summary')?.textContent).toBe('Copy cohort setup')
   expect([...disclosure.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Example active'])
+  expect(disclosure.querySelector('button')?.getAttribute('aria-label')).toBe('Copy cohort setup for Example active')
   await act(async () => disclosure.querySelector('summary')!.click())
   await click('Example active')
   expect(container.querySelector('[role="dialog"] h2')?.textContent).toBe('Copy cohort setup')
@@ -126,7 +130,7 @@ it.each([true, false])('shows the appropriate cohort actions with class template
   const actions = [...container.querySelectorAll('button[aria-label]')]
     .filter(button => ['Copy cohort setup', 'Clone cohort'].includes(button.textContent || ''))
   expect(actions.map(button => [button.textContent, button.getAttribute('aria-label')])).toEqual(
-    enabled ? [['Copy cohort setup', 'Copy setup for Example active']]
+    enabled ? [['Copy cohort setup', 'Copy cohort setup for Example active']]
       : statuses.map(status => ['Clone cohort', `Clone Example ${status}`]),
   )
 })

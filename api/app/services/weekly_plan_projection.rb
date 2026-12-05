@@ -195,7 +195,7 @@ class WeeklyPlanProjection
   def redo_items
     @redo_items ||= @progress.redo_submissions.map do |submission|
       lesson = submission.content_block.lesson
-      window = SubmissionWindowStatus.for_lesson(cohort: @cohort, lesson: lesson, enrollment: @enrollment, at: @now)
+      window = @progress.submission_window(lesson)
       {
         id: "redo-#{submission.id}",
         kind: "redo",

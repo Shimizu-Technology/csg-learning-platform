@@ -56,7 +56,7 @@ class SchoolBrandingTest < ActiveSupport::TestCase
     assert_equal "You're invited to Synthetic demo", SchoolBranding.for_school(@demo).invite_subject
 
     deployment = SchoolBranding.deployment.with(name: "Code School\n of Guam", product_name: "CSG\r Learn")
-    assert_equal "You're invited to CSG Learn at Code School of Guam", deployment.invite_subject
+    assert_equal "You're invited to Hafa Class at Code School of Guam", deployment.invite_subject
   end
 
   test "pending, paused and revoked memberships fall back to the deployment brand" do

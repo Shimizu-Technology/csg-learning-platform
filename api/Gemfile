@@ -74,6 +74,8 @@ gem "commonmarker", "~> 2.10"
 
 # Transactional email (invite emails via Resend)
 gem "resend"
+# Cohort delivery attempts need one total timeout across all HTTP phases.
+gem "ethon", "~> 0.19.2", require: false
 
 # AWS S3 (video/recording uploads)
 gem "aws-sdk-s3"

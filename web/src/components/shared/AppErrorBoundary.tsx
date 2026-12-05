@@ -2,7 +2,7 @@ import { useRouteError } from 'react-router-dom'
 import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { withPostHog } from '../../lib/posthogClient'
-import { brand, hostPublicBrand, surfaceForPath } from '../../lib/brand'
+import { brand, hafaClassBrand, surfaceForPath } from '../../lib/brand'
 import { pageTitle } from '../../lib/glossary'
 import { ERROR_PAGE_NAME } from '../../lib/pageTitles'
 import { Button } from '../ui/Button'
@@ -23,7 +23,7 @@ function ErrorTitle() {
 
 /** Public routes fail in the host brand; signed-in ones in the school's. */
 function errorBrand() {
-  return typeof window !== 'undefined' && surfaceForPath(window.location.pathname) === 'public' ? hostPublicBrand : brand
+  return typeof window !== 'undefined' && surfaceForPath(window.location.pathname) === 'public' ? hafaClassBrand : brand
 }
 
 export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {

@@ -79,6 +79,27 @@ class CohortLearningDateLookup
     releases_for_cohorts([ cohort ]).fetch(cohort.id, {})
   end
 
+  Close = Data.define(:effective_at, :updated_at)
+
+  # Weekly closes are published instants. Read them without filtering on the school switch or current skip dates.
+  def self.closes_for_cohorts(cohorts)
+    ids = cohorts.reject { |cohort| cohort.school_id.nil? || cohort.self_paced? || cohort.personal_release? || cohort.alumni? }.map(&:id).uniq
+    return {} if ids.empty?
+
+    scope = CohortLearningDateAdjustment.joins(:cohort).where(cohort_id: ids)
+      .where("cohort_learning_date_adjustments.school_id = cohorts.school_id")
+      .where("schedule_item_key LIKE ?", "module:%:close")
+    closes = ids.index_with { {} }
+    scope.pluck(:cohort_id, :schedule_item_key, :effective_value, :updated_at).each do |id, key, value, updated_at|
+      closes.fetch(id)[key] = Close.new(effective_at: Time.iso8601(value).utc, updated_at: updated_at)
+    end
+    closes
+  end
+
+  def self.closes_for_cohort(cohort)
+    closes_for_cohorts([ cohort ]).fetch(cohort.id, {})
+  end
+
   # Adapt the joined effective value (lesson override or slot fallback) to the
   # same input shape as a cohort's batched release lookup.
   def self.single_lesson_release(lesson, effective_value)

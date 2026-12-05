@@ -53,9 +53,11 @@ class SchoolBrandedEmailTest < ActiveSupport::TestCase
   test "invites carry the invitee's school and support address" do
     assert UserInviteEmailService.send_invite(user: @csg_learner, invited_by: @inviter)
     csg = @sent.last
-    assert_equal "CSG Learn <noreply@shimizu-technology.com>", csg[:from]
-    assert_equal "You're invited to CSG Learn at Code School of Guam", csg[:subject]
-    assert_includes csg[:html], "in CSG Learn, Code School of Guam's learning workspace"
+    sender = Mail::Address.new(csg[:from])
+    assert_equal "Hafa Class", sender.display_name
+    assert_equal "noreply@shimizu-technology.com", sender.address
+    assert_equal "You're invited to Hafa Class at Code School of Guam", csg[:subject]
+    assert_includes csg[:html], "in Code School of Guam's learning workspace on Hafa Class"
     assert_includes csg[:html], "codeschoolofguam@gmail.com"
 
     assert UserInviteEmailService.send_invite(user: @demo_learner, invited_by: @inviter)
@@ -93,7 +95,7 @@ class SchoolBrandedEmailTest < ActiveSupport::TestCase
     assert_equal "CSG Learn <notifications@codeschoolofguam.com>", @sent.last[:from]
   end
 
-  test "deployment invite matches the base commit's subject and HTML exactly, including a school named like its product" do
+  test "deployment invite uses the platform name even when the school and deployment product names match" do
     invitee = User.new(email: "invitee@example.com", first_name: "Rowan", last_name: "Example", role: :student)
     inviter = User.new(email: "inviter@example.com", first_name: "Admin", last_name: "Example", role: :admin)
     fixtures = Rails.root.join("test/fixtures/files/deployment_brand_mail")

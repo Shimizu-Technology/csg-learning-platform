@@ -62,10 +62,11 @@ assert.equal(opened, true)
 
 const rendered = worker.replaceAll('%%neutralHosts%%', 'class.shimizu-technology.com,preview.example.com')
   .replaceAll('%%productName%%', 'CSG Learn')
+  .replaceAll('%%platformName%%', 'Hafa Class')
 for (const [host, name, icon, offline] of [
   ['learn.codeschoolofguam.com', 'CSG Learn', '/icon-192x192.png', '/offline.html'],
-  ['class.shimizu-technology.com', 'Hafa Class', '/hafa-class/icon-192-PLACEHOLDER.png', '/hafa-class/offline.html'],
-  ['preview.example.com', 'Hafa Class', '/hafa-class/icon-192-PLACEHOLDER.png', '/hafa-class/offline.html'],
+  ['class.shimizu-technology.com', 'Hafa Class', '/hafa-class/icon-192x192.png', '/hafa-class/offline.html'],
+  ['preview.example.com', 'Hafa Class', '/hafa-class/icon-192x192.png', '/hafa-class/offline.html'],
 ]) {
   context.self.location.origin = `https://${host}`
   const shell = runInNewContext(`${rendered}\nAPP_SHELL_ASSETS`, { ...context })

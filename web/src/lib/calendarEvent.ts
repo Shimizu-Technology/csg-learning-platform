@@ -1,5 +1,5 @@
 export type CalendarEvent = {
-  kind: 'meeting' | 'live-class'
+  kind: 'meeting' | 'live-class' | 'office-hours'
   id: number | string
   title: string
   startsAt: string
@@ -17,10 +17,19 @@ export type ClassOccurrence = {
   ends_at?: string | null
 }
 
-export function liveClassEvent(session: ClassOccurrence, path: string): CalendarEvent | null {
+export function scheduledSessionEvent(session: ClassOccurrence, path: string): CalendarEvent | null {
   const id = session.office_hour_id ?? session.id
-  if ((session.kind ?? session.event_kind) !== 'live_class' || id == null || !session.starts_at || !session.ends_at) return null
-  return { kind: 'live-class', id, title: session.title || 'Live class', startsAt: session.starts_at, endsAt: session.ends_at, path }
+  const kind = session.kind ?? session.event_kind
+  if ((kind !== 'live_class' && kind !== 'office_hours') || id == null || !session.starts_at || !session.ends_at) return null
+  const isLiveClass = kind === 'live_class'
+  return {
+    kind: isLiveClass ? 'live-class' : 'office-hours',
+    id,
+    title: session.title || (isLiveClass ? 'Live class' : 'Office hours'),
+    startsAt: session.starts_at,
+    endsAt: session.ends_at,
+    path,
+  }
 }
 
 const escapeText = (value: string) => value.replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/([,;])/g, '\\$1')
@@ -42,25 +51,50 @@ function foldLine(line: string): string {
   return folded
 }
 
-export function calendarFile(event: CalendarEvent, school: { slug: string; name: string }, appUrl: string, now = new Date()) {
+// Both calendar formats use the same export fields.
+function calendarFields(event: CalendarEvent, schoolName: string, appUrl: string) {
   const start = new Date(event.startsAt)
   const end = new Date(event.endsAt)
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) return null
-  // Recurring classes share an ID. The UTC start identifies one occurrence.
-  const occurrence = event.kind === 'live-class' ? `-${utc(start)}` : ''
+  return {
+    start: utc(start),
+    end: utc(end),
+    summary: `${event.title} (${schoolName})`,
+    url: new URL(event.path, appUrl),
+  }
+}
+
+export function googleCalendarUrl(event: CalendarEvent, schoolName: string, appUrl: string): string | null {
+  const fields = calendarFields(event, schoolName, appUrl)
+  if (!fields) return null
+  const params = {
+    action: 'TEMPLATE',
+    text: fields.summary,
+    dates: `${fields.start}/${fields.end}`,
+    details: `Open in Hafa Class: ${fields.url.href}`,
+    location: '',
+  }
+  const query = Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')
+  return `https://calendar.google.com/calendar/render?${query}`
+}
+
+export function calendarFile(event: CalendarEvent, school: { slug: string; name: string }, appUrl: string, now = new Date()) {
+  const fields = calendarFields(event, school.name, appUrl)
+  if (!fields) return null
+  // Recurring sessions share an ID. The UTC start identifies one occurrence.
+  const occurrence = event.kind === 'meeting' ? '' : `-${fields.start}`
   const key = `${school.slug}-${event.kind}-${encodeURIComponent(event.id)}${occurrence}`
-  const url = new URL(event.path, appUrl)
   const content = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//Shimizu Technology//Hafa Class//EN',
     'BEGIN:VEVENT',
-    `UID:${key}@${url.host}`,
+    `UID:${key}@${fields.url.host}`,
     `DTSTAMP:${utc(now)}`,
-    `DTSTART:${utc(start)}`,
-    `DTEND:${utc(end)}`,
-    `SUMMARY:${escapeText(`${event.title} (${school.name})`)}`,
-    `URL:${url.href}`,
+    `DTSTART:${fields.start}`,
+    `DTEND:${fields.end}`,
+    `SUMMARY:${escapeText(fields.summary)}`,
+    `URL:${fields.url.href}`,
     'END:VEVENT',
     'END:VCALENDAR',
     '',

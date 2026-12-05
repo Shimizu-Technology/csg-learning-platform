@@ -49,7 +49,7 @@ describe('school brand', () => {
     expect(style.getPropertyValue('--school-dark-action')).not.toBe('')
     expect(documentTitleForPath('/dashboard')).toBe('Today · Actualize')
     expect(pageTitle(null)).toBe('Actualize')
-    expect(documentTitleForPath('/privacy')).toBe('Privacy policy · CSG Learn')
+    expect(documentTitleForPath('/privacy')).toBe('Privacy policy · Hafa Class')
     expect(publicBrand.schoolName).toBe('Code School of Guam')
     expect(hint()).toEqual({ subject: identityTag('user_wren'), brand: expect.objectContaining({ name: 'Actualize' }) })
     expect(JSON.stringify(hint())).not.toContain('user_wren')
@@ -183,7 +183,7 @@ describe('school brand', () => {
     const html = renderBrandTemplate(readFileSync(resolve(__dirname, '../../index.html'), 'utf8'), createBrand())
     expect(html).toContain(`localStorage.getItem('${SCHOOL_BRAND_HINT_KEY}')`)
     expect(html).toContain('0x811c9dc5')
-    expect(html).toContain('<title>CSG Learn · Code School of Guam</title>')
+    expect(html).toContain('<title>Hafa Class</title>')
     // The boot script's FNV-1a matches identityTag.
     const fnv = (subject: string) => { let h = 0x811c9dc5; for (let i = 0; i < subject.length; i += 1) { h ^= subject.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 } return h.toString(36) }
     expect(fnv('user_2abcXYZ')).toBe(identityTag('user_2abcXYZ'))

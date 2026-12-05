@@ -110,7 +110,8 @@ module Api
             curriculum_module: curriculum_module,
             week_number: week_number,
             module_start_date: module_start_date,
-            school_context: current_school_context
+            school_context: current_school_context,
+            authored: true
           )
         end
       end

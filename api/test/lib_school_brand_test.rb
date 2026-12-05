@@ -9,7 +9,7 @@ class SchoolBrandTest < ActiveSupport::TestCase
     ENV.delete("EMAIL_SENDER_NAME")
     assert_equal "Code School of Guam", SchoolBrand.configure({})[:name]
     assert_equal "CSG Learn", SchoolBrand.configure({})[:product_name]
-    assert_equal "You're invited to CSG Learn at Code School of Guam", UserInviteEmailService.send(:subject)
+    assert_equal "You're invited to Hafa Class at Code School of Guam", UserInviteEmailService.send(:subject)
     ENV["RESEND_FROM_EMAIL"] = "CSG <notifications@codeschoolofguam.com>"
     assert_equal ENV["RESEND_FROM_EMAIL"], SchoolBrand.email_sender
   ensure
@@ -25,8 +25,8 @@ class SchoolBrandTest < ActiveSupport::TestCase
     previous_name = ENV["EMAIL_SENDER_NAME"]
     ENV["RESEND_FROM_EMAIL"] = "CSG <notifications@example.org>"
     ENV["EMAIL_SENDER_NAME"] = "Example School"
-    SchoolBrand.configure("SCHOOL_NAME" => "Example School", "PRODUCT_NAME" => "Example Learn", "EMAIL_SENDER_NAME" => "Example School").each { |key, value| school.public_send("#{key}=", value) }
-    assert_equal "You're invited to Example Learn at Example School", UserInviteEmailService.send(:subject)
+    SchoolBrand.configure("SCHOOL_NAME" => "Example School", "PRODUCT_NAME" => "Example Learn", "PLATFORM_NAME" => "Example Platform", "EMAIL_SENDER_NAME" => "Example School").each { |key, value| school.public_send("#{key}=", value) }
+    assert_equal "You're invited to Example Platform at Example School", UserInviteEmailService.send(:subject)
     assert_equal "Example School <notifications@example.org>", SchoolBrand.email_sender
     ENV["RESEND_FROM_EMAIL"] = '"School <West>" <notifications@example.org>'
     assert_equal "Example School <notifications@example.org>", SchoolBrand.email_sender
