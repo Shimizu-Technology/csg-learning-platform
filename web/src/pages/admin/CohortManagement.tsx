@@ -147,6 +147,12 @@ export function CohortManagement() {
     }
   }
 
+  // WebKit does not focus buttons on click. Give Modal the actual opener to restore.
+  const openCopy = (event: React.MouseEvent<HTMLButtonElement>, cohort: CohortSummary) => {
+    event.currentTarget.focus({ preventScroll: true })
+    setCloneSource(cohort)
+  }
+
   const closeTemplateCohort = async (created: boolean) => {
     setStartFromTemplate(false)
     if (created) await Promise.all([reload(), refreshCohorts()])
@@ -187,7 +193,10 @@ export function CohortManagement() {
         <section aria-labelledby={`${formId}-choices`} className="app-surface space-y-4 p-4 sm:p-6">
           <h2 id={`${formId}-choices`} ref={focusHeading} tabIndex={-1} className="text-lg font-bold text-ink outline-none">Create new cohort</h2>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Button onClick={() => setStartFromTemplate(true)}>Start from a class template</Button>
+            <Button onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true })
+              setStartFromTemplate(true)
+            }}>Start from a class template</Button>
             <Button variant="secondary" onClick={() => setCreateParam('blank')}>Start blank</Button>
             <Button variant="quiet" onClick={cancelCreate}>Cancel</Button>
           </div>
@@ -197,7 +206,7 @@ export function CohortManagement() {
               <ul className="max-h-48 space-y-2 overflow-y-auto p-1">
                 {runningCohorts.map(cohort => (
                   <li key={cohort.id}>
-                    <Button variant="secondary" className="max-w-full whitespace-normal text-left wrap-break-word" onClick={() => setCloneSource(cohort)}>
+                    <Button variant="secondary" className="max-w-full whitespace-normal text-left wrap-break-word" onClick={(event) => openCopy(event, cohort)}>
                       {cohort.name}
                     </Button>
                   </li>
@@ -382,7 +391,7 @@ export function CohortManagement() {
               <ChevronRight className="h-5 w-5 text-ink-muted shrink-0" />
             </Link>
             {user?.is_admin && (!templatesEnabled || cohort.status === 'active') && (
-              <Button variant="secondary" size="sm" aria-label={`${templatesEnabled ? 'Copy setup for' : 'Clone'} ${cohort.name}`} onClick={() => setCloneSource(cohort)}>
+              <Button variant="secondary" size="sm" aria-label={`${templatesEnabled ? 'Copy setup for' : 'Clone'} ${cohort.name}`} onClick={(event) => openCopy(event, cohort)}>
                 {templatesEnabled ? 'Copy cohort setup' : 'Clone cohort'}
               </Button>
             )}

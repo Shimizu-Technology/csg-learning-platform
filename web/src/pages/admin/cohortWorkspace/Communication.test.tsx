@@ -58,6 +58,7 @@ it.each(['loading', 'unavailable', 'empty'] as const)(
 )
 
 it('shows and loads email setup only when cohort email is enabled for the school', async () => {
+  const errors = vi.spyOn(console, 'error')
   const getDraft = vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data: null, error: 'Draft unavailable' })
   const getTimeline = vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: null, error: 'Timeline unavailable' })
   const host = document.createElement('div')
@@ -90,9 +91,11 @@ it('shows and loads email setup only when cohort email is enabled for the school
     expect(document.activeElement?.id).toBe('email-timeline')
     expect(getDraft).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
     expect(getTimeline).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
+    expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('same key'), expect.anything())
   } finally {
     await act(async () => root.unmount())
     host.remove()
+    errors.mockRestore()
     getDraft.mockRestore()
     getTimeline.mockRestore()
   }

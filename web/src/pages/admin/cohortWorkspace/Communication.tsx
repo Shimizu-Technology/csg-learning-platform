@@ -108,9 +108,9 @@ export function Communication({
       )}
       {cohortEmailEnabled && (
         <div className="min-w-0 space-y-4 lg:col-span-2">
-          <CohortEmailTimeline key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} refreshKey={timelineVersion}
+          <CohortEmailTimeline key={`timeline-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} refreshKey={timelineVersion}
             onTemplateAdopted={() => setSetupVersion((version) => version + 1)} />
-          <CohortEmailSetupPanel key={cohort.id} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
+          <CohortEmailSetupPanel key={`setup-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
             refreshKey={setupVersion} onDraftSaved={() => setTimelineVersion((version) => version + 1)} />
         </div>
       )}

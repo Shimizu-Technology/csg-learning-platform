@@ -57,7 +57,7 @@ export function CohortDictationSetting({ cohortId }: { cohortId: number }) {
     <label className="flex flex-col gap-2 rounded-2xl border border-line p-4">
       <span className="text-sm font-semibold text-ink">Voice dictation</span>
       <select
-        className="min-h-11 rounded-xl border border-line bg-surface-raised px-3 text-ink"
+        className="app-control"
         disabled={saving}
         value={enabled ? 'on' : 'off'}
         onChange={(event) => void save(event.target.value === 'on')}
