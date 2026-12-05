@@ -57,7 +57,7 @@ module CohortEmails
           reclaim = delivery.state == "authorized"
           delivery.ever_ambiguous = true if reclaim || delivery.state == "retryable_uncertain"
           if delivery.recipient_user_id.nil? || excluded?(delivery)
-            settle_excluded(delivery, now, uncertain: delivery.first_attempted_at.present? || delivery.ever_ambiguous?)
+            settle_excluded(delivery, now)
             next
           end
 
@@ -138,8 +138,7 @@ module CohortEmails
       if (next_tick = next_tick_before_deadlines(delivery, now, quiet_window))
         delivery.update!(next_eligible_at: next_tick, queue_lease_token: nil, queue_lease_expires_at: nil)
       else
-        state = delivery.first_attempted_at.present? || delivery.ever_ambiguous? ? "uncertain" : "expired"
-        finish(delivery, now, "no_eligible_tick", state:)
+        finish(delivery, now, "no_eligible_tick")
       end
       false
     end
@@ -161,7 +160,7 @@ module CohortEmails
         now = @clock.call
         delivery.ever_ambiguous = true if ambiguous
         if delivery.recipient_user_id.nil? || excluded?(delivery)
-          settle_excluded(delivery, now, uncertain: delivery.ever_ambiguous? || delivery.attempt_number > 1)
+          settle_excluded(delivery, now)
           next
         end
 
@@ -188,8 +187,8 @@ module CohortEmails
       delivery.first_attempted_at ? "cutoff_expired_after_attempt" : "cutoff_expired"
     end
 
-    def settle_excluded(delivery, now, uncertain:)
-      settle(delivery, now, uncertain ? "uncertain" : "skipped", "not_eligible_for_email")
+    def settle_excluded(delivery, now)
+      settle(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", "not_eligible_for_email")
       CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id).order(:id).lock("FOR NO KEY UPDATE").each do |item|
         item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
       end

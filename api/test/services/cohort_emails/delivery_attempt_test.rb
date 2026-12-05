@@ -232,6 +232,49 @@ module CohortEmails
       end
     end
 
+    test "deletion after a provably unstarted authorization skips the deferred delivery" do
+      @transport.define_singleton_method(:post!) { |*, **| raise Transport::NotStarted }
+      assert_nil send_attempt
+      assert_equal "planned", @delivery.reload.state
+      assert_equal "{}", @delivery.replay_body
+
+      DataDeletionRequest.create!(user: @recipient, status: :pending)
+      assert_nil send_attempt
+
+      assert_equal [ "skipped", "not_eligible_for_email", nil, false ],
+        @delivery.reload.values_at(:state, :reason_code, :replay_body, :ever_ambiguous)
+      assert_empty CohortEmailAttentionItem.where(recipient_delivery: @delivery)
+    end
+
+    test "deletion during a second provably unstarted authorization still skips delivery" do
+      @transport.define_singleton_method(:post!) { |*, **| raise Transport::NotStarted }
+      assert_nil send_attempt
+      @transport.stub(:post!, ->(attempt, quiet_window:) {
+        DataDeletionRequest.create!(user_id: attempt.recipient_user_id, status: :pending)
+        raise Transport::NotStarted
+      }) { assert_nil send_attempt }
+
+      assert_equal [ 2, "skipped", "not_eligible_for_email", nil, false ],
+        @delivery.reload.values_at(:attempt_number, :state, :reason_code, :replay_body, :ever_ambiguous)
+      assert_empty CohortEmailAttentionItem.where(recipient_delivery: @delivery)
+    end
+
+    test "a closed window expires a provably unstarted required delivery with no remaining tick" do
+      @delivery.update!(resolved_cutoff_at: @now + 2.hours)
+      @transport.define_singleton_method(:post!) { |*, **| raise Transport::NotStarted }
+      assert_nil send_attempt
+      assert_equal "planned", @delivery.reload.state
+      @now += 1.hour
+      @cohort.update!(settings: { "quiet_window" => { "days" => [ 1 ], "start_time" => "10:00",
+        "end_time" => "11:00", "ends_next_day" => false } })
+
+      assert_nil send_attempt
+
+      assert_equal [ "expired", "no_eligible_tick", nil, false ],
+        @delivery.reload.values_at(:state, :reason_code, :replay_body, :ever_ambiguous)
+      assert_equal "required_mail_at_cutoff", attention.reason_code
+    end
+
     test "a deletion exclusion leaves an unexpired authorization available to its in-flight worker" do
       expired_authorization
       @delivery.update!(attempt_lease_expires_at: @now + 1.minute)
