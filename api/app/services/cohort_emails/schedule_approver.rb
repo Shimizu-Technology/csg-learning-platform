@@ -35,8 +35,10 @@ module CohortEmails
     end
 
     def adopt_template!(fingerprint:, activation_version:, entry_key:, version_id:)
-      with_locked_timeline(fingerprint, activation_version) do |timeline|
-        timeline.adopt!(entry_key, version_id)
+      SchoolAuditLedger::Current.set(actor: @actor) do
+        with_locked_timeline(fingerprint, activation_version) do |timeline|
+          timeline.adopt!(entry_key, version_id)
+        end
       end
     end
 
@@ -62,6 +64,7 @@ module CohortEmails
         end
 
         cohort.lock!("FOR NO KEY UPDATE")
+        @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load
         @context.scope(CohortEmailConfiguration).where(cohort_id: cohort.id).lock("FOR NO KEY UPDATE").load
         current_signer_ids = assignments.order(:id).lock("FOR SHARE").pluck(:staff_user_id)
         if (current_signer_ids - signer_ids).any?
@@ -105,6 +108,7 @@ module CohortEmails
         approval_seq: next_seq, epoch_first_approval_seq: epoch&.epoch_first_approval_seq || next_seq,
         schedule_snapshot: { entries: entries, date_shift_warnings_acknowledged: acknowledge && timeline.timing_warning? }
       )
+      ScheduleReconciler.new(revision, actor: @actor).call if latest
       SchoolAuditLedger::Current.set(actor: @actor) do
         SchoolAuditLedger.record!(school_id: revision.school_id, action: "cohort_email.schedule_approved",
           subject_type: revision.class.name, subject_id: revision.id, details: { revision: revision.revision })
