@@ -783,6 +783,54 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     assert_denial
   end
 
+  [
+    [ :admin, :instructor ],
+    [ :admin, :student ],
+    [ :instructor, :student ],
+    [ :instructor, :observer ],
+    [ :instructor, :revoked ]
+  ].each do |original_role, new_role|
+    test "teaching links are revoked only in the affected school when #{original_role} becomes #{new_role}" do
+      travel_to(Time.utc(2027, 3, 3, 18)) do
+        staff = person("calendar-staff-role-change", original_role)
+        local_membership = membership(staff, @school, role: original_role)
+        membership(staff, @other, role: :admin)
+        local, = cohort_deadline(@school, "Local class", user: @learner,
+          start_date: LearningCalendar.today(school_id: @school.id))
+        foreign, = cohort_deadline(@other, "Other class", user: @learner,
+          start_date: LearningCalendar.today(school_id: @other.id))
+        assignment = local.cohort_instructor_assignments.create!(user: staff) if original_role == :instructor
+        local_url = issue(user: staff, path: teaching_path(local)).fetch("url")
+        foreign_url = issue(user: staff, path: teaching_path(foreign), slug: @other.slug).fetch("url")
+        feed(local_url)
+        assert_response :ok
+        local_link = staff.calendar_subscriptions.find_by!(cohort: local)
+        foreign_link = staff.calendar_subscriptions.find_by!(cohort: foreign)
+
+        # Observer conversion requires removing the assignment. Bypass its revoke callback
+        # so this case checks the directory's own revocation write.
+        assignment.delete if new_role == :observer
+        assert_nil local_link.reload.revoked_at
+
+        directory = SchoolDirectory.new(SchoolContext.resolve(user: @admin, selector: @school.slug))
+        if new_role == :revoked
+          directory.revoke(staff.id)
+          assert_predicate local_membership.reload, :revoked?
+        else
+          directory.update(staff.id, role: new_role.to_s)
+          assert_equal new_role.to_s, local_membership.reload.role
+        end
+
+        assert_predicate local_link.reload.revoked_at, :present?
+        assert_nil foreign_link.reload.revoked_at
+        feed(local_url)
+        assert_denial
+        feed(foreign_url)
+        assert_response :ok
+      end
+    end
+  end
+
   test "staff feed refresh checks assignment loss and the school switch independently of revocation writes" do
     instructor = teaching_instructor
     url = issue(user: instructor, path: teaching_path).fetch("url")
@@ -881,16 +929,57 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "teaching feed refresh queries stay flat as all event sources grow" do
+    travel_to(Time.utc(2027, 3, 3, 18)) do
+      cohort, enrollment = cohort_deadline(@school, "Query count class", user: @learner,
+        start_date: LearningCalendar.today(school_id: @school.id))
+      instructor = teaching_instructor(cohort)
+      config = cohort.create_private_meeting_config!(instructor: instructor, weeks: 4)
+      book_meeting(config, enrollment, at: 1.day.from_now)
+      add_session(cohort, "Office hours", at: 2.days.from_now)
+      add_session(cohort, "Weekly class", at: 3.days.from_now, kind: :live_class, recurrence: :weekly)
+
+      url = issue(user: instructor, path: teaching_path(cohort)).fetch("url")
+      baseline = count_queries { feed(url) }
+      assert_response :ok
+      titles = calendar_events.pluck("SUMMARY").tally
+      assert_equal 1, titles.fetch("Query count class · Week 1 submissions due")
+      assert_equal 1, titles.fetch("1:1 Meeting")
+      assert_equal 1, titles.fetch("Office hours")
+      assert_operator titles.fetch("Weekly class"), :>, 1
+
+      (1..3).each do |index|
+        name = "Added module #{index}"
+        mod = cohort.curriculum.modules.create!(name: name, school_id: @school.id, total_days: 7)
+        cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 1,
+          submissions_close_at: (index + 2).days.from_now)
+        add_session(cohort, "Office hours", at: (index + 2).days.from_now)
+        add_session(cohort, "Weekly class #{index}", at: (index + 3).days.from_now, kind: :live_class, recurrence: :weekly)
+        book_meeting(config, enrollment, at: (index.weeks + 1.day).from_now)
+      end
+
+      assert_equal baseline, count_queries { feed(url) }
+      assert_response :ok
+      titles = calendar_events.pluck("SUMMARY").tally
+      assert_equal 4, titles.fetch("1:1 Meeting")
+      assert_equal 4, titles.fetch("Office hours")
+      (1..3).each do |index|
+        assert_equal 1, titles.fetch("Added module #{index} · Week 1 submissions due")
+        assert_operator titles.fetch("Weekly class #{index}"), :>, 1
+      end
+    end
+  end
+
   private
 
   def teaching_path(cohort = @cohort)
     "/api/v1/cohorts/#{cohort.id}/calendar_subscription"
   end
 
-  def teaching_instructor
+  def teaching_instructor(cohort = @cohort)
     instructor = person("calendar-teacher", :instructor)
     membership(instructor, @school, role: :instructor)
-    @cohort.cohort_instructor_assignments.create!(user: instructor)
+    cohort.cohort_instructor_assignments.create!(user: instructor)
     instructor
   end
 
@@ -904,12 +993,12 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     school.school_memberships.create!(user: user, role: role, state: :active)
   end
 
-  def cohort_deadline(school, name, user:, at: 2.days.from_now, assigned: true)
+  def cohort_deadline(school, name, user:, at: 2.days.from_now, assigned: true, start_date: 7.days.ago.to_date)
     curriculum = Curriculum.create!(school_id: school.id, name: name)
     mod = curriculum.modules.create!(name: name, school_id: school.id, total_days: 7)
     lesson = mod.lessons.create!(title: "Practice", release_day: 0, published: true)
     lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
-    cohort = Cohort.create!(name: name, school_id: school.id, curriculum: curriculum, start_date: 7.days.ago.to_date, status: :active)
+    cohort = Cohort.create!(name: name, school_id: school.id, curriculum: curriculum, start_date: start_date, status: :active)
     enrollment = cohort.enrollments.create!(user: user, school_id: school.id, curriculum_id: curriculum.id)
     if assigned
       ModuleAssignment.find_or_create_by!(enrollment: enrollment, curriculum_module: mod)
