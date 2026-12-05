@@ -9,7 +9,7 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
     @old_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
     CsgSchoolBootstrap.new(apply: true).run
     @school = School.create!(name: "North School", slug: "north-school", time_zone: "America/Chicago")
-    @other = School.create!(name: "West School", slug: "west-school", time_zone: "Pacific/Guam")
+    @other = School.create!(name: "West School", slug: "west-school", time_zone: "America/Denver")
     ENV["ACTIVE_SCHOOL_SLUGS"] = [ @school.slug, @other.slug ].join(",")
     @setting = SchoolSetting.create!(school_id: @school.id, features: { "cohort_emails" => true })
     SchoolSetting.create!(school_id: @other.id, features: { "cohort_emails" => true })
