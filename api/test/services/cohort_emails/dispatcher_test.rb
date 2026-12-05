@@ -42,7 +42,7 @@ module CohortEmails
       ENV_KEYS.each { |key| ENV[key] = @env[key] } if @env
       if @school
         [ CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
-          CohortEmailDispatchControl, CohortEmailRoleAssignment, CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, Enrollment,
+          CohortEmailDispatchControl, CohortEmailConfiguration, CohortEmailRoleAssignment, CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, ModuleAssignment, Enrollment,
           SchoolMembership, SchoolAuditEvent, SchoolDeliveryAlert ].each { |model| model.where(school_id: @school.id).delete_all }
         SchoolSetting.where(school_id: @school.id).delete_all
         DeliveryCounter.where(key: SendBudget.key_for(@school.id, "email")).delete_all
@@ -253,8 +253,6 @@ module CohortEmails
       SchoolMembership.create!(school: @school, user: signer, role: :admin, state: :active)
       CohortEmailRoleAssignment.create!(school: @school, cohort: @cohort, role_key: "lead_instructor", staff_user: signer)
       signed = create_occurrence("signed", "signer_role_key" => "lead_instructor")
-      signer_inputs = SignerResolver.new(@cohort, school: @school, setting: @setting).resolve([ "lead_instructor" ])
-      signed.update!(message_snapshot: signed.message_snapshot.merge("signer_inputs" => signer_inputs.map { |item| item.except(:issue) }))
       @delivery.update!(state: "skipped")
       mapped, = plan(signed, 2)
       @cohort.update!(settings: { "quiet_window" => { "days" => [ 1 ], "start_time" => "09:00",
@@ -266,6 +264,206 @@ module CohortEmails
       @now += 1.hour
       assert_includes JSON.parse(run_pass.sole.attempt.replay_body).fetch("html"), "Synthetic Signer"
       assert_equal 1, charges
+    end
+
+    test "all approved people roles lock before the revision and a secondary remap requires review" do
+      secondary = signing_admin("Secondary").user
+      primary = signing_admin("Primary").user
+      replacement = signing_admin("Replacement").user
+      assign_signer("lead_instructor", primary)
+      assignment = assign_signer("program_lead", secondary)
+      signed = create_occurrence("secondary-remap", body: "Contact {program_lead_name}.", "signer_role_key" => "lead_instructor")
+      @delivery.update!(state: "skipped")
+      delivery, = plan(signed, 2)
+
+      statements = []
+      capture = lambda do |*, payload|
+        sql = payload[:sql]
+        if sql.end_with?("FOR SHARE", "FOR NO KEY UPDATE")
+          binds = payload.fetch(:binds).map(&:value_for_database)
+          # With prepared statements off, Rails interpolates the locked IDs.
+          ids = sql[/WHERE "users"\."id" IN \(([^)]*)\)/, 1]
+          binds = ids.scan(/\d+/).map(&:to_i) if binds.empty? && ids
+          statements << [ sql, binds ]
+        end
+      end
+      prefetch = @dispatcher.method(:prefetch_signers)
+      change_after_prefetch = ->(*args) do
+        matches = prefetch.call(*args)
+        if assignment.staff_user_id == secondary.id
+          worker = in_thread { assignment.update!(staff_user: replacement) }
+          assert Timeout.timeout(5) { worker.value }
+        end
+        matches
+      end
+      ActiveSupport::Notifications.subscribed(capture, "sql.active_record") do
+        @dispatcher.stub(:prefetch_signers, change_after_prefetch) { assert_empty run_pass }
+      end
+      expected = %w[schools school_settings users school_memberships cohorts cohort_email_dispatch_controls
+        cohort_email_configurations cohort_email_role_assignments cohort_email_schedule_revisions cohort_email_occurrences
+        cohort_email_recipient_deliveries]
+      assert_equal expected * 2, statements.map { |sql, _| sql[/FROM "(\w+)"/, 1] }
+      users = statements.select { |sql, _| sql.include?('FROM "users"') }
+      assert_equal [ primary.id, secondary.id, delivery.recipient_user_id ].sort, users.first.last.sort
+      assert_equal [ primary.id, secondary.id, replacement.id, delivery.recipient_user_id ].sort, users.last.last.sort
+      { 2 => "users", 3 => "school_memberships", 7 => "cohort_email_role_assignments" }.each do |index, table|
+        assert_includes statements.fetch(index).first, %(ORDER BY "#{table}"."id" ASC FOR SHARE)
+      end
+      assert_equal [ "review_required", "signer_needs_reassignment", 0 ], delivery.reload.values_at(:state, :reason_code, :attempt_number)
+      assert_equal "signer_needs_reassignment", CohortEmailAttentionItem.open.where(recipient_delivery: delivery).sole.reason_code
+      assert_equal 0, charges
+    end
+
+    test "repeated preauthorization remaps leave the untouched row available to a follow-up pass" do
+      original = signing_admin("Original").user
+      replacement = signing_admin("Replacement").user
+      later = signing_admin("Later").user
+      assignment = assign_signer("program_lead", original)
+      signed = create_occurrence("secondary-remaps", body: "Contact {program_lead_name}.")
+      @delivery.update!(state: "skipped")
+      delivery, = plan(signed, 2)
+
+      remaps = [ replacement, later ]
+      prefetch = @dispatcher.method(:prefetch_signers)
+      handled = Set.new
+      @dispatcher.stub(:prefetch_signers, ->(*args) {
+        matches = prefetch.call(*args)
+        assignment.update!(staff_user: remaps.shift)
+        matches
+      }) { assert_empty run_pass(handled_ids: handled) }
+
+      assert_empty remaps
+      assert_empty handled
+      assert_equal [ "planned", 0, nil ], delivery.reload.values_at(:state, :attempt_number, :queue_lease_token)
+      assert_empty run_pass(handled_ids: handled)
+      assert_equal Set[delivery.id], handled
+      assert_equal "signer_needs_reassignment", delivery.reload.reason_code
+      assert_equal 0, charges
+    end
+
+    test "dated copy links the assigned published lesson before release and counts only released lessons" do
+      mod = @curriculum.modules.create!(name: "First week", position: 1, day_offset: 0, schedule_days: "daily")
+      mod.all_lessons.create!(title: "Unpublished", release_day: 0, position: 1, published: false)
+      lesson = mod.all_lessons.create!(title: "First lesson", release_day: 3, position: 2, published: true)
+      lesson.content_blocks.create!(block_type: :text, body: "Read these notes.")
+      signed = create_occurrence("dated-lesson", body: "Open {first_lesson_link}. Released: {released_lessons_count}.")
+      @delivery.update!(state: "skipped")
+      delivery, = plan(signed, 2)
+      enrollment = Enrollment.find_by!(cohort: @cohort, user: delivery.recipient_user)
+      enrollment.module_assignments.find_or_create_by!(curriculum_module: mod) { |assignment| assignment.unlocked = true }
+
+      copy = JSON.parse(run_pass.sole.attempt.replay_body).fetch("html")
+      assert_includes copy, "/lessons/#{lesson.id}?"
+      assert_includes copy, "Released: 0."
+    end
+
+    test "approval rejects a changed resource URL on the first send" do
+      admin = signing_admin("Approver")
+      template = CohortEmailTemplateVersion.create!(school: @school, template_key: "approved-link", version: 1,
+        name: "Assigned resource", subject: "Read this", body: "{resource.guide.link}",
+        rules: { "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 } })
+      resource = { "key" => "guide", "label" => "Guide", "url" => "https://example.test/original",
+        "allowed_audiences" => [ "students" ] }
+      configuration = CohortEmailConfiguration.create!(school: @school, cohort: @cohort,
+        approved_resource_links: [ resource ], sequence_overrides: { "mode" => "custom", "omitted_keys" => [], "entries" => [
+          { "key" => template.template_key, "template_key" => template.template_key,
+            "template_version_id" => template.id, "variant_overrides" => {} }
+        ] })
+      @revision.update!(superseded_at: @now - 1.day)
+      context = SchoolContext.from_membership(admin)
+      travel_to @now - 1.hour do
+        timeline = TimelineBuilder.new(@cohort, school: @school, setting: @setting, context:, admin: true)
+        ScheduleApprover.new(@cohort.id, actor: admin.user, context:).approve!(
+          fingerprint: timeline.fingerprint, activation_version: @setting.cohort_email_activation_version, acknowledge: true)
+      end
+      revision = CohortEmailScheduleRevision.active.find_by!(cohort_id: @cohort.id)
+      entry = revision.schedule_snapshot.fetch("entries").sole
+      occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: revision,
+        template_version: template, template_key: template.template_key, sequence_entry_key: template.template_key,
+        occurrence_key: "entry:approved-link", source_kind: "fixed_schedule", source_key: "approved-link",
+        activation_version: revision.activation_version, state: "planned", message_snapshot: entry)
+      original, = plan(occurrence, 2)
+      changed, = plan(occurrence, 3)
+      changed.update!(next_eligible_at: @now + 1.minute)
+      first = run_pass.sole
+      assert_includes first.attempt.replay_body, resource.fetch("url")
+      assert_equal 1, original.reload.attempt_number
+
+      configuration.update!(approved_resource_links: [ resource.merge("url" => "https://example.test/changed") ])
+      @now += 1.minute
+      assert_empty run_pass
+      assert_equal [ "review_required", "reapproval_required", 0 ], changed.reload.values_at(:state, :reason_code, :attempt_number)
+      assert_equal 1, charges
+
+      @now += 1.minute
+      assert_equal first.response.first(2), run_pass.sole.response.first(2)
+      assert_equal 2, charges
+    end
+
+    test "submillisecond pass time after preparation leaves the row for the next pass" do
+      handled = Set.new
+      suppression = SchoolMailDelivery.method(:suppressed_for_cohort_email?)
+      SchoolMailDelivery.stub(:suppressed_for_cohort_email?, ->(*args) {
+        @elapsed = 29.9995
+        suppression.call(*args)
+      }) { assert_empty run_pass(handled_ids: handled) }
+
+      assert_empty handled
+      assert_equal [ "planned", 0, nil ], @delivery.reload.values_at(:state, :attempt_number, :queue_lease_token)
+      assert_equal 0, charges
+      assert_equal @delivery.id, run_pass(handled_ids: handled).sole.attempt.id
+      assert_equal Set[@delivery.id], handled
+    end
+
+    test "pass deadline crossing in the budget read rolls back the charge and allows another pass" do
+      handled = Set.new
+      consume = SendBudget.method(:consume)
+      SendBudget.stub(:consume, ->(*args, **kwargs) {
+        result = consume.call(*args, **kwargs)
+        @elapsed = 30
+        result
+      }) { assert_empty run_pass(handled_ids: handled) }
+
+      assert_empty handled
+      assert_equal [ "planned", 0, nil ], @delivery.reload.values_at(:state, :attempt_number, :queue_lease_token)
+      assert_equal 0, charges
+      assert_equal @delivery.id, run_pass(handled_ids: handled).sole.attempt.id
+    end
+
+    test "losing the queue lease does not mark the row handled or release the replacement lease" do
+      replacement = SecureRandom.uuid
+      handled = Set.new
+      prefetch = @dispatcher.method(:prefetch_signers)
+      @dispatcher.stub(:prefetch_signers, ->(*args) {
+        @delivery.update!(queue_lease_token: replacement, queue_lease_expires_at: @now + 90.seconds)
+        prefetch.call(*args)
+      }) { assert_empty run_pass(handled_ids: handled) }
+
+      assert_empty handled
+      assert_equal [ replacement, 0 ], @delivery.reload.values_at(:queue_lease_token, :attempt_number)
+      assert_equal 0, charges
+      @now += 90.seconds
+      assert_equal @delivery.id, run_pass(handled_ids: handled).sole.attempt.id
+    end
+
+    test "a revision-only change does not invalidate an identical committed request" do
+      first = run_pass.sole
+      @revision.update!(superseded_at: @now)
+      revision = CohortEmailScheduleRevision.create!(school: @school, cohort: @cohort, revision: 2,
+        activation_version: @revision.activation_version, approved_at: @now, approval_seq: 2, epoch_first_approval_seq: 1,
+        draft_fingerprint: "same-copy", schedule_snapshot: @revision.schedule_snapshot)
+      @occurrence.update!(schedule_revision: revision)
+      @now += 2.minutes
+
+      assert_equal first.response.first(2), run_pass.sole.response.first(2)
+    end
+
+    test "an incomplete approval returns unattempted mail to review" do
+      @occurrence.update!(message_snapshot: @occurrence.message_snapshot.except("progress_modules"))
+
+      assert_empty run_pass
+      assert_equal [ "review_required", "reapproval_required", 0 ], @delivery.reload.values_at(:state, :reason_code, :attempt_number)
+      assert_equal 0, charges
     end
 
     test "parallel selectors skip row locks, respect lease expiry, and do not release a replacement token" do
@@ -371,13 +569,37 @@ module CohortEmails
       SendBudget.usage(@school.id, now: @now).fetch("email")
     end
 
-    def create_occurrence(key, rules = {})
+    def signing_admin(name)
+      user = User.create!(email: "#{name.downcase}-#{@school.id}@example.test", clerk_id: "dispatch-staff-#{@school.id}-#{name}", first_name: name)
+      @users << user
+      SchoolMembership.create!(school: @school, user:, role: :admin, state: :active)
+    end
+
+    def assign_signer(key, user)
+      CohortEmailRoleAssignment.create!(school: @school, cohort: @cohort, role_key: key, staff_user: user)
+    end
+
+    def create_occurrence(key, body: "Welcome to {cohort_name}.", **rules)
+      rules = { "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 } }.merge(rules)
+      context = SchoolContext.from_membership(@fixture_admin ||= signing_admin("Fixture-Approver"))
+      inputs = ApprovedInputs.new(@cohort, school: @school, setting: @setting, configuration: nil, context:, now: @now)
       template = CohortEmailTemplateVersion.create!(school: @school, template_key: key, version: 1,
-        name: key, subject: "Hello {first_name}", body: "Welcome to {cohort_name}.", rules:)
+        name: key, subject: "Hello {first_name}", body:, rules:)
+      rules = template.rules
+      fields = inputs.field_names(template, rules)
+      signers = SignerResolver.new(@cohort, school: @school, setting: @setting).resolve(inputs.role_keys(fields, rules))
+        .map { |signer| signer.except(:issue) }
+      base = inputs.base_message_digest(template, rules, signers, inputs.field_inputs(template, fields, rules, signers:))
+      snapshot = { name: key, template_key: key, sequence_entry_key: key, template_version_id: template.id,
+        rules:, signer_inputs: signers, target_date: @cohort.start_date.iso8601, cutoff_date: nil,
+        cohort_delivery: @cohort.course_delivery, progress_modules: nil, school_time_zone: inputs.school_zone,
+        message_digest: ApprovedInputs.progress_message_digest(base, rules["progress_scope"], nil) }
+      entries = @revision.schedule_snapshot.fetch("entries", []) + [ snapshot ]
+      @revision.update!(schedule_snapshot: { entries: entries })
       CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: @revision, template_version: template,
         template_key: key, sequence_entry_key: key, occurrence_key: "entry:#{key}", source_kind: "fixed_schedule",
         source_key: key, activation_version: @revision.activation_version, state: "planned",
-        message_snapshot: { "rules" => template.rules, "message_digest" => Digest::SHA256.hexdigest(key) })
+        message_snapshot: snapshot)
     end
 
     def plan(occurrence, index)

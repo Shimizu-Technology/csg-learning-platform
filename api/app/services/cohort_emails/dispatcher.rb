@@ -29,8 +29,8 @@ module CohortEmails
         @sleeper.call(PACE_SECONDS) unless index.zero?
         break if @monotonic.call >= deadline
 
-        handled_ids.add(candidate.id)
-        receipt = dispatch(candidate, token, deadline, assignments)
+        on_handled = -> { handled_ids.add(candidate.id) }
+        receipt = dispatch(candidate, token, deadline, assignments, on_handled:)
         receipts << receipt if receipt
       end
       receipts
@@ -40,24 +40,30 @@ module CohortEmails
 
     private
 
-    def dispatch(candidate, token, deadline, assignments)
-      inputs = signer_input(candidate.occurrence, assignments:)
-      result = authorize(candidate, token, deadline, inputs)
+    def dispatch(candidate, token, deadline, assignments, on_handled:)
+      ids = signer_ids(candidate.occurrence, assignments)
+      result = authorize(candidate, token, deadline, ids, on_handled:)
       return result if result || @monotonic.call >= deadline
 
       # A remap may have won before Tx Auth acquired its fences.
       # Only retry if the row still belongs to this pass.
-      fresh = CohortEmailRecipientDelivery.find_by(id: candidate.id, queue_lease_token: token)
+      fresh, current_ids = CohortEmailRecipientDelivery.uncached do
+        row = CohortEmailRecipientDelivery.includes(:occurrence).find_by(id: candidate.id, queue_lease_token: token)
+        next unless row
+
+        [ row, signer_ids(row.occurrence, prefetch_signers([ row ], row.school_id)) ]
+      end
       return unless fresh
 
-      current_inputs = signer_input(fresh.occurrence)
-      authorize(fresh, token, deadline, current_inputs) if current_inputs != inputs
+      if current_ids != ids || signer_inputs(fresh.occurrence) != signer_inputs(candidate.occurrence)
+        authorize(fresh, token, deadline, current_ids, on_handled:)
+      end
     end
 
     def prefetch_signers(candidates, school_id)
-      pairs = candidates.filter_map do |candidate|
-        key = candidate.occurrence.message_snapshot.dig("rules", "signer_role_key")
-        [ candidate.occurrence.cohort_id, key ] if key.present? && key != ROLE
+      pairs = candidates.flat_map do |candidate|
+        occurrence = candidate.occurrence
+        people_role_keys(occurrence).map { |key| [ occurrence.cohort_id, key ] }
       end.uniq
       return {} if pairs.empty?
 
@@ -65,27 +71,36 @@ module CohortEmails
         .pluck(:cohort_id, :role_key, :staff_user_id).to_h { |cohort_id, key, user_id| [ [ cohort_id, key ], user_id ] }
     end
 
-    def signer_input(occurrence, assignments: nil)
-      key = occurrence.message_snapshot.dig("rules", "signer_role_key")
-      return [ nil, nil ] if key.blank? || key == ROLE
+    def signer_inputs(occurrence)
+      inputs = occurrence.message_snapshot["signer_inputs"]
+      return [] unless inputs.is_a?(Array)
 
-      return [ key, assignments[[ occurrence.cohort_id, key ]] ] if assignments
-
-      signer = CohortEmailRoleAssignment.where(school_id: occurrence.school_id, cohort_id: occurrence.cohort_id, role_key: key)
-        .pick(:staff_user_id)
-      [ key, signer ]
-    end
-
-    def authorize(candidate, token, deadline, inputs)
-      signer_role_key, signer_user_id = inputs
-      @attempt.call(candidate, queue_token: token, signer_role_key:, signer_user_id:,
-        remaining: -> { deadline - @monotonic.call },
-        admit: ->(delivery, locks, now) { @monotonic.call < deadline && admit(delivery, locks, now) }) do |delivery, locks|
-        prepare(delivery, locks, signer_role_key)
+      inputs.select do |input|
+        input.is_a?(Hash) && PhaseBindingValidator.key?(input["role_key"]) &&
+          (input["staff_user_id"].nil? || PhaseBindingValidator.id?(input["staff_user_id"]))
       end
     end
 
-    def prepare(delivery, locks, role_key)
+    def people_role_keys(occurrence)
+      primary = occurrence.message_snapshot.dig("rules", "signer_role_key")
+      ([ primary ] + signer_inputs(occurrence).pluck("role_key")).compact.uniq - [ ROLE ]
+    end
+
+    def signer_ids(occurrence, assignments)
+      people_role_keys(occurrence).index_with { |key| assignments[[ occurrence.cohort_id, key ]] }
+    end
+
+    def authorize(candidate, token, deadline, ids, on_handled:)
+      approved_signers = signer_inputs(candidate.occurrence)
+      @attempt.call(candidate, queue_token: token, signer_ids: ids, approved_signer_ids: approved_signers.pluck("staff_user_id"),
+        remaining: -> { deadline - @monotonic.call }, admit: method(:admit), on_handled:) do |delivery, locks|
+        if people_role_keys(locks.occurrence).to_set == ids.keys.to_set && signer_inputs(locks.occurrence) == approved_signers
+          prepare(delivery, locks, approved_signers)
+        end
+      end
+    end
+
+    def prepare(delivery, locks, approved_signers)
       occurrence = locks.occurrence
       return unless occurrence.source_kind == "fixed_schedule" && occurrence.schedule_revision_id
 
@@ -99,22 +114,32 @@ module CohortEmails
       staff = !membership.student? && SignerResolver.staff_for(locks.cohort).exists?(id: user.id)
       return exclude(delivery, now) unless learner || staff
 
-      rules = occurrence.message_snapshot["rules"]
-      return review(delivery, now, "missing_required_field") unless rules && occurrence.template_version
+      snapshot = occurrence.message_snapshot
+      template = occurrence.template_version
+      rules = snapshot["rules"]
+      unless rules.is_a?(Hash) && TemplateRules.new(rules).errors.empty? && template
+        return review(delivery, now, "missing_required_field")
+      end
 
-      signer_key = rules["signer_role_key"]
-      # In case the approved role changed between prefetch and locking, leave
-      # the token in place for the retry with the correct User prelock.
-      return unless (signer_key == ROLE ? nil : signer_key) == role_key
-      signer = SignerResolver.new(locks.cohort, school: locks.school, setting: locks.setting).resolve([ signer_key ]).sole
-      approved = occurrence.message_snapshot.fetch("signer_inputs", []).find { |input| input["role_key"] == signer_key }
-      if signer[:issue] || (approved && approved != signer.except(:issue).deep_stringify_keys)
+      inputs = ApprovedInputs.new(locks.cohort, school: locks.school, setting: locks.setting,
+        configuration: locks.configuration, context:, now:)
+      fields = inputs.field_names(template, rules)
+      keys = inputs.role_keys(fields, rules)
+      resolver = SignerResolver.new(locks.cohort, school: locks.school, setting: locks.setting,
+        assignments: locks.role_assignments, locked_users: locks.users)
+      signers = resolver.resolve((keys + approved_signers.pluck("role_key")).uniq).index_by { |signer| signer.fetch(:role_key) }
+      current_signers = keys.map { |key| signers.fetch(key).except(:issue) }
+      if signer_changed?(rules, approved_signers, signers)
         return review(delivery, now, "signer_needs_reassignment")
       end
 
       replay = delivery.first_attempted_at.present?
+      unless approved_binding?(locks, snapshot, template) && (replay || inputs.matches_snapshot?(snapshot, template, current_signers, fields))
+        return review(delivery, now, "reapproval_required")
+      end
+
       preview = Preview.new(locks.cohort, school: locks.school, context:, setting: locks.setting,
-        template_key: nil, entry_key: nil, now:, approved_occurrence: occurrence)
+        template_key: nil, entry_key: nil, now:, approved_occurrence: occurrence, approved_inputs: inputs, approved_signers: signers)
       copy = preview.dispatch(recipient: learner, user:, variant_key: delivery.variant_key, replay:)
       return exclude(delivery, now) unless copy
       return exclude(delivery, now, reason: "optional_opt_out") if copy[:category] == "optional" && !optional_enabled?(membership, user)
@@ -132,10 +157,36 @@ module CohortEmails
 
       delivery.variant_key = copy[:variant_key]
       payload(user, locks, copy)
-    rescue Preview::Unavailable
-      review(delivery, now, "missing_required_field")
+    rescue Preview::Unavailable => error
+      review(delivery, now, error.code == "reapproval_required" ? error.code : "missing_required_field")
     rescue JSON::ParserError
       review(delivery, now, "reapproval_required")
+    end
+
+    def signer_changed?(rules, approved_signers, current_signers)
+      return true if current_signers.fetch(rules.fetch("signer_role_key"))[:issue]
+
+      approved_signers.any? do |approved|
+        current = current_signers.fetch(approved.fetch("role_key"))
+        (approved["staff_user_id"] && current[:issue]) || approved != current.except(:issue).deep_stringify_keys
+      end
+    end
+
+    def approved_binding?(locks, snapshot, template)
+      occurrence = locks.occurrence
+      entry = locks.revision.schedule_snapshot.fetch("entries", []).find do |item|
+        item["sequence_entry_key"] == occurrence.sequence_entry_key
+      end
+      return false unless entry && entry["template_version_id"] == template.id && entry["template_key"] == occurrence.template_key
+
+      signers = signer_inputs(occurrence)
+      role_keys = signers.pluck("role_key")
+      return false unless signers == snapshot["signer_inputs"] && role_keys == role_keys.uniq &&
+        role_keys.include?(snapshot.dig("rules", "signer_role_key")) && snapshot.key?("progress_modules")
+
+      # Revision-only edits can leave the occurrence snapshot in place.
+      keys = %w[template_version_id template_key rules signer_inputs progress_modules message_digest material_digest]
+      entry.slice(*keys) == snapshot.slice(*keys)
     end
 
     def optional_enabled?(membership, user)
@@ -248,7 +299,7 @@ module CohortEmails
       occurrence = delivery.occurrence
       CohortEmailAttentionItem.create_or_find_open!(cohort: occurrence.cohort, dedupe_key: "#{code}:delivery:#{delivery.id}",
         reason_code: code, schedule_revision_id: occurrence.schedule_revision_id, occurrence_id: occurrence.id,
-        recipient_delivery_id: delivery.id)
+        recipient_delivery_id: delivery.id, cohort_locked: true)
     end
   end
 end

@@ -15,9 +15,11 @@ module CohortEmails
       CohortEmailRoleAssignment.where(school_id: cohort.school_id, cohort_id: cohort.id)
     end
 
-    def initialize(cohort, school:, setting:)
+    def initialize(cohort, school:, setting:, assignments: nil, locked_users: nil)
       @cohort = cohort
       @school = school
+      @assignments = assignments
+      @locked_users = locked_users
       @roles = SchoolDefaults.new(setting&.cohort_email_defaults).roles
     end
 
@@ -28,7 +30,12 @@ module CohortEmails
     end
 
     def staff
-      @staff ||= self.class.staff_for(@cohort).order(:first_name, :last_name, :id).index_by(&:id)
+      @staff ||= if @locked_users
+        eligible_ids = self.class.staff_for(@cohort).where(id: @locked_users.map(&:id)).pluck(:id).to_set
+        @locked_users.select { |user| eligible_ids.include?(user.id) }.index_by(&:id)
+      else
+        self.class.staff_for(@cohort).order(:first_name, :last_name, :id).index_by(&:id)
+      end
     end
 
     def revision

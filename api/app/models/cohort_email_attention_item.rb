@@ -14,7 +14,7 @@ class CohortEmailAttentionItem < ApplicationRecord
   scope :open, -> { where(resolved_at: nil) }
 
   # Callers use the same dedupe key for a reason and target on each check.
-  def self.create_or_find_open!(cohort:, dedupe_key:, reason_code:, schedule_revision_id: nil, occurrence_id: nil, recipient_delivery_id: nil)
+  def self.create_or_find_open!(cohort:, dedupe_key:, reason_code:, schedule_revision_id: nil, occurrence_id: nil, recipient_delivery_id: nil, cohort_locked: false)
     raise ArgumentError, "dedupe key and reason code are required" if dedupe_key.blank? || reason_code.blank?
 
     identity = { school_id: cohort.school_id, cohort_id: cohort.id, dedupe_key: dedupe_key }
@@ -22,8 +22,12 @@ class CohortEmailAttentionItem < ApplicationRecord
     attributes = identity.merge(reason_code: reason_code, schedule_revision_id: schedule_revision_id,
       occurrence_id: occurrence_id, recipient_delivery_id: recipient_delivery_id)
 
+    if cohort_locked && !connection_pool.active_connection?&.transaction_open?
+      raise ArgumentError, "A prelocked cohort requires the caller's transaction"
+    end
+
     transaction do
-      locked_cohort = Cohort.lock("FOR SHARE").find(cohort.id)
+      locked_cohort = cohort_locked ? cohort : Cohort.lock("FOR SHARE").find(cohort.id)
       uncached do
         loop do
           existing = items.first

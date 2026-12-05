@@ -4,6 +4,10 @@ module CohortEmails
     # schedule, fallback or template. The entire email is checked after merging.
     URL = %r{(?<![\w+.-])(?:[a-z][a-z\d+.-]*://|(?:https?|javascript|vbscript|data|file|blob|mailto|tel):|(?<!:)//|www\.)[^\s<>"'()`]+}i
 
+    def self.without_trailing_punctuation(url)
+      url.sub(/[.,;!?\]]+\z/, "")
+    end
+
     def initialize(cohort, configuration, school_slug:, audience:)
       @slug = school_slug
       @cohort = cohort
@@ -25,7 +29,7 @@ module CohortEmails
     def validate!(text, field:)
       decoded = CGI.unescapeHTML(text)
       urls = decoded.scan(URL)
-      if URI::DEFAULT_PARSER.unescape(decoded).b.match?(MeetingLinks::JOIN_URL) || urls.any? { |url| !allowed?(url) && !allowed?(url.sub(/[.,;!?\]]+\z/, "")) }
+      if URI::DEFAULT_PARSER.unescape(decoded).b.match?(MeetingLinks::JOIN_URL) || urls.any? { |url| !allowed?(url) && !allowed?(self.class.without_trailing_punctuation(url)) }
         raise Preview::Unavailable.new("Use a school page or an approved resource for this audience.", code: "unsafe_preview_link", field: field)
       end
     end

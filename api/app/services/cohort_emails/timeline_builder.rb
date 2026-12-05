@@ -1,21 +1,20 @@
 module CohortEmails
   class TimelineBuilder
     def self.progress_message_digest(base_digest, progress_scope, progress_modules)
-      Digest::SHA256.hexdigest(JSON.generate([ base_digest, progress_scope&.values_at("kind", "phase_key"), progress_modules ]))
+      ApprovedInputs.progress_message_digest(base_digest, progress_scope, progress_modules)
     end
 
     def initialize(cohort, school:, setting:, context:, admin: false, now: Time.current)
       @cohort, @school, @setting, @context, @admin = cohort, school, setting, context, admin
-      @configuration = context.scope(CohortEmailConfiguration).find_or_initialize_by(cohort: cohort)
-      @resolver = TemplateResolver.new(cohort, setting: setting, configuration: @configuration)
+      @inputs = ApprovedInputs.new(cohort, school:, setting:, configuration: context.scope(CohortEmailConfiguration).find_by(cohort:),
+        context:, now:)
+      @configuration, @resolver, @bindings, @phase_validator = @inputs.configuration, @inputs.resolver, @inputs.bindings, @inputs.phase_validator
       @sequence = @resolver.sequence
-      @bindings = @configuration.persisted? ? @configuration.phase_bindings : @resolver.defaults_for_draft.fetch("phase_bindings")
       @versions = @resolver.resolved_entries(@sequence)
-      @phase_validator = PhaseBindingValidator.new(cohort, @bindings, context: context)
-      phase_result = @phase_validator.call(aliases: @resolver.aliases, roles: @resolver.roles, entries: @versions)
+      phase_result = @inputs.resolve_phases(aliases: @resolver.aliases, roles: @resolver.roles, entries: @versions)
       @phases, @errors = phase_result.values_at(:resolved_phases, :validation_errors)
       @dates = TimelineDates.new(cohort, @phases)
-      @school_zone = LearningCalendar.time_zone(school_id: cohort.school_id)
+      @school_zone = @inputs.school_zone
       @window = @configuration.send_window_override.presence || @resolver.default_for("send_window_override").presence || {}
       identities = @versions.filter_map { |entry| [ entry.fetch(:key), entry[:template].template_key ] if entry[:template] }
       @window_review = TimelineWindowReview.new(cohort, school_zone: @school_zone, window: @window, identities:, now:)
@@ -159,7 +158,7 @@ module CohortEmails
         @errors << issue(path, "missing_cutoff", "#{template.name} needs a cutoff date.")
       end
 
-      fields = fields_used(template, rules)
+      fields = @inputs.field_names(template, rules)
       signer_inputs = validate_fields(path, template, rules, fields)
       estimate, learners = @audience.estimate(rules, pending_allowed: rules.dig("audience", "include_pending_students"))
       recipient_local = rules.fetch("recipient_local_send_window") && rules.dig("audience", "students")
@@ -170,12 +169,11 @@ module CohortEmails
       inputs = {
         template_version_id: template.id, rules: rules, target_date: target, cutoff_date: cutoff,
         school_time_zone: @school_zone, send_window: @window, quiet_window: @cohort.settings["quiet_window"],
-        cohort_delivery: @cohort.course_delivery, signer_inputs: signer_inputs, fields: field_inputs(fields, rules),
-        progress_modules: @bindings.dig(rules.dig("progress_scope", "phase_key"), "progress_module_ids"),
-        bound_session: session && [ session.id, session.starts_at, session.ends_at ]
+        cohort_delivery: @cohort.course_delivery, signer_inputs: signer_inputs, fields: @inputs.field_inputs(template, fields, rules, signers: signer_inputs),
+        progress_modules: @inputs.progress_modules(rules),
+        bound_session: @inputs.timing_session(rules)
       }
-      base_message_digest = digest([ template.subject, template.body, signer_inputs, inputs[:fields],
-        rules.slice("category", "fields", "signer_role_key", "variants") ])
+      base_message_digest = @inputs.base_message_digest(template, rules, signer_inputs, inputs[:fields])
       snapshot = inputs.except(:fields).merge(sequence_entry_key: key, name: template.name, template_key: template.template_key,
         template_version: template.version, material_digest: digest(inputs),
         message_digest: self.class.progress_message_digest(base_message_digest, rules["progress_scope"], inputs[:progress_modules]))
@@ -196,11 +194,6 @@ module CohortEmails
       end)
     end
 
-    def fields_used(template, rules)
-      texts = [ template.subject, template.body, *rules.fetch("variants").flat_map { |variant| variant.values_at("subject", "body") } ]
-      texts.flat_map { |text| text.scan(TemplateValidator::MERGE_FIELD).flatten }.uniq
-    end
-
     def validate_fields(path, template, rules, fields)
       copy = template.dup
       copy.rules = rules
@@ -209,7 +202,7 @@ module CohortEmails
         @errors << issue(path, "invalid_template_rule", "#{template.name}: #{message}.")
       end
       key = rules.fetch("signer_role_key")
-      role_keys = [ key, *fields.filter_map { |field| field_role(field, key) } ].uniq
+      role_keys = @inputs.role_keys(fields, rules)
       @signers ||= {}
       roles = role_keys.map { |role| @signers[role] ||= @signer_resolver.resolve([ role ]).first }
       if (signer_issue = @signers.dig(key, :issue))
@@ -218,7 +211,7 @@ module CohortEmails
         @errors << issue(path, signer_issue[:code], message)
       end
       fields.each do |field|
-        role_key = field_role(field, key)
+        role_key = @inputs.field_role(field, key)
         if !rules.dig("fields", field).present? && (role_key || SchoolDefaults::ROLE_ALIASES.key?(field))
           attribute = field.end_with?("title") ? :title : :name
           unless @signers.dig(role_key, :signature, attribute).present?
@@ -245,38 +238,7 @@ module CohortEmails
       roles.map { |role| role.except(:issue) }
     end
 
-    def field_role(field, signer)
-      return signer if %w[sender_name sender_title].include?(field)
-      return @resolver.aliases[field] if SchoolDefaults::ROLE_ALIASES.key?(field)
-
-      field[/\Arole\.([a-z0-9_-]+)\.(?:name|title)\z/, 1]
-    end
-
-    def field_inputs(fields, rules)
-      fields.index_with do |field|
-        case field
-        when "cohort_name" then @cohort.name
-        when "school_name" then SchoolBranding.for_school(@school).name
-        when "start_date" then @cohort.start_date
-        when "class_schedule" then @configuration.class_schedule_override
-        when "live_start_date", "live_class_link" then phase_input(@resolver.aliases[field])
-        when MergeFieldCatalog::PHASE_FIELDS then phase_input(field.split(".")[1])
-        when MergeFieldCatalog::RESOURCE_FIELDS
-          resource_key = Regexp.last_match(1)
-          @configuration.approved_resource_links.find { |item| item["key"] == resource_key }
-        else field_role(field, rules.fetch("signer_role_key"))
-        end
-      end.merge(sender: SchoolBranding.for_school(@school).email_sender, reply_to: @setting.cohort_email_reply_to)
-    end
-
-    def phase_input(key)
-      [ @phases[key], bound_session(key)&.attributes&.slice("id", "starts_at", "ends_at", "event_kind", "recurrence") ]
-    end
-
-    def bound_session(key)
-      id = @bindings.dig(key, "session_office_hour_id")
-      @phase_validator.sessions[id] if id
-    end
+    def bound_session(key) = @inputs.bound_session(key)
 
     def newer_template(template)
       return unless @admin
@@ -316,14 +278,6 @@ module CohortEmails
 
     def issue(path, code, message) = { path: path, code: code, message: message }
 
-    def digest(inputs) = Digest::SHA256.hexdigest(JSON.generate(canonical(inputs.as_json)))
-
-    def canonical(value)
-      case value
-      when Hash then value.sort.to_h.transform_values { |item| canonical(item) }
-      when Array then value.map { |item| canonical(item) }
-      else value
-      end
-    end
+    def digest(inputs) = ApprovedInputs.digest(inputs)
   end
 end

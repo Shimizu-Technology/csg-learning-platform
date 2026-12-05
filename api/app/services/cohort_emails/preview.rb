@@ -10,23 +10,20 @@ module CohortEmails
       end
     end
 
-    def initialize(cohort, school:, context:, setting:, template_key:, entry_key:, now: Time.current, approved_occurrence: nil)
-      @cohort = cohort
-      @school = school
-      @context = context
-      @now = now
-      @configuration = context.scope(CohortEmailConfiguration).find_or_initialize_by(cohort: cohort)
-      @resolver = TemplateResolver.new(cohort, setting: setting, configuration: @configuration)
+    def initialize(cohort, school:, context:, setting:, template_key:, entry_key:, now: Time.current,
+      approved_occurrence: nil, approved_inputs: nil, approved_signers: nil)
+      @cohort, @school, @context, @now = cohort, school, context, now
+      @inputs = approved_inputs || ApprovedInputs.new(cohort, school:, setting:, now:, context:,
+        configuration: context.scope(CohortEmailConfiguration).find_by(cohort:))
+      @configuration, @resolver, @bindings, @phases = @inputs.configuration, @inputs.resolver, @inputs.bindings, @inputs.phase_validator
       @entry = approved_occurrence ? { template: approved_occurrence.template_version, variant_overrides: {} } : select_entry(template_key, entry_key)
       @template = @entry.fetch(:template)
-      @rules = approved_occurrence ? approved_occurrence.message_snapshot.fetch("rules") : @template.rules
+      @snapshot = approved_occurrence&.message_snapshot
+      @rules = @snapshot ? @snapshot.fetch("rules") : @template.rules
       @catalog = MergeFieldCatalog.new(@resolver)
-      @bindings = @configuration.persisted? ? @configuration.phase_bindings : @resolver.defaults_for_draft.fetch("phase_bindings")
-      @phases = PhaseBindingValidator.new(cohort, @bindings, context: context)
-      @school_features = FeatureSwitches.for_setting(setting, school_id: @school.id, school_slug: @school.slug)
-      @progress = PreviewProgress.new(@bindings, @phases, @rules, school_features: @school_features, now: now)
-      @signers = SignerResolver.new(cohort, school: @school, setting: setting)
-      @signatures = {}
+      @signers = SignerResolver.new(cohort, school:, setting:) unless approved_signers
+      @signatures = approved_signers || {}
+      progress unless @snapshot
     end
 
     def eligible_recipients(recipients)
@@ -34,8 +31,8 @@ module CohortEmails
       return candidates unless audience_filter
 
       candidates.each_slice(50).flat_map do |batch|
-        projections = @progress.projections(batch)
-        batch.select { |recipient| @progress.matches?(audience_filter, projections[recipient.enrollment.id]) }
+        projections = progress.projections(batch)
+        batch.select { |recipient| progress.matches?(audience_filter, projections[recipient.enrollment.id]) }
       end
     end
 
@@ -45,7 +42,7 @@ module CohortEmails
       @recipient = recipient
       @dispatch_user = nil
       @projection = @progress_counts = nil
-      return if audience_filter && !@progress.matches?(audience_filter, projection)
+      return if audience_filter && !progress.matches?(audience_filter, projection)
 
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: recipient.pending ? "pending_students" : "students")
       @linked_lesson = nil
@@ -64,7 +61,7 @@ module CohortEmails
 
       @recipient, @dispatch_user = recipient, user
       @projection = @progress_counts = nil
-      return if !replay && audience_filter && !@progress.matches?(audience_filter, projection)
+      return if !replay && audience_filter && !progress.matches?(audience_filter, projection)
 
       variant = replay ? enabled_variants.find { |item| item["key"] == variant_key } : selected_variant
       category = (variant || @rules).fetch("category")
@@ -151,15 +148,20 @@ module CohortEmails
     end
 
     def selected_variant
-      enabled_variants.find { |variant| @progress.matches?(variant.fetch("progress_filter"), projection) }
+      enabled_variants.find { |variant| progress.matches?(variant.fetch("progress_filter"), projection) }
+    end
+
+    def progress
+      @progress ||= PreviewProgress.new(@bindings, @phases, @rules, school_features: @inputs.school_features, now: @now,
+        approved_modules: @snapshot && @snapshot.fetch("progress_modules"))
     end
 
     def projection
-      @projection ||= @progress.projection(@recipient.enrollment) if @recipient && !@recipient.pending
+      @projection ||= progress.projection(@recipient.enrollment) if @recipient && !@recipient.pending
     end
 
     def signer(key)
-      @signatures[key] ||= @signers.resolve([ key ]).first
+      @signatures[key] ||= @signers&.resolve([ key ])&.first
     end
 
     def render_text(text, part)
@@ -207,7 +209,7 @@ module CohortEmails
       case field
       when "first_name" then recipient_first_name
       when "cohort_name" then @cohort.name
-      when "school_name" then SchoolBranding.for_school(@school).name
+      when "school_name" then @inputs.brand.name
       when "start_date" then format_date(start_date)
       when "sign_in_link" then sign_in_link
       when "first_lesson_link" then @recipient ? first_lesson_link : (class_page unless @dispatch_user)
@@ -237,7 +239,7 @@ module CohortEmails
     end
 
     def phase_date(key, attribute)
-      @phase_result ||= @phases.call
+      @phase_result ||= @inputs.resolve_phases
       return if @phase_result[:validation_errors].any? { |issue| issue[:path].start_with?("phase_bindings.#{key}.") && issue[:code] == "contradictory_dates" }
 
       format_date(@phase_result.dig(:resolved_phases, key, attribute.to_sym))
@@ -270,7 +272,7 @@ module CohortEmails
     end
 
     def office_hours_enabled?
-      FeatureSwitches.enabled?(:office_hours, cohort: @cohort, school: @school_features)
+      @inputs.office_hours_enabled?
     end
 
     def upcoming_office_hours?
@@ -289,15 +291,21 @@ module CohortEmails
     def schedule_summary
       return unless office_hours_enabled?
 
-      PreviewSchedule.new(@cohort, sessions: @phases.sessions.values, school_features: @school_features, now: @now).summary
+      @inputs.schedule.summary
     end
 
     def first_lesson_link
       return unless projection
 
-      @linked_lesson = @progress.released_lessons(projection).first
-      @linked_lesson ||= @progress.lessons(projection).first if @scheduled_preview || @dispatch_user
+      @linked_lesson = if @scheduled_preview || @dispatch_user
+        progress.lessons(projection).first
+      else
+        progress.released_lessons(projection).first
+      end
       return unless @linked_lesson
+      if @snapshot && !@inputs.lesson_catalog(@rules).include?(@linked_lesson.id)
+        raise Unavailable.new("Review the assigned first lesson again.", code: "reapproval_required", field: "first_lesson_link")
+      end
 
       path = RecordDestination.to_web_path(RecordDestination.build(kind: "lesson", id: @linked_lesson.id, context: { cohort_id: @cohort.id }))
       @links.app_link(path)
@@ -307,7 +315,7 @@ module CohortEmails
       trigger = @rules.fetch("trigger")
       return if trigger["kind"] == "manual"
 
-      school_zone = LearningCalendar.time_zone(school_id: @school.id)
+      school_zone = @inputs.school_zone
       window = @configuration.send_window_override.presence || @resolver.default_for("send_window_override")
       calculator = WindowCalculator.new(school_zone:, window:, quiet_window: @cohort.quiet_window)
       user = @recipient.enrollment.user
@@ -316,7 +324,7 @@ module CohortEmails
       zone = profile_zone || calculator.school_zone
       frozen = planned_delivery(user.id)
 
-      @phase_result ||= @phases.call
+      @phase_result ||= @inputs.resolve_phases
       dates = TimelineDates.new(@cohort, @phase_result.fetch(:resolved_phases))
       target, cutoff = [ trigger, @rules.fetch("validity") ].map { |rule| dates.resolve(rule) }
       plan = calculator.plan(target:, cutoff:, zone:) if target && !frozen
@@ -352,7 +360,7 @@ module CohortEmails
       return unless send_at && @linked_lesson
 
       preview_time = Time.iso8601(send_at)
-      at_send = @progress.projection(@recipient.enrollment, now: preview_time)
+      at_send = progress.projection(@recipient.enrollment, now: preview_time)
       at_send.available?(@linked_lesson) ? "open" : "locked"
     end
 
@@ -361,7 +369,7 @@ module CohortEmails
       return { "released_lessons_count" => 5, "completed_lessons_count" => 2 } unless @recipient
 
       @progress_counts ||= begin
-        counts = @progress.released_lesson_counts(projection)
+        counts = progress.released_lesson_counts(projection)
         { "released_lessons_count" => counts.fetch(:total_lessons), "completed_lessons_count" => counts.fetch(:completed_lessons) }
       end
     end
