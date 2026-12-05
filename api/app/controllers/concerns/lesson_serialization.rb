@@ -185,12 +185,13 @@ module LessonSerialization
           json[:total_blocks] = current_progress&.total_blocks
           next_step = progress.next_lesson
           json[:next_step] = next_step && { id: next_step.id, title: next_step.title, module_id: next_step.module_id }
+          blocks_by_id = current ? current.teaching_content_blocks.index_by(&:id) : {}
+          json[:content_blocks].each do |block|
+            source = blocks_by_id[block[:id]]
+            block[:learner_state] = progress.block_state(source) if source
+          end
           if json.dig(:capabilities, :features, "student_experience_v2") == true
             json[:learning_navigation] = progress.lesson_navigation(current) if current
-            json[:content_blocks].each do |block|
-              source = current&.content_blocks&.find { |item| item.id == block[:id] }
-              block[:learner_state] = progress.block_state(source) if source
-            end
             json[:outline] = CourseOutline.new(active_enrollment, progress: progress).call
             json[:instructor] = serialized_lesson_instructor(active_enrollment.cohort, context, learner_user_id: active_enrollment.user_id)
           end

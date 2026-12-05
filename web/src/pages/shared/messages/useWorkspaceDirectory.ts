@@ -45,10 +45,15 @@ export function useWorkspaceDirectory(
   const [creatingChannel, setCreatingChannel] = useState(false)
   const [creatingWorkspace, setCreatingWorkspace] = useState(false)
   const [showChannelForm, setShowChannelForm] = useState(false)
-  const [showDmForm, setShowDmForm] = useState(false)
+  const [showDmFormState, setShowDmFormState] = useState(false)
+  const [dmWorkspaceId, setDmWorkspaceId] = useState<number | null>(null)
   const [showWorkspaceForm, setShowWorkspaceForm] = useState(false)
   const [showWorkspaceSwitcher, setShowWorkspaceSwitcher] = useState(false)
-  const [showWorkspaceMembers, setShowWorkspaceMembers] = useState(false)
+  const [showWorkspaceMembersState, setShowWorkspaceMembersState] = useState(false)
+  const [membersWorkspaceId, setMembersWorkspaceId] = useState<number | null>(null)
+  const [managedWorkspaceDetail, setManagedWorkspaceDetail] = useState<WorkspaceDetail | null>(null)
+  const [membersWorkspaceStatus, setMembersWorkspaceStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [membersWorkspaceRetryKey, setMembersWorkspaceRetryKey] = useState(0)
   const [workspaceError, setWorkspaceError] = useState('')
   const [channelError, setChannelError] = useState('')
   const [memberToAddId, setMemberToAddId] = useState('')
@@ -103,6 +108,20 @@ export function useWorkspaceDirectory(
 
   const selectedWorkspace = workspaces.find((workspace) => workspace.id === selectedWorkspaceId)
   const canManageChannels = isStaff && (isAdmin || selectedWorkspace?.workspace_type === 'cohort')
+  const manageableWorkspaces = useMemo(
+    () => isAdmin ? workspaces.filter((workspace) => workspace.can_manage && workspace.workspace_type === 'community') : [],
+    [isAdmin, workspaces],
+  )
+  const activeDmWorkspaceId = showingAllWorkspaces ? dmWorkspaceId : selectedWorkspaceId
+  const dmWorkspace = workspaces.find((workspace) => workspace.id === activeDmWorkspaceId) || null
+  const activeMembersWorkspaceId = showingAllWorkspaces ? membersWorkspaceId : (membersWorkspaceId ?? selectedWorkspaceId)
+  const activeMembersDetail = activeMembersWorkspaceId === null
+    ? null
+    : workspaceDetail?.id === activeMembersWorkspaceId
+      ? workspaceDetail
+      : managedWorkspaceDetail?.id === activeMembersWorkspaceId
+        ? managedWorkspaceDetail
+        : null
   const workspaceCards = useMemo(() => workspaces.map((workspace) => {
     const workspaceChannels = channels.filter((channel) => channel.workspace_id === workspace.id)
     const workspaceDms = directConversations.filter((conversation) => conversation.workspace_id === workspace.id)
@@ -138,9 +157,9 @@ export function useWorkspaceDirectory(
     }
   }, [selectedWorkspaceId, showingAllWorkspaces, workspaceCards])
   const memberCandidates = useMemo(() => {
-    const memberIds = new Set((workspaceDetail?.members || []).map((member) => member.id))
+    const memberIds = new Set((activeMembersDetail?.members || []).map((member) => member.id))
     return allUsers.filter((candidate) => !memberIds.has(candidate.id))
-  }, [allUsers, workspaceDetail?.members])
+  }, [allUsers, activeMembersDetail?.members])
   const directMentionableUsers = useMemo(
     () => (selectedDm?.users ?? []).filter((mentionableUser) => mentionableUser.id !== user?.id),
     [selectedDm?.users, user?.id],
@@ -275,11 +294,75 @@ export function useWorkspaceDirectory(
     }
   }, [channelForm.workspace_id, workspaces])
 
-  // Everyone picked for a new direct message (one person starts a 1:1, several a group), for this workspace only.
-  const recipients = useDirectRecipients(selectedWorkspaceId)
+  // Everyone picked for a new direct message (one person starts a 1:1, several a group), for the chosen workspace.
+  const recipients = useDirectRecipients(activeDmWorkspaceId)
   const availableUsers = recipients.users
   const dmUserIds = recipients.selectedIds
   const setDmUserIds = recipients.setSelectedIds
+
+  const setShowDmForm = (open: boolean) => {
+    setShowDmFormState(open)
+    setDmWorkspaceId(open && !showingAllWorkspaces ? selectedWorkspaceId : null)
+    if (!open) setDmUserIds([])
+  }
+
+  const openWorkspaceMembers = (workspaceId: number | null) => {
+    setWorkspaceError('')
+    setMemberToAddId('')
+    setMembersWorkspaceId(workspaceId)
+    setShowWorkspaceMembersState(true)
+  }
+
+  const setShowWorkspaceMembers = (open: boolean) => {
+    if (!open) {
+      setShowWorkspaceMembersState(false)
+      setMembersWorkspaceId(null)
+      setMemberToAddId('')
+      setWorkspaceError('')
+      return
+    }
+    const initialId = showingAllWorkspaces
+      ? (manageableWorkspaces.length === 1 ? manageableWorkspaces[0].id : null)
+      : selectedWorkspaceId
+    openWorkspaceMembers(initialId)
+  }
+
+  const retryMembersWorkspace = () => setMembersWorkspaceRetryKey((count) => count + 1)
+
+  useEffect(() => {
+    if (!showWorkspaceMembersState || !activeMembersWorkspaceId || workspaceDetail?.id === activeMembersWorkspaceId) {
+      setMembersWorkspaceStatus(activeMembersWorkspaceId ? 'ready' : 'idle')
+      return
+    }
+
+    let current = true
+    setMembersWorkspaceStatus('loading')
+    void (async () => {
+      const workspaceRes = await api.getWorkspace(activeMembersWorkspaceId).catch(() => null)
+      if (!current) return
+      if (!workspaceRes?.data) {
+        setMembersWorkspaceStatus('error')
+        return
+      }
+      setManagedWorkspaceDetail(workspaceRes.data.workspace)
+      if (isAdmin && workspaceRes.data.workspace.can_manage) {
+        const usersRes = await api.getUsers().catch(() => null)
+        if (current && usersRes?.data) {
+          setAllUsers(usersRes.data.users.map((item) => ({
+            id: item.id,
+            full_name: item.full_name,
+            email: item.email,
+            role: item.role,
+            avatar_url: item.avatar_url,
+            is_admin: item.is_admin,
+            is_staff: item.is_staff,
+          })))
+        }
+      }
+      if (current) setMembersWorkspaceStatus('ready')
+    })()
+    return () => { current = false }
+  }, [activeMembersWorkspaceId, isAdmin, membersWorkspaceRetryKey, showWorkspaceMembersState, workspaceDetail?.id])
 
   useEffect(() => {
     if (!selectedWorkspaceId) {
@@ -511,7 +594,7 @@ export function useWorkspaceDirectory(
       const lists = await loadLists()
       setWorkspaceDetail(res.data.workspace)
       selectWorkspace(res.data.workspace.id, lists)
-      setShowWorkspaceMembers(true)
+      openWorkspaceMembers(res.data.workspace.id)
       toast.success(`Created community "${res.data.workspace.name}"`)
     }
     setCreatingWorkspace(false)
@@ -519,10 +602,10 @@ export function useWorkspaceDirectory(
 
   const handleAddWorkspaceMember = async (event: FormEvent) => {
     event.preventDefault()
-    if (!workspaceDetail || !memberToAddId) return
+    if (!activeMembersDetail || !memberToAddId) return
 
     setWorkspaceError('')
-    const res = await api.addWorkspaceMembers(workspaceDetail.id, [Number(memberToAddId)])
+    const res = await api.addWorkspaceMembers(activeMembersDetail.id, [Number(memberToAddId)])
     if (res.error) {
       setWorkspaceError(res.error)
       toast.error(res.error)
@@ -530,7 +613,10 @@ export function useWorkspaceDirectory(
     }
 
     if (res.data) {
-      setWorkspaceDetail(res.data.workspace)
+      if (workspaceDetail?.id === res.data.workspace.id) setWorkspaceDetail(res.data.workspace)
+      if (managedWorkspaceDetail?.id === res.data.workspace.id || membersWorkspaceId === res.data.workspace.id) {
+        setManagedWorkspaceDetail(res.data.workspace)
+      }
       setWorkspaces((prev) => prev.map((workspace) => workspace.id === res.data!.workspace.id ? {
         ...workspace,
         member_count: res.data!.workspace.member_count,
@@ -541,10 +627,10 @@ export function useWorkspaceDirectory(
   }
 
   const handleRemoveWorkspaceMember = async (userId: number) => {
-    if (!workspaceDetail) return
+    if (!activeMembersDetail) return
 
     setWorkspaceError('')
-    const res = await api.removeWorkspaceMember(workspaceDetail.id, userId)
+    const res = await api.removeWorkspaceMember(activeMembersDetail.id, userId)
     if (res.error) {
       setWorkspaceError(res.error)
       toast.error(res.error)
@@ -552,7 +638,10 @@ export function useWorkspaceDirectory(
     }
 
     if (res.data) {
-      setWorkspaceDetail(res.data.workspace)
+      if (workspaceDetail?.id === res.data.workspace.id) setWorkspaceDetail(res.data.workspace)
+      if (managedWorkspaceDetail?.id === res.data.workspace.id || membersWorkspaceId === res.data.workspace.id) {
+        setManagedWorkspaceDetail(res.data.workspace)
+      }
       setWorkspaces((prev) => prev.map((workspace) => workspace.id === res.data!.workspace.id ? {
         ...workspace,
         member_count: res.data!.workspace.member_count,
@@ -563,13 +652,12 @@ export function useWorkspaceDirectory(
 
   const handleCreateDm = async (event: FormEvent) => {
     event.preventDefault()
-    if (!selectedWorkspaceId || recipients.status !== 'ready' || dmUserIds.length === 0) return
+    if (!activeDmWorkspaceId || recipients.status !== 'ready' || dmUserIds.length === 0) return
 
-    const res = await api.createDirectConversation({ workspace_id: selectedWorkspaceId, user_ids: dmUserIds })
+    const res = await api.createDirectConversation({ workspace_id: activeDmWorkspaceId, user_ids: dmUserIds })
     if (res.data) {
       await loadLists()
       setShowDmForm(false)
-      setDmUserIds([])
       selectTarget({ type: 'dm', id: res.data.direct_conversation.id })
     } else if (res.error) {
       toast.error(res.error)
@@ -609,14 +697,23 @@ export function useWorkspaceDirectory(
     creatingWorkspace,
     showChannelForm,
     setShowChannelForm,
-    showDmForm,
+    showDmForm: showDmFormState,
     setShowDmForm,
+    dmWorkspaceId: activeDmWorkspaceId,
+    setDmWorkspaceId,
+    dmWorkspace,
     showWorkspaceForm,
     setShowWorkspaceForm,
     showWorkspaceSwitcher,
     setShowWorkspaceSwitcher,
-    showWorkspaceMembers,
+    showWorkspaceMembers: showWorkspaceMembersState,
     setShowWorkspaceMembers,
+    membersWorkspaceId: activeMembersWorkspaceId,
+    setMembersWorkspaceId,
+    activeMembersDetail,
+    membersWorkspaceStatus,
+    retryMembersWorkspace,
+    manageableWorkspaces,
     workspaceError,
     setWorkspaceError,
     channelError,

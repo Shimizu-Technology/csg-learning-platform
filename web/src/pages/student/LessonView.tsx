@@ -4,7 +4,7 @@ import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
 import { LessonExperience } from '../../components/student/LessonExperience'
-import { LessonStillToDo, lessonBlockState, lessonStepsLeft } from '../../components/student/LessonStillToDo'
+import { LessonStillToDo, isReadingOrVideoBlock, lessonStepsLeft } from '../../components/student/LessonStillToDo'
 import { LessonGithubStatus } from '../../components/student/LessonGithubStatus'
 import { NoAccess } from '../../components/shared/NoAccess'
 import { activityReturnPath, learnerPaths, recordPath } from '../../lib/routes'
@@ -263,19 +263,21 @@ export function LegacyLessonView() {
     </div>
   )
 
-  // What is left to hand in, by the server's block states. A redo alone is
-  // already led by the redo banner, and closed or read-only lessons take no work.
-  const stepsLeft = learnerStatus ? lessonStepsLeft(visibleBlocks, { fallback: true }) : []
-  const takesWork = !readOnly && !lesson.submission_window?.submissions_closed
+  // What is left to finish, by the server's block states. A redo alone is
+  // already led by the redo banner; a closed submission week still allows
+  // finishing reading and video blocks, while read-only enrollments take no work.
+  const submissionsClosed = Boolean(lesson.submission_window?.submissions_closed)
+  const stepsLeft = learnerStatus ? lessonStepsLeft(visibleBlocks) : []
+  const actionableStepsLeft = submissionsClosed ? stepsLeft.filter(isReadingOrVideoBlock) : stepsLeft
   const showStillToDo = Boolean(learnerStatus) && lesson.outline?.mode !== 'library'
-    && (stepsLeft.length === 0 || (takesWork && !stepsLeft.every((block) => lessonBlockState(block, true) === 'redo_requested')))
+    && (stepsLeft.length === 0 || (!readOnly && actionableStepsLeft.length > 0 && !actionableStepsLeft.every((block) => block.learner_state === 'redo_requested')))
   const jumpToStep = (blockId: number) => {
     if (scrollToBlock(blockId) || lesson.video_layout !== 'playlist') return
     // The playlist uses the fragment to mount the video before the hash effect scrolls.
     navigate({ pathname: location.pathname, search: location.search, hash: `#block-${blockId}` }, { state: location.state })
   }
   const stillToDo = (showFinished: boolean) => showStillToDo
-    ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={jumpToStep} showFinished={showFinished} />
+    ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={jumpToStep} showFinished={showFinished} submissionsClosed={submissionsClosed} />
     : null
 
   const videoLayout = { blocks: visibleBlocks, layout: lesson.video_layout, anchor: location.hash, anchorKey: location.hash ? location.key : undefined, staff: user?.is_staff }

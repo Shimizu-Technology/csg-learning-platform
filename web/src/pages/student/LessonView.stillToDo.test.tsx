@@ -42,9 +42,8 @@ async function open(value: Record<string, unknown>, v2 = true) {
 }
 
 it.each([true, false])('lists the unfinished exercise above the blocks after another is reviewed (redesigned %s)', async (v2) => {
-  // Real legacy API responses (student_experience_v2 off) omit learner_state on blocks.
-  const legacyBlocks = blocks.map((block) => ({ ...block, learner_state: undefined }))
-  const page = await open(v2 ? lesson() : lesson({ learning_navigation: undefined, content_blocks: legacyBlocks }), v2)
+  // Both v2 and legacy API responses include server-computed learner_state on blocks.
+  const page = await open(v2 ? lesson() : lesson({ learning_navigation: undefined }), v2)
   try {
     const panel = page.host.querySelector('[data-testid="lesson-still-to-do"]')!
     expect([...panel.querySelectorAll('li')].map((row) => row.textContent)).toEqual(['Exercise: Sort seedlings'])
@@ -118,6 +117,52 @@ it('leaves a Pass/Redo redo to the redo banner and lists it beside other unfinis
 
 it('lists nothing to do in a read-only lesson', async () => {
   const page = await open(lesson({ capabilities: { read_only: true, can_submit: false } }))
+  try {
+    expect(page.host.querySelector('[data-testid="lesson-still-to-do"]')).toBeNull()
+  } finally { page.close() }
+})
+
+it.each([true, false])('shows unfinished reading and video after submissions close and omits closed exercises (redesigned %s)', async (v2) => {
+  const closedBlocks = [
+    { id: 10, position: 0, block_type: 'video', title: 'Watch walkthrough', body: 'Part 1', completion_required: true, learner_state: 'not_started' },
+    { id: 11, position: 1, block_type: 'text', title: 'Key notes', body: 'Read this', completion_required: true, learner_state: 'in_progress' },
+    { id: 12, position: 2, block_type: 'exercise', title: 'Closed exercise', completion_required: true, learner_state: 'not_started', submission_type: 'text_submission', submissions: [] },
+  ]
+  const page = await open(lesson({
+    learning_navigation: v2 ? navigation : undefined,
+    content_blocks: closedBlocks,
+    learner_status: 'closed',
+    submission_window: { week_number: 2, submissions_closed: true, submissions_close_at: '2026-12-01T00:00:00Z' },
+  }), v2)
+  try {
+    const panel = page.host.querySelector('[data-testid="lesson-still-to-do"]')!
+    expect(panel).not.toBeNull()
+    expect([...panel.querySelectorAll('li a')].map((row) => row.textContent)).toEqual(['Video: Watch walkthrough', 'Reading: Key notesIn progress'])
+    expect(panel.textContent).toContain('Submissions are closed for this week')
+    expect(panel.textContent).not.toContain('Closed exercise')
+    await act(async () => [...panel.querySelectorAll('a')].find((link) => link.textContent === 'Go to next step')!.click())
+    expect(document.activeElement?.id).toBe('block-10')
+  } finally { page.close() }
+})
+
+it('shows the finished message in a closed week when everything is done', async () => {
+  const finished = blocks.map((block) => ({ ...block, learner_state: 'complete' }))
+  const page = await open(lesson({
+    content_blocks: finished,
+    learner_status: 'done',
+    submission_window: { week_number: 2, submissions_closed: true, submissions_close_at: '2026-12-01T00:00:00Z' },
+  }))
+  try {
+    expect(page.host.querySelector('[data-testid="lesson-finished"]')?.textContent).toBe('Done. Nothing left to do in this lesson.')
+    expect(page.host.querySelector('[data-testid="lesson-still-to-do"]')).toBeNull()
+  } finally { page.close() }
+})
+
+it('hides Still to do in a closed week when only exercises remain unfinished', async () => {
+  const page = await open(lesson({
+    learner_status: 'closed',
+    submission_window: { week_number: 2, submissions_closed: true, submissions_close_at: '2026-12-01T00:00:00Z' },
+  }))
   try {
     expect(page.host.querySelector('[data-testid="lesson-still-to-do"]')).toBeNull()
   } finally { page.close() }

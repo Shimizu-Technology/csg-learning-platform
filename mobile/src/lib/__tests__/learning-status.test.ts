@@ -50,6 +50,16 @@ describe('learner status', () => {
     expect(lessonLearnerProgress([]).percentage).toBe(0);
   });
 
+  it('prefers the server learner_state on blocks when present', () => {
+    const progress = lessonLearnerProgress([
+      block({ id: 1, completion_required: true, learner_state: 'complete' }),
+      block({ id: 2, completion_required: true, learner_state: 'submitted' }),
+      block({ id: 3, completion_required: true, learner_state: 'redo_requested' }),
+      block({ id: 4, completion_required: true, learner_state: 'in_progress' }),
+    ]);
+    expect(progress).toMatchObject({ done: 1, awaitingReview: 1, redo: 1, handedIn: 2, total: 4, percentage: 50, status: 'redo' });
+  });
+
   it('prefers the server handed-in count on the lesson page', () => {
     const local = { handedIn: 1, total: 1, percentage: 100 };
     // A redo with a stale completed flag: the server counts nothing handed in.

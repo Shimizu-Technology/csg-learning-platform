@@ -97,10 +97,22 @@ export function ConversationList({ directory, conversation, search, alerts, onli
     setSearchQuery('')
     clearSearchResults()
   }
+  const manageableCommunities = isAdmin
+    ? workspaces.filter((workspace) => workspace.can_manage && workspace.workspace_type === 'community')
+    : []
+  const manageMembersItem: OverflowMenuItem[] = showingAllWorkspaces
+    ? manageableCommunities.length === 1
+      ? [{ key: 'members', label: `Manage ${manageableCommunities[0].name} members`, icon: <Users aria-hidden="true" />, onSelect: () => { setShowWorkspaceMembers(true); setWorkspaceError('') } }]
+      : manageableCommunities.length > 1
+        ? [{ key: 'members', label: 'Manage community members', icon: <Users aria-hidden="true" />, onSelect: () => { setShowWorkspaceMembers(true); setWorkspaceError('') } }]
+        : []
+    : isAdmin && workspaceDetail?.can_manage
+      ? [{ key: 'members', label: 'Manage members', icon: <Users aria-hidden="true" />, onSelect: () => { setShowWorkspaceMembers(true); setWorkspaceError('') } }]
+      : []
   const inboxActions: OverflowMenuItem[] = [
     ...(canManageChannels ? [{ key: 'channel', label: 'Create group chat', icon: <Plus aria-hidden="true" />, onSelect: () => { setChannelForm((current) => ({ ...current, workspace_id: String(selectedWorkspaceId) })); setShowChannelForm(true); setChannelError('') } }] : []),
     ...(isAdmin ? [{ key: 'workspace', label: 'Create community', icon: <Plus aria-hidden="true" />, onSelect: () => { setShowWorkspaceForm(true); setWorkspaceError('') } }] : []),
-    ...(isAdmin && workspaceDetail?.can_manage ? [{ key: 'members', label: 'Manage members', icon: <Users aria-hidden="true" />, onSelect: () => { setShowWorkspaceMembers(true); setWorkspaceError('') } }] : []),
+    ...manageMembersItem,
     { key: 'refresh', label: 'Refresh messages', icon: <RefreshCw aria-hidden="true" />, onSelect: () => void loadLists() },
     { key: 'alerts', label: pushEnabled ? 'Turn off browser alerts' : 'Turn on browser alerts', icon: pushEnabled ? <BellRing aria-hidden="true" /> : <MonitorSmartphone aria-hidden="true" />, onSelect: () => void handleTogglePush() },
     ...(isDesktop ? [{ key: 'collapse', label: 'Collapse conversation list', icon: <PanelLeftClose aria-hidden="true" />, onSelect: () => setSidebarCollapsed(true) }] : []),
