@@ -271,9 +271,11 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     lesson = add_lesson(@mod, "Open")
     other = person("Unstarted")
     enroll(other)
-    rule = { "audience" => pending_rules.fetch("audience").merge("include_pending_students" => false, "progress_filter" => "started"),
+    assign("program_lead", @admin)
+    rule = { "signer_role_key" => "program_lead",
+      "audience" => pending_rules.fetch("audience").merge("include_pending_students" => false, "progress_filter" => "started"),
       "variants" => [ { "key" => "started", "progress_filter" => "started", "enabled" => true, "category" => "required_logistics",
-        "subject" => "Great start", "body" => "{completed_lessons_count}" } ] }
+        "subject" => "Great start", "body" => "{completed_lessons_count}\n\n{sender_name}\n{sender_title}" } ] }
     template("started", body: "Default", rules: rule)
     travel_to Time.utc(2026, 12, 8, 16) do
       Progress.create!(user: @learner, enrollment: @enrollment, content_block: lesson.content_blocks.first, status: :in_progress)
@@ -286,7 +288,8 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
       preview(template_key: "started")
       assert_response :ok
       assert_equal "Great start", payload.fetch("subject")
-      assert_equal "0", payload.fetch("body")
+      assert_equal "0\n\nRiley Admin\nDirector", payload.fetch("body")
+      assert_equal({ "name" => nil, "title" => nil }, payload.fetch("signature"))
     end
   end
 
@@ -515,6 +518,29 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     preview(template_key: "personal")
     assert_response :ok
     assert_equal "Start: December 10, 2026", payload.fetch("body")
+  end
+
+  test "the learner preview appends the full signature unless the body ends with a sign-off" do
+    assign("program_lead", @admin)
+    rules = { "signer_role_key" => "program_lead" }
+    cases = {
+      "trailing-both" => [ "{sender_name}\r\n{sender_title}\r\n \t\r\n", "Riley Admin\r\nDirector\r\n \t\r\n", nil, nil ],
+      "trailing-name" => [ "{sender_name}", "Riley Admin", nil, nil ],
+      "trailing-title" => [ "{sender_title}", "Director", nil, nil ],
+      "mid-body-name" => [ "{sender_name}\nSee you soon.", "Riley Admin\nSee you soon.", "Riley Admin", "Director" ],
+      "mid-body-both" => [ "{sender_name}\n{sender_title}\n\nSee you soon.", "Riley Admin\nDirector\n\nSee you soon.", "Riley Admin", "Director" ],
+      "automatic" => [ "See you soon.", "See you soon.", "Riley Admin", "Director" ]
+    }
+
+    cases.each do |key, (copy, body, name, title)|
+      template("signoff-#{key}", body: "Hello {first_name}\n\n#{copy}", subject: "A note from {sender_name}", rules: rules)
+      preview(template_key: "signoff-#{key}")
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+      assert_equal "A note from Riley Admin", payload.fetch("subject")
+      assert_equal "Hello Sam\n\n#{body}", payload.fetch("body")
+      assert_equal({ "name" => name, "title" => title }, payload.fetch("signature"))
+    end
   end
 
   test "synthetic personal start falls back to the school date when the cohort has no date" do

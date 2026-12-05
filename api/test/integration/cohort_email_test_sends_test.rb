@@ -61,6 +61,29 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
     assert_equal 1, SendBudget.usage(@school.id).fetch("email")
   end
 
+  {
+    "trailing-both" => [ "{sender_name}\n{sender_title}", "%{name}<br>\nDirector", false ],
+    "trailing-name" => [ "{sender_name}", "%{name}", false ],
+    "trailing-title" => [ "{sender_title}", "Director", false ],
+    "mid-body-name" => [ "{sender_name}\nSee you soon.", "%{name}<br>\nSee you soon.", true ],
+    "mid-body-both" => [ "{sender_name}\n{sender_title}\n\nSee you soon.", "%{name}<br>\nDirector<br>\n<br>\nSee you soon.", true ],
+    "automatic" => [ "See you soon.", "See you soon.", true ]
+  }.each do |key, (copy, rendered_copy, automatic_signature)|
+    test "test mail renders the #{key} sender signature" do
+      @setting.update!(cohort_email_defaults: { "roles" => { "program_lead" => { "label" => "Program lead", "title" => "Director" } } })
+      CohortEmailRoleAssignment.create!(school: @school, cohort: @cohort, staff_user: @admin, role_key: "program_lead")
+      CohortEmailTemplateVersion.create!(school: @school, template_key: "signoff", name: "Sign-off", version: 1,
+        subject: "Welcome", body: "Hello {first_name}\n\n#{copy}", rules: { "signer_role_key" => "program_lead" })
+      attempt_send(params: { template_key: "signoff" })
+      assert_response :ok
+
+      html = Mail::TestMailer.deliveries.sole.body.decoded
+      expected = "<div>Hello Sample Learner<br>\n<br>\n#{rendered_copy % { name: @admin.full_name }}</div>"
+      expected += "<p>#{@admin.full_name}<br>Director</p>" if automatic_signature
+      assert_equal expected, html.delete_prefix("<p><strong>Test email</strong> — sample learner data</p>")
+    end
+  end
+
   test "recipient overrides are ignored and the fourth attempt is refused across a ten minute boundary" do
     travel_to Time.utc(2026, 12, 8, 12, 9, 59) do
       3.times do
