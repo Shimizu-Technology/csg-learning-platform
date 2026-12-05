@@ -23,6 +23,9 @@ module CohortEmails
 
     REASONS = {
       "not_eligible_for_email" => "Not eligible for email",
+      "school_disabled" => "The school turned off cohort email.",
+      "cohort_archived" => "The cohort was archived.",
+      "resolved_separately" => "An admin handled this email separately.",
       "optional_opt_out" => "The recipient opted out of optional cohort email.",
       "suppressed" => "The address is blocked by email delivery protections.",
       "budget_exceeded" => "The school reached its email sending limit.",
@@ -105,8 +108,16 @@ module CohortEmails
         attempted_at: row.first_attempted_at, settled_at: row.settled_at,
         accepted_at: (row.settled_at if row.state == "accepted"),
         provider_feedback: FEEDBACK_LABELS[feedback[row.provider_id]],
-        reason_label: REASONS.fetch(row.reason_code) { OUTCOME_REASONS.fetch(row.state) }
+        reason_label: reason_label(row)
       }
+    end
+
+    def reason_label(row)
+      if row.reason_code == "reapproval_required" && row.state.in?(%w[failed uncertain])
+        return "The schedule changed and automatic retries stopped."
+      end
+
+      REASONS.fetch(row.reason_code) { OUTCOME_REASONS.fetch(row.state) }
     end
 
     def positive_integer(value)

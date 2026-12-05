@@ -5384,7 +5384,7 @@ api/v1/cohort_email_deliveries#index:
     - *clerk_recover_user
     - *clerk_issuer_subject
     - *clerk_legacy_subject
-    - lookup: "index: Cohort.where(school_id: context.school_id).find(params[:cohort_id])"
+    - lookup: "history_cohort!: Cohort.where(school_id: context.school_id).find(params[:cohort_id])"
       guard: "Limits cohort lookup to the selected school after requiring the school admin role."
 
 api/v1/cohort_email_preferences#show:
@@ -5424,6 +5424,8 @@ api/v1/cohort_email_schedules#show:
     - *clerk_legacy_subject
     - lookup: "show: StaffCohortScope.new(current_user, context: current_school_context).visible_cohorts.find(params[:cohort_id])"
       guard: "Limits cohort lookup to the selected school and the current staff member’s visible cohorts."
+    - lookup: "paused_at: current_school_context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id)"
+      guard: "Reads the control for the already-authorized cohort in the same school."
 
 api/v1/cohort_email_schedules#approve:
   observer: deny
@@ -5444,3 +5446,77 @@ api/v1/cohort_email_schedules#adopt_template:
     - "PATCH /api/v1/cohorts/:cohort_id/email_schedule/template(.:format)"
   tests: ["test/integration/cohort_email_schedules_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_schedules#pause:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admins only. Fence the selected cohort against dispatch authorization before pausing."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_schedule/pause(.:format)"
+  tests: ["test/integration/cohort_email_attention_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "change_pause: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Uses the selected school's cohort scope inside the school-admin write fence."
+
+api/v1/cohort_email_schedules#resume:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admins only. Release the selected cohort hold. Transport continues to enforce current approval and validity."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_schedule/resume(.:format)"
+  tests: ["test/integration/cohort_email_attention_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "change_pause: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Uses the selected school's cohort scope inside the school-admin write fence."
+
+api/v1/cohort_email_deliveries#attention_items:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admins only. Review selected-cohort attention and history with private skips excluded."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_attention_items(.:format)"
+  tests: ["test/integration/cohort_email_attention_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "history_cohort!: Cohort.where(school_id: context.school_id).find(params[:cohort_id])"
+      guard: "Limits attention and delivery lookups to the cohort in the selected school."
+    - lookup: "enabled?: School.find(cohort.school_id)"
+      guard: "Uses the school ID of the already scoped cohort to evaluate activation."
+
+api/v1/cohort_email_deliveries#resolve_attention:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admins only. Resolve an item only within the selected cohort. Recheck school admin role and prior outcome under the school fence."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_attention_items/:id/resolve(.:format)"
+  tests: ["test/integration/cohort_email_attention_test.rb"]
+  reviewed_lookups:
+    - *school_email_clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "history_cohort!: Cohort.where(school_id: context.school_id).find(params[:cohort_id])"
+      guard: "Limits attention and delivery lookups to the cohort in the selected school."

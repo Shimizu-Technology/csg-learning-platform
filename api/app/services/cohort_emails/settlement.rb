@@ -38,7 +38,9 @@ module CohortEmails
         next unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
-        reason = if replay_elapsed
+        reason = if delivery.retry_invalidated?
+          delivery.reason_code
+        elsif replay_elapsed
           "replay_deadline_expired"
         else
           delivery.first_attempted_at ? "cutoff_expired_after_attempt" : "cutoff_expired"
@@ -76,6 +78,9 @@ module CohortEmails
           next unless delivery
           next if !delivery.scrubbed? && delivery.recipient_user_id != candidate.recipient_user_id
 
+          # The initial lookup only locates the cohort. Lifecycle writers may
+          # have committed while we were waiting to acquire the cohort fence.
+          occurrence.reload
           delivery.association(:occurrence).target = occurrence
           occurrence.association(:cohort).target = cohort
           yield delivery, user, membership, cohort
@@ -149,8 +154,21 @@ module CohortEmails
         DeliverySignals.failure!(delivery.school_id, :email, now:)
         terminal(delivery, now, "failed", "provider_rejected")
       else
-        retry_or_close(delivery, now, outcome, response, cohort.quiet_window)
+        if delivery.retry_invalidated?
+          state, reason = invalidated_failure(delivery, now)
+          terminal(delivery, now, state, reason)
+        else
+          retry_or_close(delivery, now, outcome, response, cohort.quiet_window)
+        end
       end
+    end
+
+    def invalidated_failure(delivery, now)
+      return [ "cancelled", delivery.reason_code ] unless delivery.reason_code == "reapproval_required"
+      return [ "uncertain", delivery.reason_code ] if delivery.ever_ambiguous?
+      return [ "expired", "cutoff_expired_after_attempt" ] if delivery.resolved_cutoff_at && now >= delivery.resolved_cutoff_at
+
+      [ "failed", delivery.reason_code ]
     end
 
     def retry_or_close(delivery, now, outcome, response, quiet_window)
@@ -205,6 +223,7 @@ module CohortEmails
       state = "uncertain" if delivery.ever_ambiguous?
       delivery.update!(closed_attributes(now).merge(state:, reason_code: reason))
       return resolve_attention(delivery, now, "no_longer_applicable") if excluded
+      return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return if delivery.attempt_required_logistics == false || (delivery.first_attempted_at.nil? && !required_by_snapshot?(delivery))
 
       code = { "uncertain" => "required_mail_uncertain", "expired" => "required_mail_at_cutoff",

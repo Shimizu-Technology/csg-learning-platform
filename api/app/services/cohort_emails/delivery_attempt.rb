@@ -89,6 +89,11 @@ module CohortEmails
         return
       end
 
+      if delivery.retry_invalidated?
+        finish(delivery, now, delivery.reason_code, state: "uncertain")
+        return
+      end
+
       unless current_approval?(locks, occurrence)
         if delivery.ever_ambiguous?
           finish(delivery, now, nil, state: "uncertain")
@@ -210,6 +215,7 @@ module CohortEmails
       return false unless Gate.new(locks.school, locks.setting).enabled? && locks.cohort.status != "archived"
 
       version = locks.setting.cohort_email_activation_version
+      return false if occurrence.resolved_separately?
       return false unless occurrence.activation_version == version && occurrence.state.in?(%w[planned active])
       return true unless occurrence.schedule_revision_id || occurrence.source_kind.in?(%w[fixed_schedule event_trigger])
 
@@ -256,6 +262,7 @@ module CohortEmails
 
     def finish(delivery, now, reason, state: delivery.ever_ambiguous? ? "uncertain" : "expired")
       settle(delivery, now, state, reason)
+      return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return unless required?(delivery)
 
       code = state == "uncertain" ? "required_mail_uncertain" : "required_mail_at_cutoff"

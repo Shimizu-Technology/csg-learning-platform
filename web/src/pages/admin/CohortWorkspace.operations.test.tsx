@@ -13,6 +13,10 @@ vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.f
 vi.mock('../../lib/api', () => ({ api: {
   getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
   getCohortEmailHistory: vi.fn(async () => ({ data: null, error: "Unavailable", status: 403 })),
+  getCohortEmailAttention: vi.fn(async () => ({ data: { actionable: false, paused_at: null, items: [] }, error: null })),
+  getCohortEmailTimeline: vi.fn(async () => ({ data: null, error: 'Timeline unavailable' })),
+  getCohortEmailConfiguration: vi.fn(async () => ({ data: null, error: 'Configuration unavailable' })),
+  resolveCohortEmailAttention: vi.fn(),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
   getCohortQuietWindow: async () => ({ data: { time_zone: 'America/Chicago', quiet_window: null } }),
   getFeatureSettings: async () => ({ data: { defaults: { voice_dictation: true }, features: { voice_dictation: false } } }),
@@ -290,6 +294,49 @@ it.each([true, false])('mounts disabled-school history on Communication only for
     expect(Boolean(container.querySelector('#cohort-email-history'))).toBe(admin)
     expect(history).toHaveBeenCalledTimes(admin ? 2 : 0)
     if (admin) expect(container.textContent).toContain('Cohort email is off. History is read-only.')
+  } finally {
+    await act(async () => root.unmount())
+    history.mockResolvedValue({ data: null, error: 'Unavailable', status: 403 })
+    state.admin = false
+    state.role = undefined
+    state.schoolSlug = undefined
+    state.features = {}
+  }
+})
+
+it('refreshes history and the timeline after saving an outside resolution', async () => {
+  state.admin = true
+  state.role = 'admin'
+  state.schoolSlug = 'example-school'
+  state.features = { cohort_emails: true }
+  const item = {
+    id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
+    delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
+    requires_duplicate_ack: false, can_reapprove: false, can_resolve_separately: true, can_record_replacement: false,
+    outcome_version: 'prior-outcome',
+  }
+  const history = vi.mocked(api.getCohortEmailHistory).mockClear()
+  const timeline = vi.mocked(api.getCohortEmailTimeline).mockClear()
+  const attention = vi.mocked(api.getCohortEmailAttention)
+  history.mockResolvedValue({ data: { deliveries: [], next_cursor: null }, error: null })
+  attention.mockResolvedValueOnce({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
+  vi.mocked(api.resolveCohortEmailAttention).mockResolvedValueOnce({
+    data: { ...item, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'resolved_separately' }, error: null,
+  })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=communication'],
+  })
+  const button = (label: string) => [...container.querySelectorAll('button')].find((node) => node.textContent === label)!
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(history).toHaveBeenCalledTimes(1)
+    expect(timeline).toHaveBeenCalledTimes(1)
+    await act(async () => button('Save outside resolution').click())
+    await act(async () => button('Confirm resolution').click())
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(timeline).toHaveBeenCalledTimes(2)
   } finally {
     await act(async () => root.unmount())
     history.mockResolvedValue({ data: null, error: 'Unavailable', status: 403 })

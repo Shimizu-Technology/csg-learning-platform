@@ -401,7 +401,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       optional = attempted_delivery(occurrence, "retryable_uncertain", replay_body: '{"example":"old optional copy"}',
         attempt_required_logistics: false)
       evidence = attempted.attributes.slice("id", "recipient_key", "occurrence_id", "variant_key", "dispatch_timing",
-        "next_eligible_at", "resolved_cutoff_at", "first_attempted_at", "replay_deadline_at", "attempt_number", "attempt_token", "ever_ambiguous")
+        "resolved_cutoff_at", "first_attempted_at", "replay_deadline_at", "attempt_number", "ever_ambiguous")
       updated = version(number: 2, body: "New copy")
       adopt(read, id: updated.id)
       assert_response :ok
@@ -411,6 +411,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       assert_equal "uncertain", attempted.reload.state
       assert_equal "reapproval_after_ambiguous_attempt", attempted.reason_code
       assert_nil attempted.replay_body
+      assert_equal [ nil, nil, nil ], attempted.values_at(:next_eligible_at, :attempt_token, :attempt_lease_expires_at)
       assert_equal evidence, attempted.attributes.slice(*evidence.keys)
       assert_equal updated.id, occurrence.reload.template_version_id
       assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: attempted.id, reason_code: "required_mail_uncertain")
@@ -994,6 +995,108 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     end
     assert_response :unprocessable_entity
     assert_equal "schedule_invalid", payload["code"]
+  end
+
+  test "outside resolution survives fresh approval and prevents fan-out for exactly that occurrence" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      add_entry("reminder", version(key: "reminder"))
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      unrelated = fixed_occurrence("reminder")
+      stale_occurrence = CohortEmailOccurrence.find(occurrence.id)
+      occurrence.update!(message_snapshot: occurrence.schedule_revision.schedule_snapshot.fetch("entries").find { |entry| entry["sequence_entry_key"] == "welcome" })
+      queued = delivery(occurrence, recipient: @learner)
+      authorized = attempted_delivery(occurrence, "authorized", replay_body: '{"to":"synthetic@example.test"}')
+      accepted = attempted_delivery(occurrence, "accepted")
+      private_skip = delivery(occurrence, recipient: person("Private", :student), state: "skipped", reason_code: "not_eligible_for_email")
+      other = delivery(unrelated, recipient: @learner)
+
+      request_as(@admin) do |headers|
+        patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { course_delivery: "guided" }, as: :json
+      end
+      assert_response :ok
+      issue = CohortEmailAttentionItem.open.where(occurrence_id: occurrence.id, recipient_delivery_id: nil).sole
+      request_as(@admin) do |headers|
+        post "/api/v1/cohorts/#{@cohort.id}/email_attention_items/#{issue.id}/resolve",
+          headers:, params: { resolution_code: "resolved_separately" }, as: :json
+      end
+      assert_response :ok
+      OpenapiContract.validate_request!(request)
+      approve(read)
+      assert_response :ok
+      assert_equal "cancelled", occurrence.reload.state
+      assert_equal [ "authorized", "resolved_separately", 1 ], authorized.reload.values_at(:state, :reason_code, :attempt_number)
+      assert_equal "accepted", accepted.reload.state
+      assert_equal [ "skipped", "not_eligible_for_email" ], private_skip.reload.values_at(:state, :reason_code)
+      assert_equal [ "cancelled", "resolved_separately" ], queued.reload.values_at(:state, :reason_code)
+      assert_equal "planned", other.reload.state
+      assert_equal "planned", unrelated.reload.state
+      key_ring = CohortEmails::RecipientKey.new({ current: "v1", keys: { v1: "ab" * 32 } }.to_json)
+      newcomer = person("New learner", :student)
+      assert_no_difference "CohortEmailRecipientDelivery.count" do
+        assert_nil CohortEmailRecipientDelivery.create_or_find_planned!(occurrence: stale_occurrence, recipient_user: newcomer, key_ring:)
+      end
+      assert_equal "planned", CohortEmailRecipientDelivery.create_or_find_planned!(
+        occurrence: unrelated, recipient_user: newcomer, key_ring:).state
+      request_as(@admin) { |headers| get "/api/v1/cohorts/#{@cohort.id}/email_deliveries", headers: }
+      assert_response :ok
+      assert_includes payload.fetch("deliveries").pluck("reason_label"), "An admin handled this email separately."
+    end
+  end
+
+  test "fresh approval leaves a retired definite lifecycle retry actionable for replacement" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      queued = delivery(occurrence, recipient: @learner)
+      retired = attempted_delivery(occurrence, "held", replay_body: "{}", attempt_required_logistics: true)
+
+      request_as(@admin) do |headers|
+        patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { course_delivery: "guided" }, as: :json
+      end
+      assert_response :ok
+      approve(read)
+      assert_response :ok
+      assert_equal "planned", queued.reload.state
+      assert_equal [ "failed", "reapproval_required", nil ], retired.reload.values_at(:state, :reason_code, :replay_body)
+      assert_empty CohortEmailAttentionItem.open.where(cohort: @cohort, reason_code: "reapproval_required")
+      issue = CohortEmailAttentionItem.open.where(recipient_delivery_id: retired.id).sole
+      request_as(@admin) { |headers| get "/api/v1/cohorts/#{@cohort.id}/email_attention_items", headers: }
+      assert_response :ok
+      action = payload.fetch("items").find { |item| item["id"] == issue.id }
+      assert_equal [ "required_mail_failed", false, true, true ], action.values_at(
+        "reason_code", "can_reapprove", "can_resolve_separately", "can_record_replacement")
+      request_as(@admin) do |headers|
+        post "/api/v1/cohorts/#{@cohort.id}/email_attention_items/#{issue.id}/resolve",
+          headers:, params: { resolution_code: "replaced_with_one_off", outcome_version: action.fetch("outcome_version") }, as: :json
+      end
+      assert_response :ok
+      assert_equal "replaced_with_one_off", issue.reload.resolution_code
+      assert_equal 1, retired.reload.attempt_number
+    end
+  end
+
+  test "fresh approval after unarchive reopens only future never-attempted archive cancellations" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      queued = delivery(occurrence, recipient: @learner)
+      attempted = attempted_delivery(occurrence, "planned")
+      outside = delivery(occurrence, recipient: person("Outside", :student), state: "cancelled", reason_code: "resolved_separately")
+      %w[archived active].each do |status|
+        request_as(@admin) { |headers| patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { status: }, as: :json }
+        assert_response :ok
+        assert_equal [ "cancelled", "cohort_archived" ], queued.reload.values_at(:state, :reason_code)
+      end
+      approve(read)
+      assert_response :ok
+      assert_equal [ "planned", nil, nil ], queued.reload.values_at(:state, :reason_code, :settled_at)
+      assert_equal [ "cancelled", "cohort_archived" ], attempted.reload.values_at(:state, :reason_code)
+      assert_equal [ "cancelled", "resolved_separately" ], outside.reload.values_at(:state, :reason_code)
+    end
   end
 
   private

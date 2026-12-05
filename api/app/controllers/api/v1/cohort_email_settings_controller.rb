@@ -26,8 +26,13 @@ module Api
         return render json: payload(current_school_setting) unless address || params.key?(:enabled)
 
         result = SchoolSetting.transaction do
+          school.lock!("FOR NO KEY UPDATE")
           setting = SchoolSetting.find_or_create_for_context!(current_school_context)
           setting.with_lock("FOR NO KEY UPDATE") do
+            unless platform_owner?
+              raise SchoolContext::Denied unless current_school_context.memberships.active.where(role: "admin")
+                .joins(:user).merge(User.not_archived).exists?(id: current_school_context.membership_id, user_id: current_user.id)
+            end
             before = rollout_snapshot(setting)
             setting.cohort_email_reply_to = address if address
             if params.key?(:enabled)
@@ -37,6 +42,7 @@ module Api
             end
             setting.school_id = current_school_context.school_id
             setting.save!
+            CohortEmails::SchoolDisableHandler.after_settings_write!(setting, actor: current_user)
             record_switch_change(before, setting)
             payload(setting)
           end

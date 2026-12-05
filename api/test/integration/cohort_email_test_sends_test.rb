@@ -30,8 +30,9 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
     Mail::TestMailer.deliveries.clear
   end
 
-  test "only the verified admin gets the labeled pinned email with fictional values even when the cohort is inactive" do
+  test "only the verified admin gets the labeled pinned test even when the cohort is inactive and paused" do
     @cohort.update!(status: :archived)
+    CohortEmailDispatchControl.create!(school: @school, cohort: @cohort, paused_at: Time.current, paused_by: @admin)
     CohortEmailConfiguration.create!(school: @school, cohort: @cohort, sequence_overrides: {
       "mode" => "custom", "entries" => [ { "key" => "first", "template_key" => "welcome", "template_version_id" => @template.id, "variant_overrides" => {} } ], "omitted_keys" => []
     })

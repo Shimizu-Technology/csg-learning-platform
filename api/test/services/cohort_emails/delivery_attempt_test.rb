@@ -38,7 +38,7 @@ module CohortEmails
       finish_test_threads(@threads)
       %w[ACTIVE_SCHOOL_SLUGS RESEND_FROM_EMAIL].each { |key| ENV[key] = @env[key] } if @env
       if @school
-        [ CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
+        [ CohortEmailAttentionItem, CohortEmailDispatchControl, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
           CohortEmailRoleAssignment, SchoolMembership, SchoolAuditEvent, SchoolSetting ].each do |model|
           model.where(school_id: @school.id).delete_all
         end
@@ -485,7 +485,251 @@ module CohortEmails
       assert_equal 1, @delivery.reload.attempt_number
     end
 
+    test "pause winning the school lock blocks unstarted authorization and resume cannot send past cutoff" do
+      competing = nil
+      School.transaction do
+        school = School.lock("FOR NO KEY UPDATE").find(@school.id)
+        competing = in_thread { send_attempt }
+        wait_until_blocked_or_done(competing)
+        assert competing.alive?
+        result = DispatchControl.new(@cohort, school:, actor: @recipient).change!(pause: true, setting: @setting)
+        assert_equal 0, result.fetch(:in_flight_count)
+      end
+      assert_nil Timeout.timeout(30) { competing.value }
+      assert_equal "planned", @delivery.reload.state
+      assert_nil @delivery.attempt_token
+
+      School.transaction do
+        school = School.lock("FOR NO KEY UPDATE").find(@school.id)
+        DispatchControl.new(@cohort.reload, school:, actor: @recipient).change!(pause: false, setting: @setting)
+      end
+      @now = @delivery.resolved_cutoff_at
+      assert_nil send_attempt
+      assert_equal "expired", @delivery.reload.state
+    end
+
+    test "authorization winning the school lock is counted exactly and can settle after pause" do
+      authorizing = Queue.new
+      authorize = Queue.new
+      transporting = Queue.new
+      settle = Queue.new
+      @transport.define_singleton_method(:post!) do |attempt, quiet_window:|
+        transporting << attempt
+        settle.pop
+        raise Transport::DeadlineExceeded
+      end
+      attempt = in_thread do
+        @service.call(@delivery, body: "{}") do
+          authorizing << true
+          authorize.pop
+        end
+      end
+      Timeout.timeout(30) { authorizing.pop }
+      pause = in_thread do
+        School.transaction do
+          school = School.lock("FOR NO KEY UPDATE").find(@school.id)
+          DispatchControl.new(Cohort.find(@cohort.id), school:, actor: @recipient).change!(pause: true, setting: @setting)
+        end
+      end
+      wait_until_blocked_or_done(pause)
+      assert pause.alive?
+      authorize << true
+      authorized = Timeout.timeout(30) { transporting.pop }
+      assert_equal 1, Timeout.timeout(30) { pause.value }.fetch(:in_flight_count)
+      assert_equal authorized.attempt_token, @delivery.reload.attempt_token
+      settle << true
+      assert_nil Timeout.timeout(30) { attempt.value }
+      assert_includes %w[retryable_uncertain uncertain], @delivery.reload.state
+    ensure
+      authorize << true if authorize && authorize.empty?
+      settle << true if settle && settle.empty?
+    end
+
+    test "a delivery for an obsolete approval cannot authorize after a delivery-mode change" do
+      approve_message("old copy")
+      old_revision = @occurrence.schedule_revision
+      approve_message("current copy")
+      old_history = old_revision.reload.attributes
+      current_revision = @occurrence.reload.schedule_revision
+
+      School.transaction do
+        School.lock("FOR NO KEY UPDATE").find(@school.id)
+        @cohort.lock!("FOR NO KEY UPDATE")
+        @cohort.update!(course_delivery: "guided")
+        CohortLifecycleHandler.new(@cohort, now: @now).review_schedule!
+      end
+
+      assert_equal old_history, old_revision.reload.attributes
+      assert_equal @now, current_revision.reload.superseded_at
+      # Even an active occurrence carrying this revision cannot authorize.
+      @occurrence.update!(state: "active")
+      @delivery.update!(state: "planned")
+      assert_nil send_attempt
+      assert_nil @delivery.reload.first_attempted_at
+    end
+
+    %w[date_review delivery_mode cohort_archived school_disabled].each do |transition|
+      [ true, false ].each do |reapprove_first|
+        test "#{transition} fences a late timeout with reapproval #{reapprove_first ? 'before' : 'after'} settlement" do
+          approve_message("same copy")
+          expired_authorization
+          attempt = @delivery.dup
+          attempt.id = @delivery.id
+          lifecycle_change(transition)
+          assert_equal [ "authorized", attempt.attempt_token, attempt.replay_body ], @delivery.reload.values_at(:state, :attempt_token, :replay_body)
+          restore_approval if reapprove_first
+
+          Settlement.new(clock: -> { @now }).call(attempt, :ambiguous)
+          restore_approval unless reapprove_first
+          assert_quarantined
+          assert_equal 1, @delivery.attempt_number
+          assert_nil send_attempt
+        end
+      end
+    end
+
+    %w[date_review delivery_mode].each do |transition|
+      [ true, false ].each do |reapprove_first|
+        [ :rate_limited, :not_started ].each do |result|
+          test "#{transition} keeps #{result} required mail actionable with reapproval #{reapprove_first ? 'before' : 'after'} settlement" do
+            approve_message("same copy")
+            expired_authorization
+            @delivery.update!(attempt_lease_expires_at: @now + 2.minutes, attempt_required_logistics: true)
+            identity = @delivery.values_at(:recipient_key, :first_attempted_at, :attempt_number, :replay_deadline_at)
+            lifecycle_change(transition)
+            restore_approval if reapprove_first
+            response = if result == :rate_limited
+              Transport::Response.new(status: 429, body: "{}", headers: {})
+            else
+              :not_started
+            end
+
+            Settlement.new(clock: -> { @now }).call(@delivery, response)
+            restore_approval unless reapprove_first
+
+            assert_equal [ "failed", "reapproval_required", @now ], @delivery.reload.values_at(:state, :reason_code, :settled_at)
+            assert_equal identity, @delivery.values_at(:recipient_key, :first_attempted_at, :attempt_number, :replay_deadline_at)
+            assert_nil @delivery.replay_body
+            refute @delivery.ever_ambiguous?
+            assert_equal "required_mail_failed", attention.reason_code
+            assert_nil send_attempt
+          end
+        end
+      end
+    end
+
+    test "a definite invalidated attempt settling at cutoff opens cutoff attention" do
+      approve_message("same copy")
+      expired_authorization
+      @delivery.update!(attempt_lease_expires_at: @now + 2.minutes, resolved_cutoff_at: @now + 1.minute)
+      lifecycle_change("date_review")
+      @now += 1.minute
+
+      Settlement.new(clock: -> { @now }).call(@delivery, :not_started)
+
+      assert_equal [ "expired", "cutoff_expired_after_attempt" ], @delivery.reload.values_at(:state, :reason_code)
+      assert_equal "required_mail_at_cutoff", attention.reason_code
+    end
+
+    test "a stop after review cancels a definite invalidated attempt without a delivery alert" do
+      approve_message("same copy")
+      expired_authorization
+      @delivery.update!(attempt_lease_expires_at: @now + 2.minutes)
+      lifecycle_change("date_review")
+      lifecycle_change("cohort_archived")
+
+      Settlement.new(clock: -> { @now }).call(@delivery, :not_started)
+
+      assert_equal [ "cancelled", "cohort_archived" ], @delivery.reload.values_at(:state, :reason_code)
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+    end
+
+    test "lease recovery after fresh approval quarantines an invalidated attempt without transport" do
+      approve_message("same copy")
+      expired_authorization
+      lifecycle_change("date_review")
+      restore_approval
+
+      assert_nil send_attempt
+      assert_quarantined
+      assert_equal 1, @delivery.attempt_number
+    end
+
+    test "outside resolution preserves a trusted receipt and does not reopen its issue" do
+      @transport.stub(:post!, ->(attempt, **) {
+        issue = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "reapproval_required:occurrence:#{@occurrence.id}",
+          reason_code: "reapproval_required", occurrence_id: @occurrence.id)
+        School.transaction do
+          @school.lock!("FOR NO KEY UPDATE")
+          AttentionResolution.call(cohort: @cohort, item_id: issue.id, actor: @recipient, school: @school, setting: @setting,
+            outcome: "resolved_separately", reviewed_outcome: nil, reconciled: false, acknowledge: false)
+        end
+        assert_equal [ "authorized", "resolved_separately", attempt.attempt_token, attempt.replay_body ],
+          @delivery.reload.values_at(:state, :reason_code, :attempt_token, :replay_body)
+        Transport::Response.new(status: 200, body: JSON.generate(id: "synthetic-outside-receipt"), headers: "")
+      }) do
+        result = send_attempt(JSON.generate(to: @recipient.email))
+        Settlement.new(clock: -> { @now }).call(result.attempt, result.response)
+      end
+      assert_equal [ "accepted", "synthetic-outside-receipt" ], @delivery.reload.values_at(:state, :provider_id)
+      assert_equal "cancelled", @occurrence.reload.state
+      assert_empty CohortEmailAttentionItem.open.where(occurrence_id: @occurrence.id)
+    ensure
+      PendingSchoolMailAcceptance.where(school_id: @school.id).delete_all
+      SchoolMailDelivery.where(school_id: @school.id).delete_all
+    end
+
+    test "archiving does not prevent settlement of a committed synthetic receipt" do
+      @transport.stub(:post!, ->(*, **) {
+        School.transaction do
+          School.lock("FOR NO KEY UPDATE").find(@school.id)
+          @cohort.lock!("FOR NO KEY UPDATE")
+          @cohort.update!(status: :archived)
+          CohortLifecycleHandler.new(@cohort, now: @now).stop!("cohort_archived")
+          assert_equal "authorized", @delivery.reload.state
+        end
+        Transport::Response.new(status: 200, body: JSON.generate(id: "synthetic-archived-receipt"), headers: "")
+      }) do
+        result = send_attempt(JSON.generate(to: @recipient.email))
+        Settlement.new(clock: -> { @now }).call(result.attempt, result.response)
+      end
+      assert_equal "accepted", @delivery.reload.state
+      assert_equal "synthetic-archived-receipt", @delivery.provider_id
+      assert_equal "cancelled", @occurrence.reload.state
+    ensure
+      PendingSchoolMailAcceptance.where(school_id: @school.id).delete_all
+      SchoolMailDelivery.where(school_id: @school.id).delete_all
+    end
+
     private
+
+    def lifecycle_change(transition)
+      School.transaction do
+        @school.lock!("FOR NO KEY UPDATE")
+        @cohort.lock!("FOR NO KEY UPDATE")
+        handler = CohortLifecycleHandler.new(@cohort, now: @now)
+        case transition
+        when "date_review"
+          handler.review! { |occurrence| occurrence.id == @occurrence.id }
+        when "delivery_mode"
+          @cohort.update!(course_delivery: "guided")
+          handler.review_schedule!
+        when "cohort_archived"
+          @cohort.update!(status: :archived)
+          handler.stop!(transition)
+        when "school_disabled"
+          @setting.update!(features: { "cohort_emails" => false })
+          handler.stop!(transition)
+        end
+      end
+    end
+
+    def restore_approval
+      @cohort.update!(status: :active) if @cohort.archived?
+      @setting.update!(features: { "cohort_emails" => true }) unless @setting.features["cohort_emails"]
+      approve_message("same copy")
+      @occurrence.update!(state: "planned")
+    end
 
     # Reproduce the persisted approval swap that can occur during committed transport.
     def approve_message(copy, category: "required_logistics", variant_category: nil)

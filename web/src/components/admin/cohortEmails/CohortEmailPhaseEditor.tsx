@@ -213,13 +213,16 @@ export function CohortEmailPhaseEditor({
               ? phases.map(([key, phase]) => [key, phase.label])
               : Object.entries(draft.roles).map(([key, role]) => [key, role.label])
             const target = draft.field_alias_bindings[field]
+            const inherited = Object.hasOwn(draft.field_alias_bindings, field) ? null : draft.inherited_phase_alias_bindings?.[field]
+            const inheritedName = targets.find(([key]) => key === inherited)?.[1] ?? 'Target unavailable'
             return (
               <label key={field} className={configLabel}>
                 <span>{label}</span>
-                <select className={configControl} value={target ?? ''} onChange={(event) => {
+                <select className={configControl} value={inherited ? 'inherited:' : target ?? ''} onChange={(event) => {
                   onChange({ field_alias_bindings: { ...draft.field_alias_bindings, [field]: event.target.value || null } })
                 }}>
                   <option value="">No binding</option>
+                  {inherited && <option value="inherited:" disabled>{inheritedName} (inherited)</option>}
                   {target && !targets.some(([key]) => key === target) && <option value={target}>Target unavailable</option>}
                   {targets.map(([key, name]) => <option value={key} key={key}>{name}</option>)}
                 </select>

@@ -10923,6 +10923,372 @@
           }
         }
       }
+    },
+    "/api/v1/cohorts/{cohort_id}/email_schedule/pause": {
+      "post": {
+        "summary": "Pause new cohort email authorization",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pause new cohort email authorization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailDispatchStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or item is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dispatch control validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cohort email storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/email_schedule/resume": {
+      "post": {
+        "summary": "Resume cohort email authorization",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resume cohort email authorization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailDispatchStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or item is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Dispatch control validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cohort email storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/email_attention_items": {
+      "get": {
+        "summary": "Read required cohort email attention",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read required cohort email attention",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailAttention"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or item is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cohort email storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/email_attention_items/{id}/resolve": {
+      "post": {
+        "summary": "Record a resolution for a cohort email issue",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Record a resolution for a cohort email issue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailAttentionItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "School or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort or item is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Prior outcome or resolution has changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Resolution is invalid or requires reconciliation or duplicate-risk acknowledgment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Cohort email storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailAttentionResolution"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11740,6 +12106,16 @@
             }
           },
           "field_alias_bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "inherited_phase_alias_bindings": {
+            "description": "Default phase aliases. A saved cohort binding, including null, takes precedence.",
             "type": "object",
             "additionalProperties": {
               "type": [
@@ -43768,6 +44144,10 @@
       "CohortEmailTimeline": {
         "type": "object",
         "properties": {
+          "paused_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
           "activation_version": {
             "type": "integer"
           },
@@ -45333,6 +45713,180 @@
             }
           }
         }
+      },
+      "CohortEmailDispatchStatus": {
+        "type": "object",
+        "required": [
+          "paused_at",
+          "in_flight_count",
+          "current_queued_count"
+        ],
+        "properties": {
+          "paused_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "in_flight_count": {
+            "type": "integer"
+          },
+          "current_queued_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "CohortEmailAttentionItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "reason_code",
+          "cutoff_at",
+          "resolved_at",
+          "resolution_code",
+          "delivery_id",
+          "prior_state",
+          "recipient_name",
+          "template_name",
+          "requires_duplicate_ack",
+          "can_reapprove",
+          "can_resolve_separately",
+          "can_record_replacement",
+          "outcome_version"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "cutoff_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolution_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "delivery_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "prior_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipient_name": {
+            "type": ["string", "null"]
+          },
+          "template_name": {
+            "type": ["string", "null"]
+          },
+          "requires_duplicate_ack": {
+            "type": "boolean"
+          },
+          "can_reapprove": {
+            "type": "boolean"
+          },
+          "can_resolve_separately": {
+            "type": "boolean"
+          },
+          "can_record_replacement": {
+            "type": "boolean"
+          },
+          "outcome_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CohortEmailAttention": {
+        "type": "object",
+        "required": [
+          "actionable",
+          "paused_at",
+          "items"
+        ],
+        "properties": {
+          "actionable": {
+            "type": "boolean"
+          },
+          "paused_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailAttentionItem"
+            }
+          }
+        }
+      },
+      "CohortEmailAttentionResolution": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "resolution_code": {
+                "type": "string",
+                "enum": [
+                  "resolved_separately"
+                ]
+              }
+            },
+            "required": [
+              "resolution_code"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "resolution_code": {
+                "type": "string",
+                "enum": [
+                  "replaced_with_one_off"
+                ]
+              },
+              "outcome_version": {
+                "type": "string"
+              },
+              "reconciled_prior_outcome": {
+                "type": "boolean"
+              },
+              "acknowledge_duplicate_risk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "resolution_code",
+              "outcome_version"
+            ]
+          }
+        ]
       }
     },
     "responses": {

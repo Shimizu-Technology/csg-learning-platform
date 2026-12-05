@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { ArrowRight, MessageSquareText } from 'lucide-react'
+import { CohortEmailAttention } from '../../../components/admin/cohortEmails/CohortEmailAttention'
 import { CohortEmailSendLog } from '../../../components/admin/cohortEmails/CohortEmailSendLog'
 import { CohortEmailTimeline } from '../../../components/admin/cohortEmails/CohortEmailTimeline'
 import { CohortEmailSetupPanel } from '../../../components/admin/cohortEmails/CohortEmailSetupPanel'
@@ -39,16 +40,19 @@ export function Communication({
   canManageEmailSigners?: boolean
 }) {
   const [timelineVersion, setTimelineVersion] = useState(0)
+  const [attentionVersion, setAttentionVersion] = useState(0)
+  const [historyVersion, setHistoryVersion] = useState(0)
   const [setupVersion, setSetupVersion] = useState(0)
   const { hash } = useLocation()
 
   useEffect(() => {
-    if (!cohortEmailEnabled || (hash !== '#email-timeline' && hash !== '#cohort-email-setup')) return
+    if (hash === '#email-attention' ? !showCohortEmailHistory :
+      !cohortEmailEnabled || (hash !== '#email-timeline' && hash !== '#cohort-email-setup')) return
 
     const target = document.getElementById(hash.slice(1))
     target?.scrollIntoView?.()
     target?.focus({ preventScroll: true })
-  }, [cohortEmailEnabled, hash])
+  }, [cohortEmailEnabled, hash, showCohortEmailHistory])
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -114,6 +118,7 @@ export function Communication({
       {cohortEmailEnabled && (
         <div className="min-w-0 space-y-4 lg:col-span-2">
           <CohortEmailTimeline key={`timeline-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} refreshKey={timelineVersion}
+            onApproved={() => setAttentionVersion((version) => version + 1)}
             onTemplateAdopted={() => setSetupVersion((version) => version + 1)} />
           <CohortEmailSetupPanel key={`setup-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
             refreshKey={setupVersion} onDraftSaved={() => setTimelineVersion((version) => version + 1)} />
@@ -127,8 +132,13 @@ export function Communication({
         </section>
       )}
       {showCohortEmailHistory && (
-        <div className="min-w-0 lg:col-span-2">
-          <CohortEmailSendLog key={cohort.id} cohortId={cohort.id} emailEnabled={cohortEmailEnabled} />
+        <div className="min-w-0 space-y-4 lg:col-span-2">
+          <CohortEmailAttention key={`attention-${cohort.id}`} cohortId={cohort.id} refreshKey={attentionVersion}
+            onDeliveryChanged={() => {
+              setHistoryVersion((version) => version + 1)
+              setTimelineVersion((version) => version + 1)
+            }} />
+          <CohortEmailSendLog key={cohort.id} cohortId={cohort.id} emailEnabled={cohortEmailEnabled} refreshKey={historyVersion} />
         </div>
       )}
       <div className="min-w-0 lg:col-span-2">

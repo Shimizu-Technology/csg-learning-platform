@@ -1,6 +1,12 @@
 class CohortEmailRecipientDelivery < ApplicationRecord
   STATES = %w[planned held review_required authorized retryable_uncertain accepted skipped failed uncertain cancelled expired].freeze
 
+  AUTHORIZATION_INVALIDATIONS = %w[school_disabled cohort_archived reapproval_required resolved_separately].freeze
+
+  def retry_invalidated?
+    state == "authorized" && AUTHORIZATION_INVALIDATIONS.include?(reason_code)
+  end
+
   belongs_to :school
   belongs_to :occurrence, class_name: "CohortEmailOccurrence"
   belongs_to :recipient_user, class_name: "User", optional: true
@@ -15,8 +21,7 @@ class CohortEmailRecipientDelivery < ApplicationRecord
   # recorded trigger and invoke planning only after its transaction commits.
   def self.plan_for_recipient!(occurrence:, recipient_user:, learner:, event: nil, from: nil,
     key_ring: CohortEmails::RecipientKey.from_env)
-    create_or_find_planned!(occurrence:, recipient_user:, key_ring:) do |user, cohort|
-      intent = occurrence.class.where(school_id: cohort.school_id, cohort_id: cohort.id).find(occurrence.id)
+    create_or_find_planned!(occurrence:, recipient_user:, key_ring:) do |user, cohort, intent|
       if event && (!event.persisted? || event.school_id != intent.school_id || event.cohort_id != intent.cohort_id || event.recipient_user_id != user.id)
         raise ArgumentError, "The trigger must belong to this recipient and cohort"
       end
@@ -60,7 +65,10 @@ class CohortEmailRecipientDelivery < ApplicationRecord
 
       uncached do
         existing.first || begin
-          timing = block_given? ? yield(user, cohort) : { dispatch_timing:, next_eligible_at:, resolved_cutoff_at: }
+          intent = CohortEmailOccurrence.where(school_id: cohort.school_id, cohort_id: cohort.id).find(occurrence.id)
+          next if intent.resolved_separately?
+
+          timing = block_given? ? yield(user, cohort, intent) : { dispatch_timing:, next_eligible_at:, resolved_cutoff_at: }
           # No conflict target so both the historical HMAC and named-user indexes arbitrate.
           inserted = insert(identity.merge(recipient_key: key_ring.current_for(**key_input), recipient_user_id: recipient_user.id,
             state: "planned").merge(timing), returning: %w[id])

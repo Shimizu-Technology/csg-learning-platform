@@ -5,6 +5,7 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
+      include CohortSchoolBoundary
       before_action :require_schedule_access!
       before_action :require_storage!
 
@@ -30,7 +31,7 @@ module Api
 
         cohort = StaffCohortScope.new(current_user, context: current_school_context).visible_cohorts.find(params[:cohort_id])
         render json: CohortEmails::TimelineBuilder.new(cohort, school:, setting:, context: current_school_context,
-          admin: current_school_admin?).call
+          admin: current_school_admin?).call.merge(paused_at: paused_at(cohort))
       end
 
       def approve
@@ -43,7 +44,31 @@ module Api
           entry_key: params[:entry_key], version_id: params[:template_version_id])
       end
 
+      def pause = change_pause(true)
+
+      def resume = change_pause(false)
+
       private
+
+      def change_pause(pause)
+        unless CohortEmailDispatchControl.table_exists? && CohortEmailRecipientDelivery.table_exists?
+          return render json: { error: "Dispatch controls are unavailable", code: "school_settings_unavailable" }, status: :service_unavailable
+        end
+
+        result = with_school_admin_write do |school|
+          cohort = current_school_context.cohorts.find(params[:cohort_id])
+          setting = SchoolSetting.for_context(current_school_context)
+          setting&.lock!("FOR SHARE")
+          CohortEmails::DispatchControl.new(cohort, actor: current_user, school:).change!(pause:, setting:)
+        end
+        render json: result
+      end
+
+      def paused_at(cohort)
+        return unless CohortEmailDispatchControl.table_exists?
+
+        current_school_context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).pick(:paused_at)
+      end
 
       def require_schedule_access!
         response.headers["Cache-Control"] = "private, no-store"

@@ -1347,6 +1347,19 @@ export const api = {
     })
   },
 
+  getCohortEmailAttention: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailAttention']>(`/api/v1/cohorts/${cohortId}/email_attention_items`, {
+      cache: 'no-store', signal,
+    }),
+  setCohortEmailPause: (cohortId: number, pause: boolean) =>
+    fetchApi<components['schemas']['CohortEmailDispatchStatus']>(`/api/v1/cohorts/${cohortId}/email_schedule/${pause ? 'pause' : 'resume'}`, {
+      method: 'POST',
+    }),
+  resolveCohortEmailAttention: (cohortId: number, itemId: number, data: components['schemas']['CohortEmailAttentionResolution']) =>
+    fetchApi<components['schemas']['CohortEmailAttentionItem']>(`/api/v1/cohorts/${cohortId}/email_attention_items/${itemId}/resolve`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+
   getCohortEmailTimeline: (cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortEmailTimeline']>(`/api/v1/cohorts/${cohortId}/email_timeline`, {
       cache: 'no-store', signal,
