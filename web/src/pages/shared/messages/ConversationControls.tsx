@@ -23,6 +23,7 @@ export function ConversationLink({
   latestAt,
   unread,
   muted,
+  context,
   onSelect,
 }: {
   target: Target
@@ -34,6 +35,8 @@ export function ConversationLink({
   latestAt?: string
   unread: number
   muted: boolean
+  /** The cohort or community, when the list mixes several. */
+  context?: string | null
   onSelect: () => void
 }) {
   return (
@@ -45,7 +48,7 @@ export function ConversationLink({
         onSelect()
       }}
       aria-current={active ? 'page' : undefined}
-      aria-label={unread > 0 ? `${title}, ${unread} unread${draftPreview ? `, Draft: ${draftPreview}` : ''}` : undefined}
+      aria-label={unread > 0 ? `${title}${context ? `, ${context}` : ''}, ${unread} unread${draftPreview ? `, Draft: ${draftPreview}` : ''}` : undefined}
       data-selected={active ? 'true' : undefined}
       className={`pressable mb-0.5 flex min-h-14 w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 py-2 transition-colors duration-150 ${active ? 'nav-selected' : 'hover:bg-surface-sunken'}`}
     >
@@ -68,6 +71,7 @@ export function ConversationLink({
         ) : (
           <span className={`mt-0.5 block truncate text-xs ${unread > 0 ? 'font-semibold text-ink' : 'text-ink-muted'}`}>{subtitle}</span>
         )}
+        {context && <span className="mt-0.5 block truncate text-xs text-ink-muted" data-conversation-context="">{context}</span>}
       </span>
     </Link>
   )

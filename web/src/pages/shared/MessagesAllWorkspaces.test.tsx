@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Messages } from './Messages'
+
+/**
+ * Usability tour, Dec 5 item 4: Messages opened from the nav (no cohort,
+ * community or conversation in the URL) lists every workspace, so the unread
+ * conversations the nav badge counts are in the inbox, each labeled with
+ * where it belongs. Explicit links still open their own target.
+ */
+const fixture = vi.hoisted(() => ({
+  responses: {} as Record<string, unknown>,
+  staff: true,
+  selectedCohortId: 4 as number | null,
+  setSelectedCohort: vi.fn(),
+}))
+vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => async () => false }))
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuthContext: () => ({ user: fixture.staff
+    ? { id: 1, full_name: 'QA Instructor', email: 'staff@example.com', role: 'instructor', is_staff: true }
+    : { id: 3, full_name: 'Alex Rivera', email: 'alex@example.com', role: 'student', is_staff: false } }),
+}))
+vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ loading: false, selectedCohortId: fixture.selectedCohortId, setSelectedCohort: fixture.setSelectedCohort }) }))
+vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }))
+vi.mock('../../lib/realtime', () => ({ subscribeToUserMessages: vi.fn(async () => Object.assign(vi.fn(), { perform: vi.fn() })), isMessageTypingEvent: () => false }))
+vi.mock('../../lib/api', () => ({ api: new Proxy({}, { get: (_, key) => async (...args: unknown[]) => {
+  const response = fixture.responses[String(key)]
+  return { data: typeof response === 'function' ? response(...args) : response ?? null, error: null }
+} }) }))
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const staffUser = { id: 1, full_name: 'QA Instructor', role: 'instructor', is_staff: true, avatar_url: null }
+const student = { id: 3, full_name: 'Alex Rivera', role: 'student', is_staff: false, avatar_url: null }
+const at = (minute: number) => new Date(2026, 11, 5, 9, minute).toISOString()
+const alumni = { id: 9, cohort_id: null, name: 'QA Alumni', workspace_type: 'community', member_count: 4 }
+const program = { id: 1, cohort_id: 1, name: 'QA Program', workspace_type: 'cohort', member_count: 3 }
+const night = { id: 4, cohort_id: 4, name: 'Night Class', workspace_type: 'cohort', member_count: 3 }
+const alumniChat = { id: 20, workspace_id: 9, workspace_name: 'QA Alumni', workspace_type: 'community', cohort_id: null, name: 'Alumni Chat', description: 'Ongoing discussion', visibility: 'workspace', unread_count: 0, last_read_at: null, latest_message: null, muted: false, position: 0 }
+const nightChat = { id: 40, workspace_id: 4, workspace_name: 'Night Class', workspace_type: 'cohort', cohort_id: 4, name: 'Night chat', visibility: 'cohort', unread_count: 0, last_read_at: null, latest_message: { id: 7, body: 'See you Tuesday', author_name: 'QA Instructor', author_id: 1, created_at: at(1) }, muted: false, position: 0 }
+const unreadDm = { id: 5, workspace_id: 1, workspace_name: 'QA Program', workspace_type: 'cohort', cohort_id: 1, title: 'Alex Rivera', users: [staffUser, student], unread_count: 1, last_read_at: null, latest_message: { id: 11, body: 'Can you check my loop?', author_name: 'Alex Rivera', author_id: 3, created_at: at(30) }, muted: false }
+const dmMessage = { id: 11, channel_id: null, direct_conversation_id: 5, parent_message_id: null, body: 'Can you check my loop?', created_at: at(30), updated_at: '', edited_at: null, deleted_at: null, pinned_at: null, pinned_by_id: null, mine: false, author: { ...student, email: 'alex@example.com' }, attachments: [], reactions: [], mention_user_ids: [] }
+
+let root: Root
+let container: HTMLDivElement
+
+beforeEach(() => {
+  fixture.staff = true
+  fixture.selectedCohortId = 4
+  fixture.setSelectedCohort.mockClear()
+  fixture.responses = {
+    getWorkspaces: { workspaces: [alumni, program, night] },
+    getChannels: { channels: [alumniChat, nightChat] },
+    getDirectConversations: { direct_conversations: [unreadDm] },
+    getWorkspace: (id: number) => ({ workspace: { ...[alumni, program, night].find((item) => item.id === id), members: [] } }),
+    getAvailableDirectUsers: { users: [] },
+    getDirectConversation: { direct_conversation: unreadDm, messages: [dmMessage], pinned_messages: [] },
+    getChannel: (id: number) => ({ channel: [alumniChat, nightChat].find((item) => item.id === id), messages: [], pinned_messages: [] }),
+  }
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 })
+  window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as unknown as typeof window.matchMedia
+  window.requestAnimationFrame = ((callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 0)) as typeof window.requestAnimationFrame
+  window.cancelAnimationFrame = ((id: number) => window.clearTimeout(id)) as typeof window.cancelAnimationFrame
+  HTMLElement.prototype.scrollTo = vi.fn()
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  container.remove()
+  window.localStorage.clear()
+  vi.restoreAllMocks()
+})
+
+const tick = (ms = 20) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
+
+async function open(path: string) {
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/messages" element={<Messages />} />
+        <Route path="/messages/:channelId" element={<Messages />} />
+        <Route path="/messages/dm/:dmId" element={<Messages />} />
+      </Routes>
+    </MemoryRouter>,
+  ))
+  await vi.waitFor(() => expect(container.querySelector('[data-testid="inbox-header"]')).not.toBeNull(), { timeout: 3000 })
+  await tick()
+}
+
+const switcher = () => container.querySelector<HTMLButtonElement>('[aria-label^="Switch cohort or community"]')
+const list = () => container.querySelector('aside[aria-label="Conversations"] nav')!
+const rows = () => Array.from(list().querySelectorAll<HTMLAnchorElement>('a'))
+const rowFor = (title: string) => rows().find((row) => row.textContent?.includes(title))
+const contextOf = (title: string) => rowFor(title)?.querySelector('[data-conversation-context]')?.textContent ?? null
+const click = (element: Element | null | undefined) => act(async () => {
+  element!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+})
+const pill = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Filter conversations"] button')).find((button) => button.textContent?.startsWith(label))
+
+describe('Messages with no cohort or conversation in the URL', () => {
+  it('lists every workspace with each conversation labeled, and opens the unread one the badge counts', async () => {
+    await open('/messages')
+    expect(switcher()?.getAttribute('aria-label')).toBe('Switch cohort or community: All conversations, 1 unread')
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/dm/5', '/messages/40', '/messages/20'])
+    expect(contextOf('Alex Rivera')).toBe('QA Program')
+    expect(contextOf('Night chat')).toBe('Night Class')
+    expect(contextOf('Alumni Chat')).toBe('QA Alumni')
+    expect(rowFor('Alex Rivera')?.getAttribute('aria-current')).toBe('page')
+    expect(rowFor('Alex Rivera')?.getAttribute('aria-label')).toBe('Alex Rivera, QA Program, 1 unread')
+    // The Unread filter agrees with the nav badge: the one unread DM, from another cohort.
+    expect(pill('Unread')?.textContent).toBe('Unread1')
+    await click(pill('Unread'))
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/dm/5'])
+  })
+
+  it('keeps the whole list when a conversation from another workspace opens', async () => {
+    await open('/messages')
+    await click(rowFor('Alumni Chat'))
+    await tick()
+    expect(rowFor('Alumni Chat')?.getAttribute('aria-current')).toBe('page')
+    expect(rows()).toHaveLength(3)
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+  })
+
+  it('narrows to one workspace from the switcher and returns to all of them', async () => {
+    await open('/messages')
+    await click(switcher())
+    const dialog = document.querySelector('[role="dialog"]')!
+    const option = (name: string) => Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.includes(name))
+    expect(option('All conversations')?.getAttribute('aria-current')).toBe('true')
+    await click(option('QA Alumni'))
+    await tick()
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/20'])
+    expect(contextOf('Alumni Chat')).toBeNull()
+    await click(switcher())
+    await click(Array.from(document.querySelector('[role="dialog"]')!.querySelectorAll('button')).find((button) => button.textContent?.includes('All conversations')))
+    await tick()
+    expect(rows()).toHaveLength(3)
+  })
+
+  it('shows the whole labeled list on a phone', async () => {
+    window.innerWidth = 390
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as unknown as typeof window.matchMedia
+    await open('/messages')
+    expect(rows()).toHaveLength(3)
+    expect(contextOf('Alex Rivera')).toBe('QA Program')
+    expect(switcher()?.textContent).toContain('All conversations')
+  })
+
+  it('keeps a single-workspace learner on their own inbox without labels', async () => {
+    fixture.staff = false
+    fixture.selectedCohortId = 1
+    fixture.responses.getWorkspaces = { workspaces: [program] }
+    fixture.responses.getChannels = { channels: [] }
+    await open('/messages')
+    expect(switcher()).toBeNull()
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/dm/5'])
+    expect(contextOf('Alex Rivera')).toBeNull()
+  })
+})
+
+describe('explicit Messages links', () => {
+  it('opens a requested workspace on its own', async () => {
+    await open('/messages?workspace_id=9')
+    expect(switcher()?.getAttribute('aria-label')).toBe('Switch cohort or community: QA Alumni, 1 unread')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/20'])
+  })
+
+  it('opens a cohort link on that cohort', async () => {
+    await open('/messages?cohort_id=4')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/40'])
+  })
+
+  it('opens a conversation link on that conversation in its own workspace', async () => {
+    await open('/messages/40')
+    expect(rowFor('Night chat')?.getAttribute('aria-current')).toBe('page')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/40'])
+  })
+})
