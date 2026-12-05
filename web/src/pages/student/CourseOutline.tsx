@@ -268,7 +268,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
                     return (
                       <div key={group.key} className={index > 0 ? 'border-t border-line' : ''}>
                         <GroupTrigger library={library} expanded={expanded} onToggle={() => toggleGroup(group.key)} controls={`learn-group-${group.key}`} disabled={visible.narrowed} group={group}
-                          title={<span className="font-bold text-ink">{group.label}</span>} />
+                          title={<span className="font-bold text-ink">{group.label?.replace(/ · lessons (\d+–\d+)$/, ' · positions $1 in this course')}</span>} />
                         <Collapse open={expanded} id={`learn-group-${group.key}`}>{rows}</Collapse>
                       </div>
                     )
