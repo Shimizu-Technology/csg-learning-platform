@@ -545,6 +545,29 @@ module CohortEmails
       settle << true if settle && settle.empty?
     end
 
+    test "a delivery for an obsolete approval cannot authorize after a delivery-mode change" do
+      approve_message("old copy")
+      old_revision = @occurrence.schedule_revision
+      approve_message("current copy")
+      old_history = old_revision.reload.attributes
+      current_revision = @occurrence.reload.schedule_revision
+
+      School.transaction do
+        School.lock("FOR NO KEY UPDATE").find(@school.id)
+        @cohort.lock!("FOR NO KEY UPDATE")
+        @cohort.update!(course_delivery: "guided")
+        CohortLifecycleHandler.new(@cohort, now: @now).review_schedule!
+      end
+
+      assert_equal old_history, old_revision.reload.attributes
+      assert_equal @now, current_revision.reload.superseded_at
+      # Even an active occurrence carrying this revision cannot authorize.
+      @occurrence.update!(state: "active")
+      @delivery.update!(state: "planned")
+      assert_nil send_attempt
+      assert_nil @delivery.reload.first_attempted_at
+    end
+
     test "archiving does not prevent settlement of a committed synthetic receipt" do
       @transport.stub(:post!, ->(*, **) {
         School.transaction do

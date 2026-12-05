@@ -58,6 +58,7 @@ module Api
         result = with_school_admin_write do |school|
           cohort = current_school_context.cohorts.find(params[:cohort_id])
           setting = SchoolSetting.for_context(current_school_context)
+          setting&.lock!("FOR SHARE")
           CohortEmails::DispatchControl.new(cohort, actor: current_user, school:).change!(pause:, setting:)
         end
         render json: result

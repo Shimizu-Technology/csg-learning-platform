@@ -25,7 +25,7 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     @occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: @revision,
       template_key: "welcome", occurrence_key: "entry:welcome", sequence_entry_key: "welcome", source_kind: "fixed_schedule",
       source_key: "welcome", activation_version: 0, state: "active", scheduled_at: @now, expires_at: @now + 10.hours,
-      message_snapshot: { rules: { category: "required_logistics", trigger: { phase_key: "live" } } })
+      message_snapshot: { rules: { category: "required_logistics", trigger: { kind: "date_offset", anchor: "phase_start", phase_key: "live", offset_days: 0 } } })
     @delivery = delivery(@recipient)
   end
 
@@ -67,12 +67,61 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
       :initial_notified_at, :pre_cutoff_notified_at, :at_cutoff_notified_at)
     notice = Notification.where(notifiable: alert).sole
     assert_equal "Cohort email reached its cutoff", notice.title
+    assert_equal @now + 10.hours, notice.created_at
     membership = @admin.school_memberships.sole
     assert Notification.visible_to(@admin, context: SchoolContext.from_membership(membership)).exists?(notice.id)
     membership.update!(role: "instructor")
     refute Notification.visible_to(@admin, context: SchoolContext.from_membership(membership)).exists?(notice.id)
     call(:get, "email_attention_items")
     assert_response :forbidden
+  end
+
+  test "terminal no eligible tick alerts immediately and consumes only the cutoff stage" do
+    @delivery.update!(state: "expired", reason_code: "no_eligible_tick", settled_at: @now)
+    alert = item("required_mail_at_cutoff")
+    assert_equal 1, notify_at(@now)
+    assert_equal [ nil, nil, @now ], alert.reload.values_at(:initial_notified_at, :pre_cutoff_notified_at, :at_cutoff_notified_at)
+    assert_equal "Cohort email reached its cutoff", Notification.where(notifiable: alert).sole.title
+    assert_equal 0, notify_at(@now + 6.hours)
+    assert_equal 0, notify_at(@now + 10.hours)
+  end
+
+  test "simultaneous stages upsert once and persist both markers" do
+    alert = item("required_mail_held")
+    now = @now + 5.hours
+    original = Notification.method(:upsert_all)
+    writes = 0
+    Notification.stub(:upsert_all, ->(rows, **options) { writes += 1; original.call(rows, **options) }) do
+      assert_equal 2, notify_at(now)
+    end
+    assert_equal 1, writes
+    assert_equal [ now, now, nil ], alert.reload.values_at(:initial_notified_at, :pre_cutoff_notified_at, :at_cutoff_notified_at)
+    assert_equal "Cohort email is approaching its cutoff", Notification.where(notifiable: alert).sole.title
+  end
+
+  test "disable after history loads the cached setting prevents resolution and audit writes" do
+    alert = item("required_mail_held")
+    original = School.method(:find)
+    disable_won = false
+    School.stub(:find, ->(*ids) {
+      if ids == [ @school.id ] && caller_locations.any? { |location| location.base_label == "with_school_membership_lock" }
+        cached = SchoolSetting::RequestCache.scoped_settings.values.find { |setting| setting&.school_id == @school.id }
+        assert_equal true, cached.features.fetch("cohort_emails")
+        @setting.update!(features: { "cohort_emails" => false })
+        disable_won = true
+      end
+      original.call(*ids)
+    }) do
+      assert_no_changes -> { alert.reload.attributes } do
+        assert_no_changes -> { @delivery.reload.attributes } do
+          assert_no_difference -> { SchoolAuditEvent.where(action: "cohort_email.attention_resolved").count } do
+            call(:post, "email_attention_items/#{alert.id}/resolve", params: { resolution_code: "resolved_separately" })
+            assert_response :forbidden
+          end
+        end
+      end
+    end
+    assert disable_won
   end
 
   test "long validity alerts exactly 24 hours before cutoff" do
@@ -143,6 +192,10 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     authorized = delivery(user("authorized", "student"), state: "authorized")
     accepted = delivery(user("accepted", "student"), state: "accepted")
     held = item("required_mail_held")
+    ambiguous = attempted_delivery("disable-ambiguous", state: "held", ever_ambiguous: true)
+    definite = attempted_delivery("disable-definite", state: "planned")
+    hidden = attempted_delivery("disable-private", state: "held", ever_ambiguous: true)
+    DataDeletionRequest.create!(user: hidden.recipient_user, status: :pending)
     as_user(@admin) do |headers|
       patch "/api/v1/cohort_email_settings", params: { enabled: false }, headers:, as: :json
     end
@@ -151,6 +204,11 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     assert_not_nil @revision.reload.superseded_at
     assert_equal "cancelled", @occurrence.reload.state
     assert_equal [ "cancelled", "school_disabled" ], @delivery.reload.values_at(:state, :reason_code)
+    assert_retired_attempt(ambiguous, "uncertain", "school_disabled")
+    assert_retired_attempt(definite, "cancelled", "school_disabled")
+    assert_retired_attempt(hidden, "uncertain", "not_eligible_for_email")
+    assert_equal [ ambiguous.id ], CohortEmailAttentionItem.open.where(reason_code: "required_mail_uncertain").pluck(:recipient_delivery_id)
+    assert_history_reason("The school turned off cohort email.")
     assert_equal "authorized", authorized.reload.state
     assert_equal "accepted", accepted.reload.state
     assert_equal "no_longer_applicable", held.reload.resolution_code
@@ -170,6 +228,8 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     ambiguous = delivery(user("ambiguous", "student"), state: "retryable_uncertain", ever_ambiguous: true,
       first_attempted_at: @now - 5.minutes, replay_deadline_at: @now + 5.hours, replay_body: '{"synthetic":true}',
       attempt_approval_digest: "synthetic", attempt_required_logistics: true)
+    definite = attempted_delivery("mode-definite", state: "held")
+    held = attempted_delivery("mode-ambiguous", state: "held", ever_ambiguous: true)
     stale = delivery(user("stale", "student"), resolved_cutoff_at: @now - 1.second)
     evidence = ambiguous.values_at(:recipient_key, :first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
     travel_to(@now) do
@@ -178,6 +238,8 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal "review_required", @occurrence.reload.state
     assert_equal "review_required", @delivery.reload.state
+    assert_retired_attempt(held, "uncertain", "reapproval_after_ambiguous_attempt")
+    assert_retired_attempt(definite, "review_required", "reapproval_required")
     assert_equal "uncertain", ambiguous.reload.state
     assert_nil ambiguous.replay_body
     assert_equal evidence, ambiguous.values_at(:recipient_key, :first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
@@ -206,12 +268,47 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     assert_empty CohortEmailAttentionItem.where(cohort: @cohort)
   end
 
+  test "date observer follows downstream offsets and inherited aliases with explicit overrides" do
+    @setting.update!(cohort_email_defaults: { field_alias_bindings: { live_start_date: "downstream", live_class_link: "downstream" } })
+    CohortEmailConfiguration.create!(school: @school, cohort: @cohort, field_alias_bindings: { live_class_link: "independent" },
+      phase_bindings: {
+        live: { label: "Live", end_anchor: { kind: "module_end", module_id: 99 } },
+        intermediate: { label: "Intermediate", start_anchor: { kind: "offset", relative_to: "phase_end", phase_key: "live", days: 1 } },
+        downstream: { label: "Downstream", start_anchor: { kind: "offset", relative_to: "phase_start", phase_key: "intermediate", days: 1 } },
+        independent: { label: "Independent", start_anchor: { kind: "module_start", module_id: 100 } }
+      })
+    alias_occurrence = occurrence_with_field("alias", "live_start_date")
+    overridden = occurrence_with_field("override", "live_class_link")
+    held = attempted_delivery("date-ambiguous", state: "held", ever_ambiguous: true, occurrence: alias_occurrence)
+    definite = attempted_delivery("date-definite", state: "planned", occurrence: alias_occurrence)
+    revision_history = @revision.attributes
+
+    travel_to(@now) do
+      School.transaction do
+        @school.lock!("FOR NO KEY UPDATE")
+        @cohort.lock!("FOR NO KEY UPDATE")
+        CohortEmails::EffectiveDateObserver.call(cohort: @cohort, changed_module_ids: [ 99 ])
+      end
+    end
+    assert_equal "review_required", alias_occurrence.reload.state
+    assert_equal "active", overridden.reload.state
+    assert_equal revision_history, @revision.reload.attributes
+    assert_retired_attempt(held, "uncertain", "reapproval_after_ambiguous_attempt")
+    assert_retired_attempt(definite, "review_required", "reapproval_required")
+  end
+
   test "archive cancels queued work and destroy refuses retained email history" do
-    authorized = delivery(user("authorized", "student"), state: "authorized")
+    authorized = attempted_delivery("archive-authorized", state: "authorized")
+    history = authorized.attributes
+    held = attempted_delivery("archive-held", state: "held", ever_ambiguous: true)
+    definite = attempted_delivery("archive-definite", state: "planned")
     as_user(@admin) { |headers| patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { status: "archived" }, as: :json }
     assert_response :ok
     assert_equal [ "cancelled", "cohort_archived" ], @delivery.reload.values_at(:state, :reason_code)
-    assert_equal "authorized", authorized.reload.state
+    assert_equal history, authorized.reload.attributes
+    assert_retired_attempt(held, "uncertain", "cohort_archived")
+    assert_retired_attempt(definite, "cancelled", "cohort_archived")
+    assert_history_reason("The cohort was archived.")
     as_user(@admin) { |headers| delete "/api/v1/cohorts/#{@cohort.id}", headers: }
     assert_response :conflict
   end
@@ -279,6 +376,38 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
       state: "planned", resolved_cutoff_at: @now + 10.hours,
       dispatch_timing: { first_eligible_utc_at: @now.iso8601 }
     }.merge(attributes))
+  end
+
+  def occurrence_with_field(key, field)
+    template = CohortEmailTemplateVersion.create!(school: @school, template_key: key, version: 1, name: key,
+      subject: "Reminder", body: "Reminder: {#{field}}")
+    @occurrence.dup.tap do |occurrence|
+      occurrence.assign_attributes(template_key: key, occurrence_key: key, template_version: template,
+        message_snapshot: { rules: template.rules })
+      occurrence.save!
+    end
+  end
+
+  def attempted_delivery(key, **attributes)
+    delivery(user(key, "student"), first_attempted_at: @now - 5.minutes, attempt_number: 1,
+      replay_deadline_at: @now + 1.hour, replay_body: "synthetic", attempt_approval_digest: "synthetic",
+      attempt_required_logistics: true, attempt_token: SecureRandom.uuid, attempt_lease_expires_at: @now + 1.minute,
+      queue_lease_token: SecureRandom.uuid,
+      queue_lease_expires_at: @now + 1.minute, **attributes)
+  end
+
+  def assert_retired_attempt(delivery, state, reason)
+    assert_equal [ state, reason ], delivery.reload.values_at(:state, :reason_code)
+    assert_equal [ nil ] * 6, delivery.values_at(:replay_body, :next_eligible_at, :queue_lease_token, :queue_lease_expires_at,
+      :attempt_token, :attempt_lease_expires_at)
+    assert_equal [ @now - 5.minutes, 1, @now + 1.hour, "synthetic" ], delivery.values_at(
+      :first_attempted_at, :attempt_number, :replay_deadline_at, :attempt_approval_digest)
+  end
+
+  def assert_history_reason(reason)
+    call(:get, "email_deliveries")
+    assert_response :ok
+    assert_includes response.parsed_body.fetch("deliveries").pluck("reason_label"), reason
   end
 
   def item(code)

@@ -23,6 +23,8 @@ module CohortEmails
 
     REASONS = {
       "not_eligible_for_email" => "Not eligible for email",
+      "school_disabled" => "The school turned off cohort email.",
+      "cohort_archived" => "The cohort was archived.",
       "resolved_separately" => "An admin handled this email separately.",
       "optional_opt_out" => "The recipient opted out of optional cohort email.",
       "suppressed" => "The address is blocked by email delivery protections.",

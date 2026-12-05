@@ -41,9 +41,13 @@ module CohortEmails
     end
 
     def aliases
-      return @configuration.field_alias_bindings if @configuration.persisted?
+      return inherited_aliases unless @configuration.persisted?
 
-      inherited_aliases
+      inherited_aliases.slice(*SchoolDefaults::PHASE_ALIASES).merge(aliases_for_save)
+    end
+
+    def aliases_for_save
+      @configuration.persisted? ? @configuration.field_alias_bindings : inherited_aliases
     end
 
     def inherited_aliases

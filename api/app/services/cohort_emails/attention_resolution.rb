@@ -28,7 +28,7 @@ module CohortEmails
 
     # The new one-off has its own identity. This records the admin's reviewed
     # resolution and never mutates or replays the original attempt.
-    def self.call(cohort:, item_id:, actor:, outcome:, reviewed_outcome:, reconciled:, acknowledge:)
+    def self.call(cohort:, item_id:, actor:, school:, setting:, outcome:, reviewed_outcome:, reconciled:, acknowledge:)
       raise ArgumentError, "Choose a resolution" unless OUTCOMES.include?(outcome)
 
       scope = AttentionManager.visible_scope(cohort)
@@ -36,6 +36,10 @@ module CohortEmails
       recipient_id = candidate.recipient_delivery&.recipient_user_id
       User.where(id: [ actor.id, recipient_id ]).order(:id).lock("FOR SHARE").load
       cohort.lock!("FOR NO KEY UPDATE")
+      unless Gate.new(school, setting).enabled? && !cohort.archived?
+        raise SchoolContext::Denied.new("Cohort email review is read-only", code: "cohort_email_unavailable")
+      end
+
       delivery = CohortEmailRecipientDelivery.where(school_id: cohort.school_id).lock("FOR NO KEY UPDATE").find(candidate.recipient_delivery_id) if candidate.recipient_delivery_id
       item = scope.lock("FOR NO KEY UPDATE").find(candidate.id)
       raise ActiveRecord::RecordNotFound if AttentionManager.private_skip?(delivery)
@@ -59,8 +63,8 @@ module CohortEmails
         raise Conflict, "Review the delivery again after the in-progress send settles" if delivery.state == "authorized"
 
         if delivery.state.in?(ScheduleReconciler::PENDING_DELIVERIES)
-          state = delivery.ever_ambiguous? || delivery.state == "retryable_uncertain" ? "uncertain" : "cancelled"
-          delivery.update!(**CohortLifecycleHandler::CLEAR_QUEUE, state:, reason_code: outcome, settled_at: now)
+          state = ScheduleReconciler.ambiguous_attempt?(delivery) ? "uncertain" : "cancelled"
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state:, reason_code: outcome, settled_at: now)
         end
       end
 

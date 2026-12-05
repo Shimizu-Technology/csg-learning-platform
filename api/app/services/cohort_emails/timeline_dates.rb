@@ -6,6 +6,16 @@ module CohortEmails
       Time.utc(target.year, target.month, target.day) - 14.hours
     end
 
+    def self.phase_dependency(rule)
+      return unless rule && rule["phase_key"]
+
+      boundary = case rule["kind"]
+      when "phase_weekday", "phase_week_end" then "start_anchor"
+      when "date_offset", "previous_weekday", "next_weekday" then PhaseBindingValidator::PHASE_ANCHORS[rule["anchor"]]
+      end
+      [ rule["phase_key"], boundary ] if boundary
+    end
+
     def initialize(cohort, phases)
       @cohort = cohort
       @phases = phases

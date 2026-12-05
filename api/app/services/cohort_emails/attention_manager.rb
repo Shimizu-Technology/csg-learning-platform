@@ -21,15 +21,20 @@ module CohortEmails
         COALESCE((cohort_email_recipient_deliveries.dispatch_timing->>'first_eligible_utc_at')::timestamptz AT TIME ZONE 'UTC',
           cohort_email_occurrences.scheduled_at, cohort_email_attention_items.created_at)
       SQL
+      early_cutoff = <<~SQL.squish
+        cohort_email_attention_items.reason_code = 'required_mail_at_cutoff' AND
+          COALESCE(cohort_email_recipient_deliveries.state = 'expired' AND
+            cohort_email_recipient_deliveries.reason_code = 'no_eligible_tick', FALSE)
+      SQL
       source = CohortEmailAttentionItem.open.where(school_id: @school.id).left_joins(:recipient_delivery, :occurrence)
-        .select("cohort_email_attention_items.*, #{cutoff} AS cutoff, #{cutoff} - #{start} AS validity")
+        .select("cohort_email_attention_items.*, #{cutoff} AS cutoff, #{cutoff} - #{start} AS validity, (#{early_cutoff}) AS early_cutoff")
       candidates = CohortEmailAttentionItem.from(source, :cohort_email_attention_items).where(<<~SQL.squish, initial: INITIAL, now:)
         (initial_notified_at IS NULL AND reason_code IN (:initial))
-        OR (pre_cutoff_notified_at IS NULL AND cutoff > :now AND cutoff <= CAST(:now AS timestamp) + CASE
+        OR (pre_cutoff_notified_at IS NULL AND NOT early_cutoff AND cutoff > :now AND cutoff <= CAST(:now AS timestamp) + CASE
           WHEN validity < INTERVAL '24 hours'
           THEN LEAST(INTERVAL '6 hours', GREATEST(INTERVAL '0 hours', validity / 2))
           ELSE INTERVAL '24 hours' END)
-        OR (at_cutoff_notified_at IS NULL AND cutoff <= :now)
+        OR (at_cutoff_notified_at IS NULL AND (early_cutoff OR cutoff <= :now))
       SQL
       admin_ids = admins.pluck(:user_id)
       return 0 if admin_ids.empty?
@@ -93,15 +98,13 @@ module CohortEmails
         due = due_stages(item, delivery, now)
         next 0 if due.empty?
 
-        due.each do |stage|
-          rows = eligible.map do |user_id|
-            { school_id: @school.id, user_id:, notifiable_type: item.class.name, notifiable_id: item.id,
-              notification_type: Notification.notification_types.fetch("system"), title: TITLES.fetch(stage),
-              path: "/admin/cohorts/#{cohort.id}?tab=communication#email-attention", read_at: nil, created_at: now, updated_at: now }
-          end
-          Notification.upsert_all(rows, unique_by: :index_notifications_unique_source_per_user,
-            update_only: %i[title read_at updated_at], record_timestamps: false)
+        rows = eligible.map do |user_id|
+          { school_id: @school.id, user_id:, notifiable_type: item.class.name, notifiable_id: item.id,
+            notification_type: Notification.notification_types.fetch("system"), title: TITLES.fetch(due.last),
+            path: "/admin/cohorts/#{cohort.id}?tab=communication#email-attention", read_at: nil, created_at: now, updated_at: now }
         end
+        Notification.upsert_all(rows, unique_by: :index_notifications_unique_source_per_user,
+          update_only: %i[title read_at created_at updated_at], record_timestamps: false)
         item.update!(due.index_with(now))
         due.length
       end
@@ -115,10 +118,12 @@ module CohortEmails
       validity = cutoff - (start || occurrence&.scheduled_at || item.created_at) if cutoff
       lead = validity && validity < 24.hours ? [ 6.hours, [ validity / 2, 0 ].max ].min : 24.hours
 
+      early_cutoff = item.reason_code == "required_mail_at_cutoff" && delivery&.state == "expired" &&
+        delivery.reason_code == "no_eligible_tick"
       due = []
       due << :initial_notified_at if INITIAL.include?(item.reason_code)
-      due << :pre_cutoff_notified_at if cutoff && now < cutoff && now >= cutoff - lead
-      due << :at_cutoff_notified_at if cutoff && now >= cutoff
+      due << :pre_cutoff_notified_at if !early_cutoff && cutoff && now < cutoff && now >= cutoff - lead
+      due << :at_cutoff_notified_at if early_cutoff || (cutoff && now >= cutoff)
       due.reject { |stage| item.public_send(stage) }
     end
   end

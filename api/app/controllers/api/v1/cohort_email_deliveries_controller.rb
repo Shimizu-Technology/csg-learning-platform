@@ -50,11 +50,8 @@ module Api
 
         item = with_school_admin_write do |school|
           setting = SchoolSetting.for_context(current_school_context)
-          unless CohortEmails::Gate.new(school, setting).enabled? && !cohort.reload.archived?
-            raise SchoolContext::Denied.new("Cohort email review is read-only", code: "cohort_email_unavailable")
-          end
-
-          CohortEmails::AttentionResolution.call(cohort:, item_id: params[:id], actor: current_user,
+          setting&.lock!("FOR SHARE")
+          CohortEmails::AttentionResolution.call(cohort:, school:, setting:, item_id: params[:id], actor: current_user,
             outcome: params[:resolution_code], reviewed_outcome: params[:outcome_version],
             reconciled: params[:reconciled_prior_outcome], acknowledge: params[:acknowledge_duplicate_risk])
         end

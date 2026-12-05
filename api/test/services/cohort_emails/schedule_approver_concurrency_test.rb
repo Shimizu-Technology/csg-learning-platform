@@ -83,9 +83,9 @@ class CohortEmails::ScheduleApproverConcurrencyTest < ActiveSupport::TestCase
       template_version: @template, template_key: "welcome", sequence_entry_key: "welcome", occurrence_key: "entry:welcome",
       source_kind: "fixed_schedule", source_key: "welcome", activation_version: revision.activation_version, state: "active",
       anchor_date: @cohort.start_date, scheduled_at: Time.utc(2027, 3, 14, 10))
-    delivery = CohortEmailRecipientDelivery.create!(school: @school, occurrence:, recipient_user: @actor,
+    delivery = CohortEmailRecipientDelivery.create!(school: @school, occurrence:,
       recipient_key: "v1:#{"a" * 64}", state: "planned", next_eligible_at: Time.utc(2027, 3, 15))
-    attempted = CohortEmailRecipientDelivery.create!(school: @school, occurrence:,
+    attempted = CohortEmailRecipientDelivery.create!(school: @school, occurrence:, recipient_user: @actor,
       recipient_key: "v1:#{"b" * 64}", state: "held", ever_ambiguous: true, attempt_number: 1,
       first_attempted_at: Time.current, replay_deadline_at: 23.hours.from_now, replay_body: '{"example":"retry"}')
     updated = @template.dup

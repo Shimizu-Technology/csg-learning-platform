@@ -3,6 +3,8 @@ module CohortEmails
     LOCK = "FOR NO KEY UPDATE"
     OPEN_OCCURRENCES = %w[planned active review_required].freeze
     PENDING_DELIVERIES = %w[planned held review_required retryable_uncertain].freeze
+    CLEAR_RETRY = { replay_body: nil, next_eligible_at: nil, queue_lease_token: nil, queue_lease_expires_at: nil,
+      attempt_token: nil, attempt_lease_expires_at: nil }.freeze
     REACTIVATABLE = %w[school_disabled schedule_entry_removed].freeze
     REVIEW_REASONS = %w[reapproval_required signer_needs_reassignment no_eligible_tick schedule_entry_invalid missing_required_field].freeze
     TIMING_INPUTS = %w[target_date cutoff_date school_time_zone send_window quiet_window].freeze
@@ -16,6 +18,14 @@ module CohortEmails
 
     def self.frozen_timing(delivery, prior:)
       delivery.dispatch_timing if prior.nil? || recipient_local?(prior)
+    end
+
+    def self.ambiguous_attempt?(delivery)
+      delivery.ever_ambiguous? || delivery.state == "retryable_uncertain"
+    end
+
+    def self.attempted?(delivery)
+      delivery.first_attempted_at.present? || delivery.attempt_number.positive? || ambiguous_attempt?(delivery)
     end
 
     def self.reactivatable?(delivery, future:)
@@ -155,7 +165,7 @@ module CohortEmails
     end
 
     def reconcile_delivery(delivery, plan)
-      if delivery.first_attempted_at || delivery.state == "retryable_uncertain"
+      if self.class.attempted?(delivery)
         reconcile_attempt(delivery, plan) if PENDING_DELIVERIES.include?(delivery.state)
         return
       end
@@ -216,7 +226,7 @@ module CohortEmails
       prior, entry = plan.values_at(:prior, :entry)
       return if !plan[:state] && unchanged_copy?(prior, entry)
 
-      if delivery.ever_ambiguous? || delivery.state == "retryable_uncertain"
+      if self.class.ambiguous_attempt?(delivery)
         quarantine(delivery, plan)
         return
       end
@@ -226,8 +236,7 @@ module CohortEmails
       else
         [ "review_required", "reapproval_required" ]
       end
-      delivery.assign_attributes(state:, reason_code: reason, replay_body: nil, next_eligible_at: nil,
-        queue_lease_token: nil, queue_lease_expires_at: nil)
+      delivery.assign_attributes(**CLEAR_RETRY, state:, reason_code: reason)
       return unless delivery.changed?
 
       delivery.save!
@@ -249,8 +258,7 @@ module CohortEmails
 
     def quarantine(delivery, plan)
       occurrence = plan.fetch(:occurrence)
-      delivery.update!(state: "uncertain", reason_code: "reapproval_after_ambiguous_attempt", settled_at: @now,
-        replay_body: nil, queue_lease_token: nil, queue_lease_expires_at: nil)
+      delivery.update!(**CLEAR_RETRY, state: "uncertain", reason_code: "reapproval_after_ambiguous_attempt", settled_at: @now)
       resolve_review(occurrence:, delivery:, code: "no_longer_applicable")
       if delivery.attempt_required_logistics != false && plan[:reason] != "not_eligible_for_email" && !excluded?(delivery)
         @attention << { occurrence:, recipient_delivery_id: delivery.id, reason_code: "required_mail_uncertain" }
@@ -280,7 +288,7 @@ module CohortEmails
 
     def excluded?(delivery)
       @excluded_ids ||= DataDeletionRequest.excluding_from_grade_exports.where(user_id: @recipient_ids).distinct.pluck(:user_id).to_set
-      @excluded_ids.include?(delivery.recipient_user_id)
+      delivery.recipient_user_id.nil? || delivery.reason_code == "not_eligible_for_email" || @excluded_ids.include?(delivery.recipient_user_id)
     end
 
     def resolve_review(occurrence:, code:, delivery: nil)

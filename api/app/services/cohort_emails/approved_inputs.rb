@@ -40,6 +40,12 @@ module CohortEmails
       texts(template, rules).flat_map { |text| text.scan(TemplateValidator::MERGE_FIELD).flatten }.uniq
     end
 
+    def field_phase(field)
+      return resolver.aliases[field] if SchoolDefaults::PHASE_ALIASES.include?(field)
+
+      field.split(".")[1] if field.match?(MergeFieldCatalog::PHASE_FIELDS)
+    end
+
     def field_role(field, signer)
       return signer if %w[sender_name sender_title].include?(field)
       return resolver.aliases[field] if SchoolDefaults::ROLE_ALIASES.key?(field)
@@ -89,8 +95,7 @@ module CohortEmails
           configuration.class_schedule_override.presence || [ office_hours_enabled?, schedule.approved_inputs ]
         when "office_hours"
           [ office_hours_enabled?, phase_validator.sessions.values.select(&:event_kind_office_hours?).map { |session| session_input(session) } ]
-        when "live_start_date", "live_class_link" then phase_input(resolver.aliases[field], field)
-        when MergeFieldCatalog::PHASE_FIELDS then phase_input(field.split(".")[1], field)
+        when *SchoolDefaults::PHASE_ALIASES, MergeFieldCatalog::PHASE_FIELDS then phase_input(field_phase(field), field)
         when MergeFieldCatalog::RESOURCE_FIELDS
           resource_key = Regexp.last_match(1)
           configuration.approved_resource_links.find { |item| item["key"] == resource_key }&.slice("url", "allowed_audiences")
@@ -155,7 +160,7 @@ module CohortEmails
     private
 
     def texts(template, rules)
-      [ template.subject, template.body, *rules.fetch("variants").flat_map { |variant| variant.values_at("subject", "body") } ]
+      [ template.subject, template.body, *rules.fetch("variants", []).flat_map { |variant| variant.values_at("subject", "body") } ]
     end
 
     def phase_input(key, field)

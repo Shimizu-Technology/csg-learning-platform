@@ -6,26 +6,25 @@ module CohortEmails
     def self.call(cohort:, changed_module_ids:)
       return if changed_module_ids.empty?
 
+      setting = SchoolSetting.for_school_id(cohort.school_id)
+      return unless setting
+
       configuration = CohortEmailConfiguration.find_by(school_id: cohort.school_id, cohort_id: cohort.id)
-      return unless configuration
-      changed_module_ids = changed_module_ids.to_set
-      affected = configuration.phase_bindings.filter_map do |key, phase|
-        key if %w[start_anchor end_anchor].any? { |anchor| changed_module_ids.include?(phase.dig(anchor, "module_id")) }
-      end
+      now = Time.current
+      inputs = ApprovedInputs.new(cohort, school: School.find(cohort.school_id), setting:, configuration:, context: SchoolContext.current, now:)
+      affected = inputs.phase_validator.affected_date_boundaries(changed_module_ids)
       return if affected.empty?
 
-      CohortLifecycleHandler.new(cohort).review! do |occurrence|
-        entry = occurrence.message_snapshot
-        rules = entry.fetch("rules", {})
-        keys = %w[trigger validity].filter_map { |kind| rules.dig(kind, "phase_key") }
-        template = occurrence.template_version
-        if template
-          fields = [ template.subject, template.body, *Array(rules["variants"]).flat_map { |variant| variant.values_at("subject", "body") } ]
-            .compact.flat_map { |text| text.scan(TemplateValidator::MERGE_FIELD).flatten }
-          keys.concat(fields.filter_map { |field| field.split(".")[1] if field.match?(MergeFieldCatalog::PHASE_FIELDS) })
-          keys.concat(configuration.field_alias_bindings.values_at(*fields).compact)
+      affected_phases = affected.map(&:first).to_set
+      CohortLifecycleHandler.new(cohort, now:).review! do |occurrence|
+        rules = occurrence.message_snapshot.fetch("rules", {})
+        timing_changed = rules.values_at("trigger", "validity").any? do |rule|
+          affected.include?(TimelineDates.phase_dependency(rule))
         end
-        keys.intersect?(affected)
+        template = occurrence.template_version
+        timing_changed || (template && inputs.field_names(template, rules).any? do |field|
+          affected_phases.include?(inputs.field_phase(field))
+        end)
       end
     end
   end

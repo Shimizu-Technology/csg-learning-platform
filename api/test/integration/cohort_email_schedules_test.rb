@@ -401,7 +401,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       optional = attempted_delivery(occurrence, "retryable_uncertain", replay_body: '{"example":"old optional copy"}',
         attempt_required_logistics: false)
       evidence = attempted.attributes.slice("id", "recipient_key", "occurrence_id", "variant_key", "dispatch_timing",
-        "next_eligible_at", "resolved_cutoff_at", "first_attempted_at", "replay_deadline_at", "attempt_number", "attempt_token", "ever_ambiguous")
+        "resolved_cutoff_at", "first_attempted_at", "replay_deadline_at", "attempt_number", "ever_ambiguous")
       updated = version(number: 2, body: "New copy")
       adopt(read, id: updated.id)
       assert_response :ok
@@ -411,6 +411,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       assert_equal "uncertain", attempted.reload.state
       assert_equal "reapproval_after_ambiguous_attempt", attempted.reason_code
       assert_nil attempted.replay_body
+      assert_equal [ nil, nil, nil ], attempted.values_at(:next_eligible_at, :attempt_token, :attempt_lease_expires_at)
       assert_equal evidence, attempted.attributes.slice(*evidence.keys)
       assert_equal updated.id, occurrence.reload.template_version_id
       assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: attempted.id, reason_code: "required_mail_uncertain")

@@ -5,6 +5,27 @@ module CohortEmails
     PHASE_FIELDS = %w[label start_anchor end_anchor session_office_hour_id progress_module_ids].freeze
     BOUNDARIES = %w[start_anchor end_anchor].freeze
 
+    PHASE_ANCHORS = { "phase_start" => "start_anchor", "phase_end" => "end_anchor" }.freeze
+
+    def affected_date_boundaries(changed_module_ids)
+      changed = changed_module_ids.to_set
+      dependencies = @bindings.flat_map do |key, phase|
+        BOUNDARIES.filter_map { |boundary| [ [ key, boundary ], phase[boundary] ] if phase[boundary] }
+      end
+      affected = dependencies.filter_map do |node, anchor|
+        node if MODULE_ANCHORS.include?(anchor["kind"]) && changed.include?(anchor["module_id"])
+      end.to_set
+
+      loop do
+        before = affected.size
+        dependencies.each do |node, anchor|
+          reference = offset_reference(anchor)
+          affected.add(node) if reference && affected.include?(reference)
+        end
+        return affected if affected.size == before
+      end
+    end
+
     def self.validate_shape!(bindings)
       unless bindings.is_a?(Hash) && bindings.size <= 100 && bindings.all? { |key, phase| key?(key) && phase?(phase) }
         raise ArgumentError, "Each phase needs a stable key, a label and valid date, session and module selections"
@@ -200,14 +221,19 @@ module CohortEmails
     end
 
     def resolve_anchor(anchor)
+      if (reference = offset_reference(anchor))
+        date = resolve(*reference)
+        return date + anchor["days"] if date && anchor["days"]
+
+        return
+      end
+
       case anchor.fetch("kind")
       when "cohort_start" then @cohort.start_date
       when "cohort_end" then @cohort.end_date
       when "date" then Date.iso8601(anchor["date"]) if anchor["date"]
       when "offset"
         reference = case anchor.fetch("relative_to")
-        when "phase_start" then resolve(anchor["phase_key"], "start_anchor")
-        when "phase_end" then resolve(anchor["phase_key"], "end_anchor")
         when "cohort_start" then @cohort.start_date
         when "cohort_end" then @cohort.end_date
         end
@@ -218,6 +244,13 @@ module CohortEmails
       end
     rescue Date::Error
       nil
+    end
+
+    def offset_reference(anchor)
+      return unless anchor["kind"] == "offset" && anchor["days"]
+
+      boundary = PHASE_ANCHORS[anchor["relative_to"]]
+      [ anchor["phase_key"], boundary ] if boundary
     end
 
     def module_date(mod, ending:)
