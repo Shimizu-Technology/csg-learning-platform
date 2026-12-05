@@ -1,0 +1,176 @@
+import { useEffect, useState } from 'react'
+import { Button } from '../../ui/Button'
+import { api } from '../../../lib/api'
+import type { components } from '../../../types/api.generated'
+
+type Attention = components['schemas']['CohortEmailAttention']
+type Item = components['schemas']['CohortEmailAttentionItem']
+type Resolution = components['schemas']['CohortEmailAttentionResolution']
+type Outcome = Resolution['resolution_code']
+
+const reasons: Record<string, string> = {
+  reapproval_required: 'Schedule needs reapproval',
+  signer_needs_reassignment: 'Signer needs reassignment',
+  required_mail_held: 'Required email is on hold',
+  required_mail_failed: 'Required email failed',
+  required_mail_suppressed: 'Required email was blocked',
+  required_mail_uncertain: 'Delivery outcome is uncertain',
+  required_mail_at_cutoff: 'Required email reached cutoff',
+}
+
+const outcomes: Record<string, string> = {
+  failed: 'The send failed.',
+  expired: 'The send expired.',
+  uncertain: 'The provider may have accepted the email.',
+}
+
+const resolutions: Record<string, string> = {
+  resolved_separately: 'Resolved separately',
+  replaced_with_one_off: 'Replacement recorded',
+  reapproved: 'Reapproved',
+  cleared_automatically: 'Cleared automatically',
+  no_longer_applicable: 'Closed',
+}
+
+export function CohortEmailAttention({ cohortId, refreshKey }: { cohortId: number; refreshKey: number }) {
+  const [data, setData] = useState<Attention | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [working, setWorking] = useState(false)
+  const [review, setReview] = useState<{ item: Item; outcome: Outcome } | null>(null)
+  const [reviewed, setReviewed] = useState(false)
+  const [evidence, setEvidence] = useState<'reconciled' | 'acknowledged' | ''>('')
+
+  useEffect(() => {
+    const request = new AbortController()
+    void api.getCohortEmailAttention(cohortId, request.signal).then((result) => {
+      if (request.signal.aborted) return
+      setData(result.data)
+      setError(result.data ? '' : result.error || 'Could not load cohort email attention.')
+      setReview(null)
+    })
+    return () => request.abort()
+  }, [cohortId, revision, refreshKey])
+
+  async function setPause(pause: boolean) {
+    setWorking(true)
+    setNotice('')
+    setError('')
+    const result = await api.setCohortEmailPause(cohortId, pause)
+    setWorking(false)
+    if (!result.data) {
+      setError(result.error || 'Could not update the cohort email pause.')
+      return
+    }
+    const { paused_at, in_flight_count } = result.data
+    setData((current) => current && { ...current, paused_at })
+    const inProgress = in_flight_count === 1 ? '1 send had already started and can finish.' :
+      `${in_flight_count} sends had already started and can finish.`
+    setNotice(pause ? `Cohort email paused. ${inProgress}` : 'Cohort email resumed. Current approved email can send in the next allowed window.')
+  }
+
+  function beginReview(item: Item, outcome: Outcome) {
+    setReviewed(false)
+    setEvidence('')
+    setError('')
+    setReview({ item, outcome })
+  }
+
+  async function resolve() {
+    if (!review || working) return
+    const { item, outcome } = review
+    const replaces = outcome === 'replaced_with_one_off'
+    if (replaces && (!reviewed || (item.requires_duplicate_ack && !evidence))) return
+    const input: Resolution = {
+      resolution_code: outcome,
+      ...(replaces && item.outcome_version ? {
+        outcome_version: item.outcome_version,
+        reconciled_prior_outcome: evidence === 'reconciled',
+        acknowledge_duplicate_risk: evidence === 'acknowledged',
+      } : {}),
+    }
+    setWorking(true)
+    setError('')
+    setNotice('')
+    const result = await api.resolveCohortEmailAttention(cohortId, item.id, input)
+    setWorking(false)
+    if (!result.data) {
+      setError(result.error || 'Could not record this resolution.')
+      return
+    }
+    const updated = result.data
+    setData((current) => current && { ...current, items: current.items.map((row) => row.id === item.id ? updated : row) })
+    setReview(null)
+    setRevision((current) => current + 1)
+    setNotice(replaces ? 'Replacement recorded.' : 'Outside resolution recorded.')
+  }
+
+  return (
+    <section id="email-attention" tabIndex={-1} aria-labelledby="email-attention-heading"
+      className="app-surface min-w-0 scroll-mt-20 space-y-4 p-5 sm:p-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="email-attention-heading" className="text-lg font-bold text-ink">Cohort email attention</h2>
+          {data && <p className="mt-1 text-sm text-ink-secondary">
+            {data.actionable ? (data.paused_at ? 'Dispatch paused' : 'Dispatch available') : 'Read-only review history'}
+          </p>}
+        </div>
+        {data?.actionable && <Button variant="secondary" disabled={working} onClick={() => void setPause(!data.paused_at)}>
+          {data.paused_at ? 'Resume cohort email' : 'Pause cohort email'}
+        </Button>}
+      </header>
+      {notice && <p role="status" className="text-sm text-ink">{notice}</p>}
+      {error && <div role="alert" className="space-y-2 text-sm text-danger-ink">
+        <p>{error}</p>
+        <Button variant="secondary" disabled={working} onClick={() => setRevision((value) => value + 1)}>Refresh attention</Button>
+      </div>}
+      {!data && !error && <p role="status" className="text-sm text-ink-muted">Loading cohort email attention…</p>}
+      {data?.items.length === 0 && <p className="text-sm text-ink-muted">No email issues to review.</p>}
+      {!!data?.items.length && <ul className="space-y-3">
+        {data.items.map((item) => (
+          <li key={item.id} className="space-y-3 rounded-xl border border-line p-4 text-sm">
+            <h3 className="font-semibold text-ink">{reasons[item.reason_code] || 'Cohort email needs review'}</h3>
+            {(item.template_name || item.recipient_name) && <p className="break-words text-ink-secondary">
+              {[item.template_name, item.recipient_name].filter(Boolean).join(' · ')}
+            </p>}
+            {item.cutoff_at && <p className="text-ink-secondary">Cutoff {new Date(item.cutoff_at).toLocaleString()}</p>}
+            {item.resolved_at ? <p className="text-ink-secondary">{resolutions[item.resolution_code || ''] || 'Resolved'}</p> :
+              data.actionable && review?.item.id !== item.id && <div className="flex flex-wrap gap-2">
+                {item.can_reapprove && <a href="#email-timeline" className="app-link inline-flex min-h-11 items-center px-2">Review schedule</a>}
+                <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'resolved_separately')}>Record outside resolution</Button>
+                {item.can_record_replacement && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'replaced_with_one_off')}>
+                  Review replacement
+                </Button>}
+              </div>}
+            {review?.item.id === item.id && <div className="space-y-3" aria-label="Confirm resolution">
+              {review.outcome === 'replaced_with_one_off' ? <>
+                <p className="text-ink-secondary">{outcomes[item.prior_state || '']}</p>
+                <label className="flex min-h-11 items-center gap-2">
+                  <input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} />
+                  I reviewed the prior outcome and arranged a separate one-off replacement.
+                </label>
+                {item.requires_duplicate_ack && <fieldset className="space-y-1">
+                  <legend className="font-semibold">How did you handle possible duplicate delivery?</legend>
+                  <label className="flex min-h-11 items-center gap-2">
+                    <input type="radio" name="replacement-evidence" checked={evidence === 'reconciled'} onChange={() => setEvidence('reconciled')} />
+                    I reconciled the prior outcome and confirmed a replacement was needed.
+                  </label>
+                  <label className="flex min-h-11 items-center gap-2">
+                    <input type="radio" name="replacement-evidence" checked={evidence === 'acknowledged'} onChange={() => setEvidence('acknowledged')} />
+                    I acknowledge that the recipient may get a duplicate email.
+                  </label>
+                </fieldset>}
+              </> : <p className="text-ink-secondary">Confirm that you handled this issue outside the cohort email schedule.</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={working || (review.outcome === 'replaced_with_one_off' && (!reviewed || (item.requires_duplicate_ack && !evidence)))}
+                  onClick={() => void resolve()}>Confirm resolution</Button>
+                <Button variant="secondary" disabled={working} onClick={() => setReview(null)}>Cancel</Button>
+              </div>
+            </div>}
+          </li>
+        ))}
+      </ul>}
+    </section>
+  )
+}

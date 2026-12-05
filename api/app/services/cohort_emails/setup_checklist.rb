@@ -36,7 +36,7 @@ module CohortEmails
     def open_delivery_issues
       return unless @context.admin?
 
-      @context.scope(CohortEmailAttentionItem.open).where(cohort_id: @cohort.id).count
+      AttentionManager.visible_scope(@cohort).open.count
     end
 
     def personal_rules(entries)

@@ -1,0 +1,307 @@
+require "test_helper"
+require "minitest/mock"
+
+class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
+  KEYS = %w[ACTIVE_SCHOOL_SLUGS RESEND_FROM_EMAIL PLATFORM_OWNER_USER_ID].freeze
+
+  setup do
+    @original = ENV.to_h.slice(*KEYS)
+    CsgSchoolBootstrap.new(apply: true).run
+    @school = School.create!(name: "Synthetic Attention School", slug: "synthetic-attention", time_zone: "UTC")
+    @other = School.create!(name: "Synthetic Other School", slug: "synthetic-other", time_zone: "UTC")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ @school.slug, @other.slug ].join(",")
+    ENV["RESEND_FROM_EMAIL"] = SchoolBranding::SCHOOL_FROM_MAILBOX
+    @setting = SchoolSetting.create!(school_id: @school.id, features: { "cohort_emails" => true },
+      cohort_email_reply_to: "support@example.test")
+    SchoolSetting.create!(school_id: @other.id, features: { "cohort_emails" => true },
+      cohort_email_reply_to: "support@example.test")
+    @cohort = create_cohort(@school)
+    @foreign = create_cohort(@other)
+    @admin = user("admin", "admin")
+    @recipient = user("learner", "student")
+    @now = Time.utc(2027, 3, 15, 9)
+    @revision = CohortEmailScheduleRevision.create!(school: @school, cohort: @cohort, revision: 1, activation_version: 0,
+      approved_by: @admin, approved_at: @now - 1.day, approval_seq: 1, epoch_first_approval_seq: 1, draft_fingerprint: "synthetic")
+    @occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: @revision,
+      template_key: "welcome", occurrence_key: "entry:welcome", sequence_entry_key: "welcome", source_kind: "fixed_schedule",
+      source_key: "welcome", activation_version: 0, state: "active", scheduled_at: @now, expires_at: @now + 10.hours,
+      message_snapshot: { rules: { category: "required_logistics", trigger: { phase_key: "live" } } })
+    @delivery = delivery(@recipient)
+  end
+
+  teardown { KEYS.each { |key| ENV[key] = @original[key] } }
+
+  test "pause shows only committed authorizations and resume preserves the queue" do
+    @delivery.update!(state: "authorized", attempt_number: 1, first_attempted_at: @now,
+      replay_deadline_at: @now + 1.hour, attempt_token: SecureRandom.uuid)
+    queued = delivery(user("queued", "student"))
+    queued.update!(queue_lease_token: SecureRandom.uuid, queue_lease_expires_at: @now + 1.minute)
+    travel_to(@now) do
+      call(:post, "email_schedule/pause")
+      assert_response :ok
+      assert_equal 1, response.parsed_body.fetch("in_flight_count")
+      assert_equal @now, Time.iso8601(response.parsed_body.fetch("paused_at"))
+      call(:post, "email_schedule/pause")
+      assert_response :ok
+      call(:post, "email_schedule/resume")
+      assert_response :ok
+      assert_nil response.parsed_body.fetch("paused_at")
+      assert_equal 1, response.parsed_body.fetch("current_queued_count")
+    end
+    assert_equal "authorized", @delivery.reload.state
+    assert_equal "planned", queued.reload.state
+    assert_equal [ "cohort_email.paused", "cohort_email.resumed" ],
+      SchoolAuditEvent.where(school_id: @school.id, actor_id: @admin.id, subject_type: "Cohort").where(action: %w[cohort_email.paused cohort_email.resumed]).order(:id).pluck(:action)
+  end
+
+  test "alert stages use the short validity deadline and do not duplicate or leak after demotion" do
+    @delivery.update!(state: "held")
+    alert = item("required_mail_held")
+    assert_equal 1, notify_at(@now)
+    assert_equal 0, notify_at(@now + 5.hours - 1.second)
+    assert_equal 1, notify_at(@now + 5.hours)
+    assert_equal 0, notify_at(@now + 5.hours)
+    assert_equal 1, notify_at(@now + 10.hours)
+    assert_equal 0, notify_at(@now + 10.hours)
+    assert_equal [ @now, @now + 5.hours, @now + 10.hours ], alert.reload.values_at(
+      :initial_notified_at, :pre_cutoff_notified_at, :at_cutoff_notified_at)
+    notice = Notification.where(notifiable: alert).sole
+    assert_equal "Cohort email reached its cutoff", notice.title
+    membership = @admin.school_memberships.sole
+    assert Notification.visible_to(@admin, context: SchoolContext.from_membership(membership)).exists?(notice.id)
+    membership.update!(role: "instructor")
+    refute Notification.visible_to(@admin, context: SchoolContext.from_membership(membership)).exists?(notice.id)
+    call(:get, "email_attention_items")
+    assert_response :forbidden
+  end
+
+  test "long validity alerts exactly 24 hours before cutoff" do
+    @delivery.update!(state: "held", resolved_cutoff_at: @now + 48.hours)
+    alert = item("required_mail_held")
+    assert_equal 1, notify_at(@now)
+    assert_equal 0, notify_at(@now + 24.hours - 1.second)
+    assert_equal 1, notify_at(@now + 24.hours)
+    assert_equal @now + 24.hours, alert.reload.pre_cutoff_notified_at
+  end
+
+  test "outside resolution retires queued work and other open issues for the same delivery" do
+    @delivery.update!(state: "held", queue_lease_token: SecureRandom.uuid, queue_lease_expires_at: @now + 10.minutes)
+    primary = item("required_mail_held")
+    related = item("required_mail_at_cutoff")
+    call(:post, "email_attention_items/#{primary.id}/resolve", params: { resolution_code: "resolved_separately" })
+    assert_response :ok
+    assert_equal [ "cancelled", "resolved_separately", nil ], @delivery.reload.values_at(:state, :reason_code, :queue_lease_token)
+    assert_equal "resolved_separately", related.reload.resolution_code
+  end
+
+  test "preserves an issue with no admins and hides deletion-excluded issues from all school surfaces" do
+    pending = item("reapproval_required")
+    member = @admin.school_memberships.sole
+    member.update!(state: "revoked")
+    assert_equal 0, notify_at(@now)
+    assert_nil pending.reload.initial_notified_at
+    member.update!(state: "active")
+    assert_equal 1, notify_at(@now)
+    DataDeletionRequest.create!(user: @recipient, status: :pending)
+    call(:get, "email_attention_items")
+    assert_empty response.parsed_body.fetch("items")
+    call(:post, "email_attention_items/#{pending.id}/resolve", params: { resolution_code: "resolved_separately" })
+    assert_response :not_found
+    assert_empty Notification.visible_to(@admin, context: SchoolContext.from_membership(member)).where(notifiable: pending)
+    assert_equal 0, notify_at(@now + 5.hours)
+    assert_equal "no_longer_applicable", pending.reload.resolution_code
+  end
+
+  test "outside resolution is idempotent and uncertain replacement requires current prior-outcome review" do
+    @delivery.update!(state: "uncertain", ever_ambiguous: true, first_attempted_at: @now, replay_deadline_at: @now + 1.hour)
+    problem = item("required_mail_uncertain")
+    path = "email_attention_items/#{problem.id}/resolve"
+    call(:get, "email_attention_items")
+    version = response.parsed_body.fetch("items").sole.fetch("outcome_version")
+    call(:post, path, params: { resolution_code: "replaced_with_one_off" })
+    assert_response :conflict
+    options = { resolution_code: "replaced_with_one_off", outcome_version: version }
+    call(:post, path, params: options)
+    assert_response :unprocessable_entity
+    assert_no_changes -> { @delivery.reload.attributes } do
+      assert_no_difference("CohortEmailRecipientDelivery.count") do
+        call(:post, path, params: options.merge(acknowledge_duplicate_risk: true))
+        assert_response :ok
+        OpenapiContract.validate_request!(request)
+      end
+    end
+    assert_equal "replaced_with_one_off", problem.reload.resolution_code
+    separate = item("required_mail_at_cutoff")
+    2.times do
+      call(:post, "email_attention_items/#{separate.id}/resolve", params: { resolution_code: "resolved_separately" })
+      assert_response :ok
+    end
+    assert_equal 1, SchoolAuditEvent.where(action: "cohort_email.attention_resolved", subject_id: separate.id).count
+  end
+
+  test "school disable retires approval and queued work while preserving authorized and accepted history" do
+    authorized = delivery(user("authorized", "student"), state: "authorized")
+    accepted = delivery(user("accepted", "student"), state: "accepted")
+    held = item("required_mail_held")
+    as_user(@admin) do |headers|
+      patch "/api/v1/cohort_email_settings", params: { enabled: false }, headers:, as: :json
+    end
+    assert_response :ok
+    assert_equal 1, @setting.reload.cohort_email_activation_version
+    assert_not_nil @revision.reload.superseded_at
+    assert_equal "cancelled", @occurrence.reload.state
+    assert_equal [ "cancelled", "school_disabled" ], @delivery.reload.values_at(:state, :reason_code)
+    assert_equal "authorized", authorized.reload.state
+    assert_equal "accepted", accepted.reload.state
+    assert_equal "no_longer_applicable", held.reload.resolution_code
+    call(:get, "email_attention_items")
+    assert_response :ok
+    assert_equal false, response.parsed_body.fetch("actionable")
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    as_user(@admin) do |headers|
+      patch "/api/v1/cohort_email_settings", params: { enabled: true }, headers:, as: :json
+    end
+    assert_response :ok
+    refute @revision.reload.current_activation?(@setting.reload.cohort_email_activation_version)
+    assert_equal "cancelled", @delivery.reload.state
+  end
+
+  test "delivery-mode edit returns current unsent mail to review and fences ambiguous replay" do
+    ambiguous = delivery(user("ambiguous", "student"), state: "retryable_uncertain", ever_ambiguous: true,
+      first_attempted_at: @now - 5.minutes, replay_deadline_at: @now + 5.hours, replay_body: '{"synthetic":true}',
+      attempt_approval_digest: "synthetic", attempt_required_logistics: true)
+    stale = delivery(user("stale", "student"), resolved_cutoff_at: @now - 1.second)
+    evidence = ambiguous.values_at(:recipient_key, :first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
+    travel_to(@now) do
+      as_user(@admin) { |headers| patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { course_delivery: "guided" }, as: :json }
+    end
+    assert_response :ok
+    assert_equal "review_required", @occurrence.reload.state
+    assert_equal "review_required", @delivery.reload.state
+    assert_equal "uncertain", ambiguous.reload.state
+    assert_nil ambiguous.replay_body
+    assert_equal evidence, ambiguous.values_at(:recipient_key, :first_attempted_at, :replay_deadline_at, :attempt_approval_digest)
+    assert_equal "planned", stale.reload.state
+    assert_includes CohortEmailAttentionItem.open.where(cohort: @cohort).pluck(:reason_code), "required_mail_uncertain"
+  end
+
+  test "date observer changes only bound occurrences inside the caller transaction" do
+    CohortEmailConfiguration.create!(school: @school, cohort: @cohort,
+      phase_bindings: { live: { label: "Live", start_anchor: { kind: "module_start", module_id: 99 } } })
+    key = @occurrence.occurrence_key
+    travel_to(@now) do
+      School.transaction do
+        @school.lock!("FOR NO KEY UPDATE")
+        @cohort.lock!("FOR NO KEY UPDATE")
+        CohortEmails::EffectiveDateObserver.call(cohort: @cohort, changed_module_ids: [ 100 ])
+        assert_equal "active", @occurrence.reload.state
+        CohortEmails::EffectiveDateObserver.call(cohort: @cohort, changed_module_ids: [ 99 ])
+        assert_equal [ "review_required", key ], @occurrence.reload.values_at(:state, :occurrence_key)
+        assert_equal "review_required", @delivery.reload.state
+        assert CohortEmailAttentionItem.open.exists?(cohort: @cohort, reason_code: "reapproval_required")
+        raise ActiveRecord::Rollback
+      end
+    end
+    assert_equal "active", @occurrence.reload.state
+    assert_empty CohortEmailAttentionItem.where(cohort: @cohort)
+  end
+
+  test "archive cancels queued work and destroy refuses retained email history" do
+    authorized = delivery(user("authorized", "student"), state: "authorized")
+    as_user(@admin) { |headers| patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { status: "archived" }, as: :json }
+    assert_response :ok
+    assert_equal [ "cancelled", "cohort_archived" ], @delivery.reload.values_at(:state, :reason_code)
+    assert_equal "authorized", authorized.reload.state
+    as_user(@admin) { |headers| delete "/api/v1/cohorts/#{@cohort.id}", headers: }
+    assert_response :conflict
+  end
+
+  test "all actions refuse unauthenticated, observer, foreign, throttled and unavailable requests" do
+    observer = user("observer", "observer")
+    item_id = item("required_mail_held").id
+    {
+      "email_schedule/pause" => :post, "email_schedule/resume" => :post, "email_attention_items" => :get,
+      "email_attention_items/#{item_id}/resolve" => :post
+    }.each do |path, method|
+      call(method, path, actor: nil)
+      assert_response :unauthorized
+      call(method, path, actor: observer)
+      assert_response :forbidden
+      call(method, path, cohort: @foreign)
+      assert_response :not_found
+      CohortEmailDispatchControl.stub(:table_exists?, false) do
+        call(method, path)
+        assert_response :service_unavailable
+      end
+      policy = ApiRateLimits::AUTHENTICATED.fetch(:all)
+      ApiRateLimits::STORE.write("rate-limit:authenticated-api:all:#{@admin.id}", policy.fetch(:to), expires_in: policy.fetch(:within))
+      call(method, path)
+      assert_response :too_many_requests
+      ApiRateLimits::STORE.clear
+    end
+  end
+
+  test "dispatch action validates failed control writes without committing" do
+    invalid = CohortEmailDispatchControl.new
+    invalid.errors.add(:base, "Synthetic validation error")
+    invalid.stub(:update!, ->(*) { raise ActiveRecord::RecordInvalid, invalid }) do
+      relation = CohortEmailDispatchControl.where(school_id: @school.id, cohort_id: @cohort.id)
+      relation.stub(:lock, relation) do
+        relation.stub(:first_or_initialize, invalid) do
+          CohortEmailDispatchControl.stub(:where, relation) do
+            %w[resume pause].each do |action|
+              invalid.paused_at = action == "resume" ? @now : nil
+              call(:post, "email_schedule/#{action}")
+              assert_response :unprocessable_entity
+            end
+          end
+        end
+      end
+    end
+  end
+
+  private
+
+  def create_cohort(school)
+    curriculum = Curriculum.create!(school_id: school.id, name: "Synthetic curriculum")
+    Cohort.create!(school_id: school.id, curriculum:, name: "Synthetic cohort", start_date: Date.new(2027, 3, 15), status: :active)
+  end
+
+  def user(key, role)
+    User.create!(clerk_id: "attention-#{key}", email: "#{key}@example.test", role: role == "observer" ? "student" : role).tap do |account|
+      @school.school_memberships.create!(user: account, role:, state: "active")
+    end
+  end
+
+  def delivery(user, **attributes)
+    CohortEmailRecipientDelivery.create!({
+      school: @school, occurrence: @occurrence, recipient_user: user, recipient_key: SecureRandom.hex(16),
+      state: "planned", resolved_cutoff_at: @now + 10.hours,
+      dispatch_timing: { first_eligible_utc_at: @now.iso8601 }
+    }.merge(attributes))
+  end
+
+  def item(code)
+    CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, reason_code: code, occurrence_id: @occurrence.id,
+      recipient_delivery_id: @delivery.id, dedupe_key: "#{code}:delivery:#{@delivery.id}")
+  end
+
+  def notify_at(now)
+    CohortEmails::AttentionManager.new(@school, clock: -> { now }).call
+  end
+
+  def as_user(actor)
+    headers = { "X-School-Slug" => @school.slug }
+    return yield(headers) unless actor
+
+    headers["Authorization"] = "Bearer test_token"
+    ClerkAuth.stub(:verify, { "sub" => actor.clerk_id, "email" => actor.email }) { yield headers }
+  end
+
+  def call(method, suffix, actor: @admin, cohort: @cohort, params: {})
+    path = "/api/v1/cohorts/#{cohort.id}/#{suffix}"
+    as_user(actor) do |headers|
+      method == :get ? get(path, headers:) : post(path, headers:, params:, as: :json)
+    end
+  end
+end

@@ -23,7 +23,7 @@ class Notification < ApplicationRecord
 
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
   # Delivery alerts and send holds (W5-SIGNALS) are system notices for admins.
-  ADMIN_ONLY_NOTIFIABLES = %w[SchoolDeliveryAlert].freeze
+  ADMIN_ONLY_NOTIFIABLES = %w[SchoolDeliveryAlert CohortEmailAttentionItem].freeze
 
   belongs_to :school, optional: true
   belongs_to :user
@@ -145,7 +145,15 @@ class Notification < ApplicationRecord
       else
         Intervention.none.select(:id)
       end
-      scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES).where.not(notifiable_type: ADMIN_ONLY_NOTIFIABLES) unless context.admin?
+      if context.admin?
+        if CohortEmailAttentionItem.table_exists?
+          attention_ids = CohortEmails::AttentionManager.visible_in_school(context.school_id).select(:id)
+          scope = scope.where.not(notifiable_type: "CohortEmailAttentionItem")
+            .or(scope.where(notifiable_type: "CohortEmailAttentionItem", notifiable_id: attention_ids))
+        end
+      else
+        scope = scope.where.not(notification_type: ADMIN_ONLY_TYPES).where.not(notifiable_type: ADMIN_ONLY_NOTIFIABLES)
+      end
       scope = if context.staff?
         scope.where.not(notifiable_type: "CohortFile")
           .or(scope.where(notifiable_type: "CohortFile", notifiable_id: CohortFile.where(cohort_id: context.accessible_cohorts(user).select(:id)).select(:id)))
@@ -164,7 +172,7 @@ class Notification < ApplicationRecord
       .or(Message.where(direct_conversation_id: DirectConversation.visible_for(user).select(:id))).select(:id)
     scope = where.not(notifiable_type: "Message")
       .or(where(notifiable_type: "Message", notifiable_id: visible_message_ids))
-    scope = scope.merge(visible)
+    scope = scope.merge(visible).where.not(notifiable_type: "CohortEmailAttentionItem")
       .where.not(notifiable_type: "School", notifiable_id: School.where.not(id: School::CSG_ID).select(:id))
       .where.not(notifiable_type: "Announcement", notifiable_id: Announcement.outside_legacy_csg.select(:id))
     blocked_actor_ids = user.blocked_relationship_user_ids

@@ -38,7 +38,7 @@ module CohortEmails
       finish_test_threads(@threads)
       %w[ACTIVE_SCHOOL_SLUGS RESEND_FROM_EMAIL].each { |key| ENV[key] = @env[key] } if @env
       if @school
-        [ CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
+        [ CohortEmailAttentionItem, CohortEmailDispatchControl, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
           CohortEmailRoleAssignment, SchoolMembership, SchoolAuditEvent, SchoolSetting ].each do |model|
           model.where(school_id: @school.id).delete_all
         end
@@ -483,6 +483,88 @@ module CohortEmails
       assert_equal [ first.attempt.attempt_token ], [ @requests.pop(true) ]
       assert @requests.empty?
       assert_equal 1, @delivery.reload.attempt_number
+    end
+
+    test "pause winning the school lock blocks unstarted authorization and resume cannot send past cutoff" do
+      competing = nil
+      School.transaction do
+        school = School.lock("FOR NO KEY UPDATE").find(@school.id)
+        competing = in_thread { send_attempt }
+        wait_until_blocked_or_done(competing)
+        assert competing.alive?
+        result = DispatchControl.new(@cohort, school:, actor: @recipient).change!(pause: true, setting: @setting)
+        assert_equal 0, result.fetch(:in_flight_count)
+      end
+      assert_nil Timeout.timeout(30) { competing.value }
+      assert_equal "planned", @delivery.reload.state
+      assert_nil @delivery.attempt_token
+
+      School.transaction do
+        school = School.lock("FOR NO KEY UPDATE").find(@school.id)
+        DispatchControl.new(@cohort.reload, school:, actor: @recipient).change!(pause: false, setting: @setting)
+      end
+      @now = @delivery.resolved_cutoff_at
+      assert_nil send_attempt
+      assert_equal "expired", @delivery.reload.state
+    end
+
+    test "authorization winning the school lock is counted exactly and can settle after pause" do
+      authorizing = Queue.new
+      authorize = Queue.new
+      transporting = Queue.new
+      settle = Queue.new
+      @transport.define_singleton_method(:post!) do |attempt, quiet_window:|
+        transporting << attempt
+        settle.pop
+        raise Transport::DeadlineExceeded
+      end
+      attempt = in_thread do
+        @service.call(@delivery, body: "{}") do
+          authorizing << true
+          authorize.pop
+        end
+      end
+      Timeout.timeout(30) { authorizing.pop }
+      pause = in_thread do
+        School.transaction do
+          school = School.lock("FOR NO KEY UPDATE").find(@school.id)
+          DispatchControl.new(Cohort.find(@cohort.id), school:, actor: @recipient).change!(pause: true, setting: @setting)
+        end
+      end
+      wait_until_blocked_or_done(pause)
+      assert pause.alive?
+      authorize << true
+      authorized = Timeout.timeout(30) { transporting.pop }
+      assert_equal 1, Timeout.timeout(30) { pause.value }.fetch(:in_flight_count)
+      assert_equal authorized.attempt_token, @delivery.reload.attempt_token
+      settle << true
+      assert_nil Timeout.timeout(30) { attempt.value }
+      assert_includes %w[retryable_uncertain uncertain], @delivery.reload.state
+    ensure
+      authorize << true if authorize && authorize.empty?
+      settle << true if settle && settle.empty?
+    end
+
+    test "archiving does not prevent settlement of a committed synthetic receipt" do
+      @transport.stub(:post!, ->(*, **) {
+        School.transaction do
+          School.lock("FOR NO KEY UPDATE").find(@school.id)
+          @cohort.lock!("FOR NO KEY UPDATE")
+          @cohort.update!(status: :archived)
+          CohortLifecycleHandler.new(@cohort, now: @now).stop!("cohort_archived")
+          assert_equal "authorized", @delivery.reload.state
+        end
+        Transport::Response.new(status: 200, body: JSON.generate(id: "synthetic-archived-receipt"), headers: "")
+      }) do
+        result = send_attempt(JSON.generate(to: @recipient.email))
+        Settlement.new(clock: -> { @now }).call(result.attempt, result.response)
+      end
+      assert_equal "accepted", @delivery.reload.state
+      assert_equal "synthetic-archived-receipt", @delivery.provider_id
+      assert_equal "cancelled", @occurrence.reload.state
+    ensure
+      PendingSchoolMailAcceptance.where(school_id: @school.id).delete_all
+      SchoolMailDelivery.where(school_id: @school.id).delete_all
     end
 
     private

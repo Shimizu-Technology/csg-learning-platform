@@ -13,6 +13,7 @@ vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.f
 vi.mock('../../lib/api', () => ({ api: {
   getCohort: async () => ({ data: { cohort: { id: 4, name: 'Cohort', status: 'active', modules: [], students: [], curriculum_name: 'Python', features: state.features } } }),
   getCohortEmailHistory: vi.fn(async () => ({ data: null, error: "Unavailable", status: 403 })),
+  getCohortEmailAttention: vi.fn(async () => ({ data: { actionable: false, paused_at: null, items: [] }, error: null })),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
   getCohortQuietWindow: async () => ({ data: { time_zone: 'America/Chicago', quiet_window: null } }),
   getFeatureSettings: async () => ({ data: { defaults: { voice_dictation: true }, features: { voice_dictation: false } } }),

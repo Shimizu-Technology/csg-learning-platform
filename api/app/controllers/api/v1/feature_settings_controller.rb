@@ -65,8 +65,9 @@ module Api
         end
         AttendanceSettings.validate!(attendance)
         result = SchoolSetting.transaction do
+          School.lock("FOR NO KEY UPDATE").find(context.school_id) if context && !cohort && cohort_email_requested
           record = cohort || SchoolSetting.find_or_create_for_context!(context)
-          record.with_lock do
+          record.with_lock(cohort_email_requested ? "FOR NO KEY UPDATE" : "FOR UPDATE") do
             school = cohort ? settings_for_payload : record
             before = payload(school)
             if cohort && features["voice_dictation"] == true && !before[:defaults]["voice_dictation"]
@@ -92,10 +93,13 @@ module Api
               end
               if cohort_email_requested
                 CohortEmails::Gate.validate_switch_change!(cohort_email_enabled, context: context, setting: record, actor: current_user)
+                raise SchoolContext::Denied unless context.memberships.active.where(role: "admin")
+                  .joins(:user).merge(User.not_archived).exists?(id: context.membership_id, user_id: current_user.id)
                 stored[cohort_email_switch] = cohort_email_enabled
               end
               record.features = stored.merge(attendance).compact
               record.update!(public_catalog_mode: mode)
+              CohortEmails::SchoolDisableHandler.after_settings_write!(record, actor: current_user) if cohort_email_requested
             end
             after = payload(school)
             history = audit_scope(context)

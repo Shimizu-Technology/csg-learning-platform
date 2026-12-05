@@ -113,11 +113,12 @@ function TemplateVersion({ version, phases, current }: { version: Template; phas
   )
 }
 
-export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTemplateAdopted }: {
+export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTemplateAdopted, onApproved }: {
   cohortId: number
   canEdit: boolean
   refreshKey?: number
   onTemplateAdopted?: () => void
+  onApproved?: () => void
 }) {
   const [timeline, setTimeline] = useState<Timeline | null>(null)
   const [load, setLoad] = useState(0)
@@ -177,6 +178,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
       setNotice({ message: 'Template adopted. Review the updated timeline before approving.' })
       onTemplateAdopted?.()
     } else {
+      onApproved?.()
       const revision = result.data.last_approval?.revision
       if (revision !== undefined) setNotice({ message: `Revision ${revision} approved.`, approvedRevision: revision })
     }

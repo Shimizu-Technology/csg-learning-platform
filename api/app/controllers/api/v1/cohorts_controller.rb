@@ -188,6 +188,7 @@ module Api
             return render json: { errors: @cohort.setup_readiness(context: current_school_context).filter_map { |key, ready| "Needed: #{key.to_s.humanize}" unless ready } }, status: :unprocessable_entity
           end
           if @cohort.save
+            reconcile_cohort_email_lifecycle!
             render json: { cohort: cohort_detail_json }
           else
             render json: { errors: @cohort.errors.full_messages }, status: :unprocessable_entity
@@ -333,6 +334,17 @@ module Api
 
       private
 
+      def reconcile_cohort_email_lifecycle!
+        return unless current_school_context && CohortEmailAttentionItem.table_exists?
+
+        lifecycle = CohortEmails::CohortLifecycleHandler.new(@cohort)
+        if @cohort.saved_change_to_status? && @cohort.archived?
+          lifecycle.stop!("cohort_archived")
+        elsif @cohort.saved_change_to_course_delivery? && !@cohort.archived?
+          lifecycle.review_schedule!
+        end
+      end
+
       def staff_cohort_scope
         @staff_cohort_scope ||= StaffCohortScope.new(current_user)
       end
@@ -399,7 +411,7 @@ module Api
       # content_moved (409) rather than save a form built for the old one.
       def lock_cohort_for_update!
         curriculum_ids = []
-        if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled]).any?
+        if (cohort_params.keys & %w[curriculum_id status public_checkout_enabled course_delivery]).any?
           requested = Integer(cohort_params[:curriculum_id].to_s, 10, exception: false)
           curriculum_ids = [ @cohort.curriculum_id, requested ].compact.uniq.sort
           curricula = current_school_context ? current_school_context.scope(Curriculum) : Curriculum.all
