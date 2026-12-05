@@ -5374,8 +5374,7 @@ api/v1/cohort_email_schedules#show:
     - "GET /api/v1/cohorts/:cohort_id/email_timeline(.:format)"
   tests: ["test/integration/cohort_email_schedules_test.rb"]
   reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
+    - *school_email_clerk_attach_subject
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user

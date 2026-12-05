@@ -153,7 +153,10 @@ module CohortEmails
         progress_modules: @bindings.dig(rules.dig("progress_scope", "phase_key"), "progress_module_ids"),
         bound_session: session && [ session.id, session.starts_at, session.ends_at ]
       }
-      snapshot = inputs.except(:fields).merge(sequence_entry_key: key, name: template.name, template_version: template.version, material_digest: digest(inputs))
+      snapshot = inputs.except(:fields).merge(sequence_entry_key: key, name: template.name, template_key: template.template_key,
+        template_version: template.version, material_digest: digest(inputs),
+        message_digest: digest([ template.subject, template.body, signer_inputs, inputs[:fields],
+          rules.slice("category", "fields", "signer_role_key", "variants") ]))
       {
         key: key, template: template_data(template, compare: @admin), newer_template: newer_template(template),
         audience: estimate, trigger: trigger, cutoff: cutoff, date: target, recipient_local: recipient_local,
@@ -278,10 +281,10 @@ module CohortEmails
       (old.keys | current.keys).filter_map do |key|
         before = old[key]
         entry = current[key]
-        next if before&.fetch("material_digest", nil) == entry&.dig(:snapshot, :material_digest)
+        next if before && entry && before["material_digest"] == entry.dig(:snapshot, :material_digest)
 
         kind = entry ? (before ? "changed" : "added") : "removed"
-        { key: key, name: entry&.dig(:template, :name) || before.fetch("name"), kind: kind,
+        { key: key, name: entry&.dig(:template, :name) || before&.fetch("name") || key, kind: kind,
           previous_date: before&.fetch("target_date", nil), date: entry&.dig(:date),
           previous_version: before&.fetch("template_version", nil), version: entry&.dig(:template, :version) }
       end

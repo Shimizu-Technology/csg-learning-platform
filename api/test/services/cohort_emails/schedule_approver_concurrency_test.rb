@@ -34,6 +34,8 @@ class CohortEmails::ScheduleApproverConcurrencyTest < ActiveSupport::TestCase
   teardown do
     finish_test_threads(@threads)
     if @school
+      CohortEmailRecipientDelivery.where(school_id: @school.id).delete_all
+      CohortEmailOccurrence.where(school_id: @school.id).delete_all
       CohortEmailScheduleRevision.where(school_id: @school.id).delete_all
       CohortEmailConfiguration.where(school_id: @school.id).delete_all
       CohortEmailTemplateVersion.where(school_id: @school.id).delete_all
@@ -73,7 +75,42 @@ class CohortEmails::ScheduleApproverConcurrencyTest < ActiveSupport::TestCase
     assert_equal "user", audit.actor_kind
   end
 
+  test "overlapping reapprovals revise one existing occurrence and delivery once" do
+    assert_equal "ok", submit(fingerprint)
+    revision = CohortEmailScheduleRevision.active.where(cohort_id: @cohort.id).sole
+    occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: revision,
+      template_version: @template, template_key: "welcome", sequence_entry_key: "welcome", occurrence_key: "entry:welcome",
+      source_kind: "fixed_schedule", source_key: "welcome", activation_version: revision.activation_version, state: "active",
+      anchor_date: @cohort.start_date, scheduled_at: Time.utc(2027, 3, 14, 10))
+    delivery = CohortEmailRecipientDelivery.create!(school: @school, occurrence:, recipient_user: @actor,
+      recipient_key: "v1:#{"a" * 64}", state: "planned", next_eligible_at: Time.utc(2027, 3, 15))
+    @cohort.update!(start_date: @cohort.start_date + 1)
+    reviewed = fingerprint
+    threads = @school.with_lock("FOR NO KEY UPDATE") do
+      [ in_thread { submit(reviewed) }, in_thread { submit(reviewed) } ].each do |thread|
+        wait_until_blocked_or_done(thread)
+        assert thread.alive?
+      end
+    end
+
+    results = threads.map { |thread| Timeout.timeout(30) { thread.value } }
+    assert_equal [ "draft_changed", "ok" ], results.sort
+    current = CohortEmailScheduleRevision.active.where(cohort_id: @cohort.id).sole
+    assert_equal 2, current.revision
+    assert_equal revision.epoch_first_approval_seq, current.epoch_first_approval_seq
+    assert_equal current.id, occurrence.reload.schedule_revision_id
+    assert_equal "entry:welcome", occurrence.occurrence_key
+    assert_equal @cohort.start_date, occurrence.anchor_date
+    assert_equal delivery.id, CohortEmailRecipientDelivery.where(occurrence_id: occurrence.id).sole.id
+    assert_equal "v1:#{"a" * 64}", delivery.reload.recipient_key
+    assert_equal Time.utc(2027, 3, 16), delivery.next_eligible_at
+  end
+
   private
+
+  def fingerprint
+    CohortEmails::TimelineBuilder.new(@cohort, school: @school, setting: @setting, context: @context, admin: true).fingerprint
+  end
 
   def submit(fingerprint)
     approver = CohortEmails::ScheduleApprover.new(@cohort.id, actor: @actor, context: @context)

@@ -12,7 +12,7 @@ module CohortEmails
     def warnings(target, cutoff, learners, staff_count:, recipient_local:, session_at:)
       return [] unless target
 
-      zones = learners.map { |recipient| zone_for(recipient, recipient_local) }.tally
+      zones = learners.map { |recipient| zone_for(recipient.enrollment.user.time_zone, recipient_local) }.tally
       zones[@school_zone] = zones.fetch(@school_zone, 0) + staff_count if staff_count.positive?
       zones[@school_zone] = 0 if zones.empty?
       school_tick = first_tick(target, cutoff, @school_zone) if session_at && recipient_local
@@ -36,22 +36,20 @@ module CohortEmails
       end
     end
 
-    private
+    def zone_for(zone_id, recipient_local)
+      return @school_zone unless recipient_local && zone_id.present?
 
-    def zone_for(recipient, recipient_local)
-      id = recipient.enrollment.user.time_zone
-      return @school_zone unless recipient_local && id.present?
-
-      TZInfo::Timezone.get(id)
+      TZInfo::Timezone.get(zone_id)
     rescue TZInfo::InvalidTimezoneIdentifier
       @school_zone
     end
 
-    def first_tick(target, cutoff, zone)
+    def first_tick(target, cutoff, zone, not_before: nil)
       noon = Time.utc(target.year, target.month, target.day, 12)
-      # Search actual UTC ticks starting before the earliest possible local
-      # target. Two weeks covers a whole weekday and quiet-window cycle plus DST.
-      ((noon - 2.days).to_i..(noon + 15.days).to_i).step(3600) do |seconds|
+      # Two weeks covers a whole weekday and quiet-window cycle plus DST.
+      start = [ noon - 2.days, not_before ].compact.max
+      first_hour = (start.to_r / 3600).ceil * 3600
+      (first_hour..(start + 17.days).to_i).step(3600) do |seconds|
         tick = Time.at(seconds).utc
         local = zone.to_local(tick)
         next if local.to_date < target
@@ -59,12 +57,34 @@ module CohortEmails
 
         minute = local.hour * 60 + local.min
         next unless @window.fetch("weekdays").include?(TemplateRules::WEEKDAYS[local.to_date.cwday - 1])
-        next unless (@window.fetch("start_minute")...@window.fetch("end_minute")).cover?(minute)
+        next unless window_minutes.cover?(minute) || spring_gap_slot?(tick, zone, local)
         next if @quiet&.quiet?(tick)
 
         return tick
       end
       nil
+    end
+
+    private
+
+    def window_minutes
+      @window_minutes ||= @window.fetch("start_minute")...@window.fetch("end_minute")
+    end
+
+    def spring_gap_slot?(tick, zone, local)
+      before = zone.period_for_utc(tick - 1.hour).observed_utc_offset
+      return false unless local.utc_offset > before
+
+      transition = zone.transitions_up_to(tick + 1.second, tick - 1.hour + 1.second).last
+      return false unless transition
+
+      instant = transition.at.to_time
+      skipped_start = (instant + before).utc
+      skipped_end = (instant + local.utc_offset).utc
+      return false unless skipped_start.to_date == local.to_date && skipped_end.to_date == local.to_date
+
+      (skipped_start.hour * 60 + skipped_start.min) <= window_minutes.begin &&
+        window_minutes.end <= (skipped_end.hour * 60 + skipped_end.min)
     end
   end
 end
