@@ -73,6 +73,19 @@ class UserHardDeleteTest < ActiveSupport::TestCase
         template_key: "one_off", occurrence_key: "manual:request", source_kind: "manual", source_key: "request",
         activation_version: 1, state: "planned")
     },
+    "cohort_email_recipient_deliveries.recipient_user_id" => lambda { |invite|
+      cohort = cohort_email_history_cohort
+      occurrence = CohortEmailOccurrence.create!(school_id: cohort.school_id, cohort: cohort,
+        template_key: "one_off", occurrence_key: "manual:request", source_kind: "manual", source_key: "request",
+        activation_version: 1, state: "planned")
+      CohortEmailRecipientDelivery.create!(school_id: cohort.school_id, occurrence: occurrence, recipient_user: invite,
+        recipient_key: "v1:#{"a" * 64}", state: "planned")
+    },
+    "cohort_email_attention_items.resolved_by_id" => lambda { |invite|
+      cohort = cohort_email_history_cohort
+      CohortEmailAttentionItem.create!(school_id: cohort.school_id, cohort: cohort, dedupe_key: "reapproval_required:cohort",
+        reason_code: "reapproval_required", resolved_by: invite, resolved_at: Time.current, resolution_code: "reapproved")
+    },
     "cohort_email_role_assignments.staff_user_id" => lambda { |invite|
       school = School.create!(name: "Signer School", slug: "signer-school", time_zone: "UTC")
       curriculum = Curriculum.create!(school_id: school.id, name: "Signer curriculum")

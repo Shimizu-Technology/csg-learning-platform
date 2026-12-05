@@ -10656,7 +10656,11 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["LearningSkipDatesApplyRequest"];
+                };
+            };
             responses: {
                 /** @description LearningSkipDatesApplyResponse */
                 200: {
@@ -10667,13 +10671,13 @@ export interface paths {
                         "application/json": components["schemas"]["LearningSkipDatesApplyResponse"];
                     };
                 };
-                /** @description LearningSkipDatesStaleError */
+                /** @description The preview is stale and must be rerun, or another schedule write is in progress and the request can be retried. Neither conflict publishes changes. */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["LearningSkipDatesStaleError"];
+                        "application/json": components["schemas"]["LearningSkipDatesApplyConflict"];
                     };
                 };
                 /** @description LearningSkipDatesValidationError */
@@ -10698,7 +10702,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview the schedule impact, conflicts, and deadline-shortening warnings of adding or removing learning skip dates. */
+        /**
+         * Preview the schedule impact, conflicts, and deadline-shortening warnings of adding or removing learning skip dates.
+         * @description Modules are sequenced by their first nominal teaching slot. Curriculum position and then module ID break ties. Modules whose nominal dates overlap may continue to overlap as long as their distinct starts stay in order.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -10706,7 +10713,11 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["LearningSkipDatesPreviewRequest"];
+                };
+            };
             responses: {
                 /** @description LearningSkipDatesPreviewResponse */
                 200: {
@@ -18322,9 +18333,45 @@ export interface components {
             conflicts: components["schemas"]["LearningSkipDateConflict"][];
             shortening_warnings: components["schemas"]["LearningSkipDateShorteningWarning"][];
         };
+        LearningSkipDatesPreviewRequest: {
+            /** @description Omit for a school-wide review. A cohort request can edit only that cohort's dates. */
+            cohort_id?: number | null;
+            add?: {
+                /**
+                 * Format: date
+                 * @description Calendar date in the school's time zone.
+                 */
+                skip_on: string;
+                label?: string | null;
+                /** @description Inherits the requested cohort when set at the top level. Otherwise omit for a school holiday. */
+                cohort_id?: number | null;
+            }[];
+            /** @description IDs of scheduled skip dates to remove within the requested scope. */
+            remove_ids?: number[];
+        };
+        LearningSkipDatesApplyRequest: components["schemas"]["LearningSkipDatesPreviewRequest"] & {
+            /** @description Fingerprint from the preview of this exact batch. */
+            fingerprint: string;
+            /**
+             * Format: date
+             * @description School-local cutoff date returned by the preview.
+             */
+            cutoff_date?: string;
+            /** @default false */
+            confirm_conflicts: boolean;
+            /** @default false */
+            confirm_shortening: boolean;
+        };
+        LearningSkipDatesApplyConflict: components["schemas"]["LearningSkipDatesStaleError"] | components["schemas"]["LearningSkipDatesBusyError"];
+        LearningSkipDatesBusyError: {
+            error: string;
+            /** @constant */
+            code: "busy";
+        };
         LearningSkipDatesStaleError: {
             error: string;
-            code: string;
+            /** @constant */
+            code: "stale_preview";
             preview?: components["schemas"]["LearningSkipDatesPreviewResponse"];
         };
         LearningSkipDatesValidationError: {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, CalendarOff, CheckCircle2, Eye, Lock, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import type {
@@ -110,7 +110,12 @@ function CohortProjectionCard({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-semibold text-ink">
-                    <RecordLink record={{ type: 'module', id: mod.module_id }} variant="plain">
+                    <RecordLink
+                      record={{ type: 'module', id: mod.module_id, cohortId: cohort.cohort_id }}
+                      variant="plain"
+                      className="min-w-11 sm:min-w-0"
+                      touchTarget
+                    >
                       {mod.module_name}
                     </RecordLink>
                   </p>
@@ -146,8 +151,18 @@ function CohortProjectionCard({
                           <div className="min-w-0">
                             <span className="font-semibold text-ink">Day {slot.release_day + 1}</span>
                             {slotLessons.length > 0 && (
-                              <span className="ml-2 text-ink-secondary">
-                                {slotLessons.map((l) => l.title).join(', ')}
+                              <span className="ml-2 inline-flex flex-wrap items-center gap-x-2 text-ink-secondary">
+                                {slotLessons.map((lesson) => (
+                                  <RecordLink
+                                    key={lesson.lesson_id}
+                                    record={{ type: 'lesson', id: lesson.lesson_id, cohortId: cohort.cohort_id }}
+                                    variant="plain"
+                                    className="min-w-11 sm:min-w-0"
+                                    touchTarget
+                                  >
+                                    {lesson.title}
+                                  </RecordLink>
+                                ))}
                               </span>
                             )}
                           </div>
@@ -212,6 +227,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
   const [stagedRemoveIds, setStagedRemoveIds] = useState<number[]>([])
 
   const [preview, setPreview] = useState<LearningSkipDatesPreviewResponse | null>(null)
+  const previewRequest = useRef(0)
   const [previewing, setPreviewing] = useState(false)
   const [applying, setApplying] = useState(false)
   const [staleNotice, setStaleNotice] = useState<string | null>(null)
@@ -236,6 +252,8 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
   }, [load])
 
   const resetPreview = () => {
+    previewRequest.current += 1
+    setPreviewing(false)
     setPreview(null)
     setStaleNotice(null)
     setConfirmConflicts(false)
@@ -298,12 +316,11 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
   }
 
   async function runPreview() {
+    resetPreview()
+    const request = previewRequest.current
     setPreviewing(true)
     setError(null)
     setStatusMessage(null)
-    setStaleNotice(null)
-    setConfirmConflicts(false)
-    setConfirmShortening(false)
 
     const result = await api.previewLearningSkipDates({
       cohort_id: cohortId ?? null,
@@ -311,6 +328,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
       remove_ids: stagedRemoveIds,
     })
 
+    if (request !== previewRequest.current) return
     setPreviewing(false)
     if (result.data) {
       setPreview(result.data)
@@ -322,6 +340,8 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
 
   async function applyChanges() {
     if (!preview) return
+    const submittedAdds = stagedAdds
+    const submittedRemovals = new Set(stagedRemoveIds)
     setApplying(true)
     setError(null)
     setStatusMessage(null)
@@ -329,7 +349,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
 
     const result = await api.applyLearningSkipDates({
       cohort_id: cohortId ?? null,
-      add: stagedAdds.map(({ skip_on, label, cohort_id }) => ({ skip_on, label, cohort_id })),
+      add: submittedAdds.map(({ skip_on, label, cohort_id }) => ({ skip_on, label, cohort_id })),
       remove_ids: stagedRemoveIds,
       fingerprint: preview.fingerprint,
       cutoff_date: preview.cutoff_date,
@@ -347,8 +367,8 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
         skip_dates: result.data.skip_dates,
         cohorts: result.data.cohorts,
       })
-      setStagedAdds([])
-      setStagedRemoveIds([])
+      setStagedAdds((current) => current.filter((item) => !submittedAdds.includes(item)))
+      setStagedRemoveIds((current) => current.filter((id) => !submittedRemovals.has(id)))
       resetPreview()
       setStatusMessage(
         `Applied skip dates and published ${result.data.applied_adjustments_count} schedule update${result.data.applied_adjustments_count === 1 ? '' : 's'}.`,
@@ -356,11 +376,9 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
       return
     }
 
-    if (result.errorCode === 'stale_preview' && result.errorPreview) {
-      setPreview(result.errorPreview)
-      setConfirmConflicts(false)
-      setConfirmShortening(false)
-      setStaleNotice(result.error || 'Schedule dates changed during review. Review the refreshed preview and apply again.')
+    if (result.errorCode === 'stale_preview') {
+      resetPreview()
+      setStaleNotice('The schedule changed during review. Preview your batch again before applying.')
       return
     }
 
@@ -546,7 +564,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
               )}
 
               <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-3">
-                <Button disabled={previewing} onClick={() => void runPreview()}>
+                <Button disabled={previewing || applying} onClick={() => void runPreview()}>
                   <Eye className="h-4 w-4" aria-hidden="true" />
                   {previewing
                     ? 'Calculating impact…'
@@ -560,6 +578,12 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
                   </Button>
                 )}
               </div>
+            </div>
+          )}
+
+          {staleNotice && (
+            <div role="alert" className="rounded-xl border border-warning-line bg-warning-soft p-3.5 text-sm text-warning-ink">
+              {staleNotice}
             </div>
           )}
 
@@ -582,12 +606,6 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
                   )}
                 </div>
               </div>
-
-              {staleNotice && (
-                <div role="alert" className="rounded-xl border border-warning-line bg-warning-soft p-3.5 text-sm text-warning-ink">
-                  <strong>Preview refreshed:</strong> {staleNotice}
-                </div>
-              )}
 
               {preview.conflicts.length > 0 && (
                 <div

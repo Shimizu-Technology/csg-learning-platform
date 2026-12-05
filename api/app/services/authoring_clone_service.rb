@@ -99,6 +99,7 @@ class AuthoringCloneService
       when "cohort"
         # Also blocks child-config FK inserts while its shape is copied.
         source.lock!("FOR UPDATE")
+        ensure_cohort_dates_can_rebase!(source)
         clone_cohort(source)
       end
       AuthoringClone.create!(
@@ -175,12 +176,21 @@ class AuthoringCloneService
       raise Conflict, "The source moved to another curriculum. Reload and try again."
     end
 
+    ensure_cohort_dates_can_rebase!(source)
     record, issues = RunningCohortCopy.new(source: source, actor: @user, attributes: @attributes, context: @context).call
     AuthoringClone.create!(
       user: @user, school_id: @context.school_id, client_request_id: request_id, fingerprint: fingerprint,
       record_type: "Cohort", record_id: record.id, definition_map: { chat_issues: issues }
     )
     Result.new(record: record, replayed: false, chat_issues: issues)
+  end
+
+  def ensure_cohort_dates_can_rebase!(source)
+    # A new cohort has a new calendar. Published dates and their skip-date
+    # causes describe the source cohort, including any frozen history.
+    if source.cohort_learning_date_adjustments.exists?
+      raise Invalid, "This cohort has published learning date adjustments. Its schedule cannot be copied to new dates."
+    end
   end
 
   def canonical_options(value)

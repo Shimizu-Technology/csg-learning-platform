@@ -21,7 +21,7 @@ module Api
       def preview
         render json: batch_service.preview(
           cohort_id: params[:cohort_id],
-          add: params[:add],
+          add: addition_params,
           remove_ids: params[:remove_ids]
         )
       rescue LearningSkipDateBatchService::Error => e
@@ -32,7 +32,7 @@ module Api
       def update
         result = batch_service.apply!(
           cohort_id: params[:cohort_id],
-          add: params[:add],
+          add: addition_params,
           remove_ids: params[:remove_ids],
           fingerprint: params[:fingerprint],
           cutoff_date: params[:cutoff_date],
@@ -42,7 +42,7 @@ module Api
         ) { |&attempt| with_school_admin_write(&attempt) }
         render json: result
       rescue LearningSkipDateBatchService::StalePreviewError => e
-        render json: { error: e.message, code: e.code, preview: e.preview }, status: :conflict
+        render json: { error: e.message, code: e.code, preview: e.preview }.compact, status: :conflict
       rescue LearningSkipDateBatchService::Error => e
         render_service_error(e)
       rescue ActiveRecord::RecordNotUnique
@@ -53,6 +53,16 @@ module Api
       end
 
       private
+
+      def addition_params
+        if request.media_type == "application/json" && request.raw_post.present?
+          body = ActiveSupport::JSON.decode(request.raw_post)
+          # Rails strips null array entries. Validate the original JSON batch.
+          return body["add"] if body.is_a?(Hash) && body.key?("add")
+        end
+
+        params[:add]
+      end
 
       def require_activated_school!
         return if current_school_context.present?

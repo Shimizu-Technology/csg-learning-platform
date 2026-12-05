@@ -10302,6 +10302,16 @@
       },
       "patch": {
         "summary": "Apply reviewed school holiday and cohort skip-date changes under lock after verifying the preview fingerprint.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LearningSkipDatesApplyRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "LearningSkipDatesApplyResponse",
@@ -10314,11 +10324,11 @@
             }
           },
           "409": {
-            "description": "LearningSkipDatesStaleError",
+            "description": "The preview is stale and must be rerun, or another schedule write is in progress and the request can be retried. Neither conflict publishes changes.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LearningSkipDatesStaleError"
+                  "$ref": "#/components/schemas/LearningSkipDatesApplyConflict"
                 }
               }
             }
@@ -10339,6 +10349,16 @@
     "/api/v1/learning_skip_dates/preview": {
       "post": {
         "summary": "Preview the schedule impact, conflicts, and deadline-shortening warnings of adding or removing learning skip dates.",
+        "description": "Modules are sequenced by their first nominal teaching slot. Curriculum position and then module ID break ties. Modules whose nominal dates overlap may continue to overlap as long as their distinct starts stay in order.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LearningSkipDatesPreviewRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "LearningSkipDatesPreviewResponse",
@@ -44309,6 +44329,67 @@
           }
         }
       },
+      "LearningSkipDatesPreviewRequest": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "Omit for a school-wide review. A cohort request can edit only that cohort's dates."
+          },
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["skip_on"],
+              "properties": {
+                "skip_on": { "type": "string", "format": "date", "description": "Calendar date in the school's time zone." },
+                "label": { "type": ["string", "null"], "maxLength": 120 },
+                "cohort_id": {
+                  "type": ["integer", "null"],
+                  "minimum": 1,
+                  "description": "Inherits the requested cohort when set at the top level. Otherwise omit for a school holiday."
+                }
+              }
+            }
+          },
+          "remove_ids": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 },
+            "description": "IDs of scheduled skip dates to remove within the requested scope."
+          }
+        }
+      },
+      "LearningSkipDatesApplyRequest": {
+        "allOf": [
+          { "$ref": "#/components/schemas/LearningSkipDatesPreviewRequest" },
+          {
+            "type": "object",
+            "required": ["fingerprint"],
+            "properties": {
+              "fingerprint": { "type": "string", "description": "Fingerprint from the preview of this exact batch." },
+              "cutoff_date": { "type": "string", "format": "date", "description": "School-local cutoff date returned by the preview." },
+              "confirm_conflicts": { "type": "boolean", "default": false },
+              "confirm_shortening": { "type": "boolean", "default": false }
+            }
+          }
+        ]
+      },
+      "LearningSkipDatesApplyConflict": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/LearningSkipDatesStaleError" },
+          { "$ref": "#/components/schemas/LearningSkipDatesBusyError" }
+        ]
+      },
+      "LearningSkipDatesBusyError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error", "code"],
+        "properties": {
+          "error": { "type": "string" },
+          "code": { "type": "string", "const": "busy" }
+        }
+      },
       "LearningSkipDatesStaleError": {
         "type": "object",
         "additionalProperties": false,
@@ -44321,7 +44402,8 @@
             "type": "string"
           },
           "code": {
-            "type": "string"
+            "type": "string",
+            "const": "stale_preview"
           },
           "preview": {
             "$ref": "#/components/schemas/LearningSkipDatesPreviewResponse"
