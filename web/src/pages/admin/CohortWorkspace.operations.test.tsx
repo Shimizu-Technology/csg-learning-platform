@@ -299,3 +299,47 @@ it.each([true, false])('mounts disabled-school history on Communication only for
     state.features = {}
   }
 })
+
+it.each([200, 403])('retries a transient email history error without mounting history before authorization (%s)', async (status) => {
+  state.admin = true
+  state.role = 'admin'
+  state.schoolSlug = 'example-school'
+  state.features = { class_channels: false, announcements: false, cohort_emails: false }
+  const history = vi.mocked(api.getCohortEmailHistory)
+  const allowed = status === 200
+  history.mockClear()
+  history.mockResolvedValue(allowed
+    ? { data: { deliveries: [], next_cursor: null }, error: null }
+    : { data: null, error: 'Unavailable', status })
+  history.mockResolvedValueOnce({ data: null, error: 'Temporarily unavailable', status: 503 })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=communication'],
+  })
+
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(history).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('section[aria-labelledby="cohort-email-history-load-error"] [role="alert"]')?.textContent)
+      .toContain('Could not load cohort email history.')
+    expect(container.querySelector('#cohort-email-history')).toBeNull()
+
+    const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Retry email history')
+    expect(retry).toBeDefined()
+    await act(async () => retry?.click())
+
+    expect(history).toHaveBeenCalledTimes(allowed ? 3 : 2)
+    expect(Boolean(container.querySelector('#cohort-email-history'))).toBe(allowed)
+    expect(container.textContent).not.toContain('Retry email history')
+    expect(container.querySelector('nav[aria-label="Cohort sections"] [aria-current="page"]')?.textContent)
+      .toBe(allowed ? 'Communication' : 'Overview')
+  } finally {
+    await act(async () => root.unmount())
+    history.mockResolvedValue({ data: null, error: 'Unavailable', status: 403 })
+    state.admin = false
+    state.role = undefined
+    state.schoolSlug = undefined
+    state.features = {}
+  }
+})

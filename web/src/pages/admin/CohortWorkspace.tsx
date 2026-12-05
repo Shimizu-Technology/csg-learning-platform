@@ -60,6 +60,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     enabled,
     cohortEmailEnabled,
     showCohortEmailHistory,
+    retryCohortEmailHistory,
     scheduleSetupEnabled,
     calendarEnabled,
     scheduleContentEnabled,
@@ -328,6 +329,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
             announcements={enabled('announcements')}
             cohortEmailEnabled={cohortEmailEnabled}
             showCohortEmailHistory={showCohortEmailHistory}
+            retryCohortEmailHistory={retryCohortEmailHistory}
             canConfigureEmail={Boolean(user?.is_admin)}
             canManageEmailSigners={Boolean(user?.is_admin || user?.is_platform_owner)}
           />
