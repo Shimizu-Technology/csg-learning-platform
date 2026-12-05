@@ -177,10 +177,29 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     plan = response.parsed_body.fetch("personal_plan")
     assert_equal [ { "lesson_id" => @redo.id, "title" => @redo.title, "required" => false, "reason" => "Covered in class" } ], plan["requirement_changes"]
     assert_equal "Loops first", plan["milestones"].first["title"]
-    modules_json = response.parsed_body.fetch("modules")
-    assert_equal [ 0, 14 ], modules_json.map { |mod| mod["day_offset"] }
-    assert_equal [ 1, 1, 1, 2, 2 ], modules_json.first["lessons"].map { |item| item["week_number"] }
-    assert_equal [ 3 ], modules_json.second["lessons"].map { |item| item["week_number"] }
+
+    # Staff course outline with include_unassigned=true keeps unassigned lessons in true course order and week groups
+    # without inflating counts or exposing them to students or unassigned instructors.
+    unassigned_mod = @curriculum.modules.create!(name: "Unassigned Module", position: 2, day_offset: 21, schedule_days: "weekdays")
+    unassigned_lesson = lesson(unassigned_mod, "Unassigned Week 4 Lesson", 0, 0, :work)
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id, include_unassigned: "true" }, headers: headers(@teacher)
+    assert_response :success
+    full_outline = response.parsed_body.fetch("outline")
+    assert_equal [ "Foundations", "The DOM", "Unassigned Module" ], full_outline["modules"].map { |mod| mod["name"] }
+    week4_group = full_outline["modules"].third["groups"].sole
+    assert_equal "Week 4", week4_group["label"]
+    assert_equal [ [ unassigned_lesson.id, false ] ], week4_group["lessons"].map { |item| [ item["id"], item["assigned"] ] }
+    assert_equal({ "completed_lessons" => 2, "total_lessons" => 5 }, full_outline["counts"], "unassigned lessons do not change counts")
+
+    # Students cannot opt into unassigned lessons via include_unassigned=true.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, include_unassigned: "true" }, headers: headers(@student)
+    assert_response :success
+    student_lesson_ids = response.parsed_body.dig("outline", "modules").flat_map { |mod| mod["groups"].flat_map { |g| g["lessons"].map { |l| l["id"] } } }
+    refute_includes student_lesson_ids, unassigned_lesson.id
+
+    # Unassigned instructor is forbidden even with include_unassigned=true.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id, include_unassigned: "true" }, headers: headers(outsider)
+    assert_response :forbidden
 
     # Enrollment-scoped student preview returns this student's block completion, submissions, and locks without staff solutions.
     @redo.content_blocks.last.update!(solution: "SECRET_REDO_SOLUTION")
@@ -201,6 +220,16 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal [], response.parsed_body.dig("lesson", "content_blocks")
     assert_equal "upcoming", response.parsed_body.dig("lesson", "learner_status")
+
+    # Dropped or expired enrollment hides content blocks in enrollment-scoped preview (matches Enrollment.with_read_access).
+    @enrollment.update_column(:status, Enrollment.statuses.fetch("dropped"))
+    begin
+      get "/api/v1/lessons/#{@redo.id}", params: { cohort_id: @cohort.id, view: "student", student_id: @student.id }, headers: headers(@teacher)
+      assert_response :success
+      assert_equal [], response.parsed_body.dig("lesson", "content_blocks")
+    ensure
+      @enrollment.update_column(:status, Enrollment.statuses.fetch("active"))
+    end
 
     # Non-enrolled student_id returns 404.
     unenrolled = person("stranger", :student)
@@ -229,6 +258,7 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
   test "staff curriculum reads stay flat at 220 lessons" do
     paths = {
       outline: [ "/api/v1/course_outline", { student_id: @student.id } ],
+      outline_full: [ "/api/v1/course_outline", { student_id: @student.id, include_unassigned: "true" } ],
       progress: [ "/api/v1/progress/student/#{@student.id}", {} ],
       submissions: [ "/api/v1/submissions", { user_id: @student.id } ],
       videos: [ "/api/v1/watch_progress/student/#{@student.id}/lesson_videos", {} ]

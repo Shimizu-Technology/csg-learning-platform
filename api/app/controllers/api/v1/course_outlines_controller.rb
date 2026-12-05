@@ -27,7 +27,8 @@ module Api
         return if performed?
         return render(json: { error: "No enrollment to show" }, status: :not_found) unless enrollment
 
-        render json: { outline: CourseOutline.new(enrollment).call }
+        include_unassigned = current_school_staff? && ActiveModel::Type::Boolean.new.cast(params[:include_unassigned])
+        render json: { outline: CourseOutline.new(enrollment, include_unassigned: include_unassigned, context: current_school_context).call }
       end
 
       private

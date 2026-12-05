@@ -303,7 +303,7 @@ export function buildStudentCurriculumModel(params: {
     const milestones = milestonesByLessonId.get(id) ?? []
     const milestoneDue = milestones.find((item) => item.dueOn)?.dueOn ?? null
     const windowClose = outlineLesson?.submission_window?.submissions_close_at ?? progressLesson?.submission_window?.submissions_close_at ?? null
-    const dueOn = milestoneDue ?? outlineLesson?.due_on ?? (windowClose ? windowClose.slice(0, 10) : null)
+    const dueOn = milestoneDue ?? outlineLesson?.due_on ?? windowClose
 
     const hasFeedback = !isBlankFeedback(latestSubmission?.feedback)
 
@@ -323,7 +323,7 @@ export function buildStudentCurriculumModel(params: {
       week,
       lessonType: progressLesson?.lesson_type ?? outlineLesson?.kind ?? 'lesson',
       kind: outlineLesson?.kind ?? null,
-      assigned: progressLesson?.assigned ?? true,
+      assigned: outlineLesson?.assigned ?? progressLesson?.assigned ?? true,
       available: outlineLesson?.available ?? progressLesson?.available ?? false,
       opensOn: outlineLesson?.opens_on ?? progressLesson?.unlock_date ?? null,
       required: outlineLesson?.required ?? progressLesson?.required ?? true,
@@ -393,6 +393,8 @@ export function buildStudentCurriculumModel(params: {
     }
   }
 
+  const outlineModuleById = new Map(outline ? outline.modules.map((mod) => [mod.id, mod]) : [])
+
   // Compute true course-order modules and lessons from progress.modules (sorted by module
   // position; lessons ordered by release_day, position, id). Fall back to outline.modules
   // only if progress.modules has no entries.
@@ -411,15 +413,63 @@ export function buildStudentCurriculumModel(params: {
     })
     if (!orderedLessons.length) continue
 
-    // Infer a module's day offset if the API payload did not include day_offset or week_number.
-    let inferredDayOffset = progressMod.day_offset ?? null
-    if (inferredDayOffset === null) {
-      for (const lesson of orderedLessons) {
-        const outlineEntry = outlineLessonById.get(lesson.id)
-        if (outlineEntry?.week) {
-          inferredDayOffset = (outlineEntry.week - 1) * 7 - Math.floor(lesson.release_day / 7) * 7
-          break
+    const outlineMod = outlineModuleById.get(progressMod.id)
+    const outlineModLessonIds = outlineMod
+      ? new Set(outlineMod.groups.flatMap((group) => group.lessons.map((lesson) => lesson.id)))
+      : null
+    const outlineCoversModule = Boolean(
+      outlineMod && orderedLessons.every((lesson) => outlineModLessonIds!.has(lesson.id)),
+    )
+
+    if (outlineCoversModule && outlineMod) {
+      const groups: StudentCurriculumGroup[] = outlineMod.groups.map((group) => {
+        const normalizedLabel = group.label
+          ? group.label.replace(/ · lessons (\d+–\d+)$/, ' · positions $1 in this course')
+          : null
+        const rows = group.lessons.map((outlineLesson) => {
+          coursePosition += 1
+          seenLessonIds.add(outlineLesson.id)
+          return buildRow({
+            id: outlineLesson.id,
+            title: outlineLesson.title,
+            moduleId: progressMod.id,
+            moduleName: progressMod.name,
+            groupKey: group.key,
+            groupLabel: normalizedLabel,
+            week: group.week,
+            outlineLesson,
+            progressLesson: progressLessonById.get(outlineLesson.id)?.lesson,
+          })
+        })
+        return {
+          key: group.key,
+          label: normalizedLabel,
+          week: group.week,
+          opensOn: isProgramMode ? group.opens_on : null,
+          thisWeek: isProgramMode ? group.this_week : false,
+          isCurrentGroup: group.current,
+          lessons: rows,
         }
+      })
+
+      modules.push({
+        id: progressMod.id,
+        name: progressMod.name,
+        number: modIndex + 1,
+        groups,
+      })
+      continue
+    }
+
+    // Fallback when outline is unavailable or partial (without include_unassigned=true):
+    // infer the module's week offset from any assigned outline lesson and keep every lesson
+    // in its true course position and week/part group.
+    let inferredDayOffset = 0
+    for (const lesson of orderedLessons) {
+      const outlineEntry = outlineLessonById.get(lesson.id)
+      if (outlineEntry?.week) {
+        inferredDayOffset = (outlineEntry.week - 1) * 7 - Math.floor(lesson.release_day / 7) * 7
+        break
       }
     }
 
@@ -427,9 +477,7 @@ export function buildStudentCurriculumModel(params: {
       coursePosition += 1
       const outlineEntry = outlineLessonById.get(lesson.id)
       const curriculumWeek =
-        lesson.week_number ??
-        outlineEntry?.week ??
-        Math.floor(((inferredDayOffset ?? 0) + lesson.release_day) / 7) + 1
+        outlineEntry?.week ?? Math.floor((inferredDayOffset + lesson.release_day) / 7) + 1
       return { lesson, outlineEntry, curriculumWeek, coursePosition }
     })
 
@@ -456,7 +504,7 @@ export function buildStudentCurriculumModel(params: {
         : collapseToSingleGroup
           ? null
           : `Part ${groupIndex + 1} · positions ${firstPos}–${lastPos} in this course`
-      const groupKey = outlineGroupMeta?.key ?? `m${progressMod.id}-${groupIndex + 1}`
+      const groupKey = outlineGroupMeta?.key ?? `p${progressMod.id}-${groupIndex + 1}`
       const groupWeek = isProgramMode ? bucket.week : null
 
       const rows = bucket.items.map(({ lesson, outlineEntry }) => {

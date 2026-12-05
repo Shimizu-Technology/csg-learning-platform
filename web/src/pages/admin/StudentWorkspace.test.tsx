@@ -546,5 +546,5 @@ it('renders the Curriculum tab in course order and opens lesson details on click
   expect(container.textContent).toContain('Shared module')
   expect(container.textContent).toContain('4 · Shared lesson')
   expect(container.textContent).toContain('Waiting for review')
-  expect(api.getCourseOutline).toHaveBeenCalledWith(1, 6)
+  expect(api.getCourseOutline).toHaveBeenCalledWith(1, 6, { includeUnassigned: true })
 })

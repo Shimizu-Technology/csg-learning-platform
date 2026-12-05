@@ -813,7 +813,6 @@ export interface StudentProgressLesson {
   lesson_type: string;
   position: number;
   release_day: number;
-  week_number?: number;
   required: boolean;
   assigned?: boolean;
   available: boolean;
@@ -835,7 +834,6 @@ export interface StudentProgressModule {
   name: string;
   module_type: string;
   position: number;
-  day_offset?: number | null;
   total_blocks: number;
   completed_blocks: number;
   progress_percentage: number;

@@ -532,7 +532,7 @@ describe('CurriculumTab', () => {
     const router = renderCurriculum()
     await act(async () => root.render(<RouterProvider router={router} />))
 
-    expect(api.getCourseOutline).toHaveBeenCalledWith(1, 3)
+    expect(api.getCourseOutline).toHaveBeenCalledWith(1, 3, { includeUnassigned: true })
     expect(container.textContent).toContain('Foundations')
     expect(container.textContent).toContain('Week 1')
     expect(container.textContent).toContain('React Client')
@@ -608,7 +608,6 @@ describe('CurriculumTab', () => {
               lesson_type: 'exercise',
               position: 1,
               release_day: 7,
-              week_number: 2,
               required: true,
               assigned: false,
               available: false,
@@ -798,5 +797,47 @@ describe('CurriculumTab', () => {
       dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
     })
     expect(document.querySelector('dialog[open]')).toBeNull()
+  })
+
+  it('shows submission failure and retry inside the drawer instead of claiming no submissions exist', async () => {
+    const retry = vi.fn()
+    const failedSubmissionsSection: Section<Submission[]> = {
+      status: 'error',
+      data: null,
+      error: 'Network error',
+      retry,
+      update: vi.fn(),
+    }
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/admin/cohorts/:cohortId/students/:studentId/curriculum',
+          element: (
+            <CurriculumTab
+              progress={progress}
+              cohort={cohort}
+              submissionsSection={failedSubmissionsSection}
+              submissions={[]}
+              lessonVideos={[]}
+              cohortId={1}
+              studentId={3}
+              returnTo="/admin/cohorts/1/students/3/curriculum"
+            />
+          ),
+        },
+      ],
+      { initialEntries: ['/admin/cohorts/1/students/3/curriculum?lesson=218'] },
+    )
+
+    await act(async () => root.render(<RouterProvider router={router} />))
+    const dialog = document.querySelector<HTMLElement>('dialog[open]')!
+    expect(dialog).toBeTruthy()
+    expect(dialog.textContent).toContain('Submission history could not be loaded.')
+    expect(dialog.textContent).not.toContain('No submissions recorded for this lesson yet.')
+    const retryBtn = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.includes('Retry submissions'))!
+    await act(async () => {
+      retryBtn.click()
+    })
+    expect(retry).toHaveBeenCalledTimes(1)
   })
 })

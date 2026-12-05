@@ -21,6 +21,7 @@ import { Button } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
 import { formatShortDate } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
+import { prefersReducedMotion } from '../../../lib/motion'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
 import { urlParsers, useUrlState } from '../../../lib/useUrlState'
 import { requireSection, useSection, type Section } from '../../../lib/useSection'
@@ -100,7 +101,7 @@ export function CurriculumTab({
   const outlineSection = useSection(
     scope,
     useCallback(
-      async () => requireSection(await api.getCourseOutline(cohortId, studentId)).outline,
+      async () => requireSection(await api.getCourseOutline(cohortId, studentId, { includeUnassigned: true })).outline,
       [cohortId, studentId],
     ),
   )
@@ -130,7 +131,8 @@ export function CurriculumTab({
   const scrollToLesson = useCallback((lessonId: number, behavior: ScrollBehavior = 'smooth') => {
     const element = document.getElementById(`curriculum-lesson-${lessonId}`)
     if (element && typeof element.scrollIntoView === 'function') {
-      element.scrollIntoView({ block: 'center', behavior })
+      const effectiveBehavior = behavior === 'smooth' && prefersReducedMotion() ? 'instant' : behavior
+      element.scrollIntoView({ block: 'center', behavior: effectiveBehavior })
     }
   }, [])
 
@@ -351,6 +353,7 @@ export function CurriculumTab({
         cohortId={cohortId}
         studentId={studentId}
         studentName={progress.user.full_name}
+        submissionsSection={submissionsSection}
         returnTo={drawerReturnTo}
         onClose={closeLesson}
       />

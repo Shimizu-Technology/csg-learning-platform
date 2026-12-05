@@ -518,7 +518,6 @@ describe('buildStudentCurriculumModel', () => {
           name: 'Foundations',
           module_type: 'prework',
           position: 0,
-          day_offset: 0,
           total_blocks: 2,
           completed_blocks: 1,
           progress_percentage: 50,
@@ -529,7 +528,6 @@ describe('buildStudentCurriculumModel', () => {
               lesson_type: 'reading',
               position: 0,
               release_day: 0,
-              week_number: 1,
               required: true,
               assigned: true,
               available: true,
@@ -547,7 +545,6 @@ describe('buildStudentCurriculumModel', () => {
               lesson_type: 'exercise',
               position: 1,
               release_day: 1,
-              week_number: 1,
               required: true,
               assigned: false,
               available: false,
@@ -564,7 +561,6 @@ describe('buildStudentCurriculumModel', () => {
               lesson_type: 'exercise',
               position: 2,
               release_day: 2,
-              week_number: 1,
               required: true,
               assigned: true,
               available: true,
@@ -582,7 +578,6 @@ describe('buildStudentCurriculumModel', () => {
               lesson_type: 'exercise',
               position: 0,
               release_day: 7,
-              week_number: 2,
               required: true,
               assigned: false,
               available: false,
@@ -599,7 +594,6 @@ describe('buildStudentCurriculumModel', () => {
               lesson_type: 'exercise',
               position: 0,
               release_day: 14,
-              week_number: 3,
               required: true,
               assigned: true,
               available: true,
@@ -674,6 +668,9 @@ describe('buildStudentCurriculumModel', () => {
     ])
     expect(programGroups[1].lessons.map((l) => [l.id, l.assigned])).toEqual([[104, false]])
     expect(programGroups[2].lessons.map((l) => [l.id, l.assigned])).toEqual([[106, true]])
+    // Synthesized group keys (Week 2 missing from outline) must not collide with outline group keys.
+    expect(new Set(programGroups.map((g) => g.key)).size).toBe(programGroups.length)
+    expect(programGroups.map((g) => g.key)).toEqual(['m1-1', 'p1-2', 'm1-2'])
 
     // Self-paced mode preserves course order across multi-week parts with unassigned lessons in place.
     const selfPacedModel = buildStudentCurriculumModel({

@@ -17,22 +17,27 @@ import {
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { CodeBlock } from '../../../components/shared/CodeBlock'
+import { detectLanguage } from '../../../components/shared/CodeEditor'
 import { ContentBlockRenderer } from '../../../components/shared/ContentBlockRenderer'
 import type { ContentBlock } from '../../../components/shared/contentBlockTypes'
 import { FeedbackBody } from '../../../components/shared/FeedbackBody'
 import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
+import { MarkdownRenderer } from '../../../components/shared/MarkdownRenderer'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { Badge } from '../../../components/ui/Badge'
 import { Button, IconButton, LinkButton } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
 import { lockBodyScroll } from '../../../lib/bodyScrollLock'
+import { namedLanguage } from '../../../lib/codeLanguage'
 import { formatShortDate, formatShortDateTime } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
 import { cohortStudentViewLessonPath, lessonRecordPath, submissionPath } from '../../../lib/routes'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
 import { StudentExperienceProvider, studentExperienceOn } from '../../../lib/studentExperience'
 import { isBlankFeedback } from '../../../lib/submissionQueue'
+import type { Section } from '../../../lib/useSection'
 import type { CohortDetail, LessonDetail, Submission } from '../../../types/api'
 import { SubmissionStatus } from './presentation'
 import type { StudentCurriculumLessonRow, StudentCurriculumStatus } from './studentCurriculumModel'
@@ -134,6 +139,7 @@ interface StudentCurriculumLessonDrawerProps {
   cohortId: number
   studentId: number
   studentName: string
+  submissionsSection?: Section<Submission[]>
   returnTo: string
   onClose: () => void
 }
@@ -144,6 +150,7 @@ export function StudentCurriculumLessonDrawer({
   cohortId,
   studentId,
   studentName,
+  submissionsSection,
   returnTo,
   onClose,
 }: StudentCurriculumLessonDrawerProps) {
@@ -270,7 +277,7 @@ export function StudentCurriculumLessonDrawer({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <p className="app-eyebrow truncate">
-                <RecordLink record={{ type: 'module', id: row.moduleId, cohortId }} variant="plain">
+                <RecordLink record={{ type: 'module', id: row.moduleId, cohortId }} variant="plain" touchTarget>
                   {row.moduleName}
                 </RecordLink>
                 {row.groupLabel ? ` · ${row.groupLabel}` : ''} · {studentName}
@@ -341,15 +348,34 @@ export function StudentCurriculumLessonDrawer({
             </div>
 
             {row.attempts.length === 0 ? (
-              <div className="rounded-2xl border border-line bg-surface-sunken/60 px-4 py-4 text-sm text-ink-muted">
-                No submissions recorded for this lesson yet.
-              </div>
+              submissionsSection?.status === 'loading' ? (
+                <LoadingSpinner message="Loading submission history…" />
+              ) : submissionsSection?.error ? (
+                <div
+                  role="alert"
+                  className={
+                    'flex flex-wrap items-center justify-between gap-3 rounded-2xl border ' +
+                    'border-warning-line bg-warning-soft px-4 py-3 text-sm text-warning-ink'
+                  }
+                >
+                  <p>Submission history could not be loaded.</p>
+                  <Button variant="secondary" onClick={submissionsSection.retry}>
+                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                    Retry submissions
+                  </Button>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-line bg-surface-sunken/60 px-4 py-4 text-sm text-ink-muted">
+                  No submissions recorded for this lesson yet.
+                </div>
+              )
             ) : (
               <div className="space-y-3">
                 {row.attempts.map(({ submission, isLatestForBlock }) => (
                   <AttemptCard
                     key={submission.id}
                     submission={submission}
+                    block={lessonBlocks?.find((item) => item.id === submission.content_block_id) ?? null}
                     isLatestForBlock={isLatestForBlock}
                     showBlockTitle={multipleBlocks}
                     cohortId={cohortId}
@@ -489,6 +515,7 @@ export function StudentCurriculumLessonDrawer({
 
 function AttemptCard({
   submission,
+  block,
   isLatestForBlock,
   showBlockTitle,
   cohortId,
@@ -496,6 +523,7 @@ function AttemptCard({
   returnTo,
 }: {
   submission: Submission
+  block: ContentBlock | null
   isLatestForBlock: boolean
   showBlockTitle: boolean
   cohortId: number
@@ -508,6 +536,8 @@ function AttemptCard({
   const codeUrl = safeHttpUrl(submission.github_code_url)
   const hasFeedback = !isBlankFeedback(submission.feedback)
   const reviewHref = submissionPath(submission.id, { cohortId, userId: studentId, returnTo })
+  const writtenSubmission = namedLanguage(block?.filename, block?.metadata?.language) === 'markdown'
+  const submissionLanguage = detectLanguage(block?.filename, block?.metadata?.language)
 
   return (
     <article className="rounded-2xl border border-line bg-surface p-4">
@@ -572,11 +602,21 @@ function AttemptCard({
       )}
 
       {submission.text?.trim() && (
-        <div className="mt-3 rounded-xl border border-line bg-surface-sunken/70 px-3.5 py-2.5">
+        <div className="mt-3 space-y-1.5">
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Submission</p>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-sans text-sm text-ink">
-            {submission.text}
-          </pre>
+          {writtenSubmission ? (
+            <div className="rounded-xl border border-line bg-surface-sunken/70 px-3.5 py-2.5">
+              <MarkdownRenderer content={submission.text} variant="written" />
+            </div>
+          ) : (
+            <CodeBlock
+              code={submission.text}
+              language={submissionLanguage}
+              surface="submission"
+              lineNumbers
+              className="my-0"
+            />
+          )}
         </div>
       )}
 

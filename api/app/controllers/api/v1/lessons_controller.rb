@@ -48,7 +48,9 @@ module Api
           feature_school = current_school_context ? FeatureSwitches.for_setting(current_school_setting) : nil
           preview_learner_progress = LearnerProgress.new(@preview_enrollment, school_features: feature_school)
           assigned_lesson = preview_learner_progress.lessons.find { |item| item.id == @lesson.id }
-          preview_available = assigned_lesson.present? && preview_learner_progress.available?(assigned_lesson)
+          has_read_access = @preview_enrollment.status.in?(%w[active paused completed]) &&
+            (@preview_enrollment.access_expires_at.nil? || @preview_enrollment.access_expires_at > Time.current)
+          preview_available = has_read_access && assigned_lesson.present? && preview_learner_progress.available?(assigned_lesson)
         end
 
         if learner_enrollment && learner_user && preview_available

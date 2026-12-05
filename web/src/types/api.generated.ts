@@ -14873,7 +14873,6 @@ export interface components {
                 name: string;
                 module_type: string;
                 position: number;
-                day_offset: number | null;
                 total_blocks: number;
                 completed_blocks: number;
                 progress_percentage: number;
@@ -14885,7 +14884,6 @@ export interface components {
                     lesson_type: string;
                     position: number;
                     release_day: number;
-                    week_number: number;
                     required: boolean;
                     review_status: string | null;
                     learner_status: components["schemas"]["LearnerLessonStatus"] | null;
@@ -16092,6 +16090,8 @@ export interface components {
             /** @description Soft personal-pace milestone date, or effective firm submission date when a finite learner window differs from the cohort window. Extensions only add time; unrestricted windows remain open. */
             due_on?: string | null;
             submission_window?: components["schemas"]["SubmissionWindowStatus"];
+            /** @description Present on staff course outline reads with include_unassigned=true. False when the lesson is in the cohort curriculum but not assigned to this learner. */
+            assigned?: boolean;
         };
         CourseOutlineNextLesson: {
             id: number;
@@ -16113,6 +16113,8 @@ export interface components {
             /** @description Included only when the cohort has learner-chosen pace on: the lesson's milestone date. */
             due_on?: string | null;
             submission_window?: components["schemas"]["SubmissionWindowStatus"];
+            /** @description Present on staff course outline reads with include_unassigned=true. False when the lesson is in the cohort curriculum but not assigned to this learner. */
+            assigned?: boolean;
         };
         /** @description Counted lessons and how many are complete, by LearnerProgress.lesson_counts. */
         CourseOutlineCounts: {

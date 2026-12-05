@@ -579,14 +579,25 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
     }).catch(() => { if (active) setError('Could not load lesson. Return to Learn and try again.') })
     return () => { active = false }
   }, [available, lessonId, data.cohort.id, studentId])
-  if (!available) return <p>This lesson is not available to this student yet.</p>
-  if (error) return <p role="alert">{error}</p>
-  if (!lesson) return <LoadingSpinner />
   const studentQuery = studentId ? `?student_id=${studentId}` : ''
   const base = cohortStudentViewPath(data.cohort.id)
   const curriculumReturn = safeInternalReturnPath(params.get('return_to'), '')
   const fromCurriculum = studentId !== null &&
     curriculumReturn.split(/[?#]/)[0] === cohortStudentPath(data.cohort.id, studentId, 'curriculum')
+  if (!available) {
+    return (
+      <section className="space-y-4">
+        {fromCurriculum && (
+          <LinkButton to={curriculumReturn} variant="secondary">
+            Back to curriculum
+          </LinkButton>
+        )}
+        <p>This lesson is not available to this student yet.</p>
+      </section>
+    )
+  }
+  if (error) return <p role="alert">{error}</p>
+  if (!lesson) return <LoadingSpinner />
   const previewLesson = (id: number, anchor?: string) => `${base}/lessons/${id}${studentQuery}${anchor ? `#${anchor}` : ''}`
   // Rows open preview sections, never the staff or real learner pages.
   const rows = related.related ? relatedRows(related.related, { viewer: 'student', returnTo: `${location.pathname}${location.search}`, learnerLesson: previewLesson })
