@@ -17,8 +17,8 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 
 type CalendarSubscriptionStatus = components['schemas']['CalendarSubscriptionStatus'];
 
-const PROVIDER_REFRESH_COPY =
-  'Your calendar app controls how often events refresh and may keep events it already downloaded until you remove them.';
+const CALENDAR_LINK_HELP =
+  'Your calendar app controls how often events refresh and may keep events it already downloaded until you remove them. Treat this link like a password; replace it if you shared it by mistake.';
 
 const DIALOG_PROVIDER_NOTE =
   'Your calendar provider may keep events it already downloaded until you remove them.';
@@ -397,7 +397,7 @@ function ScopedCalendarSubscriptionCard() {
             <Calendar color={c.text.onAction} size={18} />
             <Text style={styles.buttonText}>{mutating === 'issue' ? 'Creating link…' : 'Subscribe'}</Text>
           </Button>
-          <Text style={styles.footnote}>{PROVIDER_REFRESH_COPY}</Text>
+          <Text style={styles.footnote}>{CALENDAR_LINK_HELP}</Text>
         </View>
       ) : (
         <View style={styles.bodyStack}>
@@ -460,7 +460,7 @@ function ScopedCalendarSubscriptionCard() {
             </Button>
           </View>
 
-          <Text style={styles.footnote}>{PROVIDER_REFRESH_COPY}</Text>
+          <Text style={styles.footnote}>{CALENDAR_LINK_HELP}</Text>
         </View>
       )}
 

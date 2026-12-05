@@ -133,7 +133,10 @@ describe('CalendarSubscriptionCard', () => {
     await flush()
 
     expect(host.textContent).toContain('Harbor Academy')
-    expect(host.textContent).toContain('Your calendar app controls how often events refresh')
+    const help = Array.from(host.querySelectorAll('p')).find((paragraph) =>
+      paragraph.textContent?.includes('Your calendar app controls how often events refresh'),
+    )
+    expect(help?.textContent).toContain('Treat this link like a password; replace it if you shared it by mistake.')
     expect(host.textContent).toContain('until you remove them')
 
     // Subscribe
