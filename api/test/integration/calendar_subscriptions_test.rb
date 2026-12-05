@@ -718,7 +718,9 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     mod = curriculum.modules.create!(name: name, school_id: school.id, total_days: 7)
     lesson = mod.lessons.create!(title: "Practice", release_day: 0, published: true)
     lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
-    cohort = Cohort.create!(name: name, school_id: school.id, curriculum: curriculum, start_date: 7.days.ago.to_date, status: :active)
+    # Start the second course week today in the same zone that meeting slots use.
+    start_date = LearningCalendar.today(school_id: school.id) - 7
+    cohort = Cohort.create!(name: name, school_id: school.id, curriculum: curriculum, start_date: start_date, status: :active)
     enrollment = cohort.enrollments.create!(user: user, school_id: school.id, curriculum_id: curriculum.id)
     if assigned
       ModuleAssignment.find_or_create_by!(enrollment: enrollment, curriculum_module: mod)
