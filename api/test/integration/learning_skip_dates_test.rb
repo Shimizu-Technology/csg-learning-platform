@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 require_relative "../support/query_counter"
 
 class LearningSkipDatesTest < ActionDispatch::IntegrationTest
@@ -1854,6 +1855,167 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
       assert_response :ok
       lesson = response.parsed_body.dig("dashboard", "modules", 0, "lessons").find { |entry| entry["id"] == @lesson1.id }
       assert_equal [ "2027-03-16", false ], lesson.values_at("unlock_date", "available")
+    end
+  end
+
+  test "published weekly close drives Lesson, Learn, Today, and submission writes through switch-off" do
+    first_block = @lesson1.content_blocks.create!(block_type: :exercise, title: "Intro practice", submission_type: :text_submission)
+    extended_student = User.create!(clerk_id: "extended_student", email: "extended@example.test", role: :student)
+    @alpha.school_memberships.create!(user: extended_student, role: :student, state: :active)
+    extended_enrollment = @cohort.enrollments.create!(user: extended_student, status: :active)
+    [ @enrollment, extended_enrollment ].each do |enrollment|
+      enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: false)
+    end
+
+    nominal = @window.submissions_close_at
+    adjusted = Time.utc(2027, 3, 17, 22)
+    extension = adjusted + 1.hour
+    travel_to Time.utc(2027, 3, 14, 16) do
+      publish_batch(add: [ { skip_on: (LearningCalendar.today(school_id: @alpha.id) + 1).iso8601 } ])
+      extended_enrollment.learner_extensions.new(scope: "lesson", lesson: @lesson1,
+        submissions_close_at: extension, reason: "Extra time").record_change!(actor: @admin)
+    end
+
+    # The later lesson is still locked on Tuesday, even while the first shifted lesson is open.
+    travel_to nominal do
+      get "/api/v1/lessons/#{@lesson3.id}", params: { cohort_id: @cohort.id }, headers: auth(@student, "alpha")
+      assert_response :forbidden
+    end
+
+    @beta.school_memberships.create!(user: @student, role: :student, state: :active)
+    beta_enrollment = @beta_cohort.enrollments.create!(user: @student, status: :active)
+    beta_enrollment.module_assignments.create!(curriculum_module: @beta_mod, unlocked: true)
+    @beta_cohort.cohort_module_submission_windows.create!(curriculum_module: @beta_mod, week_number: 1, submissions_close_at: nominal)
+    SchoolSetting.find_by!(school_id: @alpha.id).update!(features: { "learning_skip_dates" => false })
+    params = { cohort_id: @cohort.id }
+    payload = params.merge(content_block_id: first_block.id, text: "Exercise answer")
+
+    travel_to adjusted - 1.second do
+      get "/api/v1/lessons/#{@beta_mod.lessons.sole.id}", params: { cohort_id: @beta_cohort.id }, headers: auth(@student, "beta")
+      assert_response :ok
+      beta_window = response.parsed_body.dig("lesson", "submission_window")
+      assert_equal nominal, Time.iso8601(beta_window.fetch("submissions_close_at"))
+      assert_equal true, beta_window.fetch("submissions_closed")
+
+      learner = auth(@student, "alpha")
+      get "/api/v1/lessons/#{@lesson1.id}", params:, headers: learner
+      assert_response :ok
+      window = response.parsed_body.dig("lesson", "submission_window")
+      assert_equal [ 1, false ], window.values_at("week_number", "submissions_closed")
+      assert_equal adjusted, Time.iso8601(window.fetch("submissions_close_at"))
+
+      get "/api/v1/dashboard", params:, headers: learner
+      assert_response :ok
+      assert_equal window, response.parsed_body.dig("dashboard", "modules", 0, "lessons", 0, "submission_window")
+      assert_equal window, response.parsed_body.dig("dashboard", "student_today", "next_lesson", "submission_window")
+
+      get "/api/v1/course_outline", params:, headers: learner
+      assert_response :ok
+      assert_equal window, response.parsed_body.dig("outline", "modules", 0, "groups", 0, "lessons", 0, "submission_window")
+
+      get "/api/v1/cohorts/#{@cohort.id}", headers: auth(@admin, "alpha")
+      assert_response :ok
+      assert_equal nominal, Time.iso8601(response.parsed_body.dig("cohort", "modules", 0, "submission_windows", 0, "submissions_close_at"))
+      assert_equal adjusted, SubmissionWindowStatus.for_week(cohort: @cohort, curriculum_module: @mod, week_number: 1)[:submissions_close_at]
+
+      post "/api/v1/submissions", params: payload, headers: learner, as: :json
+      assert_response :created
+    end
+
+    travel_to adjusted do
+      learner = auth(@student, "alpha")
+      get "/api/v1/lessons/#{@lesson1.id}", params:, headers: learner
+      assert_response :ok
+      assert_equal true, response.parsed_body.dig("lesson", "submission_window", "submissions_closed")
+      post "/api/v1/submissions", params: payload, headers: learner, as: :json
+      assert_response :forbidden
+      assert_match(/Week 1.*closed/, response.body)
+    end
+
+    travel_to adjusted + 1.second do
+      learner = auth(extended_student, "alpha")
+      get "/api/v1/lessons/#{@lesson1.id}", params:, headers: learner
+      assert_response :ok
+      window = response.parsed_body.dig("lesson", "submission_window")
+      assert_equal [ true, false ], window.values_at("extended", "submissions_closed")
+      assert_equal extension, Time.iso8601(window.fetch("submissions_close_at"))
+      post "/api/v1/submissions", params: payload, headers: learner, as: :json
+      assert_response :created
+    end
+    assert_equal extension, extended_enrollment.learner_extensions.find_by!(lesson: @lesson1).submissions_close_at
+  end
+
+  test "the daily release tick claims the shifted lesson once on its published date" do
+    @enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: false)
+    @lesson1.update!(published: false)
+    @lesson3.update!(published: false)
+    travel_to Time.utc(2027, 3, 14, 16) do
+      publish_batch(add: [ { skip_on: (LearningCalendar.today(school_id: @alpha.id) + 2).iso8601 } ])
+    end
+    scheduled = ScheduledTick::DAILY_UNLOCK_TASK
+    deliveries = []
+    capture_delivery = ->(enrollment:, lessons:, on:, **_options) do
+      deliveries << [ enrollment.id, lessons.map(&:id), on ]
+      true
+    end
+    NotificationEmailService.stub(:configured?, true) do
+      NotificationEmailService.stub(:send_daily_unlock_for_enrollment, capture_delivery) do
+        # Tuesday at 07:00 CDT is the nominal release, Wednesday is the published one.
+        [ Time.utc(2027, 3, 16, 12), Time.utc(2027, 3, 17, 12), Time.utc(2027, 3, 17, 13) ].each do |at|
+          travel_to(at) { assert ScheduledTick.new(now: at, tasks: [ scheduled ], dry_run: false).call }
+        end
+      end
+    end
+
+    assert_equal [ [ @enrollment.id, [ @lesson2.id ], Date.new(2027, 3, 17) ] ], deliveries
+    assert_equal 1, ScheduledNotificationAttempt.where(key: DailyUnlockNotifications.claim_key(@enrollment.id, @lesson2.id)).count
+  end
+
+  test "published weekly close lookups stay batched across cohorts, learners, and authored weeks" do
+    travel_to Time.utc(2027, 3, 14, 16) do
+      publish_batch(add: [ { skip_on: (LearningCalendar.today(school_id: @alpha.id) + 1).iso8601 } ])
+      small = [ @enrollment ]
+      nominal = @window.submissions_close_at
+      shifted = nominal + 1.day
+      second_week = @mod.lessons.create!(title: "Later week", position: 3, release_day: 7)
+      large = small + 3.times.map do |index|
+        cohort = @curriculum.cohorts.create!(name: "Program #{index}", start_date: @cohort.start_date, school_id: @alpha.id)
+        cohort.cohort_module_submission_windows.create!(curriculum_module: @mod, week_number: 1, submissions_close_at: nominal)
+        cohort.cohort_learning_date_adjustments.create!(school: @alpha,
+          schedule_item_key: CohortLearningDateAdjustment.week_close_key(@mod.id, 1),
+          nominal_value: nominal.iso8601, effective_value: shifted.iso8601)
+        cohort.enrollments.create!(user: @student, status: :active)
+      end
+
+      query_sets = [ small, large ].map do |enrollments|
+        fresh = Enrollment.where(id: enrollments.map(&:id)).to_a
+        capture_queries do
+          contexts = SubmissionWindowContext.for_all(fresh)
+          contexts.each_value do |context|
+            assert_equal shifted, context.close_at(@lesson1)
+            assert_nil context.close_at(second_week)
+          end
+        end
+      end
+      query_sets.each do |queries|
+        assert_equal 1, queries.count { |sql| sql.include?("cohort_learning_date_adjustments") }
+      end
+      assert_operator query_sets.last.size, :<=, query_sets.first.size
+      assert_empty CohortLearningDateLookup.closes_for_cohort(@beta_cohort)
+      assert_empty CohortLearningDateLookup.closes_for_cohort(@self_paced)
+
+      # A retained close row does not apply after a delivery-mode change.
+      @cohort.update!(course_delivery: "self_paced")
+      assert_equal nominal, SubmissionWindowContext.new(@enrollment.reload).close_at(@lesson1)
+      @cohort.update!(course_delivery: "guided", learner_pace_weeks: [ 3 ])
+      @enrollment.reload.update!(starts_on: LearningCalendar.today(school_id: @alpha.id), first_opened_at: nil)
+      @enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: true)
+      second_week.update!(lesson_type: :project)
+      second_week.content_blocks.create!(block_type: :exercise, title: "Final project", submission_type: :text_submission)
+      LearnerPace.new(@enrollment.reload).choose!(weeks: 3, actor: @student)
+      context = SubmissionWindowContext.new(@enrollment.reload)
+      assert_nil context.close_at(@lesson1)
+      assert_equal @enrollment.learning_plan.target_date.in_time_zone(@alpha.time_zone).end_of_day, context.close_at(second_week)
     end
   end
 

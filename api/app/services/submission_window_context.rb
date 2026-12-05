@@ -10,12 +10,13 @@ class SubmissionWindowContext
     return {} if enrollments.empty?
     ActiveRecord::Associations::Preloader.new(records: enrollments, associations: PRELOAD).call
     school = FeatureSwitches.school
-    enrollments.to_h { |item| [ item.id, new(item, school: school) ] }
+    closes = CohortLearningDateLookup.closes_for_cohorts(enrollments.map(&:cohort))
+    enrollments.to_h { |item| [ item.id, new(item, school: school, closes: closes.fetch(item.cohort_id, {})) ] }
   end
 
   attr_reader :enrollment
 
-  def initialize(enrollment, content: nil, final_lesson: nil, school: nil, zone: nil)
+  def initialize(enrollment, content: nil, final_lesson: nil, school: nil, zone: nil, closes: nil)
     @enrollment = enrollment
     enrollment.cohort.cohort_module_submission_windows.load
     @content = content
@@ -23,6 +24,7 @@ class SubmissionWindowContext
     @final_loaded = !final_lesson.nil?
     @school = school
     @time_zone = zone
+    @closes = closes
   end
 
   def lessons
@@ -49,8 +51,13 @@ class SubmissionWindowContext
       return nil unless lesson.project? && final_lesson&.id == lesson.id
       return plan.target_date&.in_time_zone(time_zone)&.end_of_day
     end
-    enrollment.cohort.submission_window_for(module_id: lesson.module_id,
-      week_number: SubmissionWindowStatus.week_number_for_release_day(lesson.release_day))&.submissions_close_at
+    cohort_close_at(lesson)
+  end
+
+  def cohort_close_at(lesson)
+    @closes ||= CohortLearningDateLookup.closes_for_cohort(enrollment.cohort)
+    SubmissionWindowStatus.cohort_close_at(enrollment.cohort, module_id: lesson.module_id,
+      week_number: SubmissionWindowStatus.week_number_for_release_day(lesson.release_day), closes: @closes)
   end
 
   def matching_extensions(lesson, except_id: nil)

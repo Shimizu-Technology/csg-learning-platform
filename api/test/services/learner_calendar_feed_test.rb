@@ -50,6 +50,27 @@ class LearnerCalendarFeedTest < ActiveSupport::TestCase
     end
   end
 
+  test "a published weekly close preserves the calendar event identity and advances its revision" do
+    travel_to @now
+    enrollment = enrolled_cohort
+    cohort = enrollment.cohort
+    window = cohort.cohort_module_submission_windows.sole
+    original = project.sole
+
+    travel_to(@now + 1.hour) do
+      adjustment = cohort.cohort_learning_date_adjustments.create!(school: @school,
+        schedule_item_key: CohortLearningDateAdjustment.week_close_key(window.module_id, window.week_number),
+        nominal_value: window.submissions_close_at.iso8601,
+        effective_value: (window.submissions_close_at + 1.day).iso8601)
+
+      adjusted = project.sole
+      assert_equal original.uid, adjusted.uid
+      assert_equal original.title, adjusted.title
+      assert_equal original.starts_at + 1.day, adjusted.starts_at
+      assert_equal adjustment.updated_at, adjusted.changed_at
+    end
+  end
+
   test "applies one cap to all event sources and prioritizes ongoing then nearest upcoming" do
     travel_to(@now) do
       enrollment = enrolled_cohort

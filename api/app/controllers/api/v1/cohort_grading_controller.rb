@@ -97,9 +97,10 @@ module Api
         mod_gh = current_school_observer? ? {} : module_github_config
         requires_github = mod_gh["requires_github"] || false
 
+        closes = CohortLearningDateLookup.closes_for_cohort(@cohort)
         exercises = exercise_blocks.map do |cb|
           submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: @cohort, school: school_features)
-          submission_window = SubmissionWindowStatus.for_lesson(cohort: @cohort, lesson: cb.lesson)
+          submission_window = SubmissionWindowStatus.for_lesson(cohort: @cohort, lesson: cb.lesson, closes: closes)
 
           {
             id: cb.id,

@@ -205,7 +205,7 @@ module Api
                 required: entry ? entry.required : enrollment.lesson_required?(lesson),
                 review_status: entry ? entry.review_status : LessonReviewStatus.for(lesson, submissions_by_block),
                 learner_status: entry&.status,
-                submission_window: SubmissionWindowStatus.for_lesson(cohort: cohort, lesson: lesson, enrollment: enrollment),
+                submission_window: learner_progress.submission_window(lesson),
                 assigned: assigned,
                 available: entry&.available || false,
                 unlock_date: learner_progress.scheduled_on(lesson),

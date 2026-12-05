@@ -117,18 +117,20 @@ class LearnerProgress
     submissions = owned.latest_attempts.to_a.group_by(&:enrollment_id)
     school = school_features || FeatureSwitches.school
     school_zones = {}
-    release_dates = CohortLearningDateLookup.releases_for_cohorts(enrollments.map(&:cohort))
+    cohorts = enrollments.map(&:cohort)
+    release_dates = CohortLearningDateLookup.releases_for_cohorts(cohorts)
+    closes = CohortLearningDateLookup.closes_for_cohorts(cohorts)
     enrollments.to_h do |enrollment|
       school_id = enrollment.cohort[:school_id]
       zone = school_zones[school_id] ||= LearningCalendar.time_zone(school_id: school_id)
-      [ enrollment.id, new(enrollment, now: now, zone: zone, progress: progress.fetch(enrollment.id, []), submissions: submissions.fetch(enrollment.id, []), school_features: school, release_dates: release_dates.fetch(enrollment.cohort_id, {})) ]
+      [ enrollment.id, new(enrollment, now: now, zone: zone, progress: progress.fetch(enrollment.id, []), submissions: submissions.fetch(enrollment.id, []), school_features: school, release_dates: release_dates.fetch(enrollment.cohort_id, {}), closes: closes.fetch(enrollment.cohort_id, {})) ]
     end
   end
 
-  attr_reader :enrollment, :content, :today, :latest_submissions, :school_zone, :release_dates
+  attr_reader :enrollment, :content, :today, :latest_submissions, :school_zone, :release_dates, :submission_windows
 
   # `zone`, `progress` and `submissions` can be supplied by `for_all`.
-  def initialize(enrollment, content: nil, now: Time.current, zone: nil, progress: nil, submissions: nil, school_features: nil, release_dates: nil)
+  def initialize(enrollment, content: nil, now: Time.current, zone: nil, progress: nil, submissions: nil, school_features: nil, release_dates: nil, closes: nil)
     @enrollment = enrollment
     @cohort = enrollment.cohort
     @now = now
@@ -139,7 +141,7 @@ class LearnerProgress
     @plan = plan_for(enrollment, school_features)
     @lessons = @content.modules.flat_map { |mod| @content.lessons_for(mod) }
     @submission_windows = SubmissionWindowContext.new(enrollment, content: @content,
-      final_lesson: @lessons.reverse.find { |item| item.project? && required?(item) && item.completion_blocks.any? }, school: school_features, zone: @school_zone)
+      final_lesson: @lessons.reverse.find { |item| item.project? && required?(item) && item.completion_blocks.any? }, school: school_features, zone: @school_zone, closes: closes)
     @course_index = @lessons.each_with_index.to_h { |lesson, index| [ lesson.id, index ] }
     @blocks = @lessons.flat_map do |lesson|
       lesson.teaching_content_blocks.each { |block| block.association(:lesson).target = lesson }
@@ -196,6 +198,10 @@ class LearnerProgress
     end
   end
 
+  def submission_window(lesson)
+    SubmissionWindowStatus.for_lesson(cohort: @cohort, lesson: lesson, enrollment: @enrollment, context: @submission_windows, at: @now)
+  end
+
   def lesson_progress(lesson)
     @lesson_progress[lesson.id] ||= begin
       states = lesson.completion_blocks.map { |block| block_state(block) }
@@ -203,7 +209,7 @@ class LearnerProgress
       completed = states.any? && handed_in == states.size
       available = readable?(lesson)
       review_status = LessonReviewStatus.for(lesson, @latest_submissions)
-      window = SubmissionWindowStatus.for_lesson(cohort: @cohort, lesson: lesson, enrollment: @enrollment, context: @submission_windows, at: @now)
+      window = submission_window(lesson)
       LessonProgress.new(
         lesson: lesson,
         status: self.class.status_for(completed: completed, available: available, submissions_closed: window[:submissions_closed],

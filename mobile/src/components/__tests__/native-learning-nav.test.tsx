@@ -122,6 +122,23 @@ test('Learn search shows matching lesson breadcrumbs/status and locked matches, 
   fireEvent.press(screen.getByRole('button', { name: 'Open Module 9' }));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/module/[id]', params: { id: String(moduleFixture.id), cohort_id: '9' } });
 });
+test('Learn shows the effective submission close from the course outline', async () => {
+  const current = jest.mocked(useSession).getMockImplementation()!();
+  const lesson = {
+    id: 77, title: 'Find arrays', number: 1, status: 'open', available: true,
+    submission_window: { week_number: 1, submissions_close_at: '2027-03-17T07:00:00Z', submissions_closed: false, status: 'scheduled' },
+  };
+  const outline = {
+    mode: 'program', lesson_count: 1, filters: { todo: 1, redo: 0 },
+    next_lesson: { ...lesson, group_key: 'm1-1' }, current_group_key: 'm1-1',
+    modules: [{ id: 1, name: 'Arrays', groups: [{ key: 'm1-1', current: true, available: true, lessons: [lesson] }] }],
+  };
+  Object.assign(current.api, { courseOutline: jest.fn().mockResolvedValue({ outline }) });
+  const screen = mount(<LearnScreen />);
+  await screen.findByText('Submission deadline: Mar 17, 2027, 5:00 PM ChST');
+  fireEvent.press(screen.getByRole('button', { name: 'Open Find arrays' }));
+  expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/lesson/[id]', params: { id: '77', cohort_id: '4' } });
+});
 test('Learn only opens modules that the effective release has made available', async () => {
   dashboard.mockResolvedValue({ dashboard: {
     ...demoDashboard,
