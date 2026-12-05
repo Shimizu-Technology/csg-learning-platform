@@ -20,7 +20,7 @@ module Api
           { id: membership.user_id, name: membership.user.full_name, role: membership.role }
         end
         render json: {
-          templates: template_scope.heads.order(:name, :id).as_json(only: template_fields),
+          templates: template_scope.heads.order(:name, :id).map { |template| template_json(template) },
           staff: staff.sort_by { |member| [ member.fetch(:name).downcase, member.fetch(:id) ] },
           time_zone: LearningCalendar.time_zone(school_id: current_school_context.school_id)
         }
@@ -31,13 +31,13 @@ module Api
           require_class_templates!
           save_version!(template_key: SecureRandom.uuid, version: 1)
         end
-        render json: { template: saved.as_json(only: template_fields) }, status: :created
+        render json: { template: template_json(saved) }, status: :created
       end
 
       def update
         with_current_version do |head|
           saved = save_version!(template_key: head.template_key, version: head.version + 1)
-          render json: { template: saved.as_json(only: template_fields) }, status: :created
+          render json: { template: template_json(saved) }, status: :created
         end
       end
 
@@ -58,8 +58,10 @@ module Api
         ClassTemplateCohortSetup.require_enabled!(current_school_context)
       end
 
-      def template_fields
-        %i[id template_key name curriculum_id version defaults]
+      def template_json(template)
+        # Older immutable template versions may still contain unused checklist items.
+        template.as_json(only: %i[id template_key name curriculum_id version])
+          .merge("defaults" => template.defaults.except("checklist"))
       end
 
       def with_current_version

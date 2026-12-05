@@ -40,8 +40,7 @@ class ClassTemplateDefaults
       "sessions" => rows(@input, "sessions").map { |row| session(row) },
       "meetings" => meetings,
       "attendance" => attendance,
-      "reminders" => object(@input.fetch("reminders", {}), "Reminders").slice("learner_nudges").transform_values { |value| boolean_value(value, "Learner reminders") },
-      "checklist" => keyed_rows("checklist") { |row| label(row) }
+      "reminders" => object(@input.fetch("reminders", {}), "Reminders").slice("learner_nudges").transform_values { |value| boolean_value(value, "Learner reminders") }
     }
   rescue ArgumentError => error
     raise Invalid, error.message

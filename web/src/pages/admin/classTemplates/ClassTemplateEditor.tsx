@@ -18,7 +18,7 @@ type Module = NonNullable<components['schemas']['CurriculumDetail']['modules']>[
 const EMPTY_DEFAULTS: Defaults = {
   course_delivery: 'program', require_end_date: false, end: null, date_inputs: [],
   modules: [], phases: [], roles: [], chat: [], sessions: [], meetings: null,
-  attendance: {}, reminders: {}, checklist: [],
+  attendance: {}, reminders: {},
 }
 
 const inputClass = 'app-control mt-1 min-h-11 w-full'
@@ -265,15 +265,12 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
             </div>}
           </Section>
 
-          <Section title="Attendance, reminders and checklist">
+          <Section title="Attendance and reminders">
             <div className="grid gap-3 sm:grid-cols-2">
               <NumberField label="Absence threshold" min={1} max={20} value={defaults.attendance.attendance_absence_threshold} setValue={value => update('attendance', { ...defaults.attendance, attendance_absence_threshold: value })} />
               <NumberField label="Lates per absence" min={1} value={defaults.attendance.attendance_lates_per_absence} setValue={value => update('attendance', { ...defaults.attendance, attendance_lates_per_absence: value })} />
             </div>
             <Check checked={defaults.reminders.learner_nudges === true} setChecked={value => update('reminders', { learner_nudges: value })}>Enable learner reminders where the school switch is on</Check>
-            <Rows title="Checklist item" rows={defaults.checklist} add={() => ({ key: '', label: '' })} update={value => update('checklist', value)}>
-              {(row, set) => <KeyLabel row={row} set={set} />}
-            </Rows>
           </Section>
         </fieldset>
         {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger-ink">{error}</p>}
