@@ -1,5 +1,9 @@
 module CohortEmails
   class TimelineBuilder
+    def self.progress_message_digest(base_digest, progress_scope, progress_modules)
+      Digest::SHA256.hexdigest(JSON.generate([ base_digest, progress_scope&.values_at("kind", "phase_key"), progress_modules ]))
+    end
+
     def initialize(cohort, school:, setting:, context:, admin: false, now: Time.current)
       @cohort, @school, @setting, @context, @admin = cohort, school, setting, context, admin
       @configuration = context.scope(CohortEmailConfiguration).find_or_initialize_by(cohort: cohort)
@@ -153,10 +157,11 @@ module CohortEmails
         progress_modules: @bindings.dig(rules.dig("progress_scope", "phase_key"), "progress_module_ids"),
         bound_session: session && [ session.id, session.starts_at, session.ends_at ]
       }
+      base_message_digest = digest([ template.subject, template.body, signer_inputs, inputs[:fields],
+        rules.slice("category", "fields", "signer_role_key", "variants") ])
       snapshot = inputs.except(:fields).merge(sequence_entry_key: key, name: template.name, template_key: template.template_key,
         template_version: template.version, material_digest: digest(inputs),
-        message_digest: digest([ template.subject, template.body, signer_inputs, inputs[:fields],
-          rules.slice("category", "fields", "signer_role_key", "variants") ]))
+        message_digest: self.class.progress_message_digest(base_message_digest, rules["progress_scope"], inputs[:progress_modules]))
       {
         key: key, template: template_data(template, compare: @admin), newer_template: newer_template(template),
         audience: estimate, trigger: trigger, cutoff: cutoff, date: target, recipient_local: recipient_local,

@@ -34,6 +34,7 @@ class CohortEmails::ScheduleApproverConcurrencyTest < ActiveSupport::TestCase
   teardown do
     finish_test_threads(@threads)
     if @school
+      CohortEmailAttentionItem.where(school_id: @school.id).delete_all
       CohortEmailRecipientDelivery.where(school_id: @school.id).delete_all
       CohortEmailOccurrence.where(school_id: @school.id).delete_all
       CohortEmailScheduleRevision.where(school_id: @school.id).delete_all
@@ -84,6 +85,16 @@ class CohortEmails::ScheduleApproverConcurrencyTest < ActiveSupport::TestCase
       anchor_date: @cohort.start_date, scheduled_at: Time.utc(2027, 3, 14, 10))
     delivery = CohortEmailRecipientDelivery.create!(school: @school, occurrence:, recipient_user: @actor,
       recipient_key: "v1:#{"a" * 64}", state: "planned", next_eligible_at: Time.utc(2027, 3, 15))
+    attempted = CohortEmailRecipientDelivery.create!(school: @school, occurrence:,
+      recipient_key: "v1:#{"b" * 64}", state: "held", ever_ambiguous: true, attempt_number: 1,
+      first_attempted_at: Time.current, replay_deadline_at: 23.hours.from_now, replay_body: '{"example":"retry"}')
+    updated = @template.dup
+    updated.assign_attributes(version: 2, body: "New welcome copy")
+    updated.save!
+    configuration = CohortEmailConfiguration.find_by!(cohort: @cohort)
+    sequence = configuration.sequence_overrides.deep_dup
+    sequence.fetch("entries").sole["template_version_id"] = updated.id
+    configuration.update!(sequence_overrides: sequence)
     @cohort.update!(start_date: @cohort.start_date + 1)
     reviewed = fingerprint
     threads = @school.with_lock("FOR NO KEY UPDATE") do
@@ -101,9 +112,13 @@ class CohortEmails::ScheduleApproverConcurrencyTest < ActiveSupport::TestCase
     assert_equal current.id, occurrence.reload.schedule_revision_id
     assert_equal "entry:welcome", occurrence.occurrence_key
     assert_equal @cohort.start_date, occurrence.anchor_date
-    assert_equal delivery.id, CohortEmailRecipientDelivery.where(occurrence_id: occurrence.id).sole.id
+    assert_equal [ delivery.id, attempted.id ], CohortEmailRecipientDelivery.where(occurrence_id: occurrence.id).order(:id).ids
     assert_equal "v1:#{"a" * 64}", delivery.reload.recipient_key
     assert_equal Time.utc(2027, 3, 16), delivery.next_eligible_at
+    assert_equal "uncertain", attempted.reload.state
+    assert_nil attempted.replay_body
+    item = CohortEmailAttentionItem.open.where(recipient_delivery_id: attempted.id, reason_code: "required_mail_uncertain").sole
+    assert_equal current.id, item.schedule_revision_id
   end
 
   private

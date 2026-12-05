@@ -2,9 +2,9 @@ module CohortEmails
   class ScheduleReconciler
     LOCK = "FOR NO KEY UPDATE"
     OPEN_OCCURRENCES = %w[planned active review_required].freeze
-    UNSTARTED = %w[planned held review_required].freeze
+    PENDING_DELIVERIES = %w[planned held review_required retryable_uncertain].freeze
     REACTIVATABLE = %w[school_disabled schedule_entry_removed].freeze
-    REVIEW_REASONS = %w[reapproval_required signer_needs_reassignment no_eligible_tick schedule_entry_invalid].freeze
+    REVIEW_REASONS = %w[reapproval_required signer_needs_reassignment no_eligible_tick schedule_entry_invalid missing_required_field].freeze
     TIMING_INPUTS = %w[target_date cutoff_date school_time_zone send_window quiet_window].freeze
     RESET_FANOUT = { initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: nil, staff_fanout_completed_at: nil }.freeze
     TRIGGER_KINDS = { "first_enrollment" => "first_enrollment", "certificate_issued" => "certificate_issued",
@@ -24,13 +24,17 @@ module CohortEmails
       # The caller holds the cohort and revision fences. Lock all occurrences
       # before taking any delivery lock, then reconcile attention last.
       occurrences = occurrence_scope.order(:id).lock(LOCK).includes(:schedule_revision).to_a
-      plans = occurrences.filter_map { |occurrence| reconcile_occurrence(occurrence) }.index_by { |plan| plan.fetch(:occurrence).id }
+      trigger_ids = occurrences.to_h { |occurrence| [ occurrence.id, trigger_event_id(occurrence) ] }
+      events = CohortEmailTriggerEvent.where(school_id: @cohort.school_id, cohort_id: @cohort.id, id: trigger_ids.values.compact).index_by(&:id)
+      plans = occurrences.filter_map do |occurrence|
+        reconcile_occurrence(occurrence, events[trigger_ids.fetch(occurrence.id)])
+      end.index_by { |plan| plan.fetch(:occurrence).id }
       deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: plans.keys, scrubbed: false)
-        .where(state: UNSTARTED + %w[cancelled retryable_uncertain]).order(:id).lock(LOCK).to_a
+        .where(state: PENDING_DELIVERIES + %w[cancelled]).order(:id).lock(LOCK).to_a
       @recipient_ids = deliveries.filter_map(&:recipient_user_id).uniq
       deliveries.each do |delivery|
-          reconcile_delivery(delivery, plans.fetch(delivery.occurrence_id))
-        end
+        reconcile_delivery(delivery, plans.fetch(delivery.occurrence_id))
+      end
       reconcile_attention
     end
 
@@ -40,8 +44,10 @@ module CohortEmails
       scope = CohortEmailOccurrence.where(school_id: @cohort.school_id, cohort_id: @cohort.id,
         source_kind: %w[fixed_schedule event_trigger])
       deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, scrubbed: false)
-      pending = deliveries.where(state: UNSTARTED, first_attempted_at: nil).or(deliveries.where(state: "retryable_uncertain"))
-      scope.where(state: OPEN_OCCURRENCES + %w[cancelled]).or(scope.where(state: "completed", id: pending.select(:occurrence_id)))
+      pending = deliveries.where(state: PENDING_DELIVERIES)
+      scope.where(state: OPEN_OCCURRENCES + %w[cancelled])
+        .or(scope.where(state: "completed", id: pending.select(:occurrence_id)))
+        .or(scope.where(state: "expired", id: pending.where.not(first_attempted_at: nil).select(:occurrence_id)))
     end
 
     def entries(revision)
@@ -50,18 +56,30 @@ module CohortEmails
       @entries_by_revision[revision.id] ||= revision.schedule_snapshot.fetch("entries", []).index_by { |entry| entry["sequence_entry_key"] }
     end
 
-    def reconcile_occurrence(occurrence)
+    def reconcile_occurrence(occurrence, event)
       entry = @entries[occurrence.sequence_entry_key]
-      prior = entries(occurrence.schedule_revision)[occurrence.sequence_entry_key]
+      prior = entries(occurrence.schedule_revision)[occurrence.sequence_entry_key] || occurrence.message_snapshot.presence
       plan = { occurrence:, prior:, entry: }
+      if event&.scrubbed?
+        return stop_occurrence(plan, "cancelled", "not_eligible_for_email")
+      end
+      if occurrence.state == "expired"
+        return plan.merge(state: "expired", reason: "cutoff_expired")
+      end
       if entry.nil? || entry.fetch("template_key") != occurrence.template_key || entry.dig("rules", "trigger", "kind") == "manual"
         return stop_occurrence(plan, "cancelled", "schedule_entry_removed")
       end
 
-      event = trigger_event(occurrence, entry)
+      reopening = occurrence.state.in?(%w[cancelled review_required])
+      changed = prior&.fetch("material_digest", nil) != entry["material_digest"]
+      unless changed || reopening
+        occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
+        return
+      end
+
       target = Date.iso8601(entry["target_date"]) if entry["target_date"]
       fixed = TimelineDates::FIXED.include?(entry.dig("rules", "trigger", "kind"))
-      if fixed != (occurrence.source_kind == "fixed_schedule") || (!fixed && !event) || (fixed && !target)
+      if fixed != (occurrence.source_kind == "fixed_schedule") || (!fixed && !matches_trigger?(event, entry)) || (fixed && !target)
         return stop_occurrence(plan, "review_required", "schedule_entry_invalid")
       end
 
@@ -69,16 +87,10 @@ module CohortEmails
       cutoff_date = Date.iso8601(entry["cutoff_date"]) if entry["cutoff_date"]
       cutoff = end_of_date(cutoff_date, school_zone) if cutoff_date
       scheduled_at = target ? Time.utc(target.year, target.month, target.day) - 14.hours : event.occurred_at
-      reopening = occurrence.state.in?(%w[cancelled review_required])
-      changed = prior&.fetch("material_digest", nil) != entry["material_digest"]
-      unless changed || reopening
-        occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
-        return
-      end
       if cutoff && cutoff <= @now
         return stop_occurrence(plan.merge(cutoff:), "expired", "cutoff_expired")
       end
-      return if occurrence.state == "cancelled" && !fixed
+      return stop_occurrence(plan, "cancelled", "schedule_entry_removed") if occurrence.state == "cancelled" && !fixed
 
       timing_changed = prior.nil? || prior.slice(*TIMING_INPUTS) != entry.slice(*TIMING_INPUTS) ||
         prior.dig("rules", "trigger") != entry.dig("rules", "trigger") ||
@@ -97,7 +109,9 @@ module CohortEmails
 
     def stop_occurrence(plan, state, reason)
       occurrence, prior = plan.values_at(:occurrence, :prior)
-      return if occurrence.state == "cancelled"
+      if occurrence.state == "cancelled" && state != "cancelled"
+        return plan.except(:cutoff).merge(state: "cancelled", reason: "schedule_entry_removed")
+      end
 
       occurrence.assign_attributes(state:)
       occurrence.expires_at = plan[:cutoff] if plan[:cutoff]
@@ -110,26 +124,29 @@ module CohortEmails
       plan.merge(state:, reason:)
     end
 
-    def trigger_event(occurrence, entry)
-      return if occurrence.source_kind == "fixed_schedule"
+    def trigger_event_id(occurrence)
+      return unless occurrence.source_kind == "event_trigger"
+
+      prefix = "entry:#{occurrence.sequence_entry_key}:trigger:"
+      return unless occurrence.occurrence_key.start_with?(prefix)
+
+      id = occurrence.occurrence_key.delete_prefix(prefix)
+      id.to_i if id.match?(/\A[1-9]\d*\z/)
+    end
+
+    def matches_trigger?(event, entry)
+      return false unless event
 
       trigger = entry.fetch("rules").fetch("trigger")
       kind = TRIGGER_KINDS[trigger["kind"] == "personal_start" ? trigger["event"] : trigger["kind"]]
-      prefix = "entry:#{occurrence.sequence_entry_key}:trigger:"
-      return unless kind && occurrence.occurrence_key.start_with?(prefix)
-
-      id = occurrence.occurrence_key.delete_prefix(prefix)
-      return unless id.match?(/\A[1-9]\d*\z/)
-
-      CohortEmailTriggerEvent.find_by(id:, school_id: @cohort.school_id, cohort_id: @cohort.id, kind:, scrubbed: false)
+      event.kind == kind
     end
 
     def reconcile_delivery(delivery, plan)
-      if delivery.state == "retryable_uncertain"
-        quarantine(delivery, plan)
+      if delivery.first_attempted_at || delivery.state == "retryable_uncertain"
+        reconcile_attempt(delivery, plan) if PENDING_DELIVERIES.include?(delivery.state)
         return
       end
-      return if delivery.first_attempted_at
       if delivery.state == "cancelled"
         return unless plan[:future] && REACTIVATABLE.include?(delivery.reason_code)
       end
@@ -196,15 +213,48 @@ module CohortEmails
       entry.dig("rules", "recipient_local_send_window") && entry.dig("rules", "audience", "students")
     end
 
-    def quarantine(delivery, plan)
-      prior, entry, occurrence = plan.values_at(:prior, :entry, :occurrence)
-      unchanged_copy = prior && entry && (prior["material_digest"] == entry["material_digest"] ||
-        (prior["message_digest"].present? && prior["message_digest"] == entry["message_digest"]))
-      return if !plan[:state] && unchanged_copy
+    def reconcile_attempt(delivery, plan)
+      prior, entry = plan.values_at(:prior, :entry)
+      return if !plan[:state] && unchanged_copy?(prior, entry)
 
+      if delivery.ever_ambiguous? || delivery.state == "retryable_uncertain"
+        quarantine(delivery, plan)
+        return
+      end
+
+      state, reason = if plan[:reason] == "not_eligible_for_email"
+        [ "cancelled", "not_eligible_for_email" ]
+      else
+        [ "review_required", "reapproval_required" ]
+      end
+      delivery.assign_attributes(state:, reason_code: reason, replay_body: nil, next_eligible_at: nil,
+        queue_lease_token: nil, queue_lease_expires_at: nil)
+      return unless delivery.changed?
+
+      delivery.save!
+      update_delivery_attention(delivery, plan)
+    end
+
+    def unchanged_copy?(prior, entry)
+      return false unless prior && entry
+      return true if prior["material_digest"].present? && prior["material_digest"] == entry["material_digest"]
+
+      digest = prior["message_digest"]
+      return false if digest.blank?
+      return true if digest == entry["message_digest"]
+
+      # Older snapshots stored only the base digest. Apply their recorded progress inputs.
+      TimelineBuilder.progress_message_digest(digest, prior.dig("rules", "progress_scope"),
+        prior["progress_modules"]) == entry["message_digest"]
+    end
+
+    def quarantine(delivery, plan)
+      occurrence, prior, entry = plan.values_at(:occurrence, :prior, :entry)
+      snapshot = prior || occurrence.message_snapshot.presence || entry
       delivery.update!(state: "uncertain", reason_code: "reapproval_after_ambiguous_attempt", settled_at: @now,
         replay_body: nil, queue_lease_token: nil, queue_lease_expires_at: nil)
-      if required?(prior, delivery.variant_key) && !excluded?(delivery)
+      resolve_review(occurrence:, delivery:, code: "no_longer_applicable")
+      if required?(snapshot, delivery.variant_key) && plan[:reason] != "not_eligible_for_email" && !excluded?(delivery)
         @attention << { occurrence:, recipient_delivery_id: delivery.id, reason_code: "required_mail_uncertain" }
       end
     end
@@ -217,13 +267,17 @@ module CohortEmails
 
     def update_delivery_attention(delivery, plan)
       occurrence = plan.fetch(:occurrence)
-      if delivery.state.in?(%w[planned held cancelled])
-        resolve_review(occurrence:, delivery:, code: delivery.state == "cancelled" ? "no_longer_applicable" : "reapproved")
-      elsif delivery.state.in?(%w[review_required expired]) && required?(plan[:entry] || plan[:prior]) && !excluded?(delivery)
-        resolve_review(occurrence:, delivery:, code: "no_longer_applicable") if delivery.state == "expired"
-        reason_code = delivery.state == "expired" ? "required_mail_at_cutoff" : "reapproval_required"
-        @attention << { occurrence:, recipient_delivery_id: delivery.id, reason_code: }
+      if delivery.state.in?(%w[cancelled expired]) || excluded?(delivery)
+        resolve_review(occurrence:, delivery:, code: "no_longer_applicable")
+      elsif delivery.state.in?(%w[planned held])
+        resolve_review(occurrence:, delivery:, code: "reapproved")
       end
+
+      return unless delivery.state.in?(%w[review_required expired]) && !excluded?(delivery)
+      return unless required?(plan[:entry] || plan[:prior] || occurrence.message_snapshot.presence, delivery.variant_key)
+
+      reason_code = delivery.state == "expired" ? "required_mail_at_cutoff" : "reapproval_required"
+      @attention << { occurrence:, recipient_delivery_id: delivery.id, reason_code: }
     end
 
     def excluded?(delivery)
@@ -240,8 +294,21 @@ module CohortEmails
       scope = CohortEmailAttentionItem.open.where(school_id: @cohort.school_id, cohort_id: @cohort.id,
         reason_code: %w[reapproval_required signer_needs_reassignment])
       cohort_review = scope.where(reason_code: "reapproval_required", occurrence_id: nil, recipient_delivery_id: nil)
-      scope.where(occurrence_id: occurrence_ids).or(cohort_review).order(:id).lock(LOCK).each do |item|
-        code = item.occurrence_id ? @resolutions[[ item.occurrence_id, item.recipient_delivery_id ]] : "reapproved"
+      # A scrubbed or excluded recipient can have a review even if their occurrence was unchanged.
+      deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id)
+      excluded_users = DataDeletionRequest.excluding_from_grade_exports.select(:user_id)
+      inapplicable = deliveries.where(recipient_user_id: excluded_users).or(deliveries.where(scrubbed: true))
+      inapplicable_item_ids = scope.where(recipient_delivery_id: inapplicable.select(:id)).ids.to_set
+
+      scope.where(occurrence_id: occurrence_ids).or(cohort_review).or(scope.where(id: inapplicable_item_ids.to_a))
+        .order(:id).lock(LOCK).each do |item|
+        code = if inapplicable_item_ids.include?(item.id)
+          "no_longer_applicable"
+        elsif item.occurrence_id
+          @resolutions[[ item.occurrence_id, item.recipient_delivery_id ]]
+        else
+          "reapproved"
+        end
         item.update!(resolved_at: @now, resolved_by: @actor, resolution_code: code) if code
       end
       @attention.each do |issue|
