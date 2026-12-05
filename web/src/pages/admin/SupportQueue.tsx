@@ -300,7 +300,7 @@ export function SupportQueue() {
           <h2 id="signals-heading" className="mt-1 text-lg font-bold text-ink">Needs attention</h2>
           <p className="mt-1 text-sm text-ink-muted">Students who may need a hand, with the reason and a next step.</p>
         </div>
-        {queue.students.length === 0 ? <p className="px-6 py-8 text-center text-sm text-ink-muted">Everyone’s on track. {ATTENTION_CHECKED}</p> : (
+        {queue.students.length === 0 ? <p className="px-6 py-8 text-center text-sm text-ink-muted">No one needs follow-up right now. {ATTENTION_CHECKED}</p> : (
           <div className="divide-y divide-line">
             {queue.students.map((student) => <StudentSignalRow key={`${student.cohort_id}-${student.user_id}`} student={student} onSelect={() => setSelectedStudent({ id: student.user_id, cohortId: student.cohort_id })} canCreate={interventionsEnabled} onCreate={() => startIntervention(student)} />)}
           </div>
