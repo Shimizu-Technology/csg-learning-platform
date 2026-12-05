@@ -25,6 +25,7 @@ import { RecordLink } from '../../../components/shared/RecordLink'
 import { Badge } from '../../../components/ui/Badge'
 import { Button, IconButton, LinkButton } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
+import { lockBodyScroll } from '../../../lib/bodyScrollLock'
 import { formatShortDate, formatShortDateTime } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
 import { cohortStudentViewLessonPath, lessonRecordPath, submissionPath } from '../../../lib/routes'
@@ -98,35 +99,33 @@ export function StudentCurriculumLessonDrawer({
   returnTo,
   onClose,
 }: StudentCurriculumLessonDrawerProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
-  const panelRef = useRef<HTMLElement>(null)
   const [lessonBlocks, setLessonBlocks] = useState<ContentBlock[] | null>(null)
   const [loadingLesson, setLoadingLesson] = useState(false)
   const [lessonError, setLessonError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   const lessonId = row?.id ?? null
+  const available = row?.available ?? false
 
   useEffect(() => {
-    if (!lessonId) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const frame = requestAnimationFrame(() => closeRef.current?.focus())
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
+    const dialog = dialogRef.current
+    if (!lessonId || !dialog) return
+
+    const opener = document.querySelector<HTMLButtonElement>(`#curriculum-lesson-${lessonId} button`)
+    dialog.showModal()
+    closeRef.current?.focus()
+    const unlockScroll = lockBodyScroll()
     return () => {
-      cancelAnimationFrame(frame)
-      document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', onKeyDown)
-      previouslyFocused?.focus()
+      dialog.close()
+      unlockScroll()
+      if (opener?.isConnected) opener.focus({ preventScroll: true })
     }
-  }, [lessonId, onClose])
+  }, [lessonId])
 
   useEffect(() => {
-    if (!lessonId) {
+    if (!lessonId || !available) {
       setLessonBlocks(null)
       setLessonError(null)
       setLoadingLesson(false)
@@ -163,12 +162,12 @@ export function StudentCurriculumLessonDrawer({
     return () => {
       active = false
     }
-  }, [cohortId, lessonId, reloadKey])
+  }, [available, cohortId, lessonId, reloadKey])
 
   if (!row) return null
 
   const studentViewUrl = `${cohortStudentViewLessonPath(cohortId, row.id)}?student_id=${studentId}`
-  const primarySubmission = row.latestSubmission
+  const primarySubmission = row.reviewSubmission
   const primaryReviewUrl = primarySubmission
     ? submissionPath(primarySubmission.id, { cohortId, userId: studentId, returnTo })
     : lessonRecordPath(row.id, cohortId)
@@ -176,31 +175,47 @@ export function StudentCurriculumLessonDrawer({
     ? primarySubmission.grade === null
       ? 'Grade submission'
       : 'Review submission'
-    : 'Open lesson'
+    : 'Open staff lesson record'
 
   const previewV2 = studentExperienceOn(cohort.features)
   const multipleBlocks = new Set(row.attempts.map((item) => item.submission.content_block_id)).size > 1
 
   return createPortal(
-    <div data-state="open" className="app-drawer-overlay fixed inset-0 z-50" role="presentation">
-      <button
-        type="button"
-        aria-label="Close lesson details"
-        onClick={onClose}
-        className="absolute inset-0 h-full w-full bg-scrim"
-      />
-      <aside
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={formatLessonTitle(row.id, row.title)}
-        className="app-drawer-panel absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-surface-raised shadow-overlay"
-      >
+    <dialog
+      ref={dialogRef}
+      data-app-modal
+      data-state="open"
+      aria-label={formatLessonTitle(row.id, row.title)}
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab' || event.defaultPrevented) return
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'a[href], button, input, select, textarea, iframe, [tabindex]',
+        )).filter((element) => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length)
+        const first = controls[0]
+        const last = controls.at(-1)
+        if (event.shiftKey && event.target === first && last) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && event.target === last && first) {
+          event.preventDefault()
+          first.focus()
+        }
+      }}
+      className="app-drawer-overlay fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-scrim backdrop:bg-transparent"
+    >
+      <div className="app-drawer-panel absolute inset-y-0 right-0 flex w-full max-w-3xl flex-col bg-surface-raised shadow-overlay">
         <header className="border-b border-line px-4 py-4 sm:px-6">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <p className="app-eyebrow truncate">
-                <RecordLink record={{ type: 'module', id: row.moduleId, cohortId }} variant="plain" onClick={onClose}>
+                <RecordLink record={{ type: 'module', id: row.moduleId, cohortId }} variant="plain">
                   {row.moduleName}
                 </RecordLink>
                 {row.groupLabel ? ` · ${row.groupLabel}` : ''} · {studentName}
@@ -243,12 +258,12 @@ export function StudentCurriculumLessonDrawer({
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <LinkButton to={primaryReviewUrl} onClick={onClose}>
+            <LinkButton to={primaryReviewUrl}>
               <FileCheck2 className="h-4 w-4" aria-hidden="true" />
               {primaryReviewLabel}
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </LinkButton>
-            <LinkButton to={studentViewUrl} variant="secondary" onClick={onClose}>
+            <LinkButton to={studentViewUrl} variant="secondary">
               <Eye className="h-4 w-4" aria-hidden="true" />
               View as student
             </LinkButton>
@@ -285,7 +300,6 @@ export function StudentCurriculumLessonDrawer({
                     cohortId={cohortId}
                     studentId={studentId}
                     returnTo={returnTo}
-                    onNavigate={onClose}
                   />
                 ))}
               </div>
@@ -304,8 +318,7 @@ export function StudentCurriculumLessonDrawer({
             {!row.available && (
               <div className="rounded-2xl border border-warning-line bg-warning-soft px-4 py-3 text-xs font-medium text-warning-ink">
                 This lesson is currently locked for {studentName}
-                {row.opensOn ? ` (scheduled to open ${formatShortDate(row.opensOn)})` : ''}. Showing the student-facing
-                content for staff reference.
+                {row.opensOn ? ` (scheduled to open ${formatShortDate(row.opensOn)})` : ''}.
               </div>
             )}
 
@@ -341,8 +354,8 @@ export function StudentCurriculumLessonDrawer({
             )}
           </section>
         </div>
-      </aside>
-    </div>,
+      </div>
+    </dialog>,
     document.body,
   )
 }
@@ -354,7 +367,6 @@ function AttemptCard({
   cohortId,
   studentId,
   returnTo,
-  onNavigate,
 }: {
   submission: Submission
   isLatestForBlock: boolean
@@ -362,7 +374,6 @@ function AttemptCard({
   cohortId: number
   studentId: number
   returnTo: string
-  onNavigate: () => void
 }) {
   const repoUrl = safeHttpUrl(submission.repo_url)
   const liveUrl = safeHttpUrl(submission.live_url)
@@ -395,7 +406,7 @@ function AttemptCard({
           </p>
         </div>
 
-        <LinkButton to={reviewHref} variant={submission.grade === null ? 'primary' : 'secondary'} onClick={onNavigate}>
+        <LinkButton to={reviewHref} variant={submission.grade === null ? 'primary' : 'secondary'}>
           {submission.grade === null ? 'Grade' : 'Review'}
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </LinkButton>

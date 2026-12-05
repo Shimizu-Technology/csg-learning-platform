@@ -11,8 +11,8 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { EmptyState } from '../../../components/shared/EmptyState'
 import { LessonTitle } from '../../../components/shared/LessonTitle'
 import { RecordLink } from '../../../components/shared/RecordLink'
@@ -22,6 +22,7 @@ import { api } from '../../../lib/api'
 import { formatShortDate } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
+import { urlParsers, useUrlState } from '../../../lib/useUrlState'
 import { requireSection, useSection, type Section } from '../../../lib/useSection'
 import type {
   CohortDetail,
@@ -53,8 +54,14 @@ const STATUS_FILTERS: Array<{
   { id: 'done', label: 'Done' },
 ]
 
+const FILTER_PARAMS = {
+  q: urlParsers.text(),
+  status: urlParsers.oneOf(STATUS_FILTERS.map((filter) => filter.id), 'all'),
+  lesson: urlParsers.id(),
+}
+
 const LINK_CHIP_CLASS =
-  'inline-flex min-h-9 items-center gap-1 rounded-lg border border-line bg-surface ' +
+  'inline-flex min-h-11 items-center gap-1 rounded-lg border border-line bg-surface ' +
   'px-2.5 py-1 text-xs font-semibold text-ink-secondary hover:border-line-strong hover:text-ink'
 
 function safeHttpUrl(url: string | null | undefined): string | null {
@@ -85,9 +92,8 @@ export function CurriculumTab({
   studentId,
   returnTo,
 }: CurriculumTabProps) {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StudentCurriculumStatusFilter>('all')
+  const { search } = useLocation()
+  const [{ q: query, status: statusFilter, lesson: selectedLessonId }, setFilters] = useUrlState(FILTER_PARAMS)
   const scrolledScopeRef = useRef<string | null>(null)
 
   const scope = `${cohortId}:${studentId}`
@@ -115,26 +121,11 @@ export function CurriculumTab({
     [model.modules, query, statusFilter],
   )
 
-  const selectedLessonParam = Number(searchParams.get('lesson'))
-  const selectedLessonId =
-    Number.isInteger(selectedLessonParam) && selectedLessonParam > 0 ? selectedLessonParam : null
   const selectedRow = selectedLessonId ? (model.lessonsById.get(selectedLessonId) ?? null) : null
   const currentRow = model.currentLessonId ? (model.lessonsById.get(model.currentLessonId) ?? null) : null
 
-  const openLesson = useCallback(
-    (lessonId: number) => {
-      const next = new URLSearchParams(searchParams)
-      next.set('lesson', String(lessonId))
-      setSearchParams(next)
-    },
-    [searchParams, setSearchParams],
-  )
-
-  const closeLesson = useCallback(() => {
-    const next = new URLSearchParams(searchParams)
-    next.delete('lesson')
-    setSearchParams(next, { replace: true })
-  }, [searchParams, setSearchParams])
+  const openLesson = (lessonId: number) => setFilters({ lesson: lessonId })
+  const closeLesson = () => setFilters({ lesson: null }, { history: 'replace' })
 
   const scrollToLesson = useCallback((lessonId: number, behavior: ScrollBehavior = 'smooth') => {
     const element = document.getElementById(`curriculum-lesson-${lessonId}`)
@@ -148,8 +139,8 @@ export function CurriculumTab({
     if (outlineSection.status === 'loading') return
     if (scrolledScopeRef.current === scope) return
     scrolledScopeRef.current = scope
-    if (!model.currentLessonId || selectedLessonId || query.trim() || statusFilter !== 'all') return
-    const targetId = model.currentLessonId
+    const targetId = selectedLessonId ?? (!query.trim() && statusFilter === 'all' ? model.currentLessonId : null)
+    if (!targetId) return
     const frame = requestAnimationFrame(() => scrollToLesson(targetId, 'instant'))
     return () => cancelAnimationFrame(frame)
   }, [outlineSection.status, scope, model.currentLessonId, selectedLessonId, query, statusFilter, scrollToLesson])
@@ -157,8 +148,7 @@ export function CurriculumTab({
   const handleJumpToCurrent = () => {
     if (!model.currentLessonId) return
     if (query.trim() || statusFilter !== 'all') {
-      setQuery('')
-      setStatusFilter('all')
+      setFilters({ q: '', status: 'all' })
       requestAnimationFrame(() => scrollToLesson(model.currentLessonId!, 'smooth'))
     } else {
       scrollToLesson(model.currentLessonId, 'smooth')
@@ -170,7 +160,7 @@ export function CurriculumTab({
     0,
   )
   const hasFilters = Boolean(query.trim()) || statusFilter !== 'all'
-  const drawerReturnTo = selectedRow ? `${returnTo}?lesson=${selectedRow.id}` : returnTo
+  const drawerReturnTo = `${returnTo}${search}`
 
   if (model.counts.all === 0) {
     return (
@@ -206,7 +196,7 @@ export function CurriculumTab({
             <input
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => setFilters({ q: event.target.value }, { history: 'replace' })}
               placeholder="Search by lesson number (218, #218, lesson 218) or title…"
               aria-label="Search curriculum by lesson number or title"
               className={
@@ -218,7 +208,7 @@ export function CurriculumTab({
               <button
                 type="button"
                 aria-label="Clear lesson search"
-                onClick={() => setQuery('')}
+                onClick={() => setFilters({ q: '' }, { history: 'replace' })}
                 className={
                   'absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center ' +
                   'justify-center rounded-lg text-ink-muted hover:bg-surface-sunken hover:text-ink'
@@ -249,7 +239,7 @@ export function CurriculumTab({
                   key={filter.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setStatusFilter(filter.id)}
+                  onClick={() => setFilters({ status: filter.id })}
                   className={
                     'inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-sm font-semibold transition-colors ' +
                     (active
@@ -290,10 +280,7 @@ export function CurriculumTab({
             hasFilters ? (
               <Button
                 variant="secondary"
-                onClick={() => {
-                  setQuery('')
-                  setStatusFilter('all')
-                }}
+                onClick={() => setFilters({ q: '', status: 'all' })}
               >
                 Clear filters
               </Button>
@@ -406,6 +393,7 @@ function CurriculumLessonRowItem({
           onClick={() => onOpen(row.id)}
           aria-haspopup="dialog"
           aria-label={`Open ${formatLessonTitle(row.id, row.title)}`}
+          aria-describedby={`curriculum-lesson-${row.id}-status`}
           className="group flex min-h-11 w-full flex-col gap-3 text-left lg:flex-row lg:items-center lg:justify-between"
         >
           <div className="min-w-0 flex-1 space-y-1.5">
@@ -458,7 +446,7 @@ function CurriculumLessonRowItem({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
+          <div id={`curriculum-lesson-${row.id}-status`} className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
             <CurriculumLessonStatusBadge status={row.status} />
 
             {row.latestSubmission?.grade && row.latestSubmission.grade !== 'R' && (

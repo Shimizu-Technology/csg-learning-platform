@@ -177,6 +177,26 @@ class SchoolRecordsAndDashboardTest < ActionDispatch::IntegrationTest
     assert_equal "school_integration_unavailable", body["code"]
   end
 
+  test "staff curriculum data stays inside the admin's active school" do
+    local, foreign = @csg_tree, @act_tree
+    headers = auth(@admin, "csg")
+
+    get "/api/v1/course_outline", params: { cohort_id: local[:cohort].id, student_id: @learner.id }, headers: headers
+    assert_response :ok
+    assert_equal local[:cohort].id, body.dig("outline", "cohort", "id")
+
+    [
+      "/api/v1/course_outline?cohort_id=#{foreign[:cohort].id}&student_id=#{@foreign_learner.id}",
+      "/api/v1/progress/student/#{@foreign_learner.id}?cohort_id=#{foreign[:cohort].id}",
+      "/api/v1/submissions?cohort_id=#{foreign[:cohort].id}&user_id=#{@foreign_learner.id}",
+      "/api/v1/watch_progress/student/#{@foreign_learner.id}/lesson_videos?cohort_id=#{foreign[:cohort].id}",
+      "/api/v1/lessons/#{foreign[:lesson].id}?cohort_id=#{foreign[:cohort].id}&view=student"
+    ].each do |path|
+      get path, headers: headers
+      assert_response :not_found, path
+    end
+  end
+
   test "a CSG admin never reaches Actualize data" do
     act = @act_tree
     headers = auth(@admin, "csg")

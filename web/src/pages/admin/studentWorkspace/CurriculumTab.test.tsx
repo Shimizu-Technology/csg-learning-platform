@@ -437,6 +437,8 @@ let root: Root
 let scrollIntoViewSpy: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -576,7 +578,7 @@ describe('CurriculumTab', () => {
   })
 
   it('opens the lesson detail drawer with student-facing content, all attempts, feedback, and grade links', async () => {
-    const router = renderCurriculum()
+    const router = renderCurriculum('/admin/cohorts/1/students/3/curriculum?q=%23218&status=redo')
     await act(async () => root.render(<RouterProvider router={router} />))
 
     const openBtn = container.querySelector<HTMLButtonElement>(
@@ -587,7 +589,7 @@ describe('CurriculumTab', () => {
     })
 
     expect(api.getLesson).toHaveBeenCalledWith(218, 1, { view: 'student' })
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    const dialog = document.querySelector<HTMLElement>('dialog[open]')!
     expect(dialog).toBeTruthy()
     expect(dialog.textContent).toContain('218 · Create the Organizer React Client')
     expect(dialog.textContent).toContain('Attempt #2')
@@ -596,13 +598,16 @@ describe('CurriculumTab', () => {
     expect(dialog.textContent).toContain('First attempt feedback: add empty state.')
     expect(dialog.textContent).toContain('Build the React organizer client with add and filter controls.')
     expect(dialog.textContent).not.toContain('SECRET STAFF SOLUTION')
-    expect(dialog.querySelector('a[href*="/admin/submissions/62"]')).toBeTruthy()
+    const review = dialog.querySelector<HTMLAnchorElement>('a[href*="/admin/submissions/62"]')!
+    expect(new URL(review.href).searchParams.get('return_to')).toBe(
+      '/admin/cohorts/1/students/3/curriculum?q=%23218&status=redo&lesson=218',
+    )
     expect(dialog.querySelector('a[href*="/admin/submissions/61"]')).toBeTruthy()
     expect(dialog.querySelector('a[href*="/admin/cohorts/1/student-view/lessons/218?student_id=3"]')).toBeTruthy()
 
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
     })
-    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('dialog[open]')).toBeNull()
   })
 })

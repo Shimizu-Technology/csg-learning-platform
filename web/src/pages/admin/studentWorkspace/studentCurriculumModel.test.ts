@@ -508,6 +508,25 @@ describe('buildStudentCurriculumModel', () => {
     expect(l225.groupLabel).toBe('Not currently assigned')
   })
 
+  it('shows the newest attempt while keeping the review shortcut on the block that needs a redo', () => {
+    const newest = baseSubmission({
+      id: 100,
+      latest_submission_id: 100,
+      lesson_id: 218,
+      content_block_id: 2020,
+      grade: 'A',
+      text: 'New attempt on another exercise.',
+      created_at: '2026-12-05T04:00:00Z',
+    })
+    const model = buildStudentCurriculumModel({ progress, outline, submissions: [...submissions, newest], lessonVideos })
+    const row = model.lessonsById.get(218)!
+    expect(row.submissionPreview?.textPreview).toBe(newest.text)
+    expect(row.grade).toBe('A')
+    expect(row.hasFeedback).toBe(false)
+    expect(row.status).toBe('redo')
+    expect(row.reviewSubmission?.id).toBe(62)
+  })
+
   it('filters by lesson number (ranking exact id first), title, and status', () => {
     const model = buildStudentCurriculumModel({ progress, outline, submissions, lessonVideos })
 

@@ -191,6 +191,40 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     get "/api/v1/submissions", params: { cohort_id: @cohort.id, user_id: @student.id }, headers: headers(outsider)
     assert_response :forbidden
+    get "/api/v1/watch_progress/student/#{@student.id}/lesson_videos", params: { cohort_id: @cohort.id }, headers: headers(outsider)
+    assert_response :forbidden
+  end
+
+  test "staff curriculum reads stay flat at 220 lessons" do
+    paths = {
+      outline: [ "/api/v1/course_outline", { student_id: @student.id } ],
+      progress: [ "/api/v1/progress/student/#{@student.id}", {} ],
+      submissions: [ "/api/v1/submissions", { user_id: @student.id } ],
+      videos: [ "/api/v1/watch_progress/student/#{@student.id}/lesson_videos", {} ]
+    }
+    measure = lambda do
+      paths.transform_values do |path, params|
+        count_queries do
+          get path, params: params.merge(cohort_id: @cohort.id), headers: headers(@teacher)
+          assert_response :success
+        end
+      end
+    end
+
+    measure.call
+    baseline = measure.call
+    existing_count = @curriculum.modules.sum { |mod| mod.lessons.count }
+    extra = @curriculum.modules.create!(name: "Extra", position: 2, day_offset: 28, schedule_days: "weekdays")
+    @enrollment.module_assignments.create!(curriculum_module: extra, unlocked: true)
+    (220 - existing_count).times do |index|
+      record = lesson(extra, "Extra #{index}", index, 0, :work)
+      Submission.create!(user: @student, enrollment: @enrollment, content_block: record.content_blocks.last, text: "Answer")
+    end
+
+    grown = measure.call
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: headers(@teacher)
+    assert_equal 220, response.parsed_body.dig("outline", "lesson_count")
+    assert_equal baseline, grown
   end
 
   test "queries stay flat as the course grows" do

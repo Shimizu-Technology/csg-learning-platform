@@ -74,6 +74,7 @@ export interface StudentCurriculumLessonRow {
   blocks: StudentProgressLesson['blocks']
   attempts: StudentCurriculumAttempt[]
   latestSubmission: Submission | null
+  reviewSubmission: Submission | null
   grade: string | null
   hasFeedback: boolean
   submissionPreview: StudentCurriculumSubmissionPreview | null
@@ -157,7 +158,7 @@ function buildSubmissionPreview(submission: Submission | null): StudentCurriculu
   return { repoUrl, liveUrl, prUrl, codeUrl, textPreview }
 }
 
-function selectPrimarySubmission(attempts: StudentCurriculumAttempt[]): Submission | null {
+function selectReviewSubmission(attempts: StudentCurriculumAttempt[]): Submission | null {
   if (!attempts.length) return null
   const latestPerBlock = attempts.filter((attempt) => attempt.isLatestForBlock).map((attempt) => attempt.submission)
   const candidates = latestPerBlock.length ? latestPerBlock : attempts.map((attempt) => attempt.submission)
@@ -286,7 +287,8 @@ export function buildStudentCurriculumModel(params: {
   }): StudentCurriculumLessonRow {
     const { id, title, moduleId, moduleName, groupKey, groupLabel, week, outlineLesson, progressLesson } = input
     const attempts = submissionsByLessonId.get(id) ?? []
-    const latestSubmission = selectPrimarySubmission(attempts)
+    const latestSubmission = attempts[0]?.submission ?? null
+    const reviewSubmission = selectReviewSubmission(attempts)
     const blocks = progressLesson?.blocks ?? []
     const lessonVideoRows = blocks.map((block) => videoByBlockId.get(block.id)).filter((item): item is StudentLessonVideoProgress => Boolean(item))
     const hasVideoActivity = lessonVideoRows.some((video) => video.completed || video.progress_percentage > 0 || Boolean(video.last_watched_at))
@@ -303,9 +305,7 @@ export function buildStudentCurriculumModel(params: {
     const windowClose = outlineLesson?.submission_window?.submissions_close_at ?? progressLesson?.submission_window?.submissions_close_at ?? null
     const dueOn = milestoneDue ?? outlineLesson?.due_on ?? (windowClose ? windowClose.slice(0, 10) : null)
 
-    const latestPerBlock = attempts.filter((attempt) => attempt.isLatestForBlock).map((attempt) => attempt.submission)
-    const feedbackSource = latestSubmission ? [latestSubmission, ...latestPerBlock] : latestPerBlock
-    const hasFeedback = feedbackSource.some((item) => !isBlankFeedback(item.feedback))
+    const hasFeedback = !isBlankFeedback(latestSubmission?.feedback)
 
     const lastActivityAt = maxTimestamp([
       ...attempts.flatMap((item) => [item.submission.created_at, item.submission.updated_at, item.submission.graded_at]),
@@ -336,6 +336,7 @@ export function buildStudentCurriculumModel(params: {
       blocks,
       attempts,
       latestSubmission,
+      reviewSubmission,
       grade: latestSubmission?.grade ?? null,
       hasFeedback,
       submissionPreview: buildSubmissionPreview(latestSubmission),
