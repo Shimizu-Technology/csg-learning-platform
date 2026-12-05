@@ -37,7 +37,7 @@ module Api
           fingerprint: params[:fingerprint],
           cutoff_date: params[:cutoff_date],
           confirm_conflicts: ActiveModel::Type::Boolean.new.cast(params[:confirm_conflicts]) == true,
-          confirm_shortening: ActiveModel::Type::Boolean.new.cast(params[:confirm_shortening]) == true,
+          confirm_shortening: params[:confirm_shortening] == true,
           actor: current_user
         ) { |&attempt| with_school_admin_write(&attempt) }
         render json: result
