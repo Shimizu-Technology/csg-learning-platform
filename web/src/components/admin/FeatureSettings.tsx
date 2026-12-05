@@ -446,7 +446,7 @@ export function FeatureSettings({
                         <select
                           disabled={saving || unavailable}
                           aria-describedby={descriptionId}
-                          className="min-h-11 rounded-xl border border-line bg-surface-raised px-3 font-normal text-ink"
+                          className="app-control min-w-0 font-normal"
                           value={values[key] == null ? 'inherit' : values[key] ? 'on' : 'off'}
                           onChange={(e) =>
                             setValues((v) => ({
@@ -509,7 +509,7 @@ export function FeatureSettings({
               Public course catalog link
               <select
                 disabled={saving}
-                className="min-h-11 rounded-xl border border-line bg-surface-raised px-3 font-normal text-ink"
+                className="app-control min-w-0 font-normal"
                 value={mode}
                 onChange={(e) => setMode(e.target.value)}
               >

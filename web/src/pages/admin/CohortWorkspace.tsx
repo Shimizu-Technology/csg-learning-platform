@@ -181,9 +181,9 @@ function Workspace({ cohortId }: { cohortId: number }) {
           </ScrollableNavStrip>
         </nav>
 
-        {activeTab === 'settings' && canEditQuietWindow && <CohortQuietWindowSettings key={cohort.id} cohortId={cohort.id} />}
+        {activeTab === 'settings' && canEditQuietWindow && <CohortQuietWindowSettings cohortId={cohort.id} />}
         {activeTab === 'settings' && canEditQuietWindow && user?.role === 'instructor' && (
-          <CohortDictationSetting key={cohort.id} cohortId={cohort.id} />
+          <CohortDictationSetting cohortId={cohort.id} />
         )}
         {activeTab === 'settings' && user?.is_admin && cohort.class_setup_available && (
           <CohortSetupDateSettings cohortId={cohort.id} />
