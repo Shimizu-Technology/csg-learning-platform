@@ -348,9 +348,9 @@ export function latestMessageTime(item: ChannelSummary | DirectConversationSumma
 
 export function initialMessageTarget(channels: ChannelSummary[], directConversations: DirectConversationSummary[]): Target | null {
   const unreadTargets = [
-    ...channels.filter((channel) => channel.unread_count > 0).map((channel) => ({ target: { type: 'channel' as const, id: channel.id }, latestAt: latestMessageTime(channel) })),
-    ...directConversations.filter((conversation) => conversation.unread_count > 0).map((conversation) => ({ target: { type: 'dm' as const, id: conversation.id }, latestAt: latestMessageTime(conversation) })),
-  ].sort((left, right) => right.latestAt - left.latestAt)
+    ...channels.filter((channel) => channel.unread_count > 0).map((channel) => ({ target: { type: 'channel' as const, id: channel.id }, muted: Boolean(channel.muted), latestAt: latestMessageTime(channel) })),
+    ...directConversations.filter((conversation) => conversation.unread_count > 0).map((conversation) => ({ target: { type: 'dm' as const, id: conversation.id }, muted: Boolean(conversation.muted), latestAt: latestMessageTime(conversation) })),
+  ].sort((left, right) => Number(left.muted) - Number(right.muted) || right.latestAt - left.latestAt)
 
   if (unreadTargets[0]) return unreadTargets[0].target
   const mostRecent = recentConversations(channels, directConversations)[0]

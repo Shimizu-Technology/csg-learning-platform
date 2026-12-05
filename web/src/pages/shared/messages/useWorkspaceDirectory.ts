@@ -24,7 +24,7 @@ export function useWorkspaceDirectory(
   user: User | null,
   toast: Toast,
   { loading: cohortsLoading, selectedCohortId: contextCohortId, setSelectedCohort }: Cohorts,
-  { channelId, dmId, navigate, requestedWorkspaceId, requestedCohortId, requestedStudentId }: Pick<MessagesRoute, 'channelId' | 'dmId' | 'navigate' | 'requestedWorkspaceId' | 'requestedCohortId' | 'requestedStudentId'>,
+  { channelId, dmId, navigate, navigationType, locationSearch, requestedWorkspaceId, requestedCohortId, requestedStudentId }: Pick<MessagesRoute, 'channelId' | 'dmId' | 'navigate' | 'navigationType' | 'locationSearch' | 'requestedWorkspaceId' | 'requestedCohortId' | 'requestedStudentId'>,
   { selectedTarget, setSelectedTarget, setMessages, selectTarget, clearConversation }: DirectoryConversation,
 ) {
   const selectedCohortId = requestedCohortId ?? contextCohortId
@@ -37,9 +37,12 @@ export function useWorkspaceDirectory(
   const [workspaceDetail, setWorkspaceDetail] = useState<WorkspaceDetail | null>(null)
   const [allUsers, setAllUsers] = useState<UserSummary[]>([])
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<number | null>(null)
+  const isBareMessagesRoute = !requestedWorkspaceId && !requestedCohortId && !requestedStudentId && !channelId && !dmId
   // Messages opened without a cohort, community or conversation lists every
   // workspace, so the inbox holds everything the nav badge counts.
-  const [allWorkspacesRequested, setAllWorkspacesRequested] = useState(() => !requestedWorkspaceId && !requestedCohortId && !requestedStudentId && !channelId && !dmId)
+  const [allWorkspacesRequested, setAllWorkspacesRequested] = useState(() => isBareMessagesRoute)
+  const previousBareRouteRef = useRef(isBareMessagesRoute)
+  const scopedNavigationRef = useRef(false)
   const [loading, setLoading] = useState(true)
   const [creatingChannel, setCreatingChannel] = useState(false)
   const [creatingWorkspace, setCreatingWorkspace] = useState(false)
@@ -223,6 +226,26 @@ export function useWorkspaceDirectory(
   }, [userId, summaryFreshness, requestedCohortId, requestedStudentId])
 
   useEffect(() => {
+    const wasBare = previousBareRouteRef.current
+    previousBareRouteRef.current = isBareMessagesRoute
+    if (!isBareMessagesRoute) {
+      scopedNavigationRef.current = false
+      return
+    }
+    if (wasBare) return
+    if (scopedNavigationRef.current) {
+      scopedNavigationRef.current = false
+      return
+    }
+    // Clicking the Messages nav link (/messages) from a scoped or deep-linked
+    // route reopens the all-workspaces inbox; mobile Back uses replace.
+    if (navigationType === 'PUSH') {
+      preserveRoutedWorkspaceRef.current = false
+      setAllWorkspacesRequested(true)
+    }
+  }, [isBareMessagesRoute, navigationType])
+
+  useEffect(() => {
     if (!requestedWorkspaceId || !workspaces.some((workspace) => workspace.id === requestedWorkspaceId) || channelId || dmId) return
     setAllWorkspacesRequested(false)
     setSelectedWorkspaceId(requestedWorkspaceId)
@@ -306,6 +329,7 @@ export function useWorkspaceDirectory(
       return
     }
     pendingWorkspaceTargetIdRef.current = null
+    scopedNavigationRef.current = !isBareMessagesRoute
     navigate('/messages')
     clearConversation()
   })
@@ -428,6 +452,15 @@ export function useWorkspaceDirectory(
   const showAllWorkspaces = () => {
     preserveRoutedWorkspaceRef.current = false
     setAllWorkspacesRequested(true)
+    if (requestedWorkspaceId || requestedCohortId || requestedStudentId) {
+      const nextSearch = new URLSearchParams(locationSearch)
+      nextSearch.delete('workspace_id')
+      nextSearch.delete('cohort_id')
+      nextSearch.delete('student_id')
+      const basePath = dmId ? `/messages/dm/${dmId}` : channelId ? `/messages/${channelId}` : '/messages'
+      const query = nextSearch.toString()
+      navigate(query ? `${basePath}?${query}` : basePath, { replace: true })
+    }
   }
 
   const selectWorkspace = (id: number, lists = { workspaces, channels, directConversations }) => {
@@ -447,7 +480,10 @@ export function useWorkspaceDirectory(
       if (!workspaceTarget) clearConversation()
     })
     if (workspaceTarget) selectTarget(workspaceTarget)
-    else navigate('/messages')
+    else {
+      scopedNavigationRef.current = !isBareMessagesRoute
+      navigate('/messages')
+    }
   }
 
   const handleCreateChannel = async (event: FormEvent) => {

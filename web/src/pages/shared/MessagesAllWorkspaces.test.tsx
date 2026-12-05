@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Messages } from './Messages'
 
@@ -82,6 +82,7 @@ const tick = (ms = 20) => act(async () => { await new Promise((resolve) => setTi
 async function open(path: string) {
   await act(async () => root.render(
     <MemoryRouter initialEntries={[path]}>
+      <Link to="/messages" data-testid="nav-messages">Messages nav</Link>
       <Routes>
         <Route path="/messages" element={<Messages />} />
         <Route path="/messages/:channelId" element={<Messages />} />
@@ -182,5 +183,43 @@ describe('explicit Messages links', () => {
     await open('/messages/40')
     expect(rowFor('Night chat')?.getAttribute('aria-current')).toBe('page')
     expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/40'])
+  })
+
+  it('reopens all conversations when Messages nav is clicked from a scoped or deep-linked route', async () => {
+    await open('/messages/40')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/40'])
+    await click(container.querySelector('[data-testid="nav-messages"]'))
+    await tick()
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/dm/5', '/messages/40', '/messages/20'])
+  })
+
+  it('clears workspace and cohort query scope when switching to All conversations from a scoped URL', async () => {
+    await open('/messages?workspace_id=9')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/20'])
+    await click(switcher())
+    await click(Array.from(document.querySelector('[role="dialog"]')!.querySelectorAll('button')).find((button) => button.textContent?.includes('All conversations')))
+    await tick()
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    expect(rows()).toHaveLength(3)
+    // Refreshing messages must stay in All conversations instead of snapping back to ?workspace_id=9.
+    await click(container.querySelector('button[aria-label="Inbox options"]'))
+    await click(Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent?.includes('Refresh messages')))
+    await tick()
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    expect(rows()).toHaveLength(3)
+  })
+
+  it('opens the unmuted unread conversation the badge counts ahead of a newer muted unread channel', async () => {
+    const mutedNewerChannel = {
+      ...alumniChat,
+      muted: true,
+      unread_count: 4,
+      latest_message: { id: 99, body: 'Noisy alumni ping', author_name: 'Someone', author_id: 9, created_at: at(45) },
+    }
+    fixture.responses.getChannels = { channels: [mutedNewerChannel, nightChat] }
+    await open('/messages')
+    expect(switcher()?.getAttribute('aria-label')).toBe('Switch cohort or community: All conversations, 1 unread')
+    expect(rowFor('Alex Rivera')?.getAttribute('aria-current')).toBe('page')
   })
 })

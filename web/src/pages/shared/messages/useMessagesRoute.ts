@@ -38,6 +38,7 @@ export function useMessagesRoute() {
     channelId,
     dmId,
     navigate,
+    navigationType,
     locationSearch: location.search,
     routedMessageId,
     routedThreadId,
