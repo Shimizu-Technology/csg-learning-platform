@@ -43,6 +43,18 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
+  test "previews the selected category footer with a school-scoped optional link" do
+    optional = template("optional-note", body: "Hello {first_name}", rules: { "category" => "optional" })
+    preview(template_key: optional.template_key)
+    assert_response :ok
+    assert_includes payload.fetch("footer"), 'href="https://learn.example.test/profile?school_slug=north-school#cohort-email-preference"'
+
+    preview(template_key: @template.template_key)
+    assert_response :ok
+    assert_includes payload.fetch("footer"), "You receive it even if optional email is off."
+    assert_not_includes payload.fetch("footer"), "href="
+  end
+
   test "renders a pinned template with two signers, phase dates, schedule and protected links" do
     live = session("Live class", kind: :live_class)
     session("Office hours")

@@ -148,7 +148,7 @@ module CohortEmails
         template_key: nil, entry_key: nil, now:, approved_occurrence: occurrence, approved_inputs: inputs, approved_signers: signers)
       copy = preview.dispatch(recipient: learner, user:, variant_key: delivery.variant_key, replay:)
       return exclude(delivery, now) unless copy
-      return exclude(delivery, now, reason: "optional_opt_out") if copy[:category] == "optional" && !optional_enabled?(membership, user)
+      return exclude(delivery, now, reason: "optional_opt_out") if copy[:category] == "optional" && !membership.effective_optional_cohort_email_enabled?(user)
 
       if replay
         original = JSON.parse(delivery.replay_body)
@@ -195,23 +195,11 @@ module CohortEmails
       entry.slice(*keys) == snapshot.slice(*keys)
     end
 
-    def optional_enabled?(membership, user)
-      preference = membership.optional_cohort_email_enabled
-      preference.nil? ? (!membership.student? || user.learner_nudges_enabled?) : preference
-    end
-
     def payload(user, locks, copy)
       signature = copy.fetch(:signature).values_at(:name, :title).compact_blank
         .map { |value| CGI.escapeHTML(value) }.join("<br>")
       signature_html = "<p>#{signature}</p>" if signature.present?
-      footer = if copy[:category] == "optional"
-        preferences_url = copy.fetch(:preferences_url)
-        raise Preview::Unavailable, "Configure a secure school profile URL for optional email." if preferences_url.blank?
-
-        %(<p><a href="#{CGI.escapeHTML(preferences_url)}">Manage school email preferences</a></p>)
-      else
-        "<p>This is essential class information. You receive it even if optional email is off.</p>"
-      end
+      footer = PreferenceFooter.html(copy.fetch(:category), copy[:preferences_url])
       body = copy.fetch(:body).gsub(/\r\n|\r|\n/, "<br>\n")
       JSON.generate(to: user.email, from: SchoolBranding.for_school(locks.school).email_sender,
         reply_to: locks.setting.cohort_email_reply_to, subject: CGI.unescapeHTML(copy.fetch(:subject)),

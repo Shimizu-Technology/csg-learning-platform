@@ -91,6 +91,31 @@ module CohortEmails
       assert_equal 2, charges
     end
 
+    test "required logistics retry with opt-out and optional copy stops at the school choice" do
+      @membership.update!(optional_cohort_email_enabled: false)
+      optional = create_occurrence("optional", "category" => "optional")
+      optional_delivery, optional_membership = plan(optional, 2)
+      optional_membership.update!(optional_cohort_email_enabled: false)
+
+      @transport.stub(:post!, response(429)) { run_pass.sole }
+      assert_equal "optional_opt_out", optional_delivery.reload.reason_code
+      @delivery.reload
+      assert_equal "planned", @delivery.state
+      assert_includes JSON.parse(@delivery.replay_body).fetch("html"), "You receive it even if optional email is off."
+      @now = @delivery.next_eligible_at
+      assert_equal @delivery.replay_body, run_pass.sole.attempt.replay_body
+      assert_equal "accepted", @delivery.reload.state
+    end
+
+    test "authorized optional mail includes the recipient school preference link" do
+      @delivery.update!(state: "skipped")
+      optional = create_occurrence("optional", "category" => "optional")
+      _, membership = plan(optional, 2)
+      membership.update!(optional_cohort_email_enabled: true)
+      mail = JSON.parse(run_pass.sole.attempt.replay_body)
+      assert_includes mail.fetch("html"), %(/profile?school_slug=#{@school.slug}#cohort-email-preference")
+    end
+
     test "rate limit defers to a permitted tick and replays only the original bytes" do
       @transport.stub(:post!, response(429, "", "Retry-After: 3700\r\n")) { run_pass.sole }
       @delivery.reload

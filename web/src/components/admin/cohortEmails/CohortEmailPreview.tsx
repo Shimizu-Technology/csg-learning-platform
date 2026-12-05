@@ -147,6 +147,9 @@ function LearnerPreview({ cohortId, choice }: { cohortId: number; choice: string
               {preview.signature.title && <p>{preview.signature.title}</p>}
             </div>
           )}
+          <div className="[overflow-wrap:anywhere] [&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center [&_a]:underline"
+            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(preview.footer, { ALLOWED_TAGS: ['p', 'a'], ALLOWED_ATTR: ['href'] }) }}
+          />
         </div>
       )}
     </form>

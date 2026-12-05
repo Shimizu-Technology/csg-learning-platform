@@ -1467,6 +1467,13 @@ export const api = {
     fetchApi<{ personal_pace: boolean; extensions: import('../types/api').LearnerExtension[] }>(`/api/v1/enrollments/${enrollmentId}/extensions${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(data) }),
   getLearnerNudges: (enrollmentId: number) =>
     fetchApi<components['schemas']['LearnerNudgesResponse']>(`/api/v1/enrollments/${enrollmentId}/nudges`, { cache: 'no-store' }),
+  getCohortEmailPreference: (schoolSlug: string, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailPreferenceResponse']>('/api/v1/cohort_email_preference',
+      { cache: 'no-store', signal }, true, REQUEST_TIMEOUT_MS, false, schoolSlug),
+  updateCohortEmailPreference: (schoolSlug: string, enabled: boolean) =>
+    fetchApi<components['schemas']['CohortEmailPreferenceResponse']>('/api/v1/cohort_email_preference',
+      { method: 'PATCH', body: JSON.stringify({ optional_cohort_email_enabled: enabled }) },
+      true, REQUEST_TIMEOUT_MS, false, schoolSlug),
   getNudgePreference: () =>
     fetchApi<components['schemas']['NudgePreferenceResponse']>('/api/v1/nudge_preferences', { cache: 'no-store' }),
   updateNudgePreference: (enabled: boolean) =>

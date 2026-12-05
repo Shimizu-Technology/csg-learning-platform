@@ -138,7 +138,7 @@ module CohortEmails
       end
       return terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true) if excluded?(user)
 
-      if membership && !optional_enabled?(membership, user)
+      if delivery.attempt_required_logistics == false && membership && !membership.effective_optional_cohort_email_enabled?(user)
         return terminal(delivery, now, "skipped", "optional_opt_out")
       end
 
@@ -199,11 +199,6 @@ module CohortEmails
 
     def excluded?(user)
       !user || DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: user.id)
-    end
-
-    def optional_enabled?(membership, user)
-      membership.optional_cohort_email_enabled.nil? ? (!membership.student? || user.learner_nudges_enabled?) :
-        membership.optional_cohort_email_enabled
     end
 
     def terminal(delivery, now, state, reason, excluded: false)

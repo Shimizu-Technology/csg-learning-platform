@@ -7910,6 +7910,63 @@
         }
       }
     },
+    "/api/v1/cohort_email_preference": {
+      "get": {
+        "summary": "Read the selected school's cohort email preference",
+        "responses": {
+          "200": {
+            "description": "School cohort email preference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreferenceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Active school membership or cohort email feature required"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Set the selected school's optional cohort email preference",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailPreferenceUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "School cohort email preference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailPreferenceResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Active school membership or cohort email feature required"
+          },
+          "422": {
+            "description": "Explicit boolean required"
+          }
+        }
+      }
+    },
     "/api/v1/nudge_preferences": {
       "get": {
         "summary": "The learner's reminder preference",
@@ -11446,7 +11503,8 @@
         "required": [
           "subject",
           "body",
-          "signature"
+          "signature",
+          "footer"
         ],
         "properties": {
           "subject": {
@@ -11456,6 +11514,10 @@
           "body": {
             "type": "string",
             "description": "HTML-escaped body text with safe link markup."
+          },
+          "footer": {
+            "type": "string",
+            "description": "Category footer with safe school preference link markup for optional messages."
           },
           "timing": {
             "type": "object",
@@ -40024,6 +40086,45 @@
           "nudges"
         ],
         "additionalProperties": false
+      },
+      "CohortEmailPreferenceResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "optional_cohort_email_enabled",
+          "effective_enabled",
+          "inherited_from_account",
+          "school_name"
+        ],
+        "properties": {
+          "optional_cohort_email_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "effective_enabled": {
+            "type": "boolean"
+          },
+          "inherited_from_account": {
+            "type": "boolean"
+          },
+          "school_name": {
+            "type": "string"
+          }
+        }
+      },
+      "CohortEmailPreferenceUpdateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "optional_cohort_email_enabled"
+        ],
+        "properties": {
+          "optional_cohort_email_enabled": {
+            "type": "boolean"
+          }
+        }
       },
       "NudgePreferenceResponse": {
         "type": "object",

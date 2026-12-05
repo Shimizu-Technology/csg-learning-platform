@@ -7839,6 +7839,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohort_email_preference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the selected school's cohort email preference */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description School cohort email preference */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreferenceResponse"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Active school membership or cohort email feature required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set the selected school's optional cohort email preference */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailPreferenceUpdateRequest"];
+                };
+            };
+            responses: {
+                /** @description School cohort email preference */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailPreferenceResponse"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Active school membership or cohort email feature required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Explicit boolean required */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/nudge_preferences": {
         parameters: {
             query?: never;
@@ -11005,6 +11100,8 @@ export interface components {
             subject: string;
             /** @description HTML-escaped body text with safe link markup. */
             body: string;
+            /** @description Category footer with safe school preference link markup for optional messages. */
+            footer: string;
             timing?: {
                 /** @enum {unknown} */
                 status: "projected" | "frozen" | "awaiting_event" | "unresolved_date";
@@ -17400,6 +17497,15 @@ export interface components {
             learner_opted_out: boolean;
             /** @description Newest first, at most 100. */
             nudges: components["schemas"]["LearnerNudge"][];
+        };
+        CohortEmailPreferenceResponse: {
+            optional_cohort_email_enabled: boolean | null;
+            effective_enabled: boolean;
+            inherited_from_account: boolean;
+            school_name: string;
+        };
+        CohortEmailPreferenceUpdateRequest: {
+            optional_cohort_email_enabled: boolean;
         };
         NudgePreferenceResponse: {
             learner_nudges_enabled: boolean;

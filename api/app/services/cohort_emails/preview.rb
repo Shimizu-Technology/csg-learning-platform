@@ -50,6 +50,7 @@ module CohortEmails
       timing = timing_preview
       @scheduled_preview = timing&.dig(:send_at).present?
       copy = render_copy(variant)
+      copy[:footer] = footer((variant || @rules).fetch("category"))
       copy[:timing] = timing.merge(linked_lesson_access: linked_lesson_access(timing[:send_at])) if timing
       copy
     end
@@ -70,7 +71,7 @@ module CohortEmails
       audience = recipient ? (recipient.pending ? "pending_students" : "students") : "staff"
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience:)
       copy = render_copy(variant)
-      copy.merge(category:, variant_key: variant&.fetch("key"), preferences_url: @links.app_link("/profile"))
+      copy.merge(category:, variant_key: variant&.fetch("key"), preferences_url: preference_link(category))
     end
 
     # Test mail renders the base copy with a fictional learner and checks
@@ -84,10 +85,18 @@ module CohortEmails
         "pending_students" => audience["include_pending_students"]
       }.select { |_name, enabled| enabled }.keys
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: audiences)
-      render_copy(nil)
+      render_copy(nil).merge(footer: footer(@rules.fetch("category")))
     end
 
     private
+
+    def preference_link(category)
+      @links.app_link(PreferenceFooter::PATH) if category == "optional"
+    end
+
+    def footer(category)
+      PreferenceFooter.html(category, preference_link(category))
+    end
 
     def render_copy(variant)
       subject, body = variant ? variant.values_at("subject", "body") : [ @template.subject, @template.body ]

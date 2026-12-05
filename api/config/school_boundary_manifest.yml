@@ -5387,6 +5387,26 @@ api/v1/cohort_email_deliveries#index:
     - lookup: "index: Cohort.where(school_id: context.school_id).find(params[:cohort_id])"
       guard: "Limits cohort lookup to the selected school after requiring the school admin role."
 
+api/v1/cohort_email_preferences#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Active non-observer membership of the authenticated user in the selected activated school with cohort email enabled."
+  routes:
+    - "GET /api/v1/cohort_email_preference(.:format)"
+  tests: ["test/integration/cohort_email_preferences_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_preferences#update:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "Active non-observer membership of the authenticated user in the selected activated school with cohort email enabled."
+  routes:
+    - "PATCH /api/v1/cohort_email_preference(.:format)"
+  tests: ["test/integration/cohort_email_preferences_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
 api/v1/cohort_email_schedules#show:
   observer: deny
   scope: school_scoped

@@ -18,7 +18,7 @@ module CohortEmails
         from: from,
         reply_to: reply_to,
         subject: "[Test] #{CGI.unescapeHTML(preview.fetch(:subject))}",
-        html: "<p><strong>Test email</strong> — sample learner data</p><div>#{body}</div>#{signature_html}"
+        html: "<p><strong>Test email</strong> — sample learner data</p><div>#{body}</div>#{signature_html}#{preview.fetch(:footer)}"
       }
 
       if Rails.env.local?

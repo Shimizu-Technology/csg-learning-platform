@@ -607,6 +607,15 @@ export class CsgApi {
   unregisterDevice = (token: string) => this.request<void>(`/api/v1/mobile_push_tokens?token=${encodeURIComponent(token)}`, { method: 'DELETE' });
   mobilePushConfig = () => this.request<MobilePushConfig>('/api/v1/mobile_push_tokens/config');
   // Optional course reminders (W9.3). Access-ending reminders are essential and arrive either way.
+  cohortEmailPreference = (schoolSlug: string, signal?: AbortSignal) =>
+    this.request<components['schemas']['CohortEmailPreferenceResponse']>('/api/v1/cohort_email_preference', {
+      signal, cache: 'no-store', headers: { [SCHOOL_SELECTOR_HEADER]: schoolSlug },
+    });
+  updateCohortEmailPreference = (schoolSlug: string, enabled: boolean) =>
+    this.request<components['schemas']['CohortEmailPreferenceResponse']>('/api/v1/cohort_email_preference', {
+      method: 'PATCH', headers: { [SCHOOL_SELECTOR_HEADER]: schoolSlug },
+      body: JSON.stringify({ optional_cohort_email_enabled: enabled }),
+    });
   nudgePreference = (signal?: AbortSignal) => this.request<components['schemas']['NudgePreferenceResponse']>('/api/v1/nudge_preferences', { signal });
   updateNudgePreference = (enabled: boolean) => this.request<components['schemas']['NudgePreferenceResponse']>('/api/v1/nudge_preferences', { method: 'PATCH', body: JSON.stringify({ learner_nudges_enabled: enabled }) });
   updateMobilePushPreference = (enabled: boolean) => this.request<MobilePushConfig>('/api/v1/mobile_push_tokens/preferences', { method: 'PATCH', body: JSON.stringify({ notifications_enabled: enabled }) });
