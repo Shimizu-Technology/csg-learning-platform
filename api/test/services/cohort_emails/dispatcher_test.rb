@@ -55,6 +55,11 @@ module CohortEmails
       @cohort&.destroy!
       @curriculum&.destroy!
       @school&.destroy!
+      if @other_school
+        SchoolMailDelivery.where(school: @other_school).delete_all
+        SchoolAuditEvent.where(school_id: @other_school.id).delete_all
+        @other_school.destroy!
+      end
     end
 
     test "eligible approval sends individual copy after commit, live lease and settled rows suppress repetition" do
@@ -128,6 +133,109 @@ module CohortEmails
       assert_empty run_pass
     end
 
+    [ 200, 422 ].each do |status|
+      test "maintenance at cutoff preserves an in-flight #{status} response" do
+        @delivery.update!(resolved_cutoff_at: @now + 1.minute)
+        @transport.stub(:post!, ->(attempt, **) {
+          @now = attempt.resolved_cutoff_at
+          assert_empty run_pass
+          assert_equal [ "authorized", attempt.attempt_token, attempt.replay_body ],
+            @delivery.reload.values_at(:state, :attempt_token, :replay_body)
+          response(status, '{"id":"after-cutoff"}')
+        }) { run_pass.sole }
+
+        state, reason, failures, attention = status == 200 ?
+          [ "accepted", nil, 0, [] ] : [ "failed", "provider_rejected", 1, [ "required_mail_failed" ] ]
+        assert_equal [ state, reason, false, nil ], @delivery.reload.values_at(:state, :reason_code, :ever_ambiguous, :replay_body)
+        assert_equal failures, DeliverySignals.current(@school.id, now: @now).fetch("email")
+        assert_equal attention, CohortEmailAttentionItem.where(recipient_delivery: @delivery).pluck(:reason_code)
+      end
+    end
+
+    test "cutoff maintenance quarantines authorization only once its lease expires" do
+      @delivery.update!(resolved_cutoff_at: @now + 1.minute)
+      candidate = CohortEmailRecipientDelivery.find(@delivery.id)
+      attempt = lose_receipt
+      settler = Settlement.new(clock: -> { @now })
+      @setting.update!(features: { "cohort_emails" => false })
+      @now = attempt.attempt_lease_expires_at - Rational(1, 1_000_000)
+      assert_empty run_pass
+      assert_equal "authorized", @delivery.reload.state
+      refute settler.expire(candidate)
+      @now = attempt.attempt_lease_expires_at
+      assert_empty run_pass
+      assert_equal [ "uncertain", true, nil, nil, "cutoff_expired_after_attempt" ],
+        @delivery.reload.values_at(:state, :ever_ambiguous, :attempt_token, :replay_body, :reason_code)
+      settler.call(attempt, response(422))
+      assert_equal 0, DeliverySignals.current(@school.id, now: @now).fetch("email")
+    end
+
+    [ false, true ].each do |cutoff_elapsed|
+      test "zero bytes at lease expiry with cutoff elapsed #{cutoff_elapsed}" do
+        @delivery.update!(resolved_cutoff_at: @now + 2.minutes) if cutoff_elapsed
+        @transport.stub(:post!, ->(attempt, **) {
+          @now = attempt.attempt_lease_expires_at
+          raise Transport::NotStarted
+        }) { assert_empty run_pass }
+
+        assert_equal [ cutoff_elapsed ? "expired" : "planned", false, nil ],
+          @delivery.reload.values_at(:state, :ever_ambiguous, :attempt_token)
+        if cutoff_elapsed
+          assert_nil @delivery.next_eligible_at
+          assert_nil @delivery.replay_body
+          assert_equal "cutoff_expired_after_attempt", @delivery.reason_code
+        else
+          assert_equal @now.beginning_of_hour + 1.hour, @delivery.next_eligible_at
+          assert_predicate @delivery.replay_body, :present?
+        end
+        assert_equal 0, DeliverySignals.current(@school.id, now: @now).fetch("email")
+      end
+    end
+
+    test "zero bytes at a reclaimed attempt's lease expiry preserves earlier ambiguity" do
+      lose_receipt
+      @now += 2.minutes
+      @transport.stub(:post!, ->(attempt, **) {
+        @now = attempt.attempt_lease_expires_at
+        raise Transport::NotStarted
+      }) { assert_empty run_pass }
+      assert_equal [ "retryable_uncertain", true, nil, @now.beginning_of_hour + 1.hour ],
+        @delivery.reload.values_at(:state, :ever_ambiguous, :attempt_token, :next_eligible_at)
+      assert_equal 0, DeliverySignals.current(@school.id, now: @now).fetch("email")
+    end
+
+    test "an older valid receipt can settle a live replacement attempt" do
+      old = lose_receipt
+      @now = old.attempt_lease_expires_at
+      replacement = lose_receipt
+      assert_equal old.attempt_number + 1, replacement.attempt_number
+      settler = Settlement.new(clock: -> { @now })
+      settler.call(old, response(200, '{"id":"earlier-acceptance"}'))
+      settler.call(replacement, response(422))
+      assert_equal [ "accepted", "earlier-acceptance", nil ], @delivery.reload.values_at(:state, :provider_id, :attempt_token)
+      assert_equal 0, DeliverySignals.current(@school.id, now: @now).fetch("email")
+    end
+
+    test "settlement rejects the wrong school occurrence and live same-number token" do
+      attempt = lose_receipt
+      settler = Settlement.new(clock: -> { @now })
+      receipt = response(200, '{"id":"checked-receipt"}')
+      other_occurrence = create_occurrence("other-scope")
+      [
+        { school_id: @school.id + 1 },
+        { occurrence_id: other_occurrence.id },
+        { attempt_token: SecureRandom.uuid }
+      ].each do |attributes|
+        stale = attempt.dup.tap { |candidate| candidate.id = attempt.id; candidate.assign_attributes(attributes) }
+        settler.call(stale, receipt)
+        assert_equal [ "authorized", attempt.attempt_token ], @delivery.reload.values_at(:state, :attempt_token)
+        assert_not PendingSchoolMailAcceptance.exists?(provider_id: "checked-receipt")
+        assert_not SchoolMailDelivery.exists?(provider_id: "checked-receipt")
+      end
+      settler.call(attempt, receipt)
+      assert_equal "accepted", @delivery.reload.state
+    end
+
     test "a rejection reported at lease expiry keeps acceptance uncertain" do
       @transport.stub(:post!, ->(attempt, **) {
         @now = attempt.attempt_lease_expires_at
@@ -173,6 +281,13 @@ module CohortEmails
       replacement = @transport.stub(:post!, response(422)) { run_pass.sole.attempt }
       assert_equal [ "uncertain", true, nil ], @delivery.reload.values_at(:state, :ever_ambiguous, :replay_body)
 
+      other_delivery, = plan(@occurrence, 2)
+      other_delivery.update!(state: "review_required")
+      [ @delivery, other_delivery, nil ].each do |delivery|
+        CohortEmailAttentionItem.create!(school: @school, cohort: @cohort, occurrence: @occurrence,
+          recipient_delivery: delivery, dedupe_key: "test-held-#{delivery&.id}", reason_code: "required_mail_held")
+      end
+
       settler = Settlement.new(clock: -> { @now })
       receipt = response(200, '{"id":"late-receipt"}')
       workers = [ old, replacement ].map { |attempt| in_thread { settler.call(attempt, receipt) } }
@@ -181,46 +296,75 @@ module CohortEmails
 
       assert_equal [ "accepted", "late-receipt", nil ], @delivery.reload.values_at(:state, :provider_id, :replay_body)
       assert_equal 1, SchoolMailDelivery.where(school: @school, provider_id: "late-receipt").count
-      assert_equal "cleared_automatically", CohortEmailAttentionItem.where(recipient_delivery: @delivery).sole.resolution_code
+      items = CohortEmailAttentionItem.where(occurrence: @occurrence)
+      assert_equal [ "cleared_automatically" ] * 2, items.where(recipient_delivery: @delivery).pluck(:resolution_code)
+      assert_equal [ nil, other_delivery.id ], items.open.pluck(:recipient_delivery_id).sort_by(&:to_i)
       assert_empty run_pass
     end
 
-    test "post-commit crash retains suppression until recovery and scrub fences writeback" do
-      provider_id = "dispatch-#{@delivery.id}"
-      SchoolMailAcceptanceRecorder.stub(:drain_one!, ->(*) { raise "post-commit crash" }) do
-        assert_equal "post-commit crash", assert_raises(RuntimeError) { run_pass }.message
-      end
-      assert_equal [ "accepted", provider_id, nil, nil ],
-        @delivery.reload.values_at(:state, :provider_id, :school_mail_delivery_id, :replay_body)
-      intent = PendingSchoolMailAcceptance.find_by!(provider_id:)
-      @extra_feedback_id = provider_id
-      ResendMailEvent.create!(webhook_id: SecureRandom.uuid, provider_id:, recipient_digest: intent.recipient_digest,
-        kind: "email.bounced", suppress: true)
-      occurrence = create_occurrence("next-welcome")
-      blocked = CohortEmailRecipientDelivery.create!(school: @school, occurrence:, recipient_user_id: @delivery.recipient_user_id,
-        recipient_key: @delivery.recipient_key, state: "planned", resolved_cutoff_at: @delivery.resolved_cutoff_at,
-        dispatch_timing: @delivery.dispatch_timing)
+    [ false, true ].each do |scrubbed|
+      test "immediate and batch drains race with pending suppression and scrub #{scrubbed}" do
+        provider_id = "dispatch-#{@delivery.id}"
+        SchoolMailAcceptanceRecorder.stub(:drain_one!, ->(*) { raise "post-commit crash" }) do
+          assert_equal "post-commit crash", assert_raises(RuntimeError) { run_pass }.message
+        end
+        assert_equal [ "accepted", provider_id, nil, nil ],
+          @delivery.reload.values_at(:state, :provider_id, :school_mail_delivery_id, :replay_body)
+        intent = PendingSchoolMailAcceptance.find_by!(provider_id:)
+        @extra_feedback_id = provider_id
+        ResendMailEvent.create!(webhook_id: SecureRandom.uuid, provider_id:, recipient_digest: intent.recipient_digest,
+          kind: "email.bounced", suppress: true)
+        occurrence = create_occurrence("next-welcome")
+        blocked = CohortEmailRecipientDelivery.create!(school: @school, occurrence:, recipient_user_id: @delivery.recipient_user_id,
+          recipient_key: @delivery.recipient_key, state: "planned", resolved_cutoff_at: @delivery.resolved_cutoff_at,
+          dispatch_timing: @delivery.dispatch_timing)
 
-      assert_empty run_pass
-      assert_equal [ "failed", "suppressed" ], blocked.reload.values_at(:state, :reason_code)
-      assert_equal "bounced", SendLogQuery.new(@cohort).call.fetch(:deliveries).find { |row| row[:state] == "accepted" }.fetch(:provider_feedback)
+        assert_empty run_pass
+        assert_equal [ "failed", "suppressed" ], blocked.reload.values_at(:state, :reason_code)
+        assert_equal "bounced", SendLogQuery.new(@cohort).call.fetch(:deliveries).find { |row| row[:state] == "accepted" }.fetch(:provider_feedback)
 
-      metrics = {}
-      recovery = nil
-      Cohort.transaction do
-        User.lock("FOR NO KEY UPDATE").find(@delivery.recipient_user_id)
-        Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
-        recovery = in_thread { PendingSchoolMailAcceptance.drain!(metrics:) }
-        wait_until_blocked_or_done(recovery)
-        assert recovery.alive?
-        scrub(@delivery, state: "accepted")
+        @other_school = School.create!(slug: "other-dispatch-#{SecureRandom.hex(5)}", name: "Other synthetic school", time_zone: "UTC")
+        refute SchoolMailDelivery.suppressed_for_cohort_email?(@other_school.id, intent.recipient_digest)
+        mismatched = [
+          [ @other_school, intent.recipient_digest ],
+          [ @school, SchoolMailDelivery.recipient_digest("different@example.test") ]
+        ].each_with_index.map do |(tracking_school, tracking_digest), index|
+          delivery, = plan(@occurrence, index + 2)
+          conflicting_id = "#{provider_id}-conflict-#{index}"
+          delivery.update!(state: "accepted", provider_id: conflicting_id)
+          SchoolMailDelivery.create!(school: tracking_school, provider_id: conflicting_id, recipient_digest: tracking_digest)
+          PendingSchoolMailAcceptance.create!(school: @school, provider_id: conflicting_id, recipient_digest: intent.recipient_digest)
+          delivery
+        end
+
+        metrics = {}
+        workers = []
+        Cohort.transaction do
+          User.lock("FOR NO KEY UPDATE").find(@delivery.recipient_user_id)
+          Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
+          workers << in_thread { SchoolMailAcceptanceRecorder.drain_one!(provider_id) }
+          workers << in_thread { PendingSchoolMailAcceptance.drain!(metrics:) }
+          workers.each do |worker|
+            wait_until_blocked_or_done(worker)
+            assert worker.alive?
+          end
+          scrub(@delivery, state: "accepted") if scrubbed
+        end
+        workers.each { |worker| Timeout.timeout(10) { worker.value } }
+        assert_equal 3, metrics.fetch(:reconciled)
+        assert_empty PendingSchoolMailAcceptance.where(school: @school)
+        assert mismatched.all? { |delivery| delivery.reload.school_mail_delivery_id.nil? }
+        tracking = SchoolMailDelivery.where(provider_id:).sole
+        assert_equal [ @school.id, intent.recipient_digest ], tracking.values_at(:school_id, :recipient_digest)
+        assert_not PendingSchoolMailAcceptance.exists?(provider_id:)
+        assert SchoolMailDelivery.suppressed_for_cohort_email?(@school.id, intent.recipient_digest)
+        if scrubbed
+          assert_equal [ nil, nil, nil ], @delivery.reload.values_at(:provider_id, :school_mail_delivery_id, :updated_at)
+          assert_includes SendLogQuery.new(@cohort).call.fetch(:deliveries), { scrubbed: true, state: "accepted" }
+        else
+          assert_equal tracking.id, @delivery.reload.school_mail_delivery_id
+        end
       end
-      Timeout.timeout(10) { recovery.value }
-      assert_equal 1, metrics.fetch(:reconciled)
-      assert SchoolMailDelivery.exists?(school: @school, provider_id:)
-      assert_not PendingSchoolMailAcceptance.exists?(provider_id:)
-      assert_equal [ nil, nil, nil ], @delivery.reload.values_at(:provider_id, :school_mail_delivery_id, :updated_at)
-      assert_includes SendLogQuery.new(@cohort).call.fetch(:deliveries), { scrubbed: true, state: "accepted" }
     end
 
     test "a late receipt after scrub refines anonymous state only" do

@@ -19,11 +19,7 @@ module CohortEmails
       MAX_PAGES.times do
         break if exhausted?(deadline, remaining)
 
-        now = @clock.call
-        replay = scope.where.not(replay_body: nil).where(replay_deadline_at: ..now)
-        cutoff = scope.where(state: Settlement::RETRY_STATES, resolved_cutoff_at: ..now)
-        page = replay.or(cutoff).where.not(id: seen).order(:id).limit(PAGE_SIZE)
-          .select(:id, :occurrence_id, :recipient_user_id).includes(:occurrence).to_a
+        page = expiry_page(scope.where.not(id: seen), @clock.call)
         page.each do |candidate|
           return if exhausted?(deadline, remaining)
 
@@ -35,6 +31,22 @@ module CohortEmails
     end
 
     private
+
+    def expiry_page(scope, now)
+      # Literal state predicates let generic prepared plans use the partial indexes.
+      state = CohortEmailRecipientDelivery.arel_table[:state]
+      scans = {
+        replay_deadline_at: scope.where.not(replay_body: nil),
+        resolved_cutoff_at: scope.where(state.in(Settlement::CUTOFF_STATES)),
+        attempt_lease_expires_at: scope.where(state.eq("authorized")).where(resolved_cutoff_at: ..now)
+      }
+      candidates = scans.flat_map do |timestamp, rows|
+        rows.where(timestamp => ..now).order(timestamp, :id).limit(PAGE_SIZE)
+          .select(:id, :school_id, :occurrence_id, :recipient_user_id, timestamp)
+          .map { |row| [ row[timestamp], row ] }
+      end
+      candidates.sort_by { |timestamp, row| [ timestamp, row.id ] }.map(&:last).uniq(&:id).first(PAGE_SIZE)
+    end
 
     def exhausted?(deadline, remaining)
       @monotonic.call >= deadline || (remaining && remaining.call <= 0)

@@ -2,7 +2,7 @@ module CohortEmails
   class Settlement
     BACKOFF = [ 5.minutes, 15.minutes, 1.hour, 4.hours ].freeze
     REJECTIONS = [ 400, 401, 403, 422 ].freeze
-    RETRY_STATES = %w[planned held review_required authorized retryable_uncertain].freeze
+    CUTOFF_STATES = %w[planned held review_required retryable_uncertain].freeze
 
     def initialize(clock: -> { Time.current })
       @clock = clock
@@ -16,7 +16,8 @@ module CohortEmails
         if provider_id
           accept(delivery, attempt, provider_id, address)
         elsif !delivery.scrubbed? && delivery.state == "authorized" &&
-            delivery.attempt_token == attempt.attempt_token && delivery.attempt_number == attempt.attempt_number
+            attempt.attempt_token.present? && delivery.attempt_token == attempt.attempt_token &&
+            delivery.attempt_number == attempt.attempt_number
           settle_failure(delivery, outcome, response, user, membership, cohort)
           false
         end
@@ -25,13 +26,16 @@ module CohortEmails
     end
 
     def expire(candidate)
+      Transport.require_committed_transaction!
       with_delivery(candidate, nonblocking: true) do |delivery, user, _membership, _cohort|
         next if delivery.scrubbed?
 
         now = @clock.call
         replay_elapsed = delivery.replay_body && delivery.replay_deadline_at <= now
         cutoff_elapsed = delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= now
-        next unless replay_elapsed || (cutoff_elapsed && RETRY_STATES.include?(delivery.state))
+        expired_authorization = delivery.state == "authorized" &&
+          delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at <= now
+        next unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
         reason = if replay_elapsed
@@ -50,7 +54,7 @@ module CohortEmails
     private
 
     def with_delivery(candidate, nonblocking: false)
-      occurrence = candidate.occurrence
+      school_id = candidate.school_id
       share = nonblocking ? "FOR SHARE NOWAIT" : "FOR SHARE"
       write = nonblocking ? "FOR NO KEY UPDATE NOWAIT" : "FOR NO KEY UPDATE"
       CohortEmailRecipientDelivery.uncached do
@@ -62,8 +66,14 @@ module CohortEmails
           if !nonblocking && user && candidate.attempt_required_logistics == false
             membership = SchoolMembership.lock(share).find_by(school_id: candidate.school_id, user_id: user.id) # L5
           end
-          cohort = Cohort.lock(share).find(occurrence.cohort_id) # L6
-          delivery = CohortEmailRecipientDelivery.lock(write).find(candidate.id) # L11
+          occurrence = CohortEmailOccurrence.find_by(id: candidate.occurrence_id, school_id:)
+          next unless occurrence
+
+          cohort = Cohort.lock(share).find_by(id: occurrence.cohort_id, school_id:) # L6
+          next unless cohort
+
+          delivery = CohortEmailRecipientDelivery.lock(write).find_by(id: candidate.id, school_id:, occurrence_id: occurrence.id) # L11
+          next unless delivery
           next if !delivery.scrubbed? && delivery.recipient_user_id != candidate.recipient_user_id
 
           delivery.association(:occurrence).target = occurrence
@@ -105,6 +115,8 @@ module CohortEmails
         return
       end
       return if delivery.state == "accepted" || delivery.attempt_number < attempt.attempt_number
+      return if delivery.attempt_number == attempt.attempt_number && delivery.attempt_token.present? &&
+        delivery.attempt_token != attempt.attempt_token
 
       return unless address.is_a?(String) && address.present?
 
@@ -113,14 +125,17 @@ module CohortEmails
       delivery.update!(closed_attributes(now).merge(state: "accepted", reason_code: nil, provider_id:))
       SchoolMailAcceptanceRecorder.enqueue_in_transaction!(school_id: delivery.school_id,
         recipient_digest: SchoolMailDelivery.recipient_digest(address), provider_id:)
-      resolve_attention(delivery, now, "cleared_automatically", reason: "required_mail_uncertain")
+      resolve_attention(delivery, now, "cleared_automatically")
       true
     end
 
     def settle_failure(delivery, outcome, response, user, membership, cohort)
       now = @clock.call
-      delivery.ever_ambiguous ||= outcome.in?(%i[ambiguous payload_mismatch]) ||
-        delivery.attempt_lease_expires_at.nil? || now >= delivery.attempt_lease_expires_at
+      # The current attempt can still prove zero bytes after its lease expires.
+      unless outcome == :not_started
+        delivery.ever_ambiguous ||= outcome.in?(%i[ambiguous payload_mismatch]) ||
+          delivery.attempt_lease_expires_at.nil? || now >= delivery.attempt_lease_expires_at
+      end
       return terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true) if excluded?(user)
 
       if membership && !optional_enabled?(membership, user)
@@ -218,9 +233,9 @@ module CohortEmails
         queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
     end
 
-    def resolve_attention(delivery, now, resolution, reason: nil)
-      items = CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id)
-      items = items.where(reason_code: reason) if reason
+    def resolve_attention(delivery, now, resolution)
+      items = CohortEmailAttentionItem.open.where(school_id: delivery.school_id, cohort_id: delivery.occurrence.cohort_id,
+        recipient_delivery_id: delivery.id)
       items.order(:id).lock("FOR NO KEY UPDATE").each do |item|
         item.update!(resolved_at: now, resolution_code: resolution)
       end
