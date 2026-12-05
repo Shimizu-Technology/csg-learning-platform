@@ -125,6 +125,397 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert first.reload.superseded_at
   end
 
+  test "reapproval moves unsent timing in place and preserves accepted and in-flight delivery rows" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      recipient_zone = @other.time_zone
+      @learner.update!(time_zone: recipient_zone)
+      approve(read, acknowledge_date_shift_warnings: true)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      occurrence.update!(state: "completed")
+      pending = delivery(occurrence, recipient: @learner, queue_lease_token: SecureRandom.uuid, queue_lease_expires_at: 90.seconds.from_now)
+      accepted = attempted_delivery(occurrence, "accepted", provider_id: "accepted-example", settled_at: Time.current)
+      authorized = attempted_delivery(occurrence, "authorized", replay_body: '{"example":"pending receipt"}')
+      retryable = attempted_delivery(occurrence, "retryable_uncertain", replay_body: '{"example":"retry"}')
+      attempted_attributes = [ accepted, authorized, retryable ].map(&:attributes)
+      obsolete_review = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "timeline-review",
+        reason_code: "reapproval_required", occurrence_id: occurrence.id, recipient_delivery_id: pending.id)
+      pending_identity = pending.attributes.slice("id", "recipient_key", "occurrence_id")
+      occurrence_identity = occurrence.attributes.slice("id", "template_key", "sequence_entry_key", "occurrence_key")
+
+      stale = read
+      @learner.update!(time_zone: "America/New_York")
+      @cohort.update!(start_date: Date.new(2027, 3, 16), end_date: Date.new(2027, 3, 23))
+      approve(stale, acknowledge_date_shift_warnings: true)
+      assert_response :conflict
+      assert_equal "draft_changed", payload["code"]
+      assert_equal "completed", occurrence.reload.state
+
+      assert_no_difference [ "CohortEmailRecipientDelivery.count", "CohortEmailOccurrence.count", "SchoolMailDelivery.count" ] do
+        approve(read, acknowledge_date_shift_warnings: true)
+      end
+
+      assert_response :ok
+      assert_equal occurrence_identity, occurrence.reload.attributes.slice(*occurrence_identity.keys)
+      assert_equal pending_identity, pending.reload.attributes.slice(*pending_identity.keys)
+      assert_equal CohortEmailScheduleRevision.active.sole.id, occurrence.schedule_revision_id
+      assert_equal "planned", occurrence.state
+      assert_equal Date.new(2027, 3, 16), occurrence.anchor_date
+      assert_equal Time.utc(2027, 3, 15, 10), occurrence.scheduled_at
+      assert_equal 0, occurrence.initial_fanout_last_enrollment_id
+      assert_nil occurrence.initial_fanout_completed_at
+      assert_nil occurrence.staff_fanout_completed_at
+      assert_equal Time.utc(2027, 3, 15, 23), pending.next_eligible_at
+      assert_equal Time.utc(2027, 3, 24, 5), pending.resolved_cutoff_at
+      assert_equal recipient_zone, pending.dispatch_timing["send_zone"]
+      assert_equal "2027-03-16", pending.dispatch_timing["local_target_date"]
+      assert_equal pending.next_eligible_at.iso8601, pending.dispatch_timing["first_eligible_utc_at"]
+      assert_equal @school.time_zone, pending.dispatch_timing["school_zone"]
+      assert_equal false, pending.dispatch_timing["school_fallback"]
+      assert_nil pending.queue_lease_token
+      assert_equal "reapproved", obsolete_review.reload.resolution_code
+      assert_equal @admin.id, obsolete_review.resolved_by_id
+      assert_equal attempted_attributes, [ accepted, authorized, retryable ].map { |row| row.reload.attributes }
+    end
+  end
+
+  test "removed entries stop unstarted and ambiguous work while unchanged entries retain timing and fan-out" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      add_entry("reminder", version(key: "reminder"))
+      approve(read)
+      assert_response :ok
+      removed = fixed_occurrence
+      remaining = fixed_occurrence("reminder")
+      queued = delivery(removed, recipient: @learner)
+      attempted = attempted_delivery(removed, "held", replay_body: '{"example":"retry"}')
+      ambiguous = attempted_delivery(removed, "retryable_uncertain", replay_body: '{"example":"retry"}')
+      saved_timing = delivery(remaining, recipient: @learner).attributes
+      @configuration.reload.update!(sequence_overrides: @configuration.sequence_overrides.merge("entries" =>
+        @configuration.sequence_overrides.fetch("entries").reject { |entry| entry["key"] == "welcome" }))
+      approve(read)
+
+      assert_response :ok
+      assert_equal "cancelled", removed.reload.state
+      assert_equal "cancelled", queued.reload.state
+      assert_equal "schedule_entry_removed", queued.reason_code
+      assert_nil queued.next_eligible_at
+      assert_equal "uncertain", ambiguous.reload.state
+      assert_nil ambiguous.replay_body
+      assert_equal "review_required", attempted.reload.state
+      assert_nil attempted.replay_body
+      assert_equal saved_timing, CohortEmailRecipientDelivery.find(saved_timing.fetch("id")).attributes
+      assert_equal CohortEmailScheduleRevision.active.sole.id, remaining.reload.schedule_revision_id
+      assert_equal 12, remaining.initial_fanout_last_enrollment_id
+      assert remaining.staff_fanout_completed_at
+    end
+  end
+
+  test "copy changes quarantine ambiguous attempts while keeping their permanent identity and evidence" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      occurrence = fixed_occurrence
+      attempted = attempted_delivery(occurrence, "retryable_uncertain", replay_body: '{"example":"old copy"}')
+      evidence = attempted.attributes.slice("id", "recipient_key", "occurrence_id", "variant_key", "dispatch_timing",
+        "next_eligible_at", "resolved_cutoff_at", "first_attempted_at", "replay_deadline_at", "attempt_number", "attempt_token", "ever_ambiguous")
+      updated = version(number: 2, body: "New copy")
+      adopt(read, id: updated.id)
+      assert_response :ok
+      approve(payload)
+
+      assert_response :ok
+      assert_equal "uncertain", attempted.reload.state
+      assert_equal "reapproval_after_ambiguous_attempt", attempted.reason_code
+      assert_nil attempted.replay_body
+      assert_equal evidence, attempted.attributes.slice(*evidence.keys)
+      assert_equal updated.id, occurrence.reload.template_version_id
+      assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: attempted.id, reason_code: "required_mail_uncertain")
+    end
+  end
+
+  test "attempted rows on completed occurrences keep unchanged requests and clear changed requests" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      CohortEmails::TimelineBuilder.stub(:progress_message_digest, ->(base_digest, *) { base_digest }) { approve(read) }
+      assert_response :ok
+      occurrence = fixed_occurrence
+      occurrence.update!(state: "completed")
+      attempts = %w[planned held review_required retryable_uncertain].to_h do |state|
+        attributes = { replay_body: '{"example":"old copy"}', queue_lease_token: SecureRandom.uuid, queue_lease_expires_at: 90.seconds.from_now }
+        attributes[:ever_ambiguous] = true if state == "held"
+        [ state, attempted_delivery(occurrence, state, **attributes) ]
+      end
+      original = attempts.values.map(&:attributes)
+
+      @cohort.update!(end_date: Date.new(2027, 3, 23))
+      approve(read)
+      assert_response :ok
+      assert_equal CohortEmailScheduleRevision.active.sole.id, occurrence.reload.schedule_revision_id
+      assert_equal original, attempts.values.map { |row| row.reload.attributes }
+      occurrence.update!(state: "completed")
+
+      updated = version(number: 2, body: "Revised greeting")
+      adopt(read, id: updated.id)
+      approve(payload)
+      assert_response :ok
+      assert_equal updated.id, occurrence.reload.template_version_id
+      attempts.each do |state, row|
+        row.reload
+        ambiguous = state.in?(%w[held retryable_uncertain])
+        assert_equal ambiguous ? "uncertain" : "review_required", row.state, state
+        assert_nil row.replay_body, state
+        assert_nil row.queue_lease_token, state
+        assert_equal Time.current, row.first_attempted_at, state
+        reason = ambiguous ? "required_mail_uncertain" : "reapproval_required"
+        assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: row.id, reason_code: reason), state
+      end
+    end
+  end
+
+  test "an invalidated occurrence fences both definite and ambiguous attempts" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      definite = attempted_delivery(occurrence, "planned", replay_body: '{"example":"definite"}')
+      ambiguous = attempted_delivery(occurrence, "review_required", ever_ambiguous: true, replay_body: '{"example":"ambiguous"}')
+      DataDeletionRequest.create!(user: ambiguous.recipient_user)
+      event_template = version(number: 2, rules: {
+        "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 1 },
+        "validity" => { "kind" => "first_eligible_day" }
+      })
+      adopt(read, id: event_template.id)
+      approve(payload)
+
+      assert_response :ok
+      assert_equal "review_required", occurrence.reload.state
+      assert_equal "review_required", definite.reload.state
+      assert_nil definite.replay_body
+      assert_equal "uncertain", ambiguous.reload.state
+      assert_nil ambiguous.replay_body
+      refute CohortEmailAttentionItem.open.exists?(recipient_delivery_id: ambiguous.id)
+    end
+  end
+
+  test "expiry and deletion exclusion close review items even without new attention" do
+    travel_to Time.utc(2027, 3, 28, 12) do
+      add_entry("optional", version(key: "optional", rules: { "category" => "optional" }))
+      approve(read)
+      assert_response :ok
+      required = fixed_occurrence
+      optional = fixed_occurrence("optional")
+      excluded = delivery(required, recipient: @learner, state: "review_required", reason_code: "reapproval_required")
+      expired = delivery(optional, recipient: @learner, state: "review_required", reason_code: "reapproval_required")
+      reviews = [ excluded, expired ].map do |row|
+        CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "review:#{row.id}",
+          reason_code: "reapproval_required", occurrence_id: row.occurrence_id, recipient_delivery_id: row.id)
+      end
+      DataDeletionRequest.create!(user: @learner)
+      attempted = attempted_delivery(optional, "retryable_uncertain", replay_body: '{"example":"expired copy"}')
+      changed = version(key: "optional", number: 2, rules: { "category" => "optional" })
+      configuration = @configuration.reload.sequence_overrides.deep_dup
+      configuration.fetch("entries").find { |entry| entry["key"] == "optional" }["template_version_id"] = changed.id
+      @configuration.update!(sequence_overrides: configuration)
+      approve(read)
+
+      assert_response :ok
+      assert_equal "review_required", excluded.reload.state
+      assert_equal "expired", expired.reload.state
+      assert_equal "uncertain", attempted.reload.state
+      assert_nil attempted.replay_body
+      assert_equal %w[no_longer_applicable no_longer_applicable], reviews.map { |item| item.reload.resolution_code }
+      refute CohortEmailAttentionItem.open.exists?(recipient_delivery_id: [ excluded.id, expired.id ])
+    end
+  end
+
+  test "a fixing reapproval returns an unstarted missing field delivery to planned" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      queued = delivery(occurrence, recipient: @learner, state: "review_required", reason_code: "missing_required_field")
+      item = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "missing-field",
+        reason_code: "reapproval_required", occurrence_id: occurrence.id, recipient_delivery_id: queued.id)
+      fixed = version(number: 2, body: "Welcome to the cohort")
+      adopt(read, id: fixed.id)
+      approve(payload)
+
+      assert_response :ok
+      assert_equal "planned", queued.reload.state
+      assert_nil queued.reason_code
+      assert_equal "reapproved", item.reload.resolution_code
+    end
+  end
+
+  test "progress scope and bound modules each change the replay copy" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      modules = %w[Foundations Practice].map.with_index do |name, index|
+        @cohort.curriculum.modules.create!(name:, position: index, day_offset: 0, schedule_days: "daily")
+      end
+      @cohort.update!(content_defaults: modules.to_h { |mod| [ mod.id.to_s, { "assigned" => true, "unlocked" => true } ] })
+      bindings = @configuration.phase_bindings.deep_dup
+      bindings.fetch("live")["progress_module_ids"] = [ modules.first.id ]
+      @configuration.update!(phase_bindings: bindings)
+      body = "{completed_lessons_count} of {released_lessons_count}"
+      whole_cohort = version(number: 2, body:)
+      adopt(read, id: whole_cohort.id)
+      approve(payload)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      scope_attempt = attempted_delivery(occurrence, "planned", replay_body: '{"example":"cohort progress"}')
+      phase = version(number: 3, body:, rules: { "progress_scope" => { "kind" => "phase", "phase_key" => "live" } })
+      adopt(read, id: phase.id)
+      approve(payload)
+      assert_response :ok
+      assert_equal "review_required", scope_attempt.reload.state
+      assert_nil scope_attempt.replay_body
+
+      module_attempt = attempted_delivery(occurrence, "held", replay_body: '{"example":"phase progress"}')
+      bindings.fetch("live")["progress_module_ids"] = [ modules.last.id ]
+      @configuration.reload.update!(phase_bindings: bindings)
+      approve(read)
+      assert_response :ok
+      assert_equal "review_required", module_attempt.reload.state
+      assert_nil module_attempt.replay_body
+    end
+  end
+
+  test "reapproved timing without an eligible tick leaves required mail in review" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      occurrence = fixed_occurrence
+      queued = delivery(occurrence, recipient: @learner)
+      @configuration.update!(send_window_override: { "weekdays" => %w[monday], "start_minute" => 541, "end_minute" => 550 })
+      review = read
+      assert_equal "no_eligible_tick", review.dig("entries", 0, "warnings", 0, "code")
+      approve(review)
+
+      assert_response :ok
+      assert_equal "review_required", queued.reload.state
+      assert_equal "no_eligible_tick", queued.reason_code
+      assert_nil queued.next_eligible_at
+      review_item = CohortEmailAttentionItem.open.where(recipient_delivery_id: queued.id, reason_code: "reapproval_required").sole
+      cohort_review = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "reapproval_required:cohort:#{@cohort.id}",
+        reason_code: "reapproval_required")
+
+      @configuration.update!(send_window_override: { "weekdays" => %w[monday], "start_minute" => 540, "end_minute" => 600 })
+      approve(read)
+      assert_response :ok
+      assert_equal "planned", queued.reload.state
+      assert_equal "reapproved", review_item.reload.resolution_code
+      assert_equal "reapproved", cohort_review.reload.resolution_code
+    end
+  end
+
+  test "reapproval uses the first valid spring gap tick unless it is quiet" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      occurrence = fixed_occurrence
+      queued = delivery(occurrence, recipient: @learner)
+      @cohort.update!(start_date: Date.new(2027, 3, 14))
+      @configuration.update!(send_window_override: { "weekdays" => %w[sunday monday], "start_minute" => 120, "end_minute" => 180 })
+      approve(read)
+      assert_response :ok
+      assert_equal Time.utc(2027, 3, 14, 8), queued.reload.next_eligible_at
+
+      @cohort.update!(settings: @cohort.settings.merge("quiet_window" => {
+        "days" => [ 0 ], "start_time" => "03:00", "end_time" => "03:59", "ends_next_day" => false
+      }))
+      approve(read)
+      assert_response :ok
+      assert_equal Time.utc(2027, 3, 15, 7), queued.reload.next_eligible_at
+    end
+  end
+
+  test "event offsets revise delivery timing from the original event" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      trigger = { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 1 }
+      first = version(number: 2, rules: { "trigger" => trigger, "validity" => { "kind" => "first_eligible_day" } })
+      adopt(read, id: first.id)
+      approve(payload)
+      assert_response :ok
+      revision = CohortEmailScheduleRevision.active.sole
+      event = CohortEmailTriggerEvent.create!(school: @school, cohort: @cohort, recipient_user: @learner,
+        recipient_key: "v1:#{"a" * 64}", source_key: "v1:#{"b" * 64}", kind: "first_course_open",
+        occurred_at: Time.utc(2027, 3, 15, 17), capture_seq: revision.approval_seq + 1)
+      occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort, template_version: first,
+        schedule_revision: revision, template_key: "welcome", sequence_entry_key: "welcome", occurrence_key: "entry:welcome:trigger:#{event.id}",
+        source_kind: "event_trigger", source_key: event.id.to_s, activation_version: revision.activation_version,
+        state: "active", scheduled_at: event.occurred_at)
+      queued = delivery(occurrence, recipient: @learner)
+      second = version(number: 3, rules: { "trigger" => trigger.merge("offset_days" => 2), "validity" => { "kind" => "first_eligible_day" } })
+      adopt(read, id: second.id)
+      approve(payload)
+      assert_response :ok
+      assert_equal event.occurred_at, occurrence.reload.scheduled_at
+      assert_equal Time.utc(2027, 3, 17, 14), queued.reload.next_eligible_at
+      assert_equal Time.utc(2027, 3, 18, 5), queued.resolved_cutoff_at
+      assert_equal "2027-03-17", queued.dispatch_timing["local_target_date"]
+    end
+  end
+
+  test "reapproval leaves unchanged events alone and stops scrubbed events without review" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      trigger = { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 1 }
+      version = version(number: 2, rules: { "trigger" => trigger, "validity" => { "kind" => "first_eligible_day" } })
+      adopt(read, id: version.id)
+      approve(payload)
+      assert_response :ok
+      revision = CohortEmailScheduleRevision.active.sole
+      occurrences = [ @learner, person("Another learner", :student) ].map do |recipient|
+        event = CohortEmailTriggerEvent.create!(school: @school, cohort: @cohort, recipient_user: recipient,
+          recipient_key: SecureRandom.hex(32), source_key: SecureRandom.hex(32), kind: "first_course_open",
+          occurred_at: Time.current, capture_seq: revision.approval_seq + 1)
+        occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort, template_version: version,
+          schedule_revision: revision, template_key: "welcome", sequence_entry_key: "welcome", occurrence_key: "entry:welcome:trigger:#{event.id}",
+          source_kind: "event_trigger", source_key: event.id.to_s, activation_version: revision.activation_version,
+          state: "active", scheduled_at: event.occurred_at)
+        [ occurrence, event ]
+      end
+      scrubbed, event = occurrences.first
+      unchanged, = occurrences.last
+      event.update_columns(scrubbed: true, planned: true, recipient_user_id: nil, occurred_at: nil, capture_seq: nil, created_at: nil)
+      add_entry("reminder", version(key: "reminder"))
+
+      review = read
+      queries = capture_queries { approve(review) }
+      assert_response :ok
+      assert_equal 1, queries.count { |sql| sql.include?('FROM "cohort_email_trigger_events"') }
+      assert_equal "cancelled", scrubbed.reload.state
+      assert_equal "active", unchanged.reload.state
+      assert_equal CohortEmailScheduleRevision.active.sole.id, unchanged.schedule_revision_id
+      refute CohortEmailAttentionItem.exists?(occurrence_id: [ scrubbed.id, unchanged.id ])
+
+      changed = version(number: 3, body: "New event copy", rules: { "trigger" => trigger, "validity" => { "kind" => "first_eligible_day" } })
+      adopt(read, id: changed.id)
+      approve(payload)
+      assert_response :ok
+      assert_equal "cancelled", scrubbed.reload.state
+      refute CohortEmailAttentionItem.exists?(occurrence_id: scrubbed.id)
+    end
+  end
+
+  test "direct template adoption records the actor and unresolved additions appear in the draft diff" do
+    approve(read)
+    current = read
+    newer = version(number: 2)
+    context = SchoolContext.for_school(@admin, @school.id)
+    CohortEmails::ScheduleApprover.new(@cohort.id, actor: @admin, context:).adopt_template!(
+      fingerprint: current["draft_fingerprint"], activation_version: current["activation_version"], entry_key: "welcome", version_id: newer.id
+    )
+    audit = SchoolAuditEvent.where(action: "cohort_email.config_updated", subject_id: @configuration.id).sole
+    assert_equal @admin.id, audit.actor_id
+    assert_equal "user", audit.actor_kind
+
+    add_entry("missing", version(key: "other"))
+    draft = read
+    assert_includes draft.fetch("changes").map { |change| change.values_at("key", "kind") }, [ "missing", "added" ]
+    assert_includes draft.fetch("validation_errors").pluck("code"), "unresolved_template"
+    assert_no_difference "CohortEmailScheduleRevision.count" do
+      approve(draft)
+    end
+    assert_response :unprocessable_entity
+    assert_equal "schedule_invalid", payload["code"]
+  end
+
   test "assigned instructor can read estimates but cannot approve or adopt" do
     admin_review = read
     review = read(user: @instructor)
@@ -343,6 +734,14 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_response :ok
     CohortEmailRoleAssignment.create!(school: @school, cohort: @cohort, role_key: "program_lead", staff_user: @instructor)
     assert read.dig("last_approval", "active")
+
+    occurrence = fixed_occurrence
+    attempt = attempted_delivery(occurrence, "held", replay_body: '{"example":"old signer"}')
+    signer.update!(title_override: "Senior coach")
+    approve(read)
+    assert_response :ok
+    assert_equal "review_required", attempt.reload.state
+    assert_nil attempt.replay_body
   end
 
   test "an explicit field fallback permits an unmapped role when the email has a different authorized signer" do
@@ -369,6 +768,37 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def add_entry(key, template)
+    configuration = @configuration.reload.sequence_overrides.deep_dup
+    configuration.fetch("entries") << { "key" => key, "template_key" => key, "template_version_id" => template.id, "variant_overrides" => {} }
+    @configuration.update!(sequence_overrides: configuration)
+  end
+
+  def fixed_occurrence(key = "welcome")
+    revision = CohortEmailScheduleRevision.active.sole
+    entry = revision.schedule_snapshot.fetch("entries").find { |candidate| candidate["sequence_entry_key"] == key }
+    CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: revision,
+      template_version_id: entry.fetch("template_version_id"), template_key: key, sequence_entry_key: key,
+      occurrence_key: "entry:#{key}", source_kind: "fixed_schedule", source_key: key,
+      activation_version: revision.activation_version, state: "active", anchor_date: entry.fetch("target_date"),
+      scheduled_at: Time.utc(2027, 3, 14, 10), expires_at: Time.utc(2027, 3, 23, 5),
+      initial_fanout_last_enrollment_id: 12, initial_fanout_completed_at: Time.current, staff_fanout_completed_at: Time.current)
+  end
+
+  def delivery(occurrence, recipient:, **attributes)
+    tick = Time.utc(2027, 3, 15, 14)
+    CohortEmailRecipientDelivery.create!(school: @school, occurrence:, recipient_user: recipient,
+      recipient_key: "v1:#{SecureRandom.hex(32)}", state: "planned", next_eligible_at: tick,
+      resolved_cutoff_at: occurrence.expires_at, dispatch_timing: { "send_zone" => recipient.time_zone || @school.time_zone,
+        "local_target_date" => "2027-03-15", "first_eligible_utc_at" => tick }, **attributes)
+  end
+
+  def attempted_delivery(occurrence, state, **attributes)
+    delivery(occurrence, recipient: person("#{state}-#{SecureRandom.hex(4)}", :student), state:, attempt_token: SecureRandom.uuid, attempt_number: 1,
+      first_attempted_at: Time.current, replay_deadline_at: 23.hours.from_now, variant_key: "default",
+      ever_ambiguous: state == "retryable_uncertain", **attributes)
+  end
 
   def check_in_audience
     CohortEmails::TemplateRules::DEFAULTS.fetch("audience").merge("progress_filter" => "not_started")

@@ -18,6 +18,7 @@ function CopyFields({ copy, fields, subjectLabel = 'Subject', bodyLabel = 'Body'
   const [field, setField] = useState('')
   const subject = useRef<HTMLInputElement>(null)
   const body = useRef<HTMLTextAreaElement>(null)
+  const signoffHelp = useId()
 
   function insert(target: keyof Copy) {
     const input = target === 'subject' ? subject.current : body.current
@@ -44,9 +45,12 @@ function CopyFields({ copy, fields, subjectLabel = 'Subject', bodyLabel = 'Body'
       </label>
       <label className={LABEL}>
         <span>{bodyLabel}</span>
-        <textarea ref={body} className={`${CONTROL} min-h-28 resize-y py-2`} required={required} maxLength={40000} value={copy.body}
+        <textarea ref={body} aria-describedby={signoffHelp} className={`${CONTROL} min-h-28 resize-y py-2`} required={required} maxLength={40000} value={copy.body}
           onChange={event => onChange({ body: event.target.value })} />
       </label>
+      <p id={signoffHelp} className="text-sm text-ink-secondary">
+        The sender’s signature is added at the end unless the last non-blank line contains {'{sender_name} or {sender_title}'}.
+      </p>
       <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
         <label className={LABEL}>
           <span>Merge field</span>

@@ -1,6 +1,9 @@
 require "test_helper"
+require_relative "../support/cohort_deletion_history_fixtures"
 
 class ClassTemplatesTest < ActionDispatch::IntegrationTest
+  include CohortDeletionHistoryFixtures
+
   setup do
     @previous_activation = ENV["ACTIVE_SCHOOL_SLUGS"]
     @previous_verifier = ClerkAuth.method(:verify)
@@ -53,6 +56,28 @@ class ClassTemplatesTest < ActionDispatch::IntegrationTest
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_activation
     ClerkAuth.define_singleton_method(:verify, @previous_verifier)
+  end
+
+  %i[create_email_history create_skip_date].each do |create_history|
+    test "template draft deletion preserves #{create_history.to_s.delete_prefix('create_').tr('_', ' ')}" do
+      create_draft(create_template, staff: { teacher: @instructor.id, lead: @admin.id }, staff_confirmed: true)
+      assert_response :created
+      draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+      history = public_send(create_history, draft)
+      workspace_id = draft.workspace.id
+      session_ids = draft.cohort_setup_session_drafts.ids
+      assert_predicate draft, :upcoming?
+      assert_not_empty session_ids
+
+      delete "/api/v1/cohorts/#{draft.id}", headers: auth
+
+      assert_response :conflict
+      assert_match(/archive the cohort/i, response.parsed_body.fetch("errors").first)
+      assert_predicate draft.reload, :upcoming?
+      assert history.reload
+      assert_equal workspace_id, draft.workspace.id
+      assert_equal session_ids.sort, draft.cohort_setup_session_drafts.ids.sort
+    end
   end
 
   test "a pinned version creates a school-calendar draft, applies reusable defaults and stays empty" do

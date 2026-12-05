@@ -8,8 +8,8 @@ import type { CalendarSubscriptionStatus } from '../../types/api'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
-const PROVIDER_REFRESH_COPY =
-  'Your calendar app controls how often events refresh and may keep events it already downloaded until you remove them.'
+const CALENDAR_LINK_HELP =
+  'Your calendar app controls how often events refresh and may keep events it already downloaded until you remove them. Treat this link like a password; replace it if you shared it by mistake.'
 
 const DIALOG_PROVIDER_NOTE =
   'Your calendar provider may keep events it already downloaded until you remove them.'
@@ -467,7 +467,7 @@ export function CalendarSubscriptionCard() {
                 {mutating === 'issue' ? 'Creating link…' : 'Subscribe'}
               </Button>
             </div>
-            <p className="text-xs leading-5 text-ink-muted">{PROVIDER_REFRESH_COPY}</p>
+            <p className="text-xs leading-5 text-ink-muted">{CALENDAR_LINK_HELP}</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -527,7 +527,7 @@ export function CalendarSubscriptionCard() {
               </Button>
             </div>
 
-            <p className="text-xs leading-5 text-ink-muted">{PROVIDER_REFRESH_COPY}</p>
+            <p className="text-xs leading-5 text-ink-muted">{CALENDAR_LINK_HELP}</p>
           </div>
         )}
 

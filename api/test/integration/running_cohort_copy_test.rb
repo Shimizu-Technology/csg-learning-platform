@@ -1,8 +1,10 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/cohort_deletion_history_fixtures"
 
 class RunningCohortCopyTest < ActionDispatch::IntegrationTest
   include ActiveJob::TestHelper
+  include CohortDeletionHistoryFixtures
 
   setup do
     @previous_activation = ENV["ACTIVE_SCHOOL_SLUGS"]
@@ -37,6 +39,27 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
   teardown do
     ENV["ACTIVE_SCHOOL_SLUGS"] = @previous_activation
     ClerkAuth.define_singleton_method(:verify, @previous_verifier)
+  end
+
+  %i[create_email_history create_skip_date].each do |create_history|
+    test "copied draft deletion preserves #{create_history.to_s.delete_prefix('create_').tr('_', ' ')}" do
+      travel_to Time.utc(2027, 3, 1, 18) do
+        copy
+        assert_response :created
+        draft = Cohort.find(response.parsed_body.dig("clone", "id"))
+        history = public_send(create_history, draft)
+        workspace_id = draft.workspace.id
+        assert_predicate draft, :upcoming?
+
+        delete "/api/v1/cohorts/#{draft.id}", headers: auth
+
+        assert_response :conflict
+        assert_match(/archive the cohort/i, response.parsed_body.fetch("errors").first)
+        assert_predicate draft.reload, :upcoming?
+        assert history.reload
+        assert_equal workspace_id, draft.workspace.id
+      end
+    end
   end
 
   test "copying a cohort with a shifted lesson is refused because the new cohort rebases its dates" do

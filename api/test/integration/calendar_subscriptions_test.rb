@@ -222,16 +222,16 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
 
   test "each learner receives their own meeting and the active teaching sessions for their school and cohort" do
     travel_to(Time.utc(2027, 3, 3, 18)) do
-      @cohort.update!(start_date: 7.days.ago.to_date)
-      @window.update!(submissions_close_at: 2.days.from_now)
+      reset_cohort_deadline_dates
 
       @admin.update!(first_name: "Synthetic", last_name: "Host")
       other_learner = person("calendar-classmate", :student)
       membership(other_learner, @school)
       other_enrollment = @cohort.enrollments.create!(user: other_learner, curriculum_id: @cohort.curriculum_id)
       config = @cohort.create_private_meeting_config!(instructor: @admin)
-      own = book_meeting(config, @enrollment, at: 2.hours.from_now)
-      other = book_meeting(config, other_enrollment, at: 4.hours.from_now)
+      first_slot = next_meeting_day_at_noon(config)
+      own = book_meeting(config, @enrollment, at: first_slot)
+      other = book_meeting(config, other_enrollment, at: first_slot + 2.hours)
       add_session(@cohort, "Live class https://join.example.test/session", kind: :live_class, at: 6.hours.from_now)
       add_session(@cohort, "Office hours", at: 7.hours.from_now)
       add_session(@cohort, "Inactive", at: 8.hours.from_now, active: false)
@@ -268,18 +268,17 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
 
   test "rescheduling keeps a meeting UID and cancellation or lost visibility removes events" do
     travel_to(Time.utc(2027, 3, 3, 18)) do
-      @cohort.update!(start_date: 7.days.ago.to_date)
-      @window.update!(submissions_close_at: 2.days.from_now)
+      reset_cohort_deadline_dates
 
       config = @cohort.create_private_meeting_config!(instructor: @admin)
-      meeting = book_meeting(config, @enrollment, at: 2.hours.from_now)
+      meeting = book_meeting(config, @enrollment, at: next_meeting_day_at_noon(config))
       session = add_session(@cohort, "Open office hours", at: 8.hours.from_now)
       url = issue.fetch("url")
       feed(url)
       assert_response :ok
       original = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
       moved_at = meeting.starts_at + 2.hours
-      meeting.update!(starts_at: moved_at, ends_at: moved_at + 1.hour, updated_at: 2.seconds.from_now)
+      meeting.update!(starts_at: moved_at, ends_at: moved_at + config.duration_minutes.minutes, updated_at: 2.seconds.from_now)
       feed(url)
       assert_response :ok
       moved = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
@@ -327,8 +326,8 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
 
   test "a Chicago class keeps each weekly UID when moved and its wall time across both clock changes" do
     travel_to(Time.utc(2027, 3, 1, 12)) do
+      reset_cohort_deadline_dates
       zone = Time.find_zone!("America/Chicago")
-      @window.update!(submissions_close_at: 2.days.from_now)
       start = zone.local(2027, 3, 7, 18)
       series = add_session(@cohort, "Weekly class", at: start, kind: :live_class, recurrence: :weekly)
       assert_equal "America/Chicago", series.timezone
@@ -718,7 +717,9 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     mod = curriculum.modules.create!(name: name, school_id: school.id, total_days: 7)
     lesson = mod.lessons.create!(title: "Practice", release_day: 0, published: true)
     lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
-    cohort = Cohort.create!(name: name, school_id: school.id, curriculum: curriculum, start_date: 7.days.ago.to_date, status: :active)
+    # Start the second course week today in the same zone that meeting slots use.
+    start_date = LearningCalendar.today(school_id: school.id) - 7
+    cohort = Cohort.create!(name: name, school_id: school.id, curriculum: curriculum, start_date: start_date, status: :active)
     enrollment = cohort.enrollments.create!(user: user, school_id: school.id, curriculum_id: curriculum.id)
     if assigned
       ModuleAssignment.find_or_create_by!(enrollment: enrollment, curriculum_module: mod)
@@ -734,8 +735,19 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
       meeting_url: "https://join.example.test/session", event_kind: kind, **options)
   end
 
+  def reset_cohort_deadline_dates
+    @cohort.update!(start_date: LearningCalendar.today(school_id: @cohort.school_id) - 7)
+    @window.update!(submissions_close_at: 2.days.from_now)
+  end
+
+  def next_meeting_day_at_noon(config)
+    zone = Time.find_zone!(config.timezone)
+    tomorrow = Time.current.in_time_zone(zone).to_date + 1
+    zone.local(tomorrow.year, tomorrow.month, tomorrow.day, 12)
+  end
+
   def book_meeting(config, enrollment, at:)
-    slot = config.private_meeting_slots.create!(instructor: config.instructor, starts_at: at, ends_at: at + 1.hour)
+    slot = config.private_meeting_slots.create!(instructor: config.instructor, starts_at: at, ends_at: at + config.duration_minutes.minutes)
     PrivateMeetingBooking.create!(private_meeting_slot: slot, enrollment: enrollment, cohort: config.cohort,
       instructor: config.instructor, student: enrollment.user, starts_at: slot.starts_at, ends_at: slot.ends_at,
       week_number: config.week_for(at), zoom_url: "https://join.example.test/meeting")

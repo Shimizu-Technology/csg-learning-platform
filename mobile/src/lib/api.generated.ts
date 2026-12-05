@@ -10874,8 +10874,9 @@ export interface components {
                 /** @enum {unknown} */
                 linked_lesson_access: "open" | "locked" | null;
             };
+            /** @description Plain-text sender signature to append at the end. Both values are null when the body ends with a sender sign-off, indicated by {sender_name} or {sender_title} on the last non-blank line. An unavailable detail is also null. */
             signature: {
-                name: string;
+                name: string | null;
                 title: string | null;
             };
         };

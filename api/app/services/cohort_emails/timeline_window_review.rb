@@ -1,6 +1,5 @@
 module CohortEmails
   class TimelineWindowReview
-    DEFAULT = WindowCalculator::DEFAULT
     REVIEWABLE_WARNING_CODES = %w[date_shift recipient_before_session recipient_at_or_after_session recipient_before_phase recipient_at_or_after_phase].freeze
 
     delegate :zone_for, :first_tick, to: :@calculator

@@ -29,7 +29,7 @@ module CohortEmails
       return unless target
 
       tick = first_tick(target, cutoff, zone, not_before: [ from, event_at ].compact.max)
-      expires_at = end_of_date(cutoff, school_zone) if cutoff
+      expires_at = school_cutoff(cutoff)
       expires_at ||= end_of_date(zone.to_local(tick).to_date, zone) if tick
       {
         next_eligible_at: tick, resolved_cutoff_at: expires_at,
@@ -42,8 +42,11 @@ module CohortEmails
     end
 
     def first_tick(target, cutoff, zone, not_before: nil)
-      limit = end_of_date(cutoff, school_zone) if cutoff
-      find_tick(zone, target, not_before, limit)
+      find_tick(zone, target, not_before, school_cutoff(cutoff))
+    end
+
+    def school_cutoff(date)
+      end_of_date(date, school_zone) if date
     end
 
     # Recheck the live clock before an attempt. Hourly tick alignment applies

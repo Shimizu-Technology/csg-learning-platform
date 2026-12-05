@@ -27,6 +27,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -50,6 +51,7 @@ type VerificationStrategy = 'email_code' | 'phone_code' | 'totp';
 
 export default function SignIn() {
   const styles = useStyles();
+  const { fontScale } = useWindowDimensions();
   const { colors: c, scheme } = useTheme();
   const { signIn, fetchStatus } = useSignIn();
   const { startSSOFlow } = useSSO();
@@ -376,7 +378,7 @@ export default function SignIn() {
 
                 {(step === 'password' || step === 'new-password') && (
                   <View style={styles.fieldGroup}>
-                    <View style={styles.labelRow}>
+                    <View testID="password-label-row" style={[styles.labelRow, fontScale >= 1.5 && styles.stackedLabelRow]}>
                       <Text style={styles.label}>{step === 'new-password' ? 'New password' : 'Password'}</Text>
                       {step === 'password' && <Pressable style={{ minHeight: 44, justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel="Reset password" hitSlop={10} onPress={() => void handleForgotPassword()}><Text style={styles.forgotText}>Forgot password?</Text></Pressable>}
                     </View>
@@ -489,6 +491,7 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   form: { gap: 16, marginTop: 20 },
   fieldGroup: { gap: 7 },
   labelRow: { minHeight: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  stackedLabelRow: { flexDirection: 'column', alignItems: 'stretch' },
   label: { color: c.text.body, fontFamily: fonts.bold, fontSize: 12, letterSpacing: 0.15 },
   forgotText: { color: c.text.body, fontFamily: fonts.bold, fontSize: 12 },
   input: { minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: c.border.strong, backgroundColor: c.surface.page, color: c.text.strong, fontFamily: fonts.medium, fontSize: 16, paddingHorizontal: 15 },

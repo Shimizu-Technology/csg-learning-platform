@@ -1,8 +1,6 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-ENV["QA_X6_DEMO"] = "1"
-require_relative "boot"
 require "digest"
 require "json"
 require "openssl"
@@ -25,6 +23,7 @@ require "optparse"
 module X6ActualizeDemo
   COHORT_NAME = "Prework Demo — synthetic"
   CURRICULUM_NAME = "Prework Demo — synthetic"
+  RESET_HISTORY_MESSAGE = "Cohort history prevents resetting the demo. Use a fresh QA database."
   MODULE_NAME = "Prework Week 1 — Ruby Fundamentals"
   WORKFLOW_PATH = ".github/workflows/prework-checks.yml"
   WORKFLOW_YAML = <<~YAML
@@ -121,6 +120,11 @@ module X6ActualizeDemo
   }.freeze
 
   class << self
+    def boot!
+      ENV["QA_X6_DEMO"] = "1"
+      require_relative "boot"
+    end
+
     def run!(argv)
       cmd = argv.shift || "setup"
       case cmd
@@ -174,6 +178,8 @@ module X6ActualizeDemo
 
     def cleanup_existing!
       existing_cohorts = Cohort.where(name: COHORT_NAME).to_a
+      abort RESET_HISTORY_MESSAGE if existing_cohorts.any?(&:deletion_history?)
+
       existing_curricula = Curriculum.where(name: CURRICULUM_NAME).to_a
 
       # Synthetic file keys queued for deletion by an earlier reset. They were
@@ -216,6 +222,10 @@ module X6ActualizeDemo
         ActivityEvent.where(cohort_id: cohort.id).delete_all
         Announcement.where(cohort_id: cohort.id).delete_all
         cohort.destroy!
+      rescue ActiveRecord::RecordNotDestroyed => error
+        raise unless error.record.equal?(cohort) && cohort.errors.of_kind?(:base, :retained_history)
+
+        abort RESET_HISTORY_MESSAGE
       end
 
       existing_curricula.each do |curriculum|
@@ -1195,4 +1205,7 @@ module X6ActualizeDemo
   end
 end
 
-X6ActualizeDemo.run!(ARGV) if $PROGRAM_NAME == __FILE__
+if $PROGRAM_NAME == __FILE__
+  X6ActualizeDemo.boot!
+  X6ActualizeDemo.run!(ARGV)
+end

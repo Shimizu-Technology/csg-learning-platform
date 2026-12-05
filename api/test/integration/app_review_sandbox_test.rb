@@ -1,7 +1,10 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/cohort_deletion_history_fixtures"
 
 class AppReviewSandboxTest < ActionDispatch::IntegrationTest
+  include CohortDeletionHistoryFixtures
+
   setup do
     CsgSchoolBootstrap.new(apply: true).run
     @staff = User.create!(email: "sandbox-test-admin@example.com", clerk_id: "sandbox_test_admin", role: :admin)
@@ -39,6 +42,39 @@ class AppReviewSandboxTest < ActionDispatch::IntegrationTest
     assert_raises(AppReviewSandbox::Refused) { @sandbox.apply }
     @sandbox.remove
     assert_equal baseline, counts
+  end
+
+  %i[create_email_history create_skip_date].each do |create_history|
+    test "sandbox remove task preserves #{create_history.to_s.delete_prefix('create_').tr('_', ' ')}" do
+      @sandbox.apply
+      cohort = Cohort.find_by!(public_slug: AppReviewIsolation::KEY)
+      history = public_send(create_history, cohort)
+      state = counts
+
+      with_remove_task do |task|
+        _, stderr = capture_io do
+          assert_equal 1, assert_raises(SystemExit) { task.invoke }.status
+        end
+        assert_match(/app review sandbox refused.*cohort history.*revoke reviewer access/i, stderr)
+      end
+
+      assert_equal state, counts
+      assert history.reload
+      assert cohort.reload
+      assert @sandbox.verify.values.all?
+    end
+  end
+
+  test "sandbox remove task deletes a cohort without history" do
+    @sandbox.apply
+    cohort = Cohort.find_by!(public_slug: AppReviewIsolation::KEY)
+
+    with_remove_task do |task|
+      stdout, = capture_io { task.invoke }
+      assert_equal "removed", JSON.parse(stdout).fetch("status")
+    end
+
+    assert_not Cohort.exists?(cohort.id)
   end
 
   test "a real learner cannot see or reach the sandbox in learning and communications endpoints" do
@@ -222,6 +258,18 @@ class AppReviewSandboxTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def with_remove_task
+    require "rake"
+    application = Rake::Application.new
+    Rake.with_application(application) do
+      application.define_task(Rake::Task, :environment)
+      load Rails.root.join("lib/tasks/app_review_sandbox.rake")
+      with_sandbox_flags("APPLY" => "1", "CONFIRM" => "remove-app-review-sandbox") do
+        yield application["app_review_sandbox:remove"]
+      end
+    end
+  end
 
   def with_user(user, attach_identity: false, &block)
     issuer = "https://app-review-test.clerk.invalid"

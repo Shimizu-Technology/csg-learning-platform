@@ -141,10 +141,12 @@ function LearnerPreview({ cohortId, choice }: { cohortId: number; choice: string
           <div className="whitespace-pre-wrap [overflow-wrap:anywhere] [&_a]:inline-flex [&_a]:min-h-11 [&_a]:max-w-full [&_a]:items-center [&_a]:underline"
             dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(preview.body, { ALLOWED_TAGS: ['a'], ALLOWED_ATTR: ['href'] }) }}
           />
-          <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-            <p>{preview.signature.name}</p>
-            {preview.signature.title && <p>{preview.signature.title}</p>}
-          </div>
+          {(preview.signature.name || preview.signature.title) && (
+            <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {preview.signature.name && <p>{preview.signature.name}</p>}
+              {preview.signature.title && <p>{preview.signature.title}</p>}
+            </div>
+          )}
         </div>
       )}
     </form>
