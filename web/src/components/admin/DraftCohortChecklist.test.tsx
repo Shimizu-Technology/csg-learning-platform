@@ -75,6 +75,16 @@ it('shows text statuses and links for email configuration, signers, sender and r
   expect(row('Required email delivery')?.textContent).toContain('2 open delivery issues')
 })
 
+it.each([
+  [0, 2, 'Review email timeline'],
+  [1, 0, 'Check email timing'],
+])('labels the delivery action for %i timing issues and %i delivery issues', async (timing, delivery, label) => {
+  await render({ ...ready, required_timing_issues: timing, open_delivery_issues: delivery })
+  const action = row('Required email delivery')?.querySelector('a')
+  expect(action?.textContent).toBe(label)
+  expect(action?.hash).toBe('#email-timeline')
+})
+
 it('shows the approved personal rules and read-only timeline to an assigned instructor', async () => {
   await render({
     ...ready, open_delivery_issues: undefined,

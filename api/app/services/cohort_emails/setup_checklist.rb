@@ -18,7 +18,7 @@ module CohortEmails
         reply_to_configured: gate.reply_to_configured?,
         schedule: schedule_status(timeline),
         review_blocked: errors.any?,
-        required_timing_issues: entries.count { |entry| required_timing_issue?(entry) },
+        required_timing_issues: builder.required_timing_issues,
         open_delivery_issues: open_delivery_issues,
         personal_rules: @cohort.self_paced? ? personal_rules(entries) : []
       }.compact
@@ -31,10 +31,6 @@ module CohortEmails
       return "approved" if timeline.dig(:last_approval, :active)
 
       "needs_review"
-    end
-
-    def required_timing_issue?(entry)
-      entry[:category] == "required_logistics" && entry.fetch(:warnings).any? { |warning| warning[:code] == "no_eligible_tick" }
     end
 
     def open_delivery_issues

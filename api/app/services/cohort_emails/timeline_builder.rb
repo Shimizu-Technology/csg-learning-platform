@@ -64,6 +64,16 @@ module CohortEmails
       end
     end
 
+    def required_timing_issues
+      entries.count do |entry|
+        next false unless entry.fetch(:warnings).any? { |warning| warning[:code] == "no_eligible_tick" }
+
+        rules = entry.fetch(:snapshot).fetch(:rules)
+        rules["category"] == "required_logistics" ||
+          rules.fetch("variants").any? { |variant| variant["category"] == "required_logistics" }
+      end
+    end
+
     def errors
       entries
       result = @errors.dup

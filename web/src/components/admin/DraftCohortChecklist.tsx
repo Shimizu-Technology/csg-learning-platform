@@ -90,7 +90,7 @@ function emailTasks(email: NonNullable<SetupChecklist['email']>, communication: 
         ...(timing ? [`${timing} required ${timing === 1 ? 'email has' : 'emails have'} no eligible send time before the cutoff.`] : []),
         ...(delivery ? [`${delivery} open delivery ${delivery === 1 ? 'issue' : 'issues'}.`] : []),
       ],
-      action: deliveryReady ? { label: 'Check email timing', to: timelineLink } : undefined,
+      action: deliveryReady ? { label: delivery ? 'Review email timeline' : 'Check email timing', to: timelineLink } : undefined,
     })
   }
 

@@ -41,7 +41,7 @@ export function Communication({
     if (!cohortEmailEnabled || (hash !== '#email-timeline' && hash !== '#cohort-email-setup')) return
 
     const target = document.getElementById(hash.slice(1))
-    target?.scrollIntoView()
+    target?.scrollIntoView?.()
     target?.focus({ preventScroll: true })
   }, [cohortEmailEnabled, hash])
 

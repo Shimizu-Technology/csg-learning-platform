@@ -321,6 +321,24 @@ class CohortSetupChecklistsTest < ActionDispatch::IntegrationTest
     assert_legacy_checklist(plain)
   end
 
+  test "required timing issues include enabled required variants of optional templates" do
+    enable_cohort_email!
+    cohort = template_draft
+    variant = { "key" => "access", "progress_filter" => "not_started", "enabled" => true,
+      "category" => "required_logistics", "subject" => "Need help?", "body" => "Open the course." }
+    config = save_email_sequence(cohort,
+      window: { "weekdays" => %w[monday], "start_minute" => 541, "end_minute" => 550 },
+      rules: { "category" => "optional", "variants" => [ variant ] })
+
+    assert_equal 1, checklist(cohort).dig("email", "required_timing_issues")
+
+    sequence = config.sequence_overrides.deep_dup
+    sequence.fetch("entries").first.fetch("variant_overrides")["access"] = false
+    config.update!(sequence_overrides: sequence)
+
+    assert_equal 0, checklist(cohort).dig("email", "required_timing_issues")
+  end
+
   test "email checklist query count stays flat as versions, signers, learners and delivery issues grow" do
     enable_cohort_email!
     cohort = template_draft
@@ -345,18 +363,19 @@ class CohortSetupChecklistsTest < ActionDispatch::IntegrationTest
     @setting.update!(features: @setting.features.merge("cohort_emails" => true), cohort_email_reply_to: "reply@example.test")
   end
 
-  def save_email_sequence(cohort, count: 1, signer_role: "school", other_signer: signer_role, window: {}, trigger: nil)
+  def save_email_sequence(cohort, count: 1, signer_role: "school", other_signer: signer_role, window: {}, trigger: nil, rules: {})
     trigger ||= { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 }
     entries = Array.new(count) do |index|
       key = "welcome-#{index}"
       template = CohortEmailTemplateVersion.find_or_create_by!(school: @school, template_key: key, version: 1) do |version|
         version.assign_attributes(name: "Welcome #{index}", subject: "Welcome", body: "Welcome to the course.",
-          rules: { "trigger" => trigger, "signer_role_key" => index.even? ? signer_role : other_signer })
+          rules: { "trigger" => trigger, "signer_role_key" => index.even? ? signer_role : other_signer }.merge(rules))
       end
       { "key" => key, "template_key" => key, "template_version_id" => template.id, "variant_overrides" => {} }
     end
-    CohortEmailConfiguration.find_or_initialize_by(school: @school, cohort:).update!(
-      sequence_overrides: { "mode" => "custom", "entries" => entries, "omitted_keys" => [] }, send_window_override: window)
+    config = CohortEmailConfiguration.find_or_initialize_by(school: @school, cohort:)
+    config.update!(sequence_overrides: { "mode" => "custom", "entries" => entries, "omitted_keys" => [] }, send_window_override: window)
+    config
   end
 
   def patch_after_school_lock(cohort)
