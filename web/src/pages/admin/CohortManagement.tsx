@@ -43,6 +43,8 @@ const COHORT_TYPES = [
   { value: 'custom', label: 'Custom' },
 ]
 
+const COPY_COHORT_SETUP = 'Copy cohort setup'
+
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus({ preventScroll: true })
 }
@@ -185,7 +187,7 @@ export function CohortManagement() {
 
       {showCreateChoices && (
         <section aria-labelledby={`${formId}-choices`} className="app-surface space-y-4 p-4 sm:p-6">
-          <h2 id={`${formId}-choices`} ref={focusHeading} tabIndex={-1} className="text-lg font-bold text-ink outline-none">Create new cohort</h2>
+          <h2 id={`${formId}-choices`} ref={focusHeading} tabIndex={-1} className="w-fit rounded-md text-lg font-bold text-ink">Create new cohort</h2>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Button onClick={() => setStartFromTemplate(true)}>Start from a class template</Button>
             <Button variant="secondary" onClick={() => setCreateParam('blank')}>Start blank</Button>
@@ -193,11 +195,11 @@ export function CohortManagement() {
           </div>
           {runningCohorts.length > 0 && (
             <details className="border-t border-line pt-1">
-              <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">Copy a running cohort</summary>
+              <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">{COPY_COHORT_SETUP}</summary>
               <ul className="max-h-48 space-y-2 overflow-y-auto p-1">
                 {runningCohorts.map(cohort => (
                   <li key={cohort.id}>
-                    <Button variant="secondary" className="max-w-full whitespace-normal text-left wrap-break-word" onClick={() => setCloneSource(cohort)}>
+                    <Button variant="secondary" className="max-w-full whitespace-normal text-left wrap-break-word" aria-label={`${COPY_COHORT_SETUP} for ${cohort.name}`} onClick={() => setCloneSource(cohort)}>
                       {cohort.name}
                     </Button>
                   </li>
@@ -210,7 +212,7 @@ export function CohortManagement() {
 
       {showCreate && user?.is_admin && !showCreateChoices && !showTemplateLoading && (
         <form onSubmit={handleCreate} className="app-surface p-6 space-y-4">
-          <h2 ref={createParam === 'blank' ? focusHeading : undefined} tabIndex={createParam === 'blank' ? -1 : undefined} className="text-lg font-bold text-ink outline-none">Create new cohort</h2>
+          <h2 ref={createParam === 'blank' ? focusHeading : undefined} tabIndex={createParam === 'blank' ? -1 : undefined} className="w-fit rounded-md text-lg font-bold text-ink">Create new cohort</h2>
 
           {checkTemplates && !templateLibrary && templateLoadError && (
             <LoadError error="Could not check for class templates." retry={() => void reloadTemplates()} />
@@ -382,8 +384,8 @@ export function CohortManagement() {
               <ChevronRight className="h-5 w-5 text-ink-muted shrink-0" />
             </Link>
             {user?.is_admin && (!templatesEnabled || cohort.status === 'active') && (
-              <Button variant="secondary" size="sm" aria-label={`${templatesEnabled ? 'Copy setup for' : 'Clone'} ${cohort.name}`} onClick={() => setCloneSource(cohort)}>
-                {templatesEnabled ? 'Copy cohort setup' : 'Clone cohort'}
+              <Button variant="secondary" size="sm" aria-label={`${templatesEnabled ? `${COPY_COHORT_SETUP} for` : 'Clone'} ${cohort.name}`} onClick={() => setCloneSource(cohort)}>
+                {templatesEnabled ? COPY_COHORT_SETUP : 'Clone cohort'}
               </Button>
             )}
             </div>
