@@ -246,6 +246,8 @@ class Notification < ApplicationRecord
     # A file notice's path names the item to open (`file`, and `student` for
     # staff), which no record descriptor carries; clients follow the path.
     return nil if notifiable_type == "CohortFile"
+    # The cohort descriptor has no Communication tab or attention anchor.
+    return nil if notifiable_type == "CohortEmailAttentionItem"
 
     if notifiable.is_a?(Recording)
       return RecordDestination.build(kind: "recording", id: notifiable.id, context: { cohort_id: notifiable.cohort_id })

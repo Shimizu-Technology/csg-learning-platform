@@ -89,15 +89,13 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
     if (!review || working) return
     const { item, outcome } = review
     const replaces = outcome === 'replaced_with_one_off'
-    if (replaces && (!reviewed || (item.requires_duplicate_ack && !evidence))) return
-    const input: Resolution = {
+    if (replaces && (!item.outcome_version || !reviewed || (item.requires_duplicate_ack && !evidence))) return
+    const input: Resolution = replaces && item.outcome_version ? {
       resolution_code: outcome,
-      ...(replaces && item.outcome_version ? {
-        outcome_version: item.outcome_version,
-        reconciled_prior_outcome: evidence === 'reconciled',
-        acknowledge_duplicate_risk: evidence === 'acknowledged',
-      } : {}),
-    }
+      outcome_version: item.outcome_version,
+      reconciled_prior_outcome: evidence === 'reconciled',
+      acknowledge_duplicate_risk: evidence === 'acknowledged',
+    } : { resolution_code: 'resolved_separately' }
     setWorking(true)
     setError('')
     setNotice('')
@@ -148,7 +146,7 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
             {item.resolved_at ? <p className="text-ink-secondary">{resolutions[item.resolution_code || ''] || 'Resolved'}</p> :
               data.actionable && review?.item.id !== item.id && <div className="flex flex-wrap gap-2">
                 {item.can_reapprove && <a href="#email-timeline" className="app-link inline-flex min-h-11 items-center px-2">Review schedule</a>}
-                <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'resolved_separately')}>Save outside resolution</Button>
+                {item.can_resolve_separately && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'resolved_separately')}>Save outside resolution</Button>}
                 {item.can_record_replacement && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'replaced_with_one_off')}>
                   Review replacement
                 </Button>}

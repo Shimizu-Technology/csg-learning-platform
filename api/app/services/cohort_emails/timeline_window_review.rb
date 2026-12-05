@@ -16,7 +16,7 @@ module CohortEmails
       return [ [], [] ] unless target
 
       occurrence = fixed_occurrences[identity]
-      return [ [], [] ] if occurrence&.state == "expired"
+      return [ [], [] ] if occurrence&.state == "expired" || occurrence&.resolved_separately?
 
       zones = learner_zones(learners, occurrence:, target:, recipient_local:).tally
       zones[@school_zone] = zones.fetch(@school_zone, 0) + staff_count if staff_count.positive?
@@ -76,7 +76,7 @@ module CohortEmails
         enrolled = Enrollment.active(at: @now).where(school_id: @cohort.school_id, cohort_id: @cohort.id).select(:user_id)
         CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: fixed_occurrences.values.map(&:id),
           recipient_user_id: enrolled, scrubbed: false)
-          .select(:occurrence_id, :recipient_user_id, :state, :reason_code, :first_attempted_at, :dispatch_timing)
+          .select(:occurrence_id, :recipient_user_id, :state, :reason_code, :first_attempted_at, :attempt_number, :ever_ambiguous, :dispatch_timing)
           .group_by(&:occurrence_id).transform_values { |rows| rows.index_by(&:recipient_user_id) }
       end
     end

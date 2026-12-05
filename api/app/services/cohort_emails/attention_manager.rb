@@ -60,11 +60,24 @@ module CohortEmails
 
     def self.visible_in_school(school_id)
       scope = CohortEmailAttentionItem.where(school_id:)
+      hidden_deliveries = private_deliveries(school_id).select(:id)
+      hidden_occurrences = private_only_occurrences(school_id).select(:id)
+      visible = scope.where(recipient_delivery_id: nil).or(scope.where.not(recipient_delivery_id: hidden_deliveries))
+      visible.where(occurrence_id: nil).or(visible.where.not(occurrence_id: hidden_occurrences))
+    end
+
+    def self.private_deliveries(school_id)
       deliveries = CohortEmailRecipientDelivery.where(school_id:)
-      hidden = deliveries.where(scrubbed: true).or(deliveries.where(recipient_user_id: nil))
+      deliveries.where(scrubbed: true).or(deliveries.where(recipient_user_id: nil))
         .or(deliveries.where(state: "skipped")).or(deliveries.where(reason_code: "not_eligible_for_email"))
         .or(deliveries.where(recipient_user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id)))
-      scope.where(recipient_delivery_id: nil).or(scope.where.not(recipient_delivery_id: hidden.select(:id)))
+    end
+
+    def self.private_only_occurrences(school_id)
+      deliveries = CohortEmailRecipientDelivery.where(school_id:)
+      public_deliveries = deliveries.where.not(id: private_deliveries(school_id).select(:id))
+      CohortEmailOccurrence.where(school_id:, id: deliveries.select(:occurrence_id))
+        .where.not(id: public_deliveries.select(:occurrence_id))
     end
 
     private
@@ -89,7 +102,8 @@ module CohortEmails
         next 0 if delivery && delivery.recipient_user_id != recipient_id
 
         now = @clock.call
-        if self.class.private_skip?(delivery)
+        if self.class.private_skip?(delivery) ||
+            (!delivery && item.occurrence_id && self.class.private_only_occurrences(item.school_id).exists?(item.occurrence_id))
           item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
           next 0
         end

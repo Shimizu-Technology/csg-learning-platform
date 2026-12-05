@@ -19115,6 +19115,7 @@ export interface components {
             template_name: string | null;
             requires_duplicate_ack: boolean;
             can_reapprove: boolean;
+            can_resolve_separately: boolean;
             can_record_replacement: boolean;
             outcome_version: string | null;
         };
@@ -19126,8 +19127,11 @@ export interface components {
         };
         CohortEmailAttentionResolution: {
             /** @enum {string} */
-            resolution_code: "resolved_separately" | "replaced_with_one_off";
-            outcome_version?: string;
+            resolution_code: "resolved_separately";
+        } | {
+            /** @enum {string} */
+            resolution_code: "replaced_with_one_off";
+            outcome_version: string;
             reconciled_prior_outcome?: boolean;
             acknowledge_duplicate_risk?: boolean;
         };

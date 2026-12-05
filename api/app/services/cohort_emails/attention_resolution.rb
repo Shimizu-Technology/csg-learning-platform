@@ -17,6 +17,8 @@ module CohortEmails
         requires_duplicate_ack: delivery.present? && (delivery.state == "uncertain" || delivery.ever_ambiguous?),
         can_reapprove: actionable && item.resolved_at.nil? && item.reason_code.in?(%w[reapproval_required signer_needs_reassignment]) &&
           (cutoff.nil? || cutoff > Time.current),
+        can_resolve_separately: actionable && item.resolved_at.nil? &&
+          (delivery ? delivery.state != "authorized" : item.occurrence_id.present?),
         can_record_replacement: actionable && item.resolved_at.nil? && delivery&.state.in?(REPLACEABLE_STATES),
         outcome_version: outcome_version(delivery)
       }
@@ -26,8 +28,8 @@ module CohortEmails
       ApprovedInputs.digest([ delivery.id, delivery.state, delivery.updated_at.iso8601(6) ]) if delivery
     end
 
-    # The new one-off has its own identity. This records the admin's reviewed
-    # resolution and never mutates or replays the original attempt.
+    # A separately arranged one-off is audit-only. An outside resolution
+    # retires the covered work while preserving committed attempts.
     def self.call(cohort:, item_id:, actor:, school:, setting:, outcome:, reviewed_outcome:, reconciled:, acknowledge:)
       raise ArgumentError, "Choose a resolution" unless OUTCOMES.include?(outcome)
 
@@ -40,7 +42,14 @@ module CohortEmails
         raise SchoolContext::Denied.new("Cohort email review is read-only", code: "cohort_email_unavailable")
       end
 
-      delivery = CohortEmailRecipientDelivery.where(school_id: cohort.school_id).lock("FOR NO KEY UPDATE").find(candidate.recipient_delivery_id) if candidate.recipient_delivery_id
+      lock = "FOR NO KEY UPDATE"
+      occurrence = CohortEmailOccurrence.where(school_id: cohort.school_id, cohort_id: cohort.id).lock(lock).find(candidate.occurrence_id) if candidate.occurrence_id
+      deliveries = CohortEmailRecipientDelivery.where(school_id: cohort.school_id)
+      delivery = deliveries.lock(lock).find(candidate.recipient_delivery_id) if candidate.recipient_delivery_id
+      covered = if occurrence && !candidate.recipient_delivery_id && outcome == "resolved_separately"
+        pending = deliveries.where(occurrence_id: occurrence.id, state: ScheduleReconciler::PENDING_DELIVERIES + %w[authorized])
+        pending.order(:id).lock(lock).to_a
+      end
       item = scope.lock("FOR NO KEY UPDATE").find(candidate.id)
       raise ActiveRecord::RecordNotFound if AttentionManager.private_skip?(delivery)
 
@@ -59,19 +68,28 @@ module CohortEmails
       end
 
       now = Time.current
-      if outcome == "resolved_separately" && delivery
-        raise Conflict, "Review the delivery again after the in-progress send settles" if delivery.state == "authorized"
+      if outcome == "resolved_separately"
+        raise Conflict, "Review the schedule for this cohort" unless delivery || occurrence
+        raise Conflict, "Review the delivery again after the in-progress send settles" if delivery&.state == "authorized"
 
-        if delivery.state.in?(ScheduleReconciler::PENDING_DELIVERIES)
-          state = ScheduleReconciler.ambiguous_attempt?(delivery) ? "uncertain" : "cancelled"
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state:, reason_code: outcome, settled_at: now)
+        if covered
+          occurrence.update!(state: "cancelled", message_snapshot: occurrence.message_snapshot.merge("resolved_separately" => true))
+          private_ids = AttentionManager.private_deliveries(cohort.school_id).where(id: covered.map(&:id)).ids.to_set
+          covered.each { |row| retire(row, now, private_skip: private_ids.include?(row.id)) }
+        elsif ScheduleReconciler::PENDING_DELIVERIES.include?(delivery.state)
+          retire(delivery, now)
         end
       end
 
       item.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
-      if delivery
-        scope.open.where(recipient_delivery_id: delivery.id).order(:id).lock("FOR NO KEY UPDATE").each do |related|
-          related.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
+      related = if delivery
+        scope.open.where(recipient_delivery_id: delivery.id)
+      elsif covered
+        scope.open.where(occurrence_id: occurrence.id)
+      end
+      if related
+        related.order(:id).lock(lock).each do |issue|
+          issue.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
         end
       end
       details = { resolution: outcome }
@@ -84,5 +102,20 @@ module CohortEmails
       end
       item
     end
+
+    def self.retire(delivery, now, private_skip: false)
+      if delivery.state == "authorized"
+        delivery.update!(reason_code: "resolved_separately")
+      else
+        state = if ScheduleReconciler.ambiguous_attempt?(delivery)
+          "uncertain"
+        else
+          private_skip ? "skipped" : "cancelled"
+        end
+        reason = private_skip ? "not_eligible_for_email" : "resolved_separately"
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state:, reason_code: reason, settled_at: now)
+      end
+    end
+    private_class_method :retire
   end
 end

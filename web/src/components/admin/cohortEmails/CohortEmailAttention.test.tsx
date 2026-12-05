@@ -12,9 +12,16 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
   const item: components['schemas']['CohortEmailAttentionItem'] = {
     id: 9, reason_code: 'required_mail_uncertain', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'uncertain', recipient_name: 'Sample Learner', template_name: 'Class access',
-    requires_duplicate_ack: true, can_reapprove: false, can_record_replacement: true, outcome_version: 'prior-outcome',
+    requires_duplicate_ack: true, can_reapprove: false, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'prior-outcome',
   }
-  const get = vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
+  const scheduleReview = {
+    ...item, id: 10, reason_code: 'reapproval_required', delivery_id: null, prior_state: null,
+    recipient_name: null, template_name: null, outcome_version: null, requires_duplicate_ack: false,
+    can_reapprove: true, can_resolve_separately: false, can_record_replacement: false,
+  }
+  const get = vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({
+    data: { actionable: true, paused_at: null, items: [item, scheduleReview] }, error: null,
+  })
   const pause = vi.spyOn(api, 'setCohortEmailPause').mockImplementation(async () => {
     const paused_at = '2027-03-15T09:00:00Z'
     get.mockResolvedValue({ data: { actionable: true, paused_at, items: [item] }, error: null })
@@ -31,6 +38,9 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
   const button = (label: string) => Array.from(host.querySelectorAll('button')).find((node) => node.textContent === label)!
   try {
     await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+    const scheduleItem = host.querySelectorAll('li')[1]
+    expect(scheduleItem.querySelector('a')?.getAttribute('href')).toBe('#email-timeline')
+    expect(scheduleItem.textContent).not.toContain('Save outside resolution')
     await act(async () => button('Pause cohort email').click())
     expect(pause).toHaveBeenCalledWith(7, true)
     expect(host.textContent).toContain('2 sends had already started and can finish.')
@@ -59,7 +69,7 @@ it('keeps the committed pause across a stale read and reports an outside resolut
   const item: components['schemas']['CohortEmailAttentionItem'] = {
     id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
-    requires_duplicate_ack: false, can_reapprove: false, can_record_replacement: false, outcome_version: 'prior-outcome',
+    requires_duplicate_ack: false, can_reapprove: false, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'prior-outcome',
   }
   const unpaused = { actionable: true, paused_at: null, items: [item] }
   const paused_at = '2027-03-15T09:00:00Z'

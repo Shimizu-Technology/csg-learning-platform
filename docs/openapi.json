@@ -45741,6 +45741,7 @@
           "template_name",
           "requires_duplicate_ack",
           "can_reapprove",
+          "can_resolve_separately",
           "can_record_replacement",
           "outcome_version"
         ],
@@ -45795,6 +45796,9 @@
           "can_reapprove": {
             "type": "boolean"
           },
+          "can_resolve_separately": {
+            "type": "boolean"
+          },
           "can_record_replacement": {
             "type": "boolean"
           },
@@ -45833,27 +45837,45 @@
         }
       },
       "CohortEmailAttentionResolution": {
-        "type": "object",
-        "properties": {
-          "resolution_code": {
-            "type": "string",
-            "enum": [
-              "resolved_separately",
-              "replaced_with_one_off"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "resolution_code": {
+                "type": "string",
+                "enum": [
+                  "resolved_separately"
+                ]
+              }
+            },
+            "required": [
+              "resolution_code"
             ]
           },
-          "outcome_version": {
-            "type": "string"
-          },
-          "reconciled_prior_outcome": {
-            "type": "boolean"
-          },
-          "acknowledge_duplicate_risk": {
-            "type": "boolean"
+          {
+            "type": "object",
+            "properties": {
+              "resolution_code": {
+                "type": "string",
+                "enum": [
+                  "replaced_with_one_off"
+                ]
+              },
+              "outcome_version": {
+                "type": "string"
+              },
+              "reconciled_prior_outcome": {
+                "type": "boolean"
+              },
+              "acknowledge_duplicate_risk": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "resolution_code",
+              "outcome_version"
+            ]
           }
-        },
-        "required": [
-          "resolution_code"
         ]
       }
     },

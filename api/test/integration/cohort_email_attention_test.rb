@@ -68,6 +68,8 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     notice = Notification.where(notifiable: alert).sole
     assert_equal "Cohort email reached its cutoff", notice.title
     assert_equal @now + 10.hours, notice.created_at
+    assert_nil notice.destination
+    assert_equal "/admin/cohorts/#{@cohort.id}?tab=communication#email-attention", notice.destination_path
     membership = @admin.school_memberships.sole
     assert Notification.visible_to(@admin, context: SchoolContext.from_membership(membership)).exists?(notice.id)
     membership.update!(role: "instructor")
@@ -169,7 +171,17 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     version = response.parsed_body.fetch("items").sole.fetch("outcome_version")
     call(:post, path, params: { resolution_code: "replaced_with_one_off" })
     assert_response :conflict
-    options = { resolution_code: "replaced_with_one_off", outcome_version: version }
+    assert_raises(Minitest::Assertion) { OpenapiContract.validate_request!(request) }
+    @delivery.update!(updated_at: @delivery.updated_at + 1.second)
+    assert_no_changes -> { problem.reload.attributes } do
+      assert_no_difference -> { SchoolAuditEvent.where(action: "cohort_email.attention_resolved").count } do
+        call(:post, path, params: { resolution_code: "replaced_with_one_off", outcome_version: version, acknowledge_duplicate_risk: true })
+        assert_response :conflict
+        OpenapiContract.validate_request!(request)
+      end
+    end
+    call(:get, "email_attention_items")
+    options = { resolution_code: "replaced_with_one_off", outcome_version: response.parsed_body.fetch("items").sole.fetch("outcome_version") }
     call(:post, path, params: options)
     assert_response :unprocessable_entity
     assert_no_changes -> { @delivery.reload.attributes } do
@@ -305,7 +317,8 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     as_user(@admin) { |headers| patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { status: "archived" }, as: :json }
     assert_response :ok
     assert_equal [ "cancelled", "cohort_archived" ], @delivery.reload.values_at(:state, :reason_code)
-    assert_equal history, authorized.reload.attributes
+    assert_equal history.except("reason_code", "updated_at"), authorized.reload.attributes.except("reason_code", "updated_at")
+    assert_equal "cohort_archived", authorized.reason_code
     assert_retired_attempt(held, "uncertain", "cohort_archived")
     assert_retired_attempt(definite, "cancelled", "cohort_archived")
     assert_history_reason("The cohort was archived.")
@@ -355,6 +368,50 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
         end
       end
     end
+  end
+
+  test "privacy-only occurrence stays hidden while the cohort schedule still needs review" do
+    DataDeletionRequest.create!(user: @recipient, status: :pending)
+    travel_to(@now) do
+      as_user(@admin) { |headers| patch "/api/v1/cohorts/#{@cohort.id}", headers:, params: { course_delivery: "guided" }, as: :json }
+      assert_response :ok
+      assert_equal "skipped", @delivery.reload.state
+      assert_empty CohortEmailAttentionItem.open.where(occurrence_id: @occurrence.id)
+      assert_equal 1, notify_at(@now)
+      call(:get, "email_attention_items")
+      review = response.parsed_body.fetch("items").sole
+      assert review.fetch("can_reapprove")
+      refute review.fetch("can_resolve_separately")
+      assert_no_difference -> { SchoolAuditEvent.where(action: "cohort_email.attention_resolved").count } do
+        call(:post, "email_attention_items/#{review.fetch('id')}/resolve", params: { resolution_code: "resolved_separately" })
+        assert_response :conflict
+      end
+      assert_nil CohortEmailAttentionItem.find(review.fetch("id")).resolved_at
+    end
+  end
+
+  test "failed audit rolls back a written pause" do
+    control = CohortEmailDispatchControl.create!(school: @school, cohort: @cohort)
+    invalid = SchoolAuditEvent.new
+    invalid.errors.add(:base, "Synthetic audit failure")
+    audit_called = false
+
+    travel_to(@now) do
+      SchoolAuditLedger.stub(:record!, ->(**attributes) {
+        assert_equal "cohort_email.paused", attributes.fetch(:action)
+        assert_equal [ @now, @admin.id ], control.reload.values_at(:paused_at, :paused_by_id)
+        audit_called = true
+        raise ActiveRecord::RecordInvalid, invalid
+      }) do
+        assert_no_changes -> { control.reload.attributes } do
+          call(:post, "email_schedule/pause")
+          assert_response :unprocessable_entity
+        end
+      end
+    end
+
+    assert audit_called
+    refute SchoolAuditEvent.exists?(school_id: @school.id, action: "cohort_email.paused")
   end
 
   private

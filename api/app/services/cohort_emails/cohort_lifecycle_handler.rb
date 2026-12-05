@@ -46,7 +46,7 @@ module CohortEmails
 
     def transition(reason:)
       scope = CohortEmailOccurrence.where(school_id: @school_id, cohort_id: @cohorts.keys)
-      pending = CohortEmailRecipientDelivery.where(school_id: @school_id, state: PENDING_STATES)
+      pending = CohortEmailRecipientDelivery.where(school_id: @school_id, state: PENDING_STATES + %w[authorized])
       scope = scope.where(state: OPEN_STATES).or(scope.where(id: pending.select(:occurrence_id)))
       scope = scope.preload(:template_version) if block_given?
       scope = scope.order(:id).lock(LOCK)
@@ -54,9 +54,10 @@ module CohortEmails
       occurrences.select! { |occurrence| yield occurrence } if block_given?
       occurrences = occurrences.index_by(&:id)
       deliveries = CohortEmailRecipientDelivery.where(school_id: @school_id, occurrence_id: occurrences.keys, scrubbed: false)
-        .where(state: PENDING_STATES).order(:id).lock(LOCK).to_a
+        .where(state: PENDING_STATES + %w[authorized]).order(:id).lock(LOCK).to_a
       excluded = DataDeletionRequest.excluding_from_grade_exports.where(user_id: deliveries.map(&:recipient_user_id))
         .distinct.pluck(:user_id).to_set
+      private_occurrence_ids = AttentionManager.private_only_occurrences(@school_id).where(id: occurrences.keys).ids.to_set
       issues = []
       changed_ids = []
       retired_ids = []
@@ -65,7 +66,7 @@ module CohortEmails
         next if !reason && occurrence.expires_at && occurrence.expires_at <= @now
 
         occurrence.update!(state: reason ? "cancelled" : "review_required")
-        if !reason && required?(occurrence)
+        if !reason && required?(occurrence) && !private_occurrence_ids.include?(occurrence.id)
           issues << [ occurrence, nil, "reapproval_required" ]
         end
       end
@@ -75,6 +76,12 @@ module CohortEmails
           delivery.reason_code == "not_eligible_for_email"
         attempted = ScheduleReconciler.attempted?(delivery)
         required = attempted ? delivery.attempt_required_logistics != false : required?(occurrence, delivery.variant_key)
+        if delivery.state == "authorized"
+          # Keep the committed attempt intact for receipt settlement. Reapproval
+          # can move the occurrence back to planned without clearing this fence.
+          delivery.update!(reason_code: reason || "reapproval_required") unless delivery.retry_invalidated?
+          next
+        end
         if ScheduleReconciler.ambiguous_attempt?(delivery)
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", settled_at: @now,
             reason_code: private_skip ? "not_eligible_for_email" : (reason || "reapproval_after_ambiguous_attempt"))
