@@ -11347,7 +11347,7 @@
             "required": ["status", "send_at", "send_zone", "school_zone", "target_date", "cutoff_at", "school_fallback", "linked_lesson_access"],
             "properties": {
               "status": {
-                "enum": ["projected", "frozen", "awaiting_event"]
+                "enum": ["projected", "frozen", "awaiting_event", "unresolved_date"]
               },
               "send_at": {
                 "type": ["string", "null"],
@@ -43854,6 +43854,10 @@
                         "format": "date"
                       },
                       "session_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "phase_at": {
                         "type": "string",
                         "format": "date-time"
                       },

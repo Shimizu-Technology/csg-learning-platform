@@ -153,6 +153,20 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "preview distinguishes an unresolved fixed date from an event trigger" do
+    fixed = template("fixed", body: "Check your schedule", rules: {
+      "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "unbound", "offset_days" => 0 }
+    })
+    event = template("event", body: "Check your schedule", rules: { "trigger" => { "kind" => "first_enrollment" } })
+
+    { fixed => "unresolved_date", event => "awaiting_event" }.each do |copy, status|
+      preview(template_key: copy.template_key)
+      assert_response :ok
+      assert_equal status, payload.dig("timing", "status")
+      assert_nil payload.dig("timing", "send_at")
+    end
+  end
+
   test "schedule includes only published breaks for this cohort and school" do
     skip "Requires published skip-date storage from B1.01a" unless defined?(LearningSkipDate) && LearningSkipDate.table_exists?
 

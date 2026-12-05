@@ -58,6 +58,24 @@ class CohortEmails::WindowCalculatorTest < ActiveSupport::TestCase
     assert_equal Time.utc(2027, 11, 7, 8), tick(calculator(90, 1020), sunday)
   end
 
+  test "exclusive cutoffs end at the first midnight when the next date starts twice" do
+    date = Date.new(2020, 10, 31)
+    havana = "America/Havana"
+    window = Calculator.new(school_zone: havana, window: nil, quiet_window: nil)
+    first_midnight = Time.utc(2020, 11, 1, 4)
+
+    assert_equal [ -5.hours, -4.hours ], window.school_zone.periods_for_local(Time.utc(2020, 11, 1)).map(&:observed_utc_offset).sort
+    assert_equal first_midnight, window.school_cutoff(date)
+    assert_nil tick(window, date, zone: havana, from: first_midnight, cutoff: date)
+
+    recipient = calculator(0, 1440)
+    planned = delivery(recipient.plan(target: date, cutoff: nil, zone: recipient.profile_zone(havana)))
+    assert_equal first_midnight, planned.resolved_cutoff_at
+    assert Calculator.eligible_at?(planned, instant: first_midnight - 1.second, quiet_window: nil)
+    refute Calculator.eligible_at?(planned, instant: first_midnight, quiet_window: nil)
+    assert_nil Calculator.next_eligible_tick(planned, from: first_midnight, quiet_window: nil)
+  end
+
   test "narrow windows keep their width at fractional offsets" do
     target = Date.new(2027, 3, 15)
     assert_nil tick(calculator(540, 555), target, zone: "Asia/Kolkata")

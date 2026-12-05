@@ -297,10 +297,19 @@ module CohortEmails
       plan = calculator.plan(target:, cutoff:, zone:) if target && !frozen
       timing = frozen ? frozen.dispatch_timing : plan&.fetch(:dispatch_timing)
       send_at, send_zone, target_date = timing&.values_at("first_eligible_utc_at", "send_zone", "local_target_date")
+      status = if frozen
+        "frozen"
+      elsif target
+        "projected"
+      elsif TimelineDates::FIXED.include?(trigger["kind"])
+        "unresolved_date"
+      else
+        "awaiting_event"
+      end
       {
         send_at: send_at, send_zone: send_zone || zone.identifier, school_zone: timing&.fetch("school_zone", school_zone) || school_zone,
         target_date: target_date, cutoff_at: frozen ? frozen.resolved_cutoff_at : plan&.fetch(:resolved_cutoff_at),
-        status: frozen ? "frozen" : target ? "projected" : "awaiting_event",
+        status:,
         school_fallback: frozen ? timing["school_fallback"] == true : recipient_local && !profile_zone
       }
     end
@@ -309,9 +318,9 @@ module CohortEmails
       return unless @entry[:key] && CohortEmailOccurrence.table_exists? && CohortEmailRecipientDelivery.table_exists?
 
       occurrences = @context.scope(CohortEmailOccurrence).where(cohort_id: @cohort.id, sequence_entry_key: @entry[:key],
-        source_kind: %w[fixed_schedule event_trigger])
+        source_kind: %w[fixed_schedule event_trigger]).where.not(state: "cancelled")
       @context.scope(CohortEmailRecipientDelivery).where(occurrence_id: occurrences.select(:id), recipient_user_id: user_id, scrubbed: false)
-        .where("dispatch_timing ? 'first_eligible_utc_at'").order(occurrence_id: :desc).first
+        .where.not(state: "cancelled").where("dispatch_timing ? 'first_eligible_utc_at'").order(occurrence_id: :desc).first
     end
 
     def linked_lesson_access(send_at)

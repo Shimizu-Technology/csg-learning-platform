@@ -341,6 +341,18 @@ it('previews the selected saved email for an eligible learner and displays escap
   expect(previewCard.textContent?.match(/Casey <Coach>/g)).toHaveLength(1)
   expect(previewCard.textContent?.match(/Lead instructor/g)).toHaveLength(1)
   expect(previewCard.querySelector('div:empty, p:empty')).toBeNull()
+
+  preview.mockResolvedValue({
+    data: { subject: 'Hello Ada', body: 'See you soon.', signature: { name: null, title: null },
+      timing: { status: 'unresolved_date', send_at: null, send_zone: 'America/Chicago',
+        school_zone: 'America/Chicago', school_fallback: false, target_date: null,
+        cutoff_at: null, linked_lesson_access: null } },
+    error: null,
+  })
+  await act(async () => button('Preview for learner').click())
+  const unresolvedPreview = host.querySelector('[aria-live="polite"]')?.textContent
+  expect(unresolvedPreview).toContain('The send date is unresolved.')
+  expect(unresolvedPreview).not.toContain('after the triggering event')
 })
 
 it('sends the selected template without choosing a learner and refreshes a refused quota', async () => {

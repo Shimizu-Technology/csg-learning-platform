@@ -73,9 +73,12 @@ function warningLabel(warning: Entry['warnings'][number], schoolZone: string) {
     case 'recipient_at_or_after_session':
     case 'recipient_before_phase':
     case 'recipient_at_or_after_phase': {
-      const anchor = warning.code.endsWith('_phase') ? 'phase' : 'session'
+      const phase = warning.code.endsWith('_phase')
+      const anchor = phase ? 'phase' : 'session'
+      const startAt = phase ? warning.phase_at : warning.session_at
+      const format = (instant: string | undefined, zone: string) => phase && instant ? sendTimeLabel(instant, zone) : timeLabel(instant, zone)
       const timing = warning.code.startsWith('recipient_before_') ? `before the ${anchor} starts` : `at or after the ${anchor} starts`
-      return `${warning.count} in ${warning.zone} · The local send is ${timing}. Recipient send at ${timeLabel(warning.recipient_send_at, warning.zone)} local time, school send at ${timeLabel(warning.school_send_at, schoolZone)} and ${anchor} start at ${timeLabel(warning.session_at, schoolZone)} school time.`
+      return `${warning.count} in ${warning.zone} · The local send is ${timing}. Recipient send at ${format(warning.recipient_send_at, warning.zone)} local time, school send at ${format(warning.school_send_at, schoolZone)} and ${anchor} start at ${format(startAt, schoolZone)} school time.`
     }
     case 'no_eligible_tick':
       return `No eligible send time in ${warning.zone}${warning.count ? ` for ${warning.count} ${warning.count === 1 ? 'recipient' : 'recipients'}` : ''}.`

@@ -46,7 +46,7 @@ module CohortEmails
         next unless start_at && school_tick && (tick < start_at) != (school_tick < start_at)
 
         side = tick < start_at ? "before" : "at_or_after"
-        warnings << details.merge(code: "recipient_#{side}_#{kind}", session_at: start_at, school_send_at: school_tick, recipient_send_at: tick)
+        warnings << details.merge(code: "recipient_#{side}_#{kind}", "#{kind}_at": start_at, school_send_at: school_tick, recipient_send_at: tick)
       end
       warnings
     end

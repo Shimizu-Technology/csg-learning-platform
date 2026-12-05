@@ -210,6 +210,68 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "preview projects a re-added draft and ignores cancelled delivery and occurrence history" do
+    travel_to Time.utc(2027, 3, 14, 12) do
+      add_entry("reminder", version(key: "reminder"))
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      queued = delivery(occurrence, recipient: @learner)
+      other_learner = person("Formerly held", :student)
+      Enrollment.create!(cohort: @cohort, user: other_learner, status: :active)
+      held = delivery(occurrence, recipient: other_learner, state: "held", first_attempted_at: Time.current,
+        replay_deadline_at: 23.hours.from_now, variant_key: "default")
+
+      @configuration.reload.update!(sequence_overrides: @configuration.sequence_overrides.merge("entries" =>
+        @configuration.sequence_overrides.fetch("entries").reject { |entry| entry["key"] == "welcome" }))
+      approve(read)
+      assert_response :ok
+      assert_equal "cancelled", occurrence.reload.state
+      assert_equal "cancelled", queued.reload.state
+      assert_equal "review_required", held.reload.state
+
+      add_entry("welcome", @template)
+      @configuration.update!(send_window_override: { "weekdays" => %w[monday], "start_minute" => 600, "end_minute" => 660 })
+      preview_timing(other_learner)
+      assert_equal "projected", payload.dig("timing", "status")
+      assert_equal "2027-03-15T15:00:00Z", payload.dig("timing", "send_at")
+
+      approve(read)
+      assert_response :ok
+      assert_equal "planned", occurrence.reload.state
+      assert_equal "cancelled", queued.reload.state
+      preview_timing(@learner)
+      assert_equal "projected", payload.dig("timing", "status")
+      assert_equal "2027-03-15T15:00:00Z", payload.dig("timing", "send_at")
+    end
+  end
+
+  test "switching to recipient-local only marks school fallback for learners without a zone" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      audience = CohortEmails::TemplateRules::DEFAULTS.fetch("audience").merge("staff" => true)
+      school_only = version(number: 2, rules: { "audience" => audience, "recipient_local_send_window" => false })
+      adopt(read, id: school_only.id)
+      assert_response :ok
+      approve(read)
+      assert_response :ok
+      occurrence = fixed_occurrence
+      @instructor.update!(time_zone: @other.time_zone)
+      staff = delivery(occurrence, recipient: @instructor)
+      learner = delivery(occurrence, recipient: @learner)
+
+      recipient_local = version(number: 3, rules: { "audience" => audience })
+      adopt(read, id: recipient_local.id)
+      assert_response :ok
+      approve(read)
+      assert_response :ok
+
+      assert_equal @school.time_zone, staff.reload.dispatch_timing.fetch("send_zone")
+      assert_equal false, staff.dispatch_timing.fetch("school_fallback")
+      assert_equal @school.time_zone, learner.reload.dispatch_timing.fetch("send_zone")
+      assert_equal true, learner.dispatch_timing.fetch("school_fallback")
+    end
+  end
+
   test "copy changes quarantine ambiguous attempts while keeping their permanent identity and evidence" do
     travel_to Time.utc(2027, 3, 10, 12) do
       approve(read)
@@ -675,6 +737,48 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_operator Time.iso8601(warning.fetch("school_send_at")), :<, Time.iso8601(warning.fetch("session_at"))
   end
 
+  [
+    [ "recipient_before_phase", 0, Time.utc(2027, 3, 15, 5), Time.utc(2027, 3, 14, 8) ],
+    [ "recipient_at_or_after_phase", 1320, Time.utc(2027, 3, 15, 3), Time.utc(2027, 3, 15, 5) ]
+  ].each do |code, start_minute, school_send, recipient_send|
+    test "#{code} reports the phase boundary and requires acknowledgment of the current review" do
+      @learner.update!(time_zone: "America/Los_Angeles")
+      # Sunday quiet hours defer the school midnight slot to the phase start.
+      @cohort.update!(settings: @cohort.settings.merge("quiet_window" => {
+        "days" => [ 0 ], "start_time" => "00:00", "end_time" => "01:00", "ends_next_day" => false
+      }))
+      @configuration.update!(send_window_override: {
+        "weekdays" => %w[sunday monday], "start_minute" => start_minute, "end_minute" => start_minute + 60
+      })
+      updated = version(number: 2, rules: { "trigger" => @template.rules.fetch("trigger").merge("offset_days" => -1) })
+      adopt(read, id: updated.id)
+      assert_response :ok
+
+      review = read
+      assert_response :ok
+      warnings = review.dig("entries", 0, "warnings")
+      expected_codes = code == "recipient_before_phase" ? [ code ] : [ "date_shift", code ]
+      assert_equal expected_codes, warnings.pluck("code")
+      warning = warnings.last
+      assert_equal [ @learner.time_zone, 1 ], warning.values_at("zone", "count")
+      assert_equal [ Time.utc(2027, 3, 15, 5), school_send, recipient_send ],
+        warning.values_at("phase_at", "school_send_at", "recipient_send_at").map { |value| Time.iso8601(value) }
+      refute warning.key?("session_at")
+
+      assert_no_difference "CohortEmailScheduleRevision.count" do
+        approve(review)
+        assert_response :unprocessable_entity
+        assert_equal "date_shift_acknowledgment_required", payload["code"]
+        approve(review.merge("draft_fingerprint" => "f" * 64), acknowledge_date_shift_warnings: true)
+        assert_response :conflict
+        assert_equal "draft_changed", payload["code"]
+      end
+      approve(review, acknowledge_date_shift_warnings: true)
+      assert_response :ok
+      assert CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
+    end
+  end
+
   test "check-in overlap follows the school and cohort reminder settings without blocking approval" do
     @setting.update!(features: @setting.features.merge("learner_nudges" => true))
     @cohort.update!(settings: { "features" => { "learner_nudges" => true } })
@@ -840,6 +944,14 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
   def read(user: @admin, cohort: @cohort)
     request_as(user) { |headers| get "/api/v1/cohorts/#{cohort.id}/email_timeline", headers: headers }
     payload
+  end
+
+  def preview_timing(recipient)
+    request_as(@admin) do |headers|
+      post "/api/v1/cohorts/#{@cohort.id}/email_preview", headers: headers,
+        params: { entry_key: "welcome", recipient_user_id: recipient.id }, as: :json
+    end
+    assert_response :ok
   end
 
   def approve(review, user: @admin, cohort: @cohort, **additional)

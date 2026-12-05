@@ -170,9 +170,9 @@ module CohortEmails
 
     def revised_timing(delivery, plan)
       entry, prior, target, event, cutoff_date, window = plan.values_at(:entry, :prior, :target, :event, :cutoff_date, :window)
-      local = recipient_local?(entry)
+      local = recipient_local?(entry) && learner_zones.key?(delivery.recipient_user_id)
       frozen = delivery.dispatch_timing if prior.nil? || recipient_local?(prior)
-      saved_zone = (frozen&.fetch("send_zone", nil) || learner_zone(delivery)) if local && !frozen&.fetch("school_fallback", false)
+      saved_zone = (frozen&.fetch("send_zone", nil) || learner_zones[delivery.recipient_user_id]) if local && !frozen&.fetch("school_fallback", false)
       profile_zone = window.profile_zone(saved_zone)
       zone = profile_zone || window.school_zone
       offset_days = entry.dig("rules", "trigger", "offset_days") || 0
@@ -193,15 +193,12 @@ module CohortEmails
       end
     end
 
-    def learner_zone(delivery)
-      return unless delivery.recipient_user_id
-
-      learner_zones[delivery.recipient_user_id]
-    end
-
     def learner_zones
-      @learner_zones ||= Enrollment.where(cohort_id: @cohort.id, school_id: @cohort.school_id).joins(:user)
-        .pluck(:user_id, "users.time_zone").to_h
+      @learner_zones ||= begin
+        student_ids = SchoolMembership.student.where(school_id: @cohort.school_id, state: %i[active pending], user_id: @recipient_ids).select(:user_id)
+        Enrollment.active(at: @now).where(cohort_id: @cohort.id, school_id: @cohort.school_id, user_id: student_ids)
+          .joins(:user).pluck(:user_id, "users.time_zone").to_h
+      end
     end
 
     def recipient_local?(entry)

@@ -5,8 +5,8 @@ module CohortEmails
 
     attr_reader :school_zone
 
-    def initialize(school_zone:, window:, quiet_window:)
-      @school_zone = TZInfo::Timezone.get(school_zone)
+    def initialize(window:, quiet_window:, school_zone: nil)
+      @school_zone = TZInfo::Timezone.get(school_zone) if school_zone
       @window = window.presence || DEFAULT
       @minutes = @window.fetch("start_minute")...@window.fetch("end_minute")
       @quiet = quiet_window
@@ -52,25 +52,25 @@ module CohortEmails
     # Recheck the live clock before an attempt. Hourly tick alignment applies
     # to scheduling, while the live guard also accepts instants within a slot.
     def self.eligible_at?(delivery, instant:, quiet_window:)
-      frozen(delivery, quiet_window) do |calculator, target, cutoff, first|
-        instant >= first && instant < cutoff && calculator.open_at?(calculator.school_zone, target, instant)
+      frozen(delivery, quiet_window) do |calculator, send_zone, target, cutoff, first|
+        instant >= first && instant < cutoff && calculator.open_at?(send_zone, target, instant)
       end || false
     end
 
     def self.next_eligible_tick(delivery, from:, quiet_window:)
-      frozen(delivery, quiet_window) do |calculator, target, cutoff, first|
-        calculator.find_tick(calculator.school_zone, target, [ from, first ].max, cutoff)
+      frozen(delivery, quiet_window) do |calculator, send_zone, target, cutoff, first|
+        calculator.find_tick(send_zone, target, [ from, first ].max, cutoff)
       end
     end
 
     def self.frozen(delivery, quiet_window)
       timing = delivery.dispatch_timing
-      zone, target, first, window = timing.values_at("send_zone", "local_target_date", "first_eligible_utc_at", "window_rule")
+      send_zone, target, first, window = timing.values_at("send_zone", "local_target_date", "first_eligible_utc_at", "window_rule")
       cutoff = delivery.resolved_cutoff_at
-      return unless zone && target && first && window && cutoff
+      return unless send_zone && target && first && window && cutoff
 
-      calculator = new(school_zone: zone, window: window, quiet_window: quiet_window)
-      yield calculator, Date.iso8601(target), cutoff, Time.iso8601(first)
+      calculator = new(window:, quiet_window:)
+      yield calculator, TZInfo::Timezone.get(send_zone), Date.iso8601(target), cutoff, Time.iso8601(first)
     end
     private_class_method :frozen
 
@@ -116,7 +116,7 @@ module CohortEmails
     def end_of_date(date, zone)
       midnight = wall_time(date + 1)
       periods = zone.periods_for_local(midnight)
-      return midnight - periods.map(&:observed_utc_offset).min if periods.any?
+      return midnight - periods.map(&:observed_utc_offset).max if periods.any?
 
       # Some IANA zones advance their clocks at midnight.
       zone.transitions_up_to(midnight + 2.days, midnight - 2.days).find do |transition|

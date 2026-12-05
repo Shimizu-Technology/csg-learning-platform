@@ -155,6 +155,9 @@ function LearnerPreview({ cohortId, choice }: { cohortId: number; choice: string
 
 function PreviewTiming({ timing }: { timing: NonNullable<Preview['timing']> }) {
   const { send_at, send_zone, school_zone, school_fallback, status, linked_lesson_access } = timing
+  if (status === 'unresolved_date') {
+    return <p className="text-ink-secondary">The send date is unresolved.</p>
+  }
   if (!send_at && status === 'awaiting_event') {
     return <p className="text-ink-secondary">Send time is calculated after the triggering event.</p>
   }
