@@ -10441,6 +10441,111 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/email_deliveries": {
+      "get": {
+        "summary": "Read cohort email history as a school admin",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 25
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A bounded page of cohort email deliveries, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailHistoryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid history pagination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "History is unavailable to this school or role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Cohort is outside the selected school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "History storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/email_timeline": {
       "get": {
         "summary": "Read the cohort email timeline",
@@ -43363,6 +43468,165 @@
           "notifications"
         ],
         "additionalProperties": false
+      },
+      "CohortEmailHistoryPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deliveries",
+          "next_cursor"
+        ],
+        "properties": {
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CohortEmailHistoryDelivery"
+                },
+                {
+                  "$ref": "#/components/schemas/CohortEmailAnonymousHistoryDelivery"
+                }
+              ]
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CohortEmailHistoryDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scrubbed",
+          "state",
+          "recipient",
+          "template_key",
+          "occurrence_key",
+          "variant_key",
+          "scheduled_at",
+          "attempted_at",
+          "settled_at",
+          "accepted_at",
+          "reason_label"
+        ],
+        "properties": {
+          "scrubbed": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "held",
+              "review_required",
+              "authorized",
+              "retryable_uncertain",
+              "accepted",
+              "skipped",
+              "failed",
+              "uncertain",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "recipient": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "email"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              }
+            }
+          },
+          "template_key": {
+            "type": "string"
+          },
+          "occurrence_key": {
+            "type": "string"
+          },
+          "variant_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scheduled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "attempted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "settled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "accepted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reason_label": {
+            "type": "string"
+          }
+        }
+      },
+      "CohortEmailAnonymousHistoryDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scrubbed",
+          "state"
+        ],
+        "properties": {
+          "scrubbed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "skipped",
+              "failed",
+              "uncertain",
+              "cancelled",
+              "expired"
+            ]
+          }
+        }
       },
       "CohortEmailTimeline": {
         "type": "object",

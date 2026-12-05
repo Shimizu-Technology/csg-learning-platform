@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { ArrowRight, MessageSquareText } from 'lucide-react'
+import { CohortEmailSendLog } from '../../../components/admin/cohortEmails/CohortEmailSendLog'
 import { CohortEmailTimeline } from '../../../components/admin/cohortEmails/CohortEmailTimeline'
 import { CohortEmailSetupPanel } from '../../../components/admin/cohortEmails/CohortEmailSetupPanel'
 import { CohortChannels } from '../../../components/admin/CohortChannels'
@@ -19,6 +20,8 @@ export function Communication({
   messages,
   announcements,
   cohortEmailEnabled,
+  showCohortEmailHistory = false,
+  retryCohortEmailHistory,
   canConfigureEmail,
   canManageEmailSigners,
 }: {
@@ -30,6 +33,8 @@ export function Communication({
   messages: boolean
   announcements: boolean
   cohortEmailEnabled: boolean
+  showCohortEmailHistory?: boolean
+  retryCohortEmailHistory?: () => void
   canConfigureEmail: boolean
   canManageEmailSigners?: boolean
 }) {
@@ -112,6 +117,18 @@ export function Communication({
             onTemplateAdopted={() => setSetupVersion((version) => version + 1)} />
           <CohortEmailSetupPanel key={`setup-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
             refreshKey={setupVersion} onDraftSaved={() => setTimelineVersion((version) => version + 1)} />
+        </div>
+      )}
+      {retryCohortEmailHistory && (
+        <section className="app-surface space-y-2 p-5 lg:col-span-2" aria-labelledby="cohort-email-history-load-error">
+          <h2 id="cohort-email-history-load-error" className="text-lg font-bold text-ink">Cohort email history</h2>
+          <p role="alert" className="text-sm text-ink-secondary">Could not load cohort email history.</p>
+          <Button variant="secondary" onClick={retryCohortEmailHistory}>Retry email history</Button>
+        </section>
+      )}
+      {showCohortEmailHistory && (
+        <div className="min-w-0 lg:col-span-2">
+          <CohortEmailSendLog key={cohort.id} cohortId={cohort.id} emailEnabled={cohortEmailEnabled} />
         </div>
       )}
       <div className="min-w-0 lg:col-span-2">

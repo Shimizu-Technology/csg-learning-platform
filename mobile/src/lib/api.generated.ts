@@ -10449,6 +10449,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/email_deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read cohort email history as a school admin */
+        get: {
+            parameters: {
+                query?: {
+                    cursor?: string;
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A bounded page of cohort email deliveries, newest first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailHistoryPage"];
+                    };
+                };
+                /** @description Invalid history pagination */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description History is unavailable to this school or role */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort is outside the selected school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description History storage is unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/email_timeline": {
         parameters: {
             query?: never;
@@ -18066,6 +18161,38 @@ export interface components {
                 path: string;
                 updated_at: string;
             }[];
+        };
+        CohortEmailHistoryPage: {
+            deliveries: (components["schemas"]["CohortEmailHistoryDelivery"] | components["schemas"]["CohortEmailAnonymousHistoryDelivery"])[];
+            next_cursor: string | null;
+        };
+        CohortEmailHistoryDelivery: {
+            /** @enum {boolean} */
+            scrubbed: false;
+            /** @enum {string} */
+            state: "planned" | "held" | "review_required" | "authorized" | "retryable_uncertain" | "accepted" | "skipped" | "failed" | "uncertain" | "cancelled" | "expired";
+            recipient: {
+                name: string;
+                email: string;
+            } | null;
+            template_key: string;
+            occurrence_key: string;
+            variant_key: string | null;
+            /** Format: date-time */
+            scheduled_at: string | null;
+            /** Format: date-time */
+            attempted_at: string | null;
+            /** Format: date-time */
+            settled_at: string | null;
+            /** Format: date-time */
+            accepted_at: string | null;
+            reason_label: string;
+        };
+        CohortEmailAnonymousHistoryDelivery: {
+            /** @enum {boolean} */
+            scrubbed: true;
+            /** @enum {string} */
+            state: "accepted" | "skipped" | "failed" | "uncertain" | "cancelled" | "expired";
         };
         CohortEmailTimeline: {
             activation_version: number;

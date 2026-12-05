@@ -50,6 +50,32 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const [cohort, setCohort] = useState<CohortDetail | null>(null)
   const features = cohorts?.find((cohort) => cohort.id === cohortId)?.features || schoolFeatures
   const cohortEmailEnabled = Boolean(schoolSlug && schoolFeatures?.cohort_emails === true)
+  const historyScope = schoolSlug && user?.is_admin && !cohortEmailEnabled && Number.isInteger(cohortId) && cohortId > 0
+    ? `${schoolSlug}:${user.id}:${cohortId}`
+    : null
+  const [historyProbe, setHistoryProbe] = useState<{ scope: string; outcome: 'available' | 'error' } | null>(null)
+  const [historyAttempt, setHistoryAttempt] = useState(0)
+  useEffect(() => {
+    if (!historyScope) return
+
+    const controller = new AbortController()
+    void api.getCohortEmailHistory(cohortId, { limit: 1 }, controller.signal).then((result) => {
+      if (controller.signal.aborted) return
+
+      if (unavailableResponse(result) || result.status === 401 || result.errorKind === 'auth') {
+        setHistoryProbe(null)
+      } else {
+        const available = result.data && !result.error && !result.fromCache
+        setHistoryProbe({ scope: historyScope, outcome: available ? 'available' : 'error' })
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setHistoryProbe({ scope: historyScope, outcome: 'error' })
+    })
+    return () => controller.abort()
+  }, [cohortId, historyScope, historyAttempt])
+  const historyOutcome = historyProbe?.scope === historyScope ? historyProbe?.outcome : undefined
+  const showCohortEmailHistory = Boolean(schoolSlug && user?.is_admin && (cohortEmailEnabled || historyOutcome === 'available'))
+  const retryCohortEmailHistory = historyOutcome === 'error' ? () => setHistoryAttempt((attempt) => attempt + 1) : undefined
   const calendarEnabled = Boolean(schoolSlug && (user?.role === 'instructor' || user?.role === 'admin') && schoolFeatures?.calendar_subscriptions === true)
   const scheduleSetupEnabled = Boolean(schoolSlug && user?.is_staff && schoolFeatures?.class_templates === true)
   const skipDatesEnabled = Boolean(schoolSlug && user?.is_admin && (cohort?.features?.learning_skip_dates ?? features?.learning_skip_dates) === true)
@@ -62,7 +88,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
       (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
       (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled || calendarEnabled) &&
-      (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled),
+      (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled || showCohortEmailHistory || retryCohortEmailHistory),
   )
   const requestedTab = searchParams.get('tab')
   // An unknown tab, or one this viewer can't open (Teaching team is admin-only), shows the overview.
@@ -172,6 +198,8 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     user,
     enabled,
     cohortEmailEnabled,
+    showCohortEmailHistory,
+    retryCohortEmailHistory,
     scheduleSetupEnabled,
     calendarEnabled,
     scheduleContentEnabled,

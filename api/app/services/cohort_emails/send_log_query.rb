@@ -1,0 +1,124 @@
+module CohortEmails
+  class SendLogQuery
+    DEFAULT_LIMIT = 25
+    MAX_LIMIT = 50
+    CURSOR_PURPOSE = "cohort-email-history".freeze
+
+    class InvalidPage < StandardError; end
+
+    OUTCOME_REASONS = {
+      "planned" => "Waiting for the planned send window.",
+      "held" => "Sending is temporarily on hold.",
+      "review_required" => "The schedule needs review before this email can go out.",
+      "authorized" => "The send attempt is in progress.",
+      "retryable_uncertain" => "Acceptance is unconfirmed. A retry may still be possible.",
+      "accepted" => "The email provider accepted the message for delivery.",
+      "skipped" => "This email was skipped.",
+      "failed" => "The send attempt did not receive provider acceptance.",
+      "uncertain" => "Acceptance could not be confirmed. Automatic retries have stopped.",
+      "cancelled" => "This email was cancelled.",
+      "expired" => "The send deadline passed."
+    }.freeze
+
+    REASONS = {
+      "not_eligible_for_email" => "Not eligible for email",
+      "optional_opt_out" => "The recipient opted out of optional cohort email.",
+      "suppressed" => "The address is blocked by email delivery protections.",
+      "budget_exceeded" => "The school reached its email sending limit.",
+      "missing_required_field" => "Information needed to prepare this email was missing.",
+      "signer_needs_reassignment" => "Signer needs reassignment",
+      "reapproval_required" => "The schedule needs approval again.",
+      "no_eligible_tick" => "No eligible send window was available before the deadline.",
+      "cutoff_expired" => "The send deadline passed.",
+      "cutoff_expired_after_attempt" => "The send deadline passed after an attempt.",
+      "replay_deadline_expired" => "Acceptance is unconfirmed and the retry deadline passed.",
+      "timeout_quarantined" => "The send attempt timed out. Acceptance is unconfirmed and retries have stopped.",
+      "reapproval_after_ambiguous_attempt" => "The schedule changed before acceptance could be confirmed. Retries have stopped.",
+      "schedule_entry_removed" => "The schedule entry was removed.",
+      "schedule_entry_invalid" => "The schedule entry needs review."
+    }.merge(SchoolSendHold::REASON_LABELS.transform_values { |label| "#{label.capitalize}." }).freeze
+
+    def initialize(cohort, limit: nil, cursor: nil)
+      @cohort = cohort
+      @limit = limit.nil? ? DEFAULT_LIMIT : [ positive_integer(limit), MAX_LIMIT ].min
+      @cursor = cursor
+    end
+
+    def call
+      scope = CohortEmailRecipientDelivery
+        .joins(:occurrence)
+        .where(school_id: @cohort.school_id, occurrence: { school_id: @cohort.school_id, cohort_id: @cohort.id })
+        .joins(<<~SQL.squish)
+          LEFT JOIN users AS history_recipients
+            ON history_recipients.id = cohort_email_recipient_deliveries.recipient_user_id
+            AND NOT cohort_email_recipient_deliveries.scrubbed
+        SQL
+        .select(<<~SQL.squish)
+          cohort_email_recipient_deliveries.id, cohort_email_recipient_deliveries.state,
+          cohort_email_recipient_deliveries.scrubbed, cohort_email_recipient_deliveries.variant_key,
+          cohort_email_recipient_deliveries.dispatch_timing, cohort_email_recipient_deliveries.first_attempted_at,
+          cohort_email_recipient_deliveries.settled_at, cohort_email_recipient_deliveries.reason_code,
+          CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed THEN occurrence.template_key END AS history_template_key,
+          CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed THEN occurrence.occurrence_key END AS history_occurrence_key,
+          history_recipients.first_name AS history_first_name, history_recipients.last_name AS history_last_name,
+          history_recipients.email AS history_email
+        SQL
+      scope = scope.where(CohortEmailRecipientDelivery.arel_table[:id].lt(cursor_id)) if @cursor
+      rows = scope.order(id: :desc).limit(@limit + 1).to_a
+      has_more = rows.size > @limit
+      rows.pop if has_more
+      { deliveries: rows.map { |row| project(row) }, next_cursor: (encode_cursor(rows.last.id) if has_more) }
+    end
+
+    private
+
+    def project(row)
+      # Anonymous history carries no recipient details or occurrence metadata.
+      return { scrubbed: true, state: row.state } if row.scrubbed?
+
+      {
+        scrubbed: false, state: row.state,
+        recipient: ({ name: [ row.history_first_name, row.history_last_name ].compact_blank.join(" "),
+          email: row.history_email } if row.history_email),
+        template_key: row.history_template_key, occurrence_key: row.history_occurrence_key,
+        variant_key: row.variant_key, scheduled_at: row.dispatch_timing["first_eligible_utc_at"],
+        attempted_at: row.first_attempted_at, settled_at: row.settled_at,
+        accepted_at: (row.settled_at if row.state == "accepted"),
+        reason_label: REASONS.fetch(row.reason_code) { OUTCOME_REASONS.fetch(row.state) }
+      }
+    end
+
+    def positive_integer(value)
+      return value.to_i if value.is_a?(String) && value.match?(/\A[1-9][0-9]{0,9}\z/)
+
+      raise InvalidPage, "Choose a positive page size."
+    end
+
+    def cursor_id
+      raise InvalidPage, "Invalid history cursor." unless @cursor.is_a?(String) && @cursor.bytesize <= 512
+
+      id = encryptor.decrypt_and_verify(@cursor, purpose: cursor_scope)
+      return id if id.is_a?(Integer) && id.positive?
+
+      raise InvalidPage, "Invalid history cursor."
+    rescue ActiveSupport::MessageEncryptor::InvalidMessage
+      raise InvalidPage, "Invalid history cursor."
+    end
+
+    def encode_cursor(id)
+      encryptor.encrypt_and_sign(id, purpose: cursor_scope)
+    end
+
+    def cursor_scope
+      "#{CURSOR_PURPOSE}:#{@cohort.school_id}:#{@cohort.id}"
+    end
+
+    def encryptor
+      @encryptor ||= begin
+        cipher = "aes-256-gcm"
+        key = Rails.application.key_generator.generate_key(CURSOR_PURPOSE, ActiveSupport::MessageEncryptor.key_len(cipher))
+        ActiveSupport::MessageEncryptor.new(key, cipher:, serializer: :json)
+      end
+    end
+  end
+end

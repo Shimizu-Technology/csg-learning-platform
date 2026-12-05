@@ -1334,6 +1334,16 @@ export const api = {
       method: 'POST', cache: 'no-store', body: JSON.stringify(data),
     }),
 
+  getCohortEmailHistory: (cohortId: number, page: { cursor?: string; limit?: number } = {}, signal?: AbortSignal) => {
+    const query = new URLSearchParams()
+    if (page.cursor) query.set('cursor', page.cursor)
+    if (page.limit) query.set('limit', String(page.limit))
+    const path = `/api/v1/cohorts/${cohortId}/email_deliveries`
+    return fetchApi<components['schemas']['CohortEmailHistoryPage']>(query.size ? `${path}?${query}` : path, {
+      cache: 'no-store', signal,
+    })
+  },
+
   getCohortEmailTimeline: (cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortEmailTimeline']>(`/api/v1/cohorts/${cohortId}/email_timeline`, {
       cache: 'no-store', signal,
