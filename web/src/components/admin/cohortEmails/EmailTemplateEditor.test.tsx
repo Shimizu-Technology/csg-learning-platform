@@ -92,7 +92,7 @@ it('explains automatic and inline signatures for the main and variant bodies', a
   for (const label of ['Body', 'Variant body']) {
     const description = document.getElementById(textControl(label).getAttribute('aria-describedby') ?? '')
     expect(description).not.toBeNull()
-    expect(description?.textContent).toContain('The signature adds any details you leave out.')
+    expect(description?.textContent).toContain('The sender’s signature is added at the end unless the last non-blank line contains')
     expect(description?.textContent).toContain('{sender_name} or {sender_title}')
   }
 })

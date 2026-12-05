@@ -74,15 +74,18 @@ module CohortEmails
 
       signature = sender.fetch(:signature)
       signature.each_value { |value| @links.validate!(value, field: "signature") if value.present? }
-      body_fields = fields_in(body)
       {
         subject: render_text(subject, "subject"),
         body: render_text(body, "body"),
-        signature: {
-          name: (signature[:name] unless body_fields.include?("sender_name")),
-          title: (signature[:title] unless body_fields.include?("sender_title"))
-        }
+        signature: ends_with_sender_signoff?(body) ? { name: nil, title: nil } : signature
       }
+    end
+
+    def ends_with_sender_signoff?(body)
+      # Only the last non-blank line can mark the body's sign-off. Sender
+      # fields earlier in the message leave the full automatic signature intact.
+      last_line = body.split(/\r\n?|\n/).reverse_each.find(&:present?)
+      fields_in(last_line.to_s).intersect?(%w[sender_name sender_title])
     end
 
     def select_entry(template_key, entry_key)

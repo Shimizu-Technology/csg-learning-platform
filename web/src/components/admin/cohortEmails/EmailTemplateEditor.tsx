@@ -49,7 +49,7 @@ function CopyFields({ copy, fields, subjectLabel = 'Subject', bodyLabel = 'Body'
           onChange={event => onChange({ body: event.target.value })} />
       </label>
       <p id={signoffHelp} className="text-sm text-ink-secondary">
-        Use {'{sender_name} or {sender_title}'} to place the sender’s details in the body. The signature adds any details you leave out.
+        The sender’s signature is added at the end unless the last non-blank line contains {'{sender_name} or {sender_title}'}.
       </p>
       <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
         <label className={LABEL}>

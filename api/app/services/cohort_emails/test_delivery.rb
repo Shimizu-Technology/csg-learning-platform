@@ -9,7 +9,7 @@ module CohortEmails
     end
 
     def self.call(to:, from:, reply_to:, preview:)
-      signature = preview.fetch(:signature).values_at(:name, :title).compact
+      signature = preview.fetch(:signature).values_at(:name, :title).compact_blank
         .map { |line| CGI.escapeHTML(line) }.join("<br>")
       signature_html = "<p>#{signature}</p>" if signature.present?
       body = preview.fetch(:body).gsub(/\r\n|\r|\n/, "<br>\n")

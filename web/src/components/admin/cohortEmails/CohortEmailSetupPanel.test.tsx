@@ -331,7 +331,7 @@ it('previews the selected saved email for an eligible learner and displays escap
   const previewCard = host.querySelector('[aria-live="polite"]')!
   expect(previewCard.textContent?.match(/Casey <Coach>/g)).toHaveLength(1)
   expect(previewCard.textContent?.match(/Lead instructor/g)).toHaveLength(1)
-  expect(previewCard.querySelector('p:empty')).toBeNull()
+  expect(previewCard.querySelector('div:empty, p:empty')).toBeNull()
 })
 
 it('sends the selected template without choosing a learner and refreshes a refused quota', async () => {

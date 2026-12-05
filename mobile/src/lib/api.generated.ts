@@ -10848,7 +10848,7 @@ export interface components {
             subject: string;
             /** @description HTML-escaped body text with safe link markup. */
             body: string;
-            /** @description Plain-text signature lines to append. A line is null when it is already supplied by a sender field in the body or has no value. */
+            /** @description Plain-text sender signature to append at the end. Both values are null when the body ends with a sender sign-off, indicated by {sender_name} or {sender_title} on the last non-blank line. An unavailable detail is also null. */
             signature: {
                 name: string | null;
                 title: string | null;

@@ -520,14 +520,16 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     assert_equal "Start: December 10, 2026", payload.fetch("body")
   end
 
-  test "the learner preview appends only sender details missing from the body" do
+  test "the learner preview appends the full signature unless the body ends with a sign-off" do
     assign("program_lead", @admin)
     rules = { "signer_role_key" => "program_lead" }
     cases = {
-      "both" => [ "{sender_name}\n{sender_title}", "Riley Admin\nDirector", nil, nil ],
-      "name" => [ "{sender_name}", "Riley Admin", nil, "Director" ],
-      "title" => [ "{sender_title}", "Director", "Riley Admin", nil ],
-      "neither" => [ "See you soon.", "See you soon.", "Riley Admin", "Director" ]
+      "trailing-both" => [ "{sender_name}\r\n{sender_title}\r\n \t\r\n", "Riley Admin\r\nDirector\r\n \t\r\n", nil, nil ],
+      "trailing-name" => [ "{sender_name}", "Riley Admin", nil, nil ],
+      "trailing-title" => [ "{sender_title}", "Director", nil, nil ],
+      "mid-body-name" => [ "{sender_name}\nSee you soon.", "Riley Admin\nSee you soon.", "Riley Admin", "Director" ],
+      "mid-body-both" => [ "{sender_name}\n{sender_title}\n\nSee you soon.", "Riley Admin\nDirector\n\nSee you soon.", "Riley Admin", "Director" ],
+      "automatic" => [ "See you soon.", "See you soon.", "Riley Admin", "Director" ]
     }
 
     cases.each do |key, (copy, body, name, title)|
