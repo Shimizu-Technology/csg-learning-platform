@@ -37118,8 +37118,7 @@
           "sessions",
           "meetings",
           "attendance",
-          "reminders",
-          "checklist"
+          "reminders"
         ],
         "properties": {
           "course_delivery": {
@@ -37408,24 +37407,6 @@
             "properties": {
               "learner_nudges": {
                 "type": "boolean"
-              }
-            }
-          },
-          "checklist": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "key",
-                "label"
-              ],
-              "properties": {
-                "key": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                }
               }
             }
           }

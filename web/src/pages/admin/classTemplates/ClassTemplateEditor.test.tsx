@@ -33,7 +33,7 @@ const template: components['schemas']['ClassTemplate'] = {
   defaults: {
     course_delivery: 'program', require_end_date: false, end: { anchor: 'start_date', offset_days: 0 },
     date_inputs: [], modules: [], phases: [], roles: [], chat: [], sessions: [], meetings: null,
-    attendance: {}, reminders: {}, checklist: [],
+    attendance: {}, reminders: {},
   },
 }
 
@@ -66,6 +66,25 @@ const button = (label: string) => [...container.querySelectorAll('button')].find
 const setInput = (input: HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
   input.dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+it('keeps attendance and reminders editable without a template checklist', async () => {
+  const section = [...container.querySelectorAll('details')].find(element =>
+    element.querySelector('summary')?.textContent === 'Attendance and reminders',
+  )!
+  section.open = true
+  const threshold = section.querySelector<HTMLInputElement>('input[type="number"]')!
+  await setInput(threshold, '4')
+  await act(async () => section.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  expect(container.textContent).not.toContain('Checklist item')
+
+  await act(async () => button('Save new version').click())
+  const [payload] = vi.mocked(api.saveClassTemplate).mock.calls[0]
+  expect(payload.defaults).not.toHaveProperty('checklist')
+  expect(payload.defaults).toMatchObject({
+    attendance: { attendance_absence_threshold: 4 },
+    reminders: { learner_nudges: true },
+  })
 })
 
 it('opens the section containing an invalid field and keeps the template unsaved', async () => {

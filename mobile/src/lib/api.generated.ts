@@ -16736,10 +16736,6 @@ export interface components {
             reminders: {
                 learner_nudges?: boolean;
             };
-            checklist: {
-                key: string;
-                label: string;
-            }[];
         };
         ClassTemplate: {
             id: number;
