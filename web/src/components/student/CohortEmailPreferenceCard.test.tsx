@@ -47,3 +47,26 @@ it('saves only the displayed school and reads the server again on reentry', asyn
   expect(api.getCohortEmailPreference).toHaveBeenCalledTimes(2)
   expect(toggle().getAttribute('aria-checked')).toBe('true')
 })
+
+it('refreshes on foreground return and discards a read superseded by a save', async () => {
+  const off = { optional_cohort_email_enabled: false, effective_enabled: false, inherited_from_account: false, school_name: 'West School' }
+  const on = { ...off, optional_cohort_email_enabled: true, effective_enabled: true }
+  let finishRead!: (result: { data: typeof on; error: null }) => void
+  const lateRead = new Promise<{ data: typeof on; error: null }>(resolve => { finishRead = resolve })
+  vi.mocked(api.getCohortEmailPreference)
+    .mockResolvedValueOnce({ data: off, error: null })
+    .mockResolvedValueOnce({ data: on, error: null })
+    .mockReturnValueOnce(lateRead)
+  vi.mocked(api.updateCohortEmailPreference).mockResolvedValue({ data: off, error: null })
+  const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!
+
+  await act(async () => root.render(<CohortEmailPreferenceCard schoolSlug="west" />))
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
+  await act(async () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+  expect(toggle().getAttribute('aria-checked')).toBe('true')
+  await act(async () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+  await act(async () => toggle().click())
+  expect(vi.mocked(api.getCohortEmailPreference).mock.calls[2][1]?.aborted).toBe(true)
+  await act(async () => finishRead({ data: on, error: null }))
+  expect(toggle().getAttribute('aria-checked')).toBe('false')
+})

@@ -5,10 +5,11 @@ import ProfileScreen from '../../app/(app)/(tabs)/profile';
 import { attemptPushRegistration, getPushPermissionStatus, requestPushPermission } from '../../lib/push-notifications';
 
 const mockRouter = { push: jest.fn() };
-const mockQueryClient = { invalidateQueries: jest.fn().mockResolvedValue(undefined), setQueryData: jest.fn() };
+const mockQueryClient = { cancelQueries: jest.fn().mockResolvedValue(undefined), invalidateQueries: jest.fn().mockResolvedValue(undefined), setQueryData: jest.fn() };
 const mockUser = { id: 7, full_name: 'Maya Santos', email: 'maya@example.com', role: 'student', is_staff: false, github_username: null, community_policy: null };
 let mockSessionUser: typeof mockUser | null;
 let mockSchoolScope: string | undefined;
+let mockSchool: { slug: string; cohortEmails: boolean } | undefined;
 let mockApi: Record<string, jest.Mock>;
 let mockFocusEffectCallback: (() => void | (() => void)) | null = null;
 let mockFocusEffectCleanup: (() => void) | null = null;
@@ -35,6 +36,7 @@ let mockDashboard: unknown;
 let mockGithubApp = false;
 let mockBindingState: 'success' | 'loading' | 'error' = 'success';
 const mockReloadBindings = jest.fn();
+const mockReloadSchoolPreference = jest.fn();
 let mockDashboardError = false;
 let mockProfile: unknown;
 let mockReminder: { data?: { learner_nudges_enabled: boolean }; isError: boolean; refetch: jest.Mock } = { data: undefined, isError: false, refetch: jest.fn() };
@@ -46,6 +48,7 @@ jest.mock('@tanstack/react-query', () => ({
     if (queryKey[0] === 'github-bindings' && enabled && mockBindingState !== 'success') return { isSuccess: false, isFetching: mockBindingState === 'loading' };
     if (queryKey[0] === 'github-bindings' && enabled) return { isSuccess: true, data: { bindings: [{ id: 1, full_name: 'school/practice', verification_state: 'verified' }] }, refetch: mockReloadBindings };
     if (queryKey[0] === 'nudge-preference') { mockReminderQueries.push(enabled); return enabled ? mockReminder : { data: undefined, isError: false, refetch: jest.fn() }; }
+    if (queryKey[0] === 'cohort-email-preference') return { refetch: mockReloadSchoolPreference };
     return { data: undefined, isError: false };
   },
   useQueryClient: () => mockQueryClient,
@@ -67,7 +70,7 @@ const mockOpenWebPage = jest.fn();
 jest.mock('../../lib/external-links', () => ({ openWebTask: (...args: unknown[]) => mockOpenWebPage(...args), openAuthenticatedWebPage: (...args: unknown[]) => mockOpenWebPage(...args) }));
 jest.mock('../../providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
 jest.mock('../../providers/session-provider', () => ({
-  useSession: () => ({ api: mockApi, user: mockSessionUser, schoolScope: mockSchoolScope, enrollments: [{ id: 2, cohort: { id: 1 } }], refresh: jest.fn().mockResolvedValue(undefined), signOut: jest.fn() }),
+  useSession: () => ({ api: mockApi, user: mockSessionUser, school: mockSchool, schoolActivationOn: Boolean(mockSchool), schoolScope: mockSchoolScope, enrollments: [{ id: 2, cohort: { id: 1 } }], refresh: jest.fn().mockResolvedValue(undefined), signOut: jest.fn() }),
 }));
 
 function continueThroughPrimer() {
@@ -84,6 +87,7 @@ beforeEach(() => {
   mockProfile = undefined;
   mockSessionUser = mockUser;
   mockSchoolScope = undefined;
+  mockSchool = undefined;
   mockGithubApp = false;
   mockBindingState = 'success';
   mockReminder = { data: undefined, isError: false, refetch: jest.fn() };
@@ -124,6 +128,19 @@ describe('ProfileScreen course reminders', () => {
     fireEvent(await screen.findByLabelText('Course reminders'), 'valueChange', false);
     await waitFor(() => expect(mockQueryClient.setQueryData).toHaveBeenCalledWith(['nudge-preference', 'csg', 7], { learner_nudges_enabled: false }));
     expect(mockApi.updateNudgePreference).toHaveBeenCalledWith(false);
+  });
+
+  it('refreshes only the active school preference after saving Course reminders', async () => {
+    mockSchool = { slug: 'west', cohortEmails: true };
+    mockSchoolScope = 'west';
+    mockProfile = { user: mockUser, enrollments: [{ ...enrollment, learner_nudges_enabled: true }] };
+    mockReminder = { data: { learner_nudges_enabled: true }, isError: false, refetch: jest.fn() };
+    const screen = render(<ProfileScreen />);
+    fireEvent(await screen.findByLabelText('Course reminders'), 'valueChange', false);
+
+    const options = { queryKey: ['cohort-email-preference', 7, 'west'], exact: true };
+    await waitFor(() => expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith(options));
+    expect(mockQueryClient.cancelQueries).toHaveBeenCalledWith(options);
   });
 
   it('offers a retry when the setting cannot load and explains a failed save', async () => {

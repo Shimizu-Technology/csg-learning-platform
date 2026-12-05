@@ -7,15 +7,17 @@ import { fonts, radius, switchColors } from '@/constants/csg-theme';
 import { ApiError, type CsgApi } from '@/lib/api';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
+export const cohortEmailPreferenceKey = (userId: number, schoolSlug: string) =>
+  ['cohort-email-preference', userId, schoolSlug] as const;
+
 export function CohortEmailPreference({ api, userId, schoolSlug }: { api: CsgApi; userId: number; schoolSlug: string }) {
   const styles = useStyles();
   const { colors } = useTheme();
   const queryClient = useQueryClient();
-  const key = ['cohort-email-preference', userId, schoolSlug] as const;
+  const key = cohortEmailPreferenceKey(userId, schoolSlug);
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => api.cohortEmailPreference(schoolSlug, signal),
-    enabled: false,
     meta: { persist: false },
     retry: false,
   });
@@ -28,7 +30,7 @@ export function CohortEmailPreference({ api, userId, schoolSlug }: { api: CsgApi
   });
 
   useFocusEffect(useCallback(() => {
-    void refetch();
+    void refetch({ cancelRefetch: false });
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void refetch();
     });

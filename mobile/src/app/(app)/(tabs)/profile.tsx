@@ -1,7 +1,7 @@
 import { LearnerAttendance } from '@/components/learner-attendance';
 import { showsTimeZoneSettings } from '@/lib/school-time';
 import { TimeZoneSettings } from '@/components/time-zone-settings';
-import { CohortEmailPreference } from '@/components/cohort-email-preference';
+import { CohortEmailPreference, cohortEmailPreferenceKey } from '@/components/cohort-email-preference';
 import { CalendarSubscriptionCard } from '@/components/calendar-subscription-card';
 import type { CsgApi } from '@/lib/api';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
@@ -113,7 +113,13 @@ export default function ProfileScreen() {
   const reminderQuery = useQuery({ queryKey: reminderKey, queryFn: ({ signal }) => api.nudgePreference(signal), enabled: remindersAvailable });
   const reminderMutation = useMutation({
     mutationFn: (enabled: boolean) => api.updateNudgePreference(enabled),
-    onSuccess: (data) => queryClient.setQueryData(reminderKey, data),
+    onSuccess: async (data) => {
+      queryClient.setQueryData(reminderKey, data);
+      if (!user || !school?.slug || !school.cohortEmails) return;
+      const queryKey = cohortEmailPreferenceKey(user.id, school.slug);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      await queryClient.invalidateQueries({ queryKey, exact: true });
+    },
     onError: (error) => Alert.alert('Could not update course reminders', (error as Error).message),
   });
   const [deviceNotificationsEnabled, setDeviceNotificationsEnabled] = useState(auth.demo);

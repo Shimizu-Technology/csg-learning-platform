@@ -53,6 +53,7 @@ export function Profile() {
     ? HAFA_CLASS_DELETION_SUPPORT : `the ${brand.schoolShortName} team`
   const { openUserProfile, signOut } = useClerk()
   const [data, setData] = useState<ProfileData | null>(null)
+  const [reminderRevision, setReminderRevision] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const profileRequest = useRef(0)
@@ -351,9 +352,9 @@ export function Profile() {
           </div>
           {browserAlerts.pushMessage && <p role="status" className="mt-3 text-sm leading-6 text-ink-secondary sm:pl-[3.25rem]">{browserAlerts.pushMessage}</p>}
         </div>
-        {remindersAvailable && <ReminderPreference v2={v2} />}
+        {remindersAvailable && <ReminderPreference v2={v2} onSaved={() => setReminderRevision(value => value + 1)} />}
         {schoolSlug && schoolFeatures?.cohort_emails === true && sessionUser?.role !== 'observer' &&
-          <CohortEmailPreferenceCard key={`${sessionUser?.id}:${schoolSlug}`} schoolSlug={schoolSlug} />}
+          <CohortEmailPreferenceCard key={`${sessionUser?.id}:${schoolSlug}`} schoolSlug={schoolSlug} reminderRevision={reminderRevision} />}
       </section>
 
       <CalendarSubscriptionCard />

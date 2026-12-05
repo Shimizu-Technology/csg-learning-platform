@@ -196,10 +196,11 @@ export class CsgApi {
 
   async request<T>(path: string, init: RequestInit = {}, attempt = 0, timeoutMs = 12_000,
     parse: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>): Promise<T> {
-    // Session validation, observer acknowledgement and device deregistration
-    // are independent of a selected cohort's access.
+    // Session, school membership, and device operations can be independent
+    // of a selected cohort's access.
     if (init.method && !['GET', 'HEAD', 'OPTIONS'].includes(init.method.toUpperCase()) &&
         path !== '/api/v1/sessions' && path !== '/api/v1/observer_acknowledgement/accept' &&
+        path !== '/api/v1/cohort_email_preference' &&
         path.split('?')[0] !== '/api/v1/mobile_push_tokens') this.requireWritableContext();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);

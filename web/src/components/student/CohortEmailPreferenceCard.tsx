@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Mail } from 'lucide-react'
 import { api } from '../../lib/api'
 import type { components } from '../../types/api.generated'
@@ -6,28 +6,55 @@ import { Button } from '../ui/Button'
 
 type Preference = components['schemas']['CohortEmailPreferenceResponse']
 
-export function CohortEmailPreferenceCard({ schoolSlug }: { schoolSlug: string }) {
+export function CohortEmailPreferenceCard({ schoolSlug, reminderRevision = 0 }: { schoolSlug: string; reminderRevision?: number }) {
   const [preference, setPreference] = useState<Preference | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const read = useRef<AbortController | null>(null)
+  const saveInProgress = useRef(false)
 
   useEffect(() => {
-    const controller = new AbortController()
-    void api.getCohortEmailPreference(schoolSlug, controller.signal).then(response => {
-      if (controller.signal.aborted) return
-      if (response.data) setPreference(response.data)
-      else if (response.errorCode === 'cohort_email_unavailable') setUnavailable(true)
-      else setError(response.error || 'Could not load this setting.')
-    }).catch(() => {
-      if (!controller.signal.aborted) setError('Could not load this setting.')
-    })
-    return () => controller.abort()
-  }, [schoolSlug, attempt])
+    const refresh = async () => {
+      if (saveInProgress.current) return
+      read.current?.abort()
+      const controller = new AbortController()
+      read.current = controller
+      try {
+        const response = await api.getCohortEmailPreference(schoolSlug, controller.signal)
+        if (controller.signal.aborted) return
+        if (response.data) {
+          setPreference(response.data)
+          setUnavailable(false)
+          setError(null)
+        } else if (response.errorCode === 'cohort_email_unavailable') {
+          setUnavailable(true)
+        } else {
+          setError(response.error || 'Could not load this setting.')
+        }
+      } catch {
+        if (!controller.signal.aborted) setError('Could not load this setting.')
+      }
+    }
+    const foreground = () => { if (document.visibilityState === 'visible') void refresh() }
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) void refresh() }
+    void refresh()
+    window.addEventListener('focus', foreground)
+    document.addEventListener('visibilitychange', foreground)
+    window.addEventListener('pageshow', restored)
+    return () => {
+      read.current?.abort()
+      window.removeEventListener('focus', foreground)
+      document.removeEventListener('visibilitychange', foreground)
+      window.removeEventListener('pageshow', restored)
+    }
+  }, [schoolSlug, attempt, reminderRevision])
 
   const toggle = async () => {
-    if (!preference || saving) return
+    if (!preference || saveInProgress.current) return
+    saveInProgress.current = true
+    read.current?.abort()
     setSaving(true)
     setError(null)
     try {
@@ -37,6 +64,7 @@ export function CohortEmailPreferenceCard({ schoolSlug }: { schoolSlug: string }
     } catch {
       setError('Could not save this setting.')
     } finally {
+      saveInProgress.current = false
       setSaving(false)
     }
   }
