@@ -701,7 +701,198 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     Rails.logger.stop_broadcasting_to(logger) if logger
   end
 
+  test "teaching subscriptions require selected-school admin access or a teaching assignment" do
+    instructor = teaching_instructor
+    unassigned = person("calendar-unassigned", :admin)
+    membership(unassigned, @school, role: :instructor)
+    membership(instructor, @other, role: :admin)
+    observer = person("calendar-observer", :admin)
+    membership(observer, @school, role: :observer)
+    path = teaching_path
+
+    [ unassigned, @learner ].each do |denied|
+      assert_equal false, status(user: denied, path: path).fetch("available")
+      mutate(:post, generation: nil, user: denied, path: path)
+      assert_response :not_found
+      assert_private
+    end
+    mutate(:post, generation: nil, user: observer, path: path)
+    assert_response :forbidden
+    assert_private
+
+    assert_equal false, status(user: instructor, slug: @other.slug, path: path).fetch("available")
+    foreign, = cohort_deadline(@other, "Foreign cohort", user: @learner)
+    assert_equal false, status(user: instructor, path: teaching_path(foreign)).fetch("available")
+
+    assert_no_difference "CalendarSubscription.count" do
+      get path, headers: auth(user: instructor)
+      assert_private
+      refute response.parsed_body.key?("url")
+      get path + ".json", headers: auth(user: instructor)
+      assert_response :not_found
+      assert_private
+    end
+
+    issue(user: instructor, path: path)
+    issue(user: @admin, path: path)
+    assert_equal [ instructor.id, @admin.id ].sort, CalendarSubscription.active.where(cohort: @cohort).pluck(:user_id).sort
+  end
+
+  test "teaching link generations are scoped to their cohort and support rotation and revocation" do
+    instructor = teaching_instructor
+    path = teaching_path
+    another, = cohort_deadline(@school, "Second class", user: @learner)
+    another_path = teaching_path(another)
+    another.cohort_instructor_assignments.create!(user: instructor)
+
+    generation = status(user: instructor, path: path).fetch("generation")
+    mutate(:post, generation: generation, user: instructor, path: another_path)
+    assert_response :conflict
+    first = issue(user: instructor, path: path)
+    second = issue(user: instructor, path: another_path)
+    rotated = mutate(:post, generation: first.fetch("generation"), user: instructor, path: path + "/rotate")
+    assert_response :created
+    feed(first.fetch("url"))
+    assert_denial
+
+    mutate(:delete, generation: first.fetch("generation"), user: instructor, path: path)
+    assert_response :conflict
+    feed(rotated.fetch("url"))
+    assert_response :ok
+    mutate(:delete, generation: rotated.fetch("generation"), user: instructor, path: path)
+    assert_response :ok
+    feed(rotated.fetch("url"))
+    assert_denial
+    feed(second.fetch("url"))
+    assert_response :ok
+  end
+
+  test "assignment removal revokes the teaching link and reassigning does not restore it" do
+    instructor = teaching_instructor
+    url = issue(user: instructor, path: teaching_path).fetch("url")
+    delete "/api/v1/cohorts/#{@cohort.id}/instructor_assignments/#{instructor.id}", headers: auth(user: @admin)
+    assert_response :no_content
+    assert_predicate CalendarSubscription.find_by!(user: instructor, cohort: @cohort).revoked_at, :present?
+    assert_equal false, status(user: instructor, path: teaching_path).fetch("available")
+    feed(url)
+    assert_denial
+
+    @cohort.cohort_instructor_assignments.create!(user: instructor)
+    assert_equal false, status(user: instructor, path: teaching_path).fetch("active")
+    feed(url)
+    assert_denial
+  end
+
+  test "staff feed refresh checks assignment loss and the school switch independently of revocation writes" do
+    instructor = teaching_instructor
+    url = issue(user: instructor, path: teaching_path).fetch("url")
+    @settings.update!(features: { "calendar_subscriptions" => false })
+    feed(url)
+    assert_denial
+
+    @settings.update!(features: { "calendar_subscriptions" => true })
+    @cohort.cohort_instructor_assignments.where(user: instructor).delete_all
+    feed(url)
+    assert_denial
+  end
+
+  test "a deletion request blocks staff links across schools through completion" do
+    instructor = teaching_instructor
+    membership(instructor, @other, role: :admin)
+    foreign, = cohort_deadline(@other, "Different class", user: @learner)
+    first = issue(user: instructor, path: teaching_path)
+    second = issue(user: instructor, path: teaching_path(foreign), slug: @other.slug)
+
+    request = instructor.data_deletion_requests.create!
+    %i[pending processing completed].each do |state|
+      request.update!(status: state, retention_note: "Test retention note") unless request.status == state.to_s
+      [ first, second ].each do |link|
+        feed(link.fetch("url"))
+        assert_denial
+      end
+      assert_empty CalendarSubscription.active.where(user: instructor)
+      assert_equal false, status(user: instructor, path: teaching_path).fetch("available")
+      mutate(:post, path: teaching_path + "/rotate", generation: first.fetch("generation"), user: instructor)
+      assert_response :not_found
+    end
+  end
+
+  test "a declined staff deletion request allows a fresh link and keeps the prior link revoked" do
+    instructor = teaching_instructor
+    url = issue(user: instructor, path: teaching_path).fetch("url")
+    request = instructor.data_deletion_requests.create!(status: :processing)
+    request.update!(status: :declined, retention_note: "Declined")
+    fresh = issue(user: instructor, path: teaching_path)
+    feed(url)
+    assert_denial
+    feed(fresh.fetch("url"))
+    assert_response :ok
+  end
+
+  test "staff status is unavailable without a feed origin" do
+    instructor = teaching_instructor
+    generation = status(user: instructor, path: teaching_path).fetch("generation")
+    ENV.delete("CALENDAR_FEED_ORIGIN")
+    assert_equal({ "available" => false, "active" => false, "generation" => nil },
+      status(user: instructor, path: teaching_path))
+    mutate(:post, generation: generation, user: instructor, path: teaching_path)
+    assert_response :not_found
+  end
+
+  test "teaching feeds show shared dates and only authorized neutral meetings" do
+    travel_to(Time.utc(2027, 3, 3, 18)) do
+      @cohort.update!(start_date: 7.days.ago.to_date)
+      @window.update!(submissions_close_at: 2.days.from_now)
+      instructor = teaching_instructor
+      @enrollment.learner_extensions.create!(scope: "lesson", lesson: @lesson, granted_by: @admin,
+        granted_at: Time.current, reason: "Private extra time", submissions_close_at: 5.days.from_now)
+      classmate = person("calendar-teaching-classmate", :student)
+      membership(classmate, @school)
+      other_enrollment = @cohort.enrollments.create!(user: classmate, curriculum_id: @cohort.curriculum_id)
+      config = @cohort.create_private_meeting_config!(instructor: @admin)
+      canceled = book_meeting(config, other_enrollment, at: 6.hours.from_now)
+      canceled.update!(status: :canceled)
+      unrelated_booking = book_meeting(config, other_enrollment, at: 4.hours.from_now)
+      config.update!(instructor: instructor)
+      hosted = book_meeting(config, @enrollment, at: 2.hours.from_now)
+
+      add_session(@cohort, "Weekly live class", kind: :live_class, at: Time.utc(2027, 3, 7, 19),
+        recurrence: :weekly, timezone: "America/Chicago")
+      add_session(@cohort, "Office hours", at: 7.hours.from_now)
+      add_session(@cohort, "Inactive", at: 8.hours.from_now, active: false)
+      foreign, = cohort_deadline(@other, "Foreign cohort", user: @learner)
+      add_session(foreign, "Foreign session", at: 10.hours.from_now)
+      unrelated, = cohort_deadline(@school, "Other cohort", user: @learner)
+      add_session(unrelated, "Unrelated session", at: 10.hours.from_now)
+
+      { instructor => [ hosted ], @admin => [ hosted, unrelated_booking ] }.each do |holder, bookings|
+        feed(issue(user: holder, path: teaching_path).fetch("url"), headers: auth(slug: @other.slug))
+        assert_response :ok
+        assert_private
+        events = calendar_events.group_by { |event| event.fetch("SUMMARY") }
+        assert_equal [ "1:1 Meeting", "Foundations · Week 1 submissions due", "Office hours", "Weekly live class" ], events.keys.sort
+        assert_equal bookings.map { |booking| calendar_time(booking.starts_at) }, events.fetch("1:1 Meeting").pluck("DTSTART")
+        assert_equal calendar_time(@window.submissions_close_at), events.fetch("Foundations · Week 1 submissions due").sole.fetch("DTSTART")
+        assert_equal %w[20270307T190000Z 20270314T180000Z], events.fetch("Weekly live class").first(2).pluck("DTSTART")
+        assert_equal [ "https://class.example.test/admin/cohorts/#{@cohort.id}?tab=schedule&school_slug=#{@school.slug}" ],
+          calendar_events.pluck("URL").uniq
+        refute_match(/join\.example\.test|calendar-teaching-classmate|Private extra time|Private description|ATTENDEE|DESCRIPTION|LOCATION/, response.body)
+      end
+    end
+  end
+
   private
+
+  def teaching_path(cohort = @cohort)
+    "/api/v1/cohorts/#{cohort.id}/calendar_subscription"
+  end
+
+  def teaching_instructor
+    instructor = person("calendar-teacher", :instructor)
+    membership(instructor, @school, role: :instructor)
+    @cohort.cohort_instructor_assignments.create!(user: instructor)
+    instructor
+  end
 
   def person(name, role)
     User.create!(clerk_id: name, email: "#{name}@example.test", role: role).tap do |user|
@@ -755,14 +946,14 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     { "Authorization" => "Bearer #{user.clerk_id}", "X-School-Slug" => slug }.compact
   end
 
-  def status(slug: @school.slug, user: @learner)
-    get MANAGEMENT, headers: auth(slug: slug, user: user)
+  def status(slug: @school.slug, user: @learner, path: MANAGEMENT)
+    get path, headers: auth(slug: slug, user: user)
     assert_response :ok
     response.parsed_body
   end
 
-  def issue(slug: @school.slug, user: @learner)
-    result = mutate(:post, generation: status(slug: slug, user: user).fetch("generation"), slug: slug, user: user)
+  def issue(slug: @school.slug, user: @learner, path: MANAGEMENT)
+    result = mutate(:post, generation: status(slug: slug, user: user, path: path).fetch("generation"), slug: slug, user: user, path: path)
     assert_response :created
     result
   end

@@ -47,7 +47,7 @@ class CalendarDeadlineFeed
         key, title, changed_at = source(context, lesson, mod, window, starts_at)
         uid = deadline_uid(enrollment, key)
         url ||= destination(enrollment)
-        event = LearnerCalendarFeed::Event.new(uid: uid, starts_at: starts_at, ends_at: nil, changed_at: changed_at, title: title, url: url)
+        event = PrivateCalendarFeed::Event.new(uid: uid, starts_at: starts_at, ends_at: nil, changed_at: changed_at, title: title, url: url)
         previous = events[uid]
         events[uid] = event if previous.nil? || previous.changed_at < event.changed_at
       end

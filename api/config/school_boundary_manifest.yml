@@ -298,7 +298,7 @@ api/v1/calendar_feeds#show:
   observer: deny
   scope: public
   school_path: membership
-  policy: "CalendarFeedIngress applies IP and digest throttles before PrivateCalendarRefresh authorizes each snapshot against the holder's current school and enrollment"
+  policy: "CalendarFeedIngress applies IP and digest throttles before PrivateCalendarRefresh authorizes each snapshot against the holder's current school and learner enrollment or staff cohort access"
   routes:
     - "GET /api/v1/calendar/feed.ics"
   tests:
@@ -308,9 +308,10 @@ api/v1/calendar_subscriptions#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, learner enrollment or school admin / assigned instructor access to the requested cohort"
   routes:
     - "POST /api/v1/calendar_subscription"
+    - "POST /api/v1/cohorts/:cohort_id/calendar_subscription"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups
@@ -318,9 +319,10 @@ api/v1/calendar_subscriptions#destroy:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, learner enrollment or school admin / assigned instructor access to the requested cohort"
   routes:
     - "DELETE /api/v1/calendar_subscription"
+    - "DELETE /api/v1/cohorts/:cohort_id/calendar_subscription"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups
@@ -328,9 +330,10 @@ api/v1/calendar_subscriptions#rotate:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, learner enrollment or school admin / assigned instructor access to the requested cohort"
   routes:
     - "POST /api/v1/calendar_subscription/rotate"
+    - "POST /api/v1/cohorts/:cohort_id/calendar_subscription/rotate"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups
@@ -338,9 +341,10 @@ api/v1/calendar_subscriptions#show:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, student membership and enrollment"
+  policy: "CalendarSubscriptionAccess checks the signed-in holder's selected activated school, learner enrollment or school admin / assigned instructor access to the requested cohort"
   routes:
     - "GET /api/v1/calendar_subscription"
+    - "GET /api/v1/cohorts/:cohort_id/calendar_subscription"
   tests:
     - test/integration/calendar_subscriptions_test.rb
   reviewed_lookups: *clerk_authentication_lookups

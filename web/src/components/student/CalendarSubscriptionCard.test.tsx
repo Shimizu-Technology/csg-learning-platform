@@ -101,6 +101,39 @@ describe('CalendarSubscriptionCard', () => {
     expect(mockApi.getCalendarSubscription).not.toHaveBeenCalled()
   })
 
+  it('scopes the teaching link to the selected cohort and hides controls for observers', async () => {
+    mockAuth.user = { id: 42, role: 'instructor', full_name: 'Staff Example' }
+    mockApi.getCalendarSubscription.mockResolvedValue({
+      data: { available: true, active: false, generation: 'teaching-gen' },
+      error: null,
+      status: 200,
+    })
+    const url = 'https://calendar-api.example.test/api/v1/calendar/feed.ics?token=synthetic'
+    mockApi.issueCalendarSubscription.mockResolvedValue({
+      data: { available: true, active: true, generation: 'active-teaching-gen', url },
+      error: null,
+      status: 201,
+    })
+
+    await act(async () => root.render(<CalendarSubscriptionCard cohort={{ id: 7, name: 'Morning class' }} />))
+    expect(host.textContent).toContain('Teaching calendar')
+    expect(host.textContent).toContain('Morning class')
+    expect(mockApi.getCalendarSubscription).toHaveBeenCalledWith(expect.any(AbortSignal), 7)
+    await act(async () => findButton('Subscribe')?.click())
+    expect(mockApi.issueCalendarSubscription).toHaveBeenCalledWith('teaching-gen', expect.any(AbortSignal), 7)
+    expect(host.querySelector('input')?.value).toBe(url)
+
+    await act(async () => root.render(<CalendarSubscriptionCard cohort={{ id: 8, name: 'Evening class' }} />))
+    expect(host.querySelector('input')).toBeNull()
+    expect(mockApi.getCalendarSubscription).toHaveBeenLastCalledWith(expect.any(AbortSignal), 8)
+
+    mockAuth.user = { id: 42, role: 'observer', full_name: 'Observer Example' }
+    mockApi.getCalendarSubscription.mockClear()
+    await act(async () => root.render(<CalendarSubscriptionCard cohort={{ id: 8, name: 'Evening class' }} />))
+    expect(host.textContent).toBe('')
+    expect(mockApi.getCalendarSubscription).not.toHaveBeenCalled()
+  })
+
   it('shows school scope, subscribes, copies via clipboard, rotates with confirmation, and revokes without persisting bearer URLs', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
@@ -142,7 +175,7 @@ describe('CalendarSubscriptionCard', () => {
     })
     await flush()
 
-    expect(mockApi.issueCalendarSubscription).toHaveBeenCalledWith('gen-0', expect.any(AbortSignal))
+    expect(mockApi.issueCalendarSubscription).toHaveBeenCalledWith('gen-0', expect.any(AbortSignal), undefined)
     const input = host.querySelector('input[readonly]') as HTMLInputElement | null
     expect(input?.value).toBe(firstUrl)
     expect(host.querySelector('a[href*="feed.ics"]')).toBeNull()
@@ -171,7 +204,7 @@ describe('CalendarSubscriptionCard', () => {
         note: 'Your calendar provider may keep events it already downloaded until you remove them.',
       }),
     )
-    expect(mockApi.rotateCalendarSubscription).toHaveBeenCalledWith('gen-1', expect.any(AbortSignal))
+    expect(mockApi.rotateCalendarSubscription).toHaveBeenCalledWith('gen-1', expect.any(AbortSignal), undefined)
     expect((host.querySelector('input[readonly]') as HTMLInputElement | null)?.value).toBe(secondUrl)
 
     // Revoke (confirm and clear displayed URL)
@@ -187,7 +220,7 @@ describe('CalendarSubscriptionCard', () => {
         tone: 'danger',
       }),
     )
-    expect(mockApi.revokeCalendarSubscription).toHaveBeenCalledWith('gen-2', expect.any(AbortSignal))
+    expect(mockApi.revokeCalendarSubscription).toHaveBeenCalledWith('gen-2', expect.any(AbortSignal), undefined)
     expect(host.querySelector('input[readonly]')).toBeNull()
     expect(host.textContent).not.toContain(secondUrl)
     expect(findButton('Subscribe')).toBeTruthy()

@@ -18,6 +18,10 @@ class CalendarSubscription < ApplicationRecord
     revoke!(active.where(user_id: user_id, school_id: school_id))
   end
 
+  def self.revoke_for_cohort!(user_id:, school_id:, cohort_id:)
+    revoke!(active.where(user_id: user_id, school_id: school_id, cohort_id: cohort_id))
+  end
+
   def self.revoke!(relation)
     now = Time.current
     relation.update_all(revoked_at: now, updated_at: now)

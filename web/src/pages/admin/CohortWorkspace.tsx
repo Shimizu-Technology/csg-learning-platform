@@ -18,6 +18,7 @@ import { RecordingUploadManager } from '../../components/admin/RecordingUploadMa
 import { SetupWizard } from '../../components/admin/SetupWizard'
 import { StaffActivityFeed } from '../../components/admin/StaffActivityFeed'
 import { WorkspaceSectionMenu } from '../../components/admin/WorkspaceSectionMenu'
+import { CalendarSubscriptionCard } from '../../components/student/CalendarSubscriptionCard'
 import { CohortStatusBadge } from '../../components/shared/CohortStatusBadge'
 import { EmptyState } from '../../components/shared/EmptyState'
 import { LoadingSpinner } from '../../components/shared/LoadingSpinner'
@@ -59,6 +60,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
     enabled,
     cohortEmailEnabled,
     scheduleSetupEnabled,
+    calendarEnabled,
     scheduleContentEnabled,
     skipDatesEnabled,
     visibleTabs,
@@ -279,6 +281,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
         )}
         {activeTab === 'schedule' && (
           <div className="space-y-8">
+            {calendarEnabled && <CalendarSubscriptionCard cohort={cohort} />}
             {scheduleSetupEnabled && (
               <ScheduleSetup
                 cohortId={cohort.id}

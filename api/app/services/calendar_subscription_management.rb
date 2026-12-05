@@ -1,10 +1,11 @@
-class LearnerCalendarSubscription
+class CalendarSubscriptionManagement
   class Unavailable < StandardError; end
   class StaleGeneration < StandardError; end
 
-  def initialize(user:, school_id:)
+  def initialize(user:, school_id:, cohort_id: nil)
     @user = user
     @school_id = school_id
+    @cohort_id = cohort_id
   end
 
   def status
@@ -40,7 +41,7 @@ class LearnerCalendarSubscription
   private
 
   def scope
-    CalendarSubscription.learner.where(user_id: @user.id, school_id: @school_id)
+    CalendarSubscription.where(user_id: @user.id, school_id: @school_id, cohort_id: @cohort_id)
   end
 
   def latest
@@ -50,8 +51,8 @@ class LearnerCalendarSubscription
   def eligible?
     return false unless @school_id
 
-    access = CalendarSubscriptionAccess.find(user_id: @user.id, school_id: @school_id)
-    access && access.enrollments.exists?
+    access = CalendarSubscriptionAccess.find(user_id: @user.id, school_id: @school_id, cohort_id: @cohort_id)
+    access && (@cohort_id || access.enrollments.exists?)
   end
 
   def mutate(generation, allow_revoked_retry: false)
@@ -69,8 +70,9 @@ class LearnerCalendarSubscription
 
   def version(link, revoked: link&.revoked_at.present?)
     # A client can compare generations but cannot turn one into a bearer.
-    scope = [ "calendar-subscription", @user.id, @school_id, link&.id, revoked ].join(":")
-    OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, scope)
+    scope = [ "calendar-subscription", @user.id, @school_id, link&.id, revoked ]
+    scope << @cohort_id if @cohort_id
+    OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, scope.join(":"))
   end
 
   def unavailable_status

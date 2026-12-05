@@ -3,13 +3,15 @@ class CalendarSubscriptionAccess
 
   attr_reader :context, :school
 
-  def self.find(user_id:, school_id:, subscription: nil, enrollment_versions: nil)
-    membership = SchoolMembership.active.student.joins(:school, :user).merge(User.not_archived)
+  def self.find(user_id:, school_id:, cohort_id: nil, subscription: nil, enrollment_versions: nil)
+    membership = SchoolMembership.active.joins(:school, :user).merge(User.not_archived)
       .where(user_id: user_id, school_id: school_id, schools: { slug: SchoolContext.active_slugs })
       .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
       .where(school_id: SchoolSetting.where("features -> ? = 'true'::jsonb", FEATURE).select(:school_id))
+    membership = cohort_id ? staff_memberships(membership, cohort_id, school_id) : membership.student
     if subscription
-      membership = membership.where(user_id: CalendarSubscription.active.learner.where(id: subscription.id).select(:user_id))
+      active_link = CalendarSubscription.active.where(id: subscription.id, school_id: school_id, cohort_id: cohort_id)
+      membership = membership.where(user_id: active_link.select(:user_id))
     end
     if enrollment_versions
       # Check all projected enrollments in the same statement as the token,
@@ -21,6 +23,14 @@ class CalendarSubscriptionAccess
     member = membership.eager_load(:school).first
     new(member) if member
   end
+
+  def self.staff_memberships(memberships, cohort_id, school_id)
+    cohort_school = Cohort.where(id: cohort_id, school_id: school_id).select(:school_id)
+    in_cohort_school = memberships.where(school_id: cohort_school)
+    assigned = CohortInstructorAssignment.where(cohort_id: cohort_id, school_id: school_id).select(:user_id)
+    in_cohort_school.admin.or(in_cohort_school.instructor.where(user_id: assigned))
+  end
+  private_class_method :staff_memberships
 
   def initialize(membership)
     @context = SchoolContext.from_membership(membership)

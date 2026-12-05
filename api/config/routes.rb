@@ -283,6 +283,9 @@ Rails.application.routes.draw do
 
       # Cohorts with nested enrollments
       resources :cohorts, only: [ :index, :show, :create, :update, :destroy ] do
+        resource :calendar_subscription, only: [ :show, :create, :destroy ], format: false, constraints: { cohort_id: /[1-9][0-9]*/ } do
+          post :rotate
+        end
         collection do
           get :accessible
         end

@@ -50,6 +50,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const [cohort, setCohort] = useState<CohortDetail | null>(null)
   const features = cohorts?.find((cohort) => cohort.id === cohortId)?.features || schoolFeatures
   const cohortEmailEnabled = Boolean(schoolSlug && schoolFeatures?.cohort_emails === true)
+  const calendarEnabled = Boolean(schoolSlug && (user?.role === 'instructor' || user?.role === 'admin') && schoolFeatures?.calendar_subscriptions === true)
   const scheduleSetupEnabled = Boolean(schoolSlug && user?.is_staff && schoolFeatures?.class_templates === true)
   const skipDatesEnabled = Boolean(schoolSlug && user?.is_admin && (cohort?.features?.learning_skip_dates ?? features?.learning_skip_dates) === true)
   const enabled = (key: string) => features?.[key] !== false
@@ -60,7 +61,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
       (tab.id !== 'team' || user?.is_admin) &&
       (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
-      (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled) &&
+      (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled || calendarEnabled) &&
       (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled),
   )
   const requestedTab = searchParams.get('tab')
@@ -172,6 +173,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     enabled,
     cohortEmailEnabled,
     scheduleSetupEnabled,
+    calendarEnabled,
     scheduleContentEnabled,
     skipDatesEnabled,
     visibleTabs,
