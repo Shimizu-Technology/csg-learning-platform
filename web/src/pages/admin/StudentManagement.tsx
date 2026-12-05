@@ -65,7 +65,7 @@ function PaceBadge({ pace, student, enrollment }: { pace: StudentPace | undefine
   const weeks = pace.weeks_behind
   return pace.behind ? (
     <>
-      <Badge tone="warning" multiline>About {weeks} {weeks === 1 ? 'week' : 'weeks'} behind</Badge>
+      <Badge tone="warning" multiline className="md:whitespace-nowrap">About {weeks} {weeks === 1 ? 'week' : 'weeks'} behind</Badge>
       <p className="mt-1 text-xs text-ink-muted">{pace.overdue_count} overdue {pace.overdue_count === 1 ? 'lesson' : 'lessons'}</p>
       <p className="mt-1 text-xs text-ink-muted">Joined {formatShortDate(student.joined_at)}</p>
     </>
