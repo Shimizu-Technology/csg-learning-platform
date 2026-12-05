@@ -57,6 +57,37 @@ it.each([true, false])('lists the unfinished exercise above the blocks after ano
   } finally { page.close() }
 })
 
+it.each([true, false])('mounts and focuses the next required playlist video (redesigned %s)', async (v2) => {
+  const page = await open(lesson({
+    lesson_type: 'video',
+    video_layout: 'playlist',
+    learning_navigation: v2 ? navigation : undefined,
+    content_blocks: [
+      { id: 1, block_type: 'video', title: 'Plant the seeds', body: 'Part one', completion_required: true, learner_state: 'complete' },
+      { id: 2, block_type: 'video', title: 'Water the seeds', body: 'Part two', completion_required: true, learner_state: 'not_started' },
+    ],
+  }), v2)
+  try {
+    const next = [...page.host.querySelectorAll<HTMLAnchorElement>('[data-testid="lesson-still-to-do"] a')]
+      .find((link) => link.textContent === 'Go to next step')!
+    const playlist = page.host.querySelector('[aria-label="Lesson video playlist"]')!
+    const chooseFirst = playlist.querySelector('button')!
+    expect(next.textContent).toBe('Go to next step')
+    expect(page.host.querySelector('#block-1')).toBeTruthy()
+    expect(page.host.querySelector('#block-2')).toBeNull()
+
+    await act(async () => next.click())
+    await vi.waitFor(() => expect(document.activeElement?.id).toBe('block-2'))
+    expect(playlist.querySelector('[aria-current="true"]')?.textContent).toContain('Water the seeds')
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+
+    await act(async () => chooseFirst.click())
+    expect(page.host.querySelector('#block-2')).toBeNull()
+    await act(async () => next.click())
+    await vi.waitFor(() => expect(document.activeElement?.id).toBe('block-2'))
+  } finally { page.close() }
+})
+
 it('says the lesson is done in Learn’s words once nothing is left, and drops the old footer message', async () => {
   const finished = blocks.map((block) => ({ ...block, learner_state: 'complete' }))
   const page = await open(lesson({ content_blocks: finished, learner_status: 'done' }))

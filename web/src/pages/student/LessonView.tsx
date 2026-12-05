@@ -53,10 +53,11 @@ export function isEmptyMediaBlock(block: { block_type: string; video_url?: strin
 
 function scrollToBlock(blockId: number) {
   const target = document.getElementById(`block-${blockId}`)
-  if (!target) return
+  if (!target) return false
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
   target.focus({ preventScroll: true })
+  return true
 }
 
 
@@ -192,7 +193,7 @@ export function LegacyLessonView() {
   // Arriving from "Read feedback and resubmit" (#redo) lands on the first redo block;
   // returning from Hafa Code (#block-<id>) lands on the block that opened the starter.
   useEffect(() => {
-    const key = `${lesson?.id}:${lesson?.cohort_id}:${location.hash}`
+    const key = `${lesson?.id}:${lesson?.cohort_id}:${location.key}`
     if (!lesson || scrolledToHashRef.current === key) return
     const hash = location.hash
     const blockId = /^#block-(\d+)$/.exec(hash)?.[1]
@@ -200,9 +201,11 @@ export function LegacyLessonView() {
       ? lesson.content_blocks.find((block: any) => block.submissions?.[0]?.grade === 'R')
       : blockId ? lesson.content_blocks.find((block: any) => String(block.id) === blockId) : null
     if (!target) return
-    scrolledToHashRef.current = key
-    requestAnimationFrame(() => scrollToBlock(target.id))
-  }, [lesson, location.hash])
+    const frame = requestAnimationFrame(() => {
+      if (scrollToBlock(target.id)) scrolledToHashRef.current = key
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [lesson, location.hash, location.key])
 
   if (noAccess) return <NoAccess />
   if (loading) return <LoadingSpinner message="Loading lesson..." />
@@ -266,11 +269,16 @@ export function LegacyLessonView() {
   const takesWork = !readOnly && !lesson.submission_window?.submissions_closed
   const showStillToDo = Boolean(learnerStatus) && lesson.outline?.mode !== 'library'
     && (stepsLeft.length === 0 || (takesWork && !stepsLeft.every((block) => lessonBlockState(block, true) === 'redo_requested')))
+  const jumpToStep = (blockId: number) => {
+    if (scrollToBlock(blockId) || lesson.video_layout !== 'playlist') return
+    // The playlist uses the fragment to mount the video before the hash effect scrolls.
+    navigate({ pathname: location.pathname, search: location.search, hash: `#block-${blockId}` }, { state: location.state })
+  }
   const stillToDo = (showFinished: boolean) => showStillToDo
-    ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={scrollToBlock} showFinished={showFinished} />
+    ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={jumpToStep} showFinished={showFinished} />
     : null
 
-  const videoLayout = { blocks: visibleBlocks, layout: lesson.video_layout, anchor: location.hash, staff: user?.is_staff }
+  const videoLayout = { blocks: visibleBlocks, layout: lesson.video_layout, anchor: location.hash, anchorKey: location.hash ? location.key : undefined, staff: user?.is_staff }
   const redesigned = lesson.learning_navigation && <LessonExperience key={`${lesson.id}:${lesson.cohort_id}`} lesson={lesson} readOnly={readOnly} savedData={savedData} error={loadError} reload={() => loadLesson({ silent: true })} helpRequests={helpRequests} helpRequestsLoading={helpRequestsLoading} setHelpRequests={setHelpRequests} refreshHelp={loadHelpRequests} stillToDo={stillToDo(true)}>
     {redoBanner}
     {githubStatus}

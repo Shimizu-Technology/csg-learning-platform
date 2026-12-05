@@ -39,19 +39,20 @@ function FoldedVideo<T extends ContentBlock>({ block, title, render, initiallyOp
   </details>
 }
 
-export function LessonVideoLayout<T extends ContentBlock>({ blocks, layout, render, staff, anchor }: {
+export function LessonVideoLayout<T extends ContentBlock>({ blocks, layout, render, staff, anchor, anchorKey = anchor }: {
   blocks: T[]
   layout?: Layout
   render: RenderBlock<T>
   staff?: boolean
   anchor?: string
+  anchorKey?: string
 }) {
   const videos = blocks.filter(isVideo)
   const parts = videos.filter((block) => !isExtra(block))
   const extra = videos.filter(isExtra)
-  const [selection, setSelection] = useState<{ id: number; autoPlay: boolean; anchor?: string }>()
-  if (selection && selection.anchor !== anchor) setSelection(undefined)
-  const manual = selection?.anchor === anchor ? selection : undefined
+  const [selection, setSelection] = useState<{ id: number; autoPlay: boolean; anchorKey?: string }>()
+  if (selection && selection.anchorKey !== anchorKey) setSelection(undefined)
+  const manual = selection?.anchorKey === anchorKey ? selection : undefined
   const mode = videos.length > 1 ? layout : 'stacked'
 
   if ((!mode || mode === 'stacked') && extra.length === 0) {
@@ -82,14 +83,14 @@ export function LessonVideoLayout<T extends ContentBlock>({ blocks, layout, rend
       <div className="space-y-3">
         <div aria-live="polite" className="sr-only">Selected video {title(active)}</div>
         {render(active, { autoPlay: manual?.id === active.id && manual.autoPlay, onVideoEnded: () => {
-          if (next) setSelection({ id: next.id, autoPlay: true, anchor })
+          if (next) setSelection({ id: next.id, autoPlay: true, anchorKey })
         } })}
         <nav aria-label="Lesson video playlist">
           <ol className="divide-y divide-line overflow-hidden rounded-xl border border-line">
             {parts.map((block, index) => <li key={block.id}>
               <button type="button" aria-current={block.id === active.id ? 'true' : undefined}
                 className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-sm aria-current:bg-surface-sunken hover:bg-surface-sunken"
-                onClick={() => { if (block.id !== active.id) setSelection({ id: block.id, autoPlay: false, anchor }) }}>
+                onClick={() => { if (block.id !== active.id) setSelection({ id: block.id, autoPlay: false, anchorKey }) }}>
                 <span className="tabular-nums text-ink-muted">{index + 1}</span>
                 <PartLabel block={block} title={title(block)} />
               </button>
