@@ -635,7 +635,10 @@ it('opens a Curriculum lesson\'s Work for the same enrollment, clears it, and Ba
   expect(window.scrollTo).toHaveBeenCalledWith({ top: 640, behavior: 'instant' })
   expect(scrollIntoView).not.toHaveBeenCalled()
 
-  await act(async () => router.navigate('/admin/cohorts/1/students/6/work?lesson=4'))
+  await act(async () => router.navigate('/admin/cohorts/1/students/6/work?lesson=4&filter=redo'))
+  expect(container.textContent).toContain('No matching work')
+  expect(container.querySelector('h2 a[href*="/admin/lessons/4"]')?.parentElement?.textContent).toBe('Redo requested: 4 · Shared lesson')
+  expect(container.querySelector('a[href*="/submissions/21"]')).toBeNull()
   await act(async () => [...container.querySelectorAll('a')].find((item) => item.textContent === 'All submitted work')!.click())
   expect(container.querySelector('a[href*="/submissions/23"]')).toBeTruthy()
   expect(workHeading()).toBe('All submitted work')

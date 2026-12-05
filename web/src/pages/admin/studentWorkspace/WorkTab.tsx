@@ -44,19 +44,20 @@ export function WorkTab({
   clearParams.delete('lesson')
   const clearPath = `${returnTo}${clearParams.size ? `?${clearParams}` : ''}`
   const exactReturn = `${returnTo}${params.size ? `?${params.toString()}` : ''}`
-  if (!visible.length)
-    return (
-      <EmptyState
-        icon={FileCheck2}
-        title={filtered ? 'No matching work' : 'No submitted work yet'}
-        description="Work this student submits in this curriculum will appear here."
-        action={filtered && (
-          <LinkButton variant="secondary" to={clearPath} state={returnState ?? null}>
-            All submitted work
-          </LinkButton>
-        )}
-      />
-    )
+  const empty = (
+    <EmptyState
+      icon={FileCheck2}
+      title={filtered ? 'No matching work' : 'No submitted work yet'}
+      description="Work this student submits in this curriculum will appear here."
+      action={filtered && !lesson && (
+        <LinkButton variant="secondary" to={clearPath} state={returnState ?? null}>
+          All submitted work
+        </LinkButton>
+      )}
+    />
+  )
+  if (!visible.length && !lesson) return empty
+
   return (
     <section className="app-surface overflow-hidden">
       <div className="border-b border-line px-5 py-4 sm:px-6">
@@ -71,14 +72,14 @@ export function WorkTab({
             </>
           )}
         </h2>
-        <p className="mt-1 text-sm text-ink-muted">Open a submission. Back returns you to this page.</p>
+        {visible.length > 0 && <p className="mt-1 text-sm text-ink-muted">Open a submission. Back returns you to this page.</p>}
         {filtered && (
           <Link className="app-link inline-flex min-h-11 items-center text-sm" to={clearPath} state={returnState ?? null}>
             All submitted work
           </Link>
         )}
       </div>
-      <div className="divide-y divide-line">
+      {visible.length === 0 ? empty : <div className="divide-y divide-line">
         {visible.map((submission) => (
           <Link
             key={submission.id}
@@ -103,7 +104,7 @@ export function WorkTab({
             />
           </Link>
         ))}
-      </div>
+      </div>}
     </section>
   )
 }
