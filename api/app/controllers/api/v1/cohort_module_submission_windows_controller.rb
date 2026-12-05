@@ -40,6 +40,10 @@ module Api
 
             require_owned_teaching_record!(window)
             if close_at.blank?
+              key = CohortLearningDateAdjustment.week_close_key(@curriculum_module.id, week_number)
+              if window && @cohort.cohort_learning_date_adjustments.exists?(school_id: @cohort.school_id, schedule_item_key: key)
+                raise InvalidSubmissionWindow, "Week #{week_number} has a published holiday deadline and cannot be cleared here."
+              end
               window&.destroy!
             else
               window ||= @cohort.cohort_module_submission_windows.create_or_find_by!(

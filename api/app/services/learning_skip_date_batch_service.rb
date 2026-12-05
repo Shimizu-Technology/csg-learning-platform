@@ -83,7 +83,6 @@ class LearningSkipDateBatchService
   end
 
   def preview(cohort_id: nil, add: [], remove_ids: [])
-    require_feature_enabled!
     build_preview(cohort_id: cohort_id, add: add, remove_ids: remove_ids, evaluated_at: @now)
   end
 
@@ -223,7 +222,9 @@ class LearningSkipDateBatchService
       existing_adjustments_by_cohort: existing_adjustments_by_cohort,
       evaluated_at: write_time
     )
-    reject_old_cutoff!(fresh_preview[:cutoff_date], LearningCalendar.today(at: Time.current.utc, school_id: @school.id))
+    cutoff_check_time = Time.current.utc
+    reject_old_cutoff!(fresh_preview[:cutoff_date], LearningCalendar.today(at: cutoff_check_time, school_id: @school.id))
+    reject_newly_closed_windows!(raw_projections, at: cutoff_check_time)
 
     if normalized_remove_ids.any?
       LearningSkipDate.where(school_id: @school.id, id: normalized_remove_ids).delete_all
@@ -308,8 +309,15 @@ class LearningSkipDateBatchService
     FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(SchoolSetting.for_context(@context), school_id: @school.id, school_slug: @school.slug))
   end
 
-  def require_feature_enabled!
-    raise FeatureDisabledError unless learning_skip_dates_enabled?
+  def feature_transition_id
+    # Use the school switch writer's existing audit record as the review version.
+    # Ignore settings saves that leave the switch in the same state.
+    FeatureSwitchChange.where(school_id: @school.id, cohort_id: nil)
+      .where(<<~SQL.squish)
+        ("before" #>> '{features,learning_skip_dates}')
+          IS DISTINCT FROM ("after" #>> '{features,learning_skip_dates}')
+      SQL
+      .maximum(:id)
   end
 
   def resolve_optional_cohort!(cohort_id)
@@ -331,6 +339,19 @@ class LearningSkipDateBatchService
     raise StalePreviewError.new(message: "The school day changed. Run a new preview before applying.")
   end
 
+  def reject_newly_closed_windows!(projections, at:)
+    closed_during_apply = projections.any? do |projection|
+      projection[:modules].any? do |mod|
+        mod[:submission_windows].any? do |window|
+          window[:changed] && Time.iso8601(window[:previous_effective_close_at]) <= at
+        end
+      end
+    end
+    if closed_during_apply
+      raise StalePreviewError.new(message: "A weekly deadline passed. Run a new preview before applying.")
+    end
+  end
+
   def load_school_skip_dates
     LearningSkipDate.for_school(@school.id).ordered.to_a
   end
@@ -346,6 +367,12 @@ class LearningSkipDateBatchService
   end
 
   def build_preview_with_raw(cohort_id:, add:, remove_ids:, evaluated_at:, locked_cohorts: nil, locked_scope_cohort: nil, locked_curriculum_ids: nil)
+    # The publisher holds the settings lock. For an unlocked preview, read the
+    # version before checking the switch so a concurrent re-enable cannot give
+    # a pre-transition review the new version.
+    transition_id = feature_transition_id
+    raise FeatureDisabledError unless locked_cohorts || learning_skip_dates_enabled?
+
     today = LearningCalendar.today(at: evaluated_at, school_id: @school.id)
     scope_cohort = locked_cohorts ? locked_scope_cohort : resolve_optional_cohort!(cohort_id)
     normalized_add = normalize_adds(add, scope_cohort: scope_cohort, today: today)
@@ -387,6 +414,7 @@ class LearningSkipDateBatchService
     warning_conflicts_count = all_conflicts.count { |c| c[:severity] != "blocking" }
 
     fingerprint = compute_fingerprint(
+      transition_id: transition_id,
       today: today,
       existing_skip_dates: existing_skip_dates,
       resulting_skip_rows: resulting_skip_rows,
@@ -929,9 +957,10 @@ class LearningSkipDateBatchService
     all_modules.select { |mod| assigned_ids.include?(mod.id) }
   end
 
-  def compute_fingerprint(today:, existing_skip_dates:, resulting_skip_rows:, cohorts:, dataset:, projections:)
+  def compute_fingerprint(transition_id:, today:, existing_skip_dates:, resulting_skip_rows:, cohorts:, dataset:, projections:)
     canonical = {
       school_id: @school.id,
+      transition_id: transition_id,
       school_time_zone: @school_time_zone,
       cutoff_date: today.iso8601,
       existing_skip_dates: existing_skip_dates.map { |r| [ r.id, r.cohort_id, r.skip_on.iso8601, r.label ] },

@@ -478,6 +478,53 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "re-enabling requires a new review and fresh shortening confirmation" do
+    previous_owner = ENV["PLATFORM_OWNER_USER_ID"]
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    travel_to Time.utc(2027, 3, 1, 12) do
+      publish_batch(add: [ { skip_on: "2027-03-15" } ])
+      headers = auth(@admin, "alpha")
+      changes = { remove_ids: [ LearningSkipDate.find_by!(school_id: @alpha.id).id ] }
+      post "/api/v1/learning_skip_dates/preview", headers:, params: changes, as: :json
+      assert_response :ok
+      original = response.parsed_body.fetch("fingerprint")
+
+      [ false, true ].each do |enabled|
+        patch "/api/v1/feature_settings", headers:,
+          params: { features: { learning_skip_dates: enabled } }, as: :json
+        assert_response :ok
+      end
+
+      patch "/api/v1/learning_skip_dates", headers:,
+        params: changes.merge(fingerprint: original, confirm_shortening: true), as: :json
+      assert_response :conflict
+      assert_equal "stale_preview", response.parsed_body["code"]
+      assert LearningSkipDate.exists?(changes[:remove_ids].sole)
+      assert_equal Time.utc(2027, 3, 17, 22),
+        SubmissionWindowStatus.for_week(cohort: @cohort, curriculum_module: @mod, week_number: 1)[:submissions_close_at]
+
+      post "/api/v1/learning_skip_dates/preview", headers:, params: changes, as: :json
+      assert_response :ok
+      reviewed = response.parsed_body
+      assert reviewed["requires_shortening_confirmation"]
+      assert_not_equal original, reviewed["fingerprint"]
+
+      patch "/api/v1/feature_settings", headers:,
+        params: { features: { announcements: false } }, as: :json
+      assert_response :ok
+      patch "/api/v1/learning_skip_dates", headers:,
+        params: changes.merge(fingerprint: reviewed["fingerprint"], confirm_shortening: "yes"), as: :json
+      assert_response :unprocessable_entity
+      assert_equal "shortening_confirmation_required", response.parsed_body["code"]
+
+      patch "/api/v1/learning_skip_dates", headers:,
+        params: changes.merge(fingerprint: reviewed["fingerprint"], confirm_shortening: true), as: :json
+      assert_response :ok
+    end
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = previous_owner
+  end
+
   test "impossible_order conflict blocks apply and leaves schedule intact" do
     CohortLearningDateAdjustment.create!(
       school_id: @alpha.id,
@@ -1766,6 +1813,38 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     travel_back
   end
 
+  test "apply cannot move a weekly close that passes during publication" do
+    close_at = @window.submissions_close_at
+    travel_to close_at - 1.second
+    add = [ { skip_on: "2027-03-16" } ]
+    headers = auth(@admin, "alpha")
+    post "/api/v1/learning_skip_dates/preview", headers:, params: { add: }, as: :json
+    assert_response :ok
+    preview = response.parsed_body
+    assert_equal 1, preview.dig("summary", "changed_windows_count")
+
+    original_new = LearningSkipDateBatchService.method(:new)
+    cross_close = -> { travel_to close_at }
+    LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|
+      original_new.call(**kwargs).tap do |service|
+        service.define_singleton_method(:validate_no_past_affected_clears!) do |**args|
+          super(**args)
+          cross_close.call
+        end
+      end
+    end
+
+    assert_no_difference [ "LearningSkipDate.count", "CohortLearningDateAdjustment.count" ] do
+      patch "/api/v1/learning_skip_dates", headers:,
+        params: { add:, fingerprint: preview.fetch("fingerprint"), cutoff_date: preview.fetch("cutoff_date") }, as: :json
+      assert_response :conflict
+      assert_equal "stale_preview", response.parsed_body.fetch("code")
+    end
+  ensure
+    LearningSkipDateBatchService.define_singleton_method(:new, original_new) if original_new
+    travel_back
+  end
+
   test "scope IDs must be positive integers and added entries must be objects" do
     get "/api/v1/learning_skip_dates", headers: auth(@admin, "alpha"), params: { cohort_id: "#{@cohort.id}wrong" }
     assert_response :unprocessable_entity
@@ -1887,6 +1966,15 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
     beta_enrollment.module_assignments.create!(curriculum_module: @beta_mod, unlocked: true)
     @beta_cohort.cohort_module_submission_windows.create!(curriculum_module: @beta_mod, week_number: 1, submissions_close_at: nominal)
     SchoolSetting.find_by!(school_id: @alpha.id).update!(features: { "learning_skip_dates" => false })
+    travel_to nominal do
+      patch "/api/v1/cohorts/#{@cohort.id}/modules/#{@mod.id}/submission_windows",
+        headers: auth(@admin, "alpha"), params: {
+          submission_windows: [ { week_number: 1, submissions_close_at: nil } ]
+        }, as: :json
+      assert_response :unprocessable_entity
+      assert_equal nominal, @window.reload.submissions_close_at
+    end
+
     params = { cohort_id: @cohort.id }
     payload = params.merge(content_block_id: first_block.id, text: "Exercise answer")
 
