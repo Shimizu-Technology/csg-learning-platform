@@ -166,7 +166,8 @@ export function StudentCurriculumLessonDrawer({
 
   if (!row) return null
 
-  const studentViewUrl = `${cohortStudentViewLessonPath(cohortId, row.id)}?student_id=${studentId}`
+  const studentViewParams = new URLSearchParams({ student_id: String(studentId), return_to: returnTo })
+  const studentViewUrl = `${cohortStudentViewLessonPath(cohortId, row.id)}?${studentViewParams}`
   const primarySubmission = row.reviewSubmission
   const primaryReviewUrl = primarySubmission
     ? submissionPath(primarySubmission.id, { cohortId, userId: studentId, returnTo })
@@ -175,7 +176,7 @@ export function StudentCurriculumLessonDrawer({
     ? primarySubmission.grade === null
       ? 'Grade submission'
       : 'Review submission'
-    : 'Open staff lesson record'
+    : 'Open staff lesson'
 
   const previewV2 = studentExperienceOn(cohort.features)
   const multipleBlocks = new Set(row.attempts.map((item) => item.submission.content_block_id)).size > 1

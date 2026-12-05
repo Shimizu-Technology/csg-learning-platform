@@ -36,7 +36,7 @@ import { Avatar } from '../../components/ui/Avatar'
 import { Badge } from '../../components/ui/Badge'
 import { Button, LinkButton } from '../../components/ui/Button'
 import { MarkdownText } from '../../components/shared/MarkdownRenderer'
-import { cohortPath, cohortStudentPath, cohortStudentViewPath } from '../../lib/routes'
+import { cohortPath, cohortStudentPath, cohortStudentViewPath, safeInternalReturnPath } from '../../lib/routes'
 import { relatedRows, useRecordRelated } from '../../lib/recordRelated'
 import { RecordHeader, learnerBreadcrumb } from '../../components/shared/RecordHeader'
 import { RelatedPanel } from '../../components/shared/RelatedPanel'
@@ -559,7 +559,8 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   const module = (data.dashboard.modules || []).find((item) => item.lessons.some((entry) => entry.id === lessonId))
   const available = module?.lessons.find((item) => item.id === lessonId)?.available
   // As one enrolled student the related rows are that student's; the cohort template has no work or help to show.
-  const studentId = Number(new URLSearchParams(location.search).get('student_id')) || null
+  const params = new URLSearchParams(location.search)
+  const studentId = Number(params.get('student_id')) || null
   const related = useRecordRelated('lesson', available && studentId ? lessonId : null, { cohortId: data.cohort.id, studentId })
   useEffect(() => {
     let active = true
@@ -575,6 +576,9 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   if (!lesson) return <LoadingSpinner />
   const studentQuery = studentId ? `?student_id=${studentId}` : ''
   const base = cohortStudentViewPath(data.cohort.id)
+  const curriculumReturn = safeInternalReturnPath(params.get('return_to'), '')
+  const fromCurriculum = studentId !== null &&
+    curriculumReturn.split(/[?#]/)[0] === cohortStudentPath(data.cohort.id, studentId, 'curriculum')
   const previewLesson = (id: number, anchor?: string) => `${base}/lessons/${id}${studentQuery}${anchor ? `#${anchor}` : ''}`
   // Rows open preview sections, never the staff or real learner pages.
   const rows = related.related ? relatedRows(related.related, { viewer: 'student', returnTo: `${location.pathname}${location.search}`, learnerLesson: previewLesson })
@@ -583,7 +587,9 @@ export function PreviewLesson({ lessonId, data }: { lessonId: number; data: Coho
   return <StudentExperienceProvider v2={previewV2}>
     <section className="space-y-5">
       <RecordHeader
-        back={{ to: `${base}/materials${studentQuery}`, label: 'Back to Learn', fallback: true }}
+        back={fromCurriculum
+          ? { to: curriculumReturn, label: 'Back to curriculum', fallback: false }
+          : { to: `${base}/materials${studentQuery}`, label: 'Back to Learn', fallback: true }}
         breadcrumb={learnerBreadcrumb({ cohort: { label: data.cohort.name, to: `${base}${studentQuery}` }, learn: `${base}/materials${studentQuery}`, module: module?.name ? { label: module.name } : null, lesson: formatLessonTitle(lessonId, lesson.title) })}
         type={<>Lesson{module?.name ? <> · {module.name}</> : null}</>}
         title={<LessonTitle id={lessonId}>{lesson.title}</LessonTitle>}
