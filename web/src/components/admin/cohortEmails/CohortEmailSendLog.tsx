@@ -67,11 +67,11 @@ function HistoryRow({ delivery }: { delivery: Delivery }) {
   )
 }
 
-export function CohortEmailSendLog({ cohortId, emailEnabled }: { cohortId: number; emailEnabled: boolean }) {
+export function CohortEmailSendLog({ cohortId, emailEnabled, refreshKey = 0 }: { cohortId: number; emailEnabled: boolean; refreshKey?: number }) {
   const [pages, setPages] = useState<string[]>([])
   const cursor = pages.at(-1)
   const fetchPage = useCallback(async () => requireSection(await api.getCohortEmailHistory(cohortId, { cursor })), [cohortId, cursor])
-  const history = useSection(`${cohortId}:${cursor ?? ''}`, fetchPage)
+  const history = useSection(`${cohortId}:${cursor ?? ''}:${refreshKey}`, fetchPage)
 
   return (
     <section className="app-surface min-w-0 p-5 sm:p-6" aria-labelledby="cohort-email-history">

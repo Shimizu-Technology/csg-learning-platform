@@ -41,6 +41,7 @@ export function Communication({
 }) {
   const [timelineVersion, setTimelineVersion] = useState(0)
   const [attentionVersion, setAttentionVersion] = useState(0)
+  const [historyVersion, setHistoryVersion] = useState(0)
   const [setupVersion, setSetupVersion] = useState(0)
   const { hash } = useLocation()
 
@@ -132,8 +133,9 @@ export function Communication({
       )}
       {showCohortEmailHistory && (
         <div className="min-w-0 space-y-4 lg:col-span-2">
-          <CohortEmailAttention key={`attention-${cohort.id}`} cohortId={cohort.id} refreshKey={attentionVersion} />
-          <CohortEmailSendLog key={cohort.id} cohortId={cohort.id} emailEnabled={cohortEmailEnabled} />
+          <CohortEmailAttention key={`attention-${cohort.id}`} cohortId={cohort.id} refreshKey={attentionVersion}
+            onDeliveryChanged={() => setHistoryVersion((version) => version + 1)} />
+          <CohortEmailSendLog key={cohort.id} cohortId={cohort.id} emailEnabled={cohortEmailEnabled} refreshKey={historyVersion} />
         </div>
       )}
       <div className="min-w-0 lg:col-span-2">

@@ -15,8 +15,10 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
     requires_duplicate_ack: true, can_reapprove: false, can_record_replacement: true, outcome_version: 'prior-outcome',
   }
   const get = vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
-  const pause = vi.spyOn(api, 'setCohortEmailPause').mockResolvedValue({
-    data: { paused_at: '2027-03-15T09:00:00Z', in_flight_count: 2, current_queued_count: 3 }, error: null,
+  const pause = vi.spyOn(api, 'setCohortEmailPause').mockImplementation(async () => {
+    const paused_at = '2027-03-15T09:00:00Z'
+    get.mockResolvedValue({ data: { actionable: true, paused_at, items: [item] }, error: null })
+    return { data: { paused_at, in_flight_count: 2, current_queued_count: 3 }, error: null }
   })
   const resolved = { ...item, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'replaced_with_one_off' }
   const resolve = vi.spyOn(api, 'resolveCohortEmailAttention').mockImplementation(async () => {
@@ -46,6 +48,53 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
       reconciled_prior_outcome: false, acknowledge_duplicate_risk: true,
     })
     expect(host.textContent).toContain('Replacement recorded')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.restoreAllMocks()
+  }
+})
+
+it('keeps the committed pause across a stale read and reports an outside resolution to history', async () => {
+  const item: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
+    delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
+    requires_duplicate_ack: false, can_reapprove: false, can_record_replacement: false, outcome_version: 'prior-outcome',
+  }
+  const unpaused = { actionable: true, paused_at: null, items: [item] }
+  const paused_at = '2027-03-15T09:00:00Z'
+  const paused = { ...unpaused, paused_at }
+  let finishStaleRead!: (result: { data: typeof unpaused; error: null }) => void
+  const stale = new Promise<{ data: typeof unpaused; error: null }>((resolve) => { finishStaleRead = resolve })
+  const get = vi.spyOn(api, 'getCohortEmailAttention')
+    .mockResolvedValueOnce({ data: unpaused, error: null })
+    .mockReturnValueOnce(stale)
+    .mockResolvedValue({ data: paused, error: null })
+  vi.spyOn(api, 'setCohortEmailPause').mockResolvedValue({ data: { paused_at, in_flight_count: 0, current_queued_count: 1 }, error: null })
+  const changed = vi.fn()
+  const resolved = { ...item, prior_state: 'cancelled', resolved_at: paused_at, resolution_code: 'resolved_separately' }
+  vi.spyOn(api, 'resolveCohortEmailAttention').mockImplementation(async () => {
+    get.mockResolvedValue({ data: { ...paused, items: [resolved] }, error: null })
+    return { data: resolved, error: null }
+  })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const render = (refreshKey: number) => root.render(<CohortEmailAttention cohortId={7} refreshKey={refreshKey} onDeliveryChanged={changed} />)
+  const button = (label: string) => [...host.querySelectorAll('button')].find((node) => node.textContent === label)!
+  try {
+    await act(async () => render(0))
+    await act(async () => render(1))
+    await act(async () => button('Pause cohort email').click())
+    expect(get.mock.calls[1][1]?.aborted).toBe(true)
+    await act(async () => finishStaleRead({ data: unpaused, error: null }))
+    expect(button('Resume cohort email')).toBeDefined()
+    expect(host.textContent).toContain('Dispatch paused')
+
+    await act(async () => button('Save outside resolution').click())
+    await act(async () => button('Confirm resolution').click())
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('Resolved separately')
   } finally {
     await act(async () => root.unmount())
     host.remove()

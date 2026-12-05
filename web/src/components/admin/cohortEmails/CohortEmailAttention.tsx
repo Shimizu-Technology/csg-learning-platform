@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../ui/Button'
 import { api } from '../../../lib/api'
 import type { components } from '../../../types/api.generated'
@@ -32,7 +32,11 @@ const resolutions: Record<string, string> = {
   no_longer_applicable: 'Closed',
 }
 
-export function CohortEmailAttention({ cohortId, refreshKey }: { cohortId: number; refreshKey: number }) {
+export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }: {
+  cohortId: number
+  refreshKey: number
+  onDeliveryChanged?: () => void
+}) {
   const [data, setData] = useState<Attention | null>(null)
   const [revision, setRevision] = useState(0)
   const [notice, setNotice] = useState('')
@@ -41,9 +45,11 @@ export function CohortEmailAttention({ cohortId, refreshKey }: { cohortId: numbe
   const [review, setReview] = useState<{ item: Item; outcome: Outcome } | null>(null)
   const [reviewed, setReviewed] = useState(false)
   const [evidence, setEvidence] = useState<'reconciled' | 'acknowledged' | ''>('')
+  const activeRead = useRef<AbortController | null>(null)
 
   useEffect(() => {
     const request = new AbortController()
+    activeRead.current = request
     void api.getCohortEmailAttention(cohortId, request.signal).then((result) => {
       if (request.signal.aborted) return
       setData(result.data)
@@ -64,10 +70,12 @@ export function CohortEmailAttention({ cohortId, refreshKey }: { cohortId: numbe
       return
     }
     const { paused_at, in_flight_count } = result.data
+    activeRead.current?.abort()
     setData((current) => current && { ...current, paused_at })
+    setRevision((current) => current + 1)
     const inProgress = in_flight_count === 1 ? '1 send had already started and can finish.' :
       `${in_flight_count} sends had already started and can finish.`
-    setNotice(pause ? `Cohort email paused. ${inProgress}` : 'Cohort email resumed. Current approved email can send in the next allowed window.')
+    setNotice(pause ? `Cohort email paused. ${inProgress}` : 'Cohort email resumed. Approved email still follows school holds, send windows, and other delivery checks.')
   }
 
   function beginReview(item: Item, outcome: Outcome) {
@@ -96,13 +104,15 @@ export function CohortEmailAttention({ cohortId, refreshKey }: { cohortId: numbe
     const result = await api.resolveCohortEmailAttention(cohortId, item.id, input)
     setWorking(false)
     if (!result.data) {
-      setError(result.error || 'Could not record this resolution.')
+      setError(result.error || 'Could not save this resolution.')
       return
     }
     const updated = result.data
+    activeRead.current?.abort()
     setData((current) => current && { ...current, items: current.items.map((row) => row.id === item.id ? updated : row) })
     setReview(null)
     setRevision((current) => current + 1)
+    if (!replaces) onDeliveryChanged?.()
     setNotice(replaces ? 'Replacement recorded.' : 'Outside resolution recorded.')
   }
 
@@ -113,7 +123,7 @@ export function CohortEmailAttention({ cohortId, refreshKey }: { cohortId: numbe
         <div className="min-w-0">
           <h2 id="email-attention-heading" className="text-lg font-bold text-ink">Cohort email attention</h2>
           {data && <p className="mt-1 text-sm text-ink-secondary">
-            {data.actionable ? (data.paused_at ? 'Dispatch paused' : 'Dispatch available') : 'Read-only review history'}
+            {data.actionable ? (data.paused_at ? 'Dispatch paused' : 'Cohort pause is off') : 'Read-only review history'}
           </p>}
         </div>
         {data?.actionable && <Button variant="secondary" disabled={working} onClick={() => void setPause(!data.paused_at)}>
@@ -138,7 +148,7 @@ export function CohortEmailAttention({ cohortId, refreshKey }: { cohortId: numbe
             {item.resolved_at ? <p className="text-ink-secondary">{resolutions[item.resolution_code || ''] || 'Resolved'}</p> :
               data.actionable && review?.item.id !== item.id && <div className="flex flex-wrap gap-2">
                 {item.can_reapprove && <a href="#email-timeline" className="app-link inline-flex min-h-11 items-center px-2">Review schedule</a>}
-                <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'resolved_separately')}>Record outside resolution</Button>
+                <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'resolved_separately')}>Save outside resolution</Button>
                 {item.can_record_replacement && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'replaced_with_one_off')}>
                   Review replacement
                 </Button>}
