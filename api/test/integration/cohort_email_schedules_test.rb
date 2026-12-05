@@ -148,7 +148,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
 
   test "rereview acknowledges the phase crossing in the saved zone and uses live zones for new plans" do
     travel_to Time.utc(2027, 3, 10, 12) do
-      @learner.update!(time_zone: "Pacific/Guam")
+      @learner.update!(time_zone: @other.time_zone)
       approve(read, acknowledge_date_shift_warnings: true)
       assert_response :ok
       occurrence = fixed_occurrence
@@ -170,7 +170,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
 
       returning = person("Returning learner", :student)
       Enrollment.create!(cohort: @cohort, user: returning, status: :active)
-      returning.update!(time_zone: "Pacific/Guam")
+      returning.update!(time_zone: @other.time_zone)
       cancelled = delivery(occurrence, recipient: returning, state: "cancelled", reason_code: "school_disabled", next_eligible_at: nil)
       returning.update!(time_zone: @school.time_zone)
 
@@ -178,11 +178,11 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
 
       review = read
       entry = review.fetch("entries").sole
-      assert_equal [ [ @school.time_zone, 1 ], [ "Pacific/Guam", 2 ] ],
+      assert_equal [ [ @school.time_zone, 1 ], [ @other.time_zone, 2 ] ],
         entry.fetch("send_projections").map { |row| row.values_at("zone", "count") }
       frozen_projection = entry.fetch("send_projections").last
       warning = entry.fetch("warnings").find { |row| row["code"] == "recipient_before_phase" }
-      assert_equal [ "Pacific/Guam", 2, frozen_projection.fetch("send_at") ], warning&.values_at("zone", "count", "recipient_send_at")
+      assert_equal [ @other.time_zone, 2, frozen_projection.fetch("send_at") ], warning&.values_at("zone", "count", "recipient_send_at")
 
       approve(review)
       assert_response :unprocessable_entity
@@ -190,13 +190,13 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       approve(review, acknowledge_date_shift_warnings: true)
       assert_response :ok
 
-      assert_equal "Pacific/Guam", saved.reload.dispatch_timing.fetch("send_zone")
+      assert_equal @other.time_zone, saved.reload.dispatch_timing.fetch("send_zone")
       assert_equal Time.utc(2027, 3, 15), saved.next_eligible_at
       assert_equal Time.iso8601(frozen_projection.fetch("send_at")), saved.next_eligible_at
       assert_equal Time.iso8601(frozen_projection.fetch("cutoff_at")), saved.resolved_cutoff_at
       assert_equal original_attempt, attempted.reload.attributes
       assert_equal [ "planned", saved.next_eligible_at ], cancelled.reload.values_at(:state, :next_eligible_at)
-      assert_equal "Pacific/Guam", cancelled.dispatch_timing.fetch("send_zone")
+      assert_equal @other.time_zone, cancelled.dispatch_timing.fetch("send_zone")
       assert CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("date_shift_warnings_acknowledged")
     end
   end
@@ -211,7 +211,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       occurrence = fixed_occurrence
       occurrence.update!(state: "expired")
       newcomer = person("Late learner", :student)
-      newcomer.update!(time_zone: "Pacific/Guam")
+      newcomer.update!(time_zone: @other.time_zone)
       Enrollment.create!(cohort: @cohort, user: newcomer, status: :active)
       @configuration.update!(send_window_override: @configuration.send_window_override.merge("start_minute" => 600, "end_minute" => 660))
 
@@ -363,14 +363,14 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
       moving = person("Learner with a saved zone", :student)
       Enrollment.create!(cohort: @cohort, user: moving, status: :active)
       moving_delivery = delivery(occurrence, recipient: moving)
-      moving.update!(time_zone: "Pacific/Guam")
+      moving.update!(time_zone: @other.time_zone)
 
       recipient_local = version(number: 3, rules: { "audience" => audience })
       adopt(read, id: recipient_local.id)
       assert_response :ok
       review = read
       projections = review.dig("entries", 0, "send_projections")
-      assert_equal [ "Pacific/Guam", 1 ], projections.last.values_at("zone", "count")
+      assert_equal [ @other.time_zone, 1 ], projections.last.values_at("zone", "count")
       approve(review, acknowledge_date_shift_warnings: true)
       assert_response :ok
 
