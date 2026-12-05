@@ -246,6 +246,7 @@ export function titleCaseWords(text: string, properNouns: Set<string> = PROPER_N
     const raw = tokens[index]
     const word = raw.replace(/^[("'“‘[]+|[)"'”’.,!?:;…\]]+$/g, '').replace(/['’]s$/, '')
     if (!/^\p{Lu}\p{Ll}/u.test(word)) continue // lowercase, acronym, number, or placeholder
+    if (previous === 'Google' && word === 'Calendar') continue // Google Calendar product name
     if (BREAK_BEFORE.test(previous) || previous === '…' || previous.endsWith('…')) continue
     if (properNouns.has(word) || properNouns.has(word.split(/[-/]/)[0])) continue
     const next = tokens[index + 1]
