@@ -192,7 +192,7 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     get "/api/v1/submissions", params: { cohort_id: @cohort.id, user_id: @student.id }, headers: headers(outsider)
     assert_response :forbidden
     get "/api/v1/watch_progress/student/#{@student.id}/lesson_videos", params: { cohort_id: @cohort.id }, headers: headers(outsider)
-    assert_response :forbidden
+    assert_response :not_found
   end
 
   test "staff curriculum reads stay flat at 220 lessons" do

@@ -577,6 +577,22 @@ describe('CurriculumTab', () => {
     expect(reviewRows).toEqual(['curriculum-lesson-219'])
   })
 
+  it('shows a locked lesson without fetching its student content', async () => {
+    const lockedOutline = structuredClone(outline)
+    const lockedLesson = lockedOutline.modules.flatMap((module) => module.groups)
+      .flatMap((group) => group.lessons).find((lesson) => lesson.id === 218)!
+    lockedLesson.available = false
+    vi.mocked(api.getCourseOutline).mockResolvedValueOnce({ data: { outline: lockedOutline }, error: null })
+    const router = renderCurriculum()
+    await act(async () => root.render(<RouterProvider router={router} />))
+
+    const openButton = container.querySelector<HTMLButtonElement>('button[aria-label^="Open 218"]')!
+    await act(async () => openButton.click())
+
+    expect(api.getLesson).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('This lesson is currently locked')
+  })
+
   it('opens the lesson detail drawer with student-facing content, all attempts, feedback, and grade links', async () => {
     const router = renderCurriculum('/admin/cohorts/1/students/3/curriculum?q=%23218&status=redo')
     await act(async () => root.render(<RouterProvider router={router} />))
