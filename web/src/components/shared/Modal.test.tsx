@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, StrictMode, useState } from 'react'
+import { act, StrictMode, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Modal } from './Modal'
@@ -17,9 +17,17 @@ function Harness() {
   )
 }
 
-function FocusHarness({ showOpener = true, openExternally = false, openTogether = false }) {
+function FocusHarness({ showOpener = true, openExternally = false, openTogether = false, expirePointerDuringLayout }: {
+  showOpener?: boolean
+  openExternally?: boolean
+  openTogether?: boolean
+  expirePointerDuringLayout?: () => void
+}) {
   const [open, setOpen] = useState(false)
   const [nested, setNested] = useState(false)
+  useLayoutEffect(() => {
+    if (open) expirePointerDuringLayout?.()
+  }, [open, expirePointerDuringLayout])
   return (
     <>
       {showOpener && <button id="focus-opener" onClick={() => {
@@ -216,6 +224,35 @@ describe('Modal', () => {
     const unrelated = container.querySelector<HTMLButtonElement>('#unrelated')!
     click(unrelated)
     act(() => vi.runOnlyPendingTimers())
+    act(() => root.render(<FocusHarness openExternally />))
+    act(() => vi.runOnlyPendingTimers())
+    act(() => root.render(<FocusHarness />))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('retains the pointer opener if the activation expires before passive effects', () => {
+    act(() => root.render(<FocusHarness expirePointerDuringLayout={() => vi.advanceTimersByTime(0)} />))
+    const opener = container.querySelector<HTMLButtonElement>('#focus-opener')!
+    click(opener)
+    act(() => vi.runOnlyPendingTimers())
+    pressKey(container.querySelector<HTMLButtonElement>('[aria-label="Close First"]')!, 'Escape')
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('discards an unrelated pointer before a non-click keyboard opener', () => {
+    act(() => root.render(<FocusHarness />))
+    click(container.querySelector<HTMLButtonElement>('#unrelated')!)
+    document.addEventListener('keydown', () => root.render(<FocusHarness openExternally />), { once: true })
+    pressKey(document.body, 'F2')
+    act(() => vi.runOnlyPendingTimers())
+    act(() => root.render(<FocusHarness />))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('drops an unrelated pointer before a later programmatic opener even with timers pending', async () => {
+    act(() => root.render(<FocusHarness />))
+    click(container.querySelector<HTMLButtonElement>('#unrelated')!)
+    await Promise.resolve()
     act(() => root.render(<FocusHarness openExternally />))
     act(() => vi.runOnlyPendingTimers())
     act(() => root.render(<FocusHarness />))

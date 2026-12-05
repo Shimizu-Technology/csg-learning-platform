@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { X } from 'lucide-react'
 import { lockBodyScroll } from '../../lib/bodyScrollLock'
 import { IconButton } from '../ui/Button'
@@ -19,11 +19,24 @@ interface ModalProps {
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 const MODAL_SELECTOR = '[data-app-modal]'
 
-let pointerActivation: { opener: HTMLElement; focused: Element | null } | null = null
+interface PointerActivation {
+  event: MouseEvent
+  opener: HTMLElement
+  focused: Element | null
+}
+
+let pointerActivation: PointerActivation | null = null
+
+function expirePointerActivation(activation: PointerActivation) {
+  if (pointerActivation === activation) pointerActivation = null
+}
 
 // Listen before React handles the click, including for modals mounted by that
 // click. WebKit may leave focus where it was when a pointer activates a button.
 if (typeof document !== 'undefined') {
+  const clearPointerActivation = () => { pointerActivation = null }
+  document.addEventListener('keydown', clearPointerActivation, true)
+  document.addEventListener('pointerdown', clearPointerActivation, true)
   document.addEventListener('click', (event) => {
     pointerActivation = null
     if (event.detail === 0 || event.button !== 0 || !(event.target instanceof Element)) return
@@ -34,14 +47,18 @@ if (typeof document !== 'undefined') {
     const topDialog = Array.from(document.querySelectorAll(MODAL_SELECTOR)).at(-1)
     if (topDialog && !topDialog.contains(opener)) return
 
-    const activation = { opener, focused: document.activeElement }
+    const activation = { event, opener, focused: document.activeElement }
     pointerActivation = activation
-    // A discrete click can commit after dispatch. Expire the candidate before
-    // a later open can reuse it. Keyboard clicks also clear it above.
-    window.setTimeout(() => {
-      if (pointerActivation === activation) pointerActivation = null
-    }, 0)
+    // Fallback if the click never reaches the document's bubble listener.
+    window.setTimeout(() => expirePointerActivation(activation), 0)
   }, true)
+  document.addEventListener('click', (event) => {
+    const activation = pointerActivation
+    if (activation?.event !== event) return
+    // React has handled the discrete click by this point. Let its opening
+    // commit capture focus first, then discard the candidate.
+    queueMicrotask(() => expirePointerActivation(activation))
+  })
 }
 
 /** Longest exit animation plus a margin; the ghost is removed by then even if animationend never fires. */
@@ -112,6 +129,7 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
     }
   }, [])
   const dialogRef = useRef<HTMLDivElement>(null)
+  const openingFocus = useRef<{ dialog: HTMLDivElement | null; focusedAtOpen: Element | null; opener: HTMLElement | null } | null>(null)
   const onCloseRef = useRef(onClose)
   const titleId = useId()
   const subtitleId = useId()
@@ -120,8 +138,11 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
     onCloseRef.current = onClose
   }, [onClose])
 
-  useEffect(() => {
-    if (!open) return
+  useLayoutEffect(() => {
+    if (!open) {
+      openingFocus.current = null
+      return
+    }
 
     const dialog = dialogRef.current
     const focusedAtOpen = document.activeElement
@@ -131,7 +152,14 @@ export function Modal({ open, onClose, title, subtitle, icon, children, footer, 
       dialog?.contains(focusedAtOpen)
     ) ? pointerActivation.opener : null
     const opener = pointerOpener ?? (focusedAtOpen instanceof HTMLElement ? focusedAtOpen : null)
+    // The pointer candidate can expire before passive effects are flushed.
+    openingFocus.current = { dialog, focusedAtOpen, opener }
+  }, [open])
 
+  useEffect(() => {
+    if (!open || !openingFocus.current) return
+
+    const { dialog, focusedAtOpen, opener } = openingFocus.current
     const releaseScrollLock = lockBodyScroll()
     const handleEsc = (e: KeyboardEvent) => {
       const openDialogs = Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR))
