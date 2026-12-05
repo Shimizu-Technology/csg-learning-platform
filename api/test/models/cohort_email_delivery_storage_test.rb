@@ -127,6 +127,26 @@ class CohortEmailDeliveryStorageTest < ActiveSupport::TestCase
     assert_equal [ nil, nil, nil ], fresh.values_at(:initial_notified_at, :pre_cutoff_notified_at, :at_cutoff_notified_at)
   end
 
+  test "opening an attention item preserves the caller's cohort saved changes" do
+    @cohort.update!(name: "Updated cohort")
+    changes = @cohort.saved_changes
+    assert_equal [ "Delivery storage cohort", "Updated cohort" ], changes.fetch("name")
+
+    CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "reapproval_required",
+      reason_code: "reapproval_required")
+
+    assert_equal changes, @cohort.saved_changes
+  end
+
+  test "attention items reject an occurrence in a different cohort in the same school" do
+    assert_rejects_other_cohort_reference(:occurrence, create_occurrence(create_same_school_cohort))
+  end
+
+  test "attention items reject a delivery in a different cohort in the same school" do
+    delivery = plan_delivery(occurrence: create_occurrence(create_same_school_cohort))
+    assert_rejects_other_cohort_reference(:recipient_delivery, delivery)
+  end
+
   test "attention references are same-school and history targets and resolver are restricted" do
     other = create_cohort("other-attention-storage")
     other_occurrence = create_occurrence(other)
@@ -166,6 +186,27 @@ class CohortEmailDeliveryStorageTest < ActiveSupport::TestCase
   end
 
   private
+
+  def create_same_school_cohort
+    Cohort.create!(school_id: @cohort.school_id, curriculum: @cohort.curriculum,
+      name: "Other cohort in the school", start_date: Date.current)
+  end
+
+  def assert_rejects_other_cohort_reference(association, reference)
+    attributes = { cohort: @cohort, dedupe_key: "required_mail_failed", reason_code: "required_mail_failed" }
+    assert_no_difference("CohortEmailAttentionItem.count") do
+      from_helper = assert_raises(ActiveRecord::RecordInvalid) do
+        CohortEmailAttentionItem.create_or_find_open!(**attributes, "#{association}_id": reference.id)
+      end
+      from_create = assert_raises(ActiveRecord::RecordInvalid) do
+        CohortEmailAttentionItem.create!(**attributes, school_id: @cohort.school_id, association => reference)
+      end
+
+      [ from_helper, from_create ].each do |error|
+        assert_includes error.record.errors[association], "must belong to the attention item's cohort"
+      end
+    end
+  end
 
   def plan_delivery(occurrence: @occurrence, **attributes)
     key_ring = CohortEmails::RecipientKey.new({ current: "v1", keys: { v1: "ab" * 32 } }.to_json)
