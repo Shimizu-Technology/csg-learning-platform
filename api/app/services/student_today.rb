@@ -138,9 +138,11 @@ class StudentToday
   end
 
   def pace_json
-    return nil unless program_active?
+    return nil if library? || @read_only
+    return @progress.pace_summary if program_active?
+    return @progress.pace_summary(require_target: true) if @progress.plan && !@progress.plan.learner_pace?
 
-    @progress.pace_summary
+    nil
   end
 
   # The agreed plan: the saved, active learning plan the learner already sees,

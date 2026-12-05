@@ -84,6 +84,8 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   };
 
   const paceChosen = pace?.plan_source === 'learner_pace' && pace.weeks != null;
+  const behind = !paceChosen && today.pace?.behind ? today.pace.weeks_behind : 0;
+  const behindLine = behind > 0 ? `You’re about ${behind} ${behind === 1 ? 'week' : 'weeks'} behind.` : null;
   const [showAllCatchUp, setShowAllCatchUp] = useState(false);
   const [showAllQuestions, setShowAllQuestions] = useState(false);
   const needsYouItems = today.needs_you?.items ?? [];
@@ -200,9 +202,9 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
             </View>
             <View style={styles.flex}>
               <View style={styles.badgeRow}>
-                {next.status === 'redo' ? (
-                  <Badge label="Redo requested" tone="warning" />
-                ) : (
+                {next.status === 'redo' && <Badge label="Redo requested" tone="warning" />}
+                {behindLine && !catchUp && <Badge label={behindLine} tone="warning" />}
+                {next.status !== 'redo' && !(behindLine && !catchUp) && (
                   <Text style={styles.heroKicker}>
                     {[next.module_name, next.week ? `Week ${next.week}` : null].filter(Boolean).join(' · ') || 'Next lesson'}
                   </Text>
@@ -253,6 +255,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
       {catchUp && (
         <LearningCard>
           <SectionHeading title={catchUp.title || 'Catch-up plan'} />
+          {behindLine && <Badge label={behindLine} tone="warning" />}
           <Text style={styles.meta}>
             {catchUp.remaining_count} {catchUp.remaining_count === 1 ? 'lesson' : 'lessons'} left
             {catchUp.target_date ? ` · target ${formatCourseDate(catchUp.target_date, { withYear: false, weekday: true })}` : ''}
@@ -535,7 +538,7 @@ const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({
   rowHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   cardHeadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   heroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  badgeRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 4 },
   heroKicker: { color: c.text.muted, fontFamily: fonts.semibold, fontSize: 12 },
   heroTitle: { color: c.text.strong, fontFamily: fonts.extraBold, fontSize: 19, lineHeight: 25, letterSpacing: -0.3 },
   body: { color: c.text.body, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 },

@@ -174,3 +174,42 @@ test('Today hides submission deadline when self-paced lesson has no window or wi
   const closedScreen = withQuery(<StudentTodayV2 dashboard={closed} githubApp={false} refresh={jest.fn()} />);
   expect(closedScreen.queryByText(/Submission deadline:/)).toBeNull();
 });
+
+test('Today shows the behind line for a self-paced learner on a staff-set plan when behind and hides it when on track', () => {
+  const plan = {
+    title: 'Staff catch-up plan',
+    target_date: '2026-12-15',
+    agreed_at: '2026-11-18T00:00:00Z',
+    agreed_by: { id: 10, full_name: 'Teacher' },
+    remaining_count: 1,
+    items: [{ lesson_id: 42, title: 'Variables', kind: 'exercise', due_on: '2026-11-24', available: true, status: 'open' }],
+  };
+  const behindDashboard = {
+    cohort: { id: 3 },
+    student_today: {
+      mode: 'self_paced',
+      next_lesson: { id: 42, title: 'Variables', module_name: 'Foundations', week: null, status: 'open' },
+      pace: { behind: true, weeks_behind: 1, overdue_count: 1 },
+      catch_up_plan: plan,
+      needs_you: { items: [], count: 0 },
+      waiting: { items: [], count: 0 },
+    },
+  } as unknown as StudentDashboard;
+  const behindScreen = withQuery(<StudentTodayV2 dashboard={behindDashboard} githubApp={false} refresh={jest.fn()} />);
+  expect(behindScreen.getAllByText('You’re about 1 week behind.')).toHaveLength(1);
+  behindScreen.unmount();
+
+  const onTrackDashboard = {
+    cohort: { id: 3 },
+    student_today: {
+      mode: 'self_paced',
+      next_lesson: { id: 42, title: 'Variables', module_name: 'Foundations', week: null, status: 'open' },
+      pace: { behind: false, weeks_behind: 0, overdue_count: 0 },
+      catch_up_plan: plan,
+      needs_you: { items: [], count: 0 },
+      waiting: { items: [], count: 0 },
+    },
+  } as unknown as StudentDashboard;
+  const onTrackScreen = withQuery(<StudentTodayV2 dashboard={onTrackDashboard} githubApp={false} refresh={jest.fn()} />);
+  expect(onTrackScreen.queryByText(/behind/i)).toBeNull();
+});

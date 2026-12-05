@@ -391,7 +391,9 @@ class LearnerProgress
     return @pace = nil if @cohort.alumni? || !@enrollment.active?
     # A chosen pace stays the measure after staff turn pace off for the cohort
     # (StudentToday keeps showing it read-only); release goes back to the calendar.
-    return @pace = milestone_pace if @cohort.personal_pace? || @plan&.learner_pace?
+    # A self-paced learner with an active staff-set plan is also measured against
+    # its milestones so Today and staff Students agree.
+    return @pace = milestone_pace if @cohort.personal_pace? || @plan&.learner_pace? || (@cohort.self_paced? && @plan)
     return @pace = nil if @cohort.self_paced?
 
     week_start = @today.beginning_of_week(:monday)

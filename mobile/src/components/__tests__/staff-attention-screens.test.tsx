@@ -25,7 +25,7 @@ it('Today removes attention rows and summary counts when selecting the empty coh
   expect(demoStaffDashboardForCohort(4).attention?.summary).toMatchObject({ student_count: 3, checked_enrollment_count: 3, ungraded_count: 3, redo_count: 1 });
   mockCohortId = 5;
   screen.rerender(<TodayScreen />);
-  await waitFor(() => expect(screen.getByText('Everyone’s on track')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('No one needs follow-up right now')).toBeTruthy());
   expect(screen.queryByText('1 help request awaiting a staff response')).toBeNull();
   expect(demoStaffDashboardForCohort(5).attention?.summary).toEqual({ student_count: 0, checked_enrollment_count: 0, ungraded_count: 0, redo_count: 0, reason_counts: {} });
 });
@@ -38,7 +38,7 @@ it('cohort home renders demo reasons and opens the existing help request with en
   expect(demoStaffDashboardForCohort(4).attention?.students[0].reasons?.[0].source_ids).toEqual([41]);
   mockCohortId = 5;
   screen.rerender(<CohortHomeScreen />);
-  await waitFor(() => expect(screen.getByText('Everyone’s on track')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('No one needs follow-up right now')).toBeTruthy());
   expect(screen.queryByText('1 help request awaiting a staff response')).toBeNull();
 });
 

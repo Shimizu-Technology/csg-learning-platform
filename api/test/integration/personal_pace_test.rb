@@ -55,14 +55,79 @@ class PersonalPaceTest < ActionDispatch::IntegrationTest
     fetch_today
     choose(4)
     travel_to NOW + 8.days
-    personal_pace = fetch_today.fetch("personal_pace")
+    today = fetch_today
+    personal_pace = today.fetch("personal_pace")
     assert_equal "behind", personal_pace.fetch("status")
+    assert_nil today["pace"], "chosen-pace Today keeps its behind state on personal_pace"
 
     get "/api/v1/dashboard", params: { include_student_pace: "true" }, headers: headers(@teacher)
     assert_response :success
     roster_pace = response.parsed_body.dig("dashboard", "student_paces", @enrollment.id.to_s)
     overdue_lessons = personal_pace.fetch("milestones").select { |milestone| milestone["status"] == "behind" }.sum { |milestone| milestone.fetch("total") }
     assert_equal({ "behind" => true, "weeks_behind" => personal_pace.fetch("weeks_behind"), "overdue_count" => overdue_lessons }, roster_pace)
+  end
+
+  test "self-paced learner on a staff-set plan agrees with staff Students when behind, on track, or without targets" do
+    [ [ 6, 3, 4 ], nil ].each do |pace_weeks|
+      @cohort.update!(course_delivery: :self_paced, learner_pace_weeks: pace_weeks)
+      @enrollment.reload.learning_plan&.destroy!
+      @enrollment.reload
+      travel_to NOW
+      fetch_today
+
+      # On track: milestones are in the future.
+      put "/api/v1/enrollments/#{@enrollment.id}/learning_plan", headers: headers(@teacher), as: :json, params: {
+        learning_plan: {
+          active: true,
+          title: "Staff catch-up plan",
+          target_date: "2026-12-15",
+          milestones: [
+            { title: "Week 1", due_on: "2026-11-24", lesson_ids: @lessons.first(3).map(&:id) },
+            { title: "Week 2", due_on: "2026-12-01", lesson_ids: @lessons[3..5].map(&:id) }
+          ],
+          lesson_overrides: []
+        }
+      }
+      assert_response :success
+
+      on_track = fetch_today
+      assert_equal "self_paced", on_track.fetch("mode")
+      assert_equal({ "behind" => false, "weeks_behind" => 0, "overdue_count" => 0 }, on_track.fetch("pace"))
+      get "/api/v1/dashboard", params: { include_student_pace: "true" }, headers: headers(@teacher)
+      assert_response :success
+      assert_equal on_track.fetch("pace"), response.parsed_body.dig("dashboard", "student_paces", @enrollment.id.to_s)
+
+      # Behind: Week 1 milestone has passed with 3 unfinished lessons.
+      travel_to NOW + 8.days
+      behind_today = fetch_today
+      assert_equal({ "behind" => true, "weeks_behind" => 1, "overdue_count" => 3 }, behind_today.fetch("pace"))
+      assert_equal "Staff catch-up plan", behind_today.dig("catch_up_plan", "title")
+      get "/api/v1/dashboard", params: { include_student_pace: "true" }, headers: headers(@teacher)
+      assert_response :success
+      assert_equal behind_today.fetch("pace"), response.parsed_body.dig("dashboard", "student_paces", @enrollment.id.to_s)
+
+      # Paused enrollment: read-only has no pace.
+      @enrollment.update!(status: :paused, paused_at: Time.current)
+      assert_nil fetch_today["pace"]
+      @enrollment.update!(status: :active, paused_at: nil)
+
+      # Plan with no milestones (no target): behaves as before (nil).
+      put "/api/v1/enrollments/#{@enrollment.id}/learning_plan", headers: headers(@teacher), as: :json, params: {
+        learning_plan: {
+          lock_version: @enrollment.learning_plan.reload.lock_version,
+          active: true,
+          title: "Exceptions only",
+          target_date: nil,
+          milestones: [],
+          lesson_overrides: [ { lesson_id: @lessons.first.id, required: false, reason: "Optional for learner" } ]
+        }
+      }
+      assert_response :success
+      assert_nil fetch_today["pace"]
+      get "/api/v1/dashboard", params: { include_student_pace: "true" }, headers: headers(@teacher)
+      assert_response :success
+      assert_nil response.parsed_body.dig("dashboard", "student_paces", @enrollment.id.to_s)
+    end
   end
 
   test "the staff roster agrees with Today on a staff-set personal plan" do
