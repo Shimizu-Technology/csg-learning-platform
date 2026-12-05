@@ -15,7 +15,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ContentBlockRenderer } from '../../../components/shared/ContentBlockRenderer'
 import { FeedbackBody } from '../../../components/shared/FeedbackBody'
@@ -109,7 +109,7 @@ export function StudentCurriculumLessonDrawer({
   const lessonId = row?.id ?? null
   const available = row?.available ?? false
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!lessonId || !dialog) return
 
