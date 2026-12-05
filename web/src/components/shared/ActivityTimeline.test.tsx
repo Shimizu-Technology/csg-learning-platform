@@ -36,6 +36,15 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove() })
 
 describe('ActivityTimeline', () => {
+  it('leads staff submission activity with the lesson from the scoped work list', async () => {
+    const submissions = [{ id: 800, lesson_id: 218, lesson_title: 'Seedling inventory', content_block_title: 'Practice', num_submissions: 2 }]
+    await act(async () => root.render(<MemoryRouter><ActivityTimeline userId={20} cohortId={4} submissions={submissions} /></MemoryRouter>))
+    const first = container.querySelector('li')!
+    expect(first.querySelector('p')?.textContent).toBe('218 · Seedling inventory')
+    expect(first.textContent).toContain('Practice · Attempt 2 · Submitted work')
+    expect(first.querySelector('a')?.getAttribute('href')).toContain('/admin/submissions/800')
+  })
+
   it('labels both grade export events in account history', async () => {
     getActivityEvents.mockResolvedValue({ data: {
       activity_events: ['grade_progress_exported', 'grade_progress_exported_with_former_learners'].map((event_type, index) => ({

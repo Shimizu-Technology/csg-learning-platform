@@ -84,6 +84,29 @@ describe('student submission cohort context', () => {
     expect(container.textContent).not.toContain('Work from cohort A')
   })
 
+  it('leads work and connected activity with the numbered lesson and only links to clear active filters', async () => {
+    const router = createMemoryRouter([{ path: '/admin/cohorts/:cohortId/students/:id/:tab', element: <StudentWorkspace /> }], {
+      initialEntries: ['/admin/cohorts/1/students/6/overview'],
+    })
+    const workPath = '/admin/cohorts/1/students/6/work'
+    const row = () => container.querySelector('a[href*="/submissions/21"]')!
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(row().querySelector('p')?.textContent).toBe('4 · Shared lesson')
+    expect(row().textContent).toContain('Work from cohort A · Attempt 1 · Waiting for review')
+
+    await act(async () => router.navigate(workPath))
+    expect(row().querySelector('p')?.textContent).toBe('4 · Shared lesson')
+    expect(row().textContent).toContain('Work from cohort A · Attempt 1')
+    expect([...container.querySelectorAll('a')].some((link) => link.textContent === 'All submitted work')).toBe(false)
+
+    await act(async () => router.navigate(`${workPath}?filter=redo`))
+    expect(container.textContent).toContain('No matching work')
+    const clear = [...container.querySelectorAll('a')].find((link) => link.textContent === 'All submitted work')!
+    expect(clear.getAttribute('href')).toBe(workPath)
+    await act(async () => clear.click())
+    expect(row()).toBeTruthy()
+  })
+
   it('counts only current attempts while keeping older work in history', async () => {
     vi.mocked(api.getStudentProgress).mockResolvedValue({ data: { ...progress, status: { ...progress.status!, ungraded_count: 0, next_review_submission_id: null } }, error: null })
     vi.mocked(api.getSubmissions).mockResolvedValue({ data: { submissions: [
