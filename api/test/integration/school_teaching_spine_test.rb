@@ -199,6 +199,101 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a frozen lesson before nominal start allows learner writes, video, help and search" do
+    today = Date.new(2027, 3, 16)
+    freeze_before_nominal_start(today)
+    headers = auth(@other_student, @other.slug)
+    reading = @foreign_lesson.content_blocks.sole
+    video = @foreign_lesson.content_blocks.create!(block_type: :video, title: "Video")
+    video.update!(s3_video_key: "content_videos/block_#{video.id}/20270316150000_demo.mp4")
+    exercise = @foreign_lesson.content_blocks.create!(block_type: :exercise, title: "Exercise",
+      filename: "solution.rb", submission_type: :text_submission)
+    checkpoint = @foreign_lesson.content_blocks.create!(block_type: :checkpoint, title: "Check")
+    check = checkpoint.create_knowledge_check!(prompt: "What starts a Ruby method?", options: %w[def fn], correct_option: 0,
+      explanation: "Ruby methods start with def.")
+
+    travel_to Time.utc(2027, 3, 16, 15) do
+      cohort = { cohort_id: @foreign.id }
+      get "/api/v1/modules/#{@foreign_mod.id}", params: cohort, headers: headers
+      assert_response :ok
+
+      patch "/api/v1/progress", params: cohort.merge(content_block_id: reading.id, status: "completed"), headers: headers, as: :json
+      assert_response :ok
+      assert @foreign_enrollment.progresses.find_by!(content_block: reading).completed?
+
+      post "/api/v1/submissions", params: cohort.merge(content_block_id: exercise.id, text: "def solution; end"), headers: headers, as: :json
+      assert_response :created
+
+      post "/api/v1/knowledge_checks/#{check.id}/attempts", params: cohort.merge(selected_option: 0), headers: headers, as: :json
+      assert_response :created
+
+      stream_url = "https://storage.example.test/video"
+      S3Service.stub(:configured?, true) do
+        S3Service.stub(:generate_presigned_url, stream_url) do
+          get "/api/v1/content_blocks/#{video.id}/video_stream", params: cohort, headers: headers
+          assert_response :ok
+          assert_equal stream_url, response.parsed_body.fetch("stream_url")
+        end
+      end
+
+      post "/api/v1/help_requests", headers: headers, as: :json, params: {
+        help_request: cohort.merge(context_type: "lesson", context_id: @foreign_lesson.id, category: "concept", message: "How does this work?")
+      }
+      assert_response :created
+
+      get "/api/v1/search", params: { q: @foreign_mod.name }, headers: headers
+      assert_response :ok
+      group = response.parsed_body.fetch("groups").find { |entry| entry["type"] == "module" }
+      assert_equal [ @foreign_mod.id.to_s ], group.fetch("results").pluck("id")
+    end
+  end
+
+  test "learner activity links to frozen lessons and batch loads their release facts" do
+    today = Date.new(2027, 3, 16)
+    frozen = freeze_before_nominal_start(today)
+    headers = auth(@other_student, @other.slug)
+    record_event = lambda do |lesson|
+      ActivityEvent.record!(event_type: "video_started", actor: @other_student, cohort: @foreign, record: lesson.content_blocks.sole)
+    end
+    record_event.call(@foreign_lesson)
+    measure = lambda do |expected_lessons|
+      queries = capture_queries { get "/api/v1/activity_events", headers: headers }
+      assert_response :ok
+      assert_equal expected_lessons.map(&:id).sort, response.parsed_body.fetch("activity_events").map { |event| event.dig("destination", "lesson_id") }.sort
+      queries.count { |sql| sql.include?('FROM "cohort_learning_date_adjustments"') }
+    end
+
+    travel_to Time.utc(2027, 3, 16, 15) do
+      assert_equal 1, measure.call([ @foreign_lesson ])
+      added = 4.times.map do |index|
+        lesson = @foreign_mod.lessons.create!(title: "Frozen lesson #{index}")
+        publish_release(@foreign, CohortLearningDateAdjustment.lesson_key(lesson.id), today + 2, today, frozen_at: frozen.frozen_at)
+        lesson.content_blocks.create!(block_type: :video, title: "Video #{index}")
+        record_event.call(lesson)
+        lesson
+      end
+      assert_equal 1, measure.call([ @foreign_lesson, *added ])
+    end
+  end
+
+  test "Student View opens a frozen lesson when the first lesson shares its release day and is locked" do
+    today = Date.new(2027, 3, 16)
+    @foreign.update!(start_date: today + 2, status: :active)
+    @foreign_enrollment.module_assignments.sole.update!(unlocked: false)
+    frozen_lesson = @foreign_mod.lessons.create!(title: "Previously open", position: @foreign_lesson.position + 1,
+      release_day: @foreign_lesson.release_day)
+    publish_release(@foreign, CohortLearningDateAdjustment.lesson_key(frozen_lesson.id), today + 2, today, frozen_at: Time.utc(2027, 3, 16, 5))
+
+    travel_to Time.utc(2027, 3, 16, 15) do
+      get "#{path(@foreign)}/student_view", headers: auth(@other_teacher, @other.slug)
+      assert_response :ok
+      mod = response.parsed_body.dig("student_view", "modules").sole
+      assert_equal today.iso8601, mod.fetch("module_start_date")
+      assert mod.fetch("available")
+      assert_equal [ [ @foreign_lesson.id, false ], [ frozen_lesson.id, true ] ], mod.fetch("lessons").pluck("id", "available")
+    end
+  end
+
   test "daily tick claims and sends only on the effective school day while the switch is off" do
     nominal = Date.new(2027, 3, 16)
     @foreign.update!(start_date: nominal, status: :active)
@@ -238,11 +333,12 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "staff preview, student progress and Learn keep school lookups flat as content grows" do
+  test "staff preview, student progress, outline and Learn batch school and published dates as content grows" do
     start_date = Date.new(2026, 7, 6)
     @foreign.update!(start_date: start_date)
     @foreign_enrollment.module_assignments.sole.update!(unlocked: false)
-    @foreign_enrollment.lesson_assignments.create!(lesson: @foreign_lesson, unlocked: true)
+    SchoolSetting.create!(school_id: @other.id, features: { "learning_skip_dates" => true })
+    publish_release(@foreign, CohortLearningDateAdjustment.lesson_key(@foreign_lesson.id), start_date, start_date + 1)
     staff_headers = auth(@other_teacher, @other.slug)
     learner_headers = auth(@other_student, @other.slug)
 
@@ -250,7 +346,8 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
       endpoints = [
         [ "#{path(@foreign)}/student_view", staff_headers, "student_view" ],
         [ "/api/v1/progress/student/#{@other_student.id}", staff_headers, nil ],
-        [ "/api/v1/course_outline", learner_headers, "outline" ]
+        [ "/api/v1/course_outline", learner_headers, "outline" ],
+        [ "/api/v1/dashboard", learner_headers, "dashboard" ]
       ]
       measure = lambda do |expected_modules|
         endpoints.map do |url, headers, root|
@@ -258,16 +355,21 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
           assert_response :ok
           body = root ? response.parsed_body.fetch(root) : response.parsed_body
           assert_equal expected_modules, body.fetch("modules").size
-          queries.count { |sql| sql.include?('FROM "schools"') }
+          school_queries = queries.count { |sql| sql.include?('FROM "schools"') }
+          adjustment_queries = queries.count { |sql| sql.include?('FROM "cohort_learning_date_adjustments"') }
+          assert_operator adjustment_queries, :>, 0
+          [ school_queries, adjustment_queries ]
         end
       end
       before = measure.call(1)
       3.times do |index|
         mod = @foreign.curriculum.modules.create!(name: "Extra module #{index}", position: index + 1)
         @foreign_enrollment.module_assignments.create!(curriculum_module: mod, unlocked: false)
-        lesson = mod.lessons.create!(title: "Extra lesson #{index}")
-        lesson.content_blocks.create!(block_type: :text, body: "Extra reading")
-        @foreign_enrollment.lesson_assignments.create!(lesson: lesson, unlocked: true)
+        3.times do |lesson_index|
+          lesson = mod.lessons.create!(title: "Extra lesson #{index}-#{lesson_index}", position: lesson_index)
+          lesson.content_blocks.create!(block_type: :text, body: "Extra reading")
+          publish_release(@foreign, CohortLearningDateAdjustment.lesson_key(lesson.id), start_date, start_date + 1)
+        end
       end
       assert_equal before, measure.call(4)
     end
@@ -286,7 +388,7 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
       get "#{path(@foreign)}/student_view", headers: headers
       assert_response :ok
       mod = response.parsed_body.dig("student_view", "modules", 0)
-      assert_equal true, mod["available"]
+      assert_equal false, mod["available"]
       assert_equal [ false, 0, 1 ], [ mod.dig("lessons", 0, "available"), mod["visible_lessons_count"], mod["locked_lessons_count"] ]
       assert_equal false, response.parsed_body.dig("student_view", "modules", 1, "available")
     end
@@ -839,6 +941,12 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     controller.remove_method(:with_school_membership_lock)
   end
 
+  def freeze_before_nominal_start(today)
+    @foreign.update!(start_date: today + 2, status: :active)
+    @foreign_enrollment.module_assignments.sole.update!(unlocked: false)
+    publish_release(@foreign, CohortLearningDateAdjustment.lesson_key(@foreign_lesson.id), today + 2, today, frozen_at: Time.utc(2027, 3, 16, 5))
+  end
+
   def publish_release(cohort, key, nominal, effective, frozen_at: nil)
     CohortLearningDateAdjustment.create!(cohort: cohort, school_id: cohort.school_id, schedule_item_key: key,
       nominal_value: nominal.iso8601, effective_value: effective.iso8601, frozen_at: frozen_at)
@@ -857,6 +965,10 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
     assert_equal available, @foreign_lesson.available?(@foreign, assignment)
     get "/api/v1/lessons/#{@foreign_lesson.id}", params: { cohort_id: @foreign.id }, headers: headers
     assert_response(available ? :ok : :forbidden)
+    get "/api/v1/dashboard", params: { cohort_id: @foreign.id }, headers: headers
+    assert_response :ok
+    mod = response.parsed_body.dig("dashboard", "modules").sole
+    assert_equal [ available, available ], mod.values_at("available", "unlocked")
     get "/api/v1/course_outline", params: { cohort_id: @foreign.id }, headers: headers
     assert_response :ok
     group = response.parsed_body.dig("outline", "modules", 0, "groups", 0)
@@ -874,6 +986,12 @@ class SchoolTeachingSpineTest < ActionDispatch::IntegrationTest
       LessonReadAccess.lookup(@other_student, @foreign_lesson.id, cohort_id: @foreign.id, context: context)
     end
     assert_equal available, access.allowed?
+
+    by_user = LessonReadAccess.check_users([ @other_student ], @foreign_lesson, cohort_id: @foreign.id, contexts: { @other_student.id => context })
+    assert_equal available, by_user.fetch(@other_student.id).allowed?
+    by_cohort = LessonReadAccess.check_cohorts(@other_student, { @foreign.id => [ @foreign_lesson ] }, context: context)
+    assert_equal available, by_cohort.fetch([ @foreign_lesson.id, @foreign.id ]).allowed?
+
     assert_equal 2, lookup_sql.count { |entry| entry[:name] == "LessonReadAccess" }
     assert_empty lookup_sql.reject { |entry| [ "LessonReadAccess", "School Load" ].include?(entry[:name]) }
     content_sql = lookup_sql.select { |entry| entry[:name] == "LessonReadAccess" }.pluck(:sql)

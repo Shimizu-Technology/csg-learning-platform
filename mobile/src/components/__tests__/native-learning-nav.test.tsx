@@ -122,6 +122,22 @@ test('Learn search shows matching lesson breadcrumbs/status and locked matches, 
   fireEvent.press(screen.getByRole('button', { name: 'Open Module 9' }));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/module/[id]', params: { id: String(moduleFixture.id), cohort_id: '9' } });
 });
+test('Learn only opens modules that the effective release has made available', async () => {
+  dashboard.mockResolvedValue({ dashboard: {
+    ...demoDashboard,
+    modules: [
+      { ...moduleFixture, name: 'Holiday-shifted module', available: false, unlocked: false, lessons: [lockedLesson] },
+      { ...moduleFixture, id: 91, name: 'Released module', available: true, unlocked: true, lessons: [openLesson] },
+    ],
+  } });
+  const screen = mount(<LearnScreen />);
+  await screen.findByText('Holiday-shifted module');
+  expect(screen.queryByRole('button', { name: 'Open Holiday-shifted module' })).toBeNull();
+  fireEvent.press(screen.getByText('Holiday-shifted module'));
+  expect(mockPush).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByRole('button', { name: 'Open Released module' }));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/module/[id]', params: { id: '91', cohort_id: '4' } });
+});
 test('Student Health scopes submissions by resolved cohort and carries it into review and activity', async () => {
   session(true); mockParams = { id: String(progress.user.id) };
   submissions.mockImplementation(async ({ cohort_id }) => ({ submissions: cohort_id === 4 ? [{ id: 800, user_id: progress.user.id, content_block_id: 700, content_block_title: 'Arrays exercise', lesson_title: 'Arrays', grade: null, num_submissions: 1 }] : [{ id: 999, content_block_id: 700, content_block_title: 'Other enrollment work', grade: null, num_submissions: 1 }] }));

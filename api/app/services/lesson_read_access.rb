@@ -74,10 +74,9 @@ class LessonReadAccess
     loaded.each_value.flat_map { |enrollments| enrollments.flat_map(&:module_assignments) }
       .select { |assignment| assignment.module_id == lesson.module_id }
       .each { |assignment| assignment.association(:curriculum_module).target = lesson.curriculum_module }
-    lesson_key = CohortLearningDateAdjustment.lesson_key(lesson.id)
     pending.each do |user_id, check|
       enrollment = loaded[user_id]&.first
-      release_dates_by_cohort = enrollment ? { enrollment.cohort_id => { lesson_key => enrollment[:effective_release_date] } } : {}
+      release_dates_by_cohort = enrollment ? { enrollment.cohort_id => CohortLearningDateLookup.single_lesson_release(lesson, enrollment[:effective_release_date]) } : {}
       results[user_id] = check.check(enrollments: { curriculum_id => enrollment }, release_dates_by_cohort: release_dates_by_cohort)
     end
     results
@@ -145,6 +144,7 @@ class LessonReadAccess
       zone ||= LearningCalendar.time_zone(school_id: enrollment[:school_id])
       on = Time.current.in_time_zone(zone).to_date
     end
+    release_dates ||= CohortLearningDateLookup.releases_for_cohort(enrollment.cohort)
     return false unless reachable?(enrollment, lesson, assignment, lesson_assignment, on: on, release_dates: release_dates)
 
     enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment, on: on, zone: zone, release_dates: release_dates)
@@ -341,7 +341,7 @@ class LessonReadAccess
       lesson_assignment = rows[:lesson_assignment]["id"] && build(LessonAssignment, rows[:lesson_assignment])
       lesson_assignment&.association(:enrollment)&.target = enrollment
       lesson_assignment&.association(:lesson)&.target = lesson
-      release_dates = { CohortLearningDateAdjustment.lesson_key(lesson.id) => rows[:effective_release_date] }
+      release_dates = CohortLearningDateLookup.single_lesson_release(lesson, rows[:effective_release_date])
       [ enrollment, assignment, lesson_assignment, release_dates ]
     end
 

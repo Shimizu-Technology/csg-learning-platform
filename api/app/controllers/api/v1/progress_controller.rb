@@ -159,8 +159,7 @@ module Api
         modules_by_id = modules.index_by(&:id)
         lesson_assignments_by_lesson_id = enrollment.checked_teaching_assignments(enrollment.lesson_assignments, context: current_school_context).index_by(&:lesson_id)
 
-        content = AssignedLearningContent.new(enrollment)
-        learner_progress = LearnerProgress.new(enrollment, content: content, school_features: scoped_school_features)
+        learner_progress = LearnerProgress.new(enrollment, school_features: scoped_school_features)
         # Staff see the entire curriculum, including this enrollment's retained
         # evidence from removed assignments and non-completion blocks. Learning
         # records from other enrollments remain separate.

@@ -198,17 +198,19 @@ class RecordSearch
       end
     end
     add("module", matched(mods, "name"), prepare: prepare_modules) do |r|
+      lessons = module_lessons.fetch(r.id, [])
+      lessons = lessons.select { |lesson| school_context.owns?(lesson) && lesson.curriculum_id == r.curriculum_id } if school_context
       enrollment = @enrollments.find do |e|
         next false unless e.cohort.curriculum_id == r.curriculum_id
 
         assignment = e.module_assignments.find { |a| a.module_id == r.id }
-        assigned = e.module_reachable_for_read?(assignment, on: @school_date) || e.lesson_assignments.any? { |a| a.lesson.module_id == r.id && !a.lesson.archived? && a.lesson.published? }
-        lessons = module_lessons.fetch(r.id, [])
-        assigned && (lessons.empty? || lessons.any? do |lesson|
+        next e.module_reachable_for_read?(assignment, on: @school_date) if lessons.empty?
+
+        lessons.any? do |lesson|
           check_deadline!
           lesson_assignment = e.lesson_assignments.find { |a| a.lesson_id == lesson.id }
           LessonReadAccess.readable?(e, lesson, assignment, lesson_assignment, on: @school_date, zone: @school_zone, release_dates: @release_dates.fetch(e.cohort_id, {}))
-        end)
+        end
       end unless viewer_staff?
       next unless viewer_staff? || enrollment
 

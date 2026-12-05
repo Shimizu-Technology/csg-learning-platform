@@ -62,7 +62,7 @@ class CohortLearningDateLookup
   # Release readers only need effective dates. Keep deadline and cause data
   # out of these reads, and scope even a mixed-school batch to each row's cohort.
   def self.releases_for_cohorts(cohorts)
-    ids = cohorts.reject { |cohort| cohort.school_id.nil? || cohort.self_paced? || cohort.personal_release? || cohort.alumni? }.map(&:id).uniq
+    ids = cohorts.compact.reject { |cohort| cohort.school_id.nil? || cohort.self_paced? || cohort.personal_release? || cohort.alumni? }.map(&:id).uniq
     return {} if ids.empty?
 
     scope = CohortLearningDateAdjustment.joins(:cohort).where(cohort_id: ids)
@@ -77,6 +77,12 @@ class CohortLearningDateLookup
 
   def self.releases_for_cohort(cohort)
     releases_for_cohorts([ cohort ]).fetch(cohort.id, {})
+  end
+
+  # Adapt the joined effective value (lesson override or slot fallback) to the
+  # same input shape as a cohort's batched release lookup.
+  def self.single_lesson_release(lesson, effective_value)
+    { CohortLearningDateAdjustment.lesson_key(lesson.id) => effective_value }
   end
 
   def self.release_keys(lesson)

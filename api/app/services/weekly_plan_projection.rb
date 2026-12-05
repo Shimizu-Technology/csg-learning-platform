@@ -23,11 +23,14 @@ class WeeklyPlanProjection
     @enrollment = enrollment
     enrollment.record_first_course_open! if @record_open
     @cohort = enrollment.cohort
-    progress = @given_progress if @given_progress&.enrollment&.id == enrollment.id
-    content = progress&.content || AssignedLearningContent.new(enrollment)
+    @progress = if @given_progress&.enrollment&.id == enrollment.id
+      @given_progress
+    else
+      LearnerProgress.new(enrollment, now: @now)
+    end
+    content = @progress.content
     @modules = content.modules
     @lessons = @modules.flat_map { |mod| content.lessons_for(mod).map { |lesson| [ mod, lesson ] } }
-    @progress = progress || LearnerProgress.new(enrollment, content: content, now: @now)
 
     @personal_plan = LearningPlanProjection.new(enrollment, progress: @progress).call if @progress.plan
 

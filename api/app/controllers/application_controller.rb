@@ -453,9 +453,14 @@ class ApplicationController < ActionController::API
   end
 
   def content_block_write_denial(enrollment, lesson, assignment, lesson_assignment)
-    return "Module is not accessible" unless assignment&.accessible?(enrollment.cohort) || lesson_assignment.present?
+    cohort = enrollment.cohort
+    today = LearningCalendar.today(school_id: cohort[:school_id])
+    release_dates = CohortLearningDateLookup.releases_for_cohort(cohort)
+    unless LessonReadAccess.reachable?(enrollment, lesson, assignment, lesson_assignment, on: today, release_dates: release_dates)
+      return "Module is not accessible"
+    end
 
-    "Lesson is not unlocked yet" unless lesson.available?(enrollment.cohort, assignment, lesson_assignment)
+    "Lesson is not unlocked yet" unless lesson.available?(cohort, assignment, lesson_assignment, on: today, release_dates: release_dates)
   end
 
   def authorize_submission_window_open!(content_block, enrollment: nil, fresh: false)

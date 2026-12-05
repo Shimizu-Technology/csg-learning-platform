@@ -77,8 +77,8 @@ module Api
         end
 
         cohort = enrollment.cohort
-        content = AssignedLearningContent.new(enrollment)
-        progress = LearnerProgress.new(enrollment, content: content)
+        progress = LearnerProgress.new(enrollment)
+        content = progress.content
         assignments_by_module_id = content.module_assignments
         overall = progress.overall
         latest_submissions = progress.latest_submissions.values
@@ -86,6 +86,7 @@ module Api
         modules_data = content.modules.map do |mod|
           assignment = assignments_by_module_id[mod.id]
           module_progress = progress.module_progress(mod)
+          available = module_progress.lessons.any?(&:available)
 
           {
             id: mod.id,
@@ -97,8 +98,8 @@ module Api
             progress_percentage: module_progress.progress_percentage,
             **progress.module_lesson_counts(mod),
             assigned: assignment.present?,
-            unlocked: enrollment.module_reachable_for_read?(assignment, on: progress.today) || false,
-            available: module_progress.lessons.any?(&:available),
+            unlocked: available,
+            available: available,
             unlock_date: assignment&.next_unlock_date(cohort, release_dates: progress.release_dates),
             lessons: module_progress.lessons.map { |entry|
               l = entry.lesson
