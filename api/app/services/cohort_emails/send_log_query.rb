@@ -2,6 +2,7 @@ module CohortEmails
   class SendLogQuery
     DEFAULT_LIMIT = 25
     MAX_LIMIT = 50
+    FEEDBACK_LABELS = { 1 => "bounced", 2 => "complained" }.freeze
     CURSOR_PURPOSE = "cohort-email-history".freeze
 
     class InvalidPage < StandardError; end
@@ -31,8 +32,10 @@ module CohortEmails
       "no_eligible_tick" => "No eligible send window was available before the deadline.",
       "cutoff_expired" => "The send deadline passed.",
       "cutoff_expired_after_attempt" => "The send deadline passed after an attempt.",
-      "replay_deadline_expired" => "Acceptance is unconfirmed and the retry deadline passed.",
-      "timeout_quarantined" => "The send attempt timed out. Acceptance is unconfirmed and retries have stopped.",
+      "replay_deadline_expired" => "The retry deadline passed.",
+      "provider_rejected" => "The email provider rejected the send.",
+      "idempotency_payload_mismatch" => "The provider reported a request conflict. Acceptance is unconfirmed and retries have stopped.",
+      "timeout_quarantined" => "Acceptance is unconfirmed and retries have stopped.",
       "reapproval_after_ambiguous_attempt" => "The schedule changed before acceptance could be confirmed. Retries have stopped.",
       "schedule_entry_removed" => "The schedule entry was removed.",
       "schedule_entry_invalid" => "The schedule entry needs review."
@@ -55,7 +58,7 @@ module CohortEmails
         SQL
         .select(<<~SQL.squish)
           cohort_email_recipient_deliveries.id, cohort_email_recipient_deliveries.state,
-          cohort_email_recipient_deliveries.scrubbed, cohort_email_recipient_deliveries.variant_key,
+          cohort_email_recipient_deliveries.provider_id, cohort_email_recipient_deliveries.scrubbed, cohort_email_recipient_deliveries.variant_key,
           cohort_email_recipient_deliveries.dispatch_timing, cohort_email_recipient_deliveries.first_attempted_at,
           cohort_email_recipient_deliveries.settled_at, cohort_email_recipient_deliveries.reason_code,
           CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed THEN occurrence.template_key END AS history_template_key,
@@ -67,12 +70,29 @@ module CohortEmails
       rows = scope.order(id: :desc).limit(@limit + 1).to_a
       has_more = rows.size > @limit
       rows.pop if has_more
-      { deliveries: rows.map { |row| project(row) }, next_cursor: (encode_cursor(rows.last.id) if has_more) }
+      feedback = provider_feedback(rows)
+      { deliveries: rows.map { |row| project(row, feedback) }, next_cursor: (encode_cursor(rows.last.id) if has_more) }
     end
 
     private
 
-    def project(row)
+    def provider_feedback(rows)
+      ids = rows.filter_map { |row| row.provider_id if !row.scrubbed? && row.state == "accepted" }.uniq
+      return {} if ids.empty?
+
+      events = ResendMailEvent.arel_table
+      attributed = [ SchoolMailDelivery, PendingSchoolMailAcceptance ].map do |model|
+        mails = model.arel_table
+        model.where(school_id: @cohort.school_id)
+          .where(mails[:provider_id].eq(events[:provider_id]).and(mails[:recipient_digest].eq(events[:recipient_digest])))
+          .arel.exists
+      end
+      ResendMailEvent.where(provider_id: ids, kind: %w[email.bounced email.complained])
+        .where(attributed.reduce(:or)).group(:provider_id)
+        .pluck(:provider_id, Arel.sql("MAX(CASE WHEN kind = 'email.complained' THEN 2 ELSE 1 END)")).to_h
+    end
+
+    def project(row, feedback)
       # Anonymous history carries no recipient details or occurrence metadata.
       return { scrubbed: true, state: row.state } if row.scrubbed?
 
@@ -84,6 +104,7 @@ module CohortEmails
         variant_key: row.variant_key, scheduled_at: row.dispatch_timing["first_eligible_utc_at"],
         attempted_at: row.first_attempted_at, settled_at: row.settled_at,
         accepted_at: (row.settled_at if row.state == "accepted"),
+        provider_feedback: FEEDBACK_LABELS[feedback[row.provider_id]],
         reason_label: REASONS.fetch(row.reason_code) { OUTCOME_REASONS.fetch(row.state) }
       }
     end

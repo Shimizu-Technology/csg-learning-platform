@@ -44,7 +44,7 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
     assert_equal planned_time + 2.minutes, Time.iso8601(row.fetch("accepted_at"))
     assert_nil page["next_cursor"]
     refute_includes response.body, "internal-receipt"
-    refute_includes response.body, "provider_feedback"
+    assert_nil row.fetch("provider_feedback")
   end
 
   test "requires a selected school admin, including for archived cohorts" do
@@ -114,8 +114,8 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
       "bounce_rate" => "Too many of the school's emails bounced."
     }
     unconfirmed_attempts = {
-      "replay_deadline_expired" => "Acceptance is unconfirmed and the retry deadline passed.",
-      "timeout_quarantined" => "The send attempt timed out. Acceptance is unconfirmed and retries have stopped.",
+      "replay_deadline_expired" => "The retry deadline passed.",
+      "timeout_quarantined" => "Acceptance is unconfirmed and retries have stopped.",
       "reapproval_after_ambiguous_attempt" => "The schedule changed before acceptance could be confirmed. Retries have stopped."
     }
     holds.each_key { |code| delivery(state: "skipped", reason_code: code) }
@@ -164,10 +164,10 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
   end
 
   test "full request SQL count stays bounded from two to twenty-five rows" do
-    2.times { |index| delivery(recipient: person("Learner #{index}", :student)) }
+    2.times { |index| with_feedback(index) }
     read
     small = count_queries { read }
-    23.times { |index| delivery(recipient: person("More learners #{index}", :student)) }
+    (2...25).each { |index| with_feedback(index) }
     large = count_queries { read }
     assert_response :ok
     assert_equal 25, response.parsed_body.fetch("deliveries").size
@@ -175,7 +175,40 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
     assert_operator large, :<=, 12
   end
 
+  test "feedback is read only, requires an attributed address and school, and prefers complaint" do
+    recipient = person("Fictional Learner", :student)
+    delivery(recipient:, state: "accepted", provider_id: "test-feedback")
+    PendingSchoolMailAcceptance.enqueue!(@other.id, recipient.email, "test-feedback")
+    feedback_event("test-feedback", recipient.email, "email.bounced")
+    feedback_event("test-feedback", "wrong-address@example.test", "email.complained")
+
+    assert_nil read.fetch("deliveries").sole.fetch("provider_feedback")
+    PendingSchoolMailAcceptance.where(provider_id: "test-feedback").delete_all
+    PendingSchoolMailAcceptance.enqueue!(@school.id, recipient.email, "test-feedback")
+    assert_equal "bounced", read.fetch("deliveries").sole.fetch("provider_feedback")
+
+    feedback_event("test-feedback", recipient.email, "email.complained")
+    assert_no_changes -> { ResendMailEvent.order(:id).pluck(:id, :created_at, :reputation_checked_at) } do
+      assert_equal "complained", read.fetch("deliveries").sole.fetch("provider_feedback")
+      assert_response :ok
+    end
+    refute_includes response.body, "test-feedback"
+  end
+
   private
+
+  def with_feedback(index)
+    recipient = person("Learner #{index}", :student)
+    provider_id = "query-#{index}"
+    delivery(recipient:, state: "accepted", provider_id:)
+    SchoolMailDelivery.record_acceptance(@school.id, recipient.email, provider_id)
+    feedback_event(provider_id, recipient.email, "email.bounced")
+  end
+
+  def feedback_event(provider_id, address, kind)
+    ResendMailEvent.create!(webhook_id: SecureRandom.uuid, provider_id:, kind:,
+      recipient_digest: SchoolMailDelivery.recipient_digest(address), suppress: true)
+  end
 
   def cohort(school)
     curriculum = Curriculum.create!(school_id: school.id, name: "Synthetic curriculum")

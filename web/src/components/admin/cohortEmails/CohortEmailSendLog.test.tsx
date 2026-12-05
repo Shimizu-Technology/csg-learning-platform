@@ -12,7 +12,7 @@ const accepted: components['schemas']['CohortEmailHistoryDelivery'] = {
   scrubbed: false, state: 'accepted', recipient: { name: 'Jordan', email: 'jordan@example.test' },
   template_key: 'welcome', occurrence_key: 'schedule:welcome', variant_key: 'returning',
   scheduled_at: '2027-03-15T14:00:00Z', attempted_at: '2027-03-15T14:01:00Z', settled_at: '2027-03-15T14:02:00Z',
-  accepted_at: '2027-03-15T14:02:00Z', reason_label: 'The email provider accepted the message for delivery.',
+  accepted_at: '2027-03-15T14:02:00Z', provider_feedback: null, reason_label: 'The email provider accepted the message for delivery.',
 }
 
 let host: HTMLDivElement
@@ -67,4 +67,15 @@ it('renders planned and actual times, pages in both directions and keeps anonymo
   await act(async () => buttons().find((button) => button.textContent === 'Previous')?.click())
   expect(host.textContent).toContain('Page 1')
   expect(host.textContent).toContain('Accepted for delivery')
+})
+
+it('shows bounce and complaint alongside provider acceptance', async () => {
+  vi.spyOn(api, 'getCohortEmailHistory').mockResolvedValue({
+    data: { deliveries: [{ ...accepted, provider_feedback: 'bounced' }, { ...accepted, provider_feedback: 'complained' }], next_cursor: null },
+    error: null,
+  })
+  await mount(true)
+  const rows = Array.from(host.querySelectorAll('tbody tr'), (row) => row.textContent)
+  expect(rows[0]).toContain('Accepted for deliveryBounced')
+  expect(rows[1]).toContain('Accepted for deliveryComplaint reported')
 })

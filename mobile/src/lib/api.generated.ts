@@ -18194,6 +18194,8 @@ export interface components {
             settled_at: string | null;
             /** Format: date-time */
             accepted_at: string | null;
+            /** @enum {string|null} */
+            provider_feedback: "bounced" | "complained" | null;
             reason_label: string;
         };
         CohortEmailAnonymousHistoryDelivery: {
