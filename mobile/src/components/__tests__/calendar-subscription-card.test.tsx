@@ -154,7 +154,9 @@ describe('CalendarSubscriptionCard (native)', () => {
     await waitFor(() => expect(view.getByTestId('calendar-subscribe-button')).toBeTruthy());
 
     expect(view.getByText(/For Harbor Academy/)).toBeTruthy();
-    expect(view.getByText(/calendar app controls how often events refresh/i)).toBeTruthy();
+    const help = view.getByText(/calendar app controls how often events refresh/i);
+    expect(help).toHaveTextContent(/Treat this link like a password; replace it if you shared it by mistake\./);
+    expect(help).not.toHaveProp('numberOfLines');
 
     fireEvent.press(view.getByTestId('calendar-subscribe-button'));
     await waitFor(() => expect(view.getByTestId('calendar-subscription-url')).toBeTruthy());

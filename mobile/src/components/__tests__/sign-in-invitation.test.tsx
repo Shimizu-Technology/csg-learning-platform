@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Dimensions, Linking } from 'react-native';
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 const mockSignInState = {
@@ -96,5 +96,25 @@ it('explains when the account requires a second factor the app does not support'
     expect(await screen.findByText(/authentication method that is not available in the mobile app/)).toBeTruthy();
   } finally {
     mockSignInState.signIn.status = null;
+  }
+});
+
+it.each([
+  { fontScale: 1, flexDirection: 'row', alignItems: 'center' },
+  { fontScale: 3.12, flexDirection: 'column', alignItems: 'stretch' },
+] as const)('lays out the password label and reset button as a $flexDirection at font scale $fontScale', ({ fontScale, flexDirection, alignItems }) => {
+  const dimensions = Dimensions.get('window');
+  const getDimensions = jest.spyOn(Dimensions, 'get').mockReturnValue({ ...dimensions, fontScale });
+  try {
+    const screen = render(<SignIn />);
+    fireEvent.press(screen.getByText('Use email and password'));
+
+    const resetButton = screen.getByRole('button', { name: 'Reset password' });
+    expect(screen.getByTestId('password-label-row')).toHaveStyle({ flexDirection, alignItems });
+    expect(resetButton).toHaveStyle({ minHeight: 44 });
+    expect(screen.getByText('Forgot password?')).not.toHaveProp('numberOfLines');
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeVisible();
+  } finally {
+    getDimensions.mockRestore();
   }
 });
