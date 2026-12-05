@@ -241,10 +241,18 @@ module Api
       def preload_learning_access(rows, records)
         return if current_school_staff?
 
+        cohorts = (rows.filter_map(&:cohort) + records.values.grep(Submission).filter_map { |record| record.enrollment&.cohort }).index_by(&:id)
         @read_enrollments = subject_enrollments(current_user).with_read_access
-          .where(cohort_id: (rows.filter_map(&:cohort_id) + records.values.grep(Submission).filter_map { |record| record.enrollment&.cohort_id }).uniq)
-          .includes(module_assignments: :curriculum_module, lesson_assignments: [])
+          .where(cohort_id: cohorts.keys)
+          .includes(:lesson_assignments, module_assignments: :curriculum_module)
           .index_by(&:cohort_id)
+        @read_enrollments.each_value { |enrollment| enrollment.association(:cohort).target = cohorts.fetch(enrollment.cohort_id) }
+        @release_dates = CohortLearningDateLookup.releases_for_cohorts(@read_enrollments.values.map(&:cohort))
+        now = Time.current
+        @learning_calendar = @read_enrollments.values.map(&:school_id).uniq.index_with do |school_id|
+          zone = LearningCalendar.time_zone(school_id: school_id)
+          { on: now.in_time_zone(zone).to_date, zone: zone }
+        end
         @module_assignments = @read_enrollments.transform_values { |enrollment| enrollment.module_assignments.index_by(&:module_id) }
         @lesson_assignments = @read_enrollments.transform_values { |enrollment| enrollment.lesson_assignments.index_by(&:lesson_id) }
       end
@@ -265,7 +273,6 @@ module Api
         end
         enrollment = @read_enrollments[cohort.id] unless current_school_staff?
         return unless current_school_staff? || enrollment
-        enrollment.association(:cohort).target = cohort if enrollment
 
         context = { cohort_id: cohort.id, student_id: event.subject_user_id }
         case record
@@ -288,8 +295,7 @@ module Api
         unless current_school_staff?
           assignment = @module_assignments[cohort.id][lesson.module_id]
           lesson_assignment = @lesson_assignments[cohort.id][lesson.id]
-          return unless enrollment.module_reachable_for_read?(assignment) || lesson_assignment
-          return unless enrollment.lesson_available_for_read?(lesson, assignment, lesson_assignment)
+          return unless LessonReadAccess.readable?(enrollment, lesson, assignment, lesson_assignment, release_dates: @release_dates.fetch(cohort.id, {}), **@learning_calendar.fetch(enrollment.school_id))
         end
         context.merge(RecordDestination.build(kind: "lesson", id: lesson.id, context: context, anchor: { block_id: block.id })).merge(lesson_id: lesson.id, content_block_id: block.id,
           destination_path: LearningDestination.lesson(lesson_id: lesson.id, cohort_id: cohort.id, block_id: block.id))

@@ -1833,6 +1833,7 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
 
   test "an archived cohort never reads a removed skip as an applied cause after restoration" do
     travel_to Time.utc(2027, 3, 1, 12) do
+      @enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: false)
       publish_batch(add: [ { skip_on: "2027-03-15" } ])
       skip_id = LearningSkipDate.find_by!(school_id: @alpha.id).id
       lesson_key = CohortLearningDateAdjustment.lesson_key(@lesson1.id)
@@ -1846,6 +1847,13 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
       fact = lookup.call
       assert_empty fact.causes
       assert_equal Date.new(2027, 3, 16), fact.effective_date
+    end
+
+    travel_to Time.utc(2027, 3, 15, 18) do
+      get "/api/v1/dashboard", params: { cohort_id: @cohort.id }, headers: auth(@student, "alpha")
+      assert_response :ok
+      lesson = response.parsed_body.dig("dashboard", "modules", 0, "lessons").find { |entry| entry["id"] == @lesson1.id }
+      assert_equal [ "2027-03-16", false ], lesson.values_at("unlock_date", "available")
     end
   end
 

@@ -507,8 +507,9 @@ module Api
             .each { |assignment| hash[assignment.module_id] << assignment }
         end
         github_config = (cohort.settings || {}).dig("module_github_config") || {}
+        release_dates = CohortLearningDateLookup.releases_for_cohort(cohort)
         module_data = modules.map do |mod|
-          cohort_student_view_module_json(cohort, mod, schedule_index[mod.id], assignment_index[mod.id], github_config[mod.id.to_s] || {}, on: today)
+          cohort_student_view_module_json(cohort, mod, schedule_index[mod.id], assignment_index[mod.id], github_config[mod.id.to_s] || {}, on: today, release_dates: release_dates)
         end
 
         visible_lessons = module_data.sum { |mod| mod[:visible_lessons_count] }
@@ -632,13 +633,24 @@ module Api
         }
       end
 
-      def cohort_student_view_module_json(cohort, mod, schedule, assignments, module_github_config, on:)
+      def cohort_student_view_module_json(cohort, mod, schedule, assignments, module_github_config, on:, release_dates:)
         assigned = cohort.alumni? || schedule.present? || assignments.any?
         start_date = cohort_student_view_module_start_date(cohort, mod, schedule, assignments, assigned)
-        module_available = assigned && cohort_student_view_module_available?(cohort, assignments, start_date, on: on)
+        lessons = cohort.published_teaching_lessons(mod, context: current_school_context).to_a
+        # When the preview falls back to a learner's fixed module start, keep
+        # its existing calendar offsets. An authored cohort schedule takes precedence.
+        use_published_dates = schedule.present? || assignments.none? { |assignment| assignment.unlock_date_override.present? && assignment.unlock_date_override == start_date }
         requires_github = module_github_config["requires_github"] || false
-        lesson_data = cohort.published_teaching_lessons(mod, context: current_school_context).map do |lesson|
-          cohort_student_view_lesson_json(cohort, mod, lesson, start_date, module_available, requires_github, on: on)
+        lesson_data = lessons.map do |lesson|
+          unlock_date = CohortLearningDateLookup.release_date(cohort, lesson, dates: release_dates) if use_published_dates
+          unlock_date ||= start_date + mod.calendar_offset_for(lesson.release_day) if start_date
+          cohort_student_view_lesson_json(cohort, lesson, unlock_date, assigned, requires_github, on: on)
+        end
+        preview_start_date = lesson_data.filter_map { |lesson| lesson[:unlock_date] }.min || start_date
+        module_available = if lessons.empty?
+          assigned && cohort_student_view_module_available?(cohort, assignments, preview_start_date, on: on)
+        else
+          lesson_data.any? { |lesson| lesson[:available] }
         end
 
         {
@@ -648,7 +660,7 @@ module Api
           position: mod.position,
           assigned: assigned,
           available: module_available,
-          module_start_date: start_date,
+          module_start_date: preview_start_date,
           repository_name: module_github_config["repository_name"].presence || cohort.repository_name,
           requires_github: requires_github,
           lessons_count: lesson_data.size,
@@ -676,9 +688,8 @@ module Api
         on >= start_date
       end
 
-      def cohort_student_view_lesson_json(cohort, mod, lesson, module_start_date, module_available, requires_github, on:)
-        unlock_date = module_start_date.present? ? module_start_date + mod.calendar_offset_for(lesson.release_day) : nil
-        available = cohort.alumni? || (module_available && unlock_date.present? && on >= unlock_date)
+      def cohort_student_view_lesson_json(cohort, lesson, unlock_date, assigned, requires_github, on:)
+        available = cohort.alumni? || (assigned && unlock_date.present? && on >= unlock_date)
 
         {
           id: lesson.id,

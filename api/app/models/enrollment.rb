@@ -96,7 +96,7 @@ class Enrollment < ApplicationRecord
     current.paused? && (current.access_expires_at.nil? || current.access_expires_at > Time.current)
   end
 
-  def lesson_available_for_read?(lesson, assignment, lesson_assignment, on: nil, zone: nil)
+  def lesson_available_for_read?(lesson, assignment, lesson_assignment, on: nil, zone: nil, release_dates: nil)
     return false if lesson.archived? || !lesson.published?
     return false unless ensure_paused_library!
 
@@ -113,12 +113,12 @@ class Enrollment < ApplicationRecord
       zone ||= LearningCalendar.time_zone(school_id: self[:school_id])
       on = Time.current.in_time_zone(zone).to_date
     end
-    return false unless lesson.available?(cohort, assignment, lesson_assignment, on: on)
+    return false unless lesson.available?(cohort, assignment, lesson_assignment, on: on, release_dates: release_dates)
     return true unless paused?
 
     module_governs = assignment && (cohort.self_paced? || lesson_assignment.nil?)
     zone ||= LearningCalendar.time_zone(school_id: self[:school_id])
-    unlock_date = lesson.assigned_unlock_date(cohort, assignment, module_governs ? nil : lesson_assignment, zone: zone)
+    unlock_date = lesson.assigned_unlock_date(cohort, assignment, module_governs ? nil : lesson_assignment, zone: zone, release_dates: release_dates)
     module_created_at = assignment.created_at if module_governs
     module_changed_at = (assignment.availability_changed_at || assignment.updated_at) if module_governs
     assignment_changed_at = if lesson_assignment && (!cohort.self_paced? || assignment.nil?)
@@ -235,8 +235,14 @@ class Enrollment < ApplicationRecord
     self.paused_library_cutoff_at = paused_at || read_cutoff_at
     zone = LearningCalendar.time_zone(school_id: self[:school_id])
     today = Time.current.in_time_zone(zone).to_date
+    # An earlier migration also calls this snapshot before the release table exists.
+    release_dates = if self.class.schema_cache.data_source_exists?(:cohort_learning_date_adjustments)
+      CohortLearningDateLookup.releases_for_cohort(cohort)
+    else
+      {}
+    end
     self.paused_lesson_ids = modules.flat_map(&:lessons).select do |lesson|
-      LessonReadAccess.readable?(self, lesson, assigned_modules[lesson.module_id], assigned_lessons[lesson.id], on: today, zone: zone)
+      LessonReadAccess.readable?(self, lesson, assigned_modules[lesson.module_id], assigned_lessons[lesson.id], on: today, zone: zone, release_dates: release_dates)
     end.map(&:id).uniq
   ensure
     @capturing_paused_library = previous_capture

@@ -143,17 +143,22 @@ class Lesson < ApplicationRecord
     primary_assignment_block&.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort) || "manual_complete"
   end
 
-  def unlock_date(cohort, module_assignment = nil)
+  def unlock_date(cohort, module_assignment = nil, release_dates: nil)
     return nil if cohort.self_paced?
     # Personal release (W9.1): every lesson opens with its module on the
     # learner's own start; no per-lesson calendar offset.
     return module_assignment ? module_assignment.effective_start_date(cohort) : cohort.start_date if cohort.personal_release?
 
+    if module_assignment&.unlock_date_override.nil?
+      effective = CohortLearningDateLookup.release_date(cohort, self, dates: release_dates)
+      return effective if effective
+    end
+
     base_date = module_assignment&.effective_start_date(cohort) || curriculum_module.start_date_for(cohort)
     base_date + curriculum_module.calendar_offset_for(release_day)
   end
 
-  def assigned_unlock_date(cohort, module_assignment = nil, lesson_assignment = nil, zone: nil)
+  def assigned_unlock_date(cohort, module_assignment = nil, lesson_assignment = nil, zone: nil, release_dates: nil)
     return lesson_assignment.unlock_date_override if lesson_assignment&.unlock_date_override.present?
     if lesson_assignment
       if lesson_assignment.unlocked?
@@ -164,10 +169,10 @@ class Lesson < ApplicationRecord
       return nil
     end
 
-    unlock_date(cohort, module_assignment)
+    unlock_date(cohort, module_assignment, release_dates: release_dates)
   end
 
-  def available?(cohort, module_assignment = nil, lesson_assignment = nil, on: LearningCalendar.today(school_id: cohort[:school_id]))
+  def available?(cohort, module_assignment = nil, lesson_assignment = nil, on: LearningCalendar.today(school_id: cohort[:school_id]), release_dates: nil)
     return false if archived? || draft?
     if cohort.self_paced?
       return module_assignment.present? || lesson_assignment&.available?(cohort, module_assignment, on: on)
@@ -175,12 +180,13 @@ class Lesson < ApplicationRecord
     return on >= lesson_assignment.unlock_date_override if lesson_assignment&.unlock_date_override.present?
     return lesson_assignment.unlocked? if lesson_assignment.present?
 
-    if module_assignment
+    # For a calendar assignment the lesson date already includes the module's
+    # release. A fixed module override and a personal start still govern access.
+    if module_assignment && (cohort.personal_release? || module_assignment.unlock_date_override.present?)
       return false unless module_assignment.accessible?(cohort, on: on)
-      return on >= unlock_date(cohort, module_assignment)
     end
 
-    on >= unlock_date(cohort, module_assignment)
+    on >= unlock_date(cohort, module_assignment, release_dates: release_dates)
   end
 
   private

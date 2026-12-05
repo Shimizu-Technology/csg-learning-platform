@@ -41,14 +41,16 @@ class LessonAccessImpact
     module_assignments = module_assignments.group_by(&:enrollment_id)
     lesson_assignments = la_scope.where(enrollment_id: ids, lesson_id: @lesson.id).index_by(&:enrollment_id)
 
+    release_dates_by_cohort = CohortLearningDateLookup.releases_for_cohorts(enrollments.map(&:cohort))
     losing = Set.new
     gaining = Set.new
     enrollments.each do |enrollment|
       assignments = module_assignments.fetch(enrollment.id, []).index_by(&:module_id)
       assignments.each_value { |assignment| assignment.association(:enrollment).target = enrollment }
       lesson_assignment = lesson_assignments[enrollment.id]
-      before = LessonReadAccess.readable?(enrollment, @lesson, assignments[@source.id], lesson_assignment, on: today, zone: zone)
-      after = LessonReadAccess.readable?(enrollment, moved, assignments[@target.id], lesson_assignment, on: today, zone: zone)
+      release_dates = release_dates_by_cohort.fetch(enrollment.cohort_id, {})
+      before = LessonReadAccess.readable?(enrollment, @lesson, assignments[@source.id], lesson_assignment, on: today, zone: zone, release_dates: release_dates)
+      after = LessonReadAccess.readable?(enrollment, moved, assignments[@target.id], lesson_assignment, on: today, zone: zone, release_dates: release_dates)
       next if before == after
 
       (before ? losing : gaining) << enrollment.id
