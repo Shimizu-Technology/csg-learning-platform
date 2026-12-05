@@ -201,6 +201,32 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "rereview does not project an expired occurrence for a late enrollee" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      approve(read)
+      assert_response :ok
+    end
+
+    travel_to Time.utc(2027, 3, 24, 12) do
+      occurrence = fixed_occurrence
+      occurrence.update!(state: "expired")
+      newcomer = person("Late learner", :student)
+      newcomer.update!(time_zone: "Pacific/Guam")
+      Enrollment.create!(cohort: @cohort, user: newcomer, status: :active)
+      @configuration.update!(send_window_override: @configuration.send_window_override.merge("start_minute" => 600, "end_minute" => 660))
+
+      review = read
+      entry = review.fetch("entries").sole
+      assert_empty entry.fetch("send_projections")
+      assert_empty entry.fetch("warnings")
+      assert_no_difference "CohortEmailRecipientDelivery.count" do
+        approve(review)
+      end
+      assert_response :ok
+      assert_equal "expired", occurrence.reload.state
+    end
+  end
+
   test "reapproval moves unsent timing in place and preserves accepted and in-flight delivery rows" do
     travel_to Time.utc(2027, 3, 10, 12) do
       recipient_zone = @other.time_zone

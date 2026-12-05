@@ -15,7 +15,10 @@ module CohortEmails
     def projections(target, cutoff, learners, staff_count:, identity:, recipient_local:, session_at:, phase_start:)
       return [ [], [] ] unless target
 
-      zones = learner_zones(learners, identity:, target:, recipient_local:).tally
+      occurrence = fixed_occurrences[identity]
+      return [ [], [] ] if occurrence&.state == "expired"
+
+      zones = learner_zones(learners, occurrence:, target:, recipient_local:).tally
       zones[@school_zone] = zones.fetch(@school_zone, 0) + staff_count if staff_count.positive?
       zones[@school_zone] = 0 if zones.empty?
       school_tick = first_tick(target, cutoff, @school_zone)
@@ -36,10 +39,9 @@ module CohortEmails
 
     private
 
-    def learner_zones(learners, identity:, target:, recipient_local:)
+    def learner_zones(learners, occurrence:, target:, recipient_local:)
       return [] if learners.empty?
 
-      occurrence = fixed_occurrences[identity]
       plans = deliveries_by_occurrence.fetch(occurrence.id, {}) if occurrence
       prior = prior_entry(occurrence) if occurrence
       future = TimelineDates.fixed_planning_at(target) >= @now
@@ -49,7 +51,7 @@ module CohortEmails
         delivery = plans&.[](user.id)
         if delivery
           # History cannot be replanned, even when the learner still matches the audience.
-          next if occurrence.state == "expired" || delivery.first_attempted_at || delivery.state == "retryable_uncertain"
+          next if delivery.first_attempted_at || delivery.state == "retryable_uncertain"
           next unless ScheduleReconciler::PENDING_DELIVERIES.include?(delivery.state) || ScheduleReconciler.reactivatable?(delivery, future:)
         end
 

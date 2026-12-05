@@ -35,7 +35,8 @@ class CohortEmailRecipientDelivery < ApplicationRecord
       timing.fetch(:dispatch_timing).merge!(
         "school_fallback" => !!(recipient_local && !profile_zone), "school_zone" => calculator.school_zone.identifier
       )
-      if cutoff && timing.fetch(:resolved_cutoff_at) <= Time.current
+      cutoff_at = timing.fetch(:resolved_cutoff_at)
+      if cutoff_at && cutoff_at <= [ from, Time.current ].compact.max
         timing.merge!(next_eligible_at: nil, state: "expired", reason_code: "cutoff_expired")
       elsif !timing[:next_eligible_at]
         timing.merge!(state: "review_required", reason_code: "no_eligible_tick")

@@ -49,6 +49,37 @@ class CohortEmailDeliveryStorageTest < ActiveSupport::TestCase
     end
   end
 
+  test "planning after the derived first eligible day persists expiry immediately" do
+    cutoff = Time.utc(2027, 3, 16)
+    travel_to cutoff + 1.hour do
+      @occurrence.update!(anchor_date: Date.new(2027, 3, 15), message_snapshot: {
+        "school_time_zone" => "UTC", "send_window" => {}, "rules" => { "validity" => { "kind" => "first_eligible_day" } }
+      })
+      key_ring = CohortEmails::RecipientKey.new({ current: "v1", keys: { v1: "ab" * 32 } }.to_json)
+
+      planned = CohortEmailRecipientDelivery.plan_for_recipient!(occurrence: @occurrence, recipient_user: @recipient, learner: true, key_ring:)
+
+      assert_equal [ "expired", "cutoff_expired", nil, cutoff ],
+        planned.reload.values_at(:state, :reason_code, :next_eligible_at, :resolved_cutoff_at)
+    end
+  end
+
+  test "planning from the explicit cutoff expires even while the live clock is before it" do
+    cutoff = Time.utc(2027, 3, 16)
+    travel_to cutoff - 1.hour do
+      @occurrence.update!(anchor_date: Date.new(2027, 3, 15), message_snapshot: {
+        "school_time_zone" => "UTC", "cutoff_date" => "2027-03-15", "send_window" => {}
+      })
+      key_ring = CohortEmails::RecipientKey.new({ current: "v1", keys: { v1: "ab" * 32 } }.to_json)
+
+      planned = CohortEmailRecipientDelivery.plan_for_recipient!(occurrence: @occurrence, recipient_user: @recipient,
+        learner: true, from: cutoff, key_ring:)
+
+      assert_equal [ "expired", "cutoff_expired", nil, cutoff ],
+        planned.reload.values_at(:state, :reason_code, :next_eligible_at, :resolved_cutoff_at)
+    end
+  end
+
   test "delivery checks require valid state nonnegative attempts deadlines and active timestamps" do
     invalid = {
       "state" => { state: "unexpected" },
