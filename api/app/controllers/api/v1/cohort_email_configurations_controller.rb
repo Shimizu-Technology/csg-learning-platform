@@ -136,6 +136,7 @@ module Api
         draft.merge(feedback).merge(
           updated_at: revision(configuration), school_time_zone: time_zone,
           inherited_send_window: resolver.default_for("send_window_override") || {},
+          inherited_phase_alias_bindings: resolver.inherited_phase_aliases,
           templates: templates.map { |version| template_option(version, resolver.template_options.include?(version)) },
           roles: resolver.roles,
           modules: phase_validator.modules.values.map { |mod| { id: mod.id, name: mod.name } },

@@ -52,9 +52,23 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
     await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
     expect(button('Confirm resolution').disabled).toBe(true)
     await act(async () => host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click())
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={1} />))
+    expect(button('Confirm resolution').disabled).toBe(false)
+    expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(true)
+    expect(host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].checked).toBe(true)
+
+    get.mockResolvedValue({
+      data: { actionable: true, paused_at: null, items: [{ ...item, outcome_version: 'new-outcome' }] }, error: null,
+    })
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={2} />))
+    expect(button('Confirm resolution')).toBeUndefined()
+    await act(async () => button('Review replacement').click())
+    expect(button('Confirm resolution').disabled).toBe(true)
+    await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click())
     await act(async () => button('Confirm resolution').click())
     expect(resolve).toHaveBeenCalledExactlyOnceWith(7, 9, {
-      resolution_code: 'replaced_with_one_off', outcome_version: 'prior-outcome',
+      resolution_code: 'replaced_with_one_off', outcome_version: 'new-outcome',
       reconciled_prior_outcome: false, acknowledge_duplicate_risk: true,
     })
     expect(host.textContent).toContain('Replacement recorded')

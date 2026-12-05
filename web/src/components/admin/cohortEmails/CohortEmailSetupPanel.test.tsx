@@ -82,6 +82,28 @@ async function openDraft(data: EmailConfiguration = draft, responseFields: Parti
   return save
 }
 
+it('shows an inherited phase alias without pinning it on save and supports an explicit no-binding override', async () => {
+  const save = await openDraft({
+    ...draft,
+    inherited_phase_alias_bindings: { live_start_date: 'live', live_class_link: 'live' },
+    field_alias_bindings: { live_class_link: null },
+  })
+  const start = control<HTMLSelectElement>('Live class start date')
+  const link = control<HTMLSelectElement>('Live class link')
+  expect(start.selectedOptions[0].textContent).toBe('Live (inherited)')
+  expect(link.selectedOptions[0].textContent).toBe('No binding')
+
+  await select('Start date', 'cohort_start')
+  await act(async () => button('Save draft').click())
+  expect(save.mock.calls[0][1].cohort_email_configuration.field_alias_bindings).toEqual({ live_class_link: null })
+  expect(start.selectedOptions[0].textContent).toBe('Live (inherited)')
+
+  await select('Live class start date', '')
+  await act(async () => button('Save draft').click())
+  expect(save.mock.calls[1][1].cohort_email_configuration.field_alias_bindings).toEqual({ live_class_link: null, live_start_date: null })
+  expect(start.selectedOptions[0].textContent).toBe('No binding')
+})
+
 it('keeps a dirty draft after a stale save until the admin loads the saved setup', async () => {
   const save = await openDraft({ ...draft, updated_at: savedAt })
   await select('Start date', 'date')

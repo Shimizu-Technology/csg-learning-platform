@@ -54,7 +54,13 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
       if (request.signal.aborted) return
       setData(result.data)
       setError(result.data ? '' : result.error || 'Could not load cohort email attention.')
-      setReview(null)
+      setReview((current) => {
+        if (!current || !result.data?.actionable) return null
+        const item = result.data.items.find((row) => row.id === current.item.id)
+        if (!item || item.resolved_at || item.outcome_version !== current.item.outcome_version) return null
+        const allowed = current.outcome === 'replaced_with_one_off' ? item.can_record_replacement : item.can_resolve_separately
+        return allowed ? { ...current, item } : null
+      })
     })
     return () => request.abort()
   }, [cohortId, revision, refreshKey])

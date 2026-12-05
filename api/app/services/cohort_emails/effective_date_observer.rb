@@ -15,7 +15,6 @@ module CohortEmails
       affected = inputs.phase_validator.affected_date_boundaries(changed_module_ids)
       return if affected.empty?
 
-      affected_phases = affected.map(&:first).to_set
       CohortLifecycleHandler.new(cohort, now:).review! do |occurrence|
         rules = occurrence.message_snapshot.fetch("rules", {})
         timing_changed = rules.values_at("trigger", "validity").any? do |rule|
@@ -23,9 +22,24 @@ module CohortEmails
         end
         template = occurrence.template_version
         timing_changed || (template && inputs.field_names(template, rules).any? do |field|
-          affected_phases.include?(inputs.field_phase(field))
+          field_affected?(inputs.field_phase(field), field, affected)
         end)
       end
     end
+
+    def self.field_affected?(phase, field, affected)
+      return false unless phase
+
+      case field
+      when "live_start_date", /\.start_date\z/
+        affected.include?([ phase, "start_anchor" ])
+      when /\.end_date\z/
+        affected.include?([ phase, "end_anchor" ])
+      else
+        # Session links still attest to both dates on their bound phase.
+        affected.any? { |key, _boundary| key == phase }
+      end
+    end
+    private_class_method :field_affected?
   end
 end

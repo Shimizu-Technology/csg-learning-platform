@@ -134,7 +134,10 @@ export function Communication({
       {showCohortEmailHistory && (
         <div className="min-w-0 space-y-4 lg:col-span-2">
           <CohortEmailAttention key={`attention-${cohort.id}`} cohortId={cohort.id} refreshKey={attentionVersion}
-            onDeliveryChanged={() => setHistoryVersion((version) => version + 1)} />
+            onDeliveryChanged={() => {
+              setHistoryVersion((version) => version + 1)
+              setTimelineVersion((version) => version + 1)
+            }} />
           <CohortEmailSendLog key={cohort.id} cohortId={cohort.id} emailEnabled={cohortEmailEnabled} refreshKey={historyVersion} />
         </div>
       )}

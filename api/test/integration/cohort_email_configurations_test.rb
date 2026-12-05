@@ -87,6 +87,36 @@ class CohortEmailConfigurationsTest < ActionDispatch::IntegrationTest
     assert_nil response.parsed_body.fetch("class_schedule_override")
   end
 
+  test "inherited phase aliases remain separate from saved overrides on a draft save" do
+    setting = SchoolSetting.find_by!(school_id: @school.id)
+    setting.update!(cohort_email_defaults: { field_alias_bindings: { live_start_date: "live" } })
+    show_draft
+    assert_response :ok
+    assert_equal({ "live_start_date" => "live" }, response.parsed_body.fetch("inherited_phase_alias_bindings"))
+    refute response.parsed_body.fetch("field_alias_bindings").key?("live_start_date")
+
+    update_draft(phase_bindings: {
+      live: { label: "Live", start_anchor: { kind: "cohort_start" } },
+      later: { label: "Later", start_anchor: { kind: "cohort_end" } }
+    })
+    assert_response :ok
+    configuration = CohortEmailConfiguration.find_by!(cohort: @cohort)
+    refute configuration.field_alias_bindings.key?("live_start_date")
+
+    setting.update!(cohort_email_defaults: { field_alias_bindings: { live_start_date: "later" } })
+    show_draft
+    assert_response :ok
+    assert_equal "later", response.parsed_body.dig("inherited_phase_alias_bindings", "live_start_date")
+    refute response.parsed_body.fetch("field_alias_bindings").key?("live_start_date")
+
+    update_draft(field_alias_bindings: { live_start_date: nil })
+    assert_response :ok
+    assert_nil response.parsed_body.fetch("field_alias_bindings").fetch("live_start_date")
+    assert_equal "later", response.parsed_body.dig("inherited_phase_alias_bindings", "live_start_date")
+    assert_nil CohortEmails::TemplateResolver.new(@cohort, setting:, configuration: configuration.reload).aliases.fetch("live_start_date")
+    OpenapiContract.validate_request!(request)
+  end
+
   test "cohort operations replace or omit stable default entries and pin cohort versions before school versions" do
     initial = create_template("initial")
     removed = create_template("removed")

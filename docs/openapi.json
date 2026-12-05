@@ -12114,6 +12114,16 @@
               ]
             }
           },
+          "inherited_phase_alias_bindings": {
+            "description": "Default phase aliases. A saved cohort binding, including null, takes precedence.",
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
           "sequence_overrides": {
             "$ref": "#/components/schemas/CohortEmailSequence"
           },

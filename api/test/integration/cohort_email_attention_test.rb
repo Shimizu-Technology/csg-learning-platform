@@ -292,11 +292,14 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
       phase_bindings: {
         live: { label: "Live", end_anchor: { kind: "module_end", module_id: 99 } },
         intermediate: { label: "Intermediate", start_anchor: { kind: "offset", relative_to: "phase_end", phase_key: "live", days: 1 } },
-        downstream: { label: "Downstream", start_anchor: { kind: "offset", relative_to: "phase_start", phase_key: "intermediate", days: 1 } },
+        downstream: { label: "Downstream", start_anchor: { kind: "offset", relative_to: "phase_start", phase_key: "intermediate", days: 1 },
+          end_anchor: { kind: "date", date: "2027-04-01" } },
         independent: { label: "Independent", start_anchor: { kind: "module_start", module_id: 100 } }
       })
     alias_occurrence = occurrence_with_field("alias", "live_start_date")
     overridden = occurrence_with_field("override", "live_class_link")
+    end_only = occurrence_with_field("end-only", "phase.downstream.end_date")
+    unaffected = attempted_delivery("date-end-only", state: "held", ever_ambiguous: true, occurrence: end_only)
     held = attempted_delivery("date-ambiguous", state: "held", ever_ambiguous: true, occurrence: alias_occurrence)
     definite = attempted_delivery("date-definite", state: "planned", occurrence: alias_occurrence)
     revision_history = @revision.attributes
@@ -310,6 +313,9 @@ class CohortEmailAttentionTest < ActionDispatch::IntegrationTest
     end
     assert_equal "review_required", alias_occurrence.reload.state
     assert_equal "active", overridden.reload.state
+    assert_equal "active", end_only.reload.state
+    assert_equal [ "held", "synthetic" ], unaffected.reload.values_at(:state, :replay_body)
+    assert_empty CohortEmailAttentionItem.where(occurrence_id: end_only.id)
     assert_equal revision_history, @revision.reload.attributes
     assert_retired_attempt(held, "uncertain", "reapproval_after_ambiguous_attempt")
     assert_retired_attempt(definite, "failed", "reapproval_required")

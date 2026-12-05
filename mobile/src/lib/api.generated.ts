@@ -11541,6 +11541,10 @@ export interface components {
             field_alias_bindings: {
                 [key: string]: string | null;
             };
+            /** @description Default phase aliases. A saved cohort binding, including null, takes precedence. */
+            inherited_phase_alias_bindings?: {
+                [key: string]: string | null;
+            };
             sequence_overrides: components["schemas"]["CohortEmailSequence"];
             send_window_override: components["schemas"]["CohortEmailSendWindow"];
             /** Format: date-time */
