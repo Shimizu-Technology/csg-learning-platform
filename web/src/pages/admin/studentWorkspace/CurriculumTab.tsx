@@ -23,7 +23,7 @@ import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { api } from '../../../lib/api'
 import { formatShortDate } from '../../../lib/format'
 import { formatLessonTitle } from '../../../lib/lessonTitle'
-import { useListScrollMemory } from '../../../lib/navigationContext'
+import { useListScrollMemory, type ReturnContext } from '../../../lib/navigationContext'
 import { cohortStudentPath } from '../../../lib/routes'
 import { prefersReducedMotion } from '../../../lib/motion'
 import { sanitizeUrl } from '../../../lib/sanitizeUrl'
@@ -85,6 +85,7 @@ interface CurriculumTabProps {
   cohortId: number
   studentId: number
   returnTo: string
+  returnState?: ReturnContext
 }
 
 export function CurriculumTab({
@@ -96,6 +97,7 @@ export function CurriculumTab({
   cohortId,
   studentId,
   returnTo,
+  returnState,
 }: CurriculumTabProps) {
   const { search } = useLocation()
   const [{ q: query, status: statusFilter, lesson: selectedLessonId }, setFilters] = useUrlState(FILTER_PARAMS)
@@ -344,6 +346,7 @@ export function CurriculumTab({
                           selected={selectedRow?.id === row.id}
                           onOpen={openLesson}
                           workPath={row.attempts.length ? `${cohortStudentPath(cohortId, studentId, 'work')}?lesson=${row.id}` : null}
+                          workState={returnState}
                         />
                       ))}
                     </ul>
@@ -374,12 +377,14 @@ function CurriculumLessonRowItem({
   selected,
   onOpen,
   workPath,
+  workState,
 }: {
   row: StudentCurriculumLessonRow
   selected: boolean
   onOpen: (lessonId: number) => void
   /** This student's Work, filtered to the lesson, when they have submitted any. */
   workPath: string | null
+  workState?: ReturnContext
 }) {
   const preview = row.submissionPreview
   const repoUrl = safeHttpUrl(preview?.repoUrl)
@@ -511,6 +516,7 @@ function CurriculumLessonRowItem({
             {workPath && (
               <Link
                 to={workPath}
+                state={workState ?? null}
                 aria-label={`Submitted work for ${formatLessonTitle(row.id, row.title)}`}
                 className={LINK_CHIP_CLASS}
               >

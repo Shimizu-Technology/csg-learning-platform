@@ -6,6 +6,7 @@ import { RecordLink } from '../../../components/shared/RecordLink'
 import { LinkButton } from '../../../components/ui/Button'
 import { PreviewLink as Link } from '../../../contexts/PreviewNavigationContext'
 import { formatShortDateTime } from '../../../lib/format'
+import type { ReturnContext } from '../../../lib/navigationContext'
 import { submissionPath } from '../../../lib/routes'
 import { getLatestSubmissionIds } from '../../../lib/submissionQueue'
 import type { Submission } from '../../../types/api'
@@ -16,11 +17,13 @@ export function WorkTab({
   cohortId,
   studentId,
   returnTo,
+  returnState,
 }: {
   submissions: Submission[]
   cohortId: number
   studentId: number
   returnTo: string
+  returnState?: ReturnContext
 }) {
   const [params] = useSearchParams()
   const latestIds = getLatestSubmissionIds(submissions)
@@ -48,7 +51,7 @@ export function WorkTab({
         title={filtered ? 'No matching work' : 'No submitted work yet'}
         description="Work this student submits in this curriculum will appear here."
         action={filtered && (
-          <LinkButton variant="secondary" to={clearPath}>
+          <LinkButton variant="secondary" to={clearPath} state={returnState ?? null}>
             All submitted work
           </LinkButton>
         )}
@@ -70,7 +73,7 @@ export function WorkTab({
         </h2>
         <p className="mt-1 text-sm text-ink-muted">Open a submission. Back returns you to this page.</p>
         {filtered && (
-          <Link className="app-link inline-flex min-h-11 items-center text-sm" to={clearPath}>
+          <Link className="app-link inline-flex min-h-11 items-center text-sm" to={clearPath} state={returnState ?? null}>
             All submitted work
           </Link>
         )}

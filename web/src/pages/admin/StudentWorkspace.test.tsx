@@ -602,6 +602,7 @@ it('renders the Curriculum tab in course order and opens lesson details on click
 })
 
 it('opens a Curriculum lesson\'s Work for the same enrollment, clears it, and Back returns to the filtered list', async () => {
+  window.sessionStorage.clear()
   vi.mocked(api.getCourseOutline).mockResolvedValue({ data: null, error: 'Unavailable' })
   const otherLesson: Submission = { ...submission, id: 23, lesson_id: 9, lesson_title: 'Other lesson', content_block_title: 'Other exercise' }
   vi.mocked(api.getSubmissions).mockResolvedValue({ data: { submissions: [otherLesson, submission] }, error: null })
@@ -625,6 +626,8 @@ it('opens a Curriculum lesson\'s Work for the same enrollment, clears it, and Ba
   expect(container.querySelector('a[href*="/submissions/23"]')).toBeNull()
   const clear = [...container.querySelectorAll('a')].find((item) => item.textContent === 'All submitted work')!
   expect(clear.getAttribute('href')).toBe('/admin/cohorts/1/students/6/work')
+  // In-workspace tab navigation keeps the student page's Back link instead of overwriting it with the student's own name.
+  expect(container.querySelector('a[href="/admin/students"]')?.textContent).toContain('Back to Students')
 
   await act(async () => router.navigate(-1))
   expect(router.state.location.pathname + router.state.location.search).toBe(`${curriculumPath}?status=not_started`)
@@ -636,5 +639,6 @@ it('opens a Curriculum lesson\'s Work for the same enrollment, clears it, and Ba
   await act(async () => [...container.querySelectorAll('a')].find((item) => item.textContent === 'All submitted work')!.click())
   expect(container.querySelector('a[href*="/submissions/23"]')).toBeTruthy()
   expect(workHeading()).toBe('All submitted work')
+  expect(container.querySelector('a[href="/admin/students"]')?.textContent).toContain('Back to Students')
   window.sessionStorage.clear()
 })
