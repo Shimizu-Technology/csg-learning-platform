@@ -1,4 +1,4 @@
-import { Activity, BookOpen, FileCheck2, FolderLock, KeyRound, LifeBuoy, MessageSquareText, UserRound } from 'lucide-react'
+import { Activity, BookOpen, FileCheck2, FolderLock, KeyRound, LifeBuoy, ListOrdered, MessageSquareText, UserRound } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useAuthContext } from '../../../contexts/AuthContext'
@@ -17,6 +17,7 @@ import type { CohortDetail, StudentProgressResponse } from '../../../types/api'
 
 export const tabs: Array<{ id: StudentWorkspaceTab; label: string; icon: typeof UserRound }> = [
   { id: 'overview', label: 'Overview', icon: UserRound },
+  { id: 'curriculum', label: 'Curriculum', icon: ListOrdered },
   { id: 'activity', label: 'Activity', icon: Activity },
   { id: 'work', label: 'Work', icon: FileCheck2 },
   { id: 'learning', label: 'Learning', icon: BookOpen },

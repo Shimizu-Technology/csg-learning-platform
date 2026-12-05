@@ -147,6 +147,52 @@ class CourseOutlineTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "student curriculum endpoints respect instructor cohort scoping and expose plan overrides, milestones, and all attempts" do
+    @enrollment.create_learning_plan!(
+      title: "Custom Plan",
+      active: true,
+      target_date: Date.current + 14,
+      milestones: [ { "title" => "Loops first", "due_on" => (Date.current + 7).iso8601, "lesson_ids" => [ @next.id ] } ],
+      lesson_overrides: [ { "lesson_id" => @redo.id, "required" => false, "reason" => "Covered in class" } ]
+    )
+    second_attempt = Submission.create!(
+      user: @student,
+      enrollment: @enrollment,
+      content_block: @redo.content_blocks.last,
+      text: "Revised answer",
+      repo_url: "https://github.com/example/redo-repo",
+      num_submissions: 2
+    )
+    outsider = person("other_instructor", :instructor)
+    other_cohort = Cohort.create!(curriculum: @curriculum, name: "Other Cohort", start_date: Date.current, status: :active)
+    other_cohort.cohort_instructor_assignments.create!(user: outsider)
+
+    # Assigned instructor reads outline, student progress (with plan overrides/milestones), and all attempts.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    assert_equal @next.id, response.parsed_body.dig("outline", "next_lesson", "id")
+
+    get "/api/v1/progress/student/#{@student.id}", params: { cohort_id: @cohort.id }, headers: headers(@teacher)
+    assert_response :success
+    plan = response.parsed_body.fetch("personal_plan")
+    assert_equal [ { "lesson_id" => @redo.id, "title" => @redo.title, "required" => false, "reason" => "Covered in class" } ], plan["requirement_changes"]
+    assert_equal "Loops first", plan["milestones"].first["title"]
+
+    get "/api/v1/submissions", params: { cohort_id: @cohort.id, user_id: @student.id }, headers: headers(@teacher)
+    assert_response :success
+    attempt_ids = response.parsed_body.fetch("submissions").map { |item| item["id"] }
+    assert_includes attempt_ids, @redo_submission.id
+    assert_includes attempt_ids, second_attempt.id
+
+    # Unassigned instructor is denied access to this cohort's student curriculum data.
+    get "/api/v1/course_outline", params: { cohort_id: @cohort.id, student_id: @student.id }, headers: headers(outsider)
+    assert_response :forbidden
+    get "/api/v1/progress/student/#{@student.id}", params: { cohort_id: @cohort.id }, headers: headers(outsider)
+    assert_response :forbidden
+    get "/api/v1/submissions", params: { cohort_id: @cohort.id, user_id: @student.id }, headers: headers(outsider)
+    assert_response :forbidden
+  end
+
   test "queries stay flat as the course grows" do
     measure = lambda do
       count_queries { get "/api/v1/course_outline", params: { cohort_id: @cohort.id }, headers: headers(@student) }.tap { assert_response :success }
