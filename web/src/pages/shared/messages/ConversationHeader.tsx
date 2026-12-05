@@ -71,7 +71,7 @@ export function ConversationHeader({ selectedTarget, selected, route, conversati
     event.preventDefault()
     const context = readReturnContext(conversationReturnContext())
     // Keep the anchor on this history entry too, so browser Back resolves the same message.
-    if (context) navigate(`${location.pathname}${location.search}`, { replace: true, state: context })
+    if (context) navigate(`${location.pathname}${location.search}`, { replace: true, state: { ...location.state, ...context } })
     navigate(to, { state: context })
   }
 
@@ -85,7 +85,12 @@ export function ConversationHeader({ selectedTarget, selected, route, conversati
           </IconButton>
         )}
         {!isDesktop && (
-          <IconButton label="Back to conversations" onClick={() => navigate(listPath, v2 ? { replace: true, state: backLinkOrigin(location.state, location.search, { legacyInbox: true }) || undefined } : { replace: true })}>
+          <IconButton label="Back to conversations" onClick={() => navigate(listPath, {
+            replace: true,
+            state: directory.showingAllWorkspaces
+              ? { ...backLinkOrigin(location.state, location.search, { legacyInbox: v2 }), messagesInboxScope: 'all' }
+              : v2 ? backLinkOrigin(location.state, location.search, { legacyInbox: true }) || undefined : undefined,
+          })}>
             <ChevronLeft className="h-5 w-5" />
           </IconButton>
         )}

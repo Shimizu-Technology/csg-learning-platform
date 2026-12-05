@@ -6,6 +6,8 @@ import { requiresObserverAcknowledgement } from '../lib/observerAcknowledgement'
 import type { AccessibleCohort } from '../types/api'
 import { recordPath } from '../lib/routes'
 
+type CohortSelectionOptions = { searchParams?: URLSearchParams; state?: unknown }
+
 interface CohortContextValue {
   cohorts: AccessibleCohort[]
   selectedCohort: AccessibleCohort | null
@@ -14,7 +16,7 @@ interface CohortContextValue {
   error: string | null
   /** The signed-in viewer's cohort list has loaded (or failed), so `selectedCohort` is final. */
   ready?: boolean
-  setSelectedCohort: (id: number | null, options?: { searchParams?: URLSearchParams }) => void
+  setSelectedCohort: (id: number | null, options?: CohortSelectionOptions) => void
   selectCohort: (id: number | null) => void
   refreshCohorts: () => Promise<void>
 }
@@ -137,7 +139,7 @@ export function CohortProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer)
   }, [switchNotice])
 
-  const setSelectedCohort = useCallback((id: number | null, options?: { searchParams?: URLSearchParams }) => {
+  const setSelectedCohort = useCallback((id: number | null, options?: CohortSelectionOptions) => {
     const syncExplicitQuery = (cohortId: number | null) => {
       const search = options?.searchParams
         ? new URLSearchParams(options.searchParams)
@@ -146,7 +148,7 @@ export function CohortProvider({ children }: { children: ReactNode }) {
       if (cohortId === null) search.delete('cohort_id')
       else search.set('cohort_id', String(cohortId))
       const nextSearch = search.toString()
-      navigate({ pathname: location.pathname, search: nextSearch ? `?${nextSearch}` : '' }, { replace: true })
+      navigate({ pathname: location.pathname, search: nextSearch ? `?${nextSearch}` : '' }, { replace: true, state: options?.state })
     }
 
     if (id === null && isStaff) {

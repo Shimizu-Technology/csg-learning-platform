@@ -127,7 +127,7 @@ export function ConversationList({ directory, conversation, search, alerts, onli
               onClick={() => setShowWorkspaceSwitcher(true)}
               className="pressable flex min-h-11 min-w-0 flex-1 items-center justify-end gap-1 rounded-xl px-1.5 text-xs font-semibold text-ink-secondary hover:bg-surface-sunken hover:text-ink lg:min-h-9"
             >
-              <span className="truncate">{workspaceName}</span>
+              <span className="truncate">{showingAllWorkspaces ? 'All chats' : workspaceName}</span>
               <CountBadge count={totalWorkspaceUnreadCount} />
               <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </button>

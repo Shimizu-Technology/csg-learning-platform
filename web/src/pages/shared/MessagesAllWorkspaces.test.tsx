@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CohortProvider } from '../../contexts/CohortContext'
 import { Messages } from './Messages'
 
 /**
@@ -14,8 +15,6 @@ import { Messages } from './Messages'
 const fixture = vi.hoisted(() => ({
   responses: {} as Record<string, unknown>,
   staff: true,
-  selectedCohortId: 4 as number | null,
-  setSelectedCohort: vi.fn(),
 }))
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => async () => false }))
 vi.mock('../../contexts/AuthContext', () => ({
@@ -23,12 +22,11 @@ vi.mock('../../contexts/AuthContext', () => ({
     ? { id: 1, full_name: 'QA Instructor', email: 'staff@example.com', role: 'instructor', is_staff: true }
     : { id: 3, full_name: 'Alex Rivera', email: 'alex@example.com', role: 'student', is_staff: false } }),
 }))
-vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ loading: false, selectedCohortId: fixture.selectedCohortId, setSelectedCohort: fixture.setSelectedCohort }) }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }))
 vi.mock('../../lib/realtime', () => ({ subscribeToUserMessages: vi.fn(async () => Object.assign(vi.fn(), { perform: vi.fn() })), isMessageTypingEvent: () => false }))
 vi.mock('../../lib/api', () => ({ api: new Proxy({}, { get: (_, key) => async (...args: unknown[]) => {
   const response = fixture.responses[String(key)]
-  return { data: typeof response === 'function' ? response(...args) : response ?? null, error: null }
+  return { data: typeof response === 'function' ? await response(...args) : response ?? null, error: null }
 } }) }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -48,9 +46,8 @@ let container: HTMLDivElement
 
 beforeEach(() => {
   fixture.staff = true
-  fixture.selectedCohortId = 4
-  fixture.setSelectedCohort.mockClear()
   fixture.responses = {
+    getAccessibleCohorts: { cohorts: [program, night].map(({ id, name }) => ({ id, name, status: 'active' })) },
     getWorkspaces: { workspaces: [alumni, program, night] },
     getChannels: { channels: [alumniChat, nightChat] },
     getDirectConversations: { direct_conversations: [unreadDm] },
@@ -79,15 +76,28 @@ afterEach(async () => {
 
 const tick = (ms = 20) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)) })
 
+function HistoryControls() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  return <>
+    <Link to="/messages" data-testid="nav-messages">Messages nav</Link>
+    <button data-testid="browser-back" onClick={() => navigate(-1)}>Browser Back</button>
+    <button data-testid="browser-forward" onClick={() => navigate(1)}>Browser Forward</button>
+    <output data-testid="messages-location">{location.pathname}{location.search}</output>
+  </>
+}
+
 async function open(path: string) {
   await act(async () => root.render(
     <MemoryRouter initialEntries={[path]}>
-      <Link to="/messages" data-testid="nav-messages">Messages nav</Link>
-      <Routes>
-        <Route path="/messages" element={<Messages />} />
-        <Route path="/messages/:channelId" element={<Messages />} />
-        <Route path="/messages/dm/:dmId" element={<Messages />} />
-      </Routes>
+      <HistoryControls />
+      <CohortProvider>
+        <Routes>
+          <Route path="/messages" element={<Messages />} />
+          <Route path="/messages/:channelId" element={<Messages />} />
+          <Route path="/messages/dm/:dmId" element={<Messages />} />
+        </Routes>
+      </CohortProvider>
     </MemoryRouter>,
   ))
   await vi.waitFor(() => expect(container.querySelector('[data-testid="inbox-header"]')).not.toBeNull(), { timeout: 3000 })
@@ -102,6 +112,15 @@ const contextOf = (title: string) => rowFor(title)?.querySelector('[data-convers
 const click = (element: Element | null | undefined) => act(async () => {
   element!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
 })
+const historyControl = (name: string) => container.querySelector(`[data-testid="${name}"]`)
+const locationPath = () => historyControl('messages-location')?.textContent
+const workspaceOption = (name: string) => [...document.querySelectorAll('[role="dialog"] button')]
+  .find((button) => button.textContent?.includes(name))
+const chooseWorkspace = async (name: string) => {
+  await click(switcher())
+  await click(workspaceOption(name))
+  await tick()
+}
 const pill = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Filter conversations"] button')).find((button) => button.textContent?.startsWith(label))
 
 describe('Messages with no cohort or conversation in the URL', () => {
@@ -130,6 +149,59 @@ describe('Messages with no cohort or conversation in the URL', () => {
     expect(list().getAttribute('aria-label')).toBe('All conversations')
   })
 
+  it('preserves the inbox scope when the real CohortProvider syncs the open conversation', async () => {
+    await open('/messages')
+    await click(rowFor('Night chat'))
+    await tick()
+    expect(locationPath()).toBe('/messages/40?cohort_id=4')
+    expect(rowFor('Night chat')?.getAttribute('aria-current')).toBe('page')
+    expect(rows()).toHaveLength(3)
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+
+    await chooseWorkspace('QA Program')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/dm/5'])
+    await click(historyControl('browser-back'))
+    await tick()
+    expect(locationPath()).toBe('/messages/40?cohort_id=4')
+    expect(rowFor('Night chat')?.getAttribute('aria-current')).toBe('page')
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+  })
+
+  it('restores the list scope on browser Back and Forward, including an empty workspace', async () => {
+    fixture.responses.getWorkspaces = { workspaces: [alumni, program, night, { ...alumni, id: 12, name: 'Empty community' }] }
+    await open('/messages')
+    await chooseWorkspace('QA Alumni')
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/20'])
+    await click(historyControl('browser-back'))
+    await tick()
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    expect(rows()).toHaveLength(3)
+
+    await chooseWorkspace('Empty community')
+    expect(list().getAttribute('aria-label')).toBe('Empty community conversations')
+    expect(list().textContent).toContain('No conversations yet.')
+    await click(historyControl('browser-back'))
+    await tick()
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    await click(historyControl('browser-forward'))
+    await tick()
+    expect(list().getAttribute('aria-label')).toBe('Empty community conversations')
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('keeps All conversations when returning to the list with phone Back', async () => {
+    window.innerWidth = 390
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as unknown as typeof window.matchMedia
+    await open('/messages')
+    await click(rowFor('Night chat'))
+    await tick()
+    await click(container.querySelector('[aria-label="Back to conversations"]'))
+    await tick()
+    expect(locationPath()).toBe('/messages')
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    expect(rows()).toHaveLength(3)
+  })
+
   it('narrows to one workspace from the switcher and returns to all of them', async () => {
     await open('/messages')
     await click(switcher())
@@ -152,12 +224,12 @@ describe('Messages with no cohort or conversation in the URL', () => {
     await open('/messages')
     expect(rows()).toHaveLength(3)
     expect(contextOf('Alex Rivera')).toBe('QA Program')
-    expect(switcher()?.textContent).toContain('All conversations')
+    expect(switcher()?.textContent).toContain('All chats')
+    expect(switcher()?.getAttribute('aria-label')).toContain('All conversations')
   })
 
   it('keeps a single-workspace learner on their own inbox without labels', async () => {
     fixture.staff = false
-    fixture.selectedCohortId = 1
     fixture.responses.getWorkspaces = { workspaces: [program] }
     fixture.responses.getChannels = { channels: [] }
     await open('/messages')
@@ -192,6 +264,25 @@ describe('explicit Messages links', () => {
     await tick()
     expect(list().getAttribute('aria-label')).toBe('All conversations')
     expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/messages/dm/5', '/messages/40', '/messages/20'])
+    expect(rowFor('Alex Rivera')?.getAttribute('aria-current')).toBe('page')
+  })
+
+  it('ignores a scoped refresh that finishes after switching to All conversations', async () => {
+    await open('/messages?workspace_id=1')
+    let finishRefresh!: (result: unknown) => void
+    const stale = new Promise((resolve) => { finishRefresh = resolve })
+    const snapshot = fixture.responses.getWorkspaces
+    fixture.responses.getWorkspaces = vi.fn()
+      .mockReturnValueOnce(stale)
+      .mockResolvedValue(snapshot)
+    await click(container.querySelector('[aria-label="Inbox options"]'))
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.includes('Refresh messages')))
+    expect(fixture.responses.getWorkspaces).toHaveBeenCalledTimes(1)
+    await chooseWorkspace('All conversations')
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    await act(async () => finishRefresh({ workspaces: [program] }))
+    expect(list().getAttribute('aria-label')).toBe('All conversations')
+    expect(rows()).toHaveLength(3)
   })
 
   it('clears workspace and cohort query scope when switching to All conversations from a scoped URL', async () => {

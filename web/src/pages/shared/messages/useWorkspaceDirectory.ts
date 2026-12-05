@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useTransition, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useTransition, type FormEvent } from 'react';
+import type { useCohortContext } from '../../../contexts/CohortContext';
 import { api } from '../../../lib/api';
 import { initialScopedWorkspaceId, resolveTargetWorkspaceSync, shouldKeepMessageTarget, workspaceIdForCohort } from '../../../lib/cohortScope';
 import { ConversationSummaryFreshness } from '../../../lib/conversationSummaryFreshness';
@@ -12,7 +13,7 @@ import type { MessagesRoute } from './useMessagesRoute';
 import { useDirectRecipients } from './useDirectRecipients';
 
 type Toast = { success: (message: string) => void; error: (message: string) => void }
-type Cohorts = { loading: boolean; selectedCohortId: number | null; setSelectedCohort: (cohortId: number) => void }
+type Cohorts = Pick<ReturnType<typeof useCohortContext>, 'loading' | 'selectedCohortId' | 'setSelectedCohort'>
 type DirectoryConversation = Pick<ConversationState, 'selectedTarget' | 'setSelectedTarget' | 'setMessages' | 'selectTarget' | 'clearConversation'>
 
 /**
@@ -24,10 +25,11 @@ export function useWorkspaceDirectory(
   user: User | null,
   toast: Toast,
   { loading: cohortsLoading, selectedCohortId: contextCohortId, setSelectedCohort }: Cohorts,
-  { channelId, dmId, navigate, navigationType, locationSearch, requestedWorkspaceId, requestedCohortId, requestedStudentId }: Pick<MessagesRoute, 'channelId' | 'dmId' | 'navigate' | 'navigationType' | 'locationSearch' | 'requestedWorkspaceId' | 'requestedCohortId' | 'requestedStudentId'>,
+  { channelId, dmId, navigate, allWorkspacesRequested, bareInboxEntry, locationState, locationSearch, requestedWorkspaceId, requestedCohortId, requestedStudentId }: Pick<MessagesRoute, 'channelId' | 'dmId' | 'navigate' | 'allWorkspacesRequested' | 'bareInboxEntry' | 'locationState' | 'locationSearch' | 'requestedWorkspaceId' | 'requestedCohortId' | 'requestedStudentId'>,
   { selectedTarget, setSelectedTarget, setMessages, selectTarget, clearConversation }: DirectoryConversation,
 ) {
   const selectedCohortId = requestedCohortId ?? contextCohortId
+  const scopedCohortId = allWorkspacesRequested ? undefined : requestedCohortId
   const isStaff = Boolean(user?.is_staff)
   const isAdmin = Boolean(user?.is_admin)
   const summaryFreshness = useRef(new ConversationSummaryFreshness()).current
@@ -37,12 +39,8 @@ export function useWorkspaceDirectory(
   const [workspaceDetail, setWorkspaceDetail] = useState<WorkspaceDetail | null>(null)
   const [allUsers, setAllUsers] = useState<UserSummary[]>([])
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<number | null>(null)
-  const isBareMessagesRoute = !requestedWorkspaceId && !requestedCohortId && !requestedStudentId && !channelId && !dmId
-  // Messages opened without a cohort, community or conversation lists every
-  // workspace, so the inbox holds everything the nav badge counts.
-  const [allWorkspacesRequested, setAllWorkspacesRequested] = useState(() => isBareMessagesRoute)
-  const previousBareRouteRef = useRef(isBareMessagesRoute)
-  const scopedNavigationRef = useRef(false)
+  const listRequestRef = useRef(0)
+  const selectInitialTargetRef = useRef(false)
   const [loading, setLoading] = useState(true)
   const [creatingChannel, setCreatingChannel] = useState(false)
   const [creatingWorkspace, setCreatingWorkspace] = useState(false)
@@ -165,26 +163,28 @@ export function useWorkspaceDirectory(
   }, [mentionableUsers, selectedTarget?.type, user])
 
   const loadLists = async () => {
+    const request = ++listRequestRef.current
     const started = summaryFreshness.startRequest()
     const [workspaceRes, channelRes, dmRes] = await Promise.all([api.getWorkspaces(), api.getChannels(), (requestedStudentId ? api.getDirectConversations({ cohort_id: requestedCohortId, student_id: requestedStudentId }) : api.getDirectConversations())])
     const loadedWorkspaces = workspaceRes.data?.workspaces || []
+    const loadedChannels = channelRes.data?.channels || []
+    const loadedDirectConversations = dmRes.data?.direct_conversations || []
+    const lists = { workspaces: loadedWorkspaces, channels: loadedChannels, directConversations: loadedDirectConversations }
+    if (request !== listRequestRef.current) return lists
+
     if (workspaceRes.data) setWorkspaces(loadedWorkspaces)
     if (channelRes.data) setChannels((current) => summaryFreshness.reconcileList('channel', current, channelRes.data!.channels, started))
     if (dmRes.data) setDirectConversations((current) => summaryFreshness.reconcileList('dm', current, dmRes.data!.direct_conversations, started))
 
     summaryFreshness.completeRequest(started)
 
-    const loadedChannels = channelRes.data?.channels || []
-    const loadedDirectConversations = dmRes.data?.direct_conversations || []
     const routedWorkspaceId = channelId
       ? loadedChannels.find((channel) => channel.id === Number(channelId))?.workspace_id
       : dmId
         ? loadedDirectConversations.find((conversation) => conversation.id === Number(dmId))?.workspace_id
         : null
-    const scopedRoute = Boolean(requestedWorkspaceId || requestedCohortId || requestedStudentId)
-    if (scopedRoute) setAllWorkspacesRequested(false)
     // Across every workspace, open the newest unread conversation, wherever it is.
-    const allTarget = allWorkspacesRequested && !scopedRoute && loadedWorkspaces.length > 1
+    const allTarget = allWorkspacesRequested && loadedWorkspaces.length > 1
       ? initialMessageTarget(loadedChannels, loadedDirectConversations)
       : null
     const allTargetWorkspaceId = allTarget?.type === 'channel'
@@ -201,10 +201,12 @@ export function useWorkspaceDirectory(
       loadedDirectConversations.filter((conversation) => conversation.workspace_id === initialWorkspaceId),
     )
 
-    setSelectedTarget((current) => current || initialTarget)
-    setSelectedWorkspaceId((current) => current || initialWorkspaceId)
+    const selectInitial = selectInitialTargetRef.current
+    selectInitialTargetRef.current = false
+    setSelectedTarget((current) => selectInitial ? initialTarget : current || initialTarget)
+    setSelectedWorkspaceId((current) => selectInitial ? initialWorkspaceId : current || initialWorkspaceId)
     setLoading(false)
-    return { workspaces: loadedWorkspaces, channels: loadedChannels, directConversations: loadedDirectConversations }
+    return lists
   }
 
   const userId = user?.id
@@ -226,28 +228,7 @@ export function useWorkspaceDirectory(
   }, [userId, summaryFreshness, requestedCohortId, requestedStudentId])
 
   useEffect(() => {
-    const wasBare = previousBareRouteRef.current
-    previousBareRouteRef.current = isBareMessagesRoute
-    if (!isBareMessagesRoute) {
-      scopedNavigationRef.current = false
-      return
-    }
-    if (wasBare) return
-    if (scopedNavigationRef.current) {
-      scopedNavigationRef.current = false
-      return
-    }
-    // Clicking the Messages nav link (/messages) from a scoped or deep-linked
-    // route reopens the all-workspaces inbox; mobile Back uses replace.
-    if (navigationType === 'PUSH') {
-      preserveRoutedWorkspaceRef.current = false
-      setAllWorkspacesRequested(true)
-    }
-  }, [isBareMessagesRoute, navigationType])
-
-  useEffect(() => {
     if (!requestedWorkspaceId || !workspaces.some((workspace) => workspace.id === requestedWorkspaceId) || channelId || dmId) return
-    setAllWorkspacesRequested(false)
     setSelectedWorkspaceId(requestedWorkspaceId)
     setSelectedTarget(null)
     setMessages([])
@@ -278,9 +259,15 @@ export function useWorkspaceDirectory(
   })
 
   const loadInitialLists = useEffectEvent(() => { loadLists() })
-  useEffect(() => {
+  useLayoutEffect(() => {
+    selectInitialTargetRef.current = bareInboxEntry !== null
+    if (selectInitialTargetRef.current) {
+      preserveRoutedWorkspaceRef.current = false
+      pendingWorkspaceTargetIdRef.current = null
+    }
     loadInitialLists()
-  }, [requestedCohortId, requestedStudentId])
+    return () => { listRequestRef.current += 1 }
+  }, [allWorkspacesRequested, bareInboxEntry, requestedWorkspaceId, scopedCohortId, requestedStudentId])
 
   useEffect(() => {
     if (!channelForm.workspace_id && workspaces.length > 0) {
@@ -306,7 +293,7 @@ export function useWorkspaceDirectory(
   }, [selectedWorkspaceId])
 
   useEffect(() => {
-    if (!selectedTarget) return
+    if (!selectedTarget || (requestedWorkspaceId && !channelId && !dmId)) return
     const workspaceId = selectedChannel?.workspace_id || selectedDm?.workspace_id
     if (!workspaceId) return
     const sync = resolveTargetWorkspaceSync({
@@ -318,19 +305,22 @@ export function useWorkspaceDirectory(
     if (sync === 'complete') pendingWorkspaceTargetIdRef.current = null
     setSelectedWorkspaceId(workspaceId)
     const workspace = workspaces.find((item) => item.id === workspaceId)
-    if (sync === 'promote' && workspace?.cohort_id) setSelectedCohort(workspace.cohort_id)
-  }, [selectedTarget, selectedChannel, selectedDm, selectedWorkspaceId, setSelectedCohort, workspaces])
+    if ((sync === 'promote' || sync === 'complete') && workspace?.cohort_id && workspace.cohort_id !== selectedCohortId) {
+      setSelectedCohort(workspace.cohort_id, {
+        state: allWorkspacesRequested ? { ...locationState, messagesInboxScope: 'all' } : locationState,
+      })
+    }
+  }, [selectedTarget, selectedChannel, selectedDm, selectedWorkspaceId, selectedCohortId, setSelectedCohort, workspaces, allWorkspacesRequested, locationState, requestedWorkspaceId, channelId, dmId])
 
   // Opening or clearing the conversation navigates; it isn't a dependency of this sync.
   const openWorkspaceTarget = useEffectEvent((workspaceId: number, target: ReturnType<typeof initialMessageTarget>) => {
     if (target) {
       pendingWorkspaceTargetIdRef.current = workspaceId
-      selectTarget(target)
+      selectTarget(target, { workspaceOnly: true })
       return
     }
     pendingWorkspaceTargetIdRef.current = null
-    scopedNavigationRef.current = !isBareMessagesRoute
-    navigate('/messages')
+    navigate(`/messages?workspace_id=${workspaceId}`)
     clearConversation()
   })
   useEffect(() => {
@@ -349,17 +339,9 @@ export function useWorkspaceDirectory(
       return
     }
     const workspaceId = workspaceIdForCohort(workspaces, selectedCohortId)
-    if (showingAllWorkspaces) {
-      const selectionKey = workspaceId ? `${selectedCohortId}:${workspaceId}` : null
-      const targetWorkspaceId = selectedChannel?.workspace_id || selectedDm?.workspace_id
-      // The whole list stays open while a conversation in another cohort brings
-      // its cohort along. Only a different cohort chosen elsewhere narrows it.
-      if (lastAppliedCohortWorkspaceRef.current === undefined || !workspaceId || shouldKeepMessageTarget(targetWorkspaceId, workspaceId)) {
-        lastAppliedCohortWorkspaceRef.current = selectionKey
-        return
-      }
-      if (lastAppliedCohortWorkspaceRef.current === selectionKey) return
-      setAllWorkspacesRequested(false)
+    if (allWorkspacesRequested || (requestedWorkspaceId && !channelId && !dmId)) {
+      lastAppliedCohortWorkspaceRef.current = workspaceId ? `${selectedCohortId}:${workspaceId}` : null
+      return
     }
     if (!workspaceId || !workspaces.some((workspace) => workspace.id === workspaceId)) return
     const selectionKey = `${selectedCohortId}:${workspaceId}`
@@ -376,7 +358,7 @@ export function useWorkspaceDirectory(
       channels.filter((channel) => channel.workspace_id === workspaceId),
       directConversations.filter((conversation) => conversation.workspace_id === workspaceId),
     ))
-  }, [channels, cohortsLoading, directConversations, selectedChannel, selectedCohortId, selectedDm, selectedWorkspaceId, setSelectedCohort, showingAllWorkspaces, workspaces])
+  }, [channels, cohortsLoading, directConversations, selectedChannel, selectedCohortId, selectedDm, selectedWorkspaceId, setSelectedCohort, allWorkspacesRequested, requestedWorkspaceId, channelId, dmId, workspaces])
 
   const updateLatestForTarget = (message: ChannelMessage, markRead = false) => {
     const unreadDelta = message.mine || markRead ? 0 : 1
@@ -451,21 +433,21 @@ export function useWorkspaceDirectory(
 
   const showAllWorkspaces = () => {
     preserveRoutedWorkspaceRef.current = false
-    setAllWorkspacesRequested(true)
-    if (requestedWorkspaceId || requestedCohortId || requestedStudentId) {
-      const nextSearch = new URLSearchParams(locationSearch)
-      nextSearch.delete('workspace_id')
-      nextSearch.delete('cohort_id')
-      nextSearch.delete('student_id')
-      const basePath = dmId ? `/messages/dm/${dmId}` : channelId ? `/messages/${channelId}` : '/messages'
-      const query = nextSearch.toString()
-      navigate(query ? `${basePath}?${query}` : basePath, { replace: true })
-    }
+    pendingWorkspaceTargetIdRef.current = null
+    const nextSearch = new URLSearchParams(locationSearch)
+    nextSearch.delete('workspace_id')
+    nextSearch.delete('cohort_id')
+    nextSearch.delete('student_id')
+    const basePath = dmId ? `/messages/dm/${dmId}` : channelId ? `/messages/${channelId}` : '/messages'
+    const query = nextSearch.toString()
+    navigate(query ? `${basePath}?${query}` : basePath, {
+      replace: true,
+      state: { ...locationState, messagesInboxScope: 'all' },
+    })
   }
 
   const selectWorkspace = (id: number, lists = { workspaces, channels, directConversations }) => {
     preserveRoutedWorkspaceRef.current = false
-    setAllWorkspacesRequested(false)
     const workspace = lists.workspaces.find((item) => item.id === id)
     const workspaceTarget = initialMessageTarget(
       lists.channels.filter((channel) => channel.workspace_id === id),
@@ -473,17 +455,13 @@ export function useWorkspaceDirectory(
     )
     // Keep the old conversation from restoring its workspace while the new route opens.
     pendingWorkspaceTargetIdRef.current = workspaceTarget ? id : null
-    if (workspace?.cohort_id) setSelectedCohort(workspace.cohort_id)
     startNavigationTransition(() => {
       setSelectedWorkspaceId(id)
       setChannelForm((prev) => ({ ...prev, workspace_id: String(id) }))
       if (!workspaceTarget) clearConversation()
     })
-    if (workspaceTarget) selectTarget(workspaceTarget)
-    else {
-      scopedNavigationRef.current = !isBareMessagesRoute
-      navigate('/messages')
-    }
+    if (workspaceTarget) selectTarget(workspaceTarget, { workspaceOnly: true })
+    else navigate(`/messages?workspace_id=${id}${workspace?.cohort_id ? `&cohort_id=${workspace.cohort_id}` : ''}`)
   }
 
   const handleCreateChannel = async (event: FormEvent) => {
