@@ -1,3 +1,4 @@
+import { isPlainLeftClick } from '../../lib/links'
 import { ArrowRight, CheckCircle2, Circle, CircleDot, Clock3, RotateCcw } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { isGradableWorkBlock, LEARNER_STATUS, type LearnerStatus } from '../../lib/learningStatus'
@@ -98,6 +99,7 @@ export function LessonStillToDo({
   if (!status) return null
   const left = lessonStepsLeft(blocks, { fallback: true })
   const jump = (blockId: number) => (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!isPlainLeftClick(event)) return
     event.preventDefault()
     onJump(blockId)
   }

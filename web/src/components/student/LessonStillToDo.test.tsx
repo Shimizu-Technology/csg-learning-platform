@@ -52,6 +52,22 @@ it('shows what is left with Learn status words and jumps to the next unfinished 
   } finally { await page.close() }
 })
 
+it('preserves native navigation for modified clicks on both kinds of step link', async () => {
+  const onJump = vi.fn()
+  const page = await render(<LessonStillToDo blocks={[second]} status="in_progress" onJump={onJump} />)
+  try {
+    const links = [...page.host.querySelectorAll('a')]
+    expect(links).toHaveLength(2)
+    for (const link of links) {
+      for (const click of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+        const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...click })
+        expect(link.dispatchEvent(event)).toBe(true)
+      }
+    }
+    expect(onJump).not.toHaveBeenCalled()
+  } finally { await page.close() }
+})
+
 it.each([
   ['done', 'Done. Nothing left to do in this lesson.'],
   ['awaiting_review', 'Submitted · waiting for review. Nothing else to do in this lesson until your instructor reviews it.'],
