@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { formatShortDate } from '../../../lib/format'
+import { configureSchoolTime } from '../../../lib/schoolTime'
 import type {
   CourseOutline,
   StudentLessonVideoProgress,
@@ -731,5 +733,44 @@ describe('buildStudentCurriculumModel', () => {
 
     const notStarted = filterStudentCurriculumModules(model.modules, { query: '', statusFilter: 'not_started' })
     expect(notStarted.flatMap((mod) => mod.groups.flatMap((g) => g.lessons.map((l) => l.id)))).toEqual([225])
+  })
+
+  it('preserves full submission-window close timestamps so fallback due dates cross into the school calendar day', () => {
+    configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' })
+    const lateUtcClose = '2026-12-10T15:00:00Z' // 2026-12-11 01:00 ChST (Pacific/Guam, UTC+10)
+    const fallbackProgress: StudentProgressResponse = {
+      ...progress,
+      personal_plan: null,
+      modules: [
+        {
+          ...progress.modules[0],
+          lessons: [
+            {
+              ...progress.modules[0].lessons[0],
+              id: 301,
+              title: 'Timezone Window Check',
+              submission_window: {
+                submissions_closed: false,
+                submissions_close_at: lateUtcClose,
+                extended: false,
+                week_number: 1,
+                status: 'open',
+              },
+            },
+          ],
+        },
+      ],
+    }
+
+    const model = buildStudentCurriculumModel({
+      progress: fallbackProgress,
+      outline: null,
+      submissions: [],
+      lessonVideos: [],
+    })
+
+    const row = model.lessonsById.get(301)!
+    expect(row.dueOn).toBe(lateUtcClose)
+    expect(formatShortDate(row.dueOn, '', { withYear: false })).toBe('Dec 11')
   })
 })

@@ -832,6 +832,8 @@ describe('CurriculumTab', () => {
     await act(async () => root.render(<RouterProvider router={router} />))
     const dialog = document.querySelector<HTMLElement>('dialog[open]')!
     expect(dialog).toBeTruthy()
+    const attemptsHeading = dialog.querySelector('#curriculum-drawer-attempts-heading')!
+    expect(attemptsHeading.textContent).not.toContain('(0)')
     expect(dialog.textContent).toContain('Submission history could not be loaded.')
     expect(dialog.textContent).not.toContain('No submissions recorded for this lesson yet.')
     const retryBtn = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.includes('Retry submissions'))!
@@ -839,5 +841,98 @@ describe('CurriculumTab', () => {
       retryBtn.click()
     })
     expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the attempt count and shows a loading indicator in the drawer while submission history is loading', async () => {
+    const loadingSubmissionsSection: Section<Submission[]> = {
+      status: 'loading',
+      data: null,
+      error: null,
+      retry: vi.fn(),
+      update: vi.fn(),
+    }
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/admin/cohorts/:cohortId/students/:studentId/curriculum',
+          element: (
+            <CurriculumTab
+              progress={progress}
+              cohort={cohort}
+              submissionsSection={loadingSubmissionsSection}
+              submissions={[]}
+              lessonVideos={[]}
+              cohortId={1}
+              studentId={3}
+              returnTo="/admin/cohorts/1/students/3/curriculum"
+            />
+          ),
+        },
+      ],
+      { initialEntries: ['/admin/cohorts/1/students/3/curriculum?lesson=218'] },
+    )
+
+    await act(async () => root.render(<RouterProvider router={router} />))
+    const dialog = document.querySelector<HTMLElement>('dialog[open]')!
+    expect(dialog).toBeTruthy()
+    const attemptsHeading = dialog.querySelector('#curriculum-drawer-attempts-heading')!
+    expect(attemptsHeading.textContent).not.toContain('(0)')
+    expect(dialog.textContent).toContain('Loading submission history…')
+    expect(dialog.textContent).not.toContain('No submissions recorded for this lesson yet.')
+  })
+
+  it('displays a fallback submission-window deadline in the school calendar day when UTC crosses midnight', async () => {
+    vi.mocked(api.getCourseOutline).mockResolvedValue({ data: null, error: 'Unavailable' })
+    const lateUtcClose = '2026-12-10T15:00:00Z' // Dec 11, 1:00 AM ChST (Pacific/Guam)
+    const fallbackProgress: StudentProgressResponse = {
+      ...progress,
+      personal_plan: null,
+      modules: [
+        {
+          ...progress.modules[0],
+          lessons: [
+            {
+              ...progress.modules[0].lessons[0],
+              id: 301,
+              title: 'Guam Midnight Fallback',
+              submission_window: {
+                submissions_closed: false,
+                submissions_close_at: lateUtcClose,
+                extended: false,
+                week_number: 1,
+                status: 'open',
+              },
+            },
+          ],
+        },
+      ],
+    }
+
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/admin/cohorts/:cohortId/students/:studentId/curriculum',
+          element: (
+            <CurriculumTab
+              progress={fallbackProgress}
+              cohort={cohort}
+              submissionsSection={readySection}
+              submissions={[]}
+              lessonVideos={[]}
+              cohortId={1}
+              studentId={3}
+              returnTo="/admin/cohorts/1/students/3/curriculum"
+            />
+          ),
+        },
+      ],
+      { initialEntries: ['/admin/cohorts/1/students/3/curriculum?lesson=301'] },
+    )
+
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.textContent).toContain('Due Dec 11')
+    expect(container.textContent).not.toContain('Due Dec 10')
+    const dialog = document.querySelector<HTMLElement>('dialog[open]')!
+    expect(dialog.textContent).toContain('Due Dec 11')
   })
 })

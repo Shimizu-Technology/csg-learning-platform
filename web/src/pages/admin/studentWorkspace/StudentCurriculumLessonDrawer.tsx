@@ -241,6 +241,9 @@ export function StudentCurriculumLessonDrawer({
 
   const previewV2 = studentExperienceOn(cohort.features)
   const multipleBlocks = new Set(row.attempts.map((item) => item.submission.content_block_id)).size > 1
+  const submissionsLoading = row.attempts.length === 0 && submissionsSection?.status === 'loading'
+  const submissionsFailed = row.attempts.length === 0 && Boolean(submissionsSection?.error)
+  const submissionsUnavailable = submissionsLoading || submissionsFailed
 
   return createPortal(
     <dialog
@@ -338,7 +341,9 @@ export function StudentCurriculumLessonDrawer({
               <h3 id="curriculum-drawer-attempts-heading" className="flex items-center gap-2 text-sm font-bold text-ink">
                 <FileCheck2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
                 Student attempts &amp; feedback
-                <span className="font-normal tabular-nums text-ink-muted">({row.attempts.length})</span>
+                {!submissionsUnavailable && (
+                  <span className="font-normal tabular-nums text-ink-muted">({row.attempts.length})</span>
+                )}
               </h3>
               {row.totalBlocks > 0 && (
                 <span className="text-xs font-medium tabular-nums text-ink-muted">
@@ -347,28 +352,26 @@ export function StudentCurriculumLessonDrawer({
               )}
             </div>
 
-            {row.attempts.length === 0 ? (
-              submissionsSection?.status === 'loading' ? (
-                <LoadingSpinner message="Loading submission history…" />
-              ) : submissionsSection?.error ? (
-                <div
-                  role="alert"
-                  className={
-                    'flex flex-wrap items-center justify-between gap-3 rounded-2xl border ' +
-                    'border-warning-line bg-warning-soft px-4 py-3 text-sm text-warning-ink'
-                  }
-                >
-                  <p>Submission history could not be loaded.</p>
-                  <Button variant="secondary" onClick={submissionsSection.retry}>
-                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    Retry submissions
-                  </Button>
-                </div>
-              ) : (
-                <div className="rounded-2xl border border-line bg-surface-sunken/60 px-4 py-4 text-sm text-ink-muted">
-                  No submissions recorded for this lesson yet.
-                </div>
-              )
+            {submissionsLoading ? (
+              <LoadingSpinner message="Loading submission history…" />
+            ) : submissionsFailed && submissionsSection ? (
+              <div
+                role="alert"
+                className={
+                  'flex flex-wrap items-center justify-between gap-3 rounded-2xl border ' +
+                  'border-warning-line bg-warning-soft px-4 py-3 text-sm text-warning-ink'
+                }
+              >
+                <p>Submission history could not be loaded.</p>
+                <Button variant="secondary" onClick={submissionsSection.retry}>
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  Retry submissions
+                </Button>
+              </div>
+            ) : row.attempts.length === 0 ? (
+              <div className="rounded-2xl border border-line bg-surface-sunken/60 px-4 py-4 text-sm text-ink-muted">
+                No submissions recorded for this lesson yet.
+              </div>
             ) : (
               <div className="space-y-3">
                 {row.attempts.map(({ submission, isLatestForBlock }) => (
