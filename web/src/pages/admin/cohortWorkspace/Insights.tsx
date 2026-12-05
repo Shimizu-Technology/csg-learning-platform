@@ -296,7 +296,7 @@ export function ObjectiveEvidenceLinks({
         </RecordLink>
         <span aria-hidden="true"> · </span>
         <RecordLink record={{ type: 'lesson', id: evidence.lesson_id, cohortId }} variant="plain" touchTarget>
-          {evidence.lesson_title || 'Lesson'}
+          <LessonTitle id={evidence.lesson_id}>{evidence.lesson_title || 'Lesson'}</LessonTitle>
         </RecordLink>
       </p>
       {evidence.github_checks?.failed ? (

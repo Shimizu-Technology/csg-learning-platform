@@ -126,7 +126,7 @@ it('with the switch on, Today has one primary action, Needs you with quoted feed
 
   const hero = container.querySelector('[data-region="next-action"]')!
   expect(hero.textContent).toContain('Loops and Iteration')
-  expect(hero.textContent).toContain('JavaScript Foundations · Week 10 · Lesson 4 of 5 · 155 of 243 lessons')
+  expect(hero.textContent).toContain('JavaScript Foundations · Week 10 · 4 of 5 in this module · 155 of 243 lessons')
   // S-11: one primary action on the page.
   const primaries = [...container.querySelectorAll('a, button')].filter((element) => element.className.includes('bg-action-primary'))
   expect(primaries.map((element) => element.textContent)).toEqual(['Continue', 'Join'])

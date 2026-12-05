@@ -197,7 +197,7 @@ export function CourseOutline({ previewStudentId, previewCohortId }: CourseOutli
           <div className="flex min-h-14 items-center gap-3 rounded-2xl border border-line bg-surface-raised/95 px-3 py-2 shadow-raised backdrop-blur sm:px-4" data-testid="continue-bar">
             <PlayCircle className="h-5 w-5 shrink-0 text-primary-ink" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-ink-muted">Continue{selfPaced ? <span className="tabular-nums"> · lesson {next.number} of {outline.lesson_count}</span> : null}</p>
+              <p className="text-xs font-bold text-ink-muted">Continue{selfPaced ? <span className="tabular-nums"> · {next.number} of {outline.lesson_count} in this course</span> : null}</p>
               <p className="truncate text-sm font-bold text-ink"><LessonTitle id={next.id}>{next.title}</LessonTitle></p>
             </div>
             <LinkButton to={lessonPath(next)} state={lessonLinkState} size="sm" className="shrink-0">Open<ArrowRight className="h-4 w-4" aria-hidden="true" /></LinkButton>
@@ -308,7 +308,6 @@ function GroupTrigger({ expanded, onToggle, controls, disabled, title, group, li
 
 function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOutlineGroup; outline: Outline; lessonPath: (lesson: CourseOutlineLesson) => string; linkState: ReturnType<typeof listLinkState> }) {
   const library = outline.mode === 'library'
-  const selfPaced = outline.mode === 'self_paced'
   return (
     <ul className="divide-y divide-line border-t border-line">
       {group.lessons.map((lesson) => {
@@ -318,7 +317,6 @@ function LessonRows({ group, outline, lessonPath, linkState }: { group: CourseOu
         const meta = [kind.label, !library && statusText(lesson), dueText(lesson), !lesson.required && 'Optional', current && 'Next up'].filter(Boolean).join(' · ')
         const body = (
           <>
-            {selfPaced && <span className="w-7 shrink-0 text-right text-xs font-bold tabular-nums text-ink-muted" aria-hidden="true">{lesson.number}</span>}
             {!library && (
               <span className={`flex h-6 w-6 shrink-0 items-center justify-center ${current ? 'text-primary-ink' : STATUS_INK[lesson.status]}`}>
                 <StatusIcon status={lesson.status} className="h-[18px] w-[18px]" />

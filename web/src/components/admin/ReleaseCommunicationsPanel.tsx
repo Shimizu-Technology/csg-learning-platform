@@ -1,3 +1,4 @@
+import { LessonTitle } from '../shared/LessonTitle'
 import { ViewerTimeText } from '../shared/ViewerTimeText'
 import {
   Activity,
@@ -385,7 +386,7 @@ export function ReleaseCommunicationsPanel({ cohortId }: { cohortId: number }) {
                                   variant="plain"
                                   touchTarget
                                 >
-                                  {lesson.title}
+                                  <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>
                                 </RecordLink>
                               </p>
                               <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-ink-secondary">
@@ -452,7 +453,7 @@ export function ReleaseCommunicationsPanel({ cohortId }: { cohortId: number }) {
                             touchTarget
                             className="font-semibold"
                           >
-                            {lesson.title}
+                            <LessonTitle id={lesson.id}>{lesson.title}</LessonTitle>
                           </RecordLink>
                           <span className="block break-all font-mono text-xs text-ink-muted">
                             {lesson.deep_link || 'Public origin required'}

@@ -610,7 +610,7 @@ function reviewerLine(today: StudentToday) {
 }
 
 function lessonPlace(lesson: NonNullable<StudentToday['next_lesson']>) {
-  return [lesson.module_name, lesson.week ? `Week ${lesson.week}` : null, `Lesson ${lesson.position} of ${lesson.module_lesson_count}`].filter(Boolean).join(' · ')
+  return [lesson.module_name, lesson.week ? `Week ${lesson.week}` : null, `${lesson.position} of ${lesson.module_lesson_count} in this module`].filter(Boolean).join(' · ')
 }
 
 function initials(name: string) {
