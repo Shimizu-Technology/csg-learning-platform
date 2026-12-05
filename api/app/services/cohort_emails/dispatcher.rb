@@ -117,11 +117,11 @@ module CohortEmails
         template_key: nil, entry_key: nil, now:, approved_occurrence: occurrence)
       copy = preview.dispatch(recipient: learner, user:, variant_key: delivery.variant_key, replay:)
       return exclude(delivery, now) unless copy
-      return exclude(delivery, now) if copy[:category] == "optional" && !optional_enabled?(membership, user)
+      return exclude(delivery, now, reason: "optional_opt_out") if copy[:category] == "optional" && !optional_enabled?(membership, user)
 
       if replay
         original = JSON.parse(delivery.replay_body)
-        return exclude(delivery, now) unless original["to"] == user.email
+        return review(delivery, now, "reapproval_required") unless original.is_a?(Hash) && original["to"] == user.email
       end
       digest = SchoolMailDelivery.recipient_digest(user.email)
       if SchoolMailDelivery.suppressed_for_cohort_email?(delivery.school_id, digest)
@@ -148,7 +148,10 @@ module CohortEmails
         .map { |value| CGI.escapeHTML(value) }.join("<br>")
       signature_html = "<p>#{signature}</p>" if signature.present?
       footer = if copy[:category] == "optional"
-        %(<p><a href="#{CGI.escapeHTML(copy.fetch(:preferences_url))}">Manage school email preferences</a></p>)
+        preferences_url = copy.fetch(:preferences_url)
+        raise Preview::Unavailable, "Configure a secure school profile URL for optional email." if preferences_url.blank?
+
+        %(<p><a href="#{CGI.escapeHTML(preferences_url)}">Manage school email preferences</a></p>)
       else
         "<p>This is essential class information. You receive it even if optional email is off.</p>"
       end
@@ -159,46 +162,52 @@ module CohortEmails
     end
 
     def admit(delivery, locks, now)
-      allowed = CohortEmailRecipientDelivery.transaction(requires_new: true) do
+      reason = nil
+      CohortEmailRecipientDelivery.transaction(requires_new: true) do
         budget = SendBudget.consume(delivery.school_id, :email, by: 1, now:, charge_on: :commit)
-        # A hold can land after the budget read. Drop any registered charge
-        # before committing the hold outcome in the enclosing authorization.
-        if budget.allowed? && budget.limit && active_hold?(delivery.school_id)
-          raise ActiveRecord::Rollback
+        if budget.allowed?
+          # A hold can land after the budget read. Drop the registered charge
+          # before committing the hold outcome in the enclosing authorization.
+          reason = active_hold_reason(delivery.school_id) if budget.limit
+          raise ActiveRecord::Rollback if reason
+        else
+          reason = budget.hold&.reason || "budget_exceeded"
         end
-        budget.allowed?
       end
-      return true if allowed
+      return true unless reason
 
       unless required?(delivery)
-        return close(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped")
+        return close(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", reason)
       end
 
       tick = WindowCalculator.next_eligible_tick(delivery, from: now + 1.second, quiet_window: locks.cohort.quiet_window)
       # Leave held work due by its cutoff so it can settle even when no
       # further send window fits.
       next_check = [ tick, delivery.resolved_cutoff_at, delivery.replay_deadline_at ].compact.min || now + 1.hour
-      delivery.update!(state: "held", next_eligible_at: next_check, queue_lease_token: nil, queue_lease_expires_at: nil)
+      delivery.update!(state: "held", reason_code: reason, next_eligible_at: next_check, queue_lease_token: nil, queue_lease_expires_at: nil)
+      attention(delivery, "required_mail_held")
       false
     end
 
-    def active_hold?(school_id)
-      DeliveryCounter.isolated { SchoolSendHold.active.exists?(school_id:) }
+    def active_hold_reason(school_id)
+      DeliveryCounter.isolated { SchoolSendHold.active.where(school_id:).pick(:reason) }
     rescue ActiveRecord::ActiveRecordError => error
       Rails.logger.error("[SendBudget] check_failed school_id=#{school_id} channel=email error_class=#{error.class.name}")
-      false
+      nil
     end
 
     def required?(delivery)
-      return delivery.attempt_required_logistics != false if delivery.first_attempted_at
+      if delivery.first_attempted_at || delivery.attempt_number.positive? || delivery.ever_ambiguous?
+        return delivery.attempt_required_logistics != false
+      end
 
       rules = delivery.occurrence.message_snapshot.fetch("rules", {})
       variant = rules.fetch("variants", []).find { |item| item["key"] == delivery.variant_key }
       (variant || rules)["category"] == "required_logistics"
     end
 
-    def exclude(delivery, now)
-      close(delivery, now, delivery.first_attempted_at ? "uncertain" : "skipped", "not_eligible_for_email")
+    def exclude(delivery, now, reason: "not_eligible_for_email")
+      close(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", reason)
       CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id).order(:id).lock("FOR NO KEY UPDATE").each do |item|
         item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
       end
@@ -207,23 +216,25 @@ module CohortEmails
 
     def review(delivery, now, reason)
       if delivery.ever_ambiguous?
-        close(delivery, now, "uncertain")
+        close(delivery, now, "uncertain", reason)
         attention(delivery, "required_mail_uncertain") if required?(delivery)
       else
         close(delivery, now, "review_required", reason)
-        attention(delivery, "reapproval_required") if required?(delivery)
+        code = reason == "signer_needs_reassignment" ? reason : "reapproval_required"
+        attention(delivery, code)
       end
       false
     end
 
     def suppress(delivery, now)
+      required = required?(delivery)
       state = if delivery.ever_ambiguous?
         "uncertain"
       else
-        required?(delivery) ? "failed" : "skipped"
+        required ? "failed" : "skipped"
       end
-      close(delivery, now, state)
-      attention(delivery, "required_mail_uncertain") if state == "uncertain" && required?(delivery)
+      close(delivery, now, state, "suppressed")
+      attention(delivery, state == "uncertain" ? "required_mail_uncertain" : "required_mail_suppressed") if required
       false
     end
 

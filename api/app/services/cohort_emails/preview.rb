@@ -296,7 +296,7 @@ module CohortEmails
       return unless projection
 
       @linked_lesson = @progress.released_lessons(projection).first
-      @linked_lesson ||= @progress.lessons(projection).first if @scheduled_preview
+      @linked_lesson ||= @progress.lessons(projection).first if @scheduled_preview || @dispatch_user
       return unless @linked_lesson
 
       path = RecordDestination.to_web_path(RecordDestination.build(kind: "lesson", id: @linked_lesson.id, context: { cohort_id: @cohort.id }))

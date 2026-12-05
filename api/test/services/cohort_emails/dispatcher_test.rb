@@ -103,8 +103,9 @@ module CohortEmails
       }) do
         assert_empty run_pass
       end
-      assert_equal "held", @delivery.reload.state
-      assert_nil @delivery.first_attempted_at
+      assert_equal [ "held", "email_budget", nil ], @delivery.reload.values_at(:state, :reason_code, :first_attempted_at)
+      item = CohortEmailAttentionItem.open.where(recipient_delivery: @delivery).sole
+      assert_equal [ "required_mail_held", "required_mail_held:delivery:#{@delivery.id}" ], item.values_at(:reason_code, :dedupe_key)
       assert_equal 0, charges
     end
 
@@ -118,8 +119,9 @@ module CohortEmails
         decision
       }) { assert_empty run_pass }
 
-      assert_equal "held", @delivery.reload.state
-      assert_nil @delivery.first_attempted_at
+      assert_equal [ "held", "email_budget", nil ], @delivery.reload.values_at(:state, :reason_code, :first_attempted_at)
+      item = CohortEmailAttentionItem.open.where(recipient_delivery: @delivery).sole
+      assert_equal [ "required_mail_held", "required_mail_held:delivery:#{@delivery.id}" ], item.values_at(:reason_code, :dedupe_key)
       assert_equal 0, charges
     end
 
@@ -165,7 +167,8 @@ module CohortEmails
       ResendMailEvent.create!(webhook_id: "dispatcher-webhook", provider_id: "dispatcher-bounced", recipient_digest: SchoolMailDelivery.recipient_digest(address),
         kind: "email.bounced", suppress: true, created_at: @now)
       assert_empty run_pass
-      assert_equal "failed", suppressed.reload.state
+      assert_equal [ "failed", "suppressed" ], suppressed.reload.values_at(:state, :reason_code)
+      assert_equal "required_mail_suppressed", CohortEmailAttentionItem.open.where(recipient_delivery: suppressed).sole.reason_code
       assert_equal 0, charges
     end
 
@@ -184,13 +187,63 @@ module CohortEmails
       optional = create_occurrence("optional", "category" => "optional")
       skipped, preference = plan(optional, 2)
       preference.update!(optional_cohort_email_enabled: false)
-      signer = create_occurrence("mapped", "signer_role_key" => "lead_instructor")
+      signer = create_occurrence("mapped", "signer_role_key" => "lead_instructor", "category" => "optional")
       review, = plan(signer, 3)
       @delivery.update!(state: "skipped")
       assert_empty run_pass
-      assert_equal "not_eligible_for_email", skipped.reload.reason_code
+      assert_equal "optional_opt_out", skipped.reload.reason_code
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: skipped)
       assert_equal "signer_needs_reassignment", review.reload.reason_code
+      item = CohortEmailAttentionItem.open.where(recipient_delivery: review).sole
+      assert_equal [ "signer_needs_reassignment", "signer_needs_reassignment:delivery:#{review.id}" ],
+        item.values_at(:reason_code, :dedupe_key)
       assert_equal 0, charges
+    end
+
+    [ true, false ].each do |opted_in|
+      test "missing optional preferences URL respects optional opt-in #{opted_in}" do
+        optional = create_occurrence("optional", "category" => "optional")
+        delivery, membership = plan(optional, 2)
+        membership.update!(optional_cohort_email_enabled: opted_in)
+        @delivery.update!(state: "skipped")
+
+        FrontendUrlResolver.stub(:safe_deep_link, ->(*) { raise ArgumentError, "unconfigured origin" }) { assert_empty run_pass }
+
+        expected = opted_in ? [ "review_required", "missing_required_field" ] : [ "skipped", "optional_opt_out" ]
+        assert_equal expected, delivery.reload.values_at(:state, :reason_code)
+        assert_equal 0, charges
+      end
+    end
+
+    test "revoked membership after a known unstarted transport remains a private skip" do
+      @transport.stub(:post!, ->(*, **) { raise Transport::NotStarted }) { assert_empty run_pass }
+      assert_equal "planned", @delivery.reload.state
+      assert @delivery.first_attempted_at
+      refute @delivery.ever_ambiguous?
+      @membership.update!(state: "revoked")
+      @now = @delivery.next_eligible_at
+
+      assert_empty run_pass
+      assert_equal [ "skipped", "not_eligible_for_email", nil ], @delivery.reload.values_at(:state, :reason_code, :replay_body)
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery: @delivery)
+    end
+
+    [ :changed_address, :non_object_body ].each do |change|
+      test "incompatible replay after #{change} keeps required uncertainty visible" do
+        run_pass.sole
+        @now += 2.minutes
+        if change == :changed_address
+          @delivery.recipient_user.update!(email: "learner-changed@example.test")
+        else
+          @delivery.update!(replay_body: "[]")
+        end
+
+        assert_empty run_pass
+        assert_equal [ "uncertain", "reapproval_required", nil, true ],
+          @delivery.reload.values_at(:state, :reason_code, :replay_body, :ever_ambiguous)
+        assert_equal "required_mail_uncertain", CohortEmailAttentionItem.open.where(recipient_delivery: @delivery).sole.reason_code
+        assert_equal 1, charges
+      end
     end
 
     test "a current mapped signer sends and quiet hours defer through the ordinary window guard" do
