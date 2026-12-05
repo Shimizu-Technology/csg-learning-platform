@@ -148,6 +148,21 @@ describe('list position and return context hooks', () => {
     view.rerender()
     expect(scrollTo).toHaveBeenCalledWith({ top: 640, behavior: 'instant' })
     view.unmount()
+    // A saved top-of-list position (0) still counts as restoring a saved position,
+    // so lists with an initial auto-scroll (such as Curriculum) stay at the top on Back.
+    sessionStorage.setItem('csg:list-scroll:/admin/students', '0')
+    let restoringAtTop = false
+    function CheckingList() {
+      restoringAtTop = h.useListScrollMemory(true)
+      return null
+    }
+    const topContainer = document.createElement('div')
+    document.body.appendChild(topContainer)
+    const topRoot = h.createRoot(topContainer)
+    h.act(() => topRoot.render(h.createElement(h.MemoryRouter, { initialEntries: [{ pathname: '/admin/students', state: { restoreList: true } }] }, h.createElement(CheckingList))))
+    expect(restoringAtTop).toBe(true)
+    h.act(() => topRoot.unmount())
+    topContainer.remove()
     window.requestAnimationFrame = raf
   })
 

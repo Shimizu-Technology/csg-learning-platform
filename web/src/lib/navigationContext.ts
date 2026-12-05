@@ -104,8 +104,10 @@ export function useListScrollMemory(ready: boolean): boolean {
   const restoredRef = useRef(false)
   const [restoresSaved] = useState(() => {
     if (!restoreRef.current) return false
-    const saved = Number(storage()?.getItem(key))
-    return Number.isFinite(saved) && saved > 0
+    const raw = storage()?.getItem(key)
+    if (!raw) return false
+    const saved = Number(raw)
+    return Number.isFinite(saved) && saved >= 0
   })
 
   useEffect(() => {
