@@ -67,6 +67,22 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
     assert_response :ok
   end
 
+  test "requires authentication and reports throttling and unavailable history storage" do
+    get "/api/v1/cohorts/#{@cohort.id}/email_deliveries", headers: { "X-School-Slug" => @school.slug }
+    assert_response :unauthorized
+
+    CohortEmailRecipientDelivery.stub(:table_exists?, false) do
+      read
+      assert_response :service_unavailable
+    end
+
+    policy = ApiRateLimits::AUTHENTICATED.fetch(:all)
+    ApiRateLimits::STORE.write("rate-limit:authenticated-api:all:#{@admin.id}", policy.fetch(:to), expires_in: policy.fetch(:within))
+    read
+    assert_response :too_many_requests
+    assert_equal policy.fetch(:within).to_i.to_s, response.headers["Retry-After"]
+  end
+
   test "keeps read-only history after disable and hides default-off and legacy history" do
     delivery
     before = read
