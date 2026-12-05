@@ -7,7 +7,7 @@ import { Button } from '../ui/Button'
 // Optional course reminders (W9.3): due dates, inactivity and support ending.
 // Shown only to learners whose cohort sends them. Access-ending reminders are
 // essential and arrive either way, which the copy says.
-export function ReminderPreference({ v2 }: { v2: boolean }) {
+export function ReminderPreference({ v2, onSaved }: { v2: boolean; onSaved?: () => void }) {
   const toast = useToast()
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -31,6 +31,7 @@ export function ReminderPreference({ v2 }: { v2: boolean }) {
       const response = await api.updateNudgePreference(!enabled)
       if (typeof response.data?.learner_nudges_enabled === 'boolean') {
         setEnabled(response.data.learner_nudges_enabled)
+        onSaved?.()
         toast.success(response.data.learner_nudges_enabled ? 'Course reminders turned on' : 'Course reminders turned off')
       } else toast.error(response.error || 'Could not update course reminders')
     } catch { toast.error('Could not update course reminders') }

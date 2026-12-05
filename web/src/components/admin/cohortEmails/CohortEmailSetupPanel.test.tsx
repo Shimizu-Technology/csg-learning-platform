@@ -306,6 +306,7 @@ it('previews the selected saved email for an eligible learner and displays escap
   })
   const preview = vi.spyOn(api, 'previewCohortEmail').mockResolvedValue({
     data: { subject: 'Hello &lt;Ada&gt;', body: '<img src=x onerror=alert(1)>See <a href="https://example.test/dashboard">class</a>',
+      footer: '<p><a href="/profile?school_slug=west#cohort-email-preference">Manage school email preferences</a></p>',
       signature: { name: 'Casey <Coach>', title: 'Lead instructor' },
       timing: { status: 'frozen', send_at: '2027-03-14T23:00:00Z', send_zone: 'Pacific/Guam',
         school_zone: 'America/Chicago', school_fallback: false, target_date: '2027-03-15',
@@ -333,17 +334,20 @@ it('previews the selected saved email for an eligible learner and displays escap
   expect(host.textContent).toContain('Lead instructor')
   expect(host.querySelector('[aria-live="polite"] a')?.getAttribute('href')).toBe('https://example.test/dashboard')
   expect(host.querySelector('[aria-live="polite"] img')).toBeNull()
+  expect(host.querySelector('[aria-live="polite"] a[href^="/profile"]')?.getAttribute('href'))
+    .toBe('/profile?school_slug=west#cohort-email-preference')
 
-  preview.mockResolvedValue({ data: { subject: 'Hello Ada', body: 'See you soon.\n\nCasey &lt;Coach&gt;\nLead instructor',
+  preview.mockResolvedValue({ data: { subject: 'Hello Ada', footer: '<p>This is essential class information.</p>', body: 'See you soon.\n\nCasey &lt;Coach&gt;\nLead instructor',
     signature: { name: null, title: null } }, error: null })
   await act(async () => button('Preview for learner').click())
   const previewCard = host.querySelector('[aria-live="polite"]')!
   expect(previewCard.textContent?.match(/Casey <Coach>/g)).toHaveLength(1)
   expect(previewCard.textContent?.match(/Lead instructor/g)).toHaveLength(1)
   expect(previewCard.querySelector('div:empty, p:empty')).toBeNull()
+  expect(previewCard.textContent).toContain('This is essential class information.')
 
   preview.mockResolvedValue({
-    data: { subject: 'Hello Ada', body: 'See you soon.', signature: { name: null, title: null },
+    data: { subject: 'Hello Ada', body: 'See you soon.', footer: '<p>This is essential class information.</p>', signature: { name: null, title: null },
       timing: { status: 'unresolved_date', send_at: null, send_zone: 'America/Chicago',
         school_zone: 'America/Chicago', school_fallback: false, target_date: null,
         cutoff_at: null, linked_lesson_access: null } },

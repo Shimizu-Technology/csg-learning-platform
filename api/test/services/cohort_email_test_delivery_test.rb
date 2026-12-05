@@ -7,7 +7,7 @@ class CohortEmailTestDeliveryTest < ActiveSupport::TestCase
     ENV["RESEND_API_KEY"] = "test-provider-key"
     @message = {
       to: "admin@example.test", from: "school@example.test", reply_to: "replies@example.test",
-      preview: { subject: "Welcome &amp; thanks", body: "Hello Sample Learner", signature: { name: "School" } }
+      preview: { subject: "Welcome &amp; thanks", body: "Hello Sample Learner", signature: { name: "School" }, footer: "<p>Essential class information</p>" }
     }
   end
 
@@ -22,6 +22,7 @@ class CohortEmailTestDeliveryTest < ActiveSupport::TestCase
       headers: { "Authorization" => "Bearer test-provider-key", "Content-Type" => "application/json" },
       body: ->(json) {
         payload = JSON.parse(json)
+        assert payload.fetch("html").end_with?("<p>School</p><p>Essential class information</p>")
         payload.values_at("to", "from", "reply_to", "subject") ==
           [ @message[:to], @message[:from], @message[:reply_to], "[Test] Welcome & thanks" ]
       })

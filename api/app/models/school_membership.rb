@@ -54,6 +54,11 @@ class SchoolMembership < ApplicationRecord
     false
   end
 
+  def effective_optional_cohort_email_enabled?(account)
+    preference = optional_cohort_email_enabled
+    preference.nil? ? (!student? || account.learner_nudges_enabled?) : preference
+  end
+
   private
 
   def observer_school_is_active

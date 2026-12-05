@@ -4,6 +4,7 @@ import { CourseCompletionStatus } from '../../components/student/CourseCompletio
 import { GithubRepositorySettings } from '../../components/shared/GithubRepositorySettings'
 import { PurchaseReceipt } from '../../components/student/PurchaseReceipt'
 import { DownloadMyWork } from '../../components/student/DownloadMyWork'
+import { CohortEmailPreferenceCard } from '../../components/student/CohortEmailPreferenceCard'
 import { ReminderPreference } from '../../components/student/ReminderPreference'
 import { CalendarSubscriptionCard } from '../../components/student/CalendarSubscriptionCard'
 import { brand, HAFA_CLASS_DELETION_SUPPORT, isHafaClassHost } from '../../lib/brand'
@@ -45,13 +46,14 @@ export function Profile() {
   const { v2 } = useStudentExperience()
   const toast = useToast()
   const confirmAction = useConfirm()
-  const { user: sessionUser, enrollments: sessionEnrollments, schoolSlug, signOut: signOutSession } = useAuthContext()
+  const { user: sessionUser, enrollments: sessionEnrollments, schoolSlug, schoolFeatures, signOut: signOutSession } = useAuthContext()
   const nonCsgSchool = isNonCsgSchool(schoolSlug)
   const policy = nonCsgSchool ? sessionUser?.community_policy : undefined
   const deletionSupport = isHafaClassHost || nonCsgSchool
     ? HAFA_CLASS_DELETION_SUPPORT : `the ${brand.schoolShortName} team`
   const { openUserProfile, signOut } = useClerk()
   const [data, setData] = useState<ProfileData | null>(null)
+  const [reminderRevision, setReminderRevision] = useState(0)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const profileRequest = useRef(0)
@@ -118,7 +120,7 @@ export function Profile() {
   useEffect(() => { void loadProfile(); return () => { profileRequest.current += 1 } }, [loadProfile])
   const profileSectionReady = Boolean(data)
   useEffect(() => {
-    if (!profileSectionReady || !/^(#github-repository-\d+|#download-my-work)$/.test(hash)) return
+    if (!profileSectionReady || !/^(#github-repository-\d+|#download-my-work|#cohort-email-preference)$/.test(hash)) return
     scrollToSection(hash.slice(1))
   }, [profileSectionReady, hash])
   useEffect(() => {
@@ -350,7 +352,9 @@ export function Profile() {
           </div>
           {browserAlerts.pushMessage && <p role="status" className="mt-3 text-sm leading-6 text-ink-secondary sm:pl-[3.25rem]">{browserAlerts.pushMessage}</p>}
         </div>
-        {remindersAvailable && <ReminderPreference v2={v2} />}
+        {remindersAvailable && <ReminderPreference v2={v2} onSaved={() => setReminderRevision(value => value + 1)} />}
+        {schoolSlug && schoolFeatures?.cohort_emails === true && sessionUser?.role !== 'observer' &&
+          <CohortEmailPreferenceCard key={`${sessionUser?.id}:${schoolSlug}`} schoolSlug={schoolSlug} reminderRevision={reminderRevision} />}
       </section>
 
       <CalendarSubscriptionCard />

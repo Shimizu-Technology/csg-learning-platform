@@ -56,6 +56,7 @@ export interface ActiveSchool {
   shortName?: string | null;
   voiceDictation?: boolean;
   calendarSubscriptions?: boolean;
+  cohortEmails?: boolean;
   /** True when the user explicitly chose this school (picker or switcher). */
   explicit: boolean;
 }
@@ -203,6 +204,7 @@ export function activeSchoolFromSession(
       : null;
   if (id === null && slug === null && !explicit) return null;
   const voiceDictation = school.features?.voice_dictation;
+  const cohortEmails = school.features?.cohort_emails;
   const calendarSubscriptions = school.features?.calendar_subscriptions;
   return {
     id,
@@ -211,6 +213,7 @@ export function activeSchoolFromSession(
     shortName,
     explicit,
     ...(typeof voiceDictation === 'boolean' ? { voiceDictation } : {}),
+    ...(typeof cohortEmails === 'boolean' ? { cohortEmails } : {}),
     ...(typeof calendarSubscriptions === 'boolean' ? { calendarSubscriptions } : {}),
   };
 }

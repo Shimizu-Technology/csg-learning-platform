@@ -80,6 +80,7 @@ class CohortEmailTestSendsTest < ActionDispatch::IntegrationTest
       html = Mail::TestMailer.deliveries.sole.body.decoded
       expected = "<div>Hello Sample Learner<br>\n<br>\n#{rendered_copy % { name: @admin.full_name }}</div>"
       expected += "<p>#{@admin.full_name}<br>Director</p>" if automatic_signature
+      expected += "<p>This is essential class information. You receive it even if optional email is off.</p>"
       assert_equal expected, html.delete_prefix("<p><strong>Test email</strong> — sample learner data</p>")
     end
   end

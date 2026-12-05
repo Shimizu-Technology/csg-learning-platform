@@ -495,9 +495,13 @@ test('stale cohort context cannot authorize writes and unlocks only after revali
     expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('/api/v1/observer_acknowledgement/accept'),
       expect.objectContaining({ method: 'POST', body: '{"version":"fixture-1","accepted":true}',
         headers: expect.objectContaining({ 'X-School-Slug': 'actualize' }) }));
+    await api.updateCohortEmailPreference('west', false);
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining('/api/v1/cohort_email_preference'),
+      expect.objectContaining({ method: 'PATCH', body: '{"optional_cohort_email_enabled":false}',
+        headers: expect.objectContaining({ 'X-School-Slug': 'west' }) }));
     api.setCohortContextReadOnly(false);
     await api.request('/api/v1/progress', { method: 'POST' });
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   } finally { fetchMock.mockRestore(); }
 });
 

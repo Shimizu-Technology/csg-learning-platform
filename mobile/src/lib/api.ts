@@ -196,10 +196,11 @@ export class CsgApi {
 
   async request<T>(path: string, init: RequestInit = {}, attempt = 0, timeoutMs = 12_000,
     parse: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>): Promise<T> {
-    // Session validation, observer acknowledgement and device deregistration
-    // are independent of a selected cohort's access.
+    // Session, school membership, and device operations can be independent
+    // of a selected cohort's access.
     if (init.method && !['GET', 'HEAD', 'OPTIONS'].includes(init.method.toUpperCase()) &&
         path !== '/api/v1/sessions' && path !== '/api/v1/observer_acknowledgement/accept' &&
+        path !== '/api/v1/cohort_email_preference' &&
         path.split('?')[0] !== '/api/v1/mobile_push_tokens') this.requireWritableContext();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -607,6 +608,15 @@ export class CsgApi {
   unregisterDevice = (token: string) => this.request<void>(`/api/v1/mobile_push_tokens?token=${encodeURIComponent(token)}`, { method: 'DELETE' });
   mobilePushConfig = () => this.request<MobilePushConfig>('/api/v1/mobile_push_tokens/config');
   // Optional course reminders (W9.3). Access-ending reminders are essential and arrive either way.
+  cohortEmailPreference = (schoolSlug: string, signal?: AbortSignal) =>
+    this.request<components['schemas']['CohortEmailPreferenceResponse']>('/api/v1/cohort_email_preference', {
+      signal, cache: 'no-store', headers: { [SCHOOL_SELECTOR_HEADER]: schoolSlug },
+    });
+  updateCohortEmailPreference = (schoolSlug: string, enabled: boolean) =>
+    this.request<components['schemas']['CohortEmailPreferenceResponse']>('/api/v1/cohort_email_preference', {
+      method: 'PATCH', headers: { [SCHOOL_SELECTOR_HEADER]: schoolSlug },
+      body: JSON.stringify({ optional_cohort_email_enabled: enabled }),
+    });
   nudgePreference = (signal?: AbortSignal) => this.request<components['schemas']['NudgePreferenceResponse']>('/api/v1/nudge_preferences', { signal });
   updateNudgePreference = (enabled: boolean) => this.request<components['schemas']['NudgePreferenceResponse']>('/api/v1/nudge_preferences', { method: 'PATCH', body: JSON.stringify({ learner_nudges_enabled: enabled }) });
   updateMobilePushPreference = (enabled: boolean) => this.request<MobilePushConfig>('/api/v1/mobile_push_tokens/preferences', { method: 'PATCH', body: JSON.stringify({ notifications_enabled: enabled }) });

@@ -1,6 +1,7 @@
 import { LearnerAttendance } from '@/components/learner-attendance';
 import { showsTimeZoneSettings } from '@/lib/school-time';
 import { TimeZoneSettings } from '@/components/time-zone-settings';
+import { CohortEmailPreference, cohortEmailPreferenceKey } from '@/components/cohort-email-preference';
 import { CalendarSubscriptionCard } from '@/components/calendar-subscription-card';
 import type { CsgApi } from '@/lib/api';
 import { openExternalPage, openWebTask } from '@/lib/external-links';
@@ -112,7 +113,13 @@ export default function ProfileScreen() {
   const reminderQuery = useQuery({ queryKey: reminderKey, queryFn: ({ signal }) => api.nudgePreference(signal), enabled: remindersAvailable });
   const reminderMutation = useMutation({
     mutationFn: (enabled: boolean) => api.updateNudgePreference(enabled),
-    onSuccess: (data) => queryClient.setQueryData(reminderKey, data),
+    onSuccess: async (data) => {
+      queryClient.setQueryData(reminderKey, data);
+      if (!user || !school?.slug || !school.cohortEmails) return;
+      const queryKey = cohortEmailPreferenceKey(user.id, school.slug);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      await queryClient.invalidateQueries({ queryKey, exact: true });
+    },
     onError: (error) => Alert.alert('Could not update course reminders', (error as Error).message),
   });
   const [deviceNotificationsEnabled, setDeviceNotificationsEnabled] = useState(auth.demo);
@@ -440,6 +447,8 @@ export default function ProfileScreen() {
         {remindersAvailable && <View style={[styles.setting, styles.groupDivider]}><View style={styles.settingIcon}><CalendarClock color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>Course reminders</Text><Text style={styles.settingCopy}>{reminderQuery.isError ? 'Could not load this setting.' : 'Before due dates, after a week away, and before your help period ends. Access-ending reminders always arrive.'}</Text></View><View style={styles.switchSlot}>{reminderQuery.isError ? <Button accessibilityRole="button" accessibilityLabel="Retry course reminders" onPress={() => void reminderQuery.refetch()} style={styles.retryPreference} variant="secondary" label="Retry" textStyle={styles.retryPreferenceText} /> : !reminderQuery.data || reminderMutation.isPending ? <ActivityIndicator color={c.text.body} size="small" /> : <Switch accessibilityLabel="Course reminders" value={reminderQuery.data.learner_nudges_enabled} onValueChange={(value) => reminderMutation.mutate(value)} {...switchColors(c, reminderQuery.data.learner_nudges_enabled)} style={styles.switch} />}</View></View>}
         </>}
       </View>
+      {!auth.demo && user && user.role !== 'observer' && schoolActivationOn && school?.cohortEmails && school.slug &&
+        <CohortEmailPreference key={`${user.id}:${school.slug}`} api={api} userId={user.id} schoolSlug={school.slug} />}
       <CalendarSubscriptionCard />
       {user?.is_staff && <Pressable accessibilityRole="button" accessibilityLabel="Manage cohorts and communities" onPress={() => router.push('/manage-communications' as Href)} style={styles.manage}><View style={styles.settingIcon}><Settings2 color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>Communication settings</Text><Text style={styles.settingCopy}>Manage communities, members, and conversations.</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>}
       <Text style={styles.sectionLabel}>PRIVACY & SAFETY</Text>

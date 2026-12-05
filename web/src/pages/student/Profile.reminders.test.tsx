@@ -8,9 +8,9 @@ import { api } from '../../lib/api'
 import { resolveClassTimeZone } from '../../lib/schoolTime'
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
-vi.mock('../../lib/api', () => ({ api: Object.fromEntries(['getProfile', 'getBlockedUsers', 'getPushConfig', 'getNudgePreference', 'updateNudgePreference', 'getLearnerWorkExport', 'requestLearnerWorkExport'].map(key => [key, vi.fn()])) }))
+vi.mock('../../lib/api', () => ({ api: Object.fromEntries(['getProfile', 'getBlockedUsers', 'getPushConfig', 'getNudgePreference', 'updateNudgePreference', 'getCohortEmailPreference', 'getLearnerWorkExport', 'requestLearnerWorkExport'].map(key => [key, vi.fn()])) }))
 vi.mock('@clerk/clerk-react', () => ({ useClerk: () => ({ openUserProfile: vi.fn(), signOut: vi.fn() }) }))
-const session = vi.hoisted(() => ({ deviceZone: undefined as string | undefined, schoolSlug: null as string | null, savedZone: undefined as string | undefined }))
+const session = vi.hoisted(() => ({ deviceZone: undefined as string | undefined, schoolSlug: null as string | null, savedZone: undefined as string | undefined, schoolFeatures: undefined as { cohort_emails: boolean } | undefined }))
 vi.mock('../../contexts/AuthContext', () => ({
   useAuthContext: () => ({
     ...session,
@@ -31,6 +31,7 @@ beforeEach(() => {
   session.deviceZone = undefined
   session.schoolSlug = null
   session.savedZone = undefined
+  session.schoolFeatures = undefined
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   vi.mocked(api.getBlockedUsers).mockResolvedValue({ data: { blocked_users: [] }, error: null })
   vi.mocked(api.getPushConfig).mockResolvedValue({ data: { notifications_enabled: true }, error: null } as never)
@@ -59,6 +60,23 @@ it('turns optional reminders off and explains that access reminders always arriv
   expect(api.updateNudgePreference).toHaveBeenCalledWith(false)
   expect(reminderSwitch()!.getAttribute('aria-checked')).toBe('false')
   expect(toast.success).toHaveBeenCalledWith('Course reminders turned off')
+})
+
+it('refreshes the inherited school preference after saving Course reminders', async () => {
+  session.schoolSlug = 'west'
+  session.schoolFeatures = { cohort_emails: true }
+  const inherited = { optional_cohort_email_enabled: null, effective_enabled: false, inherited_from_account: true, school_name: 'West School' }
+  vi.mocked(api.getCohortEmailPreference)
+    .mockResolvedValueOnce({ data: inherited, error: null })
+    .mockResolvedValueOnce({ data: { ...inherited, effective_enabled: true }, error: null })
+  vi.mocked(api.getNudgePreference).mockResolvedValue({ data: { learner_nudges_enabled: false }, error: null })
+  vi.mocked(api.updateNudgePreference).mockResolvedValue({ data: { learner_nudges_enabled: true }, error: null })
+  await mount([{ ...enrollment, learner_nudges_enabled: true }])
+  const cohortSwitch = () => container.querySelector('button[aria-label="Optional cohort emails from West School"]')
+  expect(cohortSwitch()?.getAttribute('aria-checked')).toBe('false')
+  await act(async () => reminderSwitch()!.click())
+  expect(cohortSwitch()?.getAttribute('aria-checked')).toBe('true')
+  expect(api.getCohortEmailPreference).toHaveBeenCalledTimes(2)
 })
 
 it('offers a retry when the preference does not load, and keeps the switch on a failed save', async () => {

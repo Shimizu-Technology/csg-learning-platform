@@ -137,6 +137,8 @@ Rails.application.routes.draw do
       patch "message_preferences", to: "message_preferences#update"
       patch "time_zone_preferences", to: "time_zone_preferences#update"
       patch "editor_preferences", to: "editor_preferences#update"
+      get "cohort_email_preference", to: "cohort_email_preferences#show"
+      patch "cohort_email_preference", to: "cohort_email_preferences#update"
       get "nudge_preferences", to: "nudge_preferences#show"
       patch "nudge_preferences", to: "nudge_preferences#update"
       get "messages/search", to: "messages_search#index"
