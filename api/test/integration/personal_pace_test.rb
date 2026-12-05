@@ -65,6 +65,31 @@ class PersonalPaceTest < ActionDispatch::IntegrationTest
     assert_equal({ "behind" => true, "weeks_behind" => personal_pace.fetch("weeks_behind"), "overdue_count" => overdue_lessons }, roster_pace)
   end
 
+  test "the staff roster agrees with Today on a staff-set personal plan" do
+    fetch_today
+    put "/api/v1/enrollments/#{@enrollment.id}/learning_plan", headers: headers(@teacher), as: :json, params: {
+      learning_plan: {
+        active: true,
+        title: "Staff catch-up plan",
+        target_date: "2026-12-15",
+        milestones: [
+          { title: "Week 1", due_on: "2026-11-24", lesson_ids: @lessons.first(3).map(&:id) },
+          { title: "Week 2", due_on: "2026-12-01", lesson_ids: @lessons[3..5].map(&:id) }
+        ],
+        lesson_overrides: []
+      }
+    }
+    assert_response :success
+    travel_to NOW + 8.days
+
+    learner_pace = fetch_today.fetch("pace")
+    assert_equal({ "behind" => true, "weeks_behind" => 1, "overdue_count" => 3 }, learner_pace)
+
+    get "/api/v1/dashboard", params: { include_student_pace: "true" }, headers: headers(@teacher)
+    assert_response :success
+    assert_equal learner_pace, response.parsed_body.dig("dashboard", "student_paces", @enrollment.id.to_s)
+  end
+
   test "staff turn pace on and off through the cohort settings" do
     admin = person("admin", :admin)
     patch "/api/v1/cohorts/#{@cohort.id}", params: { learner_pace_weeks: [ 4, 3 ] }, headers: headers(admin), as: :json

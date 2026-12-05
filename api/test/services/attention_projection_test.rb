@@ -74,6 +74,41 @@ class AttentionProjectionTest < ActionDispatch::IntegrationTest
     assert_equal "Redo open", dashboard.fetch("students").find { |row| row["enrollment_id"] == @enrollment.id }.fetch("status_label")
   end
 
+  test "student_paces respects staff cohort scope, hides from students, and handles edge enrollments" do
+    headers = { "Authorization" => "Bearer test" }
+    not_joined = learner("unjoined", joined_at: nil, invited_at: @now - 1.day)
+    dropped = learner("dropped", status: :dropped)
+    unassigned_enrollment = learner("unassigned")
+    unassigned_enrollment.module_assignments.destroy_all
+
+    other_cohort = Cohort.create!(curriculum: @curriculum, name: "Unassigned cohort", start_date: Date.new(2030, 7, 1), status: :active, course_delivery: :self_paced)
+    second_enrollment = Enrollment.create!(user: @enrollment.user, cohort: other_cohort, joined_at: @now - 10.days, enrolled_at: @now - 10.days)
+    second_enrollment.module_assignments.create!(curriculum_module: @mod, unlocked: true)
+
+    instructor = User.create!(clerk_id: "attention_instructor", email: "instructor@attention.example", first_name: "Teacher", role: :instructor)
+    @cohort.cohort_instructor_assignments.create!(user: instructor)
+
+    as_user(@enrollment.user) { get "/api/v1/dashboard", headers: headers, params: { include_student_pace: "true" } }
+    assert_response :success
+    refute response.parsed_body.fetch("dashboard").key?("student_paces")
+
+    as_user(instructor) { get "/api/v1/dashboard", headers: headers, params: { include_student_pace: "true" } }
+    assert_response :success
+    instructor_paces = response.parsed_body.dig("dashboard", "student_paces")
+    assert_equal({ "behind" => true, "weeks_behind" => 1, "overdue_count" => 1 }, instructor_paces.fetch(@enrollment.id.to_s))
+    assert_nil instructor_paces.fetch(not_joined.id.to_s)
+    assert_nil instructor_paces.fetch(unassigned_enrollment.id.to_s)
+    refute instructor_paces.key?(dropped.id.to_s)
+    refute instructor_paces.key?(second_enrollment.id.to_s)
+
+    as_user(@staff) { get "/api/v1/dashboard", headers: headers, params: { include_student_pace: "true" } }
+    assert_response :success
+    admin_paces = response.parsed_body.dig("dashboard", "student_paces")
+    assert_equal({ "behind" => true, "weeks_behind" => 1, "overdue_count" => 1 }, admin_paces.fetch(@enrollment.id.to_s))
+    assert admin_paces.key?(second_enrollment.id.to_s)
+    assert_nil admin_paces.fetch(second_enrollment.id.to_s)
+  end
+
   test "healthy learners, new invites and future releases do not create attention at any progress percentage" do
     Progress.create!(user: @enrollment.user, enrollment: @enrollment, content_block: @block, status: :completed, completed_at: @now - 10.days)
     fresh = learner("fresh", joined_at: nil, invited_at: @now - 1.day)
