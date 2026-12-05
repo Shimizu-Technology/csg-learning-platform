@@ -27,7 +27,7 @@ import { learnerModuleTypeLabel, loadStaffCurriculumDetails } from '@/lib/curric
 import { openAuthenticatedWebPage } from '@/lib/external-links';
 import { isAlumniOnlyEnrollment } from '@/lib/enrollments';
 import { lessonStatus } from '@/lib/learning-status';
-import { formatCourseDate } from '@/lib/course-time';
+import { formatCourseDate, formatSubmissionDeadline } from '@/lib/course-time';
 import { isStudentDashboard, learningKeys } from '@/lib/learning';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
@@ -280,6 +280,9 @@ export default function LearnScreen() {
                       )}
                       {isOpen && group.lessons.map((lesson, idx) => {
                         const locked = !lesson.available;
+                        const deadline = outline.mode === 'program' && !locked && lesson.status !== 'done' && lesson.status !== 'awaiting_review'
+                          ? formatSubmissionDeadline(lesson.submission_window)
+                          : null;
                         return (
                           <Pressable
                             key={lesson.id}
@@ -294,6 +297,8 @@ export default function LearnScreen() {
                               <Text numberOfLines={2} style={[styles.outlineLessonTitle, locked && styles.lockedTitle]}>{lesson.title}</Text>
                               {locked && lesson.opens_on ? (
                                 <Text style={styles.outlineLessonMeta}>Opens {formatCourseDate(lesson.opens_on, { weekday: true })}</Text>
+                              ) : deadline ? (
+                                <Text style={styles.outlineLessonMeta}>{deadline}</Text>
                               ) : lesson.due_on ? (
                                 <Text style={styles.outlineLessonMeta}>Due {formatCourseDate(lesson.due_on, { weekday: true })}</Text>
                               ) : null}

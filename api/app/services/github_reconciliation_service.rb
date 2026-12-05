@@ -618,8 +618,9 @@ class GithubReconciliationService
         block.submission_type_for(enrollment, school: school) == "prework_github_sync"
       end
 
+    windows = SubmissionWindowContext.new(enrollment)
     open_blocks = all_blocks.reject do |block|
-      SubmissionWindowStatus.closed_for_lesson?(cohort: cohort, lesson: block.lesson, enrollment: enrollment, at: now)
+      SubmissionWindowStatus.closed_for_lesson?(cohort: cohort, lesson: block.lesson, enrollment: enrollment, context: windows, at: now)
     end
     return { synced_ids: [], warning_error: nil } if open_blocks.empty?
 
