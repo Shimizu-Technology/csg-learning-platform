@@ -37,7 +37,13 @@ class LearningDateProjector
     active_enrollment_ids: []
   )
     @cohort = cohort
-    @modules = modules
+    # Sequence follows the first nominal teaching slot, with position and ID
+    # breaking ties. Staff may author module dates out of curriculum order.
+    @modules = modules.sort_by do |mod|
+      pattern = CurriculumModule::SCHEDULE_PATTERNS.fetch(mod.schedule_days, CurriculumModule::SCHEDULE_PATTERNS.fetch("weekdays"))
+      first_slot = mod.lessons.map(&:release_day).min
+      [ first_slot ? mod.nominal_start_date + (first_slot - pattern.min) : mod.nominal_start_date, mod.position, mod.id ]
+    end
     @skip_date_inputs = normalize_skip_date_inputs(skip_dates)
     @skip_inputs_by_date = @skip_date_inputs.group_by(&:skip_on)
     @active_skip_date_ids = @skip_date_inputs.filter_map(&:id).to_set
@@ -107,17 +113,25 @@ class LearningDateProjector
       nominal_first_date = mod.nominal_start_date + (release_days.first - first_day_index)
       nominal_last_date = mod.nominal_start_date + (release_days.last - first_day_index)
 
-      disjoint_prior = prior_module_spans.select { |span| span[:nominal_last_date] < nominal_first_date }
-      cross_module_floor = disjoint_prior.map { |span| span[:effective_last_date] }.max
+      prior_boundaries = prior_module_spans.filter_map do |span|
+        boundary = prior_module_boundary(span, nominal_first_date)
+        [ span, boundary ] if boundary
+      end
+      cross_module_floor = prior_boundaries.map { |span, boundary| span.fetch(boundary) }.max
       cross_module_floor_causes = Set.new
       cross_module_floor_inputs = {}
       if cross_module_floor
-        disjoint_prior
-          .select { |span| span[:effective_last_date] == cross_module_floor }
-          .each do |span|
-            cross_module_floor_causes.merge(span[:effective_last_date_causes])
-            merge_cause_input_maps!(cross_module_floor_inputs, span[:effective_last_date_cause_inputs])
+        prior_boundaries.each do |span, boundary|
+          next unless span.fetch(boundary) == cross_module_floor
+
+          span[:slots].each do |slot|
+            next unless Date.iso8601(slot[:effective_date]) == cross_module_floor
+
+            day = slot[:release_day]
+            cross_module_floor_causes.merge(span[:causes_by_day].fetch(day, []))
+            merge_cause_input_maps!(cross_module_floor_inputs, span[:cause_inputs_by_day].fetch(day, {}))
           end
+        end
       end
 
       last_occupied_date = nil
@@ -339,15 +353,6 @@ class LearningDateProjector
       end
 
       effective_dates = projected_slots.map { |s| Date.iso8601(s[:effective_date]) }
-      effective_last_date = effective_dates.max
-      effective_last_date_causes = Set.new
-      effective_last_date_cause_inputs = {}
-      projected_slots.each do |slot|
-        next unless Date.iso8601(slot[:effective_date]) == effective_last_date
-
-        effective_last_date_causes.merge(slot_causes_by_release_day.fetch(slot[:release_day], []))
-        merge_cause_input_maps!(effective_last_date_cause_inputs, slot_cause_inputs_by_release_day.fetch(slot[:release_day], {}))
-      end
       slot_projections_by_module[mod.id] = projected_slots
       prior_module_spans << {
         module_id: mod.id,
@@ -356,9 +361,10 @@ class LearningDateProjector
         nominal_first_date: nominal_first_date,
         nominal_last_date: nominal_last_date,
         effective_first_date: effective_dates.min,
-        effective_last_date: effective_last_date,
-        effective_last_date_causes: effective_last_date_causes,
-        effective_last_date_cause_inputs: effective_last_date_cause_inputs
+        effective_last_date: effective_dates.max,
+        slots: projected_slots,
+        causes_by_day: slot_causes_by_release_day,
+        cause_inputs_by_day: slot_cause_inputs_by_release_day
       }
 
       projected_windows = project_submission_windows(
@@ -496,6 +502,8 @@ class LearningDateProjector
   end
 
   def next_eligible_date_with_skipped(start_date, pattern, nominal_date: nil)
+    return [ nominal_date, [] ] if start_date == nominal_date && !@skip_dates.include?(nominal_date)
+
     current = start_date
     skipped = []
     MAX_SEARCH_DAYS.times do
@@ -596,23 +604,26 @@ class LearningDateProjector
     end
   end
 
+  def prior_module_boundary(span, nominal_first_date)
+    # Disjoint modules must stay disjoint. Overlapping modules may still
+    # overlap, provided their distinct nominal start dates stay in order.
+    return :effective_last_date if span[:nominal_last_date] < nominal_first_date
+    :effective_first_date if span[:nominal_first_date] < nominal_first_date
+  end
+
   def project_slot_effective_dates(skip_dates_set)
     specs = (@module_slot_specs ||= build_module_slot_specs)
     prior_spans = []
     projected = {}
 
     specs.each do |spec|
-      cross_module_floor = nil
-      prior_spans.each do |span|
-        next unless span[:nominal_last_date] < spec[:nominal_first_date]
-
-        if cross_module_floor.nil? || span[:effective_last_date] > cross_module_floor
-          cross_module_floor = span[:effective_last_date]
-        end
-      end
+      cross_module_floor = prior_spans.filter_map do |span|
+        boundary = prior_module_boundary(span, spec[:nominal_first_date])
+        span.fetch(boundary) if boundary
+      end.max
 
       last_occupied_date = nil
-      module_max_date = nil
+      module_dates = []
 
       spec[:slots].each do |slot|
         effective_date = if slot[:frozen]
@@ -630,13 +641,15 @@ class LearningDateProjector
         end
 
         last_occupied_date = effective_date if last_occupied_date.nil? || effective_date > last_occupied_date
-        module_max_date = effective_date if module_max_date.nil? || effective_date > module_max_date
+        module_dates << effective_date
         projected[slot[:slot_key]] = effective_date
       end
 
       prior_spans << {
+        nominal_first_date: spec[:nominal_first_date],
         nominal_last_date: spec[:nominal_last_date],
-        effective_last_date: module_max_date
+        effective_first_date: module_dates.min,
+        effective_last_date: module_dates.max
       }
     end
 

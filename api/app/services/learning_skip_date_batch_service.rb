@@ -37,7 +37,7 @@ class LearningSkipDateBatchService
   class StalePreviewError < Error
     attr_reader :preview
 
-    def initialize(preview:, message: "Schedule data or skip dates changed since this preview was generated. Review the updated preview before applying.")
+    def initialize(preview: nil, message: "Schedule data or skip dates changed since this preview was generated. Review the updated preview before applying.")
       @preview = preview
       super(message, code: "stale_preview", status: :conflict)
     end
@@ -71,6 +71,23 @@ class LearningSkipDateBatchService
   end
 
   def index(cohort_id: nil)
+    ApplicationRecord.with_connection do |connection|
+      if connection.transaction_open?
+        # A caller's existing transaction cannot change isolation. In that
+        # case, exclude publishers using the same school row they lock.
+        School.find(@school.id).with_lock("FOR SHARE") { build_index(cohort_id:) }
+      else
+        ApplicationRecord.transaction(isolation: :repeatable_read) { build_index(cohort_id:) }
+      end
+    end
+  end
+
+  def preview(cohort_id: nil, add: [], remove_ids: [])
+    require_feature_enabled!
+    build_preview(cohort_id: cohort_id, add: add, remove_ids: remove_ids, evaluated_at: @now)
+  end
+
+  private def build_index(cohort_id:)
     cohort = resolve_optional_cohort!(cohort_id)
     feature_enabled = learning_skip_dates_enabled?
     existing_skip_dates = load_school_skip_dates
@@ -94,13 +111,8 @@ class LearningSkipDateBatchService
     }
   end
 
-  def preview(cohort_id: nil, add: [], remove_ids: [])
-    require_feature_enabled!
-    build_preview(cohort_id: cohort_id, add: add, remove_ids: remove_ids, evaluated_at: @now)
-  end
-
   # Acquires row locks in canonical order (School -> SchoolSetting -> Curricula ->
-  # Cohorts -> Modules -> Lessons -> Schedules -> Windows) inside a transaction.
+  # Cohorts -> Enrollments -> Modules -> Lessons -> Schedules -> Windows) inside a transaction.
   # When a transaction_wrapper block (e.g., `with_school_admin_write`) is given,
   # each retry attempt opens and aborts its own top-level transaction.
   def apply!(cohort_id: nil, add: [], remove_ids: [], fingerprint:, cutoff_date: nil, confirm_conflicts: false, confirm_shortening: false, actor:, &transaction_wrapper)
@@ -125,7 +137,7 @@ class LearningSkipDateBatchService
       if transaction_wrapper
         transaction_wrapper.call(&run_attempt)
       else
-        ApplicationRecord.transaction(requires_new: true, &run_attempt)
+        School.find(@school.id).with_lock("FOR NO KEY UPDATE", requires_new: true, &run_attempt)
       end
     rescue LockRetryNeeded
       retry if attempts < MAX_LOCK_ATTEMPTS
@@ -147,6 +159,7 @@ class LearningSkipDateBatchService
 
     @school_time_zone = LearningCalendar.time_zone(school_id: @school.id)
     @today = LearningCalendar.today(at: Time.current.utc, school_id: @school.id)
+    reject_old_cutoff!(cutoff_date, @today)
 
     prelim_cohort = resolve_optional_cohort!(cohort_id)
     prelim_adds = normalize_adds(add, scope_cohort: prelim_cohort)
@@ -167,6 +180,7 @@ class LearningSkipDateBatchService
 
     commit_time = Time.current.utc
     @today = LearningCalendar.today(at: commit_time, school_id: @school.id)
+    reject_old_cutoff!(cutoff_date, @today)
 
     fresh_preview, raw_projections, normalized_add, normalized_remove_ids, removed_rows, existing_adjustments_by_cohort = build_preview_with_raw(
       cohort_id: locked_scope_cohort&.id,
@@ -178,9 +192,7 @@ class LearningSkipDateBatchService
       locked_curriculum_ids: locked_curriculum_ids
     )
 
-    if fingerprint.blank? ||
-        !secure_fingerprint_match?(fresh_preview[:fingerprint], fingerprint.to_s) ||
-        (cutoff_date.present? && fresh_preview[:cutoff_date] != cutoff_date.to_s)
+    if fingerprint.blank? || !secure_fingerprint_match?(fresh_preview[:fingerprint], fingerprint.to_s)
       raise StalePreviewError.new(preview: fresh_preview)
     end
 
@@ -211,6 +223,7 @@ class LearningSkipDateBatchService
       existing_adjustments_by_cohort: existing_adjustments_by_cohort,
       evaluated_at: write_time
     )
+    reject_old_cutoff!(fresh_preview[:cutoff_date], LearningCalendar.today(at: Time.current.utc, school_id: @school.id))
 
     if normalized_remove_ids.any?
       LearningSkipDate.where(school_id: @school.id, id: normalized_remove_ids).delete_all
@@ -300,9 +313,22 @@ class LearningSkipDateBatchService
   end
 
   def resolve_optional_cohort!(cohort_id)
-    return nil if cohort_id.blank?
+    return if cohort_id.nil?
 
-    @context.cohorts.find(cohort_id)
+    @context.cohorts.find(normalize_cohort_id!(cohort_id))
+  end
+
+  def normalize_cohort_id!(raw_id)
+    id = Integer(raw_id.to_s, 10, exception: false) if (raw_id.is_a?(Integer) || raw_id.is_a?(String)) && /\A[0-9]+\z/.match?(raw_id.to_s)
+    raise ValidationError, "cohort_id must be a positive integer ID" unless id&.between?(1, 2**63 - 1)
+
+    id
+  end
+
+  def reject_old_cutoff!(cutoff_date, today)
+    return if cutoff_date.blank? || cutoff_date.to_s == today.iso8601
+
+    raise StalePreviewError.new(message: "The school day changed. Run a new preview before applying.")
   end
 
   def load_school_skip_dates
@@ -425,7 +451,9 @@ class LearningSkipDateBatchService
 
     seen_in_request = Set.new
     raw_adds.map do |raw|
-      item = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw.to_h
+      item = raw.is_a?(ActionController::Parameters) ? raw.to_unsafe_h : raw
+      raise ValidationError, "add must contain objects" unless item.is_a?(Hash)
+
       item = item.stringify_keys
       raw_date = item["skip_on"].to_s.strip
       raise ValidationError, "skip_on is required for every added skip date" if raw_date.blank?
@@ -440,7 +468,7 @@ class LearningSkipDateBatchService
         raise ValidationError, "Cannot add a past skip date (#{parsed_date.iso8601}); dates must be on or after #{today.iso8601}."
       end
 
-      item_cohort_id = item["cohort_id"].presence&.to_i
+      item_cohort_id = item["cohort_id"].nil? ? nil : normalize_cohort_id!(item["cohort_id"])
       if scope_cohort
         if item_cohort_id.present? && item_cohort_id != scope_cohort.id
           raise ValidationError, "Added skip dates in a cohort request must target cohort #{scope_cohort.id}."
@@ -676,6 +704,11 @@ class LearningSkipDateBatchService
       raise LockRetryNeeded
     end
 
+    locked_cohort_ids = locked_cohorts.map(&:id)
+    # Learner submissions take this lock before rechecking availability and
+    # writing evidence. Hold it before reading evidence through publication.
+    Enrollment.where(cohort_id: locked_cohort_ids, school_id: @school.id).order(:id).lock("FOR NO KEY UPDATE").pluck(:id)
+
     module_ids = if actual_curriculum_ids.any?
       CurriculumModule.where(curriculum_id: actual_curriculum_ids, school_id: @school.id).order(:id).lock("FOR SHARE").pluck(:id)
     else
@@ -686,7 +719,6 @@ class LearningSkipDateBatchService
       Lesson.where(module_id: module_ids, school_id: @school.id).order(:id).lock("FOR SHARE").load
     end
 
-    locked_cohort_ids = locked_cohorts.map(&:id)
     if locked_cohort_ids.any?
       CohortModuleSchedule.where(cohort_id: locked_cohort_ids, school_id: @school.id).order(:id).lock("FOR SHARE").load
       CohortModuleSubmissionWindow.where(cohort_id: locked_cohort_ids, school_id: @school.id).order(:id).lock("FOR SHARE").load

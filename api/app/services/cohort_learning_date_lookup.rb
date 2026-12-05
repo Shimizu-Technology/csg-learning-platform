@@ -3,6 +3,20 @@
 # schedule milestones, B2 calendar feeds) read committed facts through this
 # contract even when the `learning_skip_dates` school switch is turned off.
 class CohortLearningDateLookup
+  ACTIVE_CAUSES = Arel.sql(<<~SQL.squish)
+    COALESCE((
+      SELECT jsonb_agg(entry.cause ORDER BY entry.position)
+      FROM jsonb_array_elements(cohort_learning_date_adjustments.causes) WITH ORDINALITY AS entry(cause, position)
+      WHERE EXISTS (
+        SELECT 1
+        FROM learning_skip_dates
+        WHERE learning_skip_dates.id = (entry.cause->>'skip_date_id')::bigint
+          AND learning_skip_dates.school_id = cohort_learning_date_adjustments.school_id
+          AND (learning_skip_dates.cohort_id IS NULL OR learning_skip_dates.cohort_id = cohort_learning_date_adjustments.cohort_id)
+      )
+    ), '[]'::jsonb) AS causes
+  SQL
+
   Fact = Data.define(:schedule_item_key, :nominal_value, :effective_value, :frozen_at, :causes) do
     def initialize(schedule_item_key:, nominal_value:, effective_value:, frozen_at:, causes: [])
       super(
@@ -22,26 +36,27 @@ class CohortLearningDateLookup
   end
 
   def self.for_cohorts(cohort_ids, school_id: nil)
-    ids = Array(cohort_ids).compact.uniq
+    ids = Array(cohort_ids).filter_map { |id| Integer(id.to_s, 10, exception: false) }.uniq
     return {} if ids.empty?
 
     scope = CohortLearningDateAdjustment.where(cohort_id: ids)
     scope = scope.where(school_id: school_id) if school_id
     grouped = ids.index_with { {} }
-    scope.pluck(:cohort_id, :schedule_item_key, :nominal_value, :effective_value, :frozen_at, :causes).each do |cid, key, nominal, effective, frozen_at, causes|
+    scope.pluck(:cohort_id, :schedule_item_key, :nominal_value, :effective_value, :frozen_at, ACTIVE_CAUSES).each do |cid, key, nominal, effective, frozen_at, causes|
       grouped[cid][key] = Fact.new(
         schedule_item_key: key,
         nominal_value: nominal,
         effective_value: effective,
         frozen_at: frozen_at,
-        causes: causes || []
+        causes: causes
       )
     end
     grouped
   end
 
   def self.for_cohort(cohort_id, school_id: nil)
-    for_cohorts([ cohort_id ], school_id: school_id).fetch(cohort_id, {})
+    id = Integer(cohort_id.to_s, 10, exception: false)
+    for_cohorts([ id ], school_id: school_id).fetch(id, {})
   end
 
   # Computes a module's effective first and last teaching slot dates by merging

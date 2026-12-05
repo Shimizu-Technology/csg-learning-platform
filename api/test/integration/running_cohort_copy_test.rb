@@ -39,6 +39,30 @@ class RunningCohortCopyTest < ActionDispatch::IntegrationTest
     ClerkAuth.define_singleton_method(:verify, @previous_verifier)
   end
 
+  test "copying a cohort with a shifted lesson is refused because the new cohort rebases its dates" do
+    mod = @curriculum.modules.create!(name: "First module", position: 0, schedule_days: "weekdays")
+    lesson = mod.lessons.create!(title: "First lesson", release_day: 0, published: true)
+    key = CohortLearningDateAdjustment.lesson_key(lesson.id)
+    adjustment = @source.cohort_learning_date_adjustments.create!(school: @school, schedule_item_key: key,
+      nominal_value: "2027-02-22", effective_value: "2027-02-23", frozen_at: Time.utc(2027, 2, 23, 6))
+
+    travel_to Time.utc(2027, 3, 1, 18) do
+      assert_no_difference %w[Cohort Curriculum CohortLearningDateAdjustment AuthoringClone].map { |model| "#{model}.count" } do
+        copy
+        assert_response :unprocessable_entity
+        assert_match "published learning date adjustments", response.parsed_body.fetch("errors").sole
+
+        @settings.update!(features: { "class_templates" => false })
+        post path, headers: auth, params: @input.slice(:name, :start_date, :client_request_id).merge(clone_curriculum: true), as: :json
+        assert_response :unprocessable_entity
+        assert_match "published learning date adjustments", response.parsed_body.fetch("errors").sole
+      end
+    end
+
+    assert_equal Date.new(2027, 2, 23), adjustment.reload.effective_date
+    assert_equal Date.new(2027, 2, 23), CohortLearningDateLookup.for_cohort(@source.id).fetch(key).effective_date
+  end
+
   test "copies allowlisted setup into fresh conversations and staff-only sessions without sending" do
     source_workspace = create_workspace
     source_workspace.channels.find_by!(name: "Class discussion").update!(

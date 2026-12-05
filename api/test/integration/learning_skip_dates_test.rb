@@ -119,6 +119,11 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
       as: :json
     assert_response :unprocessable_entity
 
+    patch "/api/v1/feature_settings", headers: auth(@admin, nil),
+      params: { features: { learning_skip_dates: "true" } }, as: :json
+    assert_response :unprocessable_entity
+    assert_match "known switches", response.parsed_body.fetch("error")
+
     get "/api/v1/learning_skip_dates", headers: auth(@admin, nil)
     assert_response :forbidden
     assert_equal "feature_disabled", response.parsed_body["code"]
@@ -1702,10 +1707,14 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
   end
 
   test "apply renders 409 busy when lock acquisition retries are exhausted" do
+    attempts = 0
     original_new = LearningSkipDateBatchService.method(:new)
     LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|
       service = original_new.call(**kwargs)
-      service.define_singleton_method(:lock_batch_resources!) { |**_lock_kwargs| raise LearningSkipDateBatchService::LockRetryNeeded }
+      service.define_singleton_method(:lock_batch_resources!) do |**_lock_kwargs|
+        attempts += 1
+        raise LearningSkipDateBatchService::LockRetryNeeded
+      end
       service
     end
 
@@ -1716,13 +1725,141 @@ class LearningSkipDatesTest < ActionDispatch::IntegrationTest
         as: :json
       assert_response :conflict
       assert_equal "busy", response.parsed_body["code"]
+      assert_equal LearningSkipDateBatchService::MAX_LOCK_ATTEMPTS, attempts
       assert_equal 0, LearningSkipDate.count
     end
   ensure
     LearningSkipDateBatchService.define_singleton_method(:new, original_new) if original_new
   end
 
+  test "add-only apply asks for a new preview when school midnight passes after its fingerprint check" do
+    travel_to Time.utc(2027, 3, 15, 4, 59, 59)
+    add = [ { skip_on: "2027-03-15" } ]
+    post "/api/v1/learning_skip_dates/preview", headers: auth(@admin, "alpha"), params: { add: }, as: :json
+    assert_response :ok
+    preview = response.parsed_body
+    assert_equal "2027-03-14", preview.fetch("cutoff_date")
+    OpenapiContract.validate_request!(request)
+
+    original_new = LearningSkipDateBatchService.method(:new)
+    cross_midnight = -> { travel_to Time.utc(2027, 3, 15, 5, 0, 0) }
+    LearningSkipDateBatchService.define_singleton_method(:new) do |**kwargs|
+      original_new.call(**kwargs).tap do |service|
+        service.define_singleton_method(:validate_no_past_affected_clears!) do |**args|
+          super(**args)
+          cross_midnight.call
+        end
+      end
+    end
+
+    assert_no_difference [ "LearningSkipDate.count", "CohortLearningDateAdjustment.count" ] do
+      patch "/api/v1/learning_skip_dates", headers: auth(@admin, "alpha"),
+        params: { add:, fingerprint: preview.fetch("fingerprint"), cutoff_date: preview.fetch("cutoff_date") }, as: :json
+      assert_response :conflict
+      assert_equal "stale_preview", response.parsed_body.fetch("code")
+      assert_match "school day changed", response.parsed_body.fetch("error")
+      OpenapiContract.validate_request!(request)
+    end
+  ensure
+    LearningSkipDateBatchService.define_singleton_method(:new, original_new) if original_new
+    travel_back
+  end
+
+  test "scope IDs must be positive integers and added entries must be objects" do
+    get "/api/v1/learning_skip_dates", headers: auth(@admin, "alpha"), params: { cohort_id: "#{@cohort.id}wrong" }
+    assert_response :unprocessable_entity
+    assert_match "cohort_id", response.parsed_body.fetch("error")
+
+    [
+      { cohort_id: [ @cohort.id ] },
+      { cohort_id: "0" },
+      { cohort_id: "9223372036854775808" },
+      { add: [ { cohort_id: false, skip_on: "2027-03-15" } ] },
+      { add: [ { cohort_id: 1.5, skip_on: "2027-03-15" } ] },
+      { add: [ [ [ "skip_on", "2027-03-15" ] ] ] },
+      { add: [ "2027-03-15" ] },
+      { add: [ nil ] }
+    ].each do |params|
+      travel_to Time.utc(2027, 3, 1, 12) do
+        post "/api/v1/learning_skip_dates/preview", headers: auth(@admin, "alpha"), params:, as: :json
+        assert_response :unprocessable_entity, params.inspect
+        assert_equal "invalid_skip_date", response.parsed_body.fetch("code")
+      end
+    end
+
+    get "/api/v1/learning_skip_dates", headers: auth(@admin, "alpha"), params: { cohort_id: @cohort.id.to_s }
+    assert_response :ok
+    assert_equal @cohort.id, response.parsed_body.fetch("cohorts").sole.fetch("cohort_id")
+  end
+
+  test "curriculum copy rekeys a shifted lesson and preserves all published date facts" do
+    travel_to Time.utc(2027, 3, 1, 12) do
+      @mod.lessons.each { |lesson| lesson.content_blocks.create!(block_type: :text, position: 0, body: "Sample reading") }
+      publish_batch(add: [ { skip_on: "2027-03-15" } ])
+    end
+    lesson_key = CohortLearningDateAdjustment.lesson_key(@lesson1.id)
+    shifted = @cohort.cohort_learning_date_adjustments.find_by!(schedule_item_key: lesson_key)
+    shifted.update!(frozen_at: Time.utc(2027, 3, 16, 5))
+    before = @cohort.cohort_learning_date_adjustments.index_by(&:id)
+
+    travel_to Time.utc(2027, 3, 17, 12) do
+      post "/api/v1/cohorts/#{@cohort.id}/curriculum_copy", headers: auth(@admin, "alpha"),
+        params: { source_curriculum_id: @curriculum.id }, as: :json
+      assert_response :created
+    end
+    copy = response.parsed_body.fetch("curriculum_copy")
+    copied_lesson = Lesson.find(copy.fetch("lesson_ids").fetch(@lesson1.id.to_s))
+    after = @cohort.cohort_learning_date_adjustments.reload.index_by(&:id)
+    assert_equal before.keys.sort, after.keys.sort
+    before.each do |id, original|
+      assert_equal original.attributes.except("schedule_item_key"), after.fetch(id).attributes.except("schedule_item_key")
+      case original.parsed_key.fetch(:kind)
+      when :module_slot, :week_close
+        assert_equal copied_lesson.module_id, after.fetch(id).parsed_key.fetch(:module_id)
+      when :lesson
+        assert_equal copy.fetch("lesson_ids").fetch(original.parsed_key.fetch(:lesson_id).to_s), after.fetch(id).parsed_key.fetch(:lesson_id)
+      end
+    end
+
+    facts = CohortLearningDateLookup.for_cohort(@cohort.id.to_s, school_id: @alpha.id)
+    assert_equal facts, CohortLearningDateLookup.for_cohorts([ @cohort.id.to_s ], school_id: @alpha.id).fetch(@cohort.id)
+    assert_not facts.key?(lesson_key)
+    assert_equal Date.new(2027, 3, 16), facts.fetch(CohortLearningDateAdjustment.lesson_key(copied_lesson.id)).effective_date
+    get "/api/v1/learning_skip_dates", headers: auth(@admin, "alpha"), params: { cohort_id: @cohort.id }
+    assert_response :ok
+    projected = response.parsed_body.fetch("cohorts").sole.fetch("modules").sole.fetch("lessons")
+    assert_equal "2027-03-16", projected.find { |lesson| lesson["lesson_id"] == copied_lesson.id }.fetch("effective_date")
+  end
+
+  test "an archived cohort never reads a removed skip as an applied cause after restoration" do
+    travel_to Time.utc(2027, 3, 1, 12) do
+      publish_batch(add: [ { skip_on: "2027-03-15" } ])
+      skip_id = LearningSkipDate.find_by!(school_id: @alpha.id).id
+      lesson_key = CohortLearningDateAdjustment.lesson_key(@lesson1.id)
+      lookup = -> { CohortLearningDateLookup.for_cohort(@cohort.id, school_id: @alpha.id).fetch(lesson_key) }
+      assert_equal [ skip_id ], lookup.call.causes.pluck("skip_date_id")
+
+      @cohort.update!(status: :archived)
+      publish_batch(remove_ids: [ skip_id ])
+      assert_empty lookup.call.causes
+      @cohort.update!(status: :upcoming)
+      fact = lookup.call
+      assert_empty fact.causes
+      assert_equal Date.new(2027, 3, 16), fact.effective_date
+    end
+  end
+
   private
+
+  def publish_batch(**changes)
+    post "/api/v1/learning_skip_dates/preview", headers: auth(@admin, "alpha"), params: changes, as: :json
+    assert_response :ok
+    preview = response.parsed_body
+    patch "/api/v1/learning_skip_dates", headers: auth(@admin, "alpha"),
+      params: changes.merge(fingerprint: preview.fetch("fingerprint"), cutoff_date: preview.fetch("cutoff_date"),
+        confirm_conflicts: true, confirm_shortening: true), as: :json
+    assert_response :ok
+  end
 
   def auth(user, slug)
     token = "token_#{user.id}"
