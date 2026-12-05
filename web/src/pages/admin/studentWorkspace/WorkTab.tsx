@@ -24,14 +24,20 @@ export function WorkTab({
   const [params] = useSearchParams()
   const latestIds = getLatestSubmissionIds(submissions)
   const filter = params.get('filter')
-  const filtered = filter === 'ungraded' || filter === 'redo'
-  const visible = filtered
-    ? submissions.filter(
+  const statusFiltered = filter === 'ungraded' || filter === 'redo'
+  // ?lesson= comes from a Curriculum lesson row: this student's work for that lesson only.
+  const lessonId = Number(params.get('lesson')) || null
+  const forLesson = lessonId ? submissions.filter((item) => item.lesson_id === lessonId) : submissions
+  const filtered = statusFiltered || lessonId !== null
+  const visible = statusFiltered
+    ? forLesson.filter(
         (item) => latestIds.has(item.id) && (filter === 'redo' ? item.grade === 'R' : item.grade === null),
       )
-    : submissions
+    : forLesson
+  const lesson = lessonId ? forLesson[0] : undefined
   const clearParams = new URLSearchParams(params)
   clearParams.delete('filter')
+  clearParams.delete('lesson')
   const clearPath = `${returnTo}${clearParams.size ? `?${clearParams}` : ''}`
   const exactReturn = `${returnTo}${params.size ? `?${params.toString()}` : ''}`
   if (!visible.length)
@@ -50,8 +56,14 @@ export function WorkTab({
   return (
     <section className="app-surface overflow-hidden">
       <div className="border-b border-line px-5 py-4 sm:px-6">
-        <h2 className="text-lg font-bold text-ink">
-          {filter === 'redo' ? 'Redo requested' : filter === 'ungraded' ? 'Waiting for review' : 'All submitted work'}
+        <h2 className="text-lg font-bold text-ink [overflow-wrap:anywhere]">
+          {filter === 'redo' ? 'Redo requested' : filter === 'ungraded' ? 'Waiting for review' : lesson ? 'Submitted work' : 'All submitted work'}
+          {lesson && (
+            <>
+              {': '}
+              <LessonTitle id={lesson.lesson_id}>{lesson.lesson_title}</LessonTitle>
+            </>
+          )}
         </h2>
         <p className="mt-1 text-sm text-ink-muted">Open a submission. Back returns you to this page.</p>
         {filtered && (
