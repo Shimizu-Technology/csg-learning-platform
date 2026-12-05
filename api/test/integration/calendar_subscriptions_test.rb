@@ -221,81 +221,91 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
   end
 
   test "each learner receives their own meeting and the active teaching sessions for their school and cohort" do
-    @admin.update!(first_name: "Synthetic", last_name: "Host")
-    other_learner = person("calendar-classmate", :student)
-    membership(other_learner, @school)
-    other_enrollment = @cohort.enrollments.create!(user: other_learner, curriculum_id: @cohort.curriculum_id)
-    config = @cohort.create_private_meeting_config!(instructor: @admin)
-    own = book_meeting(config, @enrollment, at: 2.hours.from_now)
-    other = book_meeting(config, other_enrollment, at: 4.hours.from_now)
-    add_session(@cohort, "Live class https://join.example.test/session", kind: :live_class, at: 6.hours.from_now)
-    add_session(@cohort, "Office hours", at: 7.hours.from_now)
-    add_session(@cohort, "Inactive", at: 8.hours.from_now, active: false)
-    add_session(@cohort, "Out of range", at: 367.days.from_now)
-    unrelated, = cohort_deadline(@school, "Other cohort", user: @admin)
-    add_session(unrelated, "Unrelated session", at: 9.hours.from_now)
-    foreign, = cohort_deadline(@other, "Foreign cohort", user: @learner)
-    add_session(foreign, "Foreign session", at: 10.hours.from_now)
+    travel_to(Time.utc(2027, 3, 3, 18)) do
+      @cohort.update!(start_date: 7.days.ago.to_date)
+      @window.update!(submissions_close_at: 2.days.from_now)
 
-    own_url = issue.fetch("url")
-    other_url = issue(user: other_learner).fetch("url")
-    [ [ own_url, own ], [ other_url, other ] ].each do |url, booking|
-      feed(url)
-      assert_response :ok
-      assert_private
-      rows = calendar_events.index_by { |event| event.fetch("SUMMARY") }
-      expected = [ "1:1 Meeting", "Live class", "Office hours" ]
-      expected << "Foundations · Week 1 submissions due" if booking == own
-      assert_equal expected.sort, rows.keys.sort
-      assert_equal expected.size, calendar_events.size
+      @admin.update!(first_name: "Synthetic", last_name: "Host")
+      other_learner = person("calendar-classmate", :student)
+      membership(other_learner, @school)
+      other_enrollment = @cohort.enrollments.create!(user: other_learner, curriculum_id: @cohort.curriculum_id)
+      config = @cohort.create_private_meeting_config!(instructor: @admin)
+      own = book_meeting(config, @enrollment, at: 2.hours.from_now)
+      other = book_meeting(config, other_enrollment, at: 4.hours.from_now)
+      add_session(@cohort, "Live class https://join.example.test/session", kind: :live_class, at: 6.hours.from_now)
+      add_session(@cohort, "Office hours", at: 7.hours.from_now)
+      add_session(@cohort, "Inactive", at: 8.hours.from_now, active: false)
+      add_session(@cohort, "Out of range", at: 367.days.from_now)
+      unrelated, = cohort_deadline(@school, "Other cohort", user: @admin)
+      add_session(unrelated, "Unrelated session", at: 9.hours.from_now)
+      foreign, = cohort_deadline(@other, "Foreign cohort", user: @learner)
+      add_session(foreign, "Foreign session", at: 10.hours.from_now)
 
-      meeting = rows.fetch("1:1 Meeting")
-      assert_equal calendar_time(booking.starts_at), meeting.fetch("DTSTART")
-      assert_equal calendar_time(booking.ends_at), meeting.fetch("DTEND")
-      assert_equal "https://class.example.test/meetings?cohort_id=#{@cohort.id}&booking_id=#{booking.id}&school_slug=#{@school.slug}", meeting.fetch("URL")
-      assert_equal %w[DTEND DTSTAMP DTSTART LAST-MODIFIED SEQUENCE SUMMARY UID URL], meeting.keys.sort
-      [ "Live class", "Office hours" ].each do |title|
-        assert_equal "https://class.example.test/dashboard?cohort_id=#{@cohort.id}&school_slug=#{@school.slug}", rows.fetch(title).fetch("URL")
+      own_url = issue.fetch("url")
+      other_url = issue(user: other_learner).fetch("url")
+      [ [ own_url, own ], [ other_url, other ] ].each do |url, booking|
+        feed(url)
+        assert_response :ok
+        assert_private
+        rows = calendar_events.index_by { |event| event.fetch("SUMMARY") }
+        expected = [ "1:1 Meeting", "Live class", "Office hours" ]
+        expected << "Foundations · Week 1 submissions due" if booking == own
+        assert_equal expected.sort, rows.keys.sort
+        assert_equal expected.size, calendar_events.size
+
+        meeting = rows.fetch("1:1 Meeting")
+        assert_equal calendar_time(booking.starts_at), meeting.fetch("DTSTART")
+        assert_equal calendar_time(booking.ends_at), meeting.fetch("DTEND")
+        assert_equal "https://class.example.test/meetings?cohort_id=#{@cohort.id}&booking_id=#{booking.id}&school_slug=#{@school.slug}", meeting.fetch("URL")
+        assert_equal %w[DTEND DTSTAMP DTSTART LAST-MODIFIED SEQUENCE SUMMARY UID URL], meeting.keys.sort
+        [ "Live class", "Office hours" ].each do |title|
+          assert_equal "https://class.example.test/dashboard?cohort_id=#{@cohort.id}&school_slug=#{@school.slug}", rows.fetch(title).fetch("URL")
+        end
+        refute_match(/join\.example\.test|Synthetic Host|Private description|ATTENDEE|DESCRIPTION|LOCATION/, response.body)
       end
-      refute_match(/join\.example\.test|Synthetic Host|Private description|ATTENDEE|DESCRIPTION|LOCATION/, response.body)
     end
   end
 
   test "rescheduling keeps a meeting UID and cancellation or lost visibility removes events" do
-    config = @cohort.create_private_meeting_config!(instructor: @admin)
-    meeting = book_meeting(config, @enrollment, at: 2.hours.from_now)
-    session = add_session(@cohort, "Open office hours", at: 8.hours.from_now)
-    url = issue.fetch("url")
-    feed(url)
-    assert_response :ok
-    original = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
-    moved_at = meeting.starts_at + 2.hours
-    meeting.update!(starts_at: moved_at, ends_at: moved_at + 1.hour, updated_at: 2.seconds.from_now)
-    feed(url)
-    assert_response :ok
-    moved = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
-    assert_equal original.fetch("UID"), moved.fetch("UID")
-    assert_operator moved.fetch("SEQUENCE").to_i, :>, original.fetch("SEQUENCE").to_i
-    assert_equal calendar_time(moved_at), moved.fetch("DTSTART")
+    travel_to(Time.utc(2027, 3, 3, 18)) do
+      @cohort.update!(start_date: 7.days.ago.to_date)
+      @window.update!(submissions_close_at: 2.days.from_now)
 
-    @admin.school_memberships.find_by!(school: @school).update!(state: :revoked)
-    @cohort.update!(settings: { features: { office_hours: false } })
-    feed(url)
-    assert_response :ok
-    assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+      config = @cohort.create_private_meeting_config!(instructor: @admin)
+      meeting = book_meeting(config, @enrollment, at: 2.hours.from_now)
+      session = add_session(@cohort, "Open office hours", at: 8.hours.from_now)
+      url = issue.fetch("url")
+      feed(url)
+      assert_response :ok
+      original = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
+      moved_at = meeting.starts_at + 2.hours
+      meeting.update!(starts_at: moved_at, ends_at: moved_at + 1.hour, updated_at: 2.seconds.from_now)
+      feed(url)
+      assert_response :ok
+      moved = calendar_events.find { |event| event["SUMMARY"] == "1:1 Meeting" }
+      assert_equal original.fetch("UID"), moved.fetch("UID")
+      assert_operator moved.fetch("SEQUENCE").to_i, :>, original.fetch("SEQUENCE").to_i
+      assert_equal calendar_time(moved_at), moved.fetch("DTSTART")
 
-    @admin.school_memberships.find_by!(school: @school).update!(state: :active)
-    @cohort.update!(settings: { features: { private_meetings: false } })
-    feed(url)
-    assert_response :ok
-    assert_equal [ "Foundations · Week 1 submissions due", "Open office hours" ], calendar_events.pluck("SUMMARY").sort
+      @admin.school_memberships.find_by!(school: @school).update!(state: :revoked)
+      @cohort.update!(settings: { features: { office_hours: false } })
+      feed(url)
+      assert_response :ok
+      assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
 
-    @cohort.update!(settings: {})
-    meeting.update!(status: :canceled)
-    session.update!(active: false)
-    feed(url)
-    assert_response :ok
-    assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+      @admin.school_memberships.find_by!(school: @school).update!(state: :active)
+      @cohort.update!(settings: { features: { private_meetings: false } })
+      feed(url)
+      assert_response :ok
+      assert_equal [ "Foundations · Week 1 submissions due", "Open office hours" ], calendar_events.pluck("SUMMARY").sort
+
+      @cohort.update!(settings: {})
+      meeting.update!(status: :canceled)
+      session.update!(active: false)
+      feed(url)
+      assert_response :ok
+      assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+    end
   end
 
   test "a session that loses visibility during refresh is withheld from that response" do
