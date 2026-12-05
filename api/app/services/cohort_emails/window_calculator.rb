@@ -60,9 +60,9 @@ module CohortEmails
       end || false
     end
 
-    def self.next_eligible_tick(delivery, from:, quiet_window:)
+    def self.next_eligible_tick(delivery, from:, quiet_window:, deadline: nil)
       frozen(delivery, quiet_window) do |calculator, send_zone, target, cutoff, first|
-        calculator.find_tick(send_zone, target, [ from, first ].max, cutoff)
+        calculator.find_tick(send_zone, target, [ from, first ].max, [ cutoff, deadline ].compact.min)
       end
     end
 

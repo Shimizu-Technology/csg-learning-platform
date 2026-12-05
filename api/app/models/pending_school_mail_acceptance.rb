@@ -10,11 +10,7 @@ class PendingSchoolMailAcceptance < ApplicationRecord
     pending = order(:id).limit(200).to_a
     return if pending.empty?
 
-    transaction do
-      SchoolMailDelivery.insert_all(pending.map { |row| row.slice(:school_id, :provider_id, :recipient_digest) },
-        unique_by: :provider_id)
-      where(id: pending.map(&:id)).delete_all
-    end
+    SchoolMailAcceptanceRecorder.drain_pending!(pending)
     metrics[:reconciled] = pending.size
   end
 end

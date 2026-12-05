@@ -1,5 +1,5 @@
 module CohortEmails
-  # The dispatcher will supply an approved request and handle provider receipts.
+  # The dispatcher supplies an approved request and settles provider receipts.
   # This service owns deadline-related transitions for a single attempt.
   class DeliveryAttempt
     CLAIMABLE = %w[planned held retryable_uncertain authorized].freeze
@@ -9,6 +9,7 @@ module CohortEmails
 
     def initialize(transport:, clock: -> { Time.current })
       @transport, @clock = transport, clock
+      @settlement = Settlement.new(clock:)
     end
 
     # Prefetch every referenced people-role assignment before calling. A changed assignment
@@ -30,10 +31,13 @@ module CohortEmails
       response = @transport.post!(attempt, **options)
       Result.new(attempt:, response:)
     rescue Transport::NotStarted
-      settle_interrupted(attempt, ambiguous: false)
+      @settlement.call(attempt, :not_started) if attempt
+      nil
+    rescue Transport::DefinitelyUnsent
+      @settlement.call(attempt, :transient) if attempt
       nil
     rescue Transport::Uncertain
-      settle_interrupted(attempt, ambiguous: true)
+      @settlement.call(attempt, :ambiguous) if attempt
       nil
     end
 
@@ -228,42 +232,7 @@ module CohortEmails
     end
 
     def next_tick_before_deadlines(delivery, from, quiet_window)
-      tick = WindowCalculator.next_eligible_tick(delivery, from:, quiet_window:)
-      tick if tick && (!delivery.replay_deadline_at || tick < delivery.replay_deadline_at)
-    end
-
-    def settle_interrupted(attempt, ambiguous:)
-      return unless attempt
-
-      CohortEmailRecipientDelivery.transaction do
-        User.lock("FOR SHARE").find_by(id: attempt.recipient_user_id) if attempt.recipient_user_id
-        cohort = Cohort.lock("FOR SHARE").find(attempt.occurrence.cohort_id)
-        delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE").find(attempt.id)
-        next unless delivery.state == "authorized" && delivery.attempt_token == attempt.attempt_token
-
-        delivery.occurrence.association(:cohort).target = cohort
-
-        now = @clock.call
-        delivery.ever_ambiguous = true if ambiguous
-        if delivery.recipient_user_id.nil? || excluded?(delivery)
-          settle_excluded(delivery, now)
-          next
-        end
-
-        reason = elapsed_deadline(delivery, now)
-        if reason
-          finish(delivery, now, reason)
-          return
-        end
-
-        from = ambiguous ? now + 5.minutes : now
-        if (next_tick = next_tick_before_deadlines(delivery, from, cohort.quiet_window))
-          delivery.update!(state: delivery.ever_ambiguous? ? "retryable_uncertain" : "planned",
-            reason_code: nil, attempt_token: nil, attempt_lease_expires_at: nil, next_eligible_at: next_tick)
-        else
-          finish(delivery, now, delivery.ever_ambiguous? ? "timeout_quarantined" : "no_eligible_tick")
-        end
-      end
+      WindowCalculator.next_eligible_tick(delivery, from:, quiet_window:, deadline: delivery.replay_deadline_at)
     end
 
     def elapsed_deadline(delivery, now)

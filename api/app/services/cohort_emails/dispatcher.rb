@@ -1,6 +1,6 @@
 module CohortEmails
-  # One pass over preplanned dated deliveries. The caller owns receipt
-  # settlement (#543) and the schedule/invocation-wide limits (#547).
+  # One pass over preplanned dated deliveries. The caller owns
+  # schedule and invocation-wide limits.
   class Dispatcher
     PASS_SECONDS = 30
     PACE_SECONDS = 0.6
@@ -9,15 +9,17 @@ module CohortEmails
     def initialize(transport:, clock: -> { Time.current },
       monotonic: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, sleeper: Kernel.method(:sleep))
       @attempt = DeliveryAttempt.new(transport:, clock:)
+      @settlement = Settlement.new(clock:)
+      @maintenance = MaintenancePass.new(clock:, monotonic:)
       @clock, @monotonic, @sleeper = clock, monotonic, sleeper
     end
 
-    # Receipt settlement can consume each result outside Tx Auth before
-    # the next candidate starts. The array remains available to callers.
+    # Settle each response before notifying observers or starting another attempt.
     def call(school_id:, handled_ids: Set.new)
       token = SecureRandom.uuid
       selector = DueWorkSelector.new(school_id:, clock: @clock)
       deadline = @monotonic.call + PASS_SECONDS
+      @maintenance.call(school_id:, remaining: -> { deadline - @monotonic.call })
       candidates = selector.claim(token:, handled_ids:)
       ActiveRecord::Associations::Preloader.new(records: candidates, associations: :occurrence).call
 
@@ -33,6 +35,7 @@ module CohortEmails
         receipt = dispatch(candidate, token, deadline, assignments, on_handled:)
         next unless receipt
 
+        @settlement.call(receipt.attempt, receipt.response)
         receipts << receipt
         yield receipt if block_given?
       end
