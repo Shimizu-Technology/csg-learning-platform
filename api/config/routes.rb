@@ -36,6 +36,18 @@ Rails.application.routes.draw do
         resource :digest, only: :show, controller: :digests
       end
 
+      namespace :ai_foundation do
+        resources :approvals, only: [ :index, :create ] do
+          post :revoke, on: :member
+        end
+        resources :budgets, only: [ :index ]
+        put "budgets/:feature_key", to: "budgets#update", as: :budget
+        resources :reconciliations, only: [ :create ]
+        resources :exclusions, only: [ :index, :create, :destroy ]
+        resources :audit_events, only: [ :index ]
+        resource :usage_summary, only: [ :show ], controller: :usage_summary
+      end
+
       # Assistant posting credentials (isolated from Clerk; see AgentPostingToken)
       namespace :agent do
         resources :messages, only: :create

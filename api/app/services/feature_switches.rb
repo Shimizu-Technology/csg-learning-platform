@@ -36,20 +36,23 @@ class FeatureSwitches
     "cohort_emails" => false,
     "calendar_subscriptions" => false,
     "class_templates" => false,
-    "learning_skip_dates" => false
+    "learning_skip_dates" => false,
+    "ai_grading_assistant" => false,
+    "ai_study_helper" => false
   }.freeze
   # Switches a cohort only gets by opting in itself, with the school switch on:
   # a cohort that inherits gets Off even when the school default is On.
-  COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates grade_progress_csv].freeze
-  # These switches require an activated school. Voice dictation also supports a class opt-out.
-  SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions class_templates learning_skip_dates].freeze
-  NON_OVERRIDABLE_AT_COHORT = (SCHOOL_ONLY - [ "voice_dictation" ]).freeze
+  COHORT_OPT_IN = %w[github_app github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions self_paced_peer_space learner_nudges certificates grade_progress_csv ai_grading_assistant ai_study_helper].freeze
+  # These switches require an activated school. Voice dictation supports a class opt-out;
+  # AI switches require explicit school approval + platform-owner school enablement + cohort opt-in.
+  SCHOOL_ONLY = %w[voice_dictation cohort_emails calendar_subscriptions class_templates learning_skip_dates ai_grading_assistant ai_study_helper].freeze
+  NON_OVERRIDABLE_AT_COHORT = (SCHOOL_ONLY - %w[voice_dictation ai_grading_assistant ai_study_helper]).freeze
   KEYS = DEFAULTS.keys.freeze
 
   # Remove calendar_subscriptions after the edge-log check and private calendar phase gate.
   # Remove class_templates at the class setup phase gate.
   # Remove learning_skip_dates from this list at the rollout decision.
-  OWNER_ENABLE_ONLY = %w[calendar_subscriptions class_templates learning_skip_dates voice_dictation].freeze
+  OWNER_ENABLE_ONLY = %w[calendar_subscriptions class_templates learning_skip_dates voice_dictation ai_grading_assistant ai_study_helper].freeze
 
   # Pass `school:` (from .school) when resolving many cohorts, to read the school setting once.
   def self.for(cohort: nil, school: nil)
@@ -72,7 +75,7 @@ class FeatureSwitches
   # Server-only switches never appear in learner/client payloads (session, dashboard,
   # cohorts), even when enabled at the school or cohort level. Admin feature_settings
   # endpoints read FeatureSwitches.for directly and still expose them for management.
-  SERVER_ONLY = %w[github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions grade_progress_csv].freeze
+  SERVER_ONLY = %w[github_webhooks github_reconciliation github_issue_delivery_v2 github_grade_suggestions grade_progress_csv ai_grading_assistant ai_study_helper].freeze
 
   # Disabled opt-in switches added after the baseline stay implicit in existing
   # client payloads. The management endpoint still includes explicit defaults and overrides.
@@ -117,6 +120,10 @@ class FeatureSwitches
 
     overrides.delete("class_templates") unless SchoolContext.active_slugs.include?(school_slug)
     overrides.delete("learning_skip_dates") unless SchoolContext.active_slugs.include?(explicit_school_slug)
+    unless SchoolContext.active_slugs.include?(explicit_school_slug)
+      overrides.delete("ai_grading_assistant")
+      overrides.delete("ai_study_helper")
+    end
 
     voice_default = school_id == School::CSG_ID
     DEFAULTS.merge("voice_dictation" => voice_default).merge(overrides)

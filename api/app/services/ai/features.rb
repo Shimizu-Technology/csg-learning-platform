@@ -9,6 +9,8 @@ module Ai
       "study_helper" => "ai_study_helper"
     }.freeze
 
+    SWITCH_TO_FEATURE = SWITCH_KEYS.invert.freeze
+
     TOKEN_LIMITS = {
       "grading" => {
         max_input_tokens: 8_000,
@@ -40,6 +42,10 @@ module Ai
 
     def switch_key_for(feature_key)
       SWITCH_KEYS.fetch(normalize!(feature_key))
+    end
+
+    def feature_key_for_switch(switch_key)
+      SWITCH_TO_FEATURE[switch_key.to_s]
     end
 
     def token_limits_for(feature_key)
