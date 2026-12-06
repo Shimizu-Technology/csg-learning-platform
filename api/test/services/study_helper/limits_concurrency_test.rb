@@ -42,10 +42,16 @@ class StudyHelper::LimitsConcurrencyTest < ActiveSupport::TestCase
           res = StudyHelper::Limits.hold_daily!(school: @school, user: @learner, cohort: @cohort, hold_ttl: 95.seconds, now: now)
           results << res.status
         end
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        results << e
       end
     end
     4.times { barrier << true }
-    statuses = 4.times.map { results.pop }
+    outcomes = Timeout.timeout(30) { 4.times.map { results.pop } }
+    errors = outcomes.grep(Exception)
+    raise errors.first if errors.any?
+
+    statuses = outcomes
 
     assert_equal 1, statuses.count(:held)
     assert_equal 3, statuses.count(:quota_exceeded)

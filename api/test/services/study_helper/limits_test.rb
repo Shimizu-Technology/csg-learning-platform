@@ -87,6 +87,32 @@ class StudyHelper::LimitsTest < ActiveSupport::TestCase
     assert_equal 29, daily_bucket.committed_count
   end
 
+  test "hold_daily! reports the next school-local midnight as reset_at, not the bucket retention expiry" do
+    la_school = School.create!(slug: "sh-limits-la-#{SecureRandom.hex(4)}", name: "Study Helper Limits LA", time_zone: "America/Los_Angeles")
+    la_curriculum = Curriculum.create!(name: "Limits LA Curriculum", school_id: la_school.id)
+    la_cohort = Cohort.create!(name: "Limits LA Cohort", curriculum: la_curriculum, school_id: la_school.id, start_date: Date.current, status: :active)
+    midnight = Time.utc(2026, 12, 11, 8, 0, 0) # 00:00 on Dec 11 in Los Angeles (UTC-8)
+
+    {
+      "just before midnight" => [midnight - 1, "2026-12-11T00:00:00-08:00"],
+      "at midnight" => [midnight, "2026-12-12T00:00:00-08:00"],
+      "just after midnight" => [midnight + 1, "2026-12-12T00:00:00-08:00"]
+    }.each do |label, (now, expected)|
+      held = StudyHelper::Limits.hold_daily!(school: la_school, user: @learner, cohort: la_cohort, hold_ttl: TTL, now: now)
+      assert held.ok?, label
+      assert_equal expected, held.reset_at.iso8601, label
+      assert_equal Time.zone.parse(expected), held.reset_at, label
+      assert_equal held.reset_at + 1.day, AiThrottleBucket.find_by!(school_id: la_school.id, scope_type: "actor_daily_quota", window_key: StudyHelper::Limits.day_window(school: la_school, now: now)).expires_at, label
+    end
+  ensure
+    AiThrottleHold.where(school_id: la_school.id).delete_all if la_school
+    AiThrottleBucket.where(school_id: la_school.id).delete_all if la_school
+    la_cohort&.destroy!
+    la_curriculum&.destroy!
+    SchoolAuditEvent.where(school_id: la_school.id).delete_all if la_school
+    la_school&.destroy!
+  end
+
   test "the day resets at school-local midnight" do
     before_midnight = Time.utc(2026, 12, 10, 13, 59, 30) # 23:59:30 on Dec 10 in Guam
     after_midnight = Time.utc(2026, 12, 10, 14, 0, 0)    # 00:00 on Dec 11 in Guam

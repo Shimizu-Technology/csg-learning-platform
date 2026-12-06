@@ -36,19 +36,22 @@ module StudyHelper
     # Takes one daily hold at the cohort's effective limit. Joins the caller's
     # transaction (lock order bucket -> hold). The bucket outlives the day by
     # one more day so the hourly prune can't delete it under a hold taken just
-    # before midnight.
+    # before midnight. The returned reset_at is the learner-facing reset, not
+    # that retention expiry.
     def hold_daily!(school:, user:, cohort:, hold_ttl:, now: Time.current)
-      Ai::Throttles.hold_quota!(
+      reset_at = resets_at(school: school, now: now)
+      result = Ai::Throttles.hold_quota!(
         school: school,
         feature_key: FEATURE_KEY,
         scope_type: DAILY_SCOPE_TYPE,
         scope_key: user.id.to_s,
         window_key: day_window(school: school, now: now),
         limit: daily_limit_for(cohort),
-        expires_at: resets_at(school: school, now: now) + 1.day,
+        expires_at: reset_at + 1.day,
         hold_ttl: hold_ttl,
         now: now
       )
+      result.reset_at ? result.with(reset_at: reset_at) : result
     end
 
     # Counts the learner and school minute buckets together; either refusal
