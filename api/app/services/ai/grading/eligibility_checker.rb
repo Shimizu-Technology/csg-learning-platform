@@ -25,6 +25,17 @@ module Ai
             attested_excerpt: attested_excerpt
           )
         end
+
+        def evaluate_local_evidence(submission:, submission_type:, config:, rubric:, criteria:, attested_excerpt: nil)
+          new.evaluate_local_evidence(
+            submission: submission,
+            submission_type: submission_type,
+            config: config,
+            rubric: rubric,
+            criteria: criteria,
+            attested_excerpt: attested_excerpt
+          )
+        end
       end
 
       def call(school_context:, actor:, submission:, attested_excerpt: nil)
@@ -112,9 +123,7 @@ module Ai
         )
       end
 
-      private
-
-      def evaluate_local_evidence(submission:, submission_type:, config:, rubric:, criteria:, attested_excerpt:)
+      def evaluate_local_evidence(submission:, submission_type:, config:, rubric:, criteria:, attested_excerpt: nil)
         if submission_type == "text_submission"
           if Submission.blank_feedback?(submission.text)
             return insufficient_evidence(
@@ -159,6 +168,8 @@ module Ai
           )
         end
       end
+
+      private
 
       def eligible(config:, submission_type:, rubric:, criteria:)
         Result.new(
