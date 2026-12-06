@@ -4,6 +4,11 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sendMedia } from './media-range.mjs'
 const web = fileURLToPath(new URL('../../web/', import.meta.url))
+const clerkKey = process.env.QA_CLERK_PUBLISHABLE_KEY
+if (clerkKey) {
+  const { issuerFromPublishableKey } = await import('./native-fixture-clerk.mjs')
+  issuerFromPublishableKey(clerkKey)
+}
 const target = `http://127.0.0.1:${process.env.QA_API_PORT}`
 // Real browsers and simulators can't use Playwright routes, so this serves
 // .qa-local/synthetic-<version>.mp4 (or synthetic.mp4) for hosted video blocks.
@@ -91,9 +96,9 @@ const server = await createServer({
       response.end(`<html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Synthetic GitHub authorization</title><main><h1>GitHub authorization — synthetic provider</h1><p>Local QA only. No real GitHub account or credentials.</p><a style="display:inline-block;padding:16px" href="${href.replaceAll('&', '&amp;')}">Continue as app-learner</a></main></html>`)
     })
   } }] : [])],
-  resolve: { alias: { '@clerk/clerk-react': fileURLToPath(new URL('./clerk-stub.tsx', import.meta.url)) }, dedupe: ['react', 'react-dom'] },
+  resolve: { alias: clerkKey ? {} : { '@clerk/clerk-react': fileURLToPath(new URL('./clerk-stub.tsx', import.meta.url)) }, dedupe: ['react', 'react-dom'] },
   define: {
-    'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify('pk_test_local_qa'),
+    'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify(clerkKey || 'pk_test_local_qa'),
     'import.meta.env.VITE_API_URL': JSON.stringify(''),
     'import.meta.env.VITE_PUBLIC_POSTHOG_KEY': JSON.stringify(''),
     'import.meta.env.VITE_QA_SIGN_IN_USER': JSON.stringify(process.env.QA_DEMO_SCHOOL ? '23' : '3'),
