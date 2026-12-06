@@ -129,6 +129,54 @@ class Ai::PayloadScreenerTest < ActiveSupport::TestCase
     assert public_jwk_result.ok?
   end
 
+  test "private JWK scanner respects JSON string boundaries and nested object scope" do
+    brace_in_string_jwk = '{"kty":"RSA","note":"}","d":"abcdefghijklmnop"}'
+    brace_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "s1", label: "Answer", text: brace_in_string_jwk } ]
+    )
+    assert_equal :blocked, brace_result.status
+    assert_includes brace_result.block_reasons, "unredactable_secret_structure"
+
+    nested_with_brace_in_string_jwk = '{"kty":"RSA","meta":{"note":"}"},"d":"abcdefghijklmnop"}'
+    nested_blocked_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "s1", label: "Answer", text: nested_with_brace_in_string_jwk } ]
+    )
+    assert_equal :blocked, nested_blocked_result.status
+    assert_includes nested_blocked_result.block_reasons, "unredactable_secret_structure"
+
+    nested_private_field_only = '{"kty":"RSA","nested":{"d":"abcdefghijklmnop"}}'
+    nested_ok_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "s1", label: "Answer", text: nested_private_field_only } ]
+    )
+    assert nested_ok_result.ok?
+  end
+
+  test "private JWK scanner handles adversarial repetitive brace payloads in linear time" do
+    # ~35 KB adversarial payload that triggered O(N^3) DoS in the prior pair-walking scanner.
+    crafted_payload = ('"kty":"EC"{' * 3_200) + '"d":"aaaaaaaaaaaa"'
+    assert_operator crafted_payload.bytesize, :>=, 30_000
+
+    started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = Ai::PayloadScreener.screen(
+      segments: [ { id: "adv", label: "Adversarial", text: crafted_payload } ]
+    )
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+
+    assert result.ok?
+    assert_operator elapsed, :<, 0.5, "Expected linear-time scan (< 0.5s), took #{elapsed.round(4)}s"
+
+    # Unclosed escaped-quote flood must also stay linear and never stall.
+    unclosed_quote_payload = '{"kty":"RSA"} {"d":"aaaaaaaaaaaa"} {' + ('\"' * 15_000)
+    started_unclosed = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    unclosed_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "adv2", label: "Adversarial unclosed quote", text: unclosed_quote_payload } ]
+    )
+    elapsed_unclosed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_unclosed
+
+    assert unclosed_result.ok?
+    assert_operator elapsed_unclosed, :<, 0.5, "Expected linear-time unclosed-quote scan (< 0.5s), took #{elapsed_unclosed.round(4)}s"
+  end
+
   test "redacts quoted JSON credential keys with single or double quotes while preserving surrounding structure" do
     text = <<~TEXT
       Config payload: {"password":"my-secret-value","client_secret": "topsecret","api_key":"api_key_val_999"}

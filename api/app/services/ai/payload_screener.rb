@@ -1,3 +1,5 @@
+require "strscan"
+
 module Ai
   # Feature-neutral deterministic payload screener.
   # Redacts URLs, credentials/secrets, emails, raw IDs, handles, and safe
@@ -32,9 +34,12 @@ module Ai
 
     COMPLETE_PEM_REGEX = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/
     UNCLOSED_PEM_SECRET_HEADER_REGEX = /-----BEGIN [A-Z0-9 ]*(?:PRIVATE|SECRET|RSA|DSA|EC|OPENSSH|PGP)[^-\r\n]*-----/
-    JWK_KTY_REGEX = /"kty"\s*:\s*"(?:RSA|EC|OKP)"/
-    JWK_PRIVATE_FIELD_REGEX = /"(?:d|p|q|dp|dq|qi)"\s*:\s*"[A-Za-z0-9_\-]{12,}"/
-    PRIVATE_JWK_MAX_DISTANCE = 8_000
+    JWK_KTY_REGEX = /"kty"\s*:\s*"(?:RSA|EC|OKP)"/i
+    JWK_PRIVATE_FIELD_REGEX = /"(?:d|p|q|dp|dq|qi)"\s*:\s*"[A-Za-z0-9_-]{10,}"/i
+    JWK_KTY_VALUE_REGEX = /\A(?:RSA|EC|OKP)\z/i
+    JWK_PRIVATE_KEY_NAME_REGEX = /\A(?:d|p|q|dp|dq|qi)\z/i
+    JWK_PRIVATE_VALUE_REGEX = /\A[A-Za-z0-9_-]{10,}\z/
+    JSON_STRING_REGEX = /"(?:[^"\\]++|\\.)*+"/
 
     SECRET_KEY_NAMES = "password|passwd|pwd|token|secret|api_key|apikey|access_token|refresh_token|client_secret|auth_token"
 
@@ -187,39 +192,71 @@ module Ai
     end
 
     def contains_private_jwk?(text)
-      kty_spans = []
-      scan_matches(text, JWK_KTY_REGEX) { |start_idx, end_idx| kty_spans << [ start_idx, end_idx ] }
-      return false if kty_spans.empty?
+      return false unless text.match?(JWK_KTY_REGEX) && text.match?(JWK_PRIVATE_FIELD_REGEX)
 
-      private_spans = []
-      scan_matches(text, JWK_PRIVATE_FIELD_REGEX) { |start_idx, end_idx| private_spans << [ start_idx, end_idx ] }
-      return false if private_spans.empty?
+      scanner = StringScanner.new(text)
+      stack = []
 
-      kty_spans.any? do |k_start, k_end|
-        private_spans.any? do |p_start, p_end|
-          between = if k_end <= p_start
-            text[k_end...p_start]
-          elsif p_end <= k_start
-            text[p_end...k_start]
-          else
-            ""
+      until scanner.eos?
+        if stack.empty?
+          break unless scanner.skip_until(/\{/)
+
+          stack << { has_kty: false, has_priv: false, last_key: nil, expect_value_for: nil }
+          next
+        end
+
+        scanner.skip(/\s+/)
+        break if scanner.eos?
+
+        top = stack.last
+        case scanner.peek(1)
+        when "{"
+          scanner.getch
+          top[:last_key] = nil
+          top[:expect_value_for] = nil
+          stack << { has_kty: false, has_priv: false, last_key: nil, expect_value_for: nil }
+        when "}"
+          scanner.getch
+          stack.pop
+          stack.last[:expect_value_for] = nil if stack.any?
+        when ":"
+          scanner.getch
+          if top[:last_key]
+            top[:expect_value_for] = top[:last_key]
+            top[:last_key] = nil
           end
-          between.length <= PRIVATE_JWK_MAX_DISTANCE && same_json_object_segment?(between)
-        end
-      end
-    end
+        when ","
+          scanner.getch
+          top[:last_key] = nil
+          top[:expect_value_for] = nil
+        when '"'
+          matched = scanner.scan(JSON_STRING_REGEX)
+          unless matched
+            # No unescaped closing quote remains in the rest of the input, so no
+            # further JSON key/value strings can exist; exit in O(N) time.
+            return false
+          end
 
-    def same_json_object_segment?(between)
-      depth = 0
-      between.each_char do |char|
-        if char == "{"
-          depth += 1
-        elsif char == "}"
-          depth -= 1
-          return false if depth.negative?
+          val = matched[1..-2]
+          if (key = top[:expect_value_for])
+            if key.casecmp?("kty") && val.match?(JWK_KTY_VALUE_REGEX)
+              top[:has_kty] = true
+            elsif key.match?(JWK_PRIVATE_KEY_NAME_REGEX) && val.match?(JWK_PRIVATE_VALUE_REGEX)
+              top[:has_priv] = true
+            end
+            top[:expect_value_for] = nil
+            return true if top[:has_kty] && top[:has_priv]
+          else
+            top[:last_key] = val
+          end
+        else
+          scanner.skip(/[^"{}:,\s]+/) || scanner.getch
+          top[:last_key] = nil
+          top[:expect_value_for] = nil
         end
       end
-      depth.zero?
+
+      false
     end
 
     def redact_segment(segment_id, text)

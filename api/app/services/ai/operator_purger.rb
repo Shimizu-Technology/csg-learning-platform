@@ -231,6 +231,7 @@ module Ai
       return 0 if claims.empty?
 
       claims.each do |claim|
+        # Clearing reconciliation_note also scrubs notes written by the purged operator when they acted as reconciler (reconciled_by_user_id).
         updates = { updated_at: now, reconciliation_note: nil }
         if claim.requester_user_id == user_id || claim.subject_user_id == user_id
           updates[:requester_user_id] = nil

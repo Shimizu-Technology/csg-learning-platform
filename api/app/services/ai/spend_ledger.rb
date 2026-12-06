@@ -237,7 +237,6 @@ module Ai
           locked_claim = AiDispatchClaim.lock("FOR UPDATE").find_by(claim_token: token)
           return denied(:claim_not_found) unless locked_claim
           return denied(:school_mismatch) unless locked_claim.school_id == school.id
-          return denied(:school_mismatch) if school_context && school_context.school_id != locked_claim.school_id
           return Result.new(ok: false, status: :claim_not_reserved, claim: locked_claim, claims: [], ledger: nil, resets_at: nil) unless locked_claim.reserved?
 
           failure = check_transport_authorization(

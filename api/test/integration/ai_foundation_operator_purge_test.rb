@@ -313,6 +313,32 @@ class AiFoundationOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_equal({ "email" => @student.email }, audit.payload_meta)
   end
 
+  test "rejects numeric and boolean feature_key in JSON body with 422 without invoking Ai::OperatorPurger" do
+    invoked = false
+    original_new = Ai::OperatorPurger.method(:new)
+    Ai::OperatorPurger.define_singleton_method(:new) do |*args, **kwargs, &block|
+      invoked = true
+      original_new.call(*args, **kwargs, &block)
+    end
+
+    as_user(@owner, school: @csg) do
+      [ 123, true ].each do |non_string_feature_key|
+        assert_no_difference "AiAuditEvent.count" do
+          post "/api/v1/ai_foundation/operator_purges",
+            headers: @headers,
+            params: { user_id: @student.id, feature_key: non_string_feature_key },
+            as: :json
+          assert_response :unprocessable_entity, "Expected 422 for feature_key=#{non_string_feature_key.inspect}"
+          assert_equal({ "error" => "Invalid feature_key." }, response.parsed_body)
+        end
+      end
+    end
+
+    assert_not invoked, "Ai::OperatorPurger should not be invoked for non-string feature_key"
+  ensure
+    Ai::OperatorPurger.define_singleton_method(:new, original_new) if original_new
+  end
+
   test "clears reconciliation_note on scrubbed claims while preserving accounting amounts and timestamps" do
     now = Time.utc(2026, 12, 6, 12, 0, 0)
     reconciled_at = now + 5
