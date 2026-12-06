@@ -2617,6 +2617,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_130000) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "study_helper_test_cohorts", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.integer "daily_limit_override", limit: 2
+    t.bigint "set_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["cohort_id"], name: "idx_study_helper_test_cohorts_cohort", unique: true
+    t.index ["set_by_user_id"], name: "idx_study_helper_test_cohorts_set_by", where: "(set_by_user_id IS NOT NULL)"
+    t.check_constraint "daily_limit_override IS NULL OR daily_limit_override >= 1 AND daily_limit_override <= 30", name: "chk_study_helper_test_cohorts_daily_limit_override"
+  end
+
   create_table "submission_audit_reviews", force: :cascade do |t|
     t.bigint "content_block_id", null: false
     t.bigint "reviewed_by_id"
@@ -3301,6 +3313,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_130000) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "study_helper_test_cohorts", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_test_cohorts_cohort_school", on_delete: :cascade
+  add_foreign_key "study_helper_test_cohorts", "schools", name: "fk_study_helper_test_cohorts_school"
+  add_foreign_key "study_helper_test_cohorts", "users", column: "set_by_user_id", name: "fk_study_helper_test_cohorts_set_by", on_delete: :nullify
   add_foreign_key "submission_audit_reviews", "content_blocks"
   add_foreign_key "submission_audit_reviews", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submission_audit_reviews_content_block_school", validate: false
   add_foreign_key "submission_audit_reviews", "school_memberships", column: ["school_id", "reviewed_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submission_audit_reviews_reviewed_by_membership", validate: false
