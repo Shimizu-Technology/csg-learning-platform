@@ -414,8 +414,14 @@ export interface CohortSummary extends Partial<CourseOfferingTerms>, ReviewAndGu
   announcements: Announcement[];
 }
 
+/** Staff attestation per learner per school. No age, birth date or ID; no under-13 value. */
+export type StudyHelperReadiness = components['schemas']['StudyHelperReadiness'];
+export type StudyHelperReadinessStatus = StudyHelperReadiness['status'];
+
 export interface CohortStudent {
   attendance?: AttendanceSummary;
+  /** Present on staff roster reads in an active school; null when not set there. */
+  study_helper_readiness?: StudyHelperReadiness | null;
   time_zone?: string;
   invite_state?: InviteState;
   invite_expires_at?: string | null;

@@ -11443,6 +11443,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Staff attestation per learner per school. No age, birth date or ID; no under-13 value. */
+        StudyHelperReadiness: {
+            /** @enum {string} */
+            status: "adult" | "minor_family_notified";
+            family_notified_on: string | null;
+        };
         CohortEmailPhaseAnchor: {
             /** @enum {string} */
             kind: "cohort_start" | "cohort_end" | "module_start" | "module_end" | "date" | "offset";
@@ -15738,6 +15744,7 @@ export interface components {
                         unlock_date_override: string | null;
                     }[];
                     attendance?: components["schemas"]["AttendanceSummary"];
+                    study_helper_readiness?: components["schemas"]["StudyHelperReadiness"] | null;
                 }[];
                 modules: components["schemas"]["CohortModuleLearning"][];
                 public_slug: string | null;

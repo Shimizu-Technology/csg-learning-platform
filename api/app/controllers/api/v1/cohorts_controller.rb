@@ -927,6 +927,10 @@ module Api
           else
             {}
           end
+          # Study helper readiness needs an active school context, like its endpoints.
+          readiness = if current_school_context && SchoolContext.active_slugs.include?(current_school_context.school_slug)
+            StudyHelperReadiness.index_for(school_id: current_school_context.school_id, user_ids: enrollments.map(&:user_id))
+          end
           json[:students] = enrollments.map { |e|
             membership = learner_memberships&.[](e.user_id)
             pending = membership&.pending?
@@ -959,6 +963,7 @@ module Api
               last_sign_in_at: current_school_context ? nil : e.user.last_sign_in_at,
               last_seen_at: current_school_context ? nil : e.user.last_seen_at,
               last_active_at: last_active[e.id],
+              **(readiness ? { study_helper_readiness: readiness[e.user_id]&.roster_json } : {}),
               invite_pending: current_school_context ? !!pending : e.user.invite_pending?,
               invite_delivery_status: current_school_context ? delivery_status : e.user.invite_delivery_status,
               invite_state: current_school_context ? school_invite_state(expires_at, delivery_status) : e.user.invite_state,
