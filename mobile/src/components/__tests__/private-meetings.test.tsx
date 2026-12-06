@@ -8,6 +8,10 @@ const select = jest.fn();
 const message = jest.fn();
 const join = jest.fn();
 function show(c = cohort, disabled = false, time = now) { return render(<MeetingCohort cohort={c} now={time} disabled={disabled} onSelect={select} onMessage={message} onJoin={join} />); }
+const fixedWallClock = Date.parse('2026-12-06T02:00:00Z');
+let dateNowSpy: jest.SpyInstance<number, []> | null = null;
+beforeEach(() => { dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedWallClock); });
+afterEach(() => { dateNowSpy?.mockRestore(); dateNowSpy = null; });
 beforeEach(() => { jest.clearAllMocks(); configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' }); jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true); });
 afterEach(() => { configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' }); });
 async function settle() { await act(async () => {}); }
