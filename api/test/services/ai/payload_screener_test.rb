@@ -151,7 +151,24 @@ class Ai::PayloadScreenerTest < ActiveSupport::TestCase
     assert nested_ok_result.ok?
   end
 
-  test "private JWK scanner handles adversarial repetitive brace payloads in linear time" do
+  test "private JWK scanner fails closed on odd quotes, unclosed braces, and backslash-newline before a JWK" do
+    samples = {
+      "js_odd_quote" => %q(function parse(s) { if (s[0] === '"') { return 1; } const key = {"kty":"EC","crv":"P-256","d":"abcdefghijklmnop"}; }),
+      "prose_unclosed_brace_and_quote" => 'Type { and " to start. {"kty":"RSA","d":"abcdefghijklmnop"}',
+      "python_quote_before_jwk" => %q({print('say "no')} {"kty":"EC","d":"abcdefghijklmnop"}),
+      "backslash_before_newline" => "{\"note\": \"line1\\\nline2\", \"kty\": \"RSA\", \"d\": \"abcdefghijklmnop\"}"
+    }
+
+    samples.each do |name, text|
+      result = Ai::PayloadScreener.screen(
+        segments: [ { id: name, label: "Answer", text: text } ]
+      )
+      assert_equal :blocked, result.status, "Expected #{name} to fail closed and block"
+      assert_includes result.block_reasons, "unredactable_secret_structure"
+    end
+  end
+
+  test "private JWK scanner handles adversarial repetitive brace, deep nesting, and unclosed quote payloads in linear time" do
     # ~35 KB adversarial payload that triggered O(N^3) DoS in the prior pair-walking scanner.
     crafted_payload = ('"kty":"EC"{' * 3_200) + '"d":"aaaaaaaaaaaa"'
     assert_operator crafted_payload.bytesize, :>=, 30_000
@@ -162,10 +179,11 @@ class Ai::PayloadScreenerTest < ActiveSupport::TestCase
     )
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
 
-    assert result.ok?
+    assert_equal :blocked, result.status
+    assert_includes result.block_reasons, "unredactable_secret_structure"
     assert_operator elapsed, :<, 0.5, "Expected linear-time scan (< 0.5s), took #{elapsed.round(4)}s"
 
-    # Unclosed escaped-quote flood must also stay linear and never stall.
+    # Unclosed escaped-quote flood must fail closed in linear time and never stall.
     unclosed_quote_payload = '{"kty":"RSA"} {"d":"aaaaaaaaaaaa"} {' + ('\"' * 15_000)
     started_unclosed = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     unclosed_result = Ai::PayloadScreener.screen(
@@ -173,8 +191,34 @@ class Ai::PayloadScreenerTest < ActiveSupport::TestCase
     )
     elapsed_unclosed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_unclosed
 
-    assert unclosed_result.ok?
+    assert_equal :blocked, unclosed_result.status
+    assert_includes unclosed_result.block_reasons, "unredactable_secret_structure"
     assert_operator elapsed_unclosed, :<, 0.5, "Expected linear-time unclosed-quote scan (< 0.5s), took #{elapsed_unclosed.round(4)}s"
+
+    # Deep `{` nesting DoS payload must fail closed immediately via PRIVATE_JWK_MAX_DEPTH in constant memory.
+    deep_nesting_payload = ("{" * 100_000) + '{"kty":"EC","d":"aaaaaaaaaaaa"}'
+    started_deep = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    deep_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "adv3", label: "Adversarial deep nesting", text: deep_nesting_payload } ]
+    )
+    elapsed_deep = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_deep
+
+    assert_equal :blocked, deep_result.status
+    assert_includes deep_result.block_reasons, "unredactable_secret_structure"
+    assert_operator elapsed_deep, :<, 0.5, "Expected constant-memory depth-capped scan (< 0.5s), took #{elapsed_deep.round(4)}s"
+
+    # ~35 KB shallow balanced non-JWK payload exercises the full non-short-circuiting scan path in linear time.
+    shallow_balanced_payload = ('{"kty":"EC"}{"d":"aaaaaaaaaaaa"}' * 1_100)
+    assert_operator shallow_balanced_payload.bytesize, :>=, 35_000
+
+    started_shallow = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    shallow_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "adv4", label: "Adversarial shallow balanced", text: shallow_balanced_payload } ]
+    )
+    elapsed_shallow = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_shallow
+
+    assert_equal :ok, shallow_result.status
+    assert_operator elapsed_shallow, :<, 0.5, "Expected linear-time full scan (< 0.5s), took #{elapsed_shallow.round(4)}s"
   end
 
   test "redacts quoted JSON credential keys with single or double quotes while preserving surrounding structure" do

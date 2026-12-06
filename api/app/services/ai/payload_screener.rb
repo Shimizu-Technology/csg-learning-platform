@@ -39,7 +39,8 @@ module Ai
     JWK_KTY_VALUE_REGEX = /\A(?:RSA|EC|OKP)\z/i
     JWK_PRIVATE_KEY_NAME_REGEX = /\A(?:d|p|q|dp|dq|qi)\z/i
     JWK_PRIVATE_VALUE_REGEX = /\A[A-Za-z0-9_-]{10,}\z/
-    JSON_STRING_REGEX = /"(?:[^"\\]++|\\.)*+"/
+    JSON_STRING_REGEX = /"(?:[^"\\\r\n]++|\\[^\r\n])*+"/
+    PRIVATE_JWK_MAX_DEPTH = 64
 
     SECRET_KEY_NAMES = "password|passwd|pwd|token|secret|api_key|apikey|access_token|refresh_token|client_secret|auth_token"
 
@@ -200,6 +201,7 @@ module Ai
       until scanner.eos?
         if stack.empty?
           break unless scanner.skip_until(/\{/)
+          return true if stack.length >= PRIVATE_JWK_MAX_DEPTH
 
           stack << { has_kty: false, has_priv: false, last_key: nil, expect_value_for: nil }
           next
@@ -212,6 +214,8 @@ module Ai
         case scanner.peek(1)
         when "{"
           scanner.getch
+          return true if stack.length >= PRIVATE_JWK_MAX_DEPTH
+
           top[:last_key] = nil
           top[:expect_value_for] = nil
           stack << { has_kty: false, has_priv: false, last_key: nil, expect_value_for: nil }
@@ -231,11 +235,10 @@ module Ai
           top[:expect_value_for] = nil
         when '"'
           matched = scanner.scan(JSON_STRING_REGEX)
-          unless matched
-            # No unescaped closing quote remains in the rest of the input, so no
-            # further JSON key/value strings can exist; exit in O(N) time.
-            return false
-          end
+          # Fail closed when a string is unclosed on its line or malformed
+          # (e.g., odd quotes in code/prose or backslash before newline), since
+          # the pre-filter already proved both kty and private JWK fields exist.
+          return true unless matched
 
           val = matched[1..-2]
           if (key = top[:expect_value_for])
@@ -256,7 +259,7 @@ module Ai
         end
       end
 
-      false
+      stack.any?
     end
 
     def redact_segment(segment_id, text)
