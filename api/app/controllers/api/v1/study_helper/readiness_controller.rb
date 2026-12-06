@@ -73,11 +73,12 @@ module Api
           render_forbidden("Staff access required") unless context.staff? && context.for_user?(current_user)
         end
 
-        # The learner must be enrolled at this school. Admins may act on any
+        # The learner must be on this school's roster (an active or pending
+        # student, the same set the cohort roster lists). Admins may act on any
         # such learner; other staff only on a learner in a cohort they teach.
         # Returns the cohort to record on the audit row, when one was named.
         def authorize_target_learner!(target_user_id)
-          enrollments = Enrollment.for_school(context: current_school_context).where(user_id: target_user_id)
+          enrollments = Enrollment.roster_for_school(context: current_school_context).where(user_id: target_user_id)
           raise ActiveRecord::RecordNotFound unless User.not_archived.exists?(id: target_user_id) && enrollments.exists?
 
           cohort = nil
