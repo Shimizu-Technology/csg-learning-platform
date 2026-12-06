@@ -48,6 +48,8 @@ class AiFoundationFeatureSwitchesTest < ActionDispatch::IntegrationTest
 
   teardown do
     Ai::CohortOptInGate.reset!
+    # Restore the gates registered at boot for later tests in this process.
+    Rails.application.reloader.prepare!
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 

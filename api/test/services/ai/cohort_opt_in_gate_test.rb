@@ -17,6 +17,8 @@ class Ai::CohortOptInGateTest < ActiveSupport::TestCase
 
   teardown do
     Ai::CohortOptInGate.reset!
+    # Restore the gates registered at boot for later tests in this process.
+    Rails.application.reloader.prepare!
   end
 
   test "passes by default for recognized features when cohort belongs to school" do
