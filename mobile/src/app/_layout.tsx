@@ -1,7 +1,7 @@
 import { NavigationAppearance } from '@/providers/navigation-appearance';
 import { ThemeProvider, useTheme } from '@/providers/theme-provider';
 import { ClerkProvider } from '@clerk/expo';
-import { tokenCache } from '@clerk/expo/token-cache';
+import { clerkTokenCache } from '@/lib/clerk-token-cache';
 import {
   Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold,
   Manrope_700Bold, Manrope_800ExtraBold, useFonts,
@@ -55,6 +55,6 @@ export default function RootLayout() {
   if (!isDemoMode && !publishableKey) throw new Error('EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY is required');
   const app = isDemoMode
     ? <DemoAuthProvider><AppProviders /></DemoAuthProvider>
-    : <ClerkProvider publishableKey={publishableKey!} tokenCache={tokenCache}><ClerkAuthProvider><AppProviders /></ClerkAuthProvider></ClerkProvider>;
+    : <ClerkProvider publishableKey={publishableKey!} tokenCache={clerkTokenCache}><ClerkAuthProvider><AppProviders /></ClerkAuthProvider></ClerkProvider>;
   return <GestureHandlerRootView style={{ flex: 1 }}><SafeAreaProvider><ThemeProvider><NavigationAppearance><AppRecovery>{app}</AppRecovery></NavigationAppearance></ThemeProvider></SafeAreaProvider></GestureHandlerRootView>;
 }
