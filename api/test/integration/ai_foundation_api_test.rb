@@ -678,6 +678,83 @@ class AiFoundationApiTest < ActionDispatch::IntegrationTest
       assert_not rel_meta.key?("claim_token")
       assert_not rel_meta.key?("extra_unlisted")
     end
+
+    helper_events = {
+      readiness_set: AiAuditEvent.create!(
+        school: @csg,
+        feature_key: "study_helper",
+        event_type: "readiness_set",
+        actor_user: @owner,
+        payload_meta: {
+          "status" => "ready",
+          "previous_status" => "pending",
+          "family_notified_on" => "2026-12-06",
+          "raw_text" => "strip-me",
+          "claim_token" => "strip-token"
+        },
+        expires_at: 12.months.from_now
+      ),
+      readiness_cleared: AiAuditEvent.create!(
+        school: @csg,
+        feature_key: "study_helper",
+        event_type: "readiness_cleared",
+        actor_user: @owner,
+        payload_meta: {
+          "previous_status" => "ready",
+          "raw_text" => "strip-me",
+          "claim_token" => "strip-token"
+        },
+        expires_at: 12.months.from_now
+      ),
+      conversation_read: AiAuditEvent.create!(
+        school: @csg,
+        feature_key: "study_helper",
+        event_type: "conversation_read",
+        actor_user: @owner,
+        payload_meta: {
+          "access_path" => "instructor_review",
+          "raw_text" => "strip-me",
+          "claim_token" => "strip-token"
+        },
+        expires_at: 12.months.from_now
+      ),
+      test_cohort_set: AiAuditEvent.create!(
+        school: @csg,
+        feature_key: "study_helper",
+        event_type: "test_cohort_set",
+        actor_user: @owner,
+        payload_meta: {
+          "daily_limit_override" => 25,
+          "previous_daily_limit_override" => 10,
+          "raw_text" => "strip-me",
+          "claim_token" => "strip-token"
+        },
+        expires_at: 12.months.from_now
+      )
+    }
+
+    as_user(@csg_admin, school: @csg) do
+      get "/api/v1/ai_foundation/audit_events", headers: @headers, params: { feature_key: "study_helper" }
+      assert_response :success
+      events_by_id = response.parsed_body.fetch("audit_events").index_by { |e| e["id"] }
+
+      assert_equal(
+        { "status" => "ready", "previous_status" => "pending", "family_notified_on" => "2026-12-06" },
+        events_by_id.fetch(helper_events[:readiness_set].id).fetch("payload_meta")
+      )
+      assert_equal(
+        { "previous_status" => "ready" },
+        events_by_id.fetch(helper_events[:readiness_cleared].id).fetch("payload_meta")
+      )
+      assert_equal(
+        { "access_path" => "instructor_review" },
+        events_by_id.fetch(helper_events[:conversation_read].id).fetch("payload_meta")
+      )
+      assert_equal(
+        { "daily_limit_override" => 25, "previous_daily_limit_override" => 10 },
+        events_by_id.fetch(helper_events[:test_cohort_set].id).fetch("payload_meta")
+      )
+    end
   end
 
   test "PlatformOwner without School B membership reads School B 80 percent warning via GET /api/v1/notifications in CSG context" do

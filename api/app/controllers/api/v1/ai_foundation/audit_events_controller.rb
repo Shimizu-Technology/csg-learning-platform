@@ -43,13 +43,13 @@ module Api
             finalized_claims_scrubbed audit_events_scrubbed
           ].freeze,
           "config_updated" => %w[config_id version updated_fields approved_exercise_count].freeze,
-          "readiness_set" => %w[course_id version status].freeze,
-          "readiness_cleared" => %w[course_id version reason].freeze,
+          "readiness_set" => %w[course_id version status previous_status family_notified_on].freeze,
+          "readiness_cleared" => %w[course_id version reason previous_status].freeze,
           "ladder_reset" => %w[lesson_id content_block_id reason].freeze,
-          "conversation_read" => %w[conversation_id lesson_id content_block_id].freeze,
+          "conversation_read" => %w[conversation_id lesson_id content_block_id access_path].freeze,
           "review_marked" => %w[conversation_id review_status].freeze,
           "worrying_alert_sent" => %w[conversation_id alert_id category].freeze,
-          "test_cohort_set" => %w[enabled previous_enabled].freeze
+          "test_cohort_set" => %w[enabled previous_enabled daily_limit_override previous_daily_limit_override].freeze
         }.freeze
 
         self.school_access = :required

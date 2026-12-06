@@ -5,7 +5,6 @@ module Ai
   # following D-S5 (approved-not-enabled & retained-data rule) and strict
   # host/session scoping.
   class PublicDisclosures
-    DEFAULT_CSG_HOST = "learn.codeschoolofguam.com".freeze
     DEFAULT_NEUTRAL_HOST = "class.shimizu-technology.com".freeze
     HOSTNAME_PATTERN = /\A[a-z0-9.-]+\z/
 
@@ -65,8 +64,8 @@ module Ai
       end
 
       def csg_public_hosts(neutral: neutral_hosts)
-        hosts = [ DEFAULT_CSG_HOST ]
-        app_host = parse_uri_host(SchoolBrand.current.app_url)
+        hosts = []
+        app_host = parse_uri_host(SchoolBrand.current.app_url.to_s)
         hosts << app_host if app_host
 
         ENV.fetch("CSG_PUBLIC_HOSTS", "").split(/[\s,]+/).each do |entry|
@@ -96,7 +95,7 @@ module Ai
           value = parse_uri_host(value)
           return nil if value.nil?
         else
-          # Strip optional port (e.g. "learn.codeschoolofguam.com:443").
+          # Strip optional port (e.g. "learn.example.com:443").
           value = value.sub(/:\d+\z/, "")
         end
 

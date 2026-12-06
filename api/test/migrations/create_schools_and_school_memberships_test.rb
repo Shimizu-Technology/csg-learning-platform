@@ -42,6 +42,7 @@ require Rails.root.join("db/migrate/20261205040000_create_cohort_email_trigger_e
 require Rails.root.join("db/migrate/20261205050000_create_cohort_email_occurrences").to_s
 require Rails.root.join("db/migrate/20261205060000_create_cohort_email_recipient_deliveries").to_s
 require Rails.root.join("db/migrate/20261205070000_create_cohort_email_attention_items").to_s
+require Rails.root.join("db/migrate/20261206010000_create_ai_foundation_tables").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
@@ -51,6 +52,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      CreateAiFoundationTables,
       CreateCohortEmailAttentionItems,
       CreateCohortEmailRecipientDeliveries,
       CreateCohortEmailOccurrences,

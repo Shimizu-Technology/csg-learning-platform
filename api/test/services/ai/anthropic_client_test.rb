@@ -1,7 +1,9 @@
 require "test_helper"
-require "webmock/minitest"
+require "webmock"
 
 class Ai::AnthropicClientTest < ActiveSupport::TestCase
+  include WebMock::API
+
   setup do
     WebMock.enable!
     WebMock.reset!
@@ -22,7 +24,7 @@ class Ai::AnthropicClientTest < ActiveSupport::TestCase
       end
     end
     WebMock.reset!
-    WebMock.allow_net_connect!
+    WebMock.disable!
   end
 
   test "dispatches pinned claude-sonnet-5-5 with versions and zero sensitive logging" do
