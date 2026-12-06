@@ -61,6 +61,13 @@ export interface GradingDraftAiProvenance {
   staleConfirmed: boolean
   appliedAiGrade: GradeChoice | null
   appliedAiFeedback: string | null
+  /** Exact AI feedback span inserted into the draft (including pre-insert edits). */
+  insertedAiFeedback?: string | null
+  /** Independent manual feedback present before AI feedback was appended. */
+  manualFeedbackPrefix?: string | null
+  /** Exact criterion ratings applied by Use grade. */
+  appliedAiRatings?: Record<number, RubricRating>
+  /** Legacy alias for stored drafts written before appliedAiRatings. */
   appliedAiCriteria?: Record<number, RubricRating>
 }
 
@@ -131,6 +138,11 @@ function readRaw(key: string): unknown {
 
 const expired = (savedAt: number, now: number) => !(now - savedAt < GRADING_DRAFT_MAX_AGE_MS)
 
+function validRatingsMap(value: unknown): value is Record<number, RubricRating> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  return Object.values(value as Record<string, RubricRating>).every((rating) => NON_NULL_RATINGS.includes(rating))
+}
+
 function validAiProvenance(value: unknown): value is GradingDraftAiProvenance | null | undefined {
   if (value === undefined || value === null) return true
   if (typeof value !== 'object' || Array.isArray(value)) return false
@@ -143,11 +155,10 @@ function validAiProvenance(value: unknown): value is GradingDraftAiProvenance | 
   if (typeof prov.staleConfirmed !== 'boolean') return false
   if (!GRADES.includes(prov.appliedAiGrade ?? null)) return false
   if (prov.appliedAiFeedback !== null && typeof prov.appliedAiFeedback !== 'string') return false
-  if (prov.appliedAiCriteria !== undefined) {
-    if (!prov.appliedAiCriteria || typeof prov.appliedAiCriteria !== 'object' || Array.isArray(prov.appliedAiCriteria)) return false
-    const validCriteria = Object.values(prov.appliedAiCriteria).every((rating) => NON_NULL_RATINGS.includes(rating))
-    if (!validCriteria) return false
-  }
+  if (prov.insertedAiFeedback !== undefined && prov.insertedAiFeedback !== null && typeof prov.insertedAiFeedback !== 'string') return false
+  if (prov.manualFeedbackPrefix !== undefined && prov.manualFeedbackPrefix !== null && typeof prov.manualFeedbackPrefix !== 'string') return false
+  if (prov.appliedAiRatings !== undefined && !validRatingsMap(prov.appliedAiRatings)) return false
+  if (prov.appliedAiCriteria !== undefined && !validRatingsMap(prov.appliedAiCriteria)) return false
   return true
 }
 
@@ -176,6 +187,20 @@ export function hasManualDraftContent(draft: Pick<GradingDraft, 'feedback' | 'se
   return Object.values(draft.criteria).some((entry) => entry.rating !== null || entry.feedback.trim().length > 0)
 }
 
+function removeInsertedFeedbackSpan(feedback: string, span: string): string | null {
+  const needle = span.trim()
+  if (!needle) return null
+  if (feedback.trim() === needle) return ''
+  const idx = feedback.lastIndexOf(needle)
+  if (idx < 0) return null
+  const before = feedback.slice(0, idx).trimEnd()
+  const after = feedback.slice(idx + needle.length).trimStart()
+  if (!before && !after) return ''
+  if (!before) return after
+  if (!after) return before
+  return `${before}\n\n${after}`
+}
+
 /**
  * Strips expired, suppressed, or excluded AI suggestion content and provenance from a draft
  * while preserving every independent manual edit (manual grade, manually changed ratings,
@@ -186,17 +211,16 @@ export function stripAiProvenanceFromDraft(draft: GradingDraft): { draft: Gradin
   if (!prov) return { draft, stripped: false }
 
   let nextFeedback = draft.feedback
-  if (prov.appliedAiFeedback) {
-    const appliedTrimmed = prov.appliedAiFeedback.trim()
-    if (prov.feedbackSource === 'ai_adopted') {
-      if (draft.feedback.trim() === appliedTrimmed) {
-        nextFeedback = ''
-      } else if (appliedTrimmed && draft.feedback.trimEnd().endsWith(appliedTrimmed)) {
-        const idx = draft.feedback.lastIndexOf(appliedTrimmed)
-        nextFeedback = idx >= 0 ? draft.feedback.slice(0, idx).trimEnd() : draft.feedback
+  if (prov.feedbackSource === 'ai_adopted' || prov.feedbackSource === 'ai_edited') {
+    const candidates = [prov.insertedAiFeedback, prov.appliedAiFeedback].filter(
+      (value): value is string => Boolean(value && value.trim()),
+    )
+    for (const candidate of candidates) {
+      const cleaned = removeInsertedFeedbackSpan(nextFeedback, candidate)
+      if (cleaned !== null) {
+        nextFeedback = cleaned
+        break
       }
-    } else if (prov.feedbackSource === 'ai_edited' && draft.feedback.trim() === appliedTrimmed) {
-      nextFeedback = ''
     }
   }
 
@@ -206,13 +230,18 @@ export function stripAiProvenanceFromDraft(draft: GradingDraft): { draft: Gradin
     Object.entries(draft.criteria).map(([id, value]) => [Number(id), { ...value }]),
   )
 
-  if (prov.gradeSource === 'ai_adopted') {
+  if (
+    prov.gradeSource === 'ai_adopted' ||
+    prov.gradeSource === 'ai_edited' ||
+    prov.gradeSource === 'ai_overridden'
+  ) {
     if (prov.appliedAiGrade && draft.selectedGrade === prov.appliedAiGrade) {
       nextSelectedGrade = null
       nextGradeSource = null
     }
-    if (prov.appliedAiCriteria) {
-      for (const [idKey, appliedRating] of Object.entries(prov.appliedAiCriteria)) {
+    const appliedRatings = prov.appliedAiRatings ?? prov.appliedAiCriteria
+    if (appliedRatings) {
+      for (const [idKey, appliedRating] of Object.entries(appliedRatings)) {
         const id = Number(idKey)
         const current = nextCriteria[id]
         if (current && current.rating === appliedRating && !current.feedback.trim()) {

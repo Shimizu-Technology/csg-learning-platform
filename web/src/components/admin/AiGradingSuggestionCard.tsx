@@ -73,10 +73,9 @@ export interface AiGradingSuggestionCardProps {
   onInsertFeedback: (
     suggestion: AiGradingSuggestion,
     nextFeedback: string,
-    options?: { staleConfirmed?: boolean },
+    options?: { staleConfirmed?: boolean; insertedText?: string; previousFeedback?: string },
   ) => void
   onDismissed: (suggestion: AiGradingSuggestion) => void
-  onLeaveGuard?: (event: React.MouseEvent<HTMLAnchorElement>, to: string) => void
 }
 
 function formatRedactionSummary(categories: Record<string, number>): string {
@@ -118,7 +117,6 @@ export function AiGradingSuggestionCard({
   onUseGrade,
   onInsertFeedback,
   onDismissed,
-  onLeaveGuard,
 }: AiGradingSuggestionCardProps) {
   const confirm = useConfirm()
   const excerptId = useId()
@@ -448,14 +446,21 @@ export function AiGradingSuggestionCard({
       const nextFeedback = currentFeedback.trim()
         ? appendFeedbackSnippet(currentFeedback, textToInsert)
         : textToInsert
-      onInsertFeedback(suggestion, nextFeedback, { staleConfirmed: true })
+      onInsertFeedback(suggestion, nextFeedback, {
+        staleConfirmed: true,
+        insertedText: textToInsert,
+        previousFeedback: currentFeedback,
+      })
       return
     }
 
     const nextFeedback = currentFeedback.trim()
       ? appendFeedbackSnippet(currentFeedback, textToInsert)
       : textToInsert
-    onInsertFeedback(suggestion, nextFeedback)
+    onInsertFeedback(suggestion, nextFeedback, {
+      insertedText: textToInsert,
+      previousFeedback: currentFeedback,
+    })
   }
 
   async function handleDismissClick() {
@@ -515,8 +520,10 @@ export function AiGradingSuggestionCard({
       suggestion.status === 'insufficient_evidence' ||
       suggestion.status === 'validation_failed')
 
+  const isPendingSuggestion = !excluded && suggestion?.status === 'pending'
   const showDismissedBanner = !excluded && suggestion?.status === 'dismissed'
-  const showGeneratorFlow = !excluded && (!showActiveSuggestion && (!showDismissedBanner || composerOpen))
+  const showGeneratorFlow =
+    !excluded && !isPendingSuggestion && !showActiveSuggestion && (!showDismissedBanner || composerOpen)
 
   return (
     <section
@@ -529,9 +536,8 @@ export function AiGradingSuggestionCard({
         <div className="flex min-w-0 items-start gap-2.5">
           <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-info-ink" aria-hidden="true" />
           <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-bold text-ink">AI-suggested review</h3>
-              <Badge tone="info">AI-suggested</Badge>
               {suggestion?.stale && <Badge tone="warning">Out of date</Badge>}
             </div>
             <p className="text-xs text-ink-secondary">
@@ -908,17 +914,24 @@ export function AiGradingSuggestionCard({
             className="flex items-start gap-2.5 rounded-xl border border-line bg-surface-sunken p-3 text-xs text-ink-secondary"
           >
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-info-ink" aria-hidden="true" />
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 space-y-1.5">
               <p className="font-semibold text-ink">Before you generate a suggestion</p>
               <p className="leading-5">
-                Generating a suggestion sends screened student work along with the exercise instructions and rubric to the Anthropic Claude API. Include only what you need, confirm that any pasted excerpt came from the linked submission, and check the preview for personal details or credentials before sending. Use Manual grading only when a learner asks to opt out. Check each quote in context—the student receives only the grade and feedback you save. Hafa Class logs the requester, usage, cost, and grading decisions.{' '}
+                Generating a suggestion sends the screened work shown here and related exercise and rubric information to Anthropic’s Claude API. Include only what you need to grade. If you paste an excerpt, confirm it came from the linked submission. Check the preview for personal details, credentials and private information before sending. Use{' '}
+                <strong className="font-semibold text-ink">Manual grading only</strong> when a student asks to opt out.
+              </p>
+              <p className="leading-5">
+                Check each quote in context and review the grade and feedback before saving. The student receives the grade and feedback you save. Hafa Class logs who requested the suggestion, evidence references, usage and cost, and which parts you kept or changed. See your school’s{' '}
                 <Link
                   to="/privacy"
-                  onClick={(event) => onLeaveGuard?.(event, '/privacy')}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="app-link font-semibold"
                 >
-                  Privacy policy
-                </Link>
+                  privacy notice
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </Link>{' '}
+                for provider handling, retention and deletion.
               </p>
             </div>
           </div>

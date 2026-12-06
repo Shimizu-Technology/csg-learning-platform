@@ -360,6 +360,116 @@ describe('AI grading browser draft provenance, expiry, staleness, and sign-out',
     expect(draft.feedback).toBe('Instructor rewrote the entire feedback manually.')
     expect(draft.criteria[10].rating).toBe('exceeds')
   })
+
+  it('strips appended AI feedback cleanly on expiry or exclusion while preserving the manual prefix', () => {
+    const suggestion = makeSuggestion({ content_expires_at: '2026-12-06T13:00:00Z' })
+    const manualPrefix = 'Great job naming your helper functions.'
+    const appendedFeedback = `${manualPrefix}\n\n${suggestion.draft_feedback!}`
+    const prov = buildProvenanceForInsertFeedback(suggestion, null, appendedFeedback, {
+      insertedText: suggestion.draft_feedback!,
+      previousFeedback: manualPrefix,
+    })
+    expect(prov.feedbackSource).toBe('ai_edited')
+    expect(prov.insertedAiFeedback).toBe(suggestion.draft_feedback)
+    expect(prov.manualFeedbackPrefix).toBe(manualPrefix)
+
+    const writeTime = Date.parse('2026-12-06T12:00:00Z')
+    const afterExpiry = Date.parse('2026-12-06T13:05:00Z')
+    writeGradingDraft(
+      7,
+      makeDraft({
+        selectedGrade: null,
+        gradeSource: null,
+        criteria: { 10: { rating: null, feedback: '' }, 11: { rating: null, feedback: '' } },
+        feedback: appendedFeedback,
+        aiProvenance: prov,
+      }),
+      undefined,
+      writeTime,
+    )
+
+    const restored = readGradingDraft(7, 42, afterExpiry)
+    expect(restored).not.toBeNull()
+    expect(restored?.aiProvenance).toBeNull()
+    expect(restored?.feedback).toBe(manualPrefix)
+  })
+
+  it('strips pre-edited inserted AI feedback cleanly (standalone and appended)', () => {
+    const suggestion = makeSuggestion()
+    const preEditedText = 'Your loop handles the standard cases well. Please also check zero and negatives.'
+
+    // Standalone pre-edited AI feedback strips to empty string.
+    const standaloneProv = buildProvenanceForInsertFeedback(suggestion, null, preEditedText, {
+      insertedText: preEditedText,
+      previousFeedback: '',
+    })
+    expect(standaloneProv.feedbackSource).toBe('ai_edited')
+    expect(standaloneProv.insertedAiFeedback).toBe(preEditedText)
+
+    const standaloneStripped = stripAiProvenanceFromDraft(
+      makeDraft({
+        selectedGrade: null,
+        gradeSource: null,
+        criteria: { 10: { rating: null, feedback: '' }, 11: { rating: null, feedback: '' } },
+        feedback: preEditedText,
+        aiProvenance: standaloneProv,
+      }),
+    )
+    expect(standaloneStripped.stripped).toBe(true)
+    expect(standaloneStripped.draft.feedback).toBe('')
+    expect(standaloneStripped.draft.aiProvenance).toBeNull()
+
+    // Pre-edited AI feedback appended to a manual prefix strips only the AI span.
+    const manualPrefix = 'Checked in office hours.'
+    const combined = `${manualPrefix}\n\n${preEditedText}`
+    const appendedProv = buildProvenanceForInsertFeedback(suggestion, null, combined, {
+      insertedText: preEditedText,
+      previousFeedback: manualPrefix,
+    })
+    const appendedStripped = stripAiProvenanceFromDraft(
+      makeDraft({
+        selectedGrade: null,
+        gradeSource: null,
+        criteria: { 10: { rating: null, feedback: '' }, 11: { rating: null, feedback: '' } },
+        feedback: combined,
+        aiProvenance: appendedProv,
+      }),
+    )
+    expect(appendedStripped.stripped).toBe(true)
+    expect(appendedStripped.draft.feedback).toBe(manualPrefix)
+  })
+
+  it('strips untouched AI ratings and AI grade when gradeSource is ai_edited while keeping hand-edited ratings', () => {
+    const suggestion = makeSuggestion()
+    const usedProv = buildProvenanceForUseGrade(suggestion, null)
+    expect(usedProv.appliedAiRatings).toEqual({ 10: 'meets', 11: 'developing' })
+
+    // Staff changes criterion 10 by hand to 'exceeds' while leaving grade 'B' and criterion 11 untouched.
+    const editedCriteria = {
+      10: { rating: 'exceeds' as const, feedback: '' },
+      11: { rating: 'developing' as const, feedback: '' },
+    }
+    const editedProv = updateProvenanceAfterGradeEdit(usedProv, 'B', editedCriteria)
+    expect(editedProv?.gradeSource).toBe('ai_edited')
+
+    const { draft, stripped } = stripAiProvenanceFromDraft(
+      makeDraft({
+        selectedGrade: 'B',
+        gradeSource: 'manual',
+        criteria: editedCriteria,
+        feedback: 'Manual note.',
+        aiProvenance: editedProv,
+      }),
+    )
+
+    expect(stripped).toBe(true)
+    expect(draft.aiProvenance).toBeNull()
+    expect(draft.selectedGrade).toBeNull()
+    expect(draft.gradeSource).toBeNull()
+    expect(draft.criteria[10]).toEqual({ rating: 'exceeds', feedback: '' })
+    expect(draft.criteria[11]).toEqual({ rating: null, feedback: '' })
+    expect(draft.feedback).toBe('Manual note.')
+  })
 })
 
 describe('AI grading separate grade and feedback attribution', () => {
@@ -438,7 +548,7 @@ describe('AI grading separate grade and feedback attribution', () => {
       stale_confirmed: false,
     })
 
-    // 5. Dismissed suggestion
+    // 5. Dismissed suggestion omits attribution so save does not double-count the POST /dismiss event
     const dismissed = makeSuggestion({ status: 'dismissed' })
     expect(
       computeAiGradingAttribution({
@@ -449,12 +559,17 @@ describe('AI grading separate grade and feedback attribution', () => {
         savedFeedback: '',
         now,
       }),
-    ).toEqual({
-      suggestion_id: 701,
-      grade_disposition: 'dismissed',
-      feedback_disposition: 'dismissed',
-      stale_confirmed: false,
-    })
+    ).toBeUndefined()
+    expect(
+      computeAiGradingAttribution({
+        suggestion: dismissed,
+        provenance: null,
+        savedGrade: 'A',
+        savedCriteria: {},
+        savedFeedback: '',
+        now,
+      }),
+    ).toBeUndefined()
 
     // 6. Stale suggestion without confirmation is never credited
     const stale = makeSuggestion({ stale: true, stale_reasons: ['fingerprint_changed'] })

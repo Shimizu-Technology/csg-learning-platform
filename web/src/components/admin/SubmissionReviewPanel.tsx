@@ -205,10 +205,16 @@ export function SubmissionReviewPanel({
   const [aiExcludedFromShow, setAiExcludedFromShow] = useState(false)
   const [learnerExclusion, setLearnerExclusion] = useState<AiLearnerExclusion | null>(null)
   const [exclusionLoading, setExclusionLoading] = useState(false)
+  const [exclusionLoadError, setExclusionLoadError] = useState<string | null>(null)
   const [canManageManualGradingOnly, setCanManageManualGradingOnly] = useState(false)
   const aiRequestGen = useRef(0)
   const isLearnerExcluded = Boolean(learnerExclusion?.active) || aiExcludedFromShow
-  const reconcileAiState = review.reconcileAiState
+  const loadedSubmissionId = submission?.id ?? null
+  const loadedSubmissionUserId = submission?.user_id ?? null
+  const reconcileAiStateRef = useRef(review.reconcileAiState)
+  useEffect(() => {
+    reconcileAiStateRef.current = review.reconcileAiState
+  })
 
   const loadAiGradingState = useCallback(async (targetSubmissionId: number, targetUserId: number, req: number) => {
     setAiLoading(true)
@@ -221,17 +227,33 @@ export function SubmissionReviewPanel({
         setAiExcludedFromShow(true)
         setAiSuggestion(null)
         setAiHiddenReason(null)
-        reconcileAiState({ suggestion: null, excluded: true })
+        reconcileAiStateRef.current({ suggestion: null, excluded: true })
         setExclusionLoading(true)
         try {
           const exclusionsResult = await listAiLearnerExclusions({ feature_key: 'grading', user_id: targetUserId })
           if (req !== aiRequestGen.current) return
-          const activeExclusion =
-            exclusionsResult.data?.exclusions.find((item) => item.active && item.user_id === targetUserId) || null
-          setLearnerExclusion(activeExclusion)
           const exclusionForbidden =
             exclusionsResult.status === 403 || exclusionsResult.errorKind === 'forbidden'
-          setCanManageManualGradingOnly(!exclusionForbidden)
+          if (exclusionForbidden) {
+            setLearnerExclusion(null)
+            setExclusionLoadError(null)
+            setCanManageManualGradingOnly(false)
+          } else if (!exclusionsResult.data || exclusionsResult.error) {
+            setLearnerExclusion(null)
+            setExclusionLoadError(exclusionsResult.error || 'Could not load manual grading setting.')
+            setCanManageManualGradingOnly(true)
+          } else {
+            const activeExclusion =
+              exclusionsResult.data.exclusions.find((item) => item.active && item.user_id === targetUserId) || null
+            setLearnerExclusion(activeExclusion)
+            setExclusionLoadError(null)
+            setCanManageManualGradingOnly(true)
+          }
+        } catch {
+          if (req !== aiRequestGen.current) return
+          setLearnerExclusion(null)
+          setExclusionLoadError('Could not load manual grading setting.')
+          setCanManageManualGradingOnly(true)
         } finally {
           if (req === aiRequestGen.current) setExclusionLoading(false)
         }
@@ -246,9 +268,10 @@ export function SubmissionReviewPanel({
         setCanManageManualGradingOnly(false)
         setAiExcludedFromShow(false)
         setLearnerExclusion(null)
+        setExclusionLoadError(null)
         setAiSuggestion(null)
         setAiHiddenReason(null)
-        reconcileAiState({ suggestion: null, hiddenReason: 'suppressed' })
+        reconcileAiStateRef.current({ suggestion: null, hiddenReason: 'suppressed' })
         return
       }
 
@@ -259,9 +282,10 @@ export function SubmissionReviewPanel({
         setCanManageManualGradingOnly(true)
         setAiExcludedFromShow(false)
         setLearnerExclusion(null)
+        setExclusionLoadError(null)
         setAiSuggestion(nextSuggestion)
         setAiHiddenReason(nextHiddenReason)
-        reconcileAiState({
+        reconcileAiStateRef.current({
           suggestion: nextSuggestion,
           hiddenReason: nextHiddenReason,
           excluded: false,
@@ -275,13 +299,13 @@ export function SubmissionReviewPanel({
         setExclusionLoading(false)
       }
     }
-  }, [reconcileAiState])
+  }, [])
 
   const refreshAiSuggestion = useCallback(async () => {
-    if (!aiGradingCandidate || !submission) return
+    if (!aiGradingCandidate || loadedSubmissionId == null || loadedSubmissionUserId == null) return
     const req = ++aiRequestGen.current
-    await loadAiGradingState(submission.id, submission.user_id, req)
-  }, [aiGradingCandidate, submission, loadAiGradingState])
+    await loadAiGradingState(loadedSubmissionId, loadedSubmissionUserId, req)
+  }, [aiGradingCandidate, loadedSubmissionId, loadedSubmissionUserId, loadAiGradingState])
 
   useEffect(() => {
     aiRequestGen.current += 1
@@ -290,15 +314,16 @@ export function SubmissionReviewPanel({
     setAiHiddenReason(null)
     setAiExcludedFromShow(false)
     setLearnerExclusion(null)
+    setExclusionLoadError(null)
     setCanManageManualGradingOnly(false)
-    if (!aiGradingCandidate || !submission) {
+    if (!aiGradingCandidate || loadedSubmissionId == null || loadedSubmissionUserId == null) {
       setAiLoading(false)
       setExclusionLoading(false)
       return
     }
     const req = ++aiRequestGen.current
-    void loadAiGradingState(submission.id, submission.user_id, req)
-  }, [aiGradingCandidate, submission, loadAiGradingState])
+    void loadAiGradingState(loadedSubmissionId, loadedSubmissionUserId, req)
+  }, [aiGradingCandidate, loadedSubmissionId, loadedSubmissionUserId, loadAiGradingState])
   // A held grade or step key opens the next review; its auto-repeats must not grade that one too.
   const freshKey = useFreshKeyGate(submissionId)
   const feedbackId = useId()
@@ -945,20 +970,24 @@ export function SubmissionReviewPanel({
               learnerUserId={submission.user_id}
               cohortId={submission.cohort_id}
               exclusion={learnerExclusion}
+              isExcluded={isLearnerExcluded}
               loading={exclusionLoading}
+              loadError={exclusionLoadError}
               disabled={writesPaused}
               onExclusionChange={(next) => {
                 setLearnerExclusion(next)
+                setExclusionLoadError(null)
                 if (next?.active) {
                   setAiExcludedFromShow(true)
                   setAiSuggestion(null)
                   setAiHiddenReason(null)
-                  reconcileAiState({ suggestion: null, excluded: true })
+                  reconcileAiStateRef.current({ suggestion: null, excluded: true })
                 } else {
                   setAiExcludedFromShow(false)
                   void refreshAiSuggestion()
                 }
               }}
+              onRetryLoad={() => void refreshAiSuggestion()}
             />
           )}
           {aiAvailable && (
@@ -996,7 +1025,6 @@ export function SubmissionReviewPanel({
               onDismissed={(dismissedSuggestion) => {
                 review.markAiDismissed(dismissedSuggestion)
               }}
-              onLeaveGuard={(event, to) => guardLeave(event, to)}
             />
           )}
         </div>

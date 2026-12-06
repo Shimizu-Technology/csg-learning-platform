@@ -14,13 +14,16 @@ interface ManualGradingOnlyToggleProps {
   learnerUserId: number
   cohortId?: number | null
   exclusion: AiLearnerExclusion | null
+  isExcluded?: boolean
   loading?: boolean
+  loadError?: string | null
   disabled?: boolean
   onExclusionChange: (next: AiLearnerExclusion | null) => void
+  onRetryLoad?: () => void
 }
 
 /**
- * School-scoped opt-out control for AI grading assistance on a learner.
+ * School-scoped opt-out control for AI grading assistance on a student.
  * Rendered only for permitted cohort graders (admins or assigned instructors).
  */
 export function ManualGradingOnlyToggle({
@@ -28,16 +31,21 @@ export function ManualGradingOnlyToggle({
   learnerUserId,
   cohortId,
   exclusion,
+  isExcluded = false,
   loading = false,
+  loadError = null,
   disabled = false,
   onExclusionChange,
+  onRetryLoad,
 }: ManualGradingOnlyToggleProps) {
   const confirm = useConfirm()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const active = Boolean(exclusion?.active)
+  const active = Boolean(exclusion?.active) || Boolean(isExcluded)
+  const missingExclusionRecord = active && !exclusion
   const displayName = learnerName?.trim() || 'this student'
+  const displayedError = error || loadError
 
   async function handleToggle() {
     if (busy || disabled || loading) return
@@ -123,24 +131,37 @@ export function ManualGradingOnlyToggle({
             </p>
           </div>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          className="w-full shrink-0 sm:w-auto"
-          disabled={busy || disabled || loading}
-          aria-pressed={active}
-          onClick={() => void handleToggle()}
-        >
-          {busy
-            ? 'Updating…'
-            : active
-              ? 'Turn off manual grading only'
-              : 'Turn on manual grading only'}
-        </Button>
+        {missingExclusionRecord ? (
+          onRetryLoad && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full shrink-0 sm:w-auto"
+              disabled={loading}
+              onClick={onRetryLoad}
+            >
+              {loading ? 'Checking…' : 'Retry'}
+            </Button>
+          )
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full shrink-0 sm:w-auto"
+            disabled={busy || disabled || loading}
+            onClick={() => void handleToggle()}
+          >
+            {busy
+              ? 'Updating…'
+              : active
+                ? 'Turn off manual grading only'
+                : 'Turn on manual grading only'}
+          </Button>
+        )}
       </div>
-      {error && (
+      {displayedError && (
         <p role="alert" className="mt-2 text-xs font-semibold text-danger-ink">
-          {error}
+          {displayedError}
         </p>
       )}
     </div>

@@ -319,11 +319,3 @@ export const AI_GRADING_SCOPE_DENY_CODES = new Set([
   'inactive_school',
   'school_mismatch',
 ])
-
-export const AI_GRADING_PERMISSION_DENY_CODES = new Set([
-  'observer_not_allowed',
-  'grader_not_authorized',
-  'inactive_school_context',
-  'actor_school_context_mismatch',
-  'permission_revoked',
-])

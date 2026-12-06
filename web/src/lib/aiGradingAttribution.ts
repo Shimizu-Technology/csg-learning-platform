@@ -23,7 +23,7 @@ export function criteriaMapFromSuggestion(suggestion: AiGradingSuggestion): Reco
 export function buildProvenanceForUseGrade(
   suggestion: AiGradingSuggestion,
   existing: GradingDraftAiProvenance | null,
-  options: { staleConfirmed?: boolean } = {},
+  options: { staleConfirmed?: boolean; appliedAiRatings?: Record<number, RubricRating> } = {},
 ): GradingDraftAiProvenance {
   const sameSuggestion = existing?.suggestionId === suggestion.id ? existing : null
   return {
@@ -35,7 +35,13 @@ export function buildProvenanceForUseGrade(
     staleConfirmed: Boolean(options.staleConfirmed ?? sameSuggestion?.staleConfirmed),
     appliedAiGrade: suggestion.recommended_grade,
     appliedAiFeedback: sameSuggestion?.appliedAiFeedback ?? null,
-    appliedAiCriteria: criteriaMapFromSuggestion(suggestion),
+    ...(sameSuggestion?.insertedAiFeedback !== undefined
+      ? { insertedAiFeedback: sameSuggestion.insertedAiFeedback }
+      : {}),
+    ...(sameSuggestion?.manualFeedbackPrefix !== undefined
+      ? { manualFeedbackPrefix: sameSuggestion.manualFeedbackPrefix }
+      : {}),
+    appliedAiRatings: options.appliedAiRatings ?? criteriaMapFromSuggestion(suggestion),
   }
 }
 
@@ -43,11 +49,34 @@ export function buildProvenanceForInsertFeedback(
   suggestion: AiGradingSuggestion,
   existing: GradingDraftAiProvenance | null,
   nextFeedback: string,
-  options: { staleConfirmed?: boolean } = {},
+  options: { staleConfirmed?: boolean; insertedText?: string; previousFeedback?: string } = {},
 ): GradingDraftAiProvenance {
   const sameSuggestion = existing?.suggestionId === suggestion.id ? existing : null
   const draftText = suggestion.draft_feedback || ''
-  const feedbackSource = nextFeedback.trim() === draftText.trim() ? 'ai_adopted' : 'ai_edited'
+  const trimmedDraft = draftText.trim()
+  const trimmedNext = nextFeedback.trim()
+  const explicitInserted = options.insertedText?.trim()
+  const explicitPrefix = options.previousFeedback?.trim()
+
+  let insertedAiFeedback: string | null
+  let manualFeedbackPrefix: string | null = explicitPrefix || null
+
+  if (explicitInserted) {
+    insertedAiFeedback = explicitInserted
+  } else if (explicitPrefix && trimmedNext.startsWith(explicitPrefix)) {
+    const suffix = trimmedNext.slice(explicitPrefix.length).trim()
+    insertedAiFeedback = suffix || trimmedDraft || null
+  } else if (trimmedDraft && trimmedNext.endsWith(trimmedDraft)) {
+    insertedAiFeedback = trimmedDraft
+    const idx = trimmedNext.lastIndexOf(trimmedDraft)
+    const prefix = idx > 0 ? trimmedNext.slice(0, idx).trim() : ''
+    manualFeedbackPrefix = prefix || null
+  } else {
+    insertedAiFeedback = trimmedNext || trimmedDraft || null
+  }
+
+  const feedbackSource = trimmedNext === trimmedDraft && trimmedDraft.length > 0 ? 'ai_adopted' : 'ai_edited'
+  const existingRatings = sameSuggestion?.appliedAiRatings ?? sameSuggestion?.appliedAiCriteria
   return {
     suggestionId: suggestion.id,
     suggestionExpiresAt: suggestion.content_expires_at,
@@ -57,7 +86,9 @@ export function buildProvenanceForInsertFeedback(
     staleConfirmed: Boolean(options.staleConfirmed ?? sameSuggestion?.staleConfirmed),
     appliedAiGrade: sameSuggestion?.appliedAiGrade ?? null,
     appliedAiFeedback: draftText || null,
-    ...(sameSuggestion?.appliedAiCriteria ? { appliedAiCriteria: sameSuggestion.appliedAiCriteria } : {}),
+    insertedAiFeedback,
+    manualFeedbackPrefix,
+    ...(existingRatings ? { appliedAiRatings: existingRatings } : {}),
   }
 }
 
@@ -75,6 +106,8 @@ export function buildProvenanceForDismiss(
     staleConfirmed: Boolean(sameSuggestion?.staleConfirmed),
     appliedAiGrade: null,
     appliedAiFeedback: null,
+    insertedAiFeedback: null,
+    manualFeedbackPrefix: null,
   }
 }
 
@@ -92,11 +125,12 @@ export function updateProvenanceAfterGradeEdit(
     return provenance
   }
 
+  const appliedRatings = provenance.appliedAiRatings ?? provenance.appliedAiCriteria
   let gradeSource: GradingDraftAiProvenance['gradeSource']
   if (!nextGrade || (provenance.appliedAiGrade && nextGrade !== provenance.appliedAiGrade)) {
     gradeSource = 'ai_overridden'
-  } else if (provenance.appliedAiCriteria) {
-    const allMatch = Object.entries(provenance.appliedAiCriteria).every(
+  } else if (appliedRatings) {
+    const allMatch = Object.entries(appliedRatings).every(
       ([idKey, rating]) => nextCriteria[Number(idKey)]?.rating === rating,
     )
     gradeSource = allMatch ? 'ai_adopted' : 'ai_edited'
@@ -138,7 +172,8 @@ export function computeAiGradingAttribution({
   now?: number
 }): AiGradingAttributionInput | undefined {
   if (!suggestion) return undefined
-  if (!['ready', 'insufficient_evidence', 'validation_failed', 'dismissed'].includes(suggestion.status)) {
+  // Dismissed suggestions already persisted a dismissed/dismissed AiGradingDecisionEvent via POST /dismiss.
+  if (!['ready', 'insufficient_evidence', 'validation_failed'].includes(suggestion.status)) {
     return undefined
   }
 
@@ -149,18 +184,13 @@ export function computeAiGradingAttribution({
 
   const activeProv = provenance?.suggestionId === suggestion.id ? provenance : null
 
-  // Stale suggestions can never be silently credited; require explicit confirmation.
-  if (suggestion.stale && !activeProv?.staleConfirmed) {
+  if (activeProv?.gradeSource === 'dismissed' && activeProv?.feedbackSource === 'dismissed') {
     return undefined
   }
 
-  if (suggestion.status === 'dismissed') {
-    return {
-      suggestion_id: suggestion.id,
-      grade_disposition: 'dismissed',
-      feedback_disposition: 'dismissed',
-      stale_confirmed: Boolean(suggestion.stale && activeProv?.staleConfirmed),
-    }
+  // Stale suggestions can never be silently credited; require explicit confirmation.
+  if (suggestion.stale && !activeProv?.staleConfirmed) {
+    return undefined
   }
 
   if (suggestion.status === 'validation_failed') {
@@ -198,11 +228,10 @@ export function computeAiGradingAttribution({
     const usedFeedback =
       activeProv?.feedbackSource === 'ai_adopted' || activeProv?.feedbackSource === 'ai_edited'
     if (usedFeedback) {
-      const applied = activeProv?.appliedAiFeedback?.trim() || draftFeedback
       const current = savedFeedback.trim()
       if (!current) {
         feedbackDisposition = 'overridden'
-      } else if (current === applied) {
+      } else if (current === draftFeedback) {
         feedbackDisposition = 'adopted'
       } else {
         feedbackDisposition = 'edited'

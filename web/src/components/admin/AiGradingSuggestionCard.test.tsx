@@ -228,10 +228,20 @@ describe('AiGradingSuggestionCard', () => {
 
     const props = renderCard()
 
-    // Instructor notice is clearly shown with Privacy policy link.
+    // Instructor notice aligns with spec copy, uses "student" terminology, and opens privacy notice in a new tab.
     const disclosure = container.querySelector('[data-ai-instructor-disclosure]')
-    expect(disclosure?.textContent).toContain('Anthropic Claude API')
-    expect(disclosure?.querySelector('a[href="/privacy"]')?.textContent).toBe('Privacy policy')
+    expect(disclosure?.textContent).toContain('Anthropic’s Claude API')
+    expect(disclosure?.textContent).toContain('when a student asks to opt out')
+    expect(disclosure?.textContent).toContain('Hafa Class logs who requested the suggestion')
+    const privacyLink = disclosure?.querySelector<HTMLAnchorElement>('a[href="/privacy"]')
+    expect(privacyLink?.textContent).toContain('privacy notice')
+    expect(privacyLink?.textContent).toContain('(opens in a new tab)')
+    expect(privacyLink?.getAttribute('target')).toBe('_blank')
+    expect(privacyLink?.getAttribute('rel')).toContain('noopener')
+
+    // N6: Header does not duplicate an "AI-suggested" badge next to the "AI-suggested review" heading.
+    const headerBadges = [...container.querySelectorAll('h3 + span, h3 ~ span')].map((el) => el.textContent?.trim())
+    expect(headerBadges).not.toContain('AI-suggested')
 
     // Generate is disabled until preview + confirmation.
     const generateBtn = buttonNamed('Generate suggestion')!
@@ -498,6 +508,10 @@ describe('AiGradingSuggestionCard', () => {
     expect(props.onInsertFeedback).toHaveBeenCalledWith(
       suggestion,
       'Good variable names.\n\nClear conditional logic. Check age 65 boundary.',
+      {
+        insertedText: 'Clear conditional logic. Check age 65 boundary.',
+        previousFeedback: 'Good variable names.',
+      },
     )
 
     // Dismiss calls dismiss endpoint independently.
@@ -546,5 +560,30 @@ describe('AiGradingSuggestionCard', () => {
     )
     expect(buttonNamed('Preview screened text')).toBeUndefined()
     expect(buttonNamed('Generate suggestion')).toBeUndefined()
+  })
+
+  it('hides the Preview/Generate form while suggestion status is pending', async () => {
+    const props = renderCard({
+      suggestion: makeSuggestion({
+        status: 'pending',
+        recommended_grade: null,
+        draft_feedback: null,
+        criterion_ratings: [],
+        validated_claims: [],
+      }),
+    })
+
+    expect(container.querySelector('[data-ai-grading-card="generating"]')).not.toBeNull()
+    expect(container.querySelector('[data-ai-grading-generating]')?.textContent).toContain(
+      'Generating AI-suggested review…',
+    )
+    expect(buttonNamed('Check status')).toBeDefined()
+    expect(buttonNamed('Preview screened text')).toBeUndefined()
+    expect(buttonNamed('Generate suggestion')).toBeUndefined()
+
+    await act(async () => {
+      buttonNamed('Check status')!.click()
+    })
+    expect(props.onRefreshSuggestion).toHaveBeenCalledTimes(1)
   })
 })

@@ -716,4 +716,201 @@ describe('Phase 1 responsive-web AI grading journeys (Issue #665)', () => {
     await signOutViewer(vi.fn().mockResolvedValue(undefined))
     expect(window.localStorage.getItem(gradingDraftKey(7, 501))).toBeNull()
   })
+
+  it('S2 + N3: Dismiss after Use grade/Insert feedback strips untouched AI content, preserves manual text, and save omits ai_grading_attribution', async () => {
+    const submission = makeSubmission()
+    const readySuggestion = makeSuggestion()
+    vi.spyOn(api, 'getAiGradingSuggestion').mockResolvedValue({
+      data: { suggestion: readySuggestion },
+      error: null,
+      status: 200,
+    })
+    const dismissSpy = vi.spyOn(api, 'dismissAiGradingSuggestion').mockResolvedValue({
+      data: {
+        suggestion: { ...readySuggestion, status: 'dismissed' },
+        decision_event: {
+          id: 400,
+          ai_grading_suggestion_id: readySuggestion.id,
+          attempt_number: 1,
+          grade_disposition: 'dismissed',
+          feedback_disposition: 'dismissed',
+          created_at: '2026-12-06T00:05:00Z',
+        },
+      },
+      error: null,
+      status: 200,
+    })
+    const gradeSpy = vi.spyOn(api, 'gradeSubmission').mockImplementation(async (_id, payload) => ({
+      data: { submission: { ...submission, grade: payload.grade, feedback: payload.feedback || null } },
+      error: null,
+    }))
+
+    await renderPanel(submission)
+
+    // Type manual feedback, click Use grade, click Insert feedback (appending AI draft to manual prefix).
+    const feedbackBox = container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Feedback for"]')!
+    await act(async () => {
+      setTextareaValue(feedbackBox, 'Manual opening note.')
+    })
+    await act(async () => {
+      buttonNamed('Use grade')!.click()
+    })
+    await act(async () => {
+      buttonNamed('Insert feedback')!.click()
+    })
+    expect(feedbackBox.value).toBe(
+      `Manual opening note.\n\n${readySuggestion.draft_feedback!}`,
+    )
+
+    // Now click Dismiss: untouched AI grade, ratings, and appended AI feedback are stripped cleanly.
+    await act(async () => {
+      buttonNamed('Dismiss')!.click()
+    })
+    await settle()
+    expect(dismissSpy).toHaveBeenCalledWith(501, { suggestion_id: 901 })
+    expect(container.querySelector('[data-ai-grading-dismissed]')).not.toBeNull()
+    expect(feedbackBox.value).toBe('Manual opening note.')
+    expect(container.querySelector('button[aria-pressed="true"][data-key="B"]')).toBeNull()
+
+    // Rate manually and Save grade -> ai_grading_attribution MUST be omitted (no duplicate dismiss event!).
+    const row10 = container.querySelector('#rubric [data-criterion-id="10"]')!
+    const row11 = container.querySelector('#rubric [data-criterion-id="11"]')!
+    await act(async () => {
+      ;[...row10.querySelectorAll('button')].find((btn) => btn.textContent?.trim() === 'Exceeds')!.click()
+    })
+    await act(async () => {
+      ;[...row11.querySelectorAll('button')].find((btn) => btn.textContent?.trim() === 'Exceeds')!.click()
+    })
+    await act(async () => {
+      buttonNamed('Save grade')!.click()
+    })
+    await settle()
+
+    expect(gradeSpy).toHaveBeenCalledTimes(1)
+    const sentPayload = gradeSpy.mock.calls[0][1]
+    expect(sentPayload.grade).toBe('A')
+    expect(sentPayload.ai_grading_attribution).toBeUndefined()
+  })
+
+  it('S4: manual Save grade during an in-flight Generating request keeps AI card mounted and preserves the response', async () => {
+    const submission = makeSubmission()
+    const showSpy = vi.spyOn(api, 'getAiGradingSuggestion').mockResolvedValue({
+      data: { suggestion: null },
+      error: null,
+      status: 200,
+    })
+    vi.spyOn(api, 'previewAiGradingSuggestion').mockResolvedValue({
+      data: makePreview(),
+      error: null,
+      status: 200,
+    })
+    let resolveGenerate!: (value: Awaited<ReturnType<typeof api.generateAiGradingSuggestion>>) => void
+    vi.spyOn(api, 'generateAiGradingSuggestion').mockImplementation(
+      () => new Promise((resolve) => { resolveGenerate = resolve }),
+    )
+    const gradeSpy = vi.spyOn(api, 'gradeSubmission').mockImplementation(async (_id, payload) => ({
+      data: {
+        submission: {
+          ...submission,
+          grade: payload.grade,
+          feedback: payload.feedback || null,
+          updated_at: '2026-12-06T00:09:00.000000Z',
+        },
+      },
+      error: null,
+    }))
+
+    await renderPanel(submission)
+    expect(showSpy).toHaveBeenCalledTimes(1)
+
+    // Start preview -> confirm -> Generate (remains in-flight).
+    await act(async () => {
+      buttonNamed('Preview screened text')!.click()
+    })
+    await settle()
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('[data-ai-screened-preview] input[type="checkbox"]')!.click()
+    })
+    await act(async () => {
+      buttonNamed('Generate suggestion')!.click()
+    })
+    expect(container.querySelector('[data-ai-grading-generating]')).not.toBeNull()
+
+    // Save a manual grade while AI generation is still in flight.
+    const row10 = container.querySelector('#rubric [data-criterion-id="10"]')!
+    const row11 = container.querySelector('#rubric [data-criterion-id="11"]')!
+    await act(async () => {
+      ;[...row10.querySelectorAll('button')].find((btn) => btn.textContent?.trim() === 'Exceeds')!.click()
+    })
+    await act(async () => {
+      ;[...row11.querySelectorAll('button')].find((btn) => btn.textContent?.trim() === 'Exceeds')!.click()
+    })
+    await act(async () => {
+      buttonNamed('Save grade')!.click()
+    })
+    await settle()
+
+    expect(gradeSpy).toHaveBeenCalledTimes(1)
+    // AI card stayed mounted, did NOT re-fetch GET show, and is STILL in Generating state!
+    expect(showSpy).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-ai-grading-generating]')).not.toBeNull()
+
+    // In-flight generate response arrives and renders cleanly.
+    await act(async () => {
+      resolveGenerate({
+        data: { status: 'ready', safe_reason: null, coalesced: false, suggestion: makeSuggestion() },
+        error: null,
+        status: 200,
+      })
+    })
+    await settle()
+
+    expect(container.querySelector('[data-ai-grading-card="ready"]')).not.toBeNull()
+    expect(container.querySelector('[data-ai-recommended-grade="B"]')).not.toBeNull()
+  })
+
+  it('N2 + N5: keeps Manual grading only toggle in active state with Retry when exclusions list fails, and omits conflicting aria-pressed', async () => {
+    const submission = makeSubmission()
+    vi.spyOn(api, 'getAiGradingSuggestion').mockResolvedValue({
+      data: null,
+      error: 'AI grading suggestion is not available for this submission',
+      errorCode: 'learner_excluded',
+      status: 403,
+      errorKind: 'forbidden',
+    })
+    const listExclSpy = vi
+      .spyOn(api, 'listAiLearnerExclusions')
+      .mockResolvedValueOnce({
+        data: null,
+        error: 'Temporary server error loading exclusions.',
+        status: 500,
+        errorKind: 'server',
+      })
+      .mockResolvedValueOnce({
+        data: { exclusions: [makeExclusion()] },
+        error: null,
+        status: 200,
+      })
+
+    await renderPanel(submission)
+
+    // Both the toggle AND the card agree that manual grading only is active, with a retryable error alert.
+    const toggle = container.querySelector('[data-manual-grading-only="active"]')
+    expect(toggle).not.toBeNull()
+    expect(container.querySelector('[data-ai-grading-excluded]')).not.toBeNull()
+    expect(toggle?.textContent).toContain('Temporary server error loading exclusions.')
+    expect(buttonNamed('Turn on manual grading only')).toBeUndefined()
+    expect(buttonNamed('Retry')).toBeDefined()
+
+    // Clicking Retry reloads the exclusion and renders the Turn off button without aria-pressed.
+    await act(async () => {
+      buttonNamed('Retry')!.click()
+    })
+    await settle()
+
+    expect(listExclSpy).toHaveBeenCalledTimes(2)
+    const turnOffBtn = buttonNamed('Turn off manual grading only')
+    expect(turnOffBtn).toBeDefined()
+    expect(turnOffBtn?.hasAttribute('aria-pressed')).toBe(false)
+  })
 })
