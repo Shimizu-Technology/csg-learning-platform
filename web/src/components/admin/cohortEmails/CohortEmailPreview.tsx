@@ -156,18 +156,42 @@ function LearnerPreview({ cohortId, choice }: { cohortId: number; choice: string
   )
 }
 
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+
+function formatCalendarDate(date: string) {
+  return dateFormat.format(new Date(`${date}T00:00:00Z`))
+}
+
 function PreviewTiming({ timing }: { timing: NonNullable<Preview['timing']> }) {
-  const { send_at, send_zone, school_zone, school_fallback, status, linked_lesson_access } = timing
+  const {
+    send_at, send_zone, school_zone, school_fallback, status, linked_lesson_access,
+    trigger_event, trigger_date, trigger_zone, personal_start_date,
+  } = timing
   if (status === 'unresolved_date') {
     return <p className="text-ink-secondary">The send date is unresolved.</p>
   }
-  if (!send_at && status === 'awaiting_event') {
+  if (!send_at && status === 'awaiting_event' && !trigger_event) {
     return <p className="text-ink-secondary">Send time is calculated after the triggering event.</p>
   }
 
+  const triggerEventLabel = trigger_event === 'first_course_open' ? 'First course open' : 'Purchase fulfillment'
+  const heading = status === 'frozen' ? 'Saved send plan' : status === 'awaiting_event' ? 'Awaiting personal start event' : 'Projected send'
+
   return (
     <div className="space-y-2 break-words border-y border-line py-3">
-      <p className="font-semibold">{status === 'frozen' ? 'Saved send plan' : 'Projected send'}</p>
+      <p className="font-semibold">{heading}</p>
+      {trigger_event && (
+        <dl className="grid gap-2 sm:grid-cols-2">
+          <div>
+            <dt className="font-semibold">{triggerEventLabel} trigger · {trigger_zone ?? send_zone}</dt>
+            <dd>{trigger_date ? formatCalendarDate(trigger_date) : `Awaiting ${triggerEventLabel.toLowerCase()}`}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold">In-app personal start · {school_zone}</dt>
+            <dd>{personal_start_date ? formatCalendarDate(personal_start_date) : 'Not set'}</dd>
+          </div>
+        </dl>
+      )}
       {school_fallback && <p className="text-ink-secondary">Using school time ({school_zone}) because no valid learner time zone is saved for this plan.</p>}
       {send_at ? (
         <dl className="grid gap-2 sm:grid-cols-2">
@@ -180,6 +204,8 @@ function PreviewTiming({ timing }: { timing: NonNullable<Preview['timing']> }) {
             <dd><time dateTime={send_at}>{sendTimeLabel(send_at, school_zone)}</time></dd>
           </div>
         </dl>
+      ) : status === 'awaiting_event' ? (
+        <p className="text-ink-secondary">Send time is calculated after the triggering event.</p>
       ) : <p>No eligible send time under this window.</p>}
       {linked_lesson_access && <p>The linked lesson will be {linked_lesson_access} at the planned send time.</p>}
     </div>

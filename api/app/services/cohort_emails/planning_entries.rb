@@ -1,7 +1,20 @@
 module CohortEmails
   class PlanningEntries
     LIVE = %w[planned active].freeze
+    TRIGGER_KINDS = {
+      "first_enrollment" => "first_enrollment",
+      "purchase_fulfillment" => "purchase_fulfilled",
+      "first_course_open" => "first_course_open",
+      "certificate_issued" => "certificate_issued"
+    }.freeze
     class ConcurrentMaterialization < StandardError; end
+
+    def self.trigger_event_kind(entry)
+      trigger = entry.dig("rules", "trigger")
+      return unless trigger.is_a?(Hash)
+
+      TRIGGER_KINDS[trigger["kind"] == "personal_start" ? trigger["event"] : trigger["kind"]]
+    end
 
     def initialize(cohort, revision, now:)
       @cohort, @revision, @now = cohort, revision, now
@@ -22,16 +35,24 @@ module CohortEmails
     end
 
     def for_trigger(trigger)
-      eligible = @entries.reject { |entry| fixed?(entry) && entry["review_required"] }
-      outside = eligible.select { |entry| fixed?(entry) && !in_horizon?(entry) }
-      materialized = existing(outside).where(source_kind: "fixed_schedule", state: LIVE, schedule_revision_id: @revision.id)
-        .pluck(:template_key, :occurrence_key).to_set
-      eligible.select do |entry|
-        if fixed?(entry)
-          entry_identity = identity(entry)
-          in_horizon?(entry) || materialized.include?(entry_identity.values_at(:template_key, :occurrence_key))
-        else
-          entry.dig("rules", "trigger", "kind") == trigger.kind && trigger.capture_seq >= entry.fetch("first_approved_seq")
+      if trigger.kind == "first_enrollment"
+        eligible = @entries.reject { |entry| fixed?(entry) && entry["review_required"] }
+        outside = eligible.select { |entry| fixed?(entry) && !in_horizon?(entry) }
+        materialized = existing(outside).where(source_kind: "fixed_schedule", state: LIVE, schedule_revision_id: @revision.id)
+          .pluck(:template_key, :occurrence_key).to_set
+        eligible.select do |entry|
+          if fixed?(entry)
+            entry_identity = identity(entry)
+            in_horizon?(entry) || materialized.include?(entry_identity.values_at(:template_key, :occurrence_key))
+          else
+            self.class.trigger_event_kind(entry) == trigger.kind && trigger.capture_seq >= entry.fetch("first_approved_seq")
+          end
+        end
+      else
+        @entries.select do |entry|
+          !fixed?(entry) &&
+            self.class.trigger_event_kind(entry) == trigger.kind &&
+            trigger.capture_seq >= entry.fetch("first_approved_seq")
         end
       end
     end

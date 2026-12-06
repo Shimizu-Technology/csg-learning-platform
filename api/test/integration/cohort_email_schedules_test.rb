@@ -1152,6 +1152,38 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "first-open access help warnings appear on the timeline without blocking approval" do
+    @cohort.update!(course_delivery: :self_paced)
+    help_template = version(
+      key: "first-open-help",
+      number: 1,
+      body: "Sign in here: {sign_in_link}",
+      rules: {
+        "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 2 },
+        "validity" => { "kind" => "first_eligible_day" },
+        "audience" => { "students" => true, "staff" => false, "include_pending_students" => false }
+      }
+    )
+    @configuration.update!(sequence_overrides: {
+      "mode" => "custom",
+      "entries" => [ { "key" => "help", "template_key" => help_template.template_key, "template_version_id" => help_template.id, "variant_overrides" => {} } ],
+      "omitted_keys" => []
+    })
+
+    review = read
+    assert_response :ok
+    assert_empty review.fetch("validation_errors")
+    assert_equal true, review.fetch("can_approve")
+    warning = review.fetch("entries").sole.fetch("warnings").sole
+    assert_equal "first_open_access_help", warning.fetch("code")
+    assert_includes warning.fetch("message"), "Learners who never open the course"
+
+    approve(review)
+    assert_response :ok
+    OpenapiContract.validate_request!(request)
+    assert_equal true, payload.dig("last_approval", "active")
+  end
+
   private
 
   def add_entry(key, template)

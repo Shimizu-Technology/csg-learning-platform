@@ -1,6 +1,29 @@
 module CohortEmails
   class TriggerRecorder
+    ONE_TIME_KINDS = %w[first_enrollment purchase_fulfilled first_course_open].freeze
+
+    def self.capture_enabled?(school_id)
+      return false unless SchoolContext.enabled? && school_id && CohortEmailTriggerEvent.table_exists?
+
+      features = SchoolSetting.uncached { SchoolSetting.where(school_id:).pick(:features) }
+      features&.[](Gate::SWITCH) == true
+    end
+
     def self.record_first_enrollment!(enrollment:, cohort:, user:, clock: -> { Time.current }, key_ring: nil)
+      record_one_time!(kind: "first_enrollment", enrollment:, cohort:, user:, clock:, key_ring:)
+    end
+
+    def self.record_purchase_fulfilled!(enrollment:, cohort:, user:, clock: -> { Time.current }, key_ring: nil)
+      record_one_time!(kind: "purchase_fulfilled", enrollment:, cohort:, user:, clock:, key_ring:)
+    end
+
+    def self.record_first_course_open!(enrollment:, cohort:, user:, clock: -> { Time.current }, key_ring: nil)
+      record_one_time!(kind: "first_course_open", enrollment:, cohort:, user:, clock:, key_ring:)
+    end
+
+    def self.record_one_time!(kind:, enrollment:, cohort:, user:, clock:, key_ring:)
+      raise ArgumentError, "Unsupported one-time trigger kind" unless ONE_TIME_KINDS.include?(kind)
+
       unless Enrollment.with_connection(&:transaction_open?)
         raise ArgumentError, "Record the trigger inside the enrollment transaction"
       end
@@ -18,17 +41,18 @@ module CohortEmails
 
       key_ring ||= RecipientKey.from_env
       identity = { school_id: cohort.school_id, user_id: user.id }
-      scope = CohortEmailTriggerEvent.where(school_id: cohort.school_id, cohort_id: cohort.id, kind: "first_enrollment")
+      scope = CohortEmailTriggerEvent.where(school_id: cohort.school_id, cohort_id: cohort.id, kind:)
       existing = scope.where(recipient_key: key_ring.all_for(**identity)).or(scope.where(recipient_user_id: user.id))
       CohortEmailTriggerEvent.uncached do
         existing.first || begin
           inserted = CohortEmailTriggerEvent.insert(scope.scope_for_create.merge(recipient_user_id: user.id,
             recipient_key: key_ring.current_for(**identity),
-            source_key: key_ring.source_key_for(school_id: cohort.school_id, kind: "first_enrollment", raw_id: enrollment.id),
+            source_key: key_ring.source_key_for(school_id: cohort.school_id, kind:, raw_id: enrollment.id),
             occurred_at:, capture_seq: OrderSequence.next_value, created_at: occurred_at), returning: %w[id])
           inserted.any? ? scope.find(inserted.rows.sole.sole) : existing.first!
         end
       end
     end
+    private_class_method :record_one_time!
   end
 end

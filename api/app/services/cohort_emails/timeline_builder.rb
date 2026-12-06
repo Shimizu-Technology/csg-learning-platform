@@ -159,7 +159,7 @@ module CohortEmails
       end
 
       fields = @inputs.field_names(template, rules)
-      signer_inputs = validate_fields(path, template, rules, fields)
+      signer_inputs, template_warnings = validate_fields(path, template, rules, fields)
       pending_allowed = EnrollmentPolicy.pending_allowed?(@cohort, rules, target:, template:)
       if rules.dig("audience", "include_pending_students") && (!target || !@cohort.start_date || target >= @cohort.start_date)
         @errors << issue(path, "pending_students_pre_start", "Pending students require a dated email before the cohort starts.")
@@ -170,9 +170,10 @@ module CohortEmails
       learners = @window_review.before_start_audience(target, cutoff, learners, identity:, recipient_local:)
       estimate[:pending_students] = learners.count(&:pending)
       session = bound_session(trigger["phase_key"])
-      send_projections, warnings = @window_review.projections(target, cutoff, learners, staff_count: estimate.fetch(:staff),
+      send_projections, window_warnings = @window_review.projections(target, cutoff, learners, staff_count: estimate.fetch(:staff),
         identity:, recipient_local:, session_at: session&.starts_at,
         phase_start: @phases.dig(trigger["phase_key"], :start_date))
+      warnings = window_warnings + template_warnings.map { |warning| { code: warning.fetch(:code), message: warning.fetch(:message) } }
       inputs = {
         template_version_id: template.id, rules: rules, target_date: target, cutoff_date: cutoff,
         school_time_zone: @school_zone, send_window: @window, quiet_window: @cohort.settings["quiet_window"],
@@ -205,7 +206,8 @@ module CohortEmails
     def validate_fields(path, template, rules, fields)
       copy = template.dup
       copy.rules = rules
-      @errors.concat(@validator.call(copy).fetch(:validation_errors).map { |error| error.merge(path: path) })
+      validation = @validator.call(copy)
+      @errors.concat(validation.fetch(:validation_errors).map { |error| error.merge(path: path) })
       TemplateRules.new(rules).errors.each do |message|
         @errors << issue(path, "invalid_template_rule", "#{template.name}: #{message}.")
       end
@@ -243,7 +245,7 @@ module CohortEmails
           @errors << issue(path, "unresolved_field", "Choose a live class or set a fallback for {live_class_link}.")
         end
       end
-      roles.map { |role| role.except(:issue) }
+      [ roles.map { |role| role.except(:issue) }, validation.fetch(:warnings) ]
     end
 
     def bound_session(key) = @inputs.bound_session(key)

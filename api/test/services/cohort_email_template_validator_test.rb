@@ -33,11 +33,31 @@ class CohortEmailTemplateValidatorTest < ActiveSupport::TestCase
     end
   end
 
+  test "first_course_open access help warns for sign_in_link without blocking valid templates" do
+    rules = {
+      "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 2 },
+      "audience" => { "students" => true, "staff" => false, "include_pending_students" => false }
+    }
+    result = validate_result("Need help signing in? {sign_in_link}", rules)
+    assert_empty result.fetch(:validation_errors)
+    assert_equal [ "first_open_access_help" ], result.fetch(:warnings).pluck(:code)
+
+    purchase_result = validate_result("Need help signing in? {sign_in_link}", rules.merge(
+      "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 2 }
+    ))
+    assert_empty purchase_result.fetch(:validation_errors)
+    assert_empty purchase_result.fetch(:warnings)
+  end
+
   private
 
   def validate(body, rules = {})
+    validate_result(body, rules).fetch(:validation_errors)
+  end
+
+  def validate_result(body, rules = {})
     template = CohortEmailTemplateVersion.new(subject: "Welcome", body: body, rules: CohortEmails::TemplateRules.normalize(rules))
     defaults = CohortEmails::SchoolDefaults.new({})
-    CohortEmails::TemplateValidator.new(defaults).call(template).fetch(:validation_errors)
+    CohortEmails::TemplateValidator.new(defaults).call(template)
   end
 end
