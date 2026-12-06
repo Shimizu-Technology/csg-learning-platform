@@ -554,6 +554,12 @@ generation name and a `keys` object mapping generation names to hex-encoded
 secrets. Each key must be at least 32 bytes (64 hex characters). Use fresh random
 key material for each generation and keep a secure backup.
 
+Before enabling cohort email for a school, verify the configured ring parses
+on every API instance without printing its contents. First-enrollment capture
+in an enabled school requires the ring in the same transaction as enrollment.
+Run `bin/rails runner 'CohortEmails::RecipientKey.from_env; puts "Recipient key ring valid"'`
+from the target API environment to check it without changing data.
+
 1. Add the new generation to `keys` while keeping `current` pinned. Roll out the
    expanded ring to every web, worker, and cron process.
 2. Once all processes know both generations, deploy the new `current`. Keep

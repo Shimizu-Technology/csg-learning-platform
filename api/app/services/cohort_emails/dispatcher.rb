@@ -129,6 +129,11 @@ module CohortEmails
 
       inputs = ApprovedInputs.new(locks.cohort, school: locks.school, setting: locks.setting,
         configuration: locks.configuration, context:, now:)
+      if learner&.pending && !(membership.pending? &&
+        EnrollmentPolicy.pending_allowed?(locks.cohort, rules, target: occurrence.anchor_date, template:) &&
+        now.in_time_zone(inputs.school_zone).to_date < locks.cohort.start_date)
+        return exclude(delivery, now)
+      end
       fields = inputs.field_names(template, rules)
       keys = inputs.role_keys(fields, rules)
       resolver = SignerResolver.new(locks.cohort, school: locks.school, setting: locks.setting,

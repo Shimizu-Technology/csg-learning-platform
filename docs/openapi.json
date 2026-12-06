@@ -44583,6 +44583,9 @@
                   ],
                   "format": "date"
                 },
+                "late_joiner_policy": {
+                  "enum": ["skip", "catch_up", null]
+                },
                 "recipient_local": {
                   "type": "boolean"
                 },

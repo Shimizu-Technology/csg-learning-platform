@@ -945,8 +945,20 @@ module CohortEmails
       end
     end
 
+    test "a pending invitation cannot authorize after the pre-start period even with a later saved cutoff" do
+      welcome = create_occurrence("pending-after-start", target_date: @cohort.start_date - 1,
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+      pending, membership = plan(welcome, 2)
+      membership.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      assert_empty run_pass
+      assert_equal [ "skipped", "not_eligible_for_email", nil ], pending.reload.values_at(:state, :reason_code, :first_attempted_at)
+    end
+
     test "staff and pending learners get a cohort link when there is no learner projection" do
-      welcome = create_occurrence("cohort-destination", body: "Start at {first_lesson_link}.",
+      @cohort.update!(start_date: @now.to_date + 1)
+      welcome = create_occurrence("cohort-destination", target_date: @now.to_date, body: "Start at {first_lesson_link}.",
         "audience" => { "staff" => true, "students" => true, "include_pending_students" => true })
       @delivery.update!(state: "skipped")
       staff = signing_admin("Staff-Recipient").user
@@ -964,6 +976,67 @@ module CohortEmails
       DeliveryCounter.stub(:write, ->(*) { raise ActiveRecord::StatementInvalid }) do
         assert_equal "authorized", run_pass.sole.attempt.state
       end
+      assert_equal 0, charges
+    end
+
+    test "pending pre-start delivery is excluded if school-local midnight crosses cohort start before final authorization" do
+      @cohort.update!(start_date: Date.new(2027, 3, 16))
+      @now = Time.utc(2027, 3, 15, 23, 59, 59)
+      pre_start = create_occurrence("pre-start-midnight", target_date: Date.new(2027, 3, 15),
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+
+      pending_delivery, pending_member = plan(pre_start, 2)
+      pending_member.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
+      # Saved cutoff is after cohort start and send window is open across UTC midnight in the learner's zone.
+      pending_delivery.update!(resolved_cutoff_at: Time.utc(2027, 3, 18, 0),
+        dispatch_timing: { "send_zone" => "Australia/Brisbane", "local_target_date" => "2027-03-16",
+          "first_eligible_utc_at" => @now.iso8601,
+          "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
+
+      # Cross midnight right after prepare reads the clock (before DeliveryAttempt's final auth clock read).
+      reads = 0
+      advancing_clock = lambda do
+        reads += 1
+        # MaintenancePass (1) + DueWorkSelector claim (1) + DeliveryAttempt claim (1) + Dispatcher#prepare (1) = 4 reads before midnight.
+        reads <= 4 ? Time.utc(2027, 3, 15, 23, 59, 59) : Time.utc(2027, 3, 16, 0, 0, 1)
+      end
+      dispatcher = Dispatcher.new(transport: @transport, clock: advancing_clock,
+        monotonic: -> { @elapsed }, sleeper: ->(seconds) { @elapsed += seconds })
+
+      receipts = dispatcher.call(school_id: @school.id)
+      assert_empty receipts
+      assert_equal [ "skipped", "not_eligible_for_email" ], pending_delivery.reload.values_at(:state, :reason_code)
+      assert_equal 0, charges
+    end
+
+    test "pending pre-start delivery rolls back budget charge and is excluded if midnight crosses during admission" do
+      @cohort.update!(start_date: Date.new(2027, 3, 16))
+      @now = Time.utc(2027, 3, 15, 23, 59, 59)
+      pre_start = create_occurrence("pre-start-admit-midnight", target_date: Date.new(2027, 3, 15),
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+
+      pending_delivery, pending_member = plan(pre_start, 2)
+      pending_member.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
+      pending_delivery.update!(resolved_cutoff_at: Time.utc(2027, 3, 18, 0),
+        dispatch_timing: { "send_zone" => "Australia/Brisbane", "local_target_date" => "2027-03-16",
+          "first_eligible_utc_at" => @now.iso8601,
+          "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
+
+      admissions = 0
+      consume = SendBudget.method(:consume)
+      crossing_midnight = ->(*args, **kwargs) do
+        consume.call(*args, **kwargs).tap { admissions += 1 }
+      end
+      advancing_clock = -> { admissions.zero? ? @now : @now + 2.seconds }
+      dispatcher = Dispatcher.new(transport: @transport, clock: advancing_clock,
+        monotonic: -> { @elapsed }, sleeper: ->(seconds) { @elapsed += seconds })
+
+      receipts = SendBudget.stub(:consume, crossing_midnight) { dispatcher.call(school_id: @school.id) }
+      assert_equal 1, admissions
+      assert_empty receipts
+      assert_equal [ "skipped", "not_eligible_for_email" ], pending_delivery.reload.values_at(:state, :reason_code)
       assert_equal 0, charges
     end
 
@@ -1006,8 +1079,9 @@ module CohortEmails
       CohortEmailRoleAssignment.create!(school: @school, cohort: @cohort, role_key: key, staff_user: user)
     end
 
-    def create_occurrence(key, body: "Welcome to {cohort_name}.", **rules)
-      rules = { "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 } }.merge(rules)
+    def create_occurrence(key, body: "Welcome to {cohort_name}.", target_date: @cohort.start_date, **rules)
+      offset = (target_date - @cohort.start_date).to_i
+      rules = { "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => offset } }.merge(rules)
       context = SchoolContext.from_membership(@fixture_admin ||= signing_admin("Fixture-Approver"))
       inputs = ApprovedInputs.new(@cohort, school: @school, setting: @setting, configuration: nil, context:, now: @now)
       template = CohortEmailTemplateVersion.create!(school: @school, template_key: key, version: 1,
@@ -1018,7 +1092,7 @@ module CohortEmails
         .map { |signer| signer.except(:issue) }
       base = inputs.base_message_digest(template, rules, signers, inputs.field_inputs(template, fields, rules, signers:))
       snapshot = { name: key, template_key: key, sequence_entry_key: key, template_version_id: template.id,
-        rules:, signer_inputs: signers, target_date: @cohort.start_date.iso8601, cutoff_date: nil,
+        rules:, signer_inputs: signers, target_date: target_date.iso8601, cutoff_date: nil,
         cohort_delivery: @cohort.course_delivery, progress_modules: nil, school_time_zone: inputs.school_zone,
         message_digest: ApprovedInputs.progress_message_digest(base, rules["progress_scope"], nil) }
       entries = @revision.schedule_snapshot.fetch("entries", []) + [ snapshot ]
@@ -1026,7 +1100,7 @@ module CohortEmails
       CohortEmailOccurrence.create!(school: @school, cohort: @cohort, schedule_revision: @revision, template_version: template,
         template_key: key, sequence_entry_key: key, occurrence_key: "entry:#{key}", source_kind: "fixed_schedule",
         source_key: key, activation_version: @revision.activation_version, state: "planned",
-        message_snapshot: snapshot)
+        anchor_date: target_date, message_snapshot: snapshot)
     end
 
     def plan(occurrence, index)

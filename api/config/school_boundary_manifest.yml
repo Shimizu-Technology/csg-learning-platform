@@ -2107,6 +2107,8 @@ api/v1/enrollments#create:
     - test/integration/school_teaching_spine_test.rb
     - test/integration/school_teaching_spine_legacy_parity_test.rb
   reviewed_lookups:
+    - lookup: "create: current_school_context.memberships.student.where(state: %w[active pending], user_id: user.id)"
+      guard: "Recheck the selected school learner membership under the User and membership locks before creating an enrollment."
     - *clerk_attach_subject
     - *clerk_attach_subject
     - *clerk_verified_email

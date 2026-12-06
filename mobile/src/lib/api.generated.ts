@@ -18803,6 +18803,8 @@ export interface components {
                 date: string | null;
                 /** Format: date */
                 cutoff: string | null;
+                /** @enum {unknown} */
+                late_joiner_policy?: "skip" | "catch_up" | null;
                 recipient_local: boolean;
                 /** @enum {string} */
                 category?: "optional" | "required_logistics";

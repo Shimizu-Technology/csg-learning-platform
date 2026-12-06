@@ -1,0 +1,103 @@
+module CohortEmails
+  class PlanningEntries
+    LIVE = %w[planned active].freeze
+    class ConcurrentMaterialization < StandardError; end
+
+    def initialize(cohort, revision, now:)
+      @cohort, @revision, @now = cohort, revision, now
+      @entries = revision.schedule_snapshot.fetch("entries", []).sort_by { |entry| entry.fetch("sequence_entry_key") }
+    end
+
+    def fixed_work
+      fixed = @entries.select { |entry| fixed?(entry) && in_horizon?(entry) }
+      rows = existing(fixed).index_by { |row| [ row.template_key, row.occurrence_key ] }
+      fixed.filter_map do |entry|
+        row = rows[identity(entry).values_at(:template_key, :occurrence_key)]
+        policy = EnrollmentPolicy.new(entry, cohort: @cohort, now: @now)
+        next if policy.cutoff_at && policy.cutoff_at <= @now
+        next if row && (!live?(row) || fanout_done?(row, entry))
+
+        entry
+      end
+    end
+
+    def for_trigger(trigger)
+      outside = @entries.select { |entry| fixed?(entry) && !in_horizon?(entry) }
+      materialized = existing(outside).where(source_kind: "fixed_schedule", state: LIVE, schedule_revision_id: @revision.id)
+        .pluck(:template_key, :occurrence_key).to_set
+      @entries.select do |entry|
+        if fixed?(entry)
+          entry_identity = identity(entry)
+          in_horizon?(entry) || materialized.include?(entry_identity.values_at(:template_key, :occurrence_key))
+        else
+          entry.dig("rules", "trigger", "kind") == trigger.kind && trigger.capture_seq >= entry.fetch("first_approved_seq")
+        end
+      end
+    end
+
+    def without_delivery(entries, user_id, keys)
+      rows = existing(entries).index_by { |row| [ row.template_key, row.occurrence_key ] }
+      deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: rows.values.map(&:id))
+      delivered = deliveries.where(recipient_user_id: user_id).or(deliveries.where(recipient_key: keys)).pluck(:occurrence_id).to_set
+      entries.reject do |entry|
+        row = rows[identity(entry).values_at(:template_key, :occurrence_key)]
+        row && (!live?(row) || delivered.include?(row.id))
+      end
+    end
+
+    def lock_existing(entries, trigger: nil, mode:)
+      existing(entries, trigger:).order(:id).lock(mode).index_by { |row| [ row.template_key, row.occurrence_key ] }
+    end
+
+    def occurrence_for(entry, rows, trigger: nil)
+      event = trigger unless fixed?(entry)
+      keys = identity(entry, trigger: event)
+      row_key = keys.values_at(:template_key, :occurrence_key)
+      return rows[row_key] if rows.key?(row_key)
+
+      policy = EnrollmentPolicy.new(entry, cohort: @cohort, now: @now)
+      cutoff = policy.cutoff_at
+      return if cutoff && cutoff <= @now
+
+      inserted = scope.insert(keys.merge(schedule_revision_id: @revision.id, template_version_id: entry.fetch("template_version_id"),
+        sequence_entry_key: entry.fetch("sequence_entry_key"), source_kind: event ? "event_trigger" : "fixed_schedule",
+        source_key: event ? event.source_key : entry.fetch("sequence_entry_key"), activation_version: @revision.activation_version,
+        anchor_date: policy.target, scheduled_at: event ? event.occurred_at : TimelineDates.fixed_planning_at(policy.target),
+        expires_at: cutoff, message_snapshot: entry, state: "active"), returning: %w[id])
+      raise ConcurrentMaterialization if inserted.empty?
+
+      rows[row_key] = scope.find(inserted.rows.sole.sole)
+    end
+
+    def live?(row)
+      row && row.schedule_revision_id == @revision.id && row.activation_version == @revision.activation_version &&
+        row.state.in?(LIVE) && !row.resolved_separately? && (!row.expires_at || @now < row.expires_at)
+    end
+
+    private
+
+    def fixed?(entry) = entry["target_date"] && TimelineDates::FIXED.include?(entry.dig("rules", "trigger", "kind"))
+
+    def in_horizon?(entry) = TimelineDates.fixed_planning_at(Date.iso8601(entry.fetch("target_date"))) <= @now + 48.hours
+
+    def fanout_done?(row, entry)
+      audience = entry.fetch("rules").fetch("audience")
+      (!audience["students"] || row.initial_fanout_completed_at) && (!audience["staff"] || row.staff_fanout_completed_at)
+    end
+
+    def scope = CohortEmailOccurrence.where(school_id: @cohort.school_id, cohort_id: @cohort.id)
+
+    def identity(entry, trigger: nil)
+      key = "entry:#{entry.fetch('sequence_entry_key')}"
+      key += ":trigger:#{trigger.id}" if trigger
+      { template_key: entry.fetch("template_key"), occurrence_key: key }
+    end
+
+    def existing(entries, trigger: nil)
+      return scope.none if entries.empty?
+
+      keys = entries.map { |entry| identity(entry, trigger: fixed?(entry) ? nil : trigger).values_at(:template_key, :occurrence_key) }
+      scope.where([ :template_key, :occurrence_key ] => keys)
+    end
+  end
+end

@@ -33,7 +33,60 @@ class SchoolDirectory
     with_inviter(role) do |school_id, actor_id|
       raise InvalidChange, "Role is not included in the list" unless SchoolMembership::ROLES.include?(role)
 
-      invite_membership(school_id, actor_id, email, role, first_name: first_name, last_name: last_name)
+      user = User.where("LOWER(email) = ?", email).first ||
+        User.create_or_find_by!(email: email) do |account|
+          account.clerk_id = "pending_#{SecureRandom.uuid}"
+          account.first_name = first_name
+          account.last_name = last_name
+        end
+      user.lock!
+      invite_locked_user!(school_id, actor_id, user, role)
+    end
+  end
+
+  # Called inside the school enrollment transaction, before the cohort lock.
+  def learners_for_enrollment(rows, dispatch_only:)
+    with_admin do
+      emails = rows.pluck(:email).uniq.sort
+      users_by_email = User.where("LOWER(BTRIM(email)) IN (?)", emails).order(:id).to_a.group_by { |user| user.email.strip.downcase }
+      raise ActiveRecord::RecordNotFound if users_by_email.values.any? { |users| users.size > 1 }
+
+      user_ids = users_by_email.transform_values { |users| users.first.id }
+      rows.each do |row|
+        email, id = row.values_at(:email, :user_id)
+        next if id.nil? || user_ids[email]&.to_s == id.to_s
+
+        raise ActiveRecord::RecordNotFound
+      end
+      missing = emails - user_ids.keys
+      raise ActiveRecord::RecordNotFound if dispatch_only && missing.any?
+
+      first_rows = rows.reverse.index_by { |row| row.fetch(:email) }
+      missing.each do |email|
+        user_ids[email] = insert_pending_learner(first_rows.fetch(email))
+      end
+      locked_users = User.where(id: [ *user_ids.values, @context.user_id ]).order(:id).lock.index_by(&:id)
+      raise SchoolContext::Denied if locked_users.fetch(@context.user_id).archived?
+
+      memberships = @context.memberships.where(user_id: user_ids.values).order(:id).lock.index_by(&:user_id)
+      rows.each do |row|
+        next unless dispatch_only || row[:user_id]
+
+        user = locked_users[user_ids.fetch(row.fetch(:email))]
+        raise ActiveRecord::RecordNotFound unless user && enrollable_member?(user, memberships[user.id], dispatch_only:)
+      end
+      rows.map do |row|
+        user = locked_users[user_ids.fetch(row.fetch(:email))]
+        raise ActiveRecord::RecordNotFound unless user
+
+        membership = memberships[user.id]
+        next user if enrollable_member?(user, membership, dispatch_only:)
+
+        memberships[user.id] = invite_locked_user!(@context.school_id, @context.user_id, user, "student")
+        raise ActiveRecord::RecordNotFound unless memberships[user.id].active? || memberships[user.id].pending?
+
+        user
+      end
     end
   end
 
@@ -93,14 +146,26 @@ class SchoolDirectory
     end
   end
 
-  def invite_membership(school_id, actor_id, email, role, first_name:, last_name:)
-    user = User.where("LOWER(email) = ?", email).first ||
-      User.create_or_find_by!(email: email) do |account|
-        account.clerk_id = "pending_#{SecureRandom.uuid}"
-        account.first_name = first_name
-        account.last_name = last_name
-      end
-    user.lock!
+  def insert_pending_learner(row)
+    email = row.fetch(:email)
+    raise ActiveRecord::RecordNotFound unless email.match?(URI::MailTo::EMAIL_REGEXP)
+
+    # Scoped invitations do not run the legacy CSG account-create callback.
+    # Insert in email order before taking existing User locks.
+    result = User.insert({ email:, clerk_id: "pending_#{SecureRandom.uuid}", role: :student,
+      first_name: row[:first_name], last_name: row[:last_name] }, unique_by: :index_users_on_email, returning: %w[id])
+    return result.rows.sole.sole if result.any?
+
+    User.uncached { User.find_by!("LOWER(BTRIM(email)) = ?", email).id }
+  end
+
+  def enrollable_member?(user, membership, dispatch_only:)
+    return false unless membership&.student?
+
+    membership.pending? ? (!user.archived? || dispatch_only) : (membership.active? && !user.archived?)
+  end
+
+  def invite_locked_user!(school_id, actor_id, user, role)
     if user.archived?
       Rails.logger.info("[SchoolDirectory] invitation requested for archived account user_id=#{user.id} school_id=#{school_id} actor_id=#{actor_id}")
     end

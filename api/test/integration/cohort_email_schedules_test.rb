@@ -45,6 +45,7 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal "2027-03-15", review.dig("phases", 0, "start_date")
     assert_equal "2027-03-15", review.dig("entries", 0, "date")
     assert_equal "2027-03-22", review.dig("entries", 0, "cutoff")
+    assert_equal "skip", review.dig("entries", 0, "late_joiner_policy")
     assert_equal 1, review.dig("entries", 0, "audience", "students")
     assert_equal 1, review.dig("entries", 0, "template", "version")
     refute_includes response.body, @learner.email
@@ -60,6 +61,58 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal two, twenty
     assert_operator twenty, :<=, 18
     assert_equal 20, payload.dig("entries", 0, "audience", "students")
+  end
+
+  test "pending student opt-in needs required dated work before the cohort starts" do
+    audience = { "students" => true, "staff" => false, "include_pending_students" => true }
+    add_entry("on-start", version(key: "on-start", rules: { "audience" => audience }))
+    add_entry("before-start", version(key: "before-start", rules: { "audience" => audience,
+      "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => -1 } }))
+    review = read
+    errors = review.fetch("validation_errors").select { |error| error.fetch("code") == "pending_students_pre_start" }
+    assert_equal [ "sequence_overrides.on-start" ], errors.pluck("path")
+    refute review.fetch("can_approve")
+  end
+
+  test "pending learners are projected only when the first tick is before cohort start" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      pending = person("Pending learner", :student)
+      member = SchoolMembership.find_by!(school: @school, user: pending)
+      member.update!(state: :pending)
+      member.update_columns(invitation_sent_at: Time.current)
+      Enrollment.create!(cohort: @cohort, user: pending, status: :active)
+      audience = { "students" => true, "staff" => false, "include_pending_students" => true }
+      add_entry("prework", version(key: "prework", rules: { "audience" => audience,
+        "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => -3 } }))
+
+      { "monday" => 0, "friday" => 1 }.each do |weekday, pending_count|
+        @configuration.update!(send_window_override: { "weekdays" => [ weekday ], "start_minute" => 540, "end_minute" => 600 })
+        prework = read.fetch("entries").find { |entry| entry.fetch("key") == "prework" }
+        assert_equal "2027-03-12", prework.fetch("date")
+        assert_equal pending_count, prework.dig("audience", "pending_students")
+        assert_equal 1 + pending_count, prework.fetch("send_projections").sole.fetch("count")
+      end
+    end
+  end
+
+  test "pending learners need a remaining window before cohort start" do
+    travel_to Time.utc(2027, 3, 12, 15, 30) do
+      pending = person("Pending learner", :student)
+      member = SchoolMembership.find_by!(school: @school, user: pending)
+      member.update!(state: :pending)
+      member.update_columns(invitation_sent_at: Time.current)
+      Enrollment.create!(cohort: @cohort, user: pending, status: :active)
+      audience = { "students" => true, "staff" => false, "include_pending_students" => true }
+      add_entry("prework", version(key: "prework", rules: { "audience" => audience,
+        "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => -3 } }))
+      @configuration.update!(send_window_override: { "weekdays" => [ "friday" ], "start_minute" => 540, "end_minute" => 600 })
+
+      assert_equal 1, read.fetch("entries").find { |entry| entry.fetch("key") == "prework" }.dig("audience", "pending_students")
+    end
+
+    travel_to Time.utc(2027, 3, 14, 12) do
+      assert_equal 0, read.fetch("entries").find { |entry| entry.fetch("key") == "prework" }.dig("audience", "pending_students")
+    end
   end
 
   test "rereview batches saved timing across entries and roster size" do

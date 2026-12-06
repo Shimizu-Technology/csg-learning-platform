@@ -12,6 +12,25 @@ module CohortEmails
       @school_zone = @calculator.school_zone
     end
 
+    def before_start_audience(target, cutoff, learners, identity:, recipient_local:)
+      return learners unless target && @cohort.start_date && learners.any?(&:pending)
+
+      start_at = @calculator.school_cutoff(@cohort.start_date - 1)
+      occurrence = fixed_occurrences[identity]
+      plans = deliveries_by_occurrence.fetch(occurrence.id, {}) if occurrence
+      prior = prior_entry(occurrence) if plans&.any?
+      fits_by_zone = {}
+      learners.select do |recipient|
+        next true unless recipient.pending
+
+        user = recipient.enrollment.user
+        zone = recipient_zone(user, plans&.[](user.id), prior:, recipient_local:)
+        fits_by_zone.fetch(zone) do
+          fits_by_zone[zone] = pending_window_before_start?(target, cutoff, zone, start_at)
+        end
+      end
+    end
+
     def projections(target, cutoff, learners, staff_count:, identity:, recipient_local:, session_at:, phase_start:)
       return [ [], [] ] unless target
 
@@ -39,6 +58,18 @@ module CohortEmails
 
     private
 
+    def pending_window_before_start?(target, cutoff, zone, start_at)
+      plan = @calculator.plan(target:, cutoff:, zone:)
+      first, expires_at = plan.values_at(:next_eligible_at, :resolved_cutoff_at)
+      return false unless first && expires_at
+
+      deadline = [ expires_at, start_at ].min
+      return false if @now >= deadline || first >= deadline
+      return true if first >= @now || @calculator.open_at?(zone, target, @now)
+
+      @calculator.find_tick(zone, target, @now, deadline).present?
+    end
+
     def learner_zones(learners, occurrence:, target:, recipient_local:)
       return [] if learners.empty?
 
@@ -55,9 +86,13 @@ module CohortEmails
           next unless ScheduleReconciler::PENDING_DELIVERIES.include?(delivery.state) || ScheduleReconciler.reactivatable?(delivery, future:)
         end
 
-        frozen = ScheduleReconciler.frozen_timing(delivery, prior:) if delivery
-        zone_for(user.time_zone, recipient_local, frozen:)
+        recipient_zone(user, delivery, prior:, recipient_local:)
       end
+    end
+
+    def recipient_zone(user, delivery, prior:, recipient_local:)
+      frozen = ScheduleReconciler.frozen_timing(delivery, prior:) if delivery
+      zone_for(user.time_zone, recipient_local, frozen:)
     end
 
     def prior_entry(occurrence)

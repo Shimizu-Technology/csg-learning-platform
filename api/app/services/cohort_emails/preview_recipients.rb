@@ -15,6 +15,10 @@ module CohortEmails
       recipient(enrollment) if enrollment
     end
 
+    def find_for_user_ids(user_ids)
+      enrollments.where(user_id: user_ids).to_h { |enrollment| [ enrollment.user_id, recipient(enrollment) ] }
+    end
+
     def each
       return enum_for(:each) unless block_given?
 
