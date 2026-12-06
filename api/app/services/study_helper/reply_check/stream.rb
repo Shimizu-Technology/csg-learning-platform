@@ -92,16 +92,24 @@ module StudyHelper
       end
 
       # Drops "+ 0", "* 1", "and True" and the like where nothing tighter
-      # follows.
+      # follows and an operand comes before, however many in a row ("+ 0 +
+      # 0").
       def without_identities(tokens)
         dropped = Set.new
-        tokens.each_cons(2).with_index do |(op, value), index|
-          next unless IDENTITIES.fetch(op.text, []).include?(value.text) && index.positive? && !dropped.include?(index - 1)
-          next if TIGHTER.include?(tokens[index + 2]&.text)
-
-          dropped << index << (index + 1)
+        kept = nil
+        tokens.each_with_index do |op, index|
+          value = tokens[index + 1]
+          if value && kept && operand?(kept) && IDENTITIES.fetch(op.text, []).include?(value.text) && !dropped.include?(index) &&
+             !TIGHTER.include?(tokens[index + 2]&.text)
+            dropped << index << (index + 1)
+          end
+          kept = op unless dropped.include?(index)
         end
         dropped.empty? ? tokens : tokens.reject.with_index { |_, index| dropped.include?(index) }
+      end
+
+      def operand?(token)
+        %i[name number].include?(token.type) || PythonLexer::LITERAL_KEYWORDS.include?(token.text) || [ ")", "]", "}" ].include?(token.text)
       end
 
       # LIT + ID and LIT * ID become ID + LIT and ID * LIT when nothing

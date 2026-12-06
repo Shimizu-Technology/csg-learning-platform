@@ -38,7 +38,8 @@ module StudyHelper
       NESTING = 8
       LIST_ITEMS = 32
 
-      Assignment = Data.define(:first, :targets, :candidates, :value)
+      # last: the statement's last token, the value's or the operator's.
+      Assignment = Data.define(:first, :last, :targets, :candidates, :value)
 
       attr_reader :tokens
 
@@ -80,7 +81,7 @@ module StudyHelper
         elsif PythonLexer::BARE_HEADERS.include?(text) then colon(index)
         elsif %w[except with].include?(text) then colon(alias_end(expression_end(index + 1) || index))
         elsif %w[def class].include?(text) then colon(definition_end(index))
-        elsif SIMPLE.include?(text) then expression_end(index + 1) || index
+        elsif SIMPLE.include?(text) then simple_statement_end(index)
         elsif WORDS.include?(text) then index
         elsif NAMES.include?(text) then names_end(index)
         elsif PythonLexer::LITERAL_KEYWORDS.include?(text) || UNARY_KEYWORDS.include?(text) then simple_end(index)
@@ -118,6 +119,25 @@ module StudyHelper
         token&.type == :op && Statements.assign?(token.text)
       end
 
+      # An "=" after a name that follows a call's "(" or one of its commas
+      # names a keyword argument or a default: print(1, sep=":").
+      def keyword_argument?(index)
+        return false unless index >= 2 && tokens[index - 1].type == :name && [ "(", "," ].include?(tokens[index - 2].text)
+
+        depth = 0
+        (index - 1).downto([ index - LIMIT, 0 ].max) do |i|
+          text = tokens[i].text
+          if PythonLexer::OPENERS.key?(text)
+            depth += 1
+          elsif PythonLexer::CLOSERS.key?(text)
+            return text == "(" && @closers[i].to_i > index && i.positive? && called?(i - 1) if depth.zero?
+
+            depth -= 1
+          end
+        end
+        false
+      end
+
       private
 
       def assignment_at(index)
@@ -126,14 +146,35 @@ module StudyHelper
 
           first = stop = index - 1
         else
+          return if keyword_argument?(index)
+
           stop = (annotation_start(index) || index) - 1
           first = target_start(stop) or return
         end
-        value_end = expression_end(index + 1)
+        value_end = value_end(index + 1)
         value = value_end ? tokens[(index + 1)..value_end] : []
         target = tokens[first..stop]
         candidates = target_lists(target).map { |list| canonical(list, tokens[index], value) }
-        Assignment.new(first:, targets: target_names(target), candidates:, value:)
+        Assignment.new(first:, last: value_end || index, targets: target_names(target), candidates:, value:)
+      end
+
+      # A value, with the items of a tuple written without brackets:
+      # "point = x, y".
+      def value_end(index)
+        last = expression_end(index)
+        last && list_end(last)
+      end
+
+      # return, yield, raise, del and assert, with a tuple ("return a, b",
+      # "assert x, 'message'") and raise's "from".
+      def simple_statement_end(index)
+        last = value_end(index + 1) or return index
+        last = expression_end(last + 2) || last if tokens[index].text == "raise" && keyword?(last + 1, "from")
+        last
+      end
+
+      def called?(index)
+        tokens[index].type == :name || [ ")", "]" ].include?(tokens[index].text)
       end
 
       def canonical(target, op, value)
@@ -252,7 +293,7 @@ module StudyHelper
         last = listed if assignment?(listed + 1)
         last = annotation_end(last) || last
         while assignment?(last + 1)
-          value = expression_end(last + 2)
+          value = value_end(last + 2)
           return last + 1 unless value
 
           last = value
@@ -472,14 +513,29 @@ module StudyHelper
         PythonLexer.opening_quote?(tokens, index)
       end
 
-      # The matching quote on the same line.
+      # The matching quote on the same line, or the closing triple quote of
+      # a triple-quoted string, which may span lines.
       def string_end(index)
+        return triple_end(index) if triple?(index)
+
         quote = tokens[index].text
         ((index + 1)...[ tokens.size, index + QUOTE_REACH ].min).each do |i|
           return if newline_between?(i - 1, i)
           return i if tokens[i].text == quote
         end
         nil
+      end
+
+      def triple_end(index)
+        ((index + 3)...[ tokens.size, index + LIMIT ].min).each do |i|
+          return i + 2 if triple?(i, tokens[index].text)
+        end
+        nil
+      end
+
+      def triple?(index, quote = tokens[index].text)
+        tokens[index, 3].size == 3 && tokens[index, 3].all? { |token| token.text == quote } &&
+          adjacent?(index, index + 1) && adjacent?(index + 1, index + 2)
       end
 
       def closer(index)

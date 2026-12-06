@@ -25,6 +25,12 @@ module StudyHelper
     #   these, so the words around a quoted line never join it ("`total =
     #   price` - what happens?").
     #
+    # A code span stands in its sentence as one operand, so an operator and
+    # an operand written next to it, on its line or the next, join it:
+    # "`total = price` - discount", "`total = price` * 0.9", "`total =`
+    # price - discount". The span and what joins it are one run and one
+    # unit, as if written in one span.
+    #
     # Also: mentions (inline or fenced code that is a single name or
     # keyword), blocks (each code block's lines, with their indentation) and
     # whether a fence names a language other than the course's.
@@ -44,8 +50,16 @@ module StudyHelper
     # starter code or the student's code, with no Markdown fences). Format
     # :auto reads it as Markdown when it has a fence.
     class Document
-      Line = Data.define(:tokens, :indent, :source) do
+      # in_string: the line starts inside a string that an earlier line of
+      # its block opened (a triple-quoted string over several lines).
+      Line = Data.define(:tokens, :indent, :source, :in_string) do
+        def initialize(tokens:, indent:, source:, in_string: false) = super
+
         def raw = PythonLexer.raw(tokens)
+
+        # The tokens as written, each string literal whole, so a quote keeps
+        # the text inside its strings.
+        def exact = tokens.map(&:text)
       end
 
       # size: how many lines the run takes written one statement per line.
@@ -69,10 +83,9 @@ module StudyHelper
       TABLE_ROW = /\A\s*\|/
       LABEL = /\A[-+]?\d[\d_.]*%?\z/
       FILE_NAME = /\A[[:alpha:]_][\w-]*\.(?:py|txt|csv|json|md)\z/
-      # Stands in for a code span while its sentence is searched, so the
-      # span's own code isn't read twice and never joins the words around
-      # it.
-      SPAN = " \u0000 ".freeze
+      # Marks a line whose bullet was skipped, so the code spans on either
+      # side of it are separate pieces of code.
+      BULLET_MARK = "\u0001".freeze
       NESTING = 3
 
       attr_reader :runs, :mentions, :blocks, :stream, :units
@@ -83,10 +96,11 @@ module StudyHelper
 
       # text is already canonical. names and functions: the student's own
       # names and the functions among them, which make some plain code
-      # recognizable (ProseCode).
-      def self.read(text, format: :markdown, names: nil, functions: nil)
+      # recognizable, and lines: their lines' raw tokens, each joined with
+      # spaces, which a list in a sentence can name (ProseCode).
+      def self.read(text, format: :markdown, names: nil, functions: nil, lines: nil)
         format = fenced?(text) ? :markdown : :code if format == :auto
-        new(text, format, names, functions)
+        new(text, format, { names:, functions:, lines: })
       end
 
       def self.fenced?(text)
@@ -197,9 +211,9 @@ module StudyHelper
         count
       end
 
-      def initialize(text, format, names, functions)
-        @names = names
-        @functions = functions
+      def initialize(text, format, student)
+        @student = student
+        @names = student[:names]
         @runs = []
         @mentions = []
         @blocks = []
@@ -276,7 +290,8 @@ module StudyHelper
         code_text = []
         comments = []
         size = 0
-        text.split("\n").each do |source|
+        in_string = string_lines(text)
+        text.split("\n").each_with_index do |source, number|
           tokens = PythonLexer.tokens(source)
           comment = tokens.find { |token| token.type == :comment }
           code = tokens.reject { |token| token.type == :comment }
@@ -284,7 +299,7 @@ module StudyHelper
           code_text << (comment ? source[0...comment.start] : source)
           comments << comment.text if comment
           if code.any?
-            lines << Line.new(tokens: code, indent: PythonLexer.indent(source), source: code_text.last)
+            lines << Line.new(tokens: code, indent: PythonLexer.indent(source), source: code_text.last, in_string: in_string.include?(number))
             size += 1 + Document.extra_statements(code)
           elsif comment && ProseCode.spans(PythonLexer.tokens(comment.text, mode: :prose), comment.text).any?
             size += 1
@@ -302,34 +317,124 @@ module StudyHelper
         inner.each { |kind, content| add_inner(content, kind, parent, 1) }
       end
 
+      # The numbers of the lines that start inside a string opened on an
+      # earlier line.
+      def string_lines(text)
+        return Set.new unless text.include?('"""') || text.include?("'''")
+
+        starts = text.each_char.with_index.filter_map { |char, index| index + 1 if char == "\n" }
+        PythonLexer.tokens(text).select { |token| token.type == :string && token.text.include?("\n") }.each_with_object(Set.new) do |token, numbers|
+          first = starts.bsearch_index { |start| start > token.start } || starts.size
+          last = starts.bsearch_index { |start| start >= token.finish } || starts.size
+          numbers.merge((first + 1)..last)
+        end
+      end
+
       # Reads the paragraph collected so far (lines up to a blank line; list
       # items, quotes and headings are text the panel shows as written): its
       # code spans, then the code written plainly in it, across its lines.
-      # The stream keeps every marker at the start of each line.
+      # A code span that something in the sentence joins is read only as
+      # part of that run. The stream keeps every marker at the start of each
+      # line.
       def flush_paragraph
         return if @paragraph.empty?
 
         text = prose_lines(@paragraph).join("\n")
-        source = @paragraph.map { |original| original.match?(TABLE_ROW) ? original.tr("|", " ") : original }.join("\n")
+        source = @paragraph.map { |original| table_text(original) }.join("\n")
         @paragraph = []
         @flat << Markup.inline_pieces(source).map { |_, piece| piece.tr("\n", " ") }.join(" ")
-        scan = +""
-        numbers = []
+        pieces = Markup.inline_pieces(text).map { |kind, piece| kind == :code ? [ kind, piece.delete(BULLET_MARK) ] : [ kind, piece ] }
+        reads = pieces.map { |kind, piece| span_kind(piece) if kind == :code }
+        scan, numbers, spans = sentence(pieces, reads)
+        found = prose_runs(scan, numbers, spans)
+        joined = found.flat_map { |_, covered| covered }.to_set
         group = []
-        Markup.inline_pieces(text).each do |kind, piece|
+        pieces.each_with_index do |(kind, piece), index|
           if kind == :code
             group << piece.tr("\n", " ")
-            read = add_span(piece)
-            numbers << (scan.size...(scan.size + piece.size)) if read == :number
-            scan << (read == :code ? SPAN : piece.tr("\n", " "))
+            @mentions << mention_name(piece) if reads[index] == :mention
+            add_span(piece) if reads[index] == :code && !joined.include?(index)
           else
-            add_unit(group) unless piece.strip.empty?
-            scan << Markup.without_emphasis(piece)
+            add_unit(group) if piece.include?(BULLET_MARK) || !piece.strip.empty?
             @prose ||= piece.match?(/[[:alnum:]]/)
           end
         end
         add_unit(group)
-        add_inner(scan, :prose, nil, 0, numbers)
+        found.each { |code, _| add_code(code, :prose, nil, 0) }
+      end
+
+      # The paragraph as the code search reads it: each mention and label
+      # span as its text, a number label as one number, and each code span
+      # as one operand (ProseCode::CODE_SPAN) with the operator it starts or
+      # ends with beside it. Returns the text, the number labels' places and
+      # each code span's place, content and piece.
+      def sentence(pieces, reads)
+        scan = +""
+        numbers = []
+        spans = []
+        pieces.each_with_index do |(kind, piece), index|
+          if kind == :text
+            scan << Markup.without_emphasis(piece.delete(BULLET_MARK))
+          elsif reads[index] == :code
+            stand_in = placeholder(piece)
+            spans << [ scan.size...(scan.size + stand_in.size), piece.tr("\n", " "), index ]
+            scan << stand_in
+          else
+            numbers << (scan.size...(scan.size + piece.size)) if reads[index] == :number
+            scan << piece.tr("\n", " ")
+          end
+        end
+        [ scan, numbers, spans ]
+      end
+
+      def placeholder(content)
+        code = PythonLexer.tokens(content.tr("\n", " ")).reject { |token| token.type == :comment }
+        return " #{ProseCode::CODE_SPAN} " if code.size < 2
+
+        lead = joining_operator(code, 0, 1)
+        trail = joining_operator(code, -1, -1)
+        " #{[ lead, ProseCode::CODE_SPAN, trail ].compact.join(" ")} "
+      end
+
+      # The operator at the span's start (index 0, inward 1) or end (-1,
+      # -1) as the sentence reads it: a symbol ("+", "=") or a keyword
+      # ("and", "in", "is not" as "is"). A "<" or ">" that brackets a name
+      # ("<module>") isn't one.
+      def joining_operator(code, index, inward)
+        token = code[index]
+        if token.type == :keyword
+          return "is" if token.text == "not" && code[index - 1]&.text == "is" && inward.negative?
+          return "in" if token.text == "not" && code[index + 1]&.text == "in" && inward.positive?
+
+          token.text if Statements::KEYWORD_BINARY.include?(token.text)
+        elsif token.type == :op && (Statements::BINARY.include?(token.text) || Statements.assign?(token.text))
+          bracket = { "<" => ">", ">" => "<" }[token.text]
+          token.text unless bracket && code[index + inward]&.type == :name && code[index + 2 * inward]&.text == bracket
+        end
+      end
+
+      # The code runs found in the sentence, each as its source with the
+      # code spans it covers written back in, and the spans it covers. A run
+      # that is only a code span is the span's own.
+      def prose_runs(scan, numbers, spans)
+        tokens = PythonLexer.join_spelled(merge_numbers(PythonLexer.tokens(scan, mode: :prose), numbers))
+        ProseCode.spans(tokens, scan, **@student).filter_map do |first, last|
+          range = tokens[first].start...tokens[last].finish
+          from = spans.bsearch_index { |place, _, _| place.end > range.begin } || spans.size
+          upto = from
+          upto += 1 while upto < spans.size && spans[upto][0].begin < range.end
+          covered = spans[from...upto]
+          next [ scan[range], [] ] if covered.empty?
+
+          range = [ range.begin, covered.first[0].begin ].min...[ range.end, covered.last[0].end ].max
+          outside = covered.reverse.each_with_object(scan[range].dup) { |(place, _, _), text| text[(place.begin - range.begin)...(place.end - range.begin)] = "" }
+          next if outside.strip.empty?
+
+          code = covered.reverse.each_with_object(scan[range].dup) do |(place, content, _), text|
+            text[(place.begin - range.begin)...(place.end - range.begin)] = " #{content} "
+          end
+          [ code.strip, covered.map(&:last) ]
+        end
       end
 
       # The paragraph's lines as the code search reads them. A "-", "*", "+"
@@ -342,13 +447,13 @@ module StudyHelper
       def prose_lines(lines)
         list = nil
         previous = nil
-        lines.map do |original|
-          line = original.match?(TABLE_ROW) ? original.tr("|", " ") : original.sub(LINE_PREFIX, "")
+        lines.each_with_index.map do |original, index|
+          line = original.match?(TABLE_ROW) ? table_text(original) : original.sub(LINE_PREFIX, "")
           marker = line[BULLET]
           key = marker&.strip&.[](0)
-          if marker && bullet?(previous, line[marker.size..], list == key)
+          if marker && bullet?(previous, line[marker.size..], list == key, list_follows?(lines[index + 1], key))
             list = key
-            line = line[marker.size..]
+            line = BULLET_MARK + line[marker.size..]
           else
             list = nil
           end
@@ -357,11 +462,20 @@ module StudyHelper
         end
       end
 
-      def bullet?(previous, item, in_list)
+      # A list also starts after a line with no operator in it, when the
+      # next line has the same marker ("Check these names" then "- `total`"
+      # and "- `totl`").
+      def bullet?(previous, item, in_list, list_follows)
         return true if previous.nil? || prose_item?(item)
         return true unless ends_with_operand?(previous)
+        return true if list_follows && !in_list && !operator?(previous.delete("`"))
 
         in_list && !operator_outside_spans?(previous.sub(BULLET, ""))
+      end
+
+      def list_follows?(following, key)
+        marker = following&.sub(LINE_PREFIX, "")&.[](BULLET)
+        marker && marker.strip[0] == key
       end
 
       # An item that starts like a sentence: a prose word ("check the
@@ -381,48 +495,72 @@ module StudyHelper
       end
 
       def operator_outside_spans?(line)
-        text = Markup.inline_pieces(line).filter_map { |kind, piece| piece if kind == :text }.join(" ")
+        operator?(Markup.inline_pieces(line).filter_map { |kind, piece| piece if kind == :text }.join(" "))
+      end
+
+      def operator?(text)
         PythonLexer.tokens(text, mode: :prose).any? { |token| token.type == :op && ProseCode::OPERATORS.include?(token.text) }
       end
 
-      # Reads a code span: a single name is a mention (:mention), a number
-      # label is :number, other inline code without an operator is a label
-      # (:label), and anything else is a code run (:code). Mentions and
+      # A table row as shown, without the pipes that separate its cells. A
+      # pipe inside a code span is the code's.
+      def table_text(line)
+        return line unless line.match?(TABLE_ROW)
+
+        text = line.dup
+        kept = Markup.code_ranges(line)
+        line.each_char.with_index { |char, index| text[index] = " " if char == "|" && kept.none? { |range| range.cover?(index) } }
+        text
+      end
+
+      # How a code span reads: a single name is a mention (:mention), a
+      # number label is :number, other inline code without an operator is a
+      # label (:label), and anything else is a code run (:code). Mentions and
       # labels are read with their sentence.
+      def span_kind(content)
+        text = content.tr("\n", " ")
+        tokens = PythonLexer.tokens(text)
+        code = tokens.reject { |token| token.type == :comment }
+        return :mention if code.size <= 2 && mention_name(text, code) && %i[name keyword].include?(code.last.type) && tokens.size == code.size
+        return :number if code.map(&:text).join.match?(LABEL)
+        return :label if code.none? { |token| token.type == :op } || text.strip.match?(FILE_NAME)
+
+        :code
+      end
+
+      def mention_name(content, code = PythonLexer.tokens(content.tr("\n", " ")))
+        texts = code.map(&:text)
+        texts = texts.drop(1) if texts.first == "."
+        texts.first if texts.size == 1
+      end
+
       def add_span(content)
         text = content.tr("\n", " ")
         tokens = PythonLexer.tokens(text)
         code = tokens.reject { |token| token.type == :comment }
-        mention = code.map(&:text).then { |texts| texts.first == "." ? texts.drop(1) : texts }
-        if code.size <= 2 && mention.size == 1 && %i[name keyword].include?(code.last.type) && tokens.size == code.size
-          @mentions << mention.first
-          return :mention
-        end
-        return :number if code.map(&:text).join.match?(LABEL)
-        return :label if code.none? { |token| token.type == :op } || text.strip.match?(FILE_NAME)
-
         parent = add_run(:inline, [ Line.new(tokens: code, indent: 0, source: text) ], nil, Document.size(content))
         tokens.filter_map { |token| inner_text(token) }.each { |kind, inner| add_inner(inner, kind, parent, 1) }
-        :code
       end
 
-      # Searches text that isn't marked as code (a paragraph, a comment, the
-      # inside of a string) for code written plainly. numbers: the places of
-      # number labels in it, each read as one number.
-      def add_inner(text, kind, parent, depth, numbers = [])
+      # Searches text that isn't marked as code (a comment, the inside of a
+      # string) for code written plainly.
+      def add_inner(text, kind, parent, depth)
         return if depth > NESTING
 
-        tokens = PythonLexer.join_spelled(merge_numbers(PythonLexer.tokens(text, mode: :prose), numbers))
-        ProseCode.spans(tokens, text, names: @names, functions: @functions).each do |first, last|
-          source = text[tokens[first].start...tokens[last].finish]
-          code_tokens = PythonLexer.tokens(source)
-          code = code_tokens.reject { |token| token.type == :comment }
-          next if code.empty?
-
-          index = add_run(kind, [ Line.new(tokens: code, indent: 0, source:) ], parent, Document.size(source))
-          add_unit([ source ]) if kind == :prose
-          code_tokens.filter_map { |token| inner_text(token) }.each { |inner_kind, content| add_inner(content, inner_kind, index, depth + 1) }
+        tokens = PythonLexer.join_spelled(PythonLexer.tokens(text, mode: :prose))
+        ProseCode.spans(tokens, text, **@student).each do |first, last|
+          add_code(text[tokens[first].start...tokens[last].finish], kind, parent, depth)
         end
+      end
+
+      def add_code(source, kind, parent, depth)
+        code_tokens = PythonLexer.tokens(source)
+        code = code_tokens.reject { |token| token.type == :comment }
+        return if code.empty?
+
+        index = add_run(kind, [ Line.new(tokens: code, indent: 0, source:) ], parent, Document.size(source))
+        add_unit([ source ]) if kind == :prose
+        code_tokens.filter_map { |token| inner_text(token) }.each { |inner_kind, content| add_inner(content, inner_kind, index, depth + 1) }
       end
 
       # The tokens of each number label ("+1", "90%") as one number token,

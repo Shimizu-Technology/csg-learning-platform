@@ -48,15 +48,24 @@ module StudyHelper
       end
 
       # The text with emphasis-shaped pairs read as their inner text, for the
-      # code search only.
+      # code search only. Asterisks with a number or bracket on both sides
+      # are operators: "2 **(3)** 4".
       def without_emphasis(text)
         3.times do
-          stripped = text.gsub(EMPHASIS, '\2')
+          stripped = text.gsub(EMPHASIS) { operators?(text, Regexp.last_match) ? Regexp.last_match(0) : Regexp.last_match(2) }
           break if stripped == text
 
           text = stripped
         end
         text
+      end
+
+      def operators?(text, match)
+        return false unless match[1].start_with?("*") && match.begin(0).positive?
+
+        before = text.rindex(/\S/, match.begin(0) - 1)
+        after = text.index(/\S/, match.end(0))
+        before && after && text[before].match?(/[\d)\]]/) && text[after].match?(/[\d(\[]/)
       end
 
       # A span's content keeps its line breaks, so its size in lines can be

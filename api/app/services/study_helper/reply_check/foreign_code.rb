@@ -29,8 +29,12 @@ module StudyHelper
 
       module_function
 
+      # A line inside a string another line opened ('"""' over several
+      # lines) is the string's text.
       def in?(run)
         run.lines.any? do |line|
+          next false if line.in_string
+
           code = without_strings(line)
           code.match?(LINE) || code.match?(ANYWHERE)
         end

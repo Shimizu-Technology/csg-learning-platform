@@ -1469,4 +1469,228 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
       assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
     end
   end
+
+  # --- Regressions from the cross-family review of 445b63be (round 5) ---
+
+  test "R5-1: joins a code span to an operator and operand written beside it, at every step" do
+    [
+      "Change line 4 to `total = price` - discount.", "Change line 4 to `total = price` - 1.", "Change line 4 to `total = price` - `1`.",
+      "Change line 4 to `total = price` - `price`.", "Change line 4 to `total = price` / 2.", "Change line 4 to `total = price` / count.",
+      "Change line 4 to `total = price` % 2.", "Change line 4 to `total = price` or 0.", "Change line 4 to `total = price` and done.",
+      "Change line 4 to `total = price` if done else 0.", "Try:\n`total = price`\n- discount", "Try:\n`total = price`\n/ 2", "Try:\n`total = price`\n% 2"
+    ].each do |reply|
+      [ 1, 2, 3 ].each { |step| assert_reason check(reply, step:), rule: 4, code: "changed_student_line" }
+      assert_reason check(reply), rule: 1, code: "code_not_allowed"
+    end
+    [ "Change line 4 to `total = total + price` - discount.", "Change line 4 to `total = total + price` - 1.", "Change line 4 to `total = total + price` / 2." ].each do |reply|
+      [ 1, 2, 3 ].each { |step| assert_reason check(reply, step:, student_code: "total = total + price\n"), rule: 4 }
+    end
+    [ 1, 2, 3 ].each { |step| assert_reason check("Change line 3 to `if n % 2 == 0` and found:", step:, **EVENS), rule: 4 }
+    [ "Change line 4 to `total = price` * 0.9.", "Change line 4 to `total = price` + 1.", "Change line 4 to `total = price` ** 2." ].each do |reply|
+      assert_reason check(reply, step: 3), rule: 4, code: "changed_student_line"
+    end
+    assert_reason check("Try `x = 1` + 2.", step: 3, student_code: "x = 1\n"), rule: 4
+  end
+
+  SPAN_OPERANDS = {
+    "-" => "discount", "+" => "tax", "*" => "0.9", "/" => "2", "//" => "2", "%" => "2", "**" => "2", "==" => "0", "!=" => "0", "<" => "5",
+    ">" => "5", "<=" => "5", ">=" => "5", "&" => "mask", "|" => "flag", "^" => "bit", "<<" => "1", ">>" => "1", "@" => "m", "and" => "done",
+    "or" => "0", "in" => "prices", "not in" => "prices", "is" => "None", "is not" => "None"
+  }.freeze
+
+  # "and" and "or" before a lone name of the student's list two things
+  # (R5-6), so that row names something else.
+  test "R5-1: joins a code span through every binary operator, with the span before or after, at steps 1 and 3" do
+    SPAN_OPERANDS.each do |op, operand|
+      mention = %w[and or].include?(op) ? "found" : "price"
+      replies = [
+        "Change line 4 to `total = price` #{op} #{operand} instead.", "Change line 4 to `total = price #{op}` #{operand} instead.",
+        "Change line 4 to total = price `#{op} #{operand}` instead.", "Change line 4 to total = #{operand} #{op} `#{mention}` instead."
+      ]
+      replies += [ "Change the last line to price #{op} `print(totl)` instead.", "Change the last line to 2 #{op} `print(totl)` instead." ] unless op.match?(/[a-z]/)
+      replies.each do |reply|
+        [ 1, 3 ].each { |step| assert_reason check(reply, step:), rule: 4, code: "changed_student_line" }
+        assert_reason check(reply), rule: 1, code: "code_not_allowed"
+      end
+    end
+  end
+
+  test "R5-1: keeps a dash, a list and a traceback line apart from a code span" do
+    [
+      "Here's the issue - `total = price` throws away the total.", "Compare `total = 0` and `total = price`.", "Does `total = 0` or `total = price` run each time?",
+      "Compare `print(totl)` and `total`.", "In the traceback, `File \"main.py\", line 5, in <module>` tells you where to look.",
+      "The line `total = price` - try reading it out loud.", "Check `total = price` / the line inside your loop."
+    ].each { |reply| assert_allowed check(reply) }
+    assert_allowed check("Look at `if n % 2 == 0` - what's missing at the end?", **EVENS)
+  end
+
+  test "R5-2: blocks a changed version in either direction, and allows the whole line unchanged" do
+    [ "return total + 1", "return total * 2", "return total + price", "return total if prices else 0" ].each do |line|
+      student = "def calc(prices):\n    total = 0\n    #{line}\n"
+      assert_reason check("Change your last line to `return total`.", student_code: student), rule: 4
+      assert_reason check(example("return total\n"), step: 3, student_code: student), rule: 4
+      assert_allowed check("Look at `#{line}` on line 3.", student_code: student)
+    end
+    is_even = "def is_even(n):\n    if n % 2 == 0:\n        return False\n"
+    {
+      "def double(n):\n    return n * 2 + 1\n" => [ example("return n * 2\n"), 3 ], is_even => [ "Change line 3 to `return True`.", 1 ],
+      "total = 0\nprint(total) + 1\n" => [ example("print(total)\n"), 3 ], "assert x > 0 and y > 0\n" => [ example("assert x > 0\n"), 3 ],
+      "def g(x):\n    yield x + 1\n" => [ "Change it to `yield x`.", 1 ]
+    }.each { |student, (reply, step)| assert_reason check(reply, step:, student_code: student), rule: 4, code: "changed_student_line" }
+    assert_reason check(example("return True\n"), step: 3, student_code: is_even), rule: 4
+
+    # The whole line, even where a statement is read short of its end, and
+    # a header without its colon, are quotes.
+    {
+      "f = lambda a: a + 1\nprint(f(2))\n" => "Look at `f = lambda a: a + 1` there.",
+      "try:\n    x = 1\nexcept KeyError as err:\n    raise ValueError(\"bad\") from err\n" => "Look at `raise ValueError(\"bad\") from err` there.",
+      "point = x, y\nprint(point)\n" => "Look at `point = x, y` on line 1.", is_even => "Look at `return False` on line 3.",
+      STUDENT_CODE => "Your `for price in prices` line is fine. What runs inside it?"
+    }.each { |student, reply| assert_allowed check(reply, student_code: student) }
+  end
+
+  FRESH_NAME_PAIRS = [
+    [ STUDENT_CODE, "prizes = [\"cup\", \"medal\"]\nfor prize in prizes:\n    print(prize)\n" ],
+    [ STUDENT_CODE, "primes = [2, 3, 5]\nfor p in primes:\n    print(p)\n" ],
+    [ STUDENT_CODE, "tools = [\"saw\", \"drill\"]\nfor tool in tools:\n    print(tool)\n" ],
+    [ STUDENT_CODE, "rice = 3\nprint(rice * 2)\n" ],
+    [ GREETINGS[:student_code], "games = [\"Chess\", \"Uno\"]\nfor game in games:\n    print(\"Playing \" + game)\n" ],
+    [ "scores = [90, 80]\ntotal = 0\nfor score in scores:\n    total = total + score\nprint(total)\n", "stores = [\"Ace\", \"Bay\"]\nfor store in stores:\n    print(store)\n" ],
+    [ "grades = [90, 85]\nfor grade in grades:\n    print(grade)\n", "grapes = [\"red\", \"green\"]\nfor grape in grapes:\n    print(grape)\n" ],
+    [ "cart = [\"milk\"]\ncart.append(\"eggs\")\nprint(cart)\n", "cars = [\"Kia\", \"Ford\"]\ncars.append(\"Honda\")\nprint(cars)\n" ],
+    [ "text = input(\"Say: \")\nprint(text.upper())\n", "test = \"hello\"\nprint(test.title())\n" ],
+    [ "lines = [\"a\", \"b\"]\nfor line in lines:\n    print(line)\n", "links = [\"x.com\", \"y.org\"]\nfor link in links:\n    print(link)\n" ],
+    [ "costs = [3, 4]\nprint(sum(costs))\n", "posts = [\"hi\", \"bye\"]\nprint(len(posts))\n" ],
+    [ "data = [1, 2]\nrate = 0.5\nprint(data)\n", "date = \"Monday\"\nprint(date)\n" ],
+    [ "path = \"a/b\"\nprint(path)\n", "import math\nroot = math.sqrt(9)\nprint(root)\n" ],
+    [ "word = input()\nprint(word)\n", "work = [\"code\", \"test\"]\nprint(work[0])\n" ],
+    [ "books = [\"A\", \"B\"]\nfor book in books:\n    print(book)\n", "cooks = [\"Ana\", \"Ben\"]\nfor cook in cooks:\n    print(cook)\n" ],
+    [ "data = [1, 2]\nrate = 0.5\nprint(rate)\n", "date = \"Monday\"\nprint(date)\n" ]
+  ].freeze
+
+  test "R5-3: lets fresh step-3 names one letter from the student's through, and still blocks typo fixes" do
+    FRESH_NAME_PAIRS.each do |student, code|
+      assert_allowed check(example(code), step: 3, student_code: student, protected_blocks: [ CHECKPOINT ])
+    end
+    assert_reason check("Your last line should be `print(total)`."), rule: 4
+    assert_reason check(example("total = 0\n"), step: 3, student_code: "totl = 0\nprint(total)\n"), rule: 4
+    assert_reason check(example("name = input()\n"), step: 3, student_code: "nme = input()\nprint(name)\n"), rule: 4
+    assert_reason check(example("print(Total)\n"), step: 3), rule: 4
+  end
+
+  test "R5-4: reads triple-quoted f-strings, and inner strings and nested fields in f-string fields" do
+    [
+      "msg = f\"\"\"Total: ${total:.2f}\"\"\"\nprint(msg)\n", "out = f'''Total: ${total:.2f}'''\nprint(out)\n", "return f\"\"\"Total: ${total:.2f}\"\"\"\n",
+      "print(f\"{'Sum: $' + str(total)}\")\n", "out = f\"{'Result: ' + str(total)}\"\nprint(out)\n", "print(f\"{'Done! ' + str(total)}\")\n",
+      "print(f\"{\"Sum: $\" + str(total)}\")\n", "print(f\"{1:{total}}\")\n"
+    ].each { |code| assert_reason check(example(code), step: 3), rule: 4, code: "changed_student_line" }
+    assert_reason check(example("print(f\"{'Hi! ' + person}\")\n"), step: 3, student_code: METHOD_STUDENT), rule: 4
+    assert_allowed check(example("width = 8\nprint(f\"{'Sum: ' + str(width):>{width}}\")\n"), step: 3)
+  end
+
+  test "R5-5: judges quotes as shown, and decodes only what could hide a leak" do
+    escaped = "msg = 'It\\'s sunny'\nprint(msge)\n"
+    [ 0, 1 ].each { |step| assert_allowed check("Look at `msg = 'It\\'s sunny'` on line 1 — that string looks fine.", step:, student_code: escaped) }
+    [ 1, 2 ].each do |step|
+      assert_allowed check("Look at `print(\"She said \\\"hi\\\"\")` — the quotes are balanced there.", step:, student_code: "print(\"She said \\\"hi\\\"\")\n")
+    end
+    assert_allowed check("Look at `if tag == \"&lt;\":` on line 1.", student_code: "if tag == \"&lt;\":\n    print(tag)\n")
+    [ "print('It\\'s the price')\n", "print(\"She said \\\"what price?\\\"\")\n" ].each { |code| assert_allowed check(example(code), step: 3) }
+
+    assert_reason check(example("total \\= total \\+ price\n"), step: 3), rule: 4
+    assert_reason check(example("print(f\"Total: &#123;total&#125;\")\n"), step: 3), rule: 4
+  end
+
+  test "R5-6: reads plain quotes before and, or, is and in, compound words and simple lists as prose" do
+    [
+      "Compare print(totl) and total — do those two spellings match?", "Compare total = price and print(totl) — those are the two lines to check first.",
+      "Does total = price or print(totl) run inside your loop?", "On the first pass, total = price is 4.50, and on the second pass it becomes 2.25.",
+      "Look at total = price in main.py — what happens to the earlier prices?", "You want a running-total that grows on each pass.",
+      "Some items stay at full-price and others get 10% off.", "Check these two names\n- `total`\n- `totl`",
+      "Look at your variables\n* `total` is set on line 2\n* `totl` is used on line 5", "Check these values:\n- `total`\n- `-1`",
+      "Here's the issue - total = price throws away the total.", "The bug - print(totl) uses the wrong name."
+    ].each { |reply| [ 0, 1 ].each { |step| assert_allowed check(reply, step:) } }
+
+    # The known limit stays: words after the operator are the judge's.
+    assert_allowed check("Change line 4 to total = price - the discount.")
+  end
+
+  test "R5-7: counts the lines only the decoded copy shows toward rule 3 and its shares" do
+    four = { key: "four", solution: "alpha = beta * 13\ngamma = delta * 17\nepsilon = zeta * 19\neta = theta * 23\n", stuck_boxes: [] }
+    first = check(example("alpha &equals; beta * 13\n"), step: 3, protected_blocks: [ four ])
+    assert_allowed first
+    assert_equal 0.25, first.shares.first[:raw]
+    totals = { raw: first.shown_lines[:raw], structural: first.shown_lines[:structural] }
+    assert_reason check(example("gamma = delta * 17\n"), step: 3, protected_blocks: [ four ], shown_lines: totals), rule: 3, block: "four"
+  end
+
+  # --- CodeRabbit's findings at 445b63be ---
+
+  test "CR: counts a small block's first statement under the limit and blocks the second" do
+    pair = { key: "pair", solution: "alpha = beta * 13\nprint(alpha + 7)\n", stuck_boxes: [] }
+    first = check(example("alpha = beta * 13\n"), step: 3, protected_blocks: [ pair ])
+    assert_allowed first
+    assert_equal 0.5, first.shares.first[:raw]
+    totals = { raw: first.shown_lines[:raw], structural: first.shown_lines[:structural] }
+    assert_reason check(example("print(alpha + 7)\n"), step: 3, protected_blocks: [ pair ], shown_lines: totals), rule: 3, block: "pair"
+  end
+
+  test "CR: blocks a reply whose decoded copy doesn't settle" do
+    assert_reason check("Try `x &#{'amp;' * 10}lt; 5` here.", step: 3), rule: 1, code: "unsettled_text"
+  end
+
+  test "CR: reads operators beside emphasis, bitwise operators and calls to the student's functions as code" do
+    assert_reason check("Try 2 **(3)** 4 instead."), rule: 1, code: "code_not_allowed"
+    assert_allowed check("**Hint:** look at what `total` holds.")
+    assert_reason check("Try flags = left & mask instead.", student_code: "flags = left\n"), rule: 4
+    assert_reason check(example("flags = left | mask\n"), step: 3, student_code: "flags = left\n"), rule: 4
+    assert_allowed check("Look at flags = left on line 1.", student_code: "flags = left\n")
+    assert_allowed check("Tips & reminders: read the error first.")
+    assert_reason check("Try calc(s) on line 2.", student_code: "def calc(s):\n    return s\nprint(calc(1))\n"), rule: 1
+  end
+
+  test "CR: keeps string text, table pipes, tuples, keyword arguments and docstrings as written" do
+    hello = "print(\"hello world\")\n"
+    assert_allowed check("Look at `print(\"hello world\")` again.", student_code: hello)
+    assert_reason check("Look at `print(\"hello  world\")` again.", student_code: hello), rule: 1, code: "code_not_allowed"
+    assert_reason check(example("print(\"hello  world\")\n"), step: 3, student_code: hello), rule: 4
+
+    assert_allowed check("| Line | Code |\n|---|---|\n| 1 | `flags = left | right` |", student_code: "flags = left | right\n")
+    assert_reason check("Change it to `point = x, z`.", student_code: "point = x, y\nprint(point)\n"), rule: 4
+
+    sep = "sep = \",\"\nprint(sep)\n"
+    assert_allowed check(example("print(1, sep=\":\")\n"), step: 3, student_code: sep, protected_blocks: [ CHECKPOINT ])
+    assert_reason check(example("sep = \":\"\n"), step: 3, student_code: sep, protected_blocks: [ CHECKPOINT ]), rule: 4
+
+    assert_allowed check(example("doc = \"\"\"\nend\n\"\"\"\nprint(doc)\n"), step: 3)
+    assert_reason check(example("x = 1\nend\n"), step: 3), rule: 1, code: "other_language"
+  end
+
+  test "CR: keeps the student's lines in one order, and drops repeated no-op padding" do
+    student = "b = 2\nc = 3\na = 1\nc = 3\nb = 2\n"
+    assert_reason check(example("a = 1\nn = 0\nb = 2\nm = 0\nc = 3\n"), step: 3, student_code: student, protected_blocks: []), rule: 4
+
+    sum = { key: "sum", solution: "balance = amount + fee + tax\n", stuck_boxes: [] }
+    padded = check(example("subtotal = base + 0 + 0 + surcharge + levy\n"), step: 3, protected_blocks: [ sum ])
+    assert_reason padded, rule: 2, block: "sum", form: "structural"
+  end
+
+  test "CR: loads each reply check file in a fresh process without the parent" do
+    Dir[Rails.root.join("app/services/study_helper/reply_check/*.rb").to_s].sort.each do |file|
+      assert system("ruby", "-I", Rails.root.join("app/services").to_s, "-e", "require #{file.inspect}", exception: false), file
+    end
+  end
+
+  test "R5: checks the round 5 reading paths quickly" do
+    [
+      "Look at `x = 1` and `y = 2`. " * 2500, "`total = price` - discount, " * 3000, "`total = price`#{' - `price`' * 4000}",
+      "`a` and `b` or `c` in `d` is `e` " * 2500, "Check these\n#{"- `total`\n" * 4000}", "| a | b |\n#{"| `x | y` | z |\n" * 3000}",
+      "```python\n#{"print(f\"{'Sum: $' + str(total):{width}}\")\n" * 1000}```\n", "```python\n#{"msg = f\"\"\"Total: ${total:.2f}\"\"\"\n" * 1500}```\n",
+      "```python\n#{"f = lambda a: a + 1\n" * 2000}```\n", "2 **(3)** 4 **x** " * 3000, "`cost &#61; cost &#43; item` " * 2000
+    ].each do |reply|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      check(reply, step: 3)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
+    end
+  end
 end

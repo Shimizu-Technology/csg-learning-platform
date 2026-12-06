@@ -127,31 +127,31 @@ module StudyHelper
 
       # format: :markdown (a reply or authored text), :code (code
       # throughout, so nothing is decoded), :auto (:markdown when the text
-      # has a fence) or :decoded (decoded everywhere, code too: how a
-      # student could read the code's entities and escapes, which
-      # ReplyCheck also judges).
+      # has a fence) or :decoded (code decoded too: how a student could read
+      # the code's entities and escapes, which ReplyCheck also judges).
       def text(value, format: :markdown) = read(value, format:).first
 
       # [text, settled]: settled is false when the text still changed on its
       # last pass, so it isn't a fixed point (contrived nesting: hundreds of
-      # backslashes or entities inside entities, eight levels deep).
-      def read(value, format: :markdown)
+      # backslashes or entities inside entities, eight levels deep). keep:
+      # for :decoded, says which code spans and blocks stay as shown.
+      def read(value, format: :markdown, keep: nil)
         text = utf8(value).gsub(/\r\n?/, "\n")
         PASSES.times do
-          changed = pass(text, format)
+          changed = pass(text, format, keep)
           return [ text, true ] if changed == text
 
           text = changed
         end
-        [ text, pass(text, format) == text ]
+        [ text, pass(text, format, keep) == text ]
       end
 
-      def pass(text, format)
+      def pass(text, format, keep = nil)
         folded = characters(text)
         format = Document.fenced?(folded) ? :markdown : :code if format == :auto
         case format
         when :code then folded
-        when :decoded then decode_prose(folded)
+        when :decoded then decode(folded) { |code| keep&.call(code) ? code : decode_code(code) }
         else decode(folded)
         end
       end
@@ -166,15 +166,34 @@ module StudyHelper
       end
 
       # Decodes everything outside the code the check reads as code, so a
-      # sentence is never read with its escapes still in it.
+      # sentence is never read with its escapes still in it. Each piece of
+      # code is kept as written, or passed to the block.
       def decode(text)
         decoded = +""
         position = 0
         Document.code_ranges(text).each do |range|
-          decoded << decode_prose(text[position...range.begin]) << text[range]
+          code = text[range]
+          decoded << decode_prose(text[position...range.begin]) << (block_given? ? yield(code) : code)
           position = range.end
         end
         decoded << decode_prose(text[position..].to_s)
+      end
+
+      # Code decoded as a student could read it, except inside a string
+      # literal, where an escape or an entity is the string's own text
+      # ('It\'s', "&lt;"). An f-string's entities are decoded, since a field
+      # written with entity braces is code.
+      def decode_code(code)
+        decoded = +""
+        position = 0
+        PythonLexer.tokens(code).each do |token|
+          next unless token.type == :string
+
+          literal = token.text.match?(/\A[rRbBuU]?[fF]/) ? token.text.gsub(ENTITY) { entity(Regexp.last_match) || Regexp.last_match(0) } : token.text
+          decoded << decode_prose(code[position...token.start]) << literal
+          position = token.finish
+        end
+        decoded << decode_prose(code[position..].to_s)
       end
 
       def decode_prose(text)
