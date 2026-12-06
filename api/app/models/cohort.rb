@@ -165,6 +165,7 @@ class Cohort < ApplicationRecord
 
   validate :curriculum_belongs_to_school
   validate :curriculum_change_allowed
+  validate :study_helper_opt_in_kept_for_new_curriculum
   before_save :reset_content_defaults_for_curriculum
   validate :guided_access_dates_are_valid
   validate :checkout_delivery_allowed
@@ -644,6 +645,19 @@ class Cohort < ApplicationRecord
     if LessonRecording.where(recording_id: recordings.select(:id)).exists?
       errors.add(:curriculum, "cannot change while recordings are attached to lessons")
     end
+  end
+
+  # An opted-in cohort can move only to a course that passes the helper's
+  # opt-in gate. Moving to this cohort's own copy keeps the opt-in, and the
+  # helper still rechecks the copy's gate record on every request.
+  def study_helper_opt_in_kept_for_new_curriculum
+    return unless persisted? && will_save_change_to_curriculum_id?
+    return if moving_to_own_copy?
+    return unless settings.to_h.dig("features", StudyHelper::Switches::SWITCH_KEY) == true
+
+    Ai::CohortOptInGate.validate!(feature_key: StudyHelper::Switches::FEATURE_KEY, cohort: self, school_id: self[:school_id])
+  rescue Ai::CohortOptInGate::RejectedError => error
+    errors.add(:curriculum, "can't change while the cohort is opted in to the study helper. #{error.message} Opt the cohort out first, or choose a course that's ready.")
   end
 
   def reset_content_defaults_for_curriculum

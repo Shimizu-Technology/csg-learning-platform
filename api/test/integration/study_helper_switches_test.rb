@@ -239,7 +239,55 @@ class StudyHelperSwitchesTest < ActionDispatch::IntegrationTest
     assert StudyHelper::Switches.open?(@cohort)
   end
 
+  test "cloning an opted-in cohort doesn't copy its opt-in" do
+    opt_in_ready_cohort!
+
+    [ false, true ].each do |with_curriculum|
+      as_user(@admin, school: @csg) do
+        post "/api/v1/cohorts/#{@cohort.id}/clone", headers: @headers, as: :json,
+          params: { name: "Helper clone #{with_curriculum}", client_request_id: "sh-clone-#{with_curriculum}", start_date: (Date.current + 30).iso8601, clone_curriculum: with_curriculum }
+        assert_response :created
+      end
+      copy = Cohort.find(response.parsed_body.fetch("clone").fetch("id"))
+      assert_nil copy.settings.to_h.dig("features", "ai_study_helper")
+      assert_equal StudyHelper::Switches::COHORT_NOT_OPTED_IN, StudyHelper::Switches.closed_reason(copy)
+      assert_empty FeatureSwitchChange.where(cohort_id: copy.id)
+    end
+    assert StudyHelper::Switches.open?(@cohort.reload)
+  end
+
+  test "an opted-in cohort can't move to a course that fails the opt-in gate" do
+    opt_in_ready_cohort!
+    other = Curriculum.create!(name: "Ungated course", school_id: @csg.id)
+
+    as_user(@admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@cohort.id}", params: { curriculum_id: other.id }, headers: @headers, as: :json
+      assert_response :unprocessable_entity
+      assert(response.parsed_body["errors"].any? { |message| message.include?("opted in to the study helper") })
+    end
+    assert_equal @curriculum.id, @cohort.reload.curriculum_id
+
+    as_user(@admin, school: @csg) do
+      patch cohort_path, params: { features: { ai_study_helper: false } }, headers: @headers, as: :json
+      assert_response :success
+      patch "/api/v1/cohorts/#{@cohort.id}", params: { curriculum_id: other.id }, headers: @headers, as: :json
+      assert_response :success
+    end
+    assert_equal other.id, @cohort.reload.curriculum_id
+  end
+
   private
+
+  def opt_in_ready_cohort!
+    create_approval(@csg)
+    record_gate!
+    enable_school!(@csg)
+    as_user(@admin, school: @csg) do
+      patch cohort_path, params: { features: { ai_study_helper: true } }, headers: @headers, as: :json
+      assert_response :success
+    end
+    assert StudyHelper::Switches.open?(@cohort.reload)
+  end
 
   def cohort_path
     "/api/v1/cohorts/#{@cohort.id}/feature_settings"
