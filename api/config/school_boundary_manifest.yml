@@ -4679,6 +4679,44 @@ api/v1/student_recordings#index:
     - test/integration/school_files_and_recordings_test.rb
     - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/test_cohorts#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + current_school_context.scope(StudyHelperTestCohort)"
+  routes:
+    - "GET /api/v1/study_helper/test_cohorts(.:format)"
+  tests:
+    - test/integration/study_helper_test_cohorts_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/test_cohorts#update:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + school-scoped cohort lookup + locked school-scoped StudyHelperTestCohort write and test_cohort_set audit"
+  routes:
+    - "PUT /api/v1/study_helper/test_cohorts/:cohort_id(.:format)"
+  tests:
+    - test/integration/study_helper_test_cohorts_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "update: current_school_context.cohorts.find(params[:cohort_id])"
+      guard: "Finds the cohort strictly inside current_school_context.cohorts after verifying PlatformOwner access."
+    - lookup: "update: current_school_context.scope(StudyHelperTestCohort).lock(\"FOR UPDATE\").find_by(cohort_id: cohort.id)"
+      guard: "Locks the test-cohort row strictly inside current_school_context.scope(StudyHelperTestCohort) for a cohort already found in this school."
 api/v1/submission_audits#index:
   observer: deny
   scope: school_scoped
