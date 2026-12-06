@@ -244,6 +244,27 @@ api/v1/ai_foundation/exclusions#index:
     - *clerk_legacy_subject
     - lookup: "index: scope.where(user_id: target_user_id)"
       guard: "Filters optional user_id strictly inside current_school_context.scope(AiLearnerExclusion) and instructor_visible_learner_ids."
+api/v1/ai_foundation/grading_exercise_config#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_config_reader! (PlatformOwner, school admin, or cohort-assigned instructor) + current_school_context.scope(AiGradingExerciseConfig)"
+  routes:
+    - "GET /api/v1/ai_foundation/grading_exercise_config(.:format)"
+  tests:
+    - test/integration/ai_grading_exercise_config_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_foundation/grading_exercise_config#update:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + locked school-scoped AiGradingExerciseConfig upsert and audit"
+  routes:
+    - "PATCH /api/v1/ai_foundation/grading_exercise_config(.:format)"
+    - "PUT /api/v1/ai_foundation/grading_exercise_config(.:format)"
+  tests:
+    - test/integration/ai_grading_exercise_config_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/ai_foundation/operator_purges#create:
   observer: deny
   scope: school_scoped
