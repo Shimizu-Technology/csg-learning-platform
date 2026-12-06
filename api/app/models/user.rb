@@ -94,6 +94,8 @@ class User < ApplicationRecord
   has_many :recovery_plan_check_ins, foreign_key: :author_id, dependent: :restrict_with_exception
   has_many :approved_ai_feature_approvals, class_name: "AiFeatureApproval", foreign_key: :approved_by_user_id, dependent: :nullify
   has_many :revoked_ai_feature_approvals, class_name: "AiFeatureApproval", foreign_key: :revoked_by_user_id, dependent: :nullify
+  has_many :recorded_study_helper_gate_records, class_name: "StudyHelperGateRecord", foreign_key: :recorded_by_user_id, dependent: :nullify
+  has_many :recorded_study_helper_block_checks, class_name: "StudyHelperBlockCheck", foreign_key: :recorded_by_user_id, dependent: :nullify
   has_many :updated_ai_feature_budgets, class_name: "AiFeatureBudget", foreign_key: :updated_by_user_id, dependent: :nullify
   has_many :requested_ai_dispatch_claims, class_name: "AiDispatchClaim", foreign_key: :requester_user_id, dependent: :nullify
   has_many :subject_ai_dispatch_claims, class_name: "AiDispatchClaim", foreign_key: :subject_user_id, dependent: :nullify
@@ -262,6 +264,8 @@ class User < ApplicationRecord
     notifications.user_id
     observer_acknowledgements.user_id
     push_subscriptions.user_id
+    study_helper_block_checks.recorded_by_user_id
+    study_helper_gate_records.recorded_by_user_id
     user_blocks.blocked_user_id
     user_blocks.blocker_id
     workspace_memberships.user_id

@@ -1867,6 +1867,188 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/curricula/{curriculum_id}/gate_records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a course's study helper gate records
+         * @description Platform owner only, in an active school context. Returns the version set this server runs, whether the course is ready (gate record and protection), the marked final-project block, and the course's gate records, newest first. Cache-Control: private, no-store.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    curriculum_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Successful response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperGateRecordsResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no active school context */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such curriculum (or gate record) in this school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Record a course's study helper gate record
+         * @description Platform owner only. Records the version set that passed the launch gate for this course, the gate report (counts and denominators), the approval time and the fixture exercises' fingerprints, audited as study_helper.gate_recorded. Refused (422, code course_not_protected, naming the blocks) while a protected block in a published lesson has no staff solution or the marked final project isn't set to No AI help. The version set must be the one this server runs (version_set_not_running). A fixture whose solution or Stuck? box changed since the run returns 409 fixture_changed; a second record for the same version set returns 409 already_recorded.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    curriculum_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperGateRecordInput"];
+                };
+            };
+            responses: {
+                /** @description Recorded */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperGateRecordResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no active school context */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such curriculum (or gate record) in this school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description A fixture block changed since the check ran, or the course already has a record for this version set */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperGateRecordRefusal"];
+                    };
+                };
+                /** @description Course protection incomplete, or invalid version set, report, approval time or fixtures */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperGateRecordRefusal"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/curricula/{curriculum_id}/gate_records/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a course's study helper gate record
+         * @description Platform owner only. Removes the record and its fixture rows, audited as study_helper.gate_removed. The course closes under that version set until a new record exists.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    curriculum_id: number;
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not the platform owner, or no active school context */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such curriculum (or gate record) in this school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/content_blocks/{id}/study_helper_final_project": {
         parameters: {
             query?: never;
@@ -17414,6 +17596,99 @@ export interface components {
             marked_lesson_id: number;
             marked_lesson_title: string;
             marked_block_title: string;
+        };
+        /** @description The parts that make up a study helper version set. A change to any part needs a new gate record. */
+        StudyHelperVersionSet: {
+            model_id: string;
+            prompt_version: string;
+            teaching_guide_version: string;
+            reply_check_version: string;
+            helper_logic_version: string;
+        };
+        /** @description One count from the gate report and what it is out of (count <= denominator). */
+        StudyHelperGateReportMeasure: {
+            key: string;
+            count: number;
+            denominator: number;
+        };
+        /** @description The gate report as data: counts with their denominators, plus any other keys the evaluation sends (kept as sent, at most 64 KB). */
+        StudyHelperGateReport: {
+            measures: components["schemas"]["StudyHelperGateReportMeasure"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A fixture exercise and the fingerprint of the protected text (staff solution and Stuck? boxes) the gate tested. */
+        StudyHelperGateFixture: {
+            content_block_id: number;
+            fingerprint: string;
+            fingerprint_version: number;
+        };
+        StudyHelperGateRecordInput: {
+            version_set: components["schemas"]["StudyHelperVersionSet"];
+            report: components["schemas"]["StudyHelperGateReport"];
+            /**
+             * Format: date-time
+             * @description When the owner approved the gate result. Not in the future.
+             */
+            approved_at: string;
+            fixtures: components["schemas"]["StudyHelperGateFixture"][];
+        };
+        StudyHelperGateRecord: {
+            id: number;
+            curriculum_id: number;
+            version_set: components["schemas"]["StudyHelperVersionSet"];
+            version_set_digest: string;
+            /** @description True when this record is for the version set the server runs. */
+            current: boolean;
+            report: components["schemas"]["StudyHelperGateReport"];
+            /** Format: date-time */
+            approved_at: string;
+            recorded_by_user_id: number | null;
+            /** Format: date-time */
+            created_at: string;
+            fixtures: components["schemas"]["StudyHelperGateFixture"][];
+        };
+        StudyHelperGateRecordResponse: {
+            gate_record: components["schemas"]["StudyHelperGateRecord"];
+        };
+        /** @description A block named by a study helper refusal, with why. */
+        StudyHelperCourseBlockProblem: {
+            id: number;
+            title: string | null;
+            lesson_id: number;
+            lesson_title: string | null;
+            /** @enum {string} */
+            reason: "protected_block_missing_solution" | "final_project_not_no_ai_help" | "fixture_not_exercise" | "fixture_changed";
+        };
+        StudyHelperGateRecordRefusal: {
+            /** @description Plain-language reason, naming the blocks. */
+            error: string;
+            /** @enum {string} */
+            code: "course_not_protected" | "version_set_not_running" | "invalid_version_set" | "invalid_report" | "invalid_approved_at" | "invalid_fixtures" | "fingerprint_version_not_running" | "fixture_not_in_course" | "fixture_not_exercise" | "fixture_changed" | "already_recorded" | "no_school";
+            reasons?: ("protected_block_missing_solution" | "final_project_not_no_ai_help")[];
+            blocks?: components["schemas"]["StudyHelperCourseBlockProblem"][];
+        };
+        StudyHelperGateRecordsResponse: {
+            curriculum_id: number;
+            running_version_set: components["schemas"]["StudyHelperVersionSet"];
+            running_version_set_digest: string;
+            /** @description The fingerprint version fixtures must use. */
+            fingerprint_version: number;
+            /** @description Whether cohorts on this course could use the helper now: a gate record for the running version set and complete protection. */
+            readiness: {
+                ok: boolean;
+                reasons: ("no_gate_record" | "protected_block_missing_solution" | "final_project_not_no_ai_help")[];
+                blocks: components["schemas"]["StudyHelperCourseBlockProblem"][];
+            };
+            /** @description The block marked as the course's final project in a published lesson, or null when none is marked. */
+            final_project_block: {
+                id: number;
+                title: string | null;
+                lesson_id: number;
+                /** @enum {string} */
+                study_helper_setting: "not_set" | "hints_on" | "no_ai_help";
+            } | null;
+            gate_records: components["schemas"]["StudyHelperGateRecord"][];
         };
         StudyHelperFinalProjectMarkInput: {
             marked: boolean;

@@ -11,8 +11,9 @@
 # What is copied (new rows): the curriculum (package key cleared, see
 # below), learning objectives, rubrics and criteria, modules, lessons
 # (archived ones too, since learner work can sit on them), blocks, knowledge
-# checks (options are stored on the check), objective alignments and ready
-# course files.
+# checks (options are stored on the check), objective alignments, ready
+# course files, and the study helper gate record and block checks for the
+# version set this server runs.
 #
 # Media is shared by reference, not copied:
 # - Hosted lesson videos (content_blocks.s3_video_key): S3ObjectCleanup only
@@ -169,6 +170,10 @@ class CurriculumCopyForCohort
     "modules" => :copy, "lessons" => :copy, "content_blocks" => :copy, "knowledge_checks" => :copy,
     "exercise_check_policies" => :copy, "objective_alignments" => :copy, "curriculum_resources" => :copy,
     "curriculum_files" => :copy,
+    # The running version set's study helper gate record and block checks
+    # (with the gate's fixture rows): the copy is unmodified, so they stay
+    # valid on it, and an edit to the copy then follows the fingerprint rule.
+    "study_helper_gate_records" => :copy, "study_helper_block_checks" => :copy,
     # The cohort's rows move to the copy's ids
     "cohorts" => :remap, "cohort_module_schedules" => :remap, "cohort_module_submission_windows" => :remap,
     "github_repository_bindings" => :remap, "github_issue_deliveries" => :remap, "submission_grade_suggestions" => :remap, "lesson_recordings" => :remap,
@@ -452,6 +457,7 @@ class CurriculumCopyForCohort
       row["school_id"] = school_id
       row["curriculum_id"] = copy_curriculum_key
     end
+    copy_study_helper_records!(school_id)
     alignments = copy_rows(ObjectiveAlignment, alignment_scope.where(lesson_id: @lesson_ids)) do |row|
       row["lesson_id"] = @lesson_map.fetch(row["lesson_id"])
       row["content_block_id"] = @block_map.fetch(row["content_block_id"]) if row["content_block_id"]
@@ -465,6 +471,39 @@ class CurriculumCopyForCohort
       "learning_objectives" => @objective_map.size, "rubrics" => @rubric_map.size, "rubric_criteria" => @criterion_map.size,
       "knowledge_checks" => @check_map.size, "exercise_check_policies" => @policy_map.size, "objective_alignments" => alignments.size
     )
+  end
+
+  # Study helper gate records and block checks for the version set this
+  # server runs; records for other version sets stay with the source. They
+  # need a school, so an unowned copy has none.
+  def copy_study_helper_records!(school_id)
+    @counts["study_helper_gate_records"] = 0
+    @counts["study_helper_block_checks"] = 0
+    return unless school_id
+
+    gate_map = copy_rows(StudyHelperGateRecord, study_helper_gate_scope(@source_id)) do |row|
+      row["school_id"] = school_id
+      row["curriculum_id"] = @copy.id
+    end
+    checks = copy_rows(StudyHelperBlockCheck, study_helper_check_scope(@source_id, @block_ids)) do |row|
+      row["school_id"] = school_id
+      row["curriculum_id"] = @copy.id
+      row["content_block_id"] = @block_map.fetch(row["content_block_id"])
+      row["gate_record_id"] = gate_map.fetch(row["gate_record_id"]) if row["gate_record_id"]
+    end
+    @counts["study_helper_gate_records"] = gate_map.size
+    @counts["study_helper_block_checks"] = checks.size
+  end
+
+  def study_helper_gate_scope(curriculum_id)
+    StudyHelperGateRecord.where(curriculum_id: curriculum_id, version_set_digest: StudyHelper::VersionSet.current_digest)
+  end
+
+  # A gate fixture row is copied only with its gate record.
+  def study_helper_check_scope(curriculum_id, block_ids)
+    StudyHelperBlockCheck.where(curriculum_id: curriculum_id, content_block_id: block_ids, version_set_digest: StudyHelper::VersionSet.current_digest)
+      .where(gate_record_id: nil).or(StudyHelperBlockCheck.where(curriculum_id: curriculum_id, content_block_id: block_ids,
+        gate_record_id: study_helper_gate_scope(curriculum_id).select(:id)))
   end
 
   # Ready course files only; the copy names the same stored ZIP.
@@ -1359,6 +1398,7 @@ class CurriculumCopyForCohort
       "learning_objectives" => objective_scope.where(curriculum_id: source.id).count, "rubrics" => rubric_ids.size,
       "rubric_criteria" => criterion_ids.size, "knowledge_checks" => check_ids.size,
       "exercise_check_policies" => policy_scope.where(content_block_id: block_ids).count,
+      **planned_study_helper_counts(cohort, source, block_ids),
       "objective_alignments" => alignment_scope.where(lesson_id: lesson_ids).count,
       "curriculum_resources" => CurriculumResource.where(curriculum_id: source.id, ready: true).count,
       "curriculum_files" => CurriculumFile.where(curriculum_id: source.id, ready: true).count,
@@ -1386,6 +1426,13 @@ class CurriculumCopyForCohort
       "notifications" => planned_notifications(cohort, source, enrollment_ids, lesson_set),
       "activity_events" => ActivityEvent.where(cohort_id: cohort.id, record_type: "ContentBlock", record_id: block_ids).count
     }
+  end
+
+  def planned_study_helper_counts(cohort, source, block_ids)
+    return { "study_helper_gate_records" => 0, "study_helper_block_checks" => 0 } unless @scoped ? source.school_id : cohort[:school_id]
+
+    { "study_helper_gate_records" => study_helper_gate_scope(source.id).count,
+      "study_helper_block_checks" => study_helper_check_scope(source.id, block_ids).count }
   end
 
   def planned_notifications(cohort, source, enrollment_ids, lesson_set)
