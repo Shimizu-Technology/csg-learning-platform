@@ -1502,7 +1502,7 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
       cohort: @cohort, occurrence_id: occ.id, reason_code: "reapproval_required"
     )
 
-    receipts_while_held = run_dispatcher(at: Time.utc(2027, 3, 15, 14, 5, 0))
+    receipts_while_held = run_dispatcher(at: Time.utc(2027, 3, 15, 12, 5, 0))
     assert_empty receipts_while_held
     assert_equal "review_required", del.reload.state
 
@@ -1522,6 +1522,49 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     assert_equal 1, receipts.size
     assert_equal "accepted", del.reload.state
     assert_includes @sent_payloads.sole.fetch("html"), "March 16, 2027"
+  end
+
+  test "CSG-shaped cohort without email configuration succeeds with zero writes to cohort_email tables on skip-date apply and curriculum copy" do
+    @setting.update!(features: @setting.features.merge("cohort_emails" => false))
+    assert_equal 0, CohortEmailConfiguration.where(cohort: @cohort).count
+    assert_equal 0, CohortEmailScheduleRevision.where(cohort: @cohort).count
+    assert_equal 0, CohortEmailOccurrence.where(cohort: @cohort).count
+
+    email_writes = []
+    callback = lambda do |_name, _start, _finish, _id, payload|
+      sql = payload[:sql].to_s
+      if sql.match?(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?cohort_email_/i)
+        email_writes << sql
+      end
+    end
+
+    now = Time.utc(2027, 3, 13, 14, 0, 0)
+    copy_result = nil
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      travel_to(now) do
+        apply_skip_date!(skip_on: "2027-03-15", label: "CSG Holiday", now: now)
+        copy_result = CurriculumCopyForCohort.new(
+          cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+        ).copy!
+      end
+    end
+
+    refute copy_result.already_copied
+    @cohort.reload
+    refute_equal @curriculum.id, @cohort.curriculum_id
+    copied_mod1 = @cohort.curriculum.modules.find_by!(name: "Module One")
+    remapped = CohortLearningDateAdjustment.find_by!(
+      school_id: @school.id, cohort_id: @cohort.id,
+      schedule_item_key: CohortLearningDateAdjustment.module_slot_key(copied_mod1.id, 0)
+    )
+    assert_equal "2027-03-16", remapped.effective_value
+
+    assert_empty email_writes, "Expected zero SQL writes to cohort_email_* tables, got: #{email_writes.inspect}"
+    assert_equal 0, CohortEmailConfiguration.where(cohort: @cohort).count
+    assert_equal 0, CohortEmailScheduleRevision.where(cohort: @cohort).count
+    assert_equal 0, CohortEmailOccurrence.where(cohort: @cohort).count
+    assert_equal 0, CohortEmailRecipientDelivery.where(school: @school).count
+    assert_equal 0, CohortEmailAttentionItem.where(cohort: @cohort).count
   end
 
   private
