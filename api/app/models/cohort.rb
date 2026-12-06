@@ -13,6 +13,7 @@ class Cohort < ApplicationRecord
   has_many :feature_switch_changes, dependent: :nullify
   has_many :ai_dispatch_claims, dependent: :nullify
   has_many :ai_audit_events, dependent: :nullify
+  has_one :study_helper_test_cohort, dependent: :delete
   CSG_ALUMNI_GITHUB_ORGANIZATION = "Code-School-of-Guam-Alumni".freeze
   # A staff save that named one of this cohort's modules (or lessons) refused
   # because "Make a copy for this cohort" moved the cohort to its own copy

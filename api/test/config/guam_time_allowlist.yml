@@ -603,3 +603,11 @@ api/test/services/study_helper/turn_envelope_concurrency_test.rb:
   count: 1
   signature: 5d98339032cc43d3ee1638b9ffd435387d4e7fb32e0e9985f1a49c20b1206068
   reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/services/study_helper/limits_concurrency_test.rb:
+  count: 1
+  signature: 2d6fe7c5a7f1f7f5313d222ae6414a7745439accf4fabd27089b498e45c68b66
+  reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/services/study_helper/limits_test.rb:
+  count: 1
+  signature: 7657fb5371307ae49265dd86a250c20764e81c00971c1a45694bfa9081b24f9e
+  reason: Test fixture for school-local time zone behavior in study helper tests.
