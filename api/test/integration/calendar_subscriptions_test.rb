@@ -1412,6 +1412,101 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "identical skip-date re-apply keeps updated_at unchanged, revert-then-reapply strictly advances ICS SEQUENCE, and CSG-shaped cohort applies cleanly" do
+    @settings.update!(features: { "calendar_subscriptions" => true, "learning_skip_dates" => true })
+    mod = @window.curriculum_module
+    nominal_close = Time.utc(2027, 3, 16, 22, 0, 0)
+    shifted_close = Time.utc(2027, 3, 17, 22, 0, 0)
+    week_key = CohortLearningDateAdjustment.week_close_key(mod.id, 1)
+
+    t0 = Time.utc(2027, 3, 10, 12, 0, 0)
+    learner_url = nil
+    staff_url = nil
+    learner_uid = nil
+    staff_uid = nil
+    seq_after_apply = {}
+    adj_updated_at_after_apply = nil
+
+    travel_to(t0) do
+      @cohort.update!(start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 4, 30))
+      CohortModuleSchedule.create!(cohort: @cohort, curriculum_module: mod, start_date: Date.new(2027, 3, 15),
+        school_id: @school.id, curriculum_id: @cohort.curriculum_id)
+      @window.update!(submissions_close_at: nominal_close)
+      second_lesson = mod.lessons.create!(title: "Checkpoint", release_day: 1, published: true)
+      second_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+
+      instructor = teaching_instructor
+      learner_url = issue(user: @learner).fetch("url")
+      staff_url = issue(user: instructor, path: teaching_path).fetch("url")
+
+      apply_skip_dates!(cohort_id: @cohort.id, add: [ { skip_on: "2027-03-16", label: "Midweek Holiday" } ])
+      adjustment = @cohort.cohort_learning_date_adjustments.find_by!(schedule_item_key: week_key)
+      adj_updated_at_after_apply = adjustment.updated_at
+
+      { learner: learner_url, staff: staff_url }.each do |role, url|
+        feed(url)
+        assert_response :ok
+        event = calendar_events.find { |e| e.fetch("SUMMARY") == "Foundations · Week 1 submissions due" }
+        assert_equal calendar_time(shifted_close), event.fetch("DTSTART")
+        seq_after_apply[role] = event.fetch("SEQUENCE").to_i
+        role == :learner ? (learner_uid = event.fetch("UID")) : (staff_uid = event.fetch("UID"))
+      end
+    end
+
+    # 1. Re-applying an identical effective schedule (adding a non-overlapping later holiday so upsert_all
+    #    re-runs on the unchanged week-close row) leaves updated_at and ICS SEQUENCE unchanged.
+    travel_to(t0 + 10.minutes) do
+      apply_skip_dates!(cohort_id: @cohort.id, add: [ { skip_on: "2027-04-20", label: "Later Holiday" } ])
+      adjustment = @cohort.cohort_learning_date_adjustments.find_by!(schedule_item_key: week_key)
+      assert_equal adj_updated_at_after_apply, adjustment.updated_at
+
+      { learner: learner_url, staff: staff_url }.each do |role, url|
+        feed(url)
+        assert_response :ok
+        event = calendar_events.find { |e| e.fetch("SUMMARY") == "Foundations · Week 1 submissions due" }
+        assert_equal seq_after_apply.fetch(role), event.fetch("SEQUENCE").to_i
+      end
+    end
+
+    # 2. Revert (remove holiday -> back to nominal) then re-apply within the SAME frozen second:
+    #    UID stays stable and ICS SEQUENCE strictly increases on both revert and reapply.
+    travel_to(t0 + 10.minutes) do
+      holiday = LearningSkipDate.find_by!(school_id: @school.id, cohort_id: @cohort.id, skip_on: Date.new(2027, 3, 16))
+      apply_skip_dates!(cohort_id: @cohort.id, remove_ids: [ holiday.id ])
+
+      seq_after_revert = {}
+      { learner: [ learner_url, learner_uid ], staff: [ staff_url, staff_uid ] }.each do |role, (url, uid)|
+        feed(url)
+        assert_response :ok
+        event = calendar_events.find { |e| e.fetch("SUMMARY") == "Foundations · Week 1 submissions due" }
+        assert_equal uid, event.fetch("UID")
+        assert_equal calendar_time(nominal_close), event.fetch("DTSTART")
+        seq_after_revert[role] = event.fetch("SEQUENCE").to_i
+        assert_operator seq_after_revert[role], :>, seq_after_apply.fetch(role)
+      end
+
+      apply_skip_dates!(cohort_id: @cohort.id, add: [ { skip_on: "2027-03-16", label: "Midweek Holiday Restored" } ])
+
+      { learner: [ learner_url, learner_uid ], staff: [ staff_url, staff_uid ] }.each do |role, (url, uid)|
+        feed(url)
+        assert_response :ok
+        event = calendar_events.find { |e| e.fetch("SUMMARY") == "Foundations · Week 1 submissions due" }
+        assert_equal uid, event.fetch("UID")
+        assert_equal calendar_time(shifted_close), event.fetch("DTSTART")
+        assert_operator event.fetch("SEQUENCE").to_i, :>, seq_after_revert.fetch(role)
+      end
+    end
+
+    # 3. CSG-shaped cohort (calendar_subscriptions & cohort_emails off, no email configuration) applies cleanly.
+    travel_to(t0 + 20.minutes) do
+      @settings.update!(features: { "calendar_subscriptions" => false, "cohort_emails" => false, "learning_skip_dates" => true })
+      assert_equal 0, CohortEmailConfiguration.where(cohort: @cohort).count
+      assert_nothing_raised do
+        apply_skip_dates!(cohort_id: @cohort.id, add: [ { skip_on: "2027-03-18", label: "CSG Holiday" } ])
+      end
+    end
+  end
+
   private
 
   def apply_skip_dates!(cohort_id: nil, add: [], remove_ids: [], confirm_conflicts: true, confirm_shortening: true)
