@@ -104,17 +104,19 @@ module CohortEmails
         policy = EnrollmentPolicy.new(entry, cohort:, now:)
         old_cutoff_at = policy.cutoff_at
         new_cutoff_at = resolved_cutoff_at(entry, cohort:, dates: after_dates)
-        next if old_cutoff_at && old_cutoff_at <= now && new_cutoff_at && new_cutoff_at <= now
+        expires_at = [ old_cutoff_at, new_cutoff_at ].compact.max
+        next if expires_at && expires_at <= now
 
         held_entry_keys.add(entry.fetch("sequence_entry_key"))
-        unmaterialized_fixed << [ entry, policy, old_cutoff_at, new_cutoff_at ]
+        unmaterialized_fixed << [ entry, policy, expires_at ]
       end
 
       event_entries.each do |entry|
         policy = EnrollmentPolicy.new(entry, cohort:, now:)
         old_cutoff_at = policy.cutoff_at
         new_cutoff_at = resolved_cutoff_at(entry, cohort:, dates: after_dates)
-        next if old_cutoff_at && old_cutoff_at <= now && new_cutoff_at && new_cutoff_at <= now
+        expires_at = [ old_cutoff_at, new_cutoff_at ].compact.max
+        next if expires_at && expires_at <= now
 
         key = entry.fetch("sequence_entry_key")
         held_entry_keys.add(key)
@@ -145,7 +147,7 @@ module CohortEmails
         end
       end
 
-      unmaterialized_fixed.each do |entry, policy, old_cutoff_at, new_cutoff_at|
+      unmaterialized_fixed.each do |entry, policy, expires_at|
         occurrence = CohortEmailOccurrence.create_or_find_intent!(
           school_id: cohort.school_id,
           cohort_id: cohort.id,
@@ -159,7 +161,7 @@ module CohortEmails
           activation_version: revision.activation_version,
           anchor_date: policy.target,
           scheduled_at: TimelineDates.fixed_planning_at(policy.target),
-          expires_at: [ old_cutoff_at, new_cutoff_at ].compact.max,
+          expires_at: expires_at,
           message_snapshot: entry,
           state: "review_required"
         )
@@ -176,7 +178,16 @@ module CohortEmails
     end
 
     def self.record_unmaterialized_attention!(cohort:, items:)
+      occurrence_ids = items.filter_map { |item| item[:occurrence_id] }
+      private_ids = if occurrence_ids.any?
+        AttentionManager.private_only_occurrences(cohort.school_id).where(id: occurrence_ids).ids.to_set
+      else
+        Set.new
+      end
+
       items.each do |item|
+        next if item[:occurrence_id] && private_ids.include?(item[:occurrence_id])
+
         CohortEmailAttentionItem.create_or_find_open!(
           cohort: cohort,
           dedupe_key: item.fetch(:dedupe_key),
@@ -186,6 +197,12 @@ module CohortEmails
           cohort_locked: true
         )
       end
+    end
+
+    def self.required_entry?(entry)
+      rules = entry.is_a?(Hash) ? entry["rules"] || {} : {}
+      rules["category"] == "required_logistics" ||
+        Array(rules["variants"]).any? { |variant| variant["category"] == "required_logistics" }
     end
 
     class << self
@@ -239,12 +256,6 @@ module CohortEmails
 
       def event_entry?(entry)
         entry.is_a?(Hash) && entry.dig("rules", "trigger", "kind") == "first_enrollment"
-      end
-
-      def required_entry?(entry)
-        rules = entry.is_a?(Hash) ? entry["rules"] || {} : {}
-        rules["category"] == "required_logistics" ||
-          Array(rules["variants"]).any? { |variant| variant["category"] == "required_logistics" }
       end
 
       def resolved_cutoff_at(entry, cohort:, dates:)

@@ -1442,6 +1442,88 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     )
   end
 
+  test "learner enrolling while a first_enrollment welcome entry is held gets review_required mail that sends after reapproval" do
+    setup_time = Time.utc(2027, 3, 13, 14, 0, 0)
+    t_welcome = create_template("held-welcome",
+      body: "Welcome! Live starts {live_start_date}.",
+      trigger: { "kind" => "first_enrollment" },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 5 })
+
+    CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "live" => { "label" => "Live", "start_anchor" => { "kind" => "module_start", "module_id" => @mod1.id } }
+      },
+      field_alias_bindings: { "live_start_date" => "live" },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "welcome_mail", t_welcome ])
+    )
+
+    revision = approve_schedule!(at: setup_time)
+
+    # Shift @mod1 start from 2027-03-15 -> 2027-03-16 before any learner triggers the welcome email.
+    hold_time = Time.utc(2027, 3, 13, 15, 0, 0)
+    travel_to(hold_time) do
+      apply_skip_date!(skip_on: "2027-03-15", label: "Day 1 Holiday", now: hold_time)
+    end
+
+    held_entry = revision.reload.schedule_snapshot.fetch("entries").find { |item| item["sequence_entry_key"] == "welcome_mail" }
+    assert_equal true, held_entry["review_required"]
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, dedupe_key: "reapproval_required:entry:welcome_mail", reason_code: "reapproval_required"
+    )
+
+    # A new learner enrolls during the hold.
+    enroll_time = Time.utc(2027, 3, 14, 14, 0, 0)
+    in_hold_learner = create_user("in-hold-welcome-#{SecureRandom.hex(4)}", @school, role: "student")
+    key_ring = CohortEmails::RecipientKey.new(JSON.generate(current: "k1", keys: { k1: "a" * 64 }))
+    trigger = nil
+    ApplicationRecord.transaction do
+      enrollment = Enrollment.create!(user: in_hold_learner, cohort: @cohort, school_id: @school.id, enrolled_at: enroll_time)
+      trigger = CohortEmails::TriggerRecorder.record_first_enrollment!(
+        enrollment: enrollment, cohort: @cohort, user: in_hold_learner, clock: -> { enroll_time }, key_ring: key_ring
+      )
+    end
+
+    # Planner runs during the hold: creates a review_required occurrence & delivery + open attention item,
+    # and does NOT send while unapproved.
+    run_planner(at: enroll_time + 5.minutes)
+    assert_equal true, trigger.reload.planned
+
+    occ = CohortEmailOccurrence.find_by!(
+      school: @school, cohort: @cohort, sequence_entry_key: "welcome_mail",
+      occurrence_key: "entry:welcome_mail:trigger:#{trigger.id}"
+    )
+    assert_equal "review_required", occ.state
+    del = CohortEmailRecipientDelivery.find_by!(school: @school, occurrence: occ, recipient_user: in_hold_learner)
+    assert_equal [ "review_required", "reapproval_required" ], del.values_at(:state, :reason_code)
+    assert_nil del.next_eligible_at
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, occurrence_id: occ.id, reason_code: "reapproval_required"
+    )
+
+    receipts_while_held = run_dispatcher(at: Time.utc(2027, 3, 15, 14, 5, 0))
+    assert_empty receipts_while_held
+    assert_equal "review_required", del.reload.state
+
+    # Admin reapproves -> occurrence & delivery activate with fresh timing, attention resolves,
+    # and the learner receives the welcome mail with the updated March 16, 2027 date.
+    reapprove_time = Time.utc(2027, 3, 15, 13, 0, 0)
+    approve_schedule!(at: reapprove_time)
+
+    assert_equal "planned", occ.reload.state
+    assert_equal "planned", del.reload.state
+    assert_nil del.reason_code
+    assert_not_nil del.next_eligible_at
+    assert_empty CohortEmailAttentionItem.open.where(cohort: @cohort, reason_code: "reapproval_required")
+
+    dispatch_time = [ del.next_eligible_at + 1.minute, Time.utc(2027, 3, 15, 14, 5, 0) ].max
+    receipts = run_dispatcher(at: dispatch_time)
+    assert_equal 1, receipts.size
+    assert_equal "accepted", del.reload.state
+    assert_includes @sent_payloads.sole.fetch("html"), "March 16, 2027"
+  end
+
   private
 
   def as_admin
