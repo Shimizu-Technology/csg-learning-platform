@@ -243,6 +243,9 @@ module Api
         override_reason_provided = params.key?(:suggestion_override_reason)
         suggestion_override_reason = validated_suggestion_override_reason
         return if performed?
+        ai_grading_attribution = validated_ai_grading_attribution
+        return if performed?
+        ai_grading_attribution_result = nil
 
         enrollment = @submission.enrollment
         writer = SubmissionGradeWriter.new(submission: @submission, grader: current_user, school_features: school_features, context: current_school_context).prepare(grade)
@@ -272,12 +275,28 @@ module Api
               override_reason_provided: override_reason_provided,
               override_reason: suggestion_override_reason
             )
+
+            if ai_grading_attribution
+              ai_grading_attribution_result = Ai::Grading::DecisionAttributor.record!(
+                school_context: current_school_context,
+                actor: current_user,
+                submission: @submission,
+                grade: grade,
+                attribution: ai_grading_attribution
+              )
+            end
           end
         end
 
         writer.deliver!
 
         no_store_scoped_staff_response!
+        if ai_grading_attribution_result
+          response.headers["X-AI-Grading-Attribution"] = ai_grading_attribution_result[:status].to_s
+          if ai_grading_attribution_result[:reason].present?
+            response.headers["X-AI-Grading-Attribution-Reason"] = ai_grading_attribution_result[:reason].to_s
+          end
+        end
         render json: { submission: submission_json(@submission, include_github_checks: true, staff_view: true) }
       rescue SupersededAttempt
         render_superseded_attempt
@@ -458,6 +477,18 @@ module Api
         end
 
         trimmed.presence
+      end
+
+      def validated_ai_grading_attribution
+        return nil unless params.key?(:ai_grading_attribution)
+
+        raw = params[:ai_grading_attribution]
+        return nil if raw.nil?
+
+        Ai::Grading::DecisionAttributor.parse_params!(raw)
+      rescue Ai::Grading::DecisionAttributor::InvalidAttributionError => error
+        render json: { errors: [ error.message ] }, status: :unprocessable_entity
+        nil
       end
 
       def grade_off_scale_message(grading_scale)
