@@ -32,12 +32,22 @@ export function courseQuestionContext(label: string, url: string) {
   })
 }
 
+const QUESTION_CONTEXT_LINK = /Question about: \[(?:\\.|[^\]\\])*\]\(([^)\s]+)\)/g
+
+function hasCourseQuestionContext(body: string, url: string) {
+  const destination = linkDestination(url)
+  for (const match of body.replace(/\s+/g, ' ').matchAll(QUESTION_CONTEXT_LINK)) {
+    if (match[1] === destination) return true
+  }
+  return false
+}
+
 /** Uses the same root-DM draft contract as Messages; never sends a message. */
 export function prefillCourseQuestion(userId: number, conversationId: number, label: string, url: string, storage: Storage) {
   const key = composerDestinationKey(userId, { type: 'dm', id: conversationId }, null)
   const previous = readComposerDraft(key, storage)
+  if (previous?.body && hasCourseQuestionContext(previous.body, url)) return true
   const context = courseQuestionContext(label, url)
-  if (previous?.body.replace(/\s+/g, ' ').includes(context.replace(/\s+/g, ' '))) return true
   const body = previous?.body.trim() ? `${previous.body}\n\n${context}\n\n` : `${context}\n\n`
   if (messageCharacterCount(body) > MESSAGE_BODY_LIMIT) return false
   writeComposerDraft(key, {

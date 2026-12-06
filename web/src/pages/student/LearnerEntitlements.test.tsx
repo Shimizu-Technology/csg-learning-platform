@@ -30,7 +30,7 @@ import { StudentExperienceProvider } from '../../lib/studentExperience'
 import { ContextualHelp, FOLLOW_UP_REPLIED_HINT, FOLLOW_UP_WAITING_HINT } from '../../components/student/ContextualHelp'
 import { CourseSupport } from '../../components/student/CourseSupport'
 import type { HelpRequest, LearnerCapabilities } from '../../types/api'
-import { composerDestinationKey, readComposerDraft } from '../../lib/messageComposerState'
+import { composerDestinationKey, readComposerDraft, writeComposerDraft } from '../../lib/messageComposerState'
 
 const capabilities: LearnerCapabilities = { live_support: false, features: {}, can_submit: true, read_only: false, support_mode: 'guided_help', support_expires_at: null, access_expires_at: null, support_instructor_id: 9 }
 const lesson = { id: 42, cohort_id: 4, module_id: 2, title: 'Lists', lesson_type: 'exercise', position: 1, release_day: 1, required: true, requires_submission: true, content_blocks_count: 1, archived_at: null, updated_at: '', capabilities, content_blocks: [{ id: 42, block_type: 'exercise', title: 'List practice' }], objectives: [], prev_lesson: null, next_lesson: null }
@@ -272,6 +272,19 @@ describe('support identity and entitlements', () => {
     expect(container.querySelector('[data-destination]')?.textContent).toBe('/messages/dm/20?cohort_id=4')
     const draft = readComposerDraft(composerDestinationKey(7, { type: 'dm', id: 20 }, null), localStorage)
     expect(draft?.body).toContain('Question about: [Lists](https://learn.test/lessons/42?cohort_id=4#block-42)')
+  })
+  it('opens the instructor DM when a near-limit draft already has the lesson link under an older label', async () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const url = 'https://learn.test/lessons/42?cohort_id=4'
+    const prefix = `Question about: [Lists](${url})\n\n`
+    const original = { version: 1 as const, body: `${prefix}${'x'.repeat(4990 - prefix.length)}`, content: { type: 'doc', content: [] } }
+    writeComposerDraft(key, original, localStorage)
+    vi.mocked(api.createDirectConversation).mockResolvedValue({ data: { direct_conversation: { id: 20, cohort_id: 4 } } as never, error: null })
+    await render(<><CourseSupport capabilities={{ ...capabilities, support_mode: 'course_question' }} cohortId={4} contextLabel="Lesson 42 · Lists" contextPath={url} /><Destination /></>)
+    await click('Message your instructor')
+    expect(container.querySelector('[data-destination]')?.textContent).toBe('/messages/dm/20?cohort_id=4')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(readComposerDraft(key, localStorage)).toEqual(original)
   })
 })
 
