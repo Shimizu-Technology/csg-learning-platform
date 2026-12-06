@@ -579,6 +579,256 @@ module CohortEmails
       refute deliveries.exists?(recipient_user_id: late_pref_user.id)
     end
 
+    test "revisit advances past a full zero-insert page to reach a later eligible ordinary dated recipient" do
+      pre_start = fixed_entry("pre-start-paged", date: @now.to_date + 1, cutoff: @now.to_date + 4, policy: "skip", pending: true)
+      approve([ pre_start ], approved_at: @now)
+
+      # Two permanently ineligible redeemed learners ahead of an eligible staged learner:
+      # 1) retired/scrubbed HMAC delivery (recipient_user_id is nil, recipient_key uses old ring)
+      # 2) enrolled after nominal on a skip entry
+      scrubbed_user = learner(state: :pending)
+      scrubbed_user.update!(clerk_id: "accepted-#{scrubbed_user.id}")
+      scrubbed_member = SchoolMembership.find_by!(school: @school, user: scrubbed_user)
+      SchoolAuditLedger.redeeming(scrubbed_user) { scrubbed_member.update!(state: :active) }
+      enroll(scrubbed_user, at: @now - 2.days)
+
+      late_skip_user = learner(state: :pending)
+      late_skip_user.update!(clerk_id: "accepted-#{late_skip_user.id}")
+      late_skip_member = SchoolMembership.find_by!(school: @school, user: late_skip_user)
+      SchoolAuditLedger.redeeming(late_skip_user) { late_skip_member.update!(state: :active) }
+      enroll(late_skip_user, at: @now + 2.days)
+
+      eligible = learner(state: :pending)
+      eligible_member = SchoolMembership.find_by!(school: @school, user: eligible)
+      eligible_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      enroll(eligible, at: @now - 2.days)
+
+      refute Planner.new(clock: -> { @now }, key_ring: @old_ring, monotonic: -> { 0 }).call(school_id: @school.id).fetch(:backlog_remaining)
+      occurrence = occurrences.sole
+      assert occurrence.initial_fanout_completed_at
+      # Scrub scrubbed_user's retired-key delivery so SQL recipient_user_id exclusion cannot hide it.
+      deliveries.find_by!(recipient_user_id: scrubbed_user.id).update_columns(
+        recipient_user_id: nil, scrubbed: true, state: "accepted", dispatch_timing: {},
+        next_eligible_at: nil, resolved_cutoff_at: nil, created_at: nil, updated_at: nil
+      )
+
+      @now += 2.hours
+      eligible_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      stub_const(Planner, :ENROLLMENTS, 2) do
+        stub_const(Planner, :ENROLLMENT_PAGES, 1) do
+          passes = drain_planner
+          assert_operator passes.size, :>=, 2
+          refute passes.last.fetch(:backlog_remaining)
+          assert_nil passes.last.fetch(:continuation)
+        end
+      end
+
+      assert deliveries.exists?(occurrence_id: occurrence.id, recipient_user_id: eligible.id)
+      refute deliveries.exists?(occurrence_id: occurrence.id, recipient_user_id: late_skip_user.id)
+      assert_equal 2, deliveries.where(occurrence_id: occurrence.id).count
+    end
+
+    test "revisit advances across multiple pages of completed occurrences" do
+      entries = 3.times.map do |index|
+        fixed_entry(format("pre-start-%02d", index), date: @now.to_date + 1, cutoff: @now.to_date + 4, pending: true)
+      end
+      approve(entries, approved_at: @now)
+
+      staged = learner(state: :pending)
+      staged_member = SchoolMembership.find_by!(school: @school, user: staged)
+      staged_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      enroll(staged, at: @now - 2.days)
+
+      drain_planner
+      assert_equal 3, occurrences.where.not(initial_fanout_completed_at: nil).count
+      assert_empty deliveries
+
+      @now += 2.hours
+      staged_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      stub_const(Planner, :ENTRIES, 2) do
+        passes = drain_planner
+        assert_operator passes.size, :>=, 2
+        refute passes.last.fetch(:backlog_remaining)
+        assert_nil passes.last.fetch(:continuation)
+      end
+
+      assert_equal %w[pre-start-00 pre-start-01 pre-start-02],
+        deliveries.joins(:occurrence).where(recipient_user_id: staged.id)
+          .pluck("cohort_email_occurrences.sequence_entry_key").sort
+    end
+
+    test "revisit scope skips unrelated historical active accounts" do
+      pre_start = fixed_entry("pre-start-skip", date: @now.to_date + 1, cutoff: @now.to_date + 4, policy: "skip", pending: true)
+      approve([ pre_start ], approved_at: @now)
+
+      # Historical active accounts created directly as active that are ineligible on this skip entry.
+      3.times { enroll(learner(state: :active), at: @now + 2.days) }
+
+      staged = learner(state: :pending)
+      staged_member = SchoolMembership.find_by!(school: @school, user: staged)
+      staged_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      enroll(staged, at: @now - 2.days)
+
+      refute run_planner.fetch(:backlog_remaining)
+      assert_empty deliveries
+
+      @now += 2.hours
+      staged_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      # Even with a 1-row budget, unrelated historical active accounts are excluded by the scope
+      # so the eligible learner is reached in a single pass.
+      stub_const(Planner, :ENROLLMENTS, 1) do
+        stub_const(Planner, :ENROLLMENT_PAGES, 1) do
+          result = run_planner
+          refute result.fetch(:backlog_remaining)
+          assert_nil result.fetch(:continuation)
+        end
+      end
+
+      assert_equal [ staged.id ], deliveries.pluck(:recipient_user_id)
+      # Subsequent pass finds zero revisit work.
+      refute run_planner.fetch(:backlog_remaining)
+    end
+
+    test "revisit continuation round-trips JSON, does not reopen finished scans, and fences activation version" do
+      entries = 2.times.map do |index|
+        fixed_entry(format("pre-start-%02d", index), date: @now.to_date + 1, cutoff: @now.to_date + 4, pending: true)
+      end
+      approve([ *entries, event_entry ], approved_at: @now)
+
+      staged = learner(state: :pending)
+      staged_member = SchoolMembership.find_by!(school: @school, user: staged)
+      staged_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      enroll(staged, at: @now - 2.days)
+
+      staged_two = learner(state: :pending)
+      staged_two_member = SchoolMembership.find_by!(school: @school, user: staged_two)
+      staged_two_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      enroll(staged_two, at: @now - 2.days)
+
+      drain_planner
+      assert_equal 2, occurrences.where.not(initial_fanout_completed_at: nil).count
+
+      @now += 2.hours
+      staged_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      # Pass 1 finishes fixed and triggers, pauses revisit after 1 occurrence.
+      first = stub_const(Planner, :ENTRIES, 1) { run_planner }
+      assert first.fetch(:backlog_remaining)
+      serialized = JSON.parse(JSON.generate(first.fetch(:continuation)))
+      assert serialized.dig("fixed", "done")
+      assert serialized.dig("triggers", "done")
+      refute serialized.dig("revisit", "done")
+
+      # A new trigger arriving mid-sweep is not picked up until the current sweep finishes,
+      # proving triggers is not reopened while revisit continues.
+      late_trigger_user = learner
+      late_trigger = capture_for(late_trigger_user)
+
+      second = stub_const(Planner, :ENTRIES, 1) { run_planner(continuation: serialized) }
+      refute second.fetch(:backlog_remaining)
+      assert_nil second.fetch(:continuation)
+      refute late_trigger.reload.planned?
+      assert_equal %w[pre-start-00 pre-start-01],
+        deliveries.joins(:occurrence).where(recipient_user_id: staged.id)
+          .pluck("cohort_email_occurrences.sequence_entry_key").sort
+
+      # Fresh sweep now plans the new trigger.
+      refute run_planner.fetch(:backlog_remaining)
+      assert late_trigger.reload.planned?
+
+      # Conversely, an already-finished revisit scan is not reopened while triggers continues,
+      # and an activation version bump resets a stale revisit-done continuation.
+      two_triggers = Array.new(2) { capture_for(learner) }
+
+      first_trigger_pass = stub_const(Planner, :TRIGGERS, 1) do
+        stub_const(Planner, :TRIGGER_PAGES, 1) { run_planner }
+      end
+      assert first_trigger_pass.fetch(:backlog_remaining)
+      trigger_cursor = JSON.parse(JSON.generate(first_trigger_pass.fetch(:continuation)))
+      assert trigger_cursor.dig("revisit", "done")
+      refute trigger_cursor.dig("triggers", "done")
+
+      # Invite staged_two mid-trigger-sweep: Pass 2 finishes triggers without reopening revisit.
+      staged_two_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+      second_trigger_pass = stub_const(Planner, :TRIGGERS, 1) do
+        stub_const(Planner, :TRIGGER_PAGES, 1) { run_planner(continuation: trigger_cursor) }
+      end
+      refute second_trigger_pass.fetch(:backlog_remaining)
+      assert_nil second_trigger_pass.fetch(:continuation)
+      assert two_triggers.all? { |trigger| trigger.reload.planned? }
+      refute deliveries.exists?(recipient_user_id: staged_two.id)
+
+      # Next fresh sweep picks up staged_two on both existing occurrences.
+      refute run_planner.fetch(:backlog_remaining)
+      assert_equal %w[pre-start-00 pre-start-01],
+        deliveries.joins(:occurrence).where(recipient_user_id: staged_two.id)
+          .pluck("cohort_email_occurrences.sequence_entry_key").sort
+
+      # Passing the old revisit-done continuation after an activation bump resets all scans.
+      @setting.update!(cohort_email_activation_version: @setting.cohort_email_activation_version + 1)
+      approve([ fixed_entry("fresh-revisit", date: @now.to_date + 1, cutoff: @now.to_date + 4, pending: true) ], approved_at: @now)
+      fenced = run_planner(continuation: trigger_cursor)
+      refute fenced.fetch(:backlog_remaining)
+      assert_nil fenced.fetch(:continuation)
+      assert deliveries.joins(:occurrence).exists?(
+        recipient_user_id: staged_two.id,
+        cohort_email_occurrences: { sequence_entry_key: "fresh-revisit" }
+      )
+    end
+
+    test "revisit requests explicit retry after contention and resumes after elapsed pass time" do
+      entries = 2.times.map do |index|
+        fixed_entry(format("pre-start-%02d", index), date: @now.to_date + 1, cutoff: @now.to_date + 4, pending: true)
+      end
+      approve(entries, approved_at: @now)
+
+      staged = learner(state: :pending)
+      staged_member = SchoolMembership.find_by!(school: @school, user: staged)
+      staged_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      enroll(staged, at: @now - 2.days)
+
+      drain_planner
+      first_occ, second_occ = occurrences.order(:id).to_a
+
+      @now += 2.hours
+      staged_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+
+      # 1) Elapsed pass time before revisit pauses with continuation intact and resumes next pass.
+      ticks = [ 0.0, 0.0, 0.0, 7.0, 7.0, 7.0, 7.0 ]
+      timed_out = run_planner(monotonic: -> { ticks.shift || 7.0 })
+      assert timed_out.fetch(:backlog_remaining)
+      assert_not_nil timed_out.fetch(:continuation)
+      refute timed_out.fetch(:continuation).dig(:revisit, :done)
+      assert_empty deliveries
+
+      # 2) Contention on the first occurrence still completes the second occurrence in the sweep,
+      # returns backlog_remaining: true with continuation: nil, and a fresh sweep retries the first.
+      contended_once = false
+      inject_contention = lambda do |*, payload|
+        if !contended_once && payload[:sql].include?("FOR NO KEY UPDATE") && payload[:sql].include?("cohort_email_occurrences")
+          contended_once = true
+          raise PlanningEntries::ConcurrentMaterialization
+        end
+      end
+
+      contended = ActiveSupport::Notifications.subscribed(inject_contention, "sql.active_record") do
+        run_planner(continuation: JSON.parse(JSON.generate(timed_out.fetch(:continuation))))
+      end
+      assert contended_once
+      assert contended.fetch(:backlog_remaining)
+      assert_nil contended.fetch(:continuation)
+      refute deliveries.exists?(occurrence_id: first_occ.id, recipient_user_id: staged.id)
+      assert deliveries.exists?(occurrence_id: second_occ.id, recipient_user_id: staged.id)
+
+      retried = run_planner
+      refute retried.fetch(:backlog_remaining)
+      assert_nil retried.fetch(:continuation)
+      assert deliveries.exists?(occurrence_id: first_occ.id, recipient_user_id: staged.id)
+    end
+
     private
 
     def learner(state: :active, zone: "UTC")
@@ -610,8 +860,20 @@ module CohortEmails
       TriggerRecorder.record_first_enrollment!(enrollment:, cohort:, user:, key_ring: ring, clock: -> { @now })
     end
 
-    def run_planner(continuation: nil)
-      Planner.new(clock: -> { @now }, key_ring: @ring, monotonic: -> { 0 }).call(school_id: @school.id, continuation:)
+    def run_planner(continuation: nil, monotonic: -> { 0 }, remaining: nil)
+      Planner.new(clock: -> { @now }, key_ring: @ring, monotonic:).call(school_id: @school.id, continuation:, remaining:)
+    end
+
+    def drain_planner(limit: 10, &block)
+      passes = []
+      continuation = nil
+      limit.times do
+        result = block ? block.call(continuation) : run_planner(continuation:)
+        passes << result
+        continuation = result[:continuation] && JSON.parse(JSON.generate(result[:continuation]))
+        break unless result[:backlog_remaining]
+      end
+      passes
     end
 
     def approve(entries, previous: nil, approved_at: @now - 3.days, cohort: @cohort)

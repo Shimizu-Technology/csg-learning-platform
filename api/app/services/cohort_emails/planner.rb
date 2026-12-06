@@ -24,6 +24,33 @@ module CohortEmails
       class RetryPlanning < StandardError; end
       private_constant :RetryPlanning
 
+      FIXED_BUDGET = MAX_SECONDS / 3.0
+      REVISIT_BUDGET = (MAX_SECONDS * 2) / 3.0
+      ACTIVATED_MEMBERSHIP_SQL = <<~SQL.squish.freeze
+        EXISTS (
+          SELECT 1 FROM school_audit_events
+          WHERE school_audit_events.school_id = school_memberships.school_id
+            AND school_audit_events.subject_type = 'SchoolMembership'
+            AND school_audit_events.subject_id = school_memberships.id
+            AND school_audit_events.action IN ('invite.redeemed', 'membership.state_changed')
+            AND school_audit_events.changeset -> 'state' ->> 1 = 'active'
+        )
+      SQL
+      ACTIVE_REVISIT_SQL = "school_memberships.state = 'active' AND (enrollments.updated_at > :fanout_at OR #{ACTIVATED_MEMBERSHIP_SQL})".freeze
+      OCCURRENCE_ACTIVE_REVISIT_SQL = "school_memberships.state = 'active' AND (enrollments.updated_at > cohort_email_occurrences.initial_fanout_completed_at OR #{ACTIVATED_MEMBERSHIP_SQL})".freeze
+      PENDING_REVISIT_SQL = <<~SQL.squish.freeze
+        school_memberships.state = 'pending'
+        AND school_memberships.invitation_sent_at >= school_memberships.updated_at
+        AND school_memberships.invitation_sent_at > :invite_cutoff
+      SQL
+      OCCURRENCE_PENDING_REVISIT_SQL = <<~SQL.squish.freeze
+        cohort_email_occurrences.message_snapshot #>> '{rules,audience,include_pending_students}' = 'true'
+        AND cohort_email_occurrences.message_snapshot #>> '{rules,category}' = 'required_logistics'
+        AND #{PENDING_REVISIT_SQL}
+      SQL
+      private_constant :FIXED_BUDGET, :REVISIT_BUDGET, :ACTIVATED_MEMBERSHIP_SQL,
+        :ACTIVE_REVISIT_SQL, :OCCURRENCE_ACTIVE_REVISIT_SQL, :PENDING_REVISIT_SQL, :OCCURRENCE_PENDING_REVISIT_SQL
+
       def initialize(school_id:, now:, monotonic:, key_ring:, remaining:)
         @school_id, @now, @monotonic, @key_ring, @remaining = school_id, now, monotonic, key_ring, remaining
         @started = @monotonic.call
@@ -38,15 +65,20 @@ module CohortEmails
         cursor = continuation.to_h.with_indifferent_access
         cursor = {} unless cursor[:activation_version] == @activation
         fixed = cursor[:fixed].to_h.with_indifferent_access
+        revisit = cursor[:revisit].to_h.with_indifferent_access
         triggers = cursor[:triggers].to_h.with_indifferent_access
         fixed = initial_pass(fixed) unless fixed[:done]
+        revisit = revisit_pass(revisit) unless revisit[:done]
         triggers = trigger_pass(triggers) unless triggers[:done]
 
-        # Finish one sweep of both scans before restarting either. A retry
-        # can request a fresh sweep without reopening the completed scan here.
-        complete = fixed[:done] && triggers[:done]
-        next_cursor = { activation_version: @activation, fixed:, triggers: } unless complete
-        { backlog_remaining: !complete || fixed[:revisit] || triggers[:revisit], continuation: next_cursor }
+        # Finish one sweep of all scans before restarting any. A retry
+        # can request a fresh sweep without reopening a completed scan here.
+        complete = fixed[:done] && revisit[:done] && triggers[:done]
+        next_cursor = { activation_version: @activation, fixed:, revisit:, triggers: } unless complete
+        {
+          backlog_remaining: !complete || fixed[:revisit] || revisit[:revisit] || triggers[:revisit],
+          continuation: next_cursor
+        }
       end
 
       private
@@ -56,12 +88,12 @@ module CohortEmails
         revisit = continuation[:revisit] == true
         candidates = revisions.where(cohort_id: (cursor + 1)..).order(:cohort_id)
         candidates.limit(COHORTS).pluck(:cohort_id, :id).each do |cohort_id, revision_id|
-          break if exhausted?(MAX_SECONDS / 2.0)
+          break if exhausted?(FIXED_BUDGET)
 
           revisit = true if work_remains? { plan_fixed(cohort_id, revision_id) }
           cursor = cohort_id
         end
-        done = !candidates.where(cohort_id: (cursor + 1)..).exists?
+        done = !exhausted?(FIXED_BUDGET) && !candidates.where(cohort_id: (cursor + 1)..).exists?
         { cohort_id: cursor, done:, revisit: }
       end
 
@@ -74,86 +106,142 @@ module CohortEmails
           ids = page.filter_map { |entry| entries.occurrence_for(entry, existing)&.id }
           [ ids, work.size > ENTRIES ]
         end
-        if occurrence_ids.present?
-          ENROLLMENT_PAGES.times do
-            return true if exhausted?(MAX_SECONDS / 2.0)
+        return revisit if occurrence_ids.blank?
 
-            break unless fanout_learners(cohort_id, revision_id, occurrence_ids)
-          end
-          revisit ||= student_work(occurrences(cohort_id, occurrence_ids)).exists?
-          staff_work(occurrences(cohort_id, occurrence_ids)).order(:id).each do |row|
-            return true if exhausted?(MAX_SECONDS / 2.0)
+        ENROLLMENT_PAGES.times do
+          return true if exhausted?(FIXED_BUDGET)
 
-            revisit = true if fanout_staff(row, revision_id)
-          end
+          break unless fanout_learners(cohort_id, revision_id, occurrence_ids)
         end
-        revisit ||= revisit_fixed_learners(cohort_id, revision_id)
+        revisit ||= student_work(occurrences(cohort_id, occurrence_ids)).exists?
+        staff_work(occurrences(cohort_id, occurrence_ids)).order(:id).each do |row|
+          return true if exhausted?(FIXED_BUDGET)
+
+          revisit = true if fanout_staff(row, revision_id)
+        end
         revisit
       end
 
-      def revisit_fixed_learners(cohort_id, revision_id)
-        completed = CohortEmailOccurrence.where(school_id: @school_id, cohort_id:, schedule_revision_id: revision_id,
-          source_kind: "fixed_schedule", state: PlanningEntries::LIVE)
+      def revisit_pass(continuation)
+        occurrence_id = continuation[:occurrence_id].to_i
+        enrollment_id = continuation[:enrollment_id].to_i
+        revisit = continuation[:revisit] == true
+        return { occurrence_id:, enrollment_id:, done: false, revisit: } if exhausted?(REVISIT_BUDGET)
+
+        row_budget = ENROLLMENT_PAGES * ENROLLMENTS
+        rows_scanned = 0
+        checked = 0
+
+        if occurrence_id.positive? && enrollment_id.positive?
+          candidate = completed_fixed_occurrences.includes(:cohort).find_by(id: occurrence_id)
+          if candidate.nil? || candidate.resolved_separately? || enrollment_id >= candidate.initial_fanout_last_enrollment_id
+            enrollment_id = 0
+          else
+            checked += 1
+            status, enrollment_id, rows_scanned = revisit_occurrence(candidate, after_id: enrollment_id, rows_scanned:, row_budget:)
+            revisit = true if status == :retry
+            return { occurrence_id:, enrollment_id:, done: false, revisit: } if status == :paused
+
+            enrollment_id = 0
+          end
+        end
+
+        remaining_slots = ENTRIES - checked
+        if remaining_slots.positive? && rows_scanned < row_budget && !exhausted?(REVISIT_BUDGET)
+          completed_fixed_occurrences.includes(:cohort).where(id: (occurrence_id + 1)..).order(:id).limit(remaining_slots).each do |candidate|
+            break if rows_scanned >= row_budget || exhausted?(REVISIT_BUDGET)
+
+            if candidate.resolved_separately?
+              occurrence_id = candidate.id
+              next
+            end
+
+            status, next_enrollment_id, rows_scanned = revisit_occurrence(candidate, after_id: 0, rows_scanned:, row_budget:)
+            revisit = true if status == :retry
+            if status == :paused
+              return {
+                occurrence_id: next_enrollment_id.positive? ? candidate.id : occurrence_id,
+                enrollment_id: next_enrollment_id,
+                done: false,
+                revisit:
+              }
+            end
+
+            occurrence_id = candidate.id
+            enrollment_id = 0
+          end
+        end
+
+        done = enrollment_id.zero? && !exhausted?(REVISIT_BUDGET) &&
+          !completed_fixed_occurrences.where(id: (occurrence_id + 1)..).exists?
+        { occurrence_id:, enrollment_id:, done:, revisit: }
+      end
+
+      def revisit_occurrence(candidate, after_id:, rows_scanned:, row_budget:)
+        pending_allowed = candidate.message_snapshot.dig("rules", "audience", "include_pending_students") == true &&
+          candidate.message_snapshot.dig("rules", "category") == "required_logistics"
+
+        while rows_scanned < row_budget
+          return [ :paused, after_id, rows_scanned ] if exhausted?(REVISIT_BUDGET)
+
+          limit = [ ENROLLMENTS, row_budget - rows_scanned ].min
+          page = newly_eligible_enrollments(candidate, after_id:, pending_allowed:, limit:)
+          return [ :done, 0, rows_scanned ] if page.empty?
+
+          rows_scanned += page.size
+          return [ :retry, 0, rows_scanned ] if revisit_occurrence_page(candidate, page) == :retry
+
+          after_id = page.last.first
+          return [ :done, 0, rows_scanned ] if page.size < limit || after_id >= candidate.initial_fanout_last_enrollment_id
+        end
+
+        [ :paused, after_id, rows_scanned ]
+      end
+
+      def revisit_occurrence_page(candidate, page)
+        locked(candidate.cohort_id, revision_id: candidate.schedule_revision_id, user_ids: page.map(&:last)) do |cohort, revision, audience, users|
+          row = occurrences(cohort.id, [ candidate.id ]).where.not(initial_fanout_completed_at: nil)
+            .lock("FOR NO KEY UPDATE").first
+          next unless row && row.schedule_revision_id == revision.id && !row.resolved_separately?
+
+          approved_at = approval_times(revision, [ row.message_snapshot ])[approval_sequence(revision, row.message_snapshot)]
+          next unless approved_at
+
+          learners = page.filter_map do |enrollment_id, user_id|
+            recipient = audience.learner(user_id)
+            recipient if recipient&.enrollment&.id == enrollment_id
+          end
+          next if learners.empty?
+
+          captures = CohortEmailTriggerEvent.where(school_id: @school_id, cohort_id: cohort.id, kind: "first_enrollment",
+            recipient_user_id: learners.map { |recipient| recipient.enrollment.user_id }).pluck(:recipient_user_id, :occurred_at).to_h
+          plan_learners(row, cohort, audience, users, learners, approved_at, captures:)
+        end
+        :ok
+      rescue RetryPlanning, PlanningEntries::ConcurrentMaterialization
+        :retry
+      end
+
+      def completed_fixed_occurrences
+        CohortEmailOccurrence.where(
+          school_id: @school_id,
+          schedule_revision_id: revisions.select(:id),
+          source_kind: "fixed_schedule",
+          state: PlanningEntries::LIVE
+        )
           .where.not(initial_fanout_completed_at: nil)
+          .where("initial_fanout_last_enrollment_id > 0")
           .where("expires_at IS NULL OR expires_at > ?", @now)
           .where("message_snapshot #>> '{rules,audience,students}' = 'true'")
-          .order(:id).limit(ENTRIES).to_a
-        return false if completed.empty?
-
-        revisit = false
-        completed.each do |candidate|
-          return true if exhausted?(MAX_SECONDS / 2.0)
-          next if candidate.resolved_separately? || candidate.initial_fanout_last_enrollment_id.zero?
-
-          pending_allowed = candidate.message_snapshot.dig("rules", "audience", "include_pending_students") == true &&
-            candidate.message_snapshot.dig("rules", "category") == "required_logistics"
-          after_id = 0
-          more = false
-          ENROLLMENT_PAGES.times do
-            return true if exhausted?(MAX_SECONDS / 2.0)
-
-            page = newly_eligible_enrollments(candidate, after_id:, pending_allowed:)
-            if page.empty?
-              more = false
-              break
-            end
-
-            inserted = locked(cohort_id, revision_id:, user_ids: page.map(&:last)) do |cohort, revision, audience, users|
-              row = occurrences(cohort.id, [ candidate.id ]).where.not(initial_fanout_completed_at: nil)
-                .lock("FOR NO KEY UPDATE").first
-              next 0 unless row && row.schedule_revision_id == revision.id && !row.resolved_separately?
-
-              approved_at = approval_times(revision, [ row.message_snapshot ])[approval_sequence(revision, row.message_snapshot)]
-              next 0 unless approved_at
-
-              learners = page.filter_map do |enrollment_id, user_id|
-                recipient = audience.learner(user_id)
-                recipient if recipient&.enrollment&.id == enrollment_id
-              end
-              next 0 if learners.empty?
-
-              captures = CohortEmailTriggerEvent.where(school_id: @school_id, cohort_id:, kind: "first_enrollment",
-                recipient_user_id: learners.map { |recipient| recipient.enrollment.user_id }).pluck(:recipient_user_id, :occurred_at).to_h
-              plan_learners(row, cohort, audience, users, learners, approved_at, captures:)
-            end.to_i
-            if page.size < ENROLLMENTS || inserted.zero?
-              more = false
-              break
-            end
-
-            after_id = page.last.first
-            more = true
-          end
-          revisit ||= more
-        end
-        revisit
+          .where("EXISTS (?)", revisit_enrollment_candidates(occurrence_scope: true).select(1))
       end
 
-      def newly_eligible_enrollments(occurrence, after_id:, pending_allowed:)
-        planned = CohortEmailRecipientDelivery.where(school_id: @school_id, occurrence_id: occurrence.id)
-          .where.not(recipient_user_id: nil)
+      def newly_eligible_enrollments(occurrence, after_id:, pending_allowed:, limit: ENROLLMENTS)
+        revisit_enrollment_candidates(occurrence:, after_id:, pending_allowed:).order(:id).limit(limit).pluck(:id, :user_id)
+      end
+
+      def revisit_enrollment_candidates(occurrence_scope: false, occurrence: nil, after_id: 0, pending_allowed: nil)
         scope = Enrollment.active(at: @now)
-          .where(school_id: @school_id, cohort_id: occurrence.cohort_id, id: (after_id + 1)..occurrence.initial_fanout_last_enrollment_id)
           .joins(<<~SQL.squish)
             INNER JOIN school_memberships ON school_memberships.user_id = enrollments.user_id
               AND school_memberships.school_id = enrollments.school_id
@@ -162,20 +250,35 @@ module CohortEmails
           .merge(SchoolMembership.student)
           .merge(User.not_archived)
           .where("BTRIM(users.email) <> ''")
-          .where.not(user_id: planned.select(:recipient_user_id))
           .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
-        scope = if pending_allowed
-          scope.where(<<~SQL.squish, @now - User::INVITE_LINK_LIFETIME)
-            school_memberships.state = 'active' OR (
-              school_memberships.state = 'pending'
-              AND school_memberships.invitation_sent_at >= school_memberships.updated_at
-              AND school_memberships.invitation_sent_at > ?
-            )
-          SQL
+
+        if occurrence_scope
+          planned = CohortEmailRecipientDelivery
+            .where("cohort_email_recipient_deliveries.school_id = cohort_email_occurrences.school_id")
+            .where("cohort_email_recipient_deliveries.occurrence_id = cohort_email_occurrences.id")
+            .where("cohort_email_recipient_deliveries.recipient_user_id = enrollments.user_id")
+          scope
+            .joins("INNER JOIN cohorts ON cohorts.id = enrollments.cohort_id AND cohorts.curriculum_id = enrollments.curriculum_id")
+            .where("enrollments.school_id = cohort_email_occurrences.school_id")
+            .where("enrollments.cohort_id = cohort_email_occurrences.cohort_id")
+            .where("enrollments.id <= cohort_email_occurrences.initial_fanout_last_enrollment_id")
+            .where("NOT EXISTS (?)", planned.select(1))
+            .where("(#{OCCURRENCE_ACTIVE_REVISIT_SQL}) OR (#{OCCURRENCE_PENDING_REVISIT_SQL})",
+              invite_cutoff: @now - User::INVITE_LINK_LIFETIME)
         else
-          scope.where(school_memberships: { state: "active" })
+          planned = CohortEmailRecipientDelivery.where(school_id: @school_id, occurrence_id: occurrence.id)
+            .where.not(recipient_user_id: nil)
+          scope = scope
+            .where(school_id: @school_id, cohort_id: occurrence.cohort_id, curriculum_id: occurrence.cohort.curriculum_id,
+              id: (after_id + 1)..occurrence.initial_fanout_last_enrollment_id)
+            .where.not(user_id: planned.select(:recipient_user_id))
+          if pending_allowed
+            scope.where("(#{ACTIVE_REVISIT_SQL}) OR (#{PENDING_REVISIT_SQL})",
+              fanout_at: occurrence.initial_fanout_completed_at, invite_cutoff: @now - User::INVITE_LINK_LIFETIME)
+          else
+            scope.where(ACTIVE_REVISIT_SQL, fanout_at: occurrence.initial_fanout_completed_at)
+          end
         end
-        scope.order(:id).limit(ENROLLMENTS).pluck(:id, :user_id)
       end
 
       def fanout_learners(cohort_id, revision_id, occurrence_ids)
