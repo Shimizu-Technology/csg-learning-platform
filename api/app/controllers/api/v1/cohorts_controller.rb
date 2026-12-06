@@ -928,7 +928,7 @@ module Api
             {}
           end
           # Study helper readiness needs an active school context, like its endpoints.
-          readiness = if current_school_context && SchoolContext.active_slugs.include?(current_school_context.school_slug)
+          readiness = if current_school_context && !current_school_context.observer? && SchoolContext.active_slugs.include?(current_school_context.school_slug)
             StudyHelperReadiness.index_for(school_id: current_school_context.school_id, user_ids: enrollments.map(&:user_id))
           end
           json[:students] = enrollments.map { |e|
