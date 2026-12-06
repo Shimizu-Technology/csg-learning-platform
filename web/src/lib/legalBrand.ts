@@ -46,12 +46,12 @@ export function publishedPolicyUrl(url?: string | null, origin = globalThis.loca
 }
 
 const AI_FEATURE_LABELS: Record<string, string> = {
-  grading: 'AI Grading Assistant',
-  study_helper: 'AI Study Helper',
+  grading: 'AI grading assistant',
+  study_helper: 'AI study helper',
 }
 
 export function aiFeatureLabel(featureKey: string): string {
-  return AI_FEATURE_LABELS[featureKey] ?? featureKey.replace(/_/g, ' ')
+  return AI_FEATURE_LABELS[featureKey] ?? 'AI-assisted feature'
 }
 
 export function formatDisclosureDate(isoDate: string): string {

@@ -133,12 +133,12 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
     })
 
     expect(container.textContent).toContain('AI-assisted features')
-    expect(container.textContent).toContain('AI Grading Assistant')
+    expect(container.textContent).toContain('AI grading assistant')
     expect(container.textContent).toContain('Policy 2026-12-v1')
     expect(container.textContent).toContain('Effective December 6, 2026')
     expect(container.textContent).toContain(csgGradingDisclosure.disclosure_summary)
 
-    expect(container.textContent).toContain('AI Study Helper')
+    expect(container.textContent).toContain('AI study helper')
     expect(container.textContent).toContain('Effective December 1, 2026')
     expect(container.textContent).toContain(retiredStudyHelperDisclosure.disclosure_summary)
     expect(container.textContent).toContain('This feature is retired for this school.')
@@ -160,7 +160,7 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
       schoolSlug: 'csg',
       hostname: null,
     }))
-    expect(container.textContent).toContain('AI Grading Assistant')
+    expect(container.textContent).toContain('AI grading assistant')
     expect(container.textContent).toContain(csgGradingDisclosure.disclosure_summary)
   })
 
@@ -199,7 +199,7 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
       schoolSlug: 'demo',
       hostname: null,
     }))
-    expect(container.textContent).toContain('AI Study Helper')
+    expect(container.textContent).toContain('AI study helper')
     expect(container.textContent).toContain(demoSchoolDisclosure.disclosure_summary)
     expect(container.textContent).not.toContain(csgGradingDisclosure.disclosure_summary)
   })
@@ -220,7 +220,7 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
 
     expect(container.textContent).toContain('Privacy policy')
     expect(container.textContent).not.toContain('AI-assisted features')
-    expect(container.textContent).not.toContain('AI Grading Assistant')
+    expect(container.textContent).not.toContain('AI grading assistant')
 
     spy.mockResolvedValueOnce({
       data: { disclosures: [csgGradingDisclosure] },
@@ -237,7 +237,7 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
     })
 
     expect(container.textContent).toContain('AI-assisted features')
-    expect(container.textContent).toContain('AI Grading Assistant')
+    expect(container.textContent).toContain('AI grading assistant')
     expect(container.textContent).toContain(csgGradingDisclosure.disclosure_summary)
   })
 })

@@ -21,6 +21,7 @@ export function AiFeatureDisclosureSection({ disclosures: providedDisclosures, h
 
   useEffect(() => {
     if (providedDisclosures !== undefined) return
+    if (typeof api.getPublicAiDisclosures !== 'function') return
     if (!query.ready) {
       setFetchedDisclosures([])
       return
@@ -76,7 +77,7 @@ export function AiFeatureDisclosureSection({ disclosures: providedDisclosures, h
             </p>
             {disclosure.status === 'retired' && (
               <p className="mt-3 rounded-md border border-brand-line bg-brand-cream px-3 py-2 text-xs text-ink-secondary">
-                This feature is retired for this school. This notice remains available while previously processed records stay within the applicable retention period.
+                This feature is retired for this school. This disclosure remains available while previously processed work stays within the applicable retention period.
               </p>
             )}
           </div>

@@ -54,8 +54,9 @@ it.each(['https://school.example.test/privacy', `${origin}/published/privacy`])(
 })
 
 it('maps AI feature keys, formats disclosure dates, and scopes disclosure queries by viewer and host', () => {
-  expect(aiFeatureLabel('grading')).toBe('AI Grading Assistant')
-  expect(aiFeatureLabel('study_helper')).toBe('AI Study Helper')
+  expect(aiFeatureLabel('grading')).toBe('AI grading assistant')
+  expect(aiFeatureLabel('study_helper')).toBe('AI study helper')
+  expect(aiFeatureLabel('unknown_feature')).toBe('AI-assisted feature')
   expect(formatDisclosureDate('2026-12-06')).toBe('December 6, 2026')
   expect(formatDisclosureDate('invalid')).toBe('invalid')
 
