@@ -127,6 +127,38 @@ class ScheduledTickTest < ActiveSupport::TestCase
     assert_equal 1, @log.string.lines.size
   end
 
+  test "an unexpected exception inside cohort_emails is isolated from locked and unlocked tasks" do
+    now = Time.utc(2026, 11, 17, 10)
+    locked_task = ScheduledTick::Task.new(name: "cohort_iso_locked", daily_hour: nil, hold_lock: true, call: ->(*) { @calls << :locked })
+    earlier_unlocked = ScheduledTick::Task.new(name: "cohort_iso_unlocked_before", daily_hour: nil, hold_lock: false, call: ->(*) { @calls << :unlocked_before })
+    later_unlocked = ScheduledTick::Task.new(name: "cohort_iso_unlocked_after", daily_hour: nil, hold_lock: false, call: ->(*) { @calls << :unlocked_after })
+
+    exploding_runner = Object.new
+    exploding_runner.define_singleton_method(:call) { |**| raise StandardError, "unexpected cohort email boom" }
+
+    previous_disabled = ENV["COHORT_EMAIL_TICK_DISABLED"]
+    ENV.delete("COHORT_EMAIL_TICK_DISABLED")
+
+    CohortEmails::TickRunner.stub(:new, ->(*, **) { exploding_runner }) do
+      assert_not tick(now, [ locked_task, earlier_unlocked, ScheduledTick::COHORT_EMAILS_TASK, later_unlocked ])
+    end
+
+    assert_equal %i[locked unlocked_before unlocked_after], @calls
+    [ locked_task, earlier_unlocked, later_unlocked ].each do |task|
+      checkpoint = ScheduledTaskRun.find_by!(name: task.name)
+      assert_equal now, checkpoint.last_succeeded_at
+      assert_equal "run", checkpoint.last_result["status"]
+    end
+
+    cohort_checkpoint = ScheduledTaskRun.find_by!(name: "cohort_emails")
+    assert_nil cohort_checkpoint.last_succeeded_at
+    assert_equal "error", cohort_checkpoint.last_result["status"]
+    assert_equal "StandardError", cohort_checkpoint.last_result["error"]
+    assert_includes @log.string, '"name":"cohort_emails","status":"error"'
+  ensure
+    ENV["COHORT_EMAIL_TICK_DISABLED"] = previous_disabled
+  end
+
   test "cron registry excludes unsafe cross-process message recovery and needs no queue" do
     assert_equal %w[scheduled_updates intervention_follow_ups daily_unlocks expo_push_receipts learner_nudges s3_cleanup_retries learner_work_export_retention github_webhook_retention github_reconciliation submission_grade_notifications delivery_counter_retention school_mail_acceptance_recovery github_issue_deliveries db_backup_freshness ai_retention_purge cohort_emails], ScheduledTick::TASKS.map(&:name)
     original = ExpoPushReceiptJob.method(:new)
