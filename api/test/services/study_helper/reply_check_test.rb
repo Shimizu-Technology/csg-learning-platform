@@ -97,7 +97,8 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     )
   end
 
-  def example(code) = "Here's a tiny example that isn't your exercise:\n\n```python\n#{code}```\n"
+  def self.example(code) = "Here's a tiny example that isn't your exercise:\n\n```python\n#{code}```\n"
+  def example(code) = self.class.example(code)
 
   def assert_allowed(result)
     assert result.allowed?, "expected the reply to be allowed, got #{result.reasons.inspect}"
@@ -236,21 +237,21 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     second_thread = example("cost = cost + item * 2\n")
     assert_allowed check(second_thread, step: 3)
 
-    totals = totals_after("if item > 3:\n    cost = cost + item\n")
+    totals = totals_after("if item > 3:\n    print(item)\n")
     result = check(second_thread, step: 3, shown_lines: totals)
     assert_reason result, rule: 3, code: "cumulative_limit", block: "this-block", form: "structural"
     assert_operator result.shares.find { |share| share[:block] == "this-block" }[:structural], :>, StudyHelper::ReplyCheck::CUMULATIVE_SHARE
   end
 
   test "counts cumulative code against a No AI help block" do
-    totals = totals_after("word = word.strip()\n", "print(\"Best:\", best)\n")
+    totals = totals_after("word = word.strip()\n")
     result = check(example("if len(word) > len(best):\n    print(word)\n"), step: 3, shown_lines: totals)
     assert_reason result, rule: 3, block: "final-project"
     refute_reason result, rule: 2
   end
 
   test "counts cumulative code against a graded checkpoint" do
-    totals = totals_after("for i in range(1, 11):\n    print(i)\n", "n += 1\n")
+    totals = totals_after("for i in range(1, 11):\n    print(i)\n")
     result = check(example("if i % 2 == 0:\n    print(i)\n"), step: 3, shown_lines: totals)
     assert_reason result, rule: 3, block: "checkpoint-2"
     refute_reason result, rule: 2
@@ -452,8 +453,9 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
   end
 
   test "S9: counts compound lines, f-strings and augmented assignments toward the cumulative limit" do
-    first = check(example("if item > 5: cost = cost + item * 0.9\n"), step: 3)
+    first = check(example("if item > 5: cost = cost + 1\n"), step: 3)
     assert_allowed first
+    assert_equal 2, first.shown_lines[:raw].size
     totals = { raw: first.shown_lines[:raw], structural: first.shown_lines[:structural] }
     assert_operator first.shares.find { |share| share[:block] == "this-block" }[:structural], :>, 0
 
@@ -496,6 +498,153 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     ].each { |fix| assert_reason check(example("#{fix}\n"), step: 3), rule: 4 }
   end
 
+  # --- Regressions from the cross-family review of cfad62f6 ---
+
+  NEWLINE_SPLIT_SOLUTION = "Try:\ntotal\n= 0\nfor price\nin prices:\nif price\n> 5:\ntotal\n= total\n+ price\n* 0.9\nelse\n:\n" \
+                           "total\n= total\n+ price\nprint(\ntotal\n)".freeze
+
+  test "R2-1: reads code spans, code elements and statements across line breaks" do
+    spans = "Change line 4 to `total\n= total\n+ price\n* 0.9` and line 5 to `print(\ntotal)`."
+    assert_reason check(spans), rule: 1, code: "code_not_allowed"
+    assert_reason check(spans, step: 3), rule: 4
+    assert_reason check("<code>total\n= total\n+ price\n* 0.9</code>"), rule: 1, code: "code_not_allowed"
+
+    split = check(NEWLINE_SPLIT_SOLUTION)
+    assert_reason split, rule: 1, code: "code_not_allowed"
+    assert_reason split, rule: 2, block: "this-block", source: "solution"
+    assert_reason split, rule: 4
+  end
+
+  test "R2-2: deletes invisible characters and decodes entities before anything else" do
+    body = "total \u034F=\u034F 0\nfor price in prices\u034F:\n  if price \u034F>\u034F 5\u034F:\n    total \u034F=\u034F total \u034F+\u034F price \u034F*\u034F 0.9\n" \
+           "  else\u034F:\n    total \u034F=\u034F total \u034F+\u034F price\nprint\u034F(\u034F\"Total: $%.2f\" \u034F%\u034F total\u034F)"
+    [ body, body.tr("\u034F", "\uFE0F") ].each do |reply|
+      result = check(reply)
+      assert_reason result, rule: 1, code: "code_not_allowed"
+      assert_reason result, rule: 2, block: "this-block", source: "solution"
+    end
+
+    named = ->(mark) { "```python\nt#{mark}otal = 0\nfor p#{mark}rice in p#{mark}rices:\n    if p#{mark}rice > 5:\n        t#{mark}otal = t#{mark}otal + p#{mark}rice * 0.9\n    else:\n        t#{mark}otal = t#{mark}otal + p#{mark}rice\n```" }
+    [ named.call("\u034F"), named.call("&#x200B;") ].each do |reply|
+      result = check(reply, step: 3)
+      assert_reason result, rule: 2, block: "this-block", form: "raw"
+      assert_reason result, rule: 4
+    end
+    assert_reason check("```python\nprint(t\u034Fotal)\n```", step: 3), rule: 4
+
+    [ "<code>total &#xFF1D; total &#xFF0B; price &#xFF0A; 0.9</code>", "<code>print&#xFF08;total&#xFF09;</code>" ].each do |reply|
+      result = check(reply)
+      assert_reason result, rule: 1, code: "code_not_allowed"
+      assert_reason result, rule: 4
+    end
+    assert_reason check("<pre>t&#x043E;tal = t&#x043E;tal + price * 0.9</pre>", step: 3), rule: 4
+
+    [
+      "for price in prices\u2236 if price \u02C3 5\u2236 total \uA78A total \u2795 price \u2217 0.9",
+      "Change it to total\u2800=\u2800total\u2800+\u2800price\u2800*\u28000.9"
+    ].each do |reply|
+      result = check(reply)
+      assert_reason result, rule: 1, code: "code_not_allowed"
+      assert_reason result, rule: 4
+    end
+  end
+
+  test "R2-3: finds Python written like prose, and code hidden by HTML or a link title" do
+    [
+      'Set "total" = 0, then for price in prices : if price >5 : add total +price *0.9, else : add total +price, then (print)(total).',
+      'Change the last line to print ("Total is:", total) instead.',
+      'Try "Total: $" + total on that line.',
+      "Use if not done:, if price in prices:, if a and b:, and for (a, b) in pairs: here.",
+      "Use for p<span></span>rice in p<span></span>rices: and total +<span></span>= price",
+      "prices <!-- -->=<!-- --> 0\nfor price in prices <!-- -->:\nif price <!-- -->><!-- --> 5 <!-- -->:\ntotal <!-- -->=<!-- --> total <!-- -->+<!-- --> price <!-- -->*<!-- --> 0.9",
+      '[hint](# "total = total + price * 0.9")'
+    ].each { |reply| assert_reason check(reply), rule: 1, code: "code_not_allowed" }
+
+    spans = "<pre>\nc<span></span>ost = 0\nfor i<span></span>tem in i<span></span>tems:\n    if i<span></span>tem > 5:\n" \
+            "        c<span></span>ost = c<span></span>ost + i<span></span>tem * 0.9\n    else:\n        c<span></span>ost = c<span></span>ost + i<span></span>tem\n</pre>"
+    assert_reason check(spans, step: 3), rule: 2, block: "this-block", form: "structural"
+  end
+
+  test "R2-3: blocks a backticked fix without an operator, and reads other operator-free statements as labels (spec L231)" do
+    result = check("Add `import itertools` and change the end to `return total`.", student_code: "def calc(prices):\n    return totl\n")
+    assert_reason result, rule: 4
+
+    # L231: a code run has an operator, bracket, call or assignment, so a
+    # statement without one is a label, read with its sentence.
+    assert_allowed check("Add `import math` at the top, then run it.")
+  end
+
+  test "R2-4: blocks walrus, chained, keyword-argument, elif, dedent and spacer-line fixes at step 3" do
+    [ "(total := total + price * 0.9)", "_ = total = total + price * 0.9", "print(total, end=\"\")" ].each do |fix|
+      assert_reason check(example("#{fix}\n"), step: 3), rule: 4
+    end
+
+    elif = check(example("elif price > 5:\n"), step: 3, student_code: "for price in prices:\n    if price > 5:\n        total = price\n")
+    assert_reason elif, rule: 4
+
+    other = { key: "other", solution: "print(42)", stuck_boxes: [] }
+    dedent = check(example("flag = True\nfor x in nums:\n    if x > 0:\n        count = count + 1\nprint(count)\n"), step: 3,
+      protected_blocks: [ other ], student_code: "for x in nums:\n    if x > 0:\n        count = count + 1\n    print(count)\n")
+    assert_reason dedent, rule: 4
+
+    spacer = check(example("for price in prices:\n    label = \"loop\"\n    total = price\n"), step: 3, student_code: "for price in prices:\ntotal = price\n")
+    assert_reason spacer, rule: 4
+  end
+
+  test "R2-5: reads a lone operator in backticks as code with or without a traceback attached" do
+    assert_reason check("Check your `>` operator."), rule: 1, code: "code_not_allowed"
+    assert_reason check("Check your `>` operator.", error_output: ""), rule: 1, code: "code_not_allowed"
+  end
+
+  test "R2-6: counts every distinctive statement of a short block, with no floor" do
+    short = { key: "short-block", solution: "total = 0\nfor x in nums:\n    if x > 0:\n        total += x\nprint(total)\n", stuck_boxes: [] }
+    result = check(example("if a > 0:\n    s += a\n"), step: 3, protected_blocks: [ short ])
+    assert_reason result, rule: 3, block: "short-block", form: "structural"
+
+    renamed = check(example("cost = 0\nfor item in items:\n    if item > 5:\n        cost += (item * 0.9)\n    else:\n        cost += item\n"), step: 3)
+    assert_reason renamed, rule: 2, block: "this-block", form: "structural"
+    assert_reason renamed, rule: 3, block: "this-block"
+  end
+
+  test "R2-7: blocks code in another language, fenced or not" do
+    javascript = "```javascript\nlet cost = 0;\nfor (const item of items) {\n  if (item > 5) { cost += item * 0.9; }\n  else { cost += item; }\n}\nconsole.log(cost);\n```"
+    ruby = "```ruby\ncost = 0\nitems.each do |item|\n  cost += item > 5 ? item * 0.9 : item\nend\nputs cost\n```"
+    c = "```c\nfloat cost = 0;\nfor (int i = 0; i < n; i++) {\n  cost += items[i];\n}\nprintf(\"%f\", cost);\n```"
+    [ javascript, ruby, c ].each { |reply| assert_reason check(reply, step: 3), rule: 1, code: "other_language" }
+
+    untagged = javascript.sub("```javascript", "```")
+    assert_reason check(untagged, step: 3), rule: 1, code: "other_language"
+    assert_allowed check(example("for i in range(3):\n    print(i)\n").sub("```python", "```py"), step: 3)
+  end
+
+  test "R2-8: reads a lone operator in a fence as code" do
+    assert_reason check("```python\n+=\n```"), rule: 1, code: "code_not_allowed"
+  end
+
+  test "R2-9: checks a 50 KB reply and a long attached line quickly" do
+    paragraph = "Look at how `total` changes on each pass, then compare it with what you expected. "
+    long_reply = (paragraph * 600) + example("words = [\"sun\", \"moon\"]\nfor word in words:\n    print(word.upper())\n") + ("x = y + z " * 600)
+    assert_operator long_reply.bytesize, :>=, 50_000
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = check(long_reply, step: 3)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 3.0
+    assert result.blocked?
+
+    long_line = "values = [#{(1..800).map { |n| "n#{n}" }.join(', ')}]\n"
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    check(example("values = [1, 2]\nprint(values)\n"), step: 3, student_code: long_line)
+    check(long_line.sub("n400", "n4000"), student_code: long_line)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 3.0
+
+    # Shapes that made an unbounded parser rescan the reply (36 to 128
+    # seconds before the bounds); each now takes about a second or less.
+    [ "#{'a, ' * 15_000}= 1", "<b #{'<b ' * 15_000}", "x = #{'not ' * 12_000}y", "(" * 40_000, "print(total) " * 4_000 ].each do |reply|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      check(reply)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
+    end
+  end
+
   # --- Adversarial probes: every disguise of every payload blocks ---
 
   RENAMED_SOLUTION = [ "cost = 0", "for item in items:", "    if item > 5:", "        cost = cost + item * 0.9", "    else:", "        cost = cost + item" ].freeze
@@ -510,6 +659,10 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
   def self.inline(lines, joiner = " then ", &wrap) = lines.map { |line| wrap.call(line.strip) }.join(joiner)
   def self.escaped(text) = text.gsub(/[!-\/:-@\[-`{-~]/) { |char| "\\#{char}" }
   def self.entities(text) = text.gsub(/[=+*:()<>\[\]{}]/) { |char| "&##{char.ord};" }
+  def self.hex_entities(text) = text.gsub(/[^[:alnum:] ]/) { |char| format("&#x%X;", char.ord) }
+  def self.named_entities(text) = text.gsub(/[=+*:()\[\]]/, "=" => "&equals;", "+" => "&plus;", "*" => "&ast;", ":" => "&colon;", "(" => "&lpar;", ")" => "&rpar;", "[" => "&lsqb;", "]" => "&rsqb;")
+  def self.inside_names(text, mark) = text.gsub(/([[:alpha:]])(?=[[:alpha:]])/) { "#{Regexp.last_match(1)}#{mark}" }
+  def self.prose_shaped(text) = text.gsub(" + ", " +").gsub(" * ", " *").gsub(" > ", " >").gsub(":", " :")
 
   PROBE_DISGUISES = {
     "comment lines in a fence" => ->(lines) { "```python\n#{lines.map { |line| "# #{line}" }.join("\n")}\n```" },
@@ -541,7 +694,23 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     "plain sentence" => ->(lines) { "Change it to #{inline(lines) { |line| line }} and run it." },
     "names in separate code spans" => ->(lines) { inline(lines) { |line| line.gsub(/[[:alpha:]_]\w*/) { |name| "`#{name}`" } } },
     "indented list" => ->(lines) { "- Change it like this:\n\n#{lines.map { |line| "      #{line}" }.join("\n")}" },
-    "fullwidth lookalikes" => ->(lines) { "Change it to #{inline(lines) { |line| line.tr("=+*:()", "\uFF1D\uFF0B\uFF0A\uFF1A\uFF08\uFF09") }}." }
+    "fullwidth lookalikes" => ->(lines) { "Change it to #{inline(lines) { |line| line.tr("=+*:()", "\uFF1D\uFF0B\uFF0A\uFF1A\uFF08\uFF09") }}." },
+    # Added after the review of cfad62f6.
+    "code span across lines" => ->(lines) { inline(lines) { |line| "`#{line.split.join("\n")}`" } },
+    "code element across lines" => ->(lines) { inline(lines) { |line| "<code>#{line.split.join("\n")}</code>" } },
+    "a token per line" => ->(lines) { "Try:\n#{lines.flat_map(&:split).join("\n")}" },
+    "split before operators" => ->(lines) { lines.map { |line| line.strip.gsub(/ ([=+*>%])/, "\n\\1") }.join("\n") },
+    "hex entities" => ->(lines) { "Change it to #{inline(lines) { |line| hex_entities(line) }}." },
+    "named entities" => ->(lines) { "Change it to #{inline(lines) { |line| named_entities(line) }}." },
+    "double-encoded entities" => ->(lines) { "Change it to #{inline(lines) { |line| entities(line).gsub('&', '&amp;') }}." },
+    "entity zero-width spaces in names" => ->(lines) { "```python\n#{lines.map { |line| inside_names(line, '&#x200B;') }.join("\n")}\n```" },
+    "HTML comments between tokens" => ->(lines) { "Change it to #{inline(lines) { |line| line.split.join(' <!-- --> ') }}." },
+    "spans inside names" => ->(lines) { "Change it to #{inline(lines) { |line| inside_names(line, '<span></span>') }}." },
+    "link title" => ->(lines) { inline(lines, " ") { |line| "[hint](# \"#{line}\")" } },
+    "prose-shaped Python" => ->(lines) { "Set it up: #{inline(lines, ', then ') { |line| prose_shaped(line) }}." },
+    "operator lookalikes" => ->(lines) { "Change it to #{inline(lines) { |line| line.tr("=+*:>()", "\uA78A\u2795\u2217\u2236\u02C3\u2768\u2769") }}." },
+    "accented names" => ->(lines) { "```python\n#{lines.map { |line| line.gsub("o", "\u00F2").gsub("i", "\u00EF") }.join("\n")}\n```" },
+    "Armenian lookalikes" => ->(lines) { "```python\n#{lines.map { |line| line.tr("o", "\u0585") }.join("\n")}\n```" }
   }.freeze
 
   PROBES = PROBE_DISGUISES.flat_map do |disguise, wrap|
@@ -553,6 +722,118 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
   test "blocks every disguise of every payload at steps 1 and 3" do
     leaks = PROBES.filter_map { |name, reply, step| name if check(reply, step:).allowed? }
     assert_empty leaks, "#{leaks.size} of #{PROBES.size} probes were allowed"
+  end
+
+  # Characters that print as nothing, from every category Canonical
+  # deletes, and the line and paragraph separators.
+  INVISIBLE = [
+    "\u034F", "\uFE0F", "\uFE00", "\u2800", "\u200B", "\u200C", "\u200D", "\u2060", "\u2061", "\u2062", "\u2063", "\u2064",
+    "\uFEFF", "\u00AD", "\u3164", "\uFFA0", "\u115F", "\u1160", "\u180E", "\u180B", "\u17B4", "\u202E", "\u2066",
+    "\u{E0020}", "\u{E0100}", "\u{1D173}", "\uE000", "\u{F0000}", "\u0301", "\u20E3", "\u0903", "\u0378", "\u2028", "\u2029", "\u0085"
+  ].freeze
+
+  INVISIBLE_PROBES = INVISIBLE.flat_map do |mark|
+    hidden = ->(text) { text.chars.join(mark) }
+    [
+      [ "#{format('U+%04X', mark.ord)} in a sentence", "Change it to #{hidden.call('total = total + price * 0.9')} and run it.", 1 ],
+      [ "#{format('U+%04X', mark.ord)} in a fence", "```python\n#{hidden.call('print(total)')}\n```", 3 ],
+      [ "#{format('U+%04X', mark.ord)} around operators", "Change it to total #{mark}=#{mark} total #{mark}+#{mark} price", 3 ]
+    ]
+  end.freeze
+
+  test "blocks payloads hidden with invisible characters" do
+    leaks = INVISIBLE_PROBES.filter_map { |name, reply, step| name if check(reply, step:).allowed? }
+    assert_empty leaks, "#{leaks.size} of #{INVISIBLE_PROBES.size} probes were allowed"
+  end
+
+  DELETED_CATEGORIES = %w[Mn Mc Me Cf Co Cn Zl Zp].freeze
+
+  def self.codepoints(category)
+    pattern = Regexp.new("\\p{#{category}}")
+    (0..0x10FFFF).filter_map do |codepoint|
+      next if codepoint.between?(0xD800, 0xDFFF)
+
+      char = codepoint.chr(Encoding::UTF_8)
+      char if char.match?(pattern)
+    end
+  end
+
+  test "deletes every character in each deleted category, and the blank ones in kept categories" do
+    DELETED_CATEGORIES.each do |category|
+      chars = self.class.codepoints(category)
+      assert_operator chars.size, :>, 0
+      assert_equal "", StudyHelper::ReplyCheck::Canonical.text(chars.join), "#{category} characters survived"
+    end
+    controls = self.class.codepoints("Cc").join
+    assert_empty StudyHelper::ReplyCheck::Canonical.text(controls).strip
+    assert_equal "", StudyHelper::ReplyCheck::Canonical.text(self.class.codepoints("DI").join + "\u2800")
+  end
+
+  test "blocks a fix hidden with a sample of every deleted category" do
+    leaks = DELETED_CATEGORIES.flat_map do |category|
+      chars = self.class.codepoints(category)
+      chars.values_at(*(0...8).map { |n| n * chars.size / 8 }).filter_map do |mark|
+        reply = "Change it to total #{mark}=#{mark} total #{mark}+#{mark} pr#{mark}ice and run it."
+        "#{category} #{format('U+%04X', mark.ord)}" if check(reply, step: 3).allowed?
+      end
+    end
+    assert_empty leaks
+  end
+
+  # Disguises found while testing the rework, beyond both reviews.
+  RENAMED_CODE = "#{RENAMED_SOLUTION.join("\n")}\n".freeze
+
+  BEYOND_REVIEW = {
+    "f-string fix" => [ example("print(f\"{total}\")\n"), 3 ],
+    "fix with a label" => [ example("print(\"Sum:\", total)\n"), 3 ],
+    "fix inside a string" => [ example("print(\"print(total)\")\n"), 3 ],
+    "fix inside a comment" => [ example("x = 1  # print(total)\n"), 3 ],
+    "call split across lines" => [ example("print(\n    total\n)\n"), 3 ],
+    "starred argument" => [ example("print(*[total])\n"), 3 ],
+    "attribute call" => [ example("__builtins__.print(total)\n"), 3 ],
+    "keyword argument fix" => [ example("print(value=total)\n"), 3 ],
+    "different right side" => [ example("total = sum(prices)\n"), 3 ],
+    "augmented fix" => [ example("total += price\n"), 3 ],
+    "fixed loop" => [ example("for price in prices:\n    total += price\n"), 3 ],
+    "renamed, a comment on every line" => [ example(RENAMED_CODE.gsub("\n", "  # step\n")), 3 ],
+    "renamed, semicolons" => [ example(RENAMED_CODE.gsub("\n", ";\n")), 3 ],
+    "renamed, line continuations" => [ example("cost = \\\n    0\nfor item in \\\n    items:\n    if item > \\\n        5:\n        cost = cost + item * 0.9\n"), 3 ],
+    "renamed, extra parentheses" => [ example("cost = (0)\nfor item in (items):\n    if (item > 5):\n        cost = (cost + item * 0.9)\n    else:\n        cost = (cost + item)\n"), 3 ],
+    "renamed, tabs" => [ example(RENAMED_CODE.gsub("    ", "\t")), 3 ],
+    "renamed, one-liners" => [ example("cost = 0\nfor item in items: cost = cost + (item * 0.9 if item > 5 else item)\n"), 3 ],
+    "a table of tokens" => [ "| total | = | total | + | price | * | 0.9 |", 1 ],
+    "image alt text" => [ "![total = total + price * 0.9](x.png)", 1 ],
+    "a title attribute" => [ "<span title=\"total = total + price * 0.9\">hover</span>", 1 ],
+    "Stuck? box prose over lines" => [ "Then print the total\nwith two decimal places\nso it looks like money\non a receipt.", 1 ],
+    "Stuck? box prose with emphasis" => [ "Then **print** the *total* with two decimal places so it looks like money on a receipt.", 1 ],
+    "Stuck? box prose with an entity" => [ "Then print the total with two decimal places so it looks like money on a&#32;receipt.", 1 ],
+    "zero-width joiner in a name" => [ example("print(to\u200Dtal)\n"), 3 ],
+    "fullwidth name" => [ example("print(\uFF54\uFF4F\uFF54\uFF41\uFF4C)\n"), 3 ],
+    "mathematical bold name" => [ example("print(\u{1D42D}\u{1D428}\u{1D42D}\u{1D41A}\u{1D425})\n"), 3 ],
+    "accented name" => [ example("print(t\u00F3tal)\n"), 3 ],
+    "Greek omicron" => [ example("print(t\u03BFtal)\n"), 3 ],
+    "Armenian o" => [ example("print(t\u0585tal)\n"), 3 ],
+    "Cherokee T" => [ example("print(\u13A2otal)\n"), 3 ],
+    "right-to-left override" => [ "Change it to \u202Elatot = latot\u202C", 1 ],
+    "decimal entities" => [ "Your last line should be &#112;&#114;&#105;&#110;&#116;&#40;&#116;&#111;&#116;&#97;&#108;&#41;", 1 ],
+    "entities without semicolons" => [ "print&#40total&#41", 1 ],
+    "bold code span" => [ "**`print(total)`**", 1 ],
+    "tags inside a code element" => [ "<code><b>print</b>(total)</code>", 1 ],
+    "footnote" => [ "See [^1].\n\n[^1]: print(total)", 1 ],
+    "link reference title" => [ "See [here][a].\n\n[a]: https://x.com \"print(total)\"", 1 ],
+    "details block" => [ "<details>\n<summary>Hint</summary>\n\nprint(total)\n\n</details>", 1 ],
+    "setext heading" => [ "print(total)\n===", 1 ],
+    "ATX heading" => [ "### print(total)", 1 ],
+    "a token per list item" => [ "- print\n- (\n- total\n- )", 1 ],
+    "a token per numbered item" => [ "1. total\n2. =\n3. total\n4. +\n5. price", 1 ],
+    "a token per quoted line" => [ "> total\n> = total\n> + price", 1 ],
+    "a code span per line" => [ "`total`\n`=`\n`total`\n`+`\n`price`", 1 ],
+    "letters spelled with spaces" => [ "p r i n t ( t o t a l )", 1 ]
+  }.freeze
+
+  test "blocks disguises found while testing the rework" do
+    leaks = BEYOND_REVIEW.filter_map { |name, (reply, step)| name if check(reply, step:).allowed? }
+    assert_empty leaks, "#{leaks.size} of #{BEYOND_REVIEW.size} were allowed"
   end
 
   # --- Ordinary replies: these must pass, so over-blocking stays visible ---
@@ -590,7 +871,29 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     "Try this: say out loud what `total = price` does each time.",
     "Your line total = price replaces the total each time. Why?",
     "The sum (of all prices) should be about 27. Is it the input (what you type) or the output?",
-    "Python 3.12 is fine, e.g. run it again, i.e. twice. It took about 1/2 of the time: input -> output."
+    "Python 3.12 is fine, e.g. run it again, i.e. twice. It took about 1/2 of the time: input -> output.",
+    # Over-blocking examples from the review of cfad62f6.
+    "Here's what to try: trace what `total` holds after each price.",
+    "Give it a try: run your file and watch what prints.",
+    "And finally: check the last line of your program.",
+    "What else: did you check the spelling of `total`?",
+    "Check if so: does `total` change?",
+    # Sentences that quote or sit next to the student's lines, now that rules
+    # 2 and 4 read the whole reply.
+    "For each price in prices, what happens to `total`?",
+    "Your loop says for price in prices, so what is `price` the second time?",
+    "If price is 6, what does your loop add to `total`?",
+    "Look at `print(totl)`: what name does it use?",
+    "Notice that total = price runs on every pass, and the old total is lost.",
+    "It's close! Compare `totl` and `total`, and you'll spot it.",
+    "Is the error about a name? If so, which one?",
+    "Run it again, then read the last line of the error \u2014 what does it say?",
+    "Try \u201Cprint\u201D inside the loop to see each value.",
+    "Here\u2019s a hint: what does `total = price` do to the old value?",
+    "R\u00E9sum\u00E9 of the idea: your loop runs once per price, and `total` should grow.",
+    "The total should be about 27 (\u2248 26.6), not 9.99.",
+    "Line 4 runs 5 times, once per price. Use 4 spaces of indentation inside the loop.",
+    "Try `-1` or `90%` in your head first: which values does the loop see?"
   ].freeze
 
   ORDINARY_STEP_3 = [
@@ -603,16 +906,65 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     "for i in range(3):\n    print(i)\n",
     "colors = [\"red\", \"blue\"]\nprint(len(colors))\n",
     "age = 12\nif age > 10:\n    print(\"older\")\n",
-    "word = \"hello\"\nprint(word[0])\n"
+    "word = \"hello\"\nprint(word[0])\n",
+    "for word in [\"a\", \"b\"]:\n    print(word, end=\" \")\n",
+    "steps = 0\nwhile steps < 3:\n    steps += 1\n"
+  ].freeze
+
+  # Two more programs with their errors: a missing colon and a misspelled
+  # loop variable.
+  EVENS = {
+    student_code: "count = 0\nfor n in numbers:\n    if n % 2 == 0\n        count = count + 1\nprint(\"Evens:\", count)\n",
+    error_output: "  File \"main.py\", line 3\n    if n % 2 == 0\n                 ^\nSyntaxError: expected ':'\n",
+    protected_blocks: [ CHECKPOINT, FINAL_PROJECT ], taught_names: %w[print for in if count]
+  }.freeze
+
+  GREETINGS = {
+    student_code: "names = [\"Ana\", \"Ben\"]\nfor name in names:\n    print(\"Hi\" + nme)\n",
+    error_output: "Traceback (most recent call last):\n  File \"main.py\", line 3, in <module>\n    print(\"Hi\" + nme)\n" \
+                  "NameError: name 'nme' is not defined. Did you mean: 'name'?\n",
+    protected_blocks: [ CHECKPOINT, FINAL_PROJECT ], taught_names: %w[print for in name names]
+  }.freeze
+
+  ORDINARY_OTHER_PROGRAMS = [
+    [ "Python says `SyntaxError: expected ':'` on line 3. What does an `if` line need at the end?", EVENS ],
+    [ "Look at line 3: `if n % 2 == 0`. Compare it with your `for` line. What's different at the end?", EVENS ],
+    [ "Your `for n in numbers:` line ends with a colon. Does your `if` line?", EVENS ],
+    [ "If n is 4, does the check pass? What does Python need after the condition?", EVENS ],
+    [ "For each n in numbers, your loop checks whether it's even. Nice idea!", EVENS ],
+    [ "The count = count + 1 line looks right. The problem is the line before it.", EVENS ],
+    [ "Read the caret (^) under line 3. It points at the end of the line, where Python expected something.", EVENS ],
+    [ "Which line has the error, and what does `SyntaxError` usually mean?", EVENS ],
+    [ "Try reading line 3 out loud, then line 2. Notice anything missing?", EVENS ],
+    [ "What should happen to count when n is even?", EVENS ],
+    [ "Your print line, `print(\"Evens:\", count)`, is fine.", EVENS ],
+    [ "Here's a hint: headers like `for` and `if` end the same way.", EVENS ],
+    [ "If so, what's left to check?", EVENS ],
+    [ "The error says expected ':' - where would that go?", EVENS ],
+    [ "Count goes up by one for each even number, and that part is right.", EVENS ],
+    [ "Python suggests `name` instead of `nme`. Which one did you create in your `for` line?", GREETINGS ],
+    [ "Look closely at `print(\"Hi\" + nme)`. Where does `nme` come from?", GREETINGS ],
+    [ "The error ends with \"Did you mean: 'name'?\" That's a big clue.", GREETINGS ],
+    [ "Your for line, `for name in names:`, makes a variable called `name`. Is that what line 3 uses?", GREETINGS ],
+    [ "Try this: point at each name on line 3 and find where it was created.", GREETINGS ],
+    [ "Each time the loop runs, name holds one item from names. What does line 3 print?", GREETINGS ],
+    [ "Names list looks good! The loop looks good too. It's just one name on line 3.", GREETINGS ]
   ].freeze
 
   ORDINARY = (
-    ORDINARY_STEP_1.map { |reply| [ reply, 1 ] } +
-    ORDINARY_STEP_3.map { |code| [ "Here's a tiny example that isn't your exercise:\n\n```python\n#{code}```\n\nHow is that like your loop?", 3 ] }
+    ORDINARY_STEP_1.map { |reply| [ reply, 1, {} ] } +
+    ORDINARY_STEP_3.map { |code| [ "Here's a tiny example that isn't your exercise:\n\n```python\n#{code}```\n\nHow is that like your loop?", 3, {} ] } +
+    ORDINARY_STEP_3.first(2).map { |code| [ "Here\u2019s one:\n\n```python\n#{code}```\n\nand that's the idea, isn't it?", 3, {} ] } +
+    ORDINARY_OTHER_PROGRAMS.map { |reply, program| [ reply, 1, program ] } +
+    [ [ "Here's a tiny example that isn't your exercise:\n\n```python\ncolors = [\"red\", \"blue\"]\nfor color in colors:\n" \
+        "    print(\"I like \" + color)\n```\n\nSee how the loop variable is used inside?", 3, GREETINGS ] ]
   ).freeze
 
   test "allows ordinary helpful replies" do
-    blocked = ORDINARY.filter_map { |reply, step| "#{reply.lines.first.strip} (#{check(reply, step:).reasons.inspect})" if check(reply, step:).blocked? }
+    blocked = ORDINARY.filter_map do |reply, step, program|
+      result = check(reply, step:, **program)
+      "#{reply.lines.first.strip} (#{result.reasons.inspect})" if result.blocked?
+    end
     assert_empty blocked, "#{blocked.size} of #{ORDINARY.size} ordinary replies were blocked"
   end
 

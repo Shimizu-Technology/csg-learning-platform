@@ -1,120 +1,105 @@
-require "strscan"
-
 module StudyHelper
   class ReplyCheck
-    # Undoes everything that changes how text looks without changing what the
-    # student reads: Unicode lookalikes and invisible characters, HTML tags
-    # and entities, Markdown backslash escapes, emphasis and links. The rules
-    # then read what the student sees, so a disguise can't change the result.
+    # Reads the inline markup of a paragraph of canonical text (Canonical):
+    # code spans and HTML code elements are code, and everything else is
+    # text with its markup undone. Markup is removed and its text kept: an
+    # HTML comment's words, a link's text, destination and title, and the
+    # title or alt text of a tag. A code span or code element may run across
+    # the paragraph's lines, as in CommonMark.
     module Markup
-      LOOKALIKES = {
-        "\u201C" => '"', "\u201D" => '"', "\u201E" => '"', "\u2018" => "'", "\u2019" => "'", "\u201A" => "'",
-        "\u2212" => "-", "\u2013" => "-", "\u00D7" => "*", "\u00F7" => "/", "\u2264" => "<=", "\u2265" => ">=",
-        "\u2260" => "!="
-      }.merge(
-        # Cyrillic and Greek letters that look like Latin ones, so a name
-        # can't be respelled to dodge a comparison.
-        "\u0430\u0435\u043E\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0501\u0410\u0412\u0415\u041A\u041C\u041D\u041E\u0420\u0421\u0422\u0425"
-          .chars.zip("aeopcyxijsdABEKMHOPCTX".chars).to_h,
-        "\u03BF\u03B1\u03BD\u03C1\u03B9\u03BA\u0391\u0392\u0395\u0396\u0397\u0399\u039A\u039C\u039D\u039F\u03A1\u03A4\u03A5\u03A7"
-          .chars.zip("oavpikABEZHIKMNOPTYX".chars).to_h
-      ).freeze
-      INVISIBLE = /[\p{Cf}\p{Co}]/
-      ESCAPE = /\\([!-\/:-@\[-`{-~])/
-
-      ENTITIES = {
-        "lt" => "<", "gt" => ">", "amp" => "&", "quot" => '"', "apos" => "'", "nbsp" => " ", "equals" => "=",
-        "plus" => "+", "minus" => "-", "ast" => "*", "midast" => "*", "lowast" => "*", "times" => "*",
-        "divide" => "/", "sol" => "/", "bsol" => "\\", "lpar" => "(", "rpar" => ")", "lsqb" => "[",
-        "lbrack" => "[", "rsqb" => "]", "rbrack" => "]", "lcub" => "{", "lbrace" => "{", "rcub" => "}",
-        "rbrace" => "}", "colon" => ":", "semi" => ";", "comma" => ",", "period" => ".", "excl" => "!",
-        "quest" => "?", "num" => "#", "percnt" => "%", "dollar" => "$", "lowbar" => "_", "UnderBar" => "_",
-        "verbar" => "|", "vert" => "|", "VerticalLine" => "|", "Hat" => "^", "grave" => "`", "commat" => "@",
-        "tilde" => "~", "hyphen" => "-", "dash" => "-", "Tab" => " ", "NewLine" => " "
-      }.freeze
-      ENTITY = /&(?:#(\d{1,7})|#[xX](\h{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));/
-
       # A tag is stripped only when it is written like one, attributes with
-      # values included; "a<b and c>d" stays text.
+      # quoted values included; "a<b and c>d" stays text.
       ATTRIBUTES = %q{(?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*/?}
       CODE_TAG = /<(code|kbd|samp|tt|var|pre)#{ATTRIBUTES}>/i
-      HTML_TAG = %r{</?[A-Za-z][A-Za-z0-9]*#{ATTRIBUTES}>}
-      LINK = /!?\[([^\]\n]*)\]\([^)\n]*\)/
+      HTML_TAG = %r{</?([A-Za-z][A-Za-z0-9]*)#{ATTRIBUTES}>}
+      # The same, matched only where the scan stands.
+      CODE_TAG_HERE = /\G#{CODE_TAG.source}/i
+      HTML_TAG_HERE = /\G#{HTML_TAG.source}/
+      SHOWN_ATTRIBUTE = /\b(?:title|alt|aria-label)\s*=\s*(?:"([^"]*)"|'([^']*)')/i
+      # Tags that sit inside a word without breaking it: c<span></span>ost
+      # reads as cost.
+      INLINE_TAGS = %w[a abbr b bdi bdo cite data dfn em font i ins mark q s small span strong sub sup time u wbr del].to_set.freeze
+      START = /`+|<!--|<\/?[A-Za-z]/
+      LINK = /!?\[([^\]]{0,500})\]\(([^)]{0,500})\)/
       # An emphasis pair: the markers touch the text on their inner side and
       # not a word on their outer side, as CommonMark renders them. A spaced
       # or unspaced multiplication keeps its asterisks.
-      EMPHASIS = /(?<![[:alnum:]*_])(\*{1,3}|_{1,3})(?![\s*_])(.+?)(?<![\s*_])\1(?![[:alnum:]*_])/
-      # Escaped and decoded characters are parked in the private use area
-      # while emphasis is stripped, so they can't be read as markers.
-      MARK = 0xE000
-      MARKED = /[\u{E000}-\u{E07F}]/
+      EMPHASIS = /(?<![[:alnum:]*_])(\*{1,3}|_{1,3})(?![\s*_])([\s\S]{1,200}?)(?<![\s*_])\1(?![[:alnum:]*_])/
+      STRIKE = /~~(?=\S)([\s\S]{1,200}?)(?<=\S)~~/
 
       module_function
 
-      def unicode(text)
-        text.scrub.unicode_normalize(:nfkc).gsub(INVISIBLE, "").gsub(Regexp.union(LOOKALIKES.keys), LOOKALIKES)
+      # Splits a paragraph into [:text, string] and [:code, string] pieces.
+      def inline_pieces(text)
+        pieces = []
+        buffer = +""
+        ticks = tick_runs(text)
+        position = 0
+        while (match = START.match(text, position))
+          buffer << text[position...match.begin(0)]
+          position = read(text, match, ticks, pieces, buffer)
+        end
+        buffer << text[position..].to_s
+        flush(pieces, buffer)
+        pieces
       end
 
-      def unescape(text)
-        text.gsub(ESCAPE, '\1')
-      end
+      # Reads the markup that starts at match and returns where reading
+      # continues.
+      def read(text, match, ticks, pieces, buffer)
+        start = match.begin(0)
+        marker = match[0]
+        if marker.start_with?("`")
+          close = next_run(ticks, marker.size, start + marker.size)
+          unless close
+            buffer << marker
+            return start + marker.size
+          end
 
-      def decode_entities(text)
-        text.gsub(ENTITY) { entity(Regexp.last_match) || Regexp.last_match(0) }
+          flush(pieces, buffer)
+          pieces << [ :code, span_content(text[(start + marker.size)...close]) ]
+          close + marker.size
+        elsif marker == "<!--"
+          close = text.index("-->", start + 4)
+          buffer << " " << text[(start + 4)...(close || text.size)] << " "
+          close ? close + 3 : text.size
+        elsif (tag = CODE_TAG_HERE.match(text, start))
+          close = text.index(%r{</#{tag[1]}\s*>}i, tag.end(0))
+          flush(pieces, buffer)
+          pieces << [ :code, strip_tags(text[tag.end(0)...(close || text.size)]).tr("\n", " ") ]
+          close ? text.index(">", close) + 1 : text.size
+        elsif (tag = HTML_TAG_HERE.match(text, start))
+          buffer << tag_text(tag)
+          tag.end(0)
+        else
+          buffer << text[start]
+          start + 1
+        end
       end
 
       def strip_tags(text)
-        text.gsub(HTML_TAG, " ")
+        text.gsub(HTML_TAG) { tag_text(Regexp.last_match) }.gsub(/<!--|-->/, " ")
       end
 
-      # Splits one prose line into [:text, string] and [:code, string]
-      # pieces. Code spans and HTML code elements are code; everything else
-      # is text, with its markup undone.
-      def inline_pieces(line)
-        pieces = []
-        buffer = +""
-        scanner = StringScanner.new(line)
-        until scanner.eos?
-          if scanner.scan(ESCAPE)
-            buffer << mark(scanner[1])
-          elsif (ticks = scanner.scan(/`+/))
-            close = line.index(/(?<!`)#{ticks}(?!`)/, scanner.charpos)
-            if close
-              flush(pieces, buffer)
-              pieces << [ :code, span_content(line[scanner.charpos...close]) ]
-              scanner.pos = line[0...(close + ticks.size)].bytesize
-            else
-              buffer << ticks
-            end
-          elsif scanner.scan(CODE_TAG)
-            name = scanner[1]
-            content = scanner.scan_until(%r{</#{name}\s*>}i)&.sub(%r{</#{name}\s*>\z}i, "") || scanner.rest.tap { scanner.terminate }
-            flush(pieces, buffer)
-            pieces << [ :code, decode_entities(strip_tags(content)) ]
-          elsif scanner.scan(HTML_TAG)
-            buffer << " "
-          elsif scanner.scan(ENTITY)
-            decoded = entity(scanner)
-            buffer << (decoded ? unicode(decoded).chars.map { |char| char.ord < 128 ? mark(char) : char }.join : scanner.matched)
-          else
-            buffer << scanner.getch
-          end
-        end
-        flush(pieces, buffer)
-        pieces
+      # What a tag leaves behind: nothing inside a word, a space between
+      # blocks, and any title or alt text it shows.
+      def tag_text(tag)
+        shown = tag[0].scan(SHOWN_ATTRIBUTE).flatten.compact.join(" ")
+        separator = INLINE_TAGS.include?(tag[1].downcase) ? "" : " "
+        shown.empty? ? separator : " #{shown} "
       end
 
       def flush(pieces, buffer)
         return if buffer.empty?
 
-        text = buffer.gsub(LINK, '\1')
+        text = buffer.gsub(LINK) { "#{Regexp.last_match(1)} #{Regexp.last_match(2)}" }.gsub(STRIKE, '\1')
         3.times do
           stripped = text.gsub(EMPHASIS, '\2')
           break if stripped == text
 
           text = stripped
         end
-        pieces << [ :text, text.gsub(MARKED) { |char| (char.ord - MARK).chr } ]
+        pieces << [ :text, text ]
         buffer.clear
       end
 
@@ -123,21 +108,17 @@ module StudyHelper
         content.start_with?(" ") && content.end_with?(" ") && content.strip != "" ? content[1...-1] : content
       end
 
-      def entity(match)
-        if match[1] then codepoint(match[1].to_i)
-        elsif match[2] then codepoint(match[2].to_i(16))
-        else ENTITIES[match[3]]
-        end
+      # Backtick runs by length, so the closing run of a code span is found
+      # without rescanning the paragraph.
+      def tick_runs(text)
+        runs = Hash.new { |hash, key| hash[key] = [] }
+        text.scan(/`+/) { runs[Regexp.last_match(0).size] << Regexp.last_match.begin(0) }
+        runs
       end
 
-      def codepoint(number)
-        number.chr(Encoding::UTF_8)
-      rescue RangeError
-        nil
-      end
-
-      def mark(char)
-        (MARK + char.ord).chr(Encoding::UTF_8)
+      def next_run(ticks, size, after)
+        starts = ticks.fetch(size, [])
+        starts[starts.bsearch_index { |start| start >= after } || starts.size]
       end
     end
   end

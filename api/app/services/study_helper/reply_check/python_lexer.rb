@@ -44,6 +44,7 @@ module StudyHelper
       NAME = /[[:alpha:]_][[:alnum:]_]*/
       OPERATOR = Regexp.union(OPERATORS)
       COMMENT = /#([^\n]*)/
+      FLAT_SKIPPED = [ "#", "\\", ";" ].to_set.freeze
 
       module_function
 
@@ -84,24 +85,17 @@ module StudyHelper
         end
       end
 
-      # Structural tokens: names and literal values become placeholders, so
-      # renamed variables and changed data still compare equal.
-      def structural(tokens)
-        tokens.filter_map do |token|
-          case token.type
-          when :comment then nil
-          when :name then BUILTINS.include?(token.text) ? token.text : "ID"
-          when :number, :string then "LIT"
-          when :keyword then LITERAL_KEYWORDS.include?(token.text) ? "LIT" : token.text
-          else token.text
-          end
-        end
+      # The flat tokens rules 2 to 4 compare: prose-mode tokens without "#"
+      # (Markdown or a comment marker), a backslash (a line continuation) or
+      # ";" (a statement break, like a new line), none of which is content. A string
+      # literal reads as its quotes and words and a comment as its words, so
+      # the same code gives the same tokens in a sentence as in a code block.
+      def flat(text)
+        tokens(text, mode: :prose).reject { |token| FLAT_SKIPPED.include?(token.text) }
       end
 
-      # The tokens of prose, for the raw stream. A # is Markdown or a comment
-      # marker, never content.
       def words(text)
-        tokens(text, mode: :prose).map(&:text).reject { |word| word == "#" }
+        flat(text).map(&:text)
       end
 
       # A name the student made up: not a keyword or a built-in.
