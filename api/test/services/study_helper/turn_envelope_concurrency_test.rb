@@ -65,8 +65,8 @@ class StudyHelper::TurnEnvelopeConcurrencyTest < ActiveSupport::TestCase
 
   test "a duplicate request racing on one turn id creates one envelope" do
     turn_id = SecureRandom.uuid
-    statuses = race([ @learners.first ] * 2) do |learner|
-      reserve!(learner: learner, turn_id: turn_id).status
+    statuses = race([ @learners.first.id ] * 2) do |learner_id|
+      reserve!(learner: User.find(learner_id), turn_id: turn_id).status
     end
 
     assert_equal [ :duplicate_turn_envelope, :reserved ], statuses.sort
@@ -76,8 +76,8 @@ class StudyHelper::TurnEnvelopeConcurrencyTest < ActiveSupport::TestCase
 
   test "one claim authorized from two processes is used once" do
     claim = reserve!(learner: @learners.first, turn_id: SecureRandom.uuid).claims.first
-    statuses = race([ claim ] * 2) do |racing_claim|
-      Ai::SpendLedger.authorize_transport!(claim: racing_claim, school: @school, now: @now).status
+    statuses = race([ claim.claim_token ] * 2) do |claim_token|
+      Ai::SpendLedger.authorize_transport!(claim: AiDispatchClaim.find_by!(claim_token: claim_token), school: @school, now: @now).status
     end
 
     assert_equal [ :claim_not_reserved, :dispatched ], statuses.sort
@@ -89,10 +89,12 @@ class StudyHelper::TurnEnvelopeConcurrencyTest < ActiveSupport::TestCase
 
   def race(inputs)
     barrier = Queue.new
+    ready = Queue.new
     results = Queue.new
     inputs.each do |input|
       @threads << Thread.new do
         ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+          ready << true
           barrier.pop
           results << yield(input)
         rescue StandardError => error
@@ -100,6 +102,8 @@ class StudyHelper::TurnEnvelopeConcurrencyTest < ActiveSupport::TestCase
         end
       end
     end
+    # Release the workers only once all of them hold a connection.
+    inputs.size.times { ready.pop(timeout: 10) }
     inputs.size.times { barrier << true }
     inputs.size.times.map { results.pop }
   end

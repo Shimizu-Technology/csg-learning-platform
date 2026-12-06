@@ -30,8 +30,24 @@ module StudyHelper
       )
     end
 
+    # The ledger turns a missing turn id into a random one, which would make a
+    # second envelope for the same turn and leave the claims unfindable by the
+    # turn's exit path. A turn id is the turn row's UUID, nothing else.
+    def normalize_turn_id!(turn_id)
+      unless turn_id.is_a?(String) && Ai::SpendLedger::UUID_FORMAT.match?(turn_id)
+        raise ArgumentError, "turn_id must be the turn's UUID"
+      end
+
+      turn_id.downcase
+    end
+
     def reserve!(turn_id:, school:, learner:, cohort:, prompt_version:, teaching_guide_version:,
                  school_context: nil, now: Time.current)
+      turn_id = normalize_turn_id!(turn_id)
+      # Authorization checks the learner's exclusion only when the claim has a
+      # subject user, so a claim without one would skip it.
+      raise ArgumentError, "learner must be a persisted User" unless learner.is_a?(User) && learner.persisted?
+
       allocation = allocation_microdollars
       Ai::SpendLedger.reserve_turn_envelope!(
         school: school,
@@ -50,7 +66,8 @@ module StudyHelper
     end
 
     def claims_for(turn_envelope_id)
-      AiDispatchClaim.where(feature_key: FEATURE_KEY, turn_envelope_id: turn_envelope_id).order(:allocation_index).to_a
+      AiDispatchClaim.where(feature_key: FEATURE_KEY, turn_envelope_id: normalize_turn_id!(turn_envelope_id))
+        .order(:allocation_index).to_a
     end
 
     # Allocation 2 may run only when allocation 1 of the same envelope is
@@ -58,6 +75,7 @@ module StudyHelper
     # An ambiguous, refused or unbilled first call never leads to a corrective
     # call.
     def allocation_allowed?(claim)
+      return false unless claim.feature_key == FEATURE_KEY
       return true if claim.allocation_index == 1
 
       AiDispatchClaim.where(

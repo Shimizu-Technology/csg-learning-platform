@@ -53,15 +53,15 @@ module StudyHelper
       )
       return outcome(:authorization_refused, error_code: authorization.status) unless authorization.ok?
 
-      response = begin
-        @client.create_message(**@request)
+      begin
+        close_claim!(@client.create_message(**@request))
       rescue StandardError
-        # It can't tell whether the request left, so the full hold stays.
+        # An exception from the client can't tell whether the request left, and
+        # one while closing the claim leaves it dispatched; either way the full
+        # hold stays. A no-op on a claim that already settled or was released.
         Ai::SpendLedger.mark_ambiguous_hold!(claim: @claim)
         raise
       end
-
-      close_claim!(response)
     end
 
     private

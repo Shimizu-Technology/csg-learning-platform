@@ -357,9 +357,113 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     @approval.update!(status: "revoked", revoked_at: Time.current)
     assert_equal :unapproved, reserve!.status
 
-    assert_equal :invalid_turn_envelope_id, reserve!(turn_id: "turn-1").status
     assert_equal 0, AiDispatchClaim.where(school_id: @school.id, status: %w[reserved dispatched]).count
     assert_equal 0, ledger.held_microdollars
+  end
+
+  test "reserve! and the release path refuse a blank or non-UUID turn id before any ledger call" do
+    [ nil, "", "  ", "turn-1", 42, SecureRandom.uuid.delete("-") ].each do |bad_id|
+      assert_raises(ArgumentError, "reserve! accepted #{bad_id.inspect}") { reserve!(turn_id: bad_id) }
+      assert_raises(ArgumentError, "release accepted #{bad_id.inspect}") do
+        StudyHelper::TurnEnvelope.release_reserved_claims!(bad_id)
+      end
+      assert_raises(ArgumentError, "claims_for accepted #{bad_id.inspect}") do
+        StudyHelper::TurnEnvelope.claims_for(bad_id)
+      end
+    end
+
+    # Nothing reached the ledger: no claims, no ledger row, no audit event.
+    assert_equal 0, AiDispatchClaim.where(school_id: @school.id).count
+    assert_equal 0, AiSpendLedger.where(school_id: @school.id).count
+    assert_equal 0, AiAuditEvent.where(school_id: @school.id).count
+
+    # A reserved envelope is still released through its UUID, in any letter case.
+    turn_id = SecureRandom.uuid
+    assert reserve!(turn_id: turn_id.upcase).ok?
+    assert_equal 2, StudyHelper::TurnEnvelope.claims_for(turn_id).size
+    assert_equal [ :released_unsent ] * 2, StudyHelper::TurnEnvelope.release_reserved_claims!(turn_id.upcase).map(&:status)
+    assert_equal 0, ledger.held_microdollars
+  end
+
+  test "reserve! refuses a missing or unpersisted learner before any ledger call" do
+    [ nil, User.new(clerk_id: "clerk_unsaved", email: "unsaved@example.test", role: :student), @learner.id ].each do |bad_learner|
+      assert_raises(ArgumentError, "reserve! accepted #{bad_learner.inspect}") { reserve!(learner: bad_learner) }
+    end
+
+    assert_equal 0, AiDispatchClaim.where(school_id: @school.id).count
+    assert_equal 0, AiSpendLedger.where(school_id: @school.id).count
+    assert_equal 0, AiAuditEvent.where(school_id: @school.id).count
+  end
+
+  test "claim 2 needs claim 1 of its own envelope settled, not any earlier settled turn of the learner" do
+    stub_ok_reply
+
+    # An earlier turn of the same learner settled both calls.
+    earlier_turn = SecureRandom.uuid
+    earlier_one, earlier_two = reserve!(turn_id: earlier_turn).claims
+    assert call_provider(earlier_one).settled?
+    assert call_provider(earlier_two).settled?
+
+    # The new turn's first call is ambiguous.
+    stub_request(:post, ENDPOINT).to_timeout
+    turn_id = SecureRandom.uuid
+    claim_one, claim_two = reserve!(turn_id: turn_id).claims
+    first = call_provider(claim_one, client: Ai::AnthropicClient.new(api_key: "test-prod-key", timeout_seconds: 1))
+    assert_equal "ambiguous_hold", first.claim.status
+
+    corrective = call_provider(claim_two)
+    assert_equal :corrective_not_allowed, corrective.status
+    assert_equal "reserved", corrective.claim.status
+    assert_nil corrective.claim.transmitted_at
+    assert_requested(:post, ENDPOINT, times: 3) # two earlier calls and the timed-out first call, no corrective
+
+    StudyHelper::TurnEnvelope.release_reserved_claims!(turn_id)
+    assert_envelope_closed(turn_id)
+  end
+
+  test "claim 2 is refused while claim 1 is still reserved or dispatched" do
+    stub = stub_ok_reply
+
+    # Claim 1 has not been sent.
+    reserved_turn = SecureRandom.uuid
+    _, claim_two = reserve!(turn_id: reserved_turn).claims
+    refused = call_provider(claim_two)
+    assert_equal :corrective_not_allowed, refused.status
+    assert_equal "reserved", refused.claim.status
+    StudyHelper::TurnEnvelope.release_reserved_claims!(reserved_turn)
+    assert_envelope_closed(reserved_turn)
+
+    # Claim 1 was authorized and is in flight.
+    dispatched_turn = SecureRandom.uuid
+    claim_one, claim_two = reserve!(turn_id: dispatched_turn).claims
+    assert Ai::SpendLedger.authorize_transport!(claim: claim_one, school: @school).ok?
+    assert_equal "dispatched", claim_one.reload.status
+    refused = call_provider(claim_two)
+    assert_equal :corrective_not_allowed, refused.status
+    assert_equal "reserved", refused.claim.status
+
+    assert_not_requested(stub)
+    assert_equal 2 * @w, ledger.held_microdollars # the dispatched envelope still holds both allocations
+  end
+
+  test "allocation_allowed? refuses a claim of another feature" do
+    claim_one, = reserve!.claims
+    claim_one.feature_key = "grading"
+    assert_not StudyHelper::TurnEnvelope.allocation_allowed?(claim_one)
+  end
+
+  test "an exception while closing the claim holds it and re-raises" do
+    turn_id = SecureRandom.uuid
+    claim_one, = reserve!(turn_id: turn_id).claims
+    long_id = "r" * 200
+    response = ok_response.with(provider_request_id: long_id)
+    client = ScriptedClient.new { response }
+
+    assert_raises(ActiveRecord::ActiveRecordError) { call_provider(claim_one, client: client) }
+    assert_equal "ambiguous_hold", claim_one.reload.status
+    StudyHelper::TurnEnvelope.release_reserved_claims!(turn_id)
+    assert_equal @w, ledger.held_microdollars
+    assert_envelope_closed(turn_id)
   end
 
   test "a month change between the two calls reserves and settles each claim against its own month" do
@@ -378,6 +482,7 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     assert_equal "2027-01", claim_two.reload.billing_month
     assert_equal [ 0, USAGE_COST ], ledger_amounts("2026-12")
     assert_equal [ 0, USAGE_COST ], ledger_amounts("2027-01")
+    assert_envelope_closed(turn_id)
 
     # An unused claim 2 releases from the month it was reserved in.
     turn_id = SecureRandom.uuid
@@ -387,6 +492,7 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     assert_equal "2026-12", claim_two.reload.billing_month
     assert_equal [ 0, 2 * USAGE_COST ], ledger_amounts("2026-12")
     assert_equal [ 0, USAGE_COST ], ledger_amounts("2027-01")
+    assert_envelope_closed(turn_id)
 
     # A full new month refuses the move and releases claim 2 from the old month.
     turn_id = SecureRandom.uuid
@@ -425,9 +531,9 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
 
   private
 
-  def reserve!(turn_id: SecureRandom.uuid, now: Time.current)
+  def reserve!(turn_id: SecureRandom.uuid, learner: @learner, now: Time.current)
     StudyHelper::TurnEnvelope.reserve!(
-      turn_id: turn_id, school: @school, learner: @learner, cohort: nil,
+      turn_id: turn_id, school: @school, learner: learner, cohort: nil,
       prompt_version: "helper_v1", teaching_guide_version: "helper_guide_v1", now: now
     )
   end
