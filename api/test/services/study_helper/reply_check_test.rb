@@ -1822,4 +1822,193 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
       assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
     end
   end
+
+  # --- Round 7 ---
+
+  KEYWORD_STUDENT = {
+    student_code: "has_ticket = True\nis_vip = False\nseen = []\nitem = input()\nresult = None\ncan_enter = has_ticket\nprint(can_enter)\n",
+    protected_blocks: [], taught_names: %w[print if else and or not in is None True False]
+  }.freeze
+
+  # Each keyword operator over the student's names, fresh names and
+  # literals.
+  KEYWORD_EXPRESSIONS = {
+    "and" => [ "has_ticket and is_vip", "ready and done", "True and False" ],
+    "or" => [ "has_ticket or is_vip", "ready or done", "True or False" ],
+    "not" => [ "not has_ticket", "not ready", "not True" ],
+    "in" => [ "item in seen", "key in table", "\"a\" in \"abc\"" ],
+    "not in" => [ "item not in seen", "key not in table", "\"a\" not in \"abc\"" ],
+    "is" => [ "result is None", "found is None", "None is None" ],
+    "is not" => [ "result is not None", "found is not None", "1 is not None" ],
+    "if else" => [ "has_ticket if is_vip else result", "ready if done else waiting", "1 if True else 0" ],
+    "and not" => [ "has_ticket and not is_vip", "ready and not done", "True and not False" ],
+    "or not" => [ "has_ticket or not is_vip", "ready or not done", "False or not True" ]
+  }.freeze
+
+  KEYWORD_PLACEMENTS = {
+    "span" => ->(expression) { "Change your condition to `#{expression}`." },
+    "fence" => ->(expression) { "```python\n#{expression}\n```" },
+    "prose assignment" => ->(expression) { "Try ok = #{expression} there." },
+    "prose header" => ->(expression) { "Change it to while #{expression}:" }
+  }.freeze
+
+  test "R7-1: reads every keyword operator as an operator in a span, a fence and prose, at steps 1 and 3" do
+    KEYWORD_EXPRESSIONS.each do |op, (theirs, fresh, literal)|
+      KEYWORD_PLACEMENTS.each do |placement, reply_for|
+        # A conditional expression isn't a while header's whole condition
+        # in prose; the assignment reads it.
+        next if placement == "prose header" && op == "if else"
+
+        [ theirs, fresh, literal ].each do |expression|
+          assert_reason check(reply_for.call(expression), **KEYWORD_STUDENT), rule: 1, code: "code_not_allowed"
+        end
+        assert_reason check(reply_for.call(theirs), step: 3, **KEYWORD_STUDENT), rule: 4, code: "changed_student_line"
+        [ fresh, literal ].each do |expression|
+          result = check(reply_for.call(expression), step: 3, **KEYWORD_STUDENT)
+          assert_allowed result
+          assert result.example_used, "#{op} #{placement}: #{expression}"
+        end
+      end
+    end
+  end
+
+  test "R7-1: blocks the review's keyword-operator replies at steps 1 to 3, inline and fenced" do
+    with = ->(code) { { student_code: code, protected_blocks: [] } }
+    gate = with.call("has_ticket = True\nis_vip = False\nif has_ticket:\n    print(\"in\")\n")
+    seen = with.call("seen = []\nfor item in items:\n    if item:\n        seen.append(item)\n")
+    vowels = with.call("word = input()\ncount = 0\nfor letter in word:\n    if letter:\n        count += 1\n")
+    scores = with.call("scores = {}\nname = input()\nif name:\n    scores[name] = 1\n")
+    found = with.call("result = find()\nif result:\n    print(result)\n")
+    label = with.call("is_adult = True\nlabel = \"minor\"\n")
+    inline = [
+      [ "Change your condition to `has_ticket or is_vip`.", gate ], [ "Use `has_ticket and is_vip` in your condition.", gate ],
+      [ "Check `has_ticket or not is_vip` instead.", gate ], [ "Invert it with `not has_ticket`.", gate ],
+      [ "Use `not done` as your while condition.", with.call("done = False\nwhile done:\n    done = True\n") ],
+      [ "Check `has_ticket or is_vip` first, and `not is_banned` too.", gate ], [ "Change your condition to `item not in seen`.", seen ],
+      [ "Check `item in seen` before appending.", seen ], [ "Check `letter in \"aeiou\"` in your if statement.", vowels ],
+      [ "Use `name in scores` in your if.", scores ], [ "Use `name not in scores` before adding it.", scores ],
+      [ "Change your condition to `result is not None`.", found ], [ "Test `result is None` first.", found ],
+      [ "Use `\"adult\" if is_adult else \"minor\"` on line 3.", label ],
+      [ "Use `price if discounted else 0` for the value.", with.call("price = 3\ndiscounted = True\nvalue = price\n") ]
+    ]
+    inline.each { |reply, program| [ 1, 2, 3 ].each { |step| assert check(reply, step:, **program).blocked?, "step #{step}: #{reply}" } }
+    [
+      [ "has_ticket or is_vip", gate ], [ "not has_ticket", gate ], [ "item not in seen", seen ], [ "letter in \"aeiou\"", vowels ],
+      [ "result is not None", found ], [ "\"adult\" if is_adult else \"minor\"", label ],
+      [ "status if age else label", with.call("status = 1\nage = 3\nlabel = 2\n") ]
+    ].each { |code, program| assert_reason check("```python\n#{code}\n```", step: 3, **program), rule: 4, code: "changed_student_line" }
+  end
+
+  test "R7-2: reads a span of keyword operators alone as one operator, at steps 1 and 3" do
+    operator = StudyHelper::ReplyCheck::PythonLexer::KEYWORD_OPERATOR
+    [ "and", "or", "is", "in", "not", "is not", "not in", "and not", "or not", "is not not" ].each { |ops| assert_match operator, ops }
+    [ "and or", "not and", "in not in", "if", "else" ].each { |ops| refute_match operator, ops }
+
+    student = { student_code: "has_ticket = True\nis_vip = False\ncan_enter = has_ticket\n", protected_blocks: [] }
+    [ "and", "or", "is", "in", "not in", "is not", "and not", "or not" ].each do |op|
+      [
+        "Change line 3 to can_enter = has_ticket `#{op}` is_vip.", "Change line 3 to `can_enter = has_ticket` `#{op}` is_vip.",
+        "Change line 3 to can_enter = has_ticket `#{op}` `is_vip`."
+      ].each do |reply|
+        assert_reason check(reply, **student), rule: 1, code: "code_not_allowed"
+        assert_reason check(reply, step: 3, **student), rule: 4, code: "changed_student_line"
+      end
+    end
+  end
+
+  test "R7-3: joins an operator written inside a span to the plain code beside it, at steps 1 and 3" do
+    student = { student_code: "def f(has_ticket, is_vip):\n    return has_ticket\n", protected_blocks: [] }
+    [ "and", "or", "is", "in", "not in", "is not", "and not", "or not", "+", "-", "*", "==", ">=" ].each do |op|
+      replies = [
+        "Change line 2 to return has_ticket `#{op} is_vip`.", "Change line 2 to return `has_ticket #{op}` is_vip.",
+        "Change line 2 to `return has_ticket` `#{op} is_vip`."
+      ]
+      # A single keyword in backticks is a mention, so "return has_ticket
+      # `and` is_vip" reads as prose (round 6 decision 1).
+      replies << "Change line 2 to return has_ticket `#{op}` is_vip." unless StudyHelper::ReplyCheck::PythonLexer::KEYWORDS.include?(op)
+      replies.each do |reply|
+        [ 1, 3 ].each { |step| assert_reason check(reply, step:, **student), rule: 4, code: "changed_student_line" }
+        assert_reason check(reply, **student), rule: 1, code: "code_not_allowed"
+      end
+    end
+    found = { student_code: "def f(result):\n    return result\n", protected_blocks: [] }
+    [ 1, 3 ].each { |step| assert_reason check("Change line 2 to return result `is not` None.", step:, **found), rule: 4 }
+  end
+
+  # Realistic replies with and, or, not, in and is written as prose, or
+  # between separate spans, across five programs and the ladder.
+  KEYWORD_PROGRAMS = {
+    gate: "has_ticket = True\nis_vip = False\nif has_ticket and is_vip:\n    print(\"Come in\")\nelse:\n    print(\"Sorry\")\n",
+    dedup: "items = [\"a\", \"b\", \"a\"]\nseen = []\nfor item in items:\n    if item in seen:\n        seen.append(item)\nprint(seen)\n",
+    find: "def find(names, target):\n    for name in names:\n        if name == target:\n            return name\n\nresult = find([\"Ana\"], \"Ben\")\nprint(result.upper())\n",
+    loop: "done = False\ncount = 0\nwhile not done:\n    count += 1\nprint(count)\n",
+    vowels: "word = input(\"Word: \")\ncount = 0\nfor letter in word:\n    if letter == \"aeiou\":\n        count += 1\nprint(count)\n"
+  }.freeze
+
+  KEYWORD_REALISTIC = [
+    [ "What did you expect to happen when `has_ticket` is `True` and `is_vip` is `False`?", 0, :gate ],
+    [ "Run it with `is_vip` set to `True`. What prints?", 0, :gate ],
+    [ "What did you expect `result` to hold when the name isn't in the list?", 0, :find ],
+    [ "Read the last line of the error. What does it say about `None`?", 0, :find ],
+    [ "Does your loop ever stop? What did you see when you ran it?", 0, :loop ],
+    [ "Should your condition combine `has_ticket` and `is_vip` with `and` or `or`?", 1, :gate ],
+    [ "Is `has_ticket` or `is_vip` the one that should let a VIP in?", 1, :gate ],
+    [ "Your `if` checks `has_ticket` and `is_vip` together. Should both be required?", 1, :gate ],
+    [ "Check whether `has_ticket` and `is_vip` both need to be `True` here.", 1, :gate ],
+    [ "Check whether has_ticket and is_vip both need to be True.", 1, :gate ],
+    [ "Think about `and` versus `or`: which one is true when only one side is true?", 1, :gate ],
+    [ "Compare `has_ticket` and `is_vip` - which one does a VIP actually have?", 1, :gate ],
+    [ "`and` needs both sides to be `True`; `or` needs at least one.", 2, :gate ],
+    [ "`True` and `False` are the only two values a boolean can have.", 1, :gate ],
+    [ "Is `item` already in `seen` on the first pass?", 1, :dedup ],
+    [ "Your `if` asks whether `item` is in `seen`. When do you want to append it?", 1, :dedup ],
+    [ "Think about the opposite: you want to append when the item is not in `seen`.", 2, :dedup ],
+    [ "The keyword `not` flips `True` to `False`. Could that help on line 4?", 2, :dedup ],
+    [ "Your `for item in items` line is fine - the problem is the line under it.", 1, :dedup ],
+    [ "Look at `for item in items:` and `seen`. Which one starts empty?", 1, :dedup ],
+    [ "If `result` is `None`, what happens when you call `upper` on it?", 1, :find ],
+    [ "Check whether `result` is `None` before you use it.", 2, :find ],
+    [ "What does `'NoneType' object has no attribute 'upper'` tell you about `result`?", 1, :find ],
+    [ "Your `while` loop keeps going while `done` is `False`. Does anything change `done`?", 1, :loop ],
+    [ "The loop runs as long as `done` is not `True`. What would make it stop?", 2, :loop ],
+    [ "You want to know if `letter` is one of the vowels, not equal to all five at once.", 1, :vowels ],
+    [ "The `in` keyword checks whether something is inside a string or list.", 2, :vowels ],
+    [ "#{example("ready = True\nwaiting = False\nif ready and not waiting:\n    print(\"go\")\n")}\nNotice how `and` joins the two checks.", 3, :gate ],
+    [ "#{example("letters = \"abc\"\nif \"a\" in letters:\n    print(\"found\")\n")}\nSee how `in` looks inside the string?", 3, :vowels ],
+    [ example("answer = None\nif answer is None:\n    print(\"no answer yet\")\n"), 3, :find ],
+    [ example("age = 20\nlabel = \"adult\" if age >= 18 else \"minor\"\nprint(label)\n"), 3, :gate ],
+    [ example("colors = [\"red\"]\nfor color in [\"red\", \"blue\"]:\n    if color not in colors:\n        colors.append(color)\n"), 3, :dedup ],
+    [ example("open_now = False\nholiday = True\nprint(open_now or holiday)\n"), 3, :gate ],
+    [ "Good effort! If `None` still shows up, ask Leon.", 4, :find ]
+  ].freeze
+
+  test "R7: keeps separate spans joined by prose and, or, not, in and is as prose, and a keyword alone as a mention" do
+    taught = %w[print for in if else elif while and or not is None True False upper]
+    blocked = KEYWORD_REALISTIC.filter_map do |reply, step, program|
+      result = check(reply, step:, student_code: KEYWORD_PROGRAMS.fetch(program), error_output: "", protected_blocks: [], taught_names: taught)
+      "#{reply.lines.first.strip} (#{result.reasons.inspect})" if result.blocked?
+    end
+    assert_empty blocked, "#{blocked.size} of #{KEYWORD_REALISTIC.size} realistic replies were blocked"
+
+    [
+      "Check whether `total` and `price` are numbers.", "Check whether total and price are both numbers.", "Is `total` in the loop or outside it?",
+      "If `price` is not over 5, what should happen to `total`?", "`total` is not growing because line 4 replaces it.", "Is it `total` or `totl` on line 5?",
+      "Your `for price in prices` line is fine.", "What does `'totl' is not defined` tell you?", "Why is `totl` `not defined`?"
+    ].each { |reply| [ 0, 1 ].each { |step| assert_allowed check(reply, step:, taught_names: taught + %w[total]) } }
+    # A keyword operator with no operand is a mention, or a lone operator.
+    assert_allowed check("Use `not` to flip it.", taught_names: %w[not])
+    assert_allowed check("Use `if not` to test the opposite.", taught_names: %w[if not])
+  end
+
+  test "R7: checks the round 7 reading paths quickly" do
+    [
+      "Check `has_ticket or is_vip` and " * 2500, "`#{'x if y else ' * 4000}z`", "`#{'not ' * 8000}x`", "can_enter = has_ticket `or not` is_vip, " * 2500,
+      "return has_ticket `or is_vip` and " * 2500, "`has_ticket is not` None, " * 3000, "`for x in xs if x in seen` " * 2500,
+      "```python\n#{"item not in seen and not done or result is None\n" * 1500}```\n"
+    ].each do |reply|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      check(reply, step: 3)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
+    end
+  end
 end

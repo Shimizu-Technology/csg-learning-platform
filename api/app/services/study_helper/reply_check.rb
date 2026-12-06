@@ -67,7 +67,7 @@ module StudyHelper
   # visible text with the Stuck? boxes removed. Code a student types into a
   # chat message is not exempt, so it isn't an input here.
   class ReplyCheck
-    VERSION = "5".freeze
+    VERSION = "6".freeze
 
     RAW_RUN = 12
     STRUCTURAL_RUN = 16
@@ -87,9 +87,10 @@ module StudyHelper
     # shape alone.
     STRUCTURAL_SIGNALS = 2
     # Rule 3 counts a statement on the raw form when it has this many tokens
-    # and an operator (total += price, print(f"...")) or is a header, and on
-    # the structural form when it has this many tokens and isn't a bare
-    # header like "for ID in ID :", which every loop shares.
+    # and an operator (total += price, print(f"..."), a keyword operator
+    # such as "found or done") or is a header, and on the structural form
+    # when it has this many tokens and isn't a bare header like "for ID in
+    # ID :", which every loop shares.
     DISTINCTIVE_RAW_MIN = 3
     DISTINCTIVE_STRUCTURAL_MIN = 5
     PUNCTUATION = %w[, . ; :].to_set.freeze
@@ -375,11 +376,12 @@ module StudyHelper
 
     def raw_distinctive?(tokens)
       tokens.size >= DISTINCTIVE_RAW_MIN &&
-        (tokens.any? { |token| token.type == :op && !PUNCTUATION.include?(token.text) } || (header?(tokens) && tokens.last.text == ":"))
+        (tokens.any? { |token| token.type == :op && !PUNCTUATION.include?(token.text) } || PythonLexer.keyword_operator?(tokens) ||
+         (header?(tokens) && tokens.last.text == ":"))
     end
 
     def structural_distinctive?(tokens)
-      bare_header = header?(tokens) && tokens.all? { |token| token.type != :op || %w[: ,].include?(token.text) }
+      bare_header = header?(tokens) && tokens.all? { |token| token.type != :op || %w[: ,].include?(token.text) } && !PythonLexer.keyword_operator?(tokens)
       Structural.form(tokens).size >= DISTINCTIVE_STRUCTURAL_MIN && !bare_header
     end
 

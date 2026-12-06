@@ -168,11 +168,12 @@ module StudyHelper
         end
       end
 
-      # More than a name or an attribute: an operator, a call or subscript,
-      # or a statement keyword such as return or for.
+      # More than a name or an attribute: an operator (a keyword operator
+      # too: "has_ticket or is_vip", "not done"), a call or subscript, or a
+      # statement keyword such as return or for.
       def code_statement?(tokens)
         tokens.size >= 2 &&
-          (tokens.any? { |token| token.type == :op && !%w[. ,].include?(token.text) } ||
+          (tokens.any? { |token| token.type == :op && !%w[. ,].include?(token.text) } || PythonLexer.keyword_operator?(tokens) ||
            Statements::SIMPLE.include?(tokens.first.text) || PythonLexer::BLOCK_HEADERS.include?(tokens.first.text))
       end
 

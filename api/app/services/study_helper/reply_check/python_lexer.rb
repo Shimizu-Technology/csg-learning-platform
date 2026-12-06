@@ -38,6 +38,17 @@ module StudyHelper
 
       AUGMENTED = %w[**= //= >>= <<= += -= *= /= %= &= |= ^= @=].to_set.freeze
 
+      # The keyword operators, which every reading of code shares: the
+      # binary ones ("is not" and "not in" are "is" and "in" with a "not"),
+      # the unary "not", and "if" and "else" in a conditional expression.
+      # Any run of them with no operand between ("is not", "not in", "and
+      # not", "or not") is one operator (KEYWORD_OPERATOR), and the binary
+      # ones with "if" and "else" join two operands (KEYWORD_JOINERS).
+      KEYWORD_BINARY = %w[and or in is].to_set.freeze
+      KEYWORD_OPERATOR = /\A(?:(?:and|or|is|in|not in)(?: not)*|not(?: not)*)\z/
+      KEYWORD_JOINERS = (KEYWORD_BINARY | %w[if else]).freeze
+      UNARY_SIGNS = %w[- + ~].to_set.freeze
+
       # Statement headers: those that take a condition, those that are one
       # keyword and a colon, and every header that opens a block.
       CONDITION_HEADERS = %w[if elif while].to_set.freeze
@@ -138,6 +149,64 @@ module StudyHelper
 
       def letter?(token)
         token.text.size == 1 && token.text.match?(/[[:alnum:]_]/)
+      end
+
+      # The index of the last token of the keyword operator at index ("is
+      # not" and "not in" are one), or nil. words: the operators to read,
+      # KEYWORD_BINARY or KEYWORD_JOINERS.
+      def keyword_operator_end(tokens, index, words = KEYWORD_BINARY)
+        text = keyword_at(tokens, index) or return
+        if words.include?(text)
+          text == "is" && keyword_at(tokens, index + 1) == "not" ? index + 1 : index
+        elsif text == "not" && keyword_at(tokens, index + 1) == "in"
+          index + 1
+        end
+      end
+
+      # Whether the tokens use a keyword operator as one, as a symbol
+      # operator is used: a binary one beside an operand ("has_ticket or
+      # is_vip", "item not in seen", "or is_vip", "result is"), "not"
+      # before one ("not done"), or "if" after one with an "else" later
+      # ('"adult" if is_adult else "minor"'). The "in" of a for header
+      # ("for price in prices") isn't one, and neither is a keyword
+      # operator with no operand ("not", "is not", "if not").
+      def keyword_operator?(tokens)
+        last_else = tokens.rindex { |token| token.type == :keyword && token.text == "else" }
+        for_targets = false
+        tokens.each_index.any? do |index|
+          text = keyword_at(tokens, index) or next false
+          last = keyword_operator_end(tokens, index)
+          for_targets = true if text == "for"
+          if last && for_targets && text == "in"
+            for_targets = false
+          elsif last
+            (index.positive? && operand_end?(tokens[index - 1])) || operand_start?(tokens, last + 1)
+          elsif text == "not"
+            operand_start?(tokens, index + 1)
+          elsif text == "if"
+            index.positive? && last_else && last_else > index && operand_end?(tokens[index - 1])
+          end
+        end
+      end
+
+      def keyword_at(tokens, index)
+        token = tokens[index]
+        token.text if token&.type == :keyword
+      end
+
+      # A name, number, literal, string, closing quote or closing bracket.
+      def operand_end?(token)
+        %i[name number string].include?(token.type) || LITERAL_KEYWORDS.include?(token.text) || QUOTES.include?(token.text) ||
+          OPENERS.key?(token.text)
+      end
+
+      # Whether an operand starts at index, past any unary operators ("not
+      # not x", "-1").
+      def operand_start?(tokens, index)
+        index += 1 while tokens[index] && (UNARY_SIGNS.include?(tokens[index].text) || keyword_at(tokens, index) == "not")
+        token = tokens[index] or return false
+        %i[name number string].include?(token.type) || LITERAL_KEYWORDS.include?(token.text) || QUOTES.include?(token.text) ||
+          CLOSERS.key?(token.text) || %w[lambda await].include?(keyword_at(tokens, index))
       end
 
       # A name the student made up: not a keyword or a built-in.

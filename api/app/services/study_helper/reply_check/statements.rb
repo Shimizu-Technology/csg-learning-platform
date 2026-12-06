@@ -20,7 +20,6 @@ module StudyHelper
       WORDS = %w[pass break continue].to_set.freeze
       NAMES = %w[import from global nonlocal].to_set.freeze
       BINARY = %w[+ - * / // % ** @ == != < > <= >= & | ^ << >>].to_set.freeze
-      KEYWORD_BINARY = %w[and or in is].to_set.freeze
       UNARY = %w[- + ~ * **].to_set.freeze
       UNARY_KEYWORDS = %w[not await].to_set.freeze
       # With PythonLexer::AUGMENTED, the assignment operators (#assign?).
@@ -406,7 +405,7 @@ module StudyHelper
           operand_end(op + 1)
         elsif keyword?(op, "if")
           conditional_end(op)
-        elsif (operator = keyword_operator_end(op)) && (following = operand_end(operator + 1)) && !prose?(operator + 1, following)
+        elsif (operator = PythonLexer.keyword_operator_end(tokens, op)) && (following = operand_end(operator + 1)) && !prose?(operator + 1, following)
           following
         end
       end
@@ -422,17 +421,6 @@ module StudyHelper
           condition && keyword?(condition + 1, "else") ? expression_end(condition + 2) : nil
         ensure
           @nesting -= 1
-        end
-      end
-
-      def keyword_operator_end(index)
-        token = tokens[index]
-        return unless token&.type == :keyword
-
-        if KEYWORD_BINARY.include?(token.text)
-          token.text == "is" && keyword?(index + 1, "not") ? index + 1 : index
-        elsif token.text == "not" && keyword?(index + 1, "in")
-          index + 1
         end
       end
 

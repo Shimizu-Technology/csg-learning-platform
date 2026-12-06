@@ -39,7 +39,10 @@ module StudyHelper
     # code, so the same operators join it to what is written beside it.
     # Document says what each span holds (Span): a span holding a statement
     # starts code, and after "and" or "or" starts a statement of its own
-    # ("compare `total = 0` and `total = price`").
+    # ("compare `total = 0` and `total = price`"). An operator written
+    # inside a span is code, so it joins the operands on either side
+    # ("return has_ticket `or is_vip`", "return result `is not` None"),
+    # unless one is a prose word ("Try `or is_vip`").
     #
     # Statement headers count too: "for x in xs:", "if not done:", "else:".
     # A header that is one keyword and a colon, or "if" with a single word
@@ -72,11 +75,9 @@ module StudyHelper
       # "* 0.9". "<" and ">" do only before a number, so "<module>" stays.
       LEADING_CODE = %w[+ *].to_set.freeze
       UNARY = %w[- + ~ not].to_set.freeze
-      KEYWORD_OPERATORS = %w[and or in is if else].to_set.freeze
       POSTFIX_OPENERS = [ "(", "[" ].freeze
       POSTFIX_CLOSERS = [ ")", "]" ].freeze
       LITERAL_OPENERS = [ "[", "{" ].freeze
-      CONDITION_KEYWORDS = %w[and or in is].to_set.freeze
       # Keywords that can't start an expression, so a bracket that opens
       # with one ("the sum (in dollars)") holds words.
       NOT_STARTS = %w[and or in is for if else elif].to_set.freeze
@@ -117,18 +118,20 @@ module StudyHelper
       # functions: the ones the student defines or calls, which make "calc
       # (prices)" a call. lines: the student's lines, each its raw tokens
       # joined with spaces. code_spans: each CODE_SPAN's Span, by the
-      # character where it stands.
-      def self.spans(tokens, text = nil, names: nil, functions: nil, lines: nil, code_spans: nil)
-        new(tokens, text, names, functions, lines, code_spans).spans
+      # character where it stands. span_operators: the characters where an
+      # operator written inside a span starts.
+      def self.spans(tokens, text = nil, names: nil, functions: nil, lines: nil, code_spans: nil, span_operators: nil)
+        new(tokens, text, names, functions, lines, code_spans, span_operators).spans
       end
 
-      def initialize(tokens, text, names, functions, lines, code_spans)
+      def initialize(tokens, text, names, functions, lines, code_spans, span_operators)
         @tokens = tokens
         @text = text
         @names = names || Set.new
         @functions = functions || Set.new
         @lines = lines || Set.new
         @code_spans = code_spans || {}
+        @span_operators = span_operators || Set.new
         @matches = PythonLexer.pair_brackets(tokens)
         @openers = @matches.invert
       end
@@ -236,6 +239,12 @@ module StudyHelper
 
       def span?(index) = tokens[index]&.text == CODE_SPAN
 
+      # An operator written inside a code span, between two operands that
+      # aren't prose words.
+      def written_in_span?(item, left_item, right_item)
+        @span_operators.include?(tokens[item.first].start) && left_item && !prose_operand?(left_item) && !prose_operand?(right_item)
+      end
+
       def own_name?(item)
         item.first == item.last && @names.include?(tokens[item.first].text)
       end
@@ -265,7 +274,7 @@ module StudyHelper
           following = last + 1
           if tokens[following]&.type == :op && OPERATORS.include?(tokens[following].text)
             index = following + 1
-          elsif CONDITION_KEYWORDS.include?(keyword_at(following))
+          elsif PythonLexer::KEYWORD_BINARY.include?(keyword_at(following))
             index = following + 1
             index += 1 if keyword_at(index) == "not"
           elsif keyword_at(following) == "not" && keyword_at(following + 1) == "in"
@@ -327,7 +336,7 @@ module StudyHelper
           if (last = operand_end(index, after_operator: found.last&.kind == :op))
             found << Item.new(kind: :operand, first: index, last:, code: code_operand?(index, last))
             index = last + 1
-          elsif (last = keyword_operator_end(index))
+          elsif (last = PythonLexer.keyword_operator_end(tokens, index, PythonLexer::KEYWORD_JOINERS))
             found << Item.new(kind: :op, first: index, last:, code: false)
             index = last + 1
           else
@@ -337,16 +346,6 @@ module StudyHelper
           end
         end
         found
-      end
-
-      # "and", "or", "in", "is", "is not", "not in", "if" and "else".
-      def keyword_operator_end(index)
-        word = keyword_at(index)
-        if KEYWORD_OPERATORS.include?(word)
-          word == "is" && keyword_at(index + 1) == "not" ? index + 1 : index
-        elsif word == "not" && keyword_at(index + 1) == "in"
-          index + 1
-        end
       end
 
       # Splits the items into operand (op operand)* chains, then marks the
@@ -372,7 +371,8 @@ module StudyHelper
         marked = chain.each_with_index.map do |item, i|
           next item unless item.kind == :op
 
-          item.with(code: code_operator?(item.first, i.positive? ? chain[i - 1] : nil, chain[i + 1]))
+          left = chain[i - 1] if i.positive?
+          item.with(code: code_operator?(item.first, left, chain[i + 1]) || written_in_span?(item, left, chain[i + 1]))
         end
         # A dangling assignment ("set total =") is still code.
         dangling = trailing.first
