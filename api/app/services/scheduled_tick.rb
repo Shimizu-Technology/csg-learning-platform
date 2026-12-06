@@ -205,8 +205,8 @@ class ScheduledTick
     started = monotonic
     metrics = { claimed: 0, sent: 0, failed: 0 }
     name = ScheduledTaskRun.task_key(task.name, school_id: school&.id)
-    if task.name == "cohort_emails" && CohortEmails::TickRunner.disabled?
-      CohortEmails::TickRunner.new(clock: advancing_clock, live_clock: @live_clock, logger: @logger).call(metrics: metrics)
+    if task.name == "cohort_emails" && CohortEmails::TickRunner.disabled?(ENV, logger: @logger)
+      CohortEmails::TickRunner.new(clock: advancing_clock, live_clock: @live_clock, logger: @logger).call(metrics: metrics, disabled: true)
       return { name: name, status: "disabled", **metrics, duration_ms: ((monotonic - started) * 1000).round }
     end
 
@@ -281,7 +281,7 @@ class ScheduledTick
     when "github_reconciliation" then GithubReconciliationService.preview(@now)
     when "github_issue_deliveries" then GithubIssueDeliveryDrain.preview(@now)
     when "ai_retention_purge" then Ai::RetentionPurger.preview(@now)
-    when "cohort_emails" then CohortEmails::TickRunner.preview(now: @now, live_clock: @live_clock)
+    when "cohort_emails" then CohortEmails::TickRunner.preview(now: @now, live_clock: @live_clock, logger: @logger)
     else {}
     end
   end
