@@ -1,4 +1,5 @@
 require "test_helper"
+require "benchmark"
 
 class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
   BODY = <<~MD.freeze
@@ -32,7 +33,7 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     assert text.end_with?("Use a loop.</DETAILS>")
     assert_includes text, "return sum(items)"
     refute_includes text, "Run it twice."
-    assert_nil StudyHelper::BlockFingerprint.stuck_text("<details><summary>Hint: stuck?</summary>x</details>")
+    assert_nil StudyHelper::BlockFingerprint.stuck_text("<details><summary>Hint</summary>x</details>")
     assert_nil StudyHelper::BlockFingerprint.stuck_text(nil)
   end
 
@@ -57,6 +58,14 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     assert StudyHelper::BlockFingerprint.stuck_text("<details>Use solution A.</details>")
     assert StudyHelper::BlockFingerprint.stuck_text("<details><summary>Stuck? #{'x' * 600}</summary>Use solution A.</details>")
     assert_nil StudyHelper::BlockFingerprint.stuck_text("<details><summary>Check your work</summary>Run it twice.</details>")
+    # Erring toward reading more: "stuck" anywhere in the summary counts.
+    assert StudyHelper::BlockFingerprint.stuck_text("<details><summary>Hint: stuck?</summary>x</details>")
+  end
+
+  test "long non-ASCII bodies stay fast" do
+    body = ("Håfa adai, ñ #{'<details><summary>Hint</summary>é</details>'}" * 4_000) + "<details><summary>Stuck?</summary>Use solution A.</details>"
+    seconds = Benchmark.realtime { assert_includes StudyHelper::BlockFingerprint.stuck_text(body), "Use solution A." }
+    assert_operator seconds, :<, 2
   end
 
   test "a very long run of backticks or tildes is just text" do
@@ -85,6 +94,16 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     "whitespace filling the summary window" => "<details>#{' ' * 501}<summary>Stuck?</summary>Use solution A.</details>",
     "markup before the summary" => "<details><div class=\"hint\"></div><summary>Stuck?</summary>Use solution A.</details>",
     "a second summary reading Stuck?" => "<details><span><summary>Hint</summary></span><summary>Stuck?</summary>Use solution A.</details>",
+    "a <div>-closed Stuck? box holding a closed box" =>
+      "<div>\n<details>\n<summary>Stuck?</summary>\n<details><summary>Hint 1</summary>Start with a loop.</details>\n<p>Use solution A.</p>\n</div>",
+    "a commented-out </details> in a <div>-closed box" => "<div>\n<details>\n<summary>Stuck?</summary>\n<!-- </details> -->\n<p>Use solution A.</p>\n</div>",
+    "a comment before the summary" => "<p>Try it.</p><details><!-- hint --><summary>Stuck?</summary><p>Use solution A.</p></details>",
+    "content before the summary" => "<p>Try it.</p><details><p>Use solution A.</p><summary>Stuck?</summary></details>",
+    "&nbsp; before Stuck?" => "<p>Try it.</p><details><summary>&nbsp;Stuck?</summary><p>Use solution A.</p></details>",
+    "&quest; for the question mark" => "<p>Try it.</p><details><summary>Stuck&quest;</summary><p>Use solution A.</p></details>",
+    "a comment holding > in the summary" => "<p>Try it.</p><details><summary><!-- a > b -->Stuck?</summary><p>Use solution A.</p></details>",
+    "a nested quote with spaced markers" => ">  > <details>\n>  > <summary>Stuck?</summary>\n>  >\n>  > Use solution A.\n>  > </details>",
+    "an opening tag split across quoted lines" => "> <details\n>   open>\n> <summary>Stuck?</summary>\n>\n> Use solution A.\n> </details>",
     "a tilde fence holding a backtick line" => "<details><summary>Stuck?</summary>\n\n~~~\n```\n</details>\n~~~\n\nUse solution A.\n</details>"
   }.freeze
 
