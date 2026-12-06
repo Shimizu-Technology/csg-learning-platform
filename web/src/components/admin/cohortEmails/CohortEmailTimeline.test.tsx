@@ -119,8 +119,8 @@ it('shows the school start limit alongside the dated cutoff for pending learners
   } })
   await mount()
   expect(host.textContent).toContain('Catch up before the cutoff')
-  expect(host.textContent).toContain('End of Mar 25, 2027 on the school calendar')
-  expect(host.textContent).toContain('Pending learners can receive this email only before Mar 15, 2027.')
+  expect(host.textContent).toContain(`End of ${localDate('2027-03-25')} on the school calendar`)
+  expect(host.textContent).toContain(`Pending learners can receive this email only before ${localDate('2027-03-15')}.`)
 })
 
 it('shows instructor estimates without adoption or approval actions', async () => {

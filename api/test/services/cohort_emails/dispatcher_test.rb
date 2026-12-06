@@ -1024,16 +1024,17 @@ module CohortEmails
           "first_eligible_utc_at" => @now.iso8601,
           "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
 
-      # Cross midnight right after DeliveryAttempt's post-prepare clock read (during admit, read #6).
-      reads = 0
-      advancing_clock = lambda do
-        reads += 1
-        reads <= 5 ? Time.utc(2027, 3, 15, 23, 59, 59) : Time.utc(2027, 3, 16, 0, 0, 1)
+      admissions = 0
+      consume = SendBudget.method(:consume)
+      crossing_midnight = ->(*args, **kwargs) do
+        consume.call(*args, **kwargs).tap { admissions += 1 }
       end
+      advancing_clock = -> { admissions.zero? ? @now : @now + 2.seconds }
       dispatcher = Dispatcher.new(transport: @transport, clock: advancing_clock,
         monotonic: -> { @elapsed }, sleeper: ->(seconds) { @elapsed += seconds })
 
-      receipts = dispatcher.call(school_id: @school.id)
+      receipts = SendBudget.stub(:consume, crossing_midnight) { dispatcher.call(school_id: @school.id) }
+      assert_equal 1, admissions
       assert_empty receipts
       assert_equal [ "skipped", "not_eligible_for_email" ], pending_delivery.reload.values_at(:state, :reason_code)
       assert_equal 0, charges

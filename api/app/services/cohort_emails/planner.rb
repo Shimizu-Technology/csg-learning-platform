@@ -36,8 +36,10 @@ module CohortEmails
             AND school_audit_events.changeset -> 'state' ->> 1 = 'active'
         )
       SQL
-      ACTIVE_REVISIT_SQL = "school_memberships.state = 'active' AND (enrollments.updated_at > :fanout_at OR #{ACTIVATED_MEMBERSHIP_SQL})".freeze
-      OCCURRENCE_ACTIVE_REVISIT_SQL = "school_memberships.state = 'active' AND (enrollments.updated_at > cohort_email_occurrences.initial_fanout_completed_at OR #{ACTIVATED_MEMBERSHIP_SQL})".freeze
+      # A restore can happen after its enrollment ID was scanned but before fan-out finishes.
+      # Creation is a lower bound even when reapproval carries the occurrence forward.
+      ACTIVE_REVISIT_SQL = "school_memberships.state = 'active' AND (enrollments.updated_at >= :occurrence_created_at OR #{ACTIVATED_MEMBERSHIP_SQL})".freeze
+      OCCURRENCE_ACTIVE_REVISIT_SQL = "school_memberships.state = 'active' AND (enrollments.updated_at >= cohort_email_occurrences.created_at OR #{ACTIVATED_MEMBERSHIP_SQL})".freeze
       PENDING_REVISIT_SQL = <<~SQL.squish.freeze
         school_memberships.state = 'pending'
         AND school_memberships.invitation_sent_at >= school_memberships.updated_at
@@ -218,7 +220,7 @@ module CohortEmails
           plan_learners(row, cohort, audience, users, learners, approved_at, captures:)
         end
         :ok
-      rescue RetryPlanning, PlanningEntries::ConcurrentMaterialization
+      rescue RetryPlanning, PlanningEntries::ConcurrentMaterialization, ActiveRecord::LockWaitTimeout
         :retry
       end
 
@@ -274,9 +276,9 @@ module CohortEmails
             .where.not(user_id: planned.select(:recipient_user_id))
           if pending_allowed
             scope.where("(#{ACTIVE_REVISIT_SQL}) OR (#{PENDING_REVISIT_SQL})",
-              fanout_at: occurrence.initial_fanout_completed_at, invite_cutoff: @now - User::INVITE_LINK_LIFETIME)
+              occurrence_created_at: occurrence.created_at, invite_cutoff: @now - User::INVITE_LINK_LIFETIME)
           else
-            scope.where(ACTIVE_REVISIT_SQL, fanout_at: occurrence.initial_fanout_completed_at)
+            scope.where(ACTIVE_REVISIT_SQL, occurrence_created_at: occurrence.created_at)
           end
         end
       end
@@ -352,7 +354,7 @@ module CohortEmails
 
       def work_remains?
         yield
-      rescue RetryPlanning, PlanningEntries::ConcurrentMaterialization
+      rescue RetryPlanning, PlanningEntries::ConcurrentMaterialization, ActiveRecord::LockWaitTimeout
         true
       end
 
@@ -426,16 +428,16 @@ module CohortEmails
       def welcome_eligible_at(trigger, membership)
         return trigger.occurred_at unless membership&.active?
 
-        activated_at = SchoolAuditEvent.where(
-          school_id: @school_id,
-          subject_type: "SchoolMembership",
-          subject_id: membership.id,
-          action: %w[invite.redeemed membership.state_changed]
-        ).where("changeset -> 'state' = ?::jsonb", '["pending","active"]')
-          .where("created_at >= ?", trigger.occurred_at)
+        transitions = SchoolAuditEvent.where(school_id: @school_id, subject_type: "SchoolMembership", subject_id: membership.id)
+          .where("changeset -> 'state' IS NOT NULL AND created_at >= ?", trigger.occurred_at)
           .order(:created_at, :id)
-          .pick(:created_at)
-        [ trigger.occurred_at, activated_at ].compact.max
+        first_change, changed_at = transitions.pick(:changeset, :created_at)
+        first_state = first_change&.fetch("state", nil)
+        pending_at_capture = first_state&.first == "pending" ||
+          (first_state == [ nil, "pending" ] && changed_at == trigger.occurred_at)
+        return trigger.occurred_at unless pending_at_capture
+
+        transitions.where("changeset -> 'state' = ?::jsonb", '["pending","active"]').pick(:created_at) || trigger.occurred_at
       end
 
       def write_trigger_page(scope, trigger, entries, effects, user)
@@ -497,6 +499,7 @@ module CohortEmails
 
       def locked(cohort_id, revision_id: nil, user_ids: [])
         School.transaction do
+          School.connection.execute("SET LOCAL lock_timeout = '100ms'")
           school = School.lock("FOR SHARE").find_by(id: @school_id)
           setting = SchoolSetting.lock("FOR SHARE").find_by(school_id: @school_id)
           next unless school && Gate.new(school, setting).enabled? && setting.cohort_email_activation_version == @activation

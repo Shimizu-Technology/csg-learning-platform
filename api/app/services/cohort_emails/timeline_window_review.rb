@@ -26,8 +26,7 @@ module CohortEmails
         user = recipient.enrollment.user
         zone = recipient_zone(user, plans&.[](user.id), prior:, recipient_local:)
         fits_by_zone.fetch(zone) do
-          tick = first_tick(target, cutoff, zone)
-          fits_by_zone[zone] = tick && [ @now, tick ].max < start_at
+          fits_by_zone[zone] = pending_window_before_start?(target, cutoff, zone, start_at)
         end
       end
     end
@@ -58,6 +57,18 @@ module CohortEmails
     end
 
     private
+
+    def pending_window_before_start?(target, cutoff, zone, start_at)
+      plan = @calculator.plan(target:, cutoff:, zone:)
+      first, expires_at = plan.values_at(:next_eligible_at, :resolved_cutoff_at)
+      return false unless first && expires_at
+
+      deadline = [ expires_at, start_at ].min
+      return false if @now >= deadline || first >= deadline
+      return true if first >= @now || @calculator.open_at?(zone, target, @now)
+
+      @calculator.find_tick(zone, target, @now, deadline).present?
+    end
 
     def learner_zones(learners, occurrence:, target:, recipient_local:)
       return [] if learners.empty?

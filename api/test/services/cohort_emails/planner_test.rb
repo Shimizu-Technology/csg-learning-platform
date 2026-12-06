@@ -659,12 +659,73 @@ module CohortEmails
           .pluck("cohort_email_occurrences.sequence_entry_key").sort
     end
 
+    test "revisit plans an enrollment restored between initial fanout pages" do
+      restored = learner
+      capture_for(restored)
+      enrollment = Enrollment.find_by!(cohort: @cohort, user: restored)
+      enrollment.update_columns(status: Enrollment.statuses.fetch("dropped"))
+      later = learner
+      enroll(later, at: @now - 1.day)
+      entry = fixed_entry("prework", date: @now.to_date + 1, cutoff: @now.to_date + 3, policy: "skip")
+      approve([ entry, event_entry ], approved_at: @now)
+
+      stub_const(Planner, :ENROLLMENTS, 1) do
+        stub_const(Planner, :ENROLLMENT_PAGES, 1) do
+          assert run_planner.fetch(:backlog_remaining)
+          assert_equal enrollment.id, occurrences.sole.initial_fanout_last_enrollment_id
+          refute occurrences.sole.initial_fanout_completed_at
+
+          travel_to(@now + 1.hour) { enrollment.update!(status: :active) }
+          @now += 2.hours
+          drain_planner
+        end
+      end
+
+      assert_equal [ restored.id, later.id ].sort, deliveries.pluck(:recipient_user_id).sort
+      assert_equal "prework", occurrences.sole.sequence_entry_key
+    end
+
+    test "a learner already active at capture does not get a fresh welcome after reinvitation" do
+      approve([ event_entry ], approved_at: @now - 1.day)
+      account = learner
+      membership = SchoolMembership.find_by!(school: @school, user: account)
+      travel_to(@now) { capture_for(account) }
+      trigger = triggers.sole
+      travel_to(@now + 1.hour) { membership.update!(state: :revoked) }
+      travel_to(@now + 2.hours) { membership.update!(state: :pending) }
+      @now += 1.day
+      travel_to(@now) do
+        SchoolAuditLedger.redeeming(account) { membership.update!(state: :active) }
+        run_planner
+      end
+
+      assert trigger.reload.planned?
+      assert_empty deliveries
+    end
+
+    test "a contended school lock defers planning and the next sweep can retry" do
+      approve([ event_entry ])
+      account = learner
+      trigger = capture_for(account)
+      result = @school.with_lock("FOR NO KEY UPDATE") do
+        worker = in_thread { run_planner }
+        Timeout.timeout(2) { worker.value }
+      end
+
+      assert result.fetch(:backlog_remaining)
+      refute trigger.reload.planned?
+      assert_empty deliveries
+      drain_planner
+      assert trigger.reload.planned?
+      assert_equal account.id, deliveries.sole.recipient_user_id
+    end
+
     test "revisit scope skips unrelated historical active accounts" do
       pre_start = fixed_entry("pre-start-skip", date: @now.to_date + 1, cutoff: @now.to_date + 4, policy: "skip", pending: true)
       approve([ pre_start ], approved_at: @now)
 
       # Historical active accounts created directly as active that are ineligible on this skip entry.
-      3.times { enroll(learner(state: :active), at: @now + 2.days) }
+      historical = Array.new(3) { enroll(learner(state: :active), at: @now + 2.days) }
 
       staged = learner(state: :pending)
       staged_member = SchoolMembership.find_by!(school: @school, user: staged)
@@ -672,6 +733,8 @@ module CohortEmails
       enroll(staged, at: @now - 2.days)
 
       refute run_planner.fetch(:backlog_remaining)
+      fanout_started = occurrences.sole.created_at
+      historical.each { |enrollment| enrollment.update_columns(updated_at: fanout_started - 1.day) }
       assert_empty deliveries
 
       @now += 2.hours
