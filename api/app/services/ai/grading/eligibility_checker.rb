@@ -25,6 +25,18 @@ module Ai
             attested_excerpt: attested_excerpt
           )
         end
+
+        def evaluate_local_evidence(submission:, submission_type:, config:, rubric:, criteria:, attested_excerpt: nil)
+          new.send(
+            :evaluate_local_evidence,
+            submission: submission,
+            submission_type: submission_type,
+            config: config,
+            rubric: rubric,
+            criteria: criteria,
+            attested_excerpt: attested_excerpt
+          )
+        end
       end
 
       def call(school_context:, actor:, submission:, attested_excerpt: nil)
