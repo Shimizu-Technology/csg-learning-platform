@@ -3,7 +3,7 @@ import { LearnerLocalTime } from '../shared/LearnerLocalTime'
 import { NoAccess } from '../shared/NoAccess'
 import { LessonTitle } from '../shared/LessonTitle'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -20,6 +20,17 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { api } from '../../lib/api'
+import { useAuthContext } from '../../contexts/AuthContext'
+import {
+  AI_GRADING_SCOPE_DENY_CODES,
+  getAiGradingSuggestion,
+  listAiLearnerExclusions,
+  type AiGradingSuggestion,
+  type AiLearnerExclusion,
+} from '../../lib/aiGradingApi'
+import { computeAiGradingAttribution } from '../../lib/aiGradingAttribution'
+import { AiGradingSuggestionCard } from './AiGradingSuggestionCard'
+import { ManualGradingOnlyToggle } from './ManualGradingOnlyToggle'
 import { formatMaintenanceMessage, getMaintenanceState, isMaintenanceWritePaused, useMaintenanceMode, useMaintenanceWritePaused } from '../../lib/maintenance'
 import { trimBlankLines } from '../../lib/messageFormat'
 import { lessonEditorPath, submissionPath } from '../../lib/routes'
@@ -172,6 +183,7 @@ export function SubmissionReviewPanel({
 }: Props) {
   const navigate = useNavigate()
   const location = useLocation()
+  const { user, schoolFeatures } = useAuthContext()
   const maintenance = useMaintenanceMode()
   const writesPaused = useMaintenanceWritePaused()
   const review = useSubmissionReview(
@@ -182,6 +194,111 @@ export function SubmissionReviewPanel({
   // Record links in the header leave the review, so a plain click asks about unsaved feedback first.
   const guardLeave = useGuardedLinkClick(() => review.confirmLeave())
   const { submission, feedback, criteria, selectedGrade, overrideReason, loading, grading, error, conflict } = review
+  const isEligibleGraderViewer = Boolean(user?.is_staff) && user?.role !== 'observer'
+  // ai_grading_assistant is a server-only switch (omitted from /api/v1/session).
+  // Eligible staff probe GET /ai_grading_suggestion unless explicitly disabled in context.
+  const aiGradingCandidate = isEligibleGraderViewer && schoolFeatures?.ai_grading_assistant !== false
+  const [aiSuggestion, setAiSuggestion] = useState<AiGradingSuggestion | null>(null)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiAvailable, setAiAvailable] = useState(false)
+  const [aiHiddenReason, setAiHiddenReason] = useState<'suppressed' | 'expired' | null>(null)
+  const [aiExcludedFromShow, setAiExcludedFromShow] = useState(false)
+  const [learnerExclusion, setLearnerExclusion] = useState<AiLearnerExclusion | null>(null)
+  const [exclusionLoading, setExclusionLoading] = useState(false)
+  const [canManageManualGradingOnly, setCanManageManualGradingOnly] = useState(false)
+  const aiRequestGen = useRef(0)
+  const isLearnerExcluded = Boolean(learnerExclusion?.active) || aiExcludedFromShow
+  const reconcileAiState = review.reconcileAiState
+
+  const loadAiGradingState = useCallback(async (targetSubmissionId: number, targetUserId: number, req: number) => {
+    setAiLoading(true)
+    try {
+      const showResult = await getAiGradingSuggestion(targetSubmissionId)
+      if (req !== aiRequestGen.current) return
+
+      if (showResult.status === 403 && showResult.errorCode === 'learner_excluded') {
+        setAiAvailable(true)
+        setAiExcludedFromShow(true)
+        setAiSuggestion(null)
+        setAiHiddenReason(null)
+        reconcileAiState({ suggestion: null, excluded: true })
+        setExclusionLoading(true)
+        try {
+          const exclusionsResult = await listAiLearnerExclusions({ feature_key: 'grading', user_id: targetUserId })
+          if (req !== aiRequestGen.current) return
+          const activeExclusion =
+            exclusionsResult.data?.exclusions.find((item) => item.active && item.user_id === targetUserId) || null
+          setLearnerExclusion(activeExclusion)
+          const exclusionForbidden =
+            exclusionsResult.status === 403 || exclusionsResult.errorKind === 'forbidden'
+          setCanManageManualGradingOnly(!exclusionForbidden)
+        } finally {
+          if (req === aiRequestGen.current) setExclusionLoading(false)
+        }
+        return
+      }
+
+      if (
+        showResult.status === 403 ||
+        (showResult.errorCode && AI_GRADING_SCOPE_DENY_CODES.has(showResult.errorCode))
+      ) {
+        setAiAvailable(false)
+        setCanManageManualGradingOnly(false)
+        setAiExcludedFromShow(false)
+        setLearnerExclusion(null)
+        setAiSuggestion(null)
+        setAiHiddenReason(null)
+        reconcileAiState({ suggestion: null, hiddenReason: 'suppressed' })
+        return
+      }
+
+      if (showResult.data && !showResult.error) {
+        const nextSuggestion = showResult.data.suggestion ?? null
+        const nextHiddenReason = showResult.data.hidden_reason ?? null
+        setAiAvailable(true)
+        setCanManageManualGradingOnly(true)
+        setAiExcludedFromShow(false)
+        setLearnerExclusion(null)
+        setAiSuggestion(nextSuggestion)
+        setAiHiddenReason(nextHiddenReason)
+        reconcileAiState({
+          suggestion: nextSuggestion,
+          hiddenReason: nextHiddenReason,
+          excluded: false,
+        })
+      }
+    } catch {
+      // Optional AI grading read failures never block manual grading.
+    } finally {
+      if (req === aiRequestGen.current) {
+        setAiLoading(false)
+        setExclusionLoading(false)
+      }
+    }
+  }, [reconcileAiState])
+
+  const refreshAiSuggestion = useCallback(async () => {
+    if (!aiGradingCandidate || !submission) return
+    const req = ++aiRequestGen.current
+    await loadAiGradingState(submission.id, submission.user_id, req)
+  }, [aiGradingCandidate, submission, loadAiGradingState])
+
+  useEffect(() => {
+    aiRequestGen.current += 1
+    setAiSuggestion(null)
+    setAiAvailable(false)
+    setAiHiddenReason(null)
+    setAiExcludedFromShow(false)
+    setLearnerExclusion(null)
+    setCanManageManualGradingOnly(false)
+    if (!aiGradingCandidate || !submission) {
+      setAiLoading(false)
+      setExclusionLoading(false)
+      return
+    }
+    const req = ++aiRequestGen.current
+    void loadAiGradingState(submission.id, submission.user_id, req)
+  }, [aiGradingCandidate, submission, loadAiGradingState])
   // A held grade or step key opens the next review; its auto-repeats must not grade that one too.
   const freshKey = useFreshKeyGate(submissionId)
   const feedbackId = useId()
@@ -229,10 +346,24 @@ export function SubmissionReviewPanel({
       return
     }
     const overriding = gradeDiffersFromSuggestion(submission?.grade_suggestion, value, submission?.grading_scale)
-    const result = await review.grade(
-      value,
-      overriding ? { suggestionOverrideReason: overrideReason } : undefined,
-    )
+    const aiGradingAttribution =
+      aiGradingCandidate && aiAvailable && !isLearnerExcluded
+        ? computeAiGradingAttribution({
+            suggestion: aiSuggestion,
+            provenance: review.aiProvenance,
+            savedGrade: value,
+            savedCriteria: criteria,
+            savedFeedback: feedback,
+          })
+        : undefined
+    const gradeOptions =
+      overriding || aiGradingAttribution
+        ? {
+            ...(overriding ? { suggestionOverrideReason: overrideReason } : {}),
+            ...(aiGradingAttribution ? { aiGradingAttribution } : {}),
+          }
+        : undefined
+    const result = await review.grade(value, gradeOptions)
     if (result === 'saved') voice.markSent(feedbackEditor.current?.getMarkdown() ?? feedback)
     if (result === 'needs_rubric') requestAnimationFrame(focusUnratedCriterion)
     if (result !== 'needs_feedback') return
@@ -803,6 +934,70 @@ export function SubmissionReviewPanel({
             <p role="alert" className="text-sm font-semibold text-danger-ink">
               {checkError}
             </p>
+          )}
+        </div>
+      )}
+      {aiGradingCandidate && (canManageManualGradingOnly || aiAvailable) && (
+        <div className="space-y-3" data-ai-grading-region="">
+          {canManageManualGradingOnly && (
+            <ManualGradingOnlyToggle
+              learnerName={submission.user_name}
+              learnerUserId={submission.user_id}
+              cohortId={submission.cohort_id}
+              exclusion={learnerExclusion}
+              loading={exclusionLoading}
+              disabled={writesPaused}
+              onExclusionChange={(next) => {
+                setLearnerExclusion(next)
+                if (next?.active) {
+                  setAiExcludedFromShow(true)
+                  setAiSuggestion(null)
+                  setAiHiddenReason(null)
+                  reconcileAiState({ suggestion: null, excluded: true })
+                } else {
+                  setAiExcludedFromShow(false)
+                  void refreshAiSuggestion()
+                }
+              }}
+            />
+          )}
+          {aiAvailable && (
+            <AiGradingSuggestionCard
+              submission={submission}
+              suggestion={isLearnerExcluded ? null : aiSuggestion}
+              loadingInitial={aiLoading}
+              excluded={isLearnerExcluded}
+              hiddenReason={aiHiddenReason}
+              aiStaleBlocked={review.aiStaleBlocked}
+              disabled={locked}
+              writesPaused={writesPaused}
+              currentGrade={selectedGrade}
+              currentCriteria={criteria}
+              currentFeedback={feedback}
+              onSuggestionChange={(next) => {
+                setAiSuggestion(next)
+                if (next) setAiHiddenReason(null)
+              }}
+              onRefreshSuggestion={refreshAiSuggestion}
+              onUseGrade={(nextSuggestion, options) => {
+                review.applyAiGrade(nextSuggestion, options)
+                if (footerOffset === 'inline') {
+                  requestAnimationFrame(() => {
+                    gradeControls.current?.scrollIntoView?.({ block: 'nearest' })
+                  })
+                }
+              }}
+              onInsertFeedback={(nextSuggestion, nextFeedback, options) => {
+                review.applyAiFeedback(nextSuggestion, nextFeedback, options)
+                requestAnimationFrame(() => {
+                  feedbackEditor.current?.focus()
+                })
+              }}
+              onDismissed={(dismissedSuggestion) => {
+                review.markAiDismissed(dismissedSuggestion)
+              }}
+              onLeaveGuard={(event, to) => guardLeave(event, to)}
+            />
           )}
         </div>
       )}

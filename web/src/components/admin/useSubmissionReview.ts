@@ -8,12 +8,23 @@ import { DISCARD_DRAFT_CONFIRMATION, DISCARD_SET_ASIDE_DRAFT_CONFIRMATION, REDO_
 import {
   clearGradingDraft,
   gradingDraftGeneration,
+  hasManualDraftContent,
   otherAttemptDrafts,
   readGradingDraft,
+  reconcileGradingDraftAiProvenance,
   submissionAttemptKey,
   writeGradingDraft,
   type GradingDraft,
+  type GradingDraftAiProvenance,
 } from '../../lib/gradingDrafts'
+import type { AiGradingAttributionInput, AiGradingSuggestion } from '../../lib/aiGradingApi'
+import {
+  buildProvenanceForDismiss,
+  buildProvenanceForInsertFeedback,
+  buildProvenanceForUseGrade,
+  updateProvenanceAfterFeedbackEdit,
+  updateProvenanceAfterGradeEdit,
+} from '../../lib/aiGradingAttribution'
 import { isPreviousAttempt } from '../shared/AttemptReview'
 import { leavesPath, useLeaveGuard } from '../../lib/useLeaveGuard'
 import { invalidateRecordQueues } from '../../lib/recordQueueCache'
@@ -56,7 +67,7 @@ function draftReview(stored: GradingDraft, submission: Submission) {
   // by hand stays only while the scale still offers it.
   if (stored.gradeSource === 'rubric') {
     const suggested = gradeFromRubric(submission.grading_scale, (submission.rubric?.criteria || []).map((criterion) => criteria[criterion.id]?.rating))
-    return { feedback: stored.feedback, criteria, selectedGrade: suggested, gradeSource: suggested ? 'rubric' as const : null, overrideReason: stored.overrideReason }
+    return { feedback: stored.feedback, criteria, selectedGrade: suggested, gradeSource: suggested ? 'rubric' as const : null, overrideReason: stored.overrideReason, aiProvenance: stored.aiProvenance ?? null }
   }
   const keepsGrade = stored.selectedGrade !== null && gradeChoicesFor(submission.grading_scale).includes(stored.selectedGrade)
   return {
@@ -65,6 +76,7 @@ function draftReview(stored: GradingDraft, submission: Submission) {
     selectedGrade: keepsGrade ? stored.selectedGrade : null,
     gradeSource: keepsGrade ? 'manual' as const : null,
     overrideReason: stored.overrideReason,
+    aiProvenance: stored.aiProvenance ?? null,
   }
 }
 
@@ -117,16 +129,14 @@ export function useSubmissionReview(
   // Counts saved grades, so a GitHub refresh that started before one can tell it is out of date.
   const saves = useRef(0)
   const [submission, setSubmission] = useState<Submission | null>(null)
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedbackState] = useState('')
   const [criteria, setCriteria] = useState<CriteriaDraft>({})
   const [selectedGrade, setSelectedGradeState] = useState<GradeChoice | null>(null)
   // Whether the chosen grade came from the rubric ratings. Choosing a grade by hand stops the
   // rubric from changing it again; loading or saving a review starts over.
   const [gradeSource, setGradeSource] = useState<'rubric' | 'manual' | null>(null)
-  const setSelectedGrade = useCallback((value: GradeChoice | null) => {
-    setSelectedGradeState(value)
-    setGradeSource(value ? 'manual' : null)
-  }, [])
+  const [aiProvenance, setAiProvenance] = useState<GradingDraftAiProvenance | null>(null)
+  const [aiStaleBlocked, setAiStaleBlocked] = useState(false)
   const [overrideReason, setOverrideReason] = useState('')
   const [loading, setLoading] = useState(true)
   const [grading, setGrading] = useState(false)
@@ -135,17 +145,33 @@ export function useSubmissionReview(
   const [conflict, setConflict] = useState(false)
   const [storedDraft, setStoredDraft] = useState<StoredReviewDraft | null>(null)
   // The draft as last rendered, for a draft-keeping reload (which runs after an await).
-  const draft = useRef({ criteria, gradeSource, selectedGrade })
+  const draft = useRef({ feedback, criteria, gradeSource, selectedGrade, overrideReason, aiProvenance })
   useEffect(() => {
-    draft.current = { criteria, gradeSource, selectedGrade }
+    draft.current = { feedback, criteria, gradeSource, selectedGrade, overrideReason, aiProvenance }
   })
 
+  const setFeedback = useCallback((value: string | ((current: string) => string)) => {
+    setFeedbackState((current) => {
+      const next = typeof value === 'function' ? value(current) : value
+      setAiProvenance((prov) => updateProvenanceAfterFeedbackEdit(prov, next))
+      return next
+    })
+  }, [])
+
+  const setSelectedGrade = useCallback((value: GradeChoice | null) => {
+    setSelectedGradeState(value)
+    setGradeSource(value ? 'manual' : null)
+    setAiProvenance((prov) => updateProvenanceAfterGradeEdit(prov, value, draft.current.criteria))
+  }, [])
+
   const applyReview = useCallback((review: DraftReview) => {
-    setFeedback(review.feedback)
+    setFeedbackState(review.feedback)
     setCriteria(review.criteria)
     setSelectedGradeState(review.selectedGrade)
     setGradeSource(review.gradeSource)
     setOverrideReason(review.overrideReason)
+    setAiProvenance(review.aiProvenance)
+    setAiStaleBlocked(false)
   }, [])
 
   const load = useCallback(
@@ -178,11 +204,13 @@ export function useSubmissionReview(
         const next = result.data.submission
         setSubmission(next)
         if (!preserveDraft) {
-          setFeedback(next.feedback || '')
+          setFeedbackState(next.feedback || '')
           setCriteria(criteriaFor(next))
           setSelectedGradeState(null)
           setGradeSource(null)
           setOverrideReason(next.grade_suggestion?.override_reason || '')
+          setAiProvenance(null)
+          setAiStaleBlocked(false)
           const stored = storedDraftOnLoad(staffId, next)
           if (stored.review) applyReview(stored.review)
           setStoredDraft(stored.notice)
@@ -220,6 +248,8 @@ export function useSubmissionReview(
     setSelectedGradeState(null)
     setGradeSource(null)
     setOverrideReason('')
+    setAiProvenance(null)
+    setAiStaleBlocked(false)
     saving.current = false
     void load()
     return () => {
@@ -294,6 +324,7 @@ export function useSubmissionReview(
       selectedGrade,
       gradeSource,
       overrideReason,
+      ...(aiProvenance ? { aiProvenance } : {}),
     }
     // A sign-out before the timer fires cancels this write (gradingDraftGeneration).
     const scheduledIn = gradingDraftGeneration()
@@ -303,7 +334,7 @@ export function useSubmissionReview(
     }
     pendingWrite.current = { timer: window.setTimeout(run, DRAFT_WRITE_DELAY_MS), run }
     return cancelPendingWrite
-  }, [staffId, submission, submissionId, loading, dirty, keepsSetAside, feedback, criteria, selectedGrade, gradeSource, overrideReason, persistTick, cancelPendingWrite])
+  }, [staffId, submission, submissionId, loading, dirty, keepsSetAside, feedback, criteria, selectedGrade, gradeSource, overrideReason, aiProvenance, persistTick, cancelPendingWrite])
   // Closing or reloading the tab writes a draft still waiting for typing to settle.
   useEffect(() => {
     window.addEventListener('pagehide', flushPendingWrite)
@@ -314,11 +345,13 @@ export function useSubmissionReview(
   async function discardRestoredDraft() {
     if (!submission || saving.current || !(await confirm(DISCARD_DRAFT_CONFIRMATION))) return
     forgetStoredDraft()
-    setFeedback(submission.feedback || '')
+    setFeedbackState(submission.feedback || '')
     setCriteria(criteriaFor(submission))
     setSelectedGradeState(null)
     setGradeSource(null)
     setOverrideReason(submission.grade_suggestion?.override_reason || '')
+    setAiProvenance(null)
+    setAiStaleBlocked(false)
     setStoredDraft(null)
   }
   /**
@@ -355,16 +388,101 @@ export function useSubmissionReview(
   function rateCriterion(criterionId: number, rating: RubricRating) {
     const next = { ...criteria, [criterionId]: { rating, feedback: criteria[criterionId]?.feedback || '' } }
     setCriteria(next)
-    if (gradeSource === 'manual' || !submission?.rubric) return
+    if (gradeSource === 'manual' || !submission?.rubric) {
+      setAiProvenance((prov) => updateProvenanceAfterGradeEdit(prov, selectedGrade, next))
+      return
+    }
     const suggested = gradeFromRubric(gradingScale, submission.rubric.criteria.map((criterion) => next[criterion.id]?.rating))
     setSelectedGradeState(suggested)
     setGradeSource(suggested ? 'rubric' : null)
+    setAiProvenance((prov) => updateProvenanceAfterGradeEdit(prov, suggested, next))
   }
+
+  /** Applies an AI-suggested grade and every verified rubric rating into the editable draft. */
+  const applyAiGrade = useCallback(
+    (aiSuggestion: AiGradingSuggestion, options: { staleConfirmed?: boolean } = {}) => {
+      if (!submission || !aiSuggestion.recommended_grade) return
+      const allowedGrades = gradeChoicesFor(submission.grading_scale)
+      if (!allowedGrades.includes(aiSuggestion.recommended_grade)) return
+      const nextCriteria: CriteriaDraft = { ...draft.current.criteria }
+      for (const entry of aiSuggestion.criterion_ratings) {
+        if (entry.criterion_id in nextCriteria || submission.rubric?.criteria.some((c) => c.id === entry.criterion_id)) {
+          nextCriteria[entry.criterion_id] = {
+            rating: entry.rating,
+            feedback: nextCriteria[entry.criterion_id]?.feedback || '',
+          }
+        }
+      }
+      setCriteria(nextCriteria)
+      setSelectedGradeState(aiSuggestion.recommended_grade)
+      setGradeSource('manual')
+      setAiProvenance((current) => buildProvenanceForUseGrade(aiSuggestion, current, options))
+      setAiStaleBlocked(false)
+      setError((current) =>
+        current === REDO_NEEDS_FEEDBACK && aiSuggestion.recommended_grade !== 'R' ? null : current,
+      )
+    },
+    [submission],
+  )
+
+  /** Inserts or appends AI-suggested draft feedback independently of grade selection. */
+  const applyAiFeedback = useCallback(
+    (aiSuggestion: AiGradingSuggestion, nextFeedback: string, options: { staleConfirmed?: boolean } = {}) => {
+      setFeedbackState(nextFeedback)
+      setAiProvenance((current) => buildProvenanceForInsertFeedback(aiSuggestion, current, nextFeedback, options))
+      setAiStaleBlocked(false)
+    },
+    [],
+  )
+
+  /** Records that the instructor dismissed an AI suggestion without discarding manual edits. */
+  const markAiDismissed = useCallback((aiSuggestion: AiGradingSuggestion) => {
+    setAiProvenance((current) => buildProvenanceForDismiss(aiSuggestion, current))
+    setAiStaleBlocked(false)
+  }, [])
+
+  /** Reconciles restored browser AI provenance against server expiry, suppression, exclusion, or staleness. */
+  const reconcileAiState = useCallback(
+    (state: { suggestion?: AiGradingSuggestion | null; hiddenReason?: 'suppressed' | 'expired' | null; excluded?: boolean }) => {
+      const currentDraft = draft.current
+      if (!currentDraft.aiProvenance || !submission) {
+        setAiStaleBlocked(false)
+        return
+      }
+      const synthetic: GradingDraft = {
+        savedAt: Date.now(),
+        submissionId: submission.id,
+        baseUpdatedAt: submission.updated_at,
+        attemptKey: submissionAttemptKey(submission),
+        attemptNumber: submission.num_submissions ?? null,
+        feedback: currentDraft.feedback,
+        criteria: currentDraft.criteria,
+        selectedGrade: currentDraft.selectedGrade,
+        gradeSource: currentDraft.gradeSource,
+        overrideReason: currentDraft.overrideReason,
+        aiProvenance: currentDraft.aiProvenance,
+      }
+      const result = reconcileGradingDraftAiProvenance(synthetic, state)
+      setAiStaleBlocked(result.staleBlocked)
+      if (!result.stripped) return
+      setFeedbackState(result.draft.feedback)
+      setCriteria(result.draft.criteria)
+      setSelectedGradeState(result.draft.selectedGrade)
+      setGradeSource(result.draft.gradeSource)
+      setAiProvenance(null)
+      if (staffId && !hasManualDraftContent(result.draft)) {
+        clearGradingDraft(staffId, submission.id)
+      }
+    },
+    [staffId, submission],
+  )
+
   async function grade(
     value: string,
     options?: {
       suggestionDecision?: 'accepted' | 'overridden' | 'dismissed'
       suggestionOverrideReason?: string
+      aiGradingAttribution?: AiGradingAttributionInput
     },
   ): Promise<'saved' | 'needs_feedback' | 'needs_rubric' | 'not_saved'> {
     if (!submission || loading || conflict || saving.current || isPreviousAttempt(submission))
@@ -405,6 +523,7 @@ export function useSubmissionReview(
         criterion_results: ratedCriteria.length || !redo ? ratedCriteria : undefined,
         ...(options?.suggestionDecision ? { suggestion_decision: options.suggestionDecision } : {}),
         ...(includeOverrideReason ? { suggestion_override_reason: trimmedOverrideReason } : {}),
+        ...(options?.aiGradingAttribution ? { ai_grading_attribution: options.aiGradingAttribution } : {}),
       })
       if (request !== generation.current) return 'not_saved'
       if (!result.data || result.error) {
@@ -421,11 +540,13 @@ export function useSubmissionReview(
       forgetStoredDraft()
       setStoredDraft(null)
       setSubmission(result.data.submission)
-      setFeedback(result.data.submission.feedback || '')
+      setFeedbackState(result.data.submission.feedback || '')
       setCriteria(criteriaFor(result.data.submission))
       setSelectedGradeState(null)
       setGradeSource(null)
       setOverrideReason(result.data.submission.grade_suggestion?.override_reason || '')
+      setAiProvenance(null)
+      setAiStaleBlocked(false)
       const saved = result.data.submission
       const delivery = saved.github_issue_delivery
       const pendingIssue = delivery?.status === 'pending' && delivery.updated_at !== submission.github_issue_delivery?.updated_at
@@ -470,6 +591,12 @@ export function useSubmissionReview(
     gradingScale,
     overrideReason,
     setOverrideReason,
+    aiProvenance,
+    aiStaleBlocked,
+    applyAiGrade,
+    applyAiFeedback,
+    markAiDismissed,
+    reconcileAiState,
     loading,
     grading,
     error,
