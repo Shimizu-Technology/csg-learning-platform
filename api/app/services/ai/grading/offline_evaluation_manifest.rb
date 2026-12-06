@@ -122,8 +122,8 @@ module Ai
 
           parsed = JSON.parse(json_string)
           from_hash(parsed)
-        rescue JSON::ParserError => e
-          raise ManifestError, "Invalid evaluation manifest JSON: #{e.message}"
+        rescue JSON::ParserError
+          raise ManifestError.new("Evaluation manifest is not valid JSON"), cause: nil
         end
 
         def from_hash(raw_hash)
@@ -131,7 +131,7 @@ module Ai
             raise ManifestError, "Evaluation manifest must be a JSON object"
           end
 
-          new(deep_stringify_keys(raw_hash))
+          new(deep_freeze_copy(raw_hash))
         end
 
         # Computes deterministic SHA-256 digest over canonicalized manifest
@@ -159,6 +159,21 @@ module Ai
           end
         end
 
+        def deep_freeze_copy(value)
+          case value
+          when Hash
+            value.each_with_object({}) do |(k, v), out|
+              out[k.to_s.dup.freeze] = deep_freeze_copy(v)
+            end.freeze
+          when Array
+            value.map { |item| deep_freeze_copy(item) }.freeze
+          when String
+            value.dup.freeze
+          else
+            value
+          end
+        end
+
         def canonicalize_value(value)
           case value
           when Hash
@@ -174,7 +189,7 @@ module Ai
       end
 
       def initialize(raw)
-        @raw = raw
+        @raw = self.class.deep_freeze_copy(raw)
         validate_and_load!
         freeze
       end
@@ -474,7 +489,7 @@ module Ai
 
         title = require_string(raw_ex["title"], field: "cases[#{case_id}].exercise.title")
         body = require_string(raw_ex["body"], field: "cases[#{case_id}].exercise.body", allow_empty: true)
-        lesson_title = optional_string(raw_ex["lesson_title"]) || ""
+        lesson_title = optional_string(raw_ex["lesson_title"]) || "".freeze
 
         raw_objectives = raw_ex.fetch("learning_objectives", [])
         unless raw_objectives.is_a?(Array)
@@ -497,10 +512,10 @@ module Ai
 
           LearningObjective.new(
             id: obj_id,
-            code: optional_string(obj["code"]) || "",
-            title: optional_string(obj["title"]) || "",
-            description: optional_string(obj["description"]) || "",
-            success_criteria: optional_string(obj["success_criteria"]) || ""
+            code: optional_string(obj["code"]) || "".freeze,
+            title: optional_string(obj["title"]) || "".freeze,
+            description: optional_string(obj["description"]) || "".freeze,
+            success_criteria: optional_string(obj["success_criteria"]) || "".freeze
           )
         end.freeze
 
@@ -508,9 +523,9 @@ module Ai
 
         ContentBlock.new(
           id: ex_id,
-          title: title.freeze,
-          body: body.freeze,
-          lesson: Lesson.new(title: lesson_title.freeze),
+          title: title,
+          body: body,
+          lesson: Lesson.new(title: lesson_title),
           rubric: rubric,
           learning_objectives: objectives
         )
@@ -554,16 +569,29 @@ module Ai
           )
         end.sort_by { |c| [ c.position, c.id ] }.freeze
 
-        rating_rules = if raw_rubric["rating_rules"].is_a?(Array) && raw_rubric["rating_rules"].any?
-          raw_rubric["rating_rules"].map(&:to_s).freeze
+        active_rating_rules = SubmissionCriterionResult.ratings.keys.map { |rule| copy_frozen_string(rule) }.freeze
+        rating_rules = if raw_rubric.key?("rating_rules") && !raw_rubric["rating_rules"].nil?
+          raw_rules = raw_rubric["rating_rules"]
+          unless raw_rules.is_a?(Array) && raw_rules.all? { |rule| rule.is_a?(String) }
+            raise ManifestError,
+              "Case #{case_id} exercise.rubric.rating_rules must be an array of strings matching active production rating rules #{active_rating_rules.inspect}"
+          end
+
+          normalized_rules = raw_rules.map { |rule| copy_frozen_string(rule.strip) }
+          if normalized_rules.uniq.size != normalized_rules.size || normalized_rules.to_set != active_rating_rules.to_set
+            raise ManifestError,
+              "Case #{case_id} exercise.rubric.rating_rules #{normalized_rules.inspect} does not match active production rating rules #{active_rating_rules.inspect}"
+          end
+
+          normalized_rules.freeze
         else
-          SubmissionCriterionResult.ratings.keys.freeze
+          active_rating_rules
         end
 
         Rubric.new(
           id: rubric_id,
-          title: (optional_string(raw_rubric["title"]) || "").freeze,
-          description: (optional_string(raw_rubric["description"]) || "").freeze,
+          title: optional_string(raw_rubric["title"]) || "".freeze,
+          description: optional_string(raw_rubric["description"]) || "".freeze,
           rating_rules: rating_rules,
           criteria: criteria
         )
@@ -635,7 +663,7 @@ module Ai
         end
 
         begin
-          Time.iso8601(value.strip)
+          Time.iso8601(value.strip).freeze
         rescue ArgumentError => e
           raise ManifestError, "Invalid ISO-8601 timestamp for #{field}: #{e.message}"
         end
@@ -649,7 +677,7 @@ module Ai
           raise ManifestError, "#{field} must be a non-empty string"
         end
 
-        value
+        copy_frozen_string(value)
       end
 
       def optional_string(value)
@@ -658,7 +686,11 @@ module Ai
           raise ManifestError, "Expected string or nil, got #{value.class}"
         end
 
-        value
+        copy_frozen_string(value)
+      end
+
+      def copy_frozen_string(value)
+        value.dup.freeze
       end
     end
   end

@@ -68,6 +68,21 @@ module Ai
       end
     end
 
+    def sync!(settled_microdollars:, held_microdollars:)
+      unless settled_microdollars.is_a?(Integer) && settled_microdollars >= 0
+        raise ArgumentError, "settled_microdollars must be a non-negative Integer"
+      end
+      unless held_microdollars.is_a?(Integer) && held_microdollars >= 0
+        raise ArgumentError, "held_microdollars must be a non-negative Integer"
+      end
+
+      @mutex.synchronize do
+        @settled_microdollars = settled_microdollars
+        @held_microdollars = held_microdollars
+        @active_holds.clear
+      end
+    end
+
     def snapshot
       @mutex.synchronize do
         {

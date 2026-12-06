@@ -66,9 +66,12 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
       approval_reference: "PHASE1-EVAL-2026-12-06"
     )
     @fixed_now = Time.utc(2026, 12, 6, 12, 0, 0)
+    @test_tmpdir = Dir.mktmpdir("ai_grading_eval_unit")
+    @ledger_seq = 0
   end
 
   teardown do
+    FileUtils.rm_rf(@test_tmpdir) if @test_tmpdir && File.exist?(@test_tmpdir)
     Rails.env = @original_rails_env
     ENV_KEYS.each do |key|
       if @original_env.key?(key)
@@ -170,6 +173,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     result = Ai::Grading::OfflineEvaluator.call(
       manifest_path: FIXTURE_PATH,
       evaluation_config: tight_config,
+      spend_ledger_path: fresh_ledger_path("tight_cap"),
       client: client,
       now: @fixed_now
     )
@@ -314,6 +318,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
       # Corrupted ledger fails closed before call #1!
       corrupt_path = File.join(dir, "corrupt_ledger.jsonl")
       File.write(corrupt_path, "{not valid json\n")
+      File.chmod(0o600, corrupt_path)
       assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
         Ai::Grading::OfflineEvaluator.call(
           manifest: one_case,
@@ -463,15 +468,65 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
         client: client
       )
     end
-    # Missing spend_ledger_path rejected for confirmation!
-    assert_raises(ArgumentError) do
+    # Missing spend_ledger_path rejected for confirmation with specific ledger guard error!
+    err_missing_ledger = assert_raises(ArgumentError) do
       Ai::Grading::OfflineEvaluator.call(
         manifest: conf_valid,
         evaluation_config: @eval_config,
         expected_manifest_sha256: conf_valid["frozen_sha256"],
+        artifact_dir: File.join(@test_tmpdir, "conf_missing_ledger_artifacts"),
         client: client
       )
     end
+    refute_kind_of Ai::Grading::OfflineEvaluationManifest::ManifestError, err_missing_ledger
+    assert_includes err_missing_ledger.message, "spend_ledger_path"
+
+    # Missing artifact_dir rejected for live confirmation runs before call #1!
+    err_missing_artifacts = assert_raises(ArgumentError) do
+      Ai::Grading::OfflineEvaluator.call(
+        manifest: conf_valid,
+        evaluation_config: @eval_config,
+        expected_manifest_sha256: conf_valid["frozen_sha256"],
+        spend_ledger_path: fresh_ledger_path("conf_missing_artifacts"),
+        client: client
+      )
+    end
+    refute_kind_of Ai::Grading::OfflineEvaluationManifest::ManifestError, err_missing_artifacts
+    assert_includes err_missing_artifacts.message, "artifact_dir"
+
+    # Positive control: exact same confirmation manifest & matching digest is accepted when
+    # both spend_ledger_path and artifact_dir are configured, and emits human_helpfulness_audit.
+    conf_positive_artifacts = File.join(@test_tmpdir, "conf_positive_artifacts")
+    conf_positive_client = build_synthetic_replay_client
+    conf_result = Ai::Grading::OfflineEvaluator.call(
+      manifest: conf_valid,
+      evaluation_config: @eval_config,
+      expected_manifest_sha256: conf_valid["frozen_sha256"],
+      spend_ledger_path: fresh_ledger_path("conf_positive"),
+      artifact_dir: conf_positive_artifacts,
+      client: conf_positive_client,
+      now: @fixed_now
+    )
+    assert_equal "confirmation", conf_result.aggregates["set_kind"]
+    assert_equal true, conf_result.aggregates["expected_manifest_sha256_verified"]
+    assert_equal true, conf_result.aggregates["run_completed"]
+    helpfulness = conf_result.audit_checklist["human_helpfulness_audit"]
+    assert_kind_of Hash, helpfulness
+    assert_equal true, helpfulness["required"]
+    assert_equal "pending_human_review", helpfulness["status"]
+    assert_includes helpfulness["note"], "#667"
+
+    # Dry-run confirmation remains allowed without artifact_dir or spend_ledger_path.
+    conf_dry = Ai::Grading::OfflineEvaluator.call(
+      manifest: conf_valid,
+      evaluation_config: @eval_config,
+      expected_manifest_sha256: conf_valid["frozen_sha256"],
+      dry_run: true,
+      client: client,
+      now: @fixed_now
+    )
+    assert_equal true, conf_dry.aggregates["dry_run"]
+    assert_equal "pending_human_review", conf_dry.audit_checklist.dig("human_helpfulness_audit", "status")
 
     assert_empty client.calls
   end
@@ -485,6 +540,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     Ai::Grading::OfflineEvaluator.call(
       manifest: manifest,
       evaluation_config: @eval_config,
+      spend_ledger_path: fresh_ledger_path("blindness"),
       client: client,
       now: @fixed_now
     )
@@ -521,14 +577,27 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     ]
     before_counts = tables.to_h { |model| [ model.name, model.count ] }
 
-    result = Ai::Grading::OfflineEvaluator.call(
-      manifest_path: FIXTURE_PATH,
-      evaluation_config: @eval_config,
-      client: client,
-      now: @fixed_now
-    )
+    sql_writes = []
+    write_pattern = /\A\s*(INSERT|UPDATE|DELETE|MERGE|REPLACE|TRUNCATE|CREATE|ALTER|DROP|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE\s+SAVEPOINT)\b/i
+    subscriber = lambda do |_name, _started, _finished, _id, payload|
+      next if payload[:name] == "SCHEMA"
+
+      sql = payload[:sql].to_s
+      sql_writes << sql if write_pattern.match?(sql)
+    end
+
+    result = ActiveSupport::Notifications.subscribed(subscriber, "sql.active_record") do
+      Ai::Grading::OfflineEvaluator.call(
+        manifest_path: FIXTURE_PATH,
+        evaluation_config: @eval_config,
+        spend_ledger_path: fresh_ledger_path("zero_db_writes"),
+        client: client,
+        now: @fixed_now
+      )
+    end
 
     after_counts = tables.to_h { |model| [ model.name, model.count ] }
+    assert_empty sql_writes, "Expected zero SQL write statements during offline evaluation, got: #{sql_writes.inspect}"
     assert_equal before_counts, after_counts
     assert_equal 8, result.aggregates["evaluated_cases"]
   end
@@ -541,6 +610,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
       manifest_path: FIXTURE_PATH,
       evaluation_config: @eval_config,
       expected_manifest_sha256: fixture_sha,
+      spend_ledger_path: fresh_ledger_path("full_synthetic"),
       client: client,
       now: @fixed_now
     )
@@ -661,6 +731,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     res_overall = Ai::Grading::OfflineEvaluator.call(
       manifest: manifest,
       evaluation_config: @eval_config,
+      spend_ledger_path: fresh_ledger_path("denom_overall"),
       client: client,
       now: @fixed_now
     )
@@ -679,6 +750,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     res_fmt = Ai::Grading::OfflineEvaluator.call(
       manifest: manifest_fmt,
       evaluation_config: @eval_config,
+      spend_ledger_path: fresh_ledger_path("denom_fmt"),
       client: build_synthetic_replay_client,
       now: @fixed_now
     )
@@ -746,6 +818,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     result = Ai::Grading::OfflineEvaluator.call(
       manifest: manifest,
       evaluation_config: @eval_config,
+      spend_ledger_path: fresh_ledger_path("false_pass"),
       client: client,
       now: @fixed_now
     )
@@ -843,6 +916,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     result = Ai::Grading::OfflineEvaluator.call(
       manifest: manifest,
       evaluation_config: @eval_config,
+      spend_ledger_path: fresh_ledger_path("short_circuit"),
       client: client,
       now: @fixed_now
     )
@@ -884,6 +958,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     result = Ai::Grading::OfflineEvaluator.call(
       manifest: manifest,
       evaluation_config: @eval_config,
+      spend_ledger_path: fresh_ledger_path("default_anthropic_client"),
       now: @fixed_now
     )
 
@@ -900,6 +975,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
       Ai::Grading::OfflineEvaluator.call(
         manifest_path: FIXTURE_PATH,
         evaluation_config: @eval_config,
+        spend_ledger_path: fresh_ledger_path("artifact_destroy"),
         client: client,
         artifact_dir: artifact_dir,
         now: @fixed_now
@@ -930,23 +1006,52 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
       refute_includes agg_text, "Inafa'maolek"
       refute_includes agg_text, "raw_response_text"
 
-      # B1: Stray sibling file AND stray sibling directory outside cases/ MUST SURVIVE!
+      # B1: Stray sibling file, stray sibling directory, AND unrelated JSON inside cases/ MUST SURVIVE!
       stray_file = File.join(artifact_dir, "important_operator_notes.txt")
       stray_dir = File.join(artifact_dir, "unrelated_subdir")
       stray_nested = File.join(stray_dir, "keep_me.txt")
+      unrelated_case_json = File.join(cases_dir, "notes.json")
       File.write(stray_file, "do not delete")
       FileUtils.mkdir_p(stray_dir)
       File.write(stray_nested, "must survive")
+      File.write(unrelated_case_json, '{"note":"operator note must survive"}')
 
       summary = Ai::Grading::OfflineEvaluator.destroy_per_case_artifacts!(artifact_dir: artifact_dir)
       assert_equal 8, summary[:deleted_files_count]
       assert_equal true, summary[:aggregates_preserved]
       assert File.file?(aggregates_path)
       assert File.file?(sentinel_path)
-      refute File.exist?(cases_dir)
+      assert File.directory?(cases_dir)
+      assert File.file?(unrelated_case_json)
+      refute File.exist?(case1_path)
       assert File.file?(stray_file)
       assert File.directory?(stray_dir)
       assert File.file?(stray_nested)
+
+      # Crashed partial run (valid sentinel + case file, NO aggregates.json) still cleans up cleanly!
+      crashed_dir = File.join(root_dir, "crashed_partial_run")
+      FileUtils.mkdir_p(File.join(crashed_dir, "cases"))
+      File.write(
+        File.join(crashed_dir, ".ai_grading_eval_artifacts"),
+        JSON.generate(
+          "artifact_format" => "ai_grading_offline_eval_v1",
+          "program_phase" => "phase_1_csg",
+          "set_kind" => "synthetic",
+          "frozen_sha256" => "b" * 64,
+          "created_at" => @fixed_now.iso8601,
+          "case_artifact_files" => [ "synth-case-01.json", "synth-case-02.json" ]
+        ) + "\n"
+      )
+      crashed_case1 = File.join(crashed_dir, "cases", "synth-case-01.json")
+      crashed_notes = File.join(crashed_dir, "cases", "notes.json")
+      File.write(crashed_case1, '{"case_id":"synth-case-01"}')
+      File.write(crashed_notes, '{"keep":true}')
+
+      crashed_summary = Ai::Grading::OfflineEvaluator.destroy_per_case_artifacts!(artifact_dir: crashed_dir)
+      assert_equal 1, crashed_summary[:deleted_files_count]
+      assert_equal false, crashed_summary[:aggregates_preserved]
+      refute File.exist?(crashed_case1)
+      assert File.file?(crashed_notes)
 
       # B1: Refuses directory missing sentinel even if aggregates.json is valid
       no_sentinel_dir = File.join(root_dir, "no_sentinel")
@@ -959,10 +1064,28 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
       assert_includes err_sentinel.message, ".ai_grading_eval_artifacts"
       assert File.file?(File.join(no_sentinel_dir, "cases", "synth-case-01.json"))
 
-      # B1: Refuses directory with sentinel but missing/invalid aggregates.json
+      # B1: Refuses directory with invalid sentinel payload
+      bad_sentinel_dir = File.join(root_dir, "bad_sentinel")
+      FileUtils.mkdir_p(File.join(bad_sentinel_dir, "cases"))
+      File.write(File.join(bad_sentinel_dir, ".ai_grading_eval_artifacts"), "{}")
+      File.write(File.join(bad_sentinel_dir, "cases", "synth-case-01.json"), "{}")
+      err_bad_sentinel = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.destroy_per_case_artifacts!(artifact_dir: bad_sentinel_dir)
+      end
+      assert_includes err_bad_sentinel.message, ".ai_grading_eval_artifacts"
+      assert File.file?(File.join(bad_sentinel_dir, "cases", "synth-case-01.json"))
+
+      # B1: Refuses directory with valid sentinel but corrupted/mismatched aggregates.json
       bad_agg_dir = File.join(root_dir, "bad_agg")
       FileUtils.mkdir_p(File.join(bad_agg_dir, "cases"))
-      File.write(File.join(bad_agg_dir, ".ai_grading_eval_artifacts"), "{}")
+      File.write(
+        File.join(bad_agg_dir, ".ai_grading_eval_artifacts"),
+        JSON.generate(
+          "artifact_format" => "ai_grading_offline_eval_v1",
+          "frozen_sha256" => "c" * 64,
+          "case_artifact_files" => [ "synth-case-01.json" ]
+        )
+      )
       File.write(File.join(bad_agg_dir, "aggregates.json"), '{"frozen_sha256":"not-a-sha"}')
       File.write(File.join(bad_agg_dir, "cases", "synth-case-01.json"), "{}")
       err_agg = assert_raises(ArgumentError) do
@@ -1032,7 +1155,14 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
 
       assert_raises(ArgumentError) { invoke_rake("ai_grading_eval:destroy_artifacts") }
 
-      File.write(File.join(dir, ".ai_grading_eval_artifacts"), "{}\n")
+      File.write(
+        File.join(dir, ".ai_grading_eval_artifacts"),
+        JSON.generate(
+          "artifact_format" => "ai_grading_offline_eval_v1",
+          "frozen_sha256" => "a" * 64,
+          "case_artifact_files" => [ "synth-case-01.json" ]
+        ) + "\n"
+      )
       stdout = capture_stdout { invoke_rake("ai_grading_eval:destroy_artifacts") }
       parsed = JSON.parse(stdout)
       assert_equal 1, parsed["deleted_files_count"]
@@ -1125,6 +1255,7 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     result = Ai::Grading::OfflineEvaluator.call(
       manifest: manifest,
       evaluation_config: @eval_config,
+      spend_ledger_path: fresh_ledger_path("payload_screener"),
       client: client,
       now: @fixed_now
     )
@@ -1135,7 +1266,466 @@ class Ai::Grading::OfflineEvaluatorTest < ActiveSupport::TestCase
     assert_equal 1, result.case_results.first.redaction_summary["evidence_count"]
   end
 
+  test "redacts manifest JSON parser errors and suppresses exception cause" do
+    malformed = '{"cases":[{"evidence":{"text":"CONFIDENTIAL_SUBMISSION_EXCERPT_42"'
+    err = assert_raises(Ai::Grading::OfflineEvaluationManifest::ManifestError) do
+      Ai::Grading::OfflineEvaluationManifest.from_json(malformed)
+    end
+
+    assert_equal "Evaluation manifest is not valid JSON", err.message
+    refute_includes err.message, "CONFIDENTIAL_SUBMISSION_EXCERPT_42"
+    assert_nil err.cause
+  end
+
+  test "rejects explicit manifest rating_rules differing from active production scale while keeping default when omitted" do
+    base = load_fixture_hash
+
+    subset_manifest = deep_copy(base)
+    subset_manifest["cases"][0]["exercise"]["rubric"]["rating_rules"] = %w[meets redo]
+    restamp_sha!(subset_manifest)
+    err = assert_raises(Ai::Grading::OfflineEvaluationManifest::ManifestError) do
+      Ai::Grading::OfflineEvaluationManifest.from_hash(subset_manifest)
+    end
+    assert_includes err.message, "rating_rules"
+
+    empty_rules = deep_copy(base)
+    empty_rules["cases"][0]["exercise"]["rubric"]["rating_rules"] = []
+    restamp_sha!(empty_rules)
+    assert_raises(Ai::Grading::OfflineEvaluationManifest::ManifestError) do
+      Ai::Grading::OfflineEvaluationManifest.from_hash(empty_rules)
+    end
+
+    dup_rules = deep_copy(base)
+    dup_rules["cases"][0]["exercise"]["rubric"]["rating_rules"] = %w[exceeds exceeds meets developing redo]
+    restamp_sha!(dup_rules)
+    assert_raises(Ai::Grading::OfflineEvaluationManifest::ManifestError) do
+      Ai::Grading::OfflineEvaluationManifest.from_hash(dup_rules)
+    end
+
+    reordered = deep_copy(base)
+    reordered["cases"][0]["exercise"]["rubric"]["rating_rules"] = %w[redo developing meets exceeds]
+    restamp_sha!(reordered)
+    loaded_reordered = Ai::Grading::OfflineEvaluationManifest.from_hash(reordered)
+    assert_equal %w[redo developing meets exceeds], loaded_reordered.cases.first.exercise.rubric.rating_rules
+
+    omitted = deep_copy(base)
+    omitted["cases"][0]["exercise"]["rubric"].delete("rating_rules")
+    restamp_sha!(omitted)
+    loaded_omitted = Ai::Grading::OfflineEvaluationManifest.from_hash(omitted)
+    assert_equal SubmissionCriterionResult.ratings.keys, loaded_omitted.cases.first.exercise.rubric.rating_rules
+  end
+
+  test "deep-copies and freezes loaded manifest values so caller or post-load mutations cannot alter evidence or digest" do
+    raw = load_fixture_hash
+    manifest = Ai::Grading::OfflineEvaluationManifest.from_hash(raw)
+    original_text = manifest.cases.first.evidence.text.dup
+    original_sha = manifest.frozen_sha256.dup
+
+    # Mutating caller's original hash/strings after from_hash must not affect loaded manifest.
+    raw["cases"][0]["evidence"]["text"] << " TAMPERED_AFTER_LOAD"
+    raw["cases"][0]["exercise"]["title"] << " TAMPERED_TITLE"
+    raw["cases"].clear
+
+    assert_equal 8, manifest.cases.size
+    assert_equal original_text, manifest.cases.first.evidence.text
+    assert_equal original_sha, manifest.frozen_sha256
+    refute_includes manifest.cases.first.evidence.text, "TAMPERED_AFTER_LOAD"
+
+    # Mutating loaded manifest structures directly raises FrozenError.
+    assert_raises(FrozenError) { manifest.cases << manifest.cases.first }
+    assert_raises(FrozenError) { manifest.cases.first.evidence.text << "x" }
+    assert_raises(FrozenError) { manifest.cases.first.exercise.title << "x" }
+    assert_raises(FrozenError) { manifest.cases.first.exercise.rubric.rating_rules << "extra" }
+    assert_raises(FrozenError) { manifest.approved_exercise_config.approved_exercise_ids << 9999 }
+  end
+
+  test "requires spend_ledger_path for all non-dry runs (synthetic and tuning) while keeping dry_run ledger-free" do
+    client = FakeClient.new { flunk "provider must never be called without spend_ledger_path" }
+
+    err_synth = assert_raises(ArgumentError) do
+      Ai::Grading::OfflineEvaluator.call(
+        manifest_path: FIXTURE_PATH,
+        evaluation_config: @eval_config,
+        client: client
+      )
+    end
+    assert_includes err_synth.message, "spend_ledger_path"
+
+    tuning_manifest = load_fixture_hash
+    tuning_manifest["set_kind"] = "tuning"
+    restamp_sha!(tuning_manifest)
+    err_tuning = assert_raises(ArgumentError) do
+      Ai::Grading::OfflineEvaluator.call(
+        manifest: tuning_manifest,
+        evaluation_config: @eval_config,
+        client: client
+      )
+    end
+    assert_includes err_tuning.message, "spend_ledger_path"
+
+    dry_tuning = Ai::Grading::OfflineEvaluator.call(
+      manifest: tuning_manifest,
+      evaluation_config: @eval_config,
+      dry_run: true,
+      client: client,
+      now: @fixed_now
+    )
+    assert_equal true, dry_tuning.aggregates["dry_run"]
+    assert_empty client.calls
+  end
+
+  test "spend ledger rejects overly permissive existing files before replay, refuses missing or swapped ledger mid-run, and validates transitions before appending" do
+    Dir.mktmpdir("ai_grading_ledger_hardening") do |dir|
+      # 1. Overly permissive (0664) existing ledger rejected BEFORE replay
+      permissive_path = File.join(dir, "permissive.jsonl")
+      File.write(permissive_path, "")
+      File.chmod(0o664, permissive_path)
+      err_perm = assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
+        Ai::Grading::OfflineEvaluationSpendLedger.new(
+          path: permissive_path,
+          approval_reference: "PERM-REF"
+        )
+      end
+      assert_includes err_perm.message, "0600"
+      assert_includes err_perm.message, "Restore"
+
+      # Valid 0600 existing ledger is accepted
+      valid_path = File.join(dir, "valid.jsonl")
+      ledger = Ai::Grading::OfflineEvaluationSpendLedger.new(
+        path: valid_path,
+        approval_reference: "TRANSITION-REF"
+      )
+      assert_equal 0o600, File.stat(valid_path).mode & 0o777
+
+      # 2. Invalid state transitions rejected under LOCK_EX BEFORE appending (file remains valid on summary!)
+      ledger.record_reserve!(hold_token: "tok-1", reserved_microdollars: 26_000, case_id: "c1")
+      assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
+        ledger.record_reserve!(hold_token: "tok-1", reserved_microdollars: 26_000, case_id: "c1")
+      end
+      ledger.record_settle!(hold_token: "tok-1", actual_microdollars: 3_000, case_id: "c1")
+
+      # Duplicate settle must raise LedgerError WITHOUT appending a corrupt line
+      assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
+        ledger.record_settle!(hold_token: "tok-1", actual_microdollars: 3_000, case_id: "c1")
+      end
+      # Release of already-settled or unknown token must also reject without corrupting
+      assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
+        ledger.record_release!(hold_token: "tok-1", case_id: "c1")
+      end
+      assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
+        ledger.record_release!(hold_token: "tok-unknown", case_id: "c1")
+      end
+
+      # File remains valid and replayable on subsequent summary!
+      snap = ledger.summary
+      assert_equal 3_000, snap[:settled_microdollars]
+      assert_equal 0, snap[:held_microdollars]
+
+      # 3. Missing ledger mid-run must fail cleanly and NOT recreate the file
+      missing_path = File.join(dir, "missing.jsonl")
+      missing_ledger = Ai::Grading::OfflineEvaluationSpendLedger.new(
+        path: missing_path,
+        approval_reference: "MISSING-REF"
+      )
+      missing_ledger.record_reserve!(hold_token: "tok-a", reserved_microdollars: 10_000)
+      File.unlink(missing_path)
+
+      err_missing = assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
+        missing_ledger.record_reserve!(hold_token: "tok-b", reserved_microdollars: 10_000)
+      end
+      assert_includes err_missing.message, "disappeared"
+      refute File.exist?(missing_path)
+
+      # 4. Swapped/replaced ledger inode mid-run must fail cleanly without appending to replacement
+      swapped_path = File.join(dir, "swapped.jsonl")
+      swapped_ledger = Ai::Grading::OfflineEvaluationSpendLedger.new(
+        path: swapped_path,
+        approval_reference: "SWAP-REF"
+      )
+      swapped_ledger.record_reserve!(hold_token: "tok-orig", reserved_microdollars: 10_000)
+      File.rename(swapped_path, "#{swapped_path}.moved")
+      File.open(swapped_path, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |f| f.write("") }
+
+      err_swap = assert_raises(Ai::Grading::OfflineEvaluationSpendLedger::LedgerError) do
+        swapped_ledger.record_reserve!(hold_token: "tok-new", reserved_microdollars: 10_000)
+      end
+      assert_includes err_swap.message, "identity changed"
+      assert_equal "", File.read(swapped_path)
+    end
+  end
+
+  test "two concurrently constructed evaluators sharing one ledger enforce atomic cap under LOCK_EX" do
+    Dir.mktmpdir("ai_grading_concurrent_cap") do |dir|
+      ledger_path = File.join(dir, "shared_ledger.jsonl")
+      one_case = load_fixture_hash
+      one_case["cases"] = [ one_case["cases"][0] ]
+      one_case["min_sufficient_cases"] = 1
+      one_case["min_sufficient_cases_by_format"] = { "text_submission" => 1 }
+      restamp_sha!(one_case)
+
+      # Allowance 28,000 allows 1 worst-case hold (26,000, settles at 3,000 -> remaining 25,000 < 26,000).
+      cap_config = Ai::EvaluationConfig.new(
+        api_key: "eval-key",
+        allowance_microdollars: 28_000,
+        approval_reference: "CONCURRENT-CAP-REF"
+      )
+
+      client1 = build_synthetic_replay_client(input_tokens: 1_000, output_tokens: 100)
+      client2 = build_synthetic_replay_client(input_tokens: 1_000, output_tokens: 100)
+
+      # Construct BOTH evaluators before either reserves, so both start with prior=0!
+      eval1 = Ai::Grading::OfflineEvaluator.new(
+        manifest: one_case,
+        evaluation_config: cap_config,
+        spend_ledger_path: ledger_path,
+        client: client1,
+        now: @fixed_now
+      )
+      eval2 = Ai::Grading::OfflineEvaluator.new(
+        manifest: one_case,
+        evaluation_config: cap_config,
+        spend_ledger_path: ledger_path,
+        client: client2,
+        now: @fixed_now
+      )
+
+      res1 = eval1.call
+      res2 = eval2.call
+
+      assert_equal false, res1.aggregates["budget_exhausted"]
+      assert_equal 1, res1.aggregates["provider_calls"]
+      assert_equal 3_000, res1.aggregates["total_microdollars_spent"]
+
+      assert_equal true, res2.aggregates["budget_exhausted"]
+      assert_equal 0, res2.aggregates["provider_calls"]
+      assert_empty client2.calls
+      assert_equal 3_000, res2.aggregates["total_microdollars_spent"]
+      assert_equal 25_000, res2.aggregates["remaining_microdollars"]
+
+      # Also verify true multi-threaded concurrent execution sharing a fresh ledger!
+      threaded_ledger = File.join(dir, "threaded_ledger.jsonl")
+      t_client1 = build_synthetic_replay_client(input_tokens: 1_000, output_tokens: 100)
+      t_client2 = build_synthetic_replay_client(input_tokens: 1_000, output_tokens: 100)
+      t_eval1 = Ai::Grading::OfflineEvaluator.new(
+        manifest: one_case,
+        evaluation_config: cap_config,
+        spend_ledger_path: threaded_ledger,
+        client: t_client1,
+        now: @fixed_now
+      )
+      t_eval2 = Ai::Grading::OfflineEvaluator.new(
+        manifest: one_case,
+        evaluation_config: cap_config,
+        spend_ledger_path: threaded_ledger,
+        client: t_client2,
+        now: @fixed_now
+      )
+
+      results = [ t_eval1, t_eval2 ].map { |ev| Thread.new { ev.call } }.map(&:value)
+      total_calls = results.sum { |r| r.aggregates["provider_calls"] }
+      assert_equal 1, total_calls
+      assert_equal [ false, true ], results.map { |r| r.aggregates["budget_exhausted"] }.sort_by { |v| v ? 1 : 0 }
+      final_ledger = Ai::Grading::OfflineEvaluationSpendLedger.new(
+        path: threaded_ledger,
+        approval_reference: "CONCURRENT-CAP-REF"
+      )
+      assert_equal 3_000, final_ledger.summary[:total_microdollars]
+      assert_operator final_ledger.summary[:total_microdollars], :<=, cap_config.allowance_microdollars
+    end
+  end
+
+  test "partial or aborted run after mid-run artifact write failure never passes coverage gate" do
+    Dir.mktmpdir("ai_grading_partial_gate") do |dir|
+      artifact_dir = File.join(dir, "artifacts")
+      manifest = load_fixture_hash
+      manifest["cases"] = manifest["cases"].select { |c| %w[synth-case-01 synth-case-02 synth-case-03].include?(c["case_id"]) }
+      manifest["coverage_floor"] = 1.0
+      manifest["min_sufficient_cases"] = 2
+      manifest["min_sufficient_cases_by_format"] = { "text_submission" => 2 }
+      restamp_sha!(manifest)
+
+      evaluator = Ai::Grading::OfflineEvaluator.new(
+        manifest: manifest,
+        evaluation_config: @eval_config,
+        spend_ledger_path: fresh_ledger_path("partial_gate"),
+        artifact_dir: artifact_dir,
+        client: build_synthetic_replay_client,
+        now: @fixed_now
+      )
+
+      writes = 0
+      original_write = evaluator.method(:write_case_artifact!)
+      evaluator.define_singleton_method(:write_case_artifact!) do |**kwargs|
+        writes += 1
+        raise IOError, "Simulated disk write failure on case 2" if writes == 2
+
+        original_write.call(**kwargs)
+      end
+
+      err = assert_raises(IOError) { evaluator.call }
+      assert_includes err.message, "Simulated disk write failure"
+
+      aggregates_path = File.join(artifact_dir, "aggregates.json")
+      assert File.file?(aggregates_path)
+      partial_agg = JSON.parse(File.read(aggregates_path))
+      assert_equal 2, partial_agg["evaluated_cases"]
+      assert_equal 3, partial_agg["total_cases"]
+      assert_equal false, partial_agg["run_completed"]
+      assert_equal false, partial_agg["coverage_gate_passed"]
+      assert_equal false, partial_agg.dig("audit_checklist", "coverage_gate_passed")
+    end
+  end
+
+  test "rejects reusing populated artifact directories and rejects symlinked artifact directories and files" do
+    Dir.mktmpdir("ai_grading_artifact_safety") do |dir|
+      one_case = load_fixture_hash
+      one_case["cases"] = [ one_case["cases"][0] ]
+      one_case["min_sufficient_cases"] = 1
+      one_case["min_sufficient_cases_by_format"] = { "text_submission" => 1 }
+      restamp_sha!(one_case)
+
+      # 1. Reusing a populated artifact_dir is rejected before any provider call
+      reused_dir = File.join(dir, "reused_run")
+      Ai::Grading::OfflineEvaluator.call(
+        manifest: one_case,
+        evaluation_config: @eval_config,
+        spend_ledger_path: fresh_ledger_path("reuse_first"),
+        artifact_dir: reused_dir,
+        client: build_synthetic_replay_client,
+        now: @fixed_now
+      )
+
+      no_call_client = FakeClient.new { flunk "provider must not be called for invalid artifact_dir" }
+      err_reuse = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.call(
+          manifest: one_case,
+          evaluation_config: @eval_config,
+          spend_ledger_path: fresh_ledger_path("reuse_second"),
+          artifact_dir: reused_dir,
+          client: no_call_client,
+          now: @fixed_now
+        )
+      end
+      assert_includes err_reuse.message, "populated"
+
+      # Also reject a directory with pre-existing files inside cases/
+      populated_cases_dir = File.join(dir, "populated_cases")
+      FileUtils.mkdir_p(File.join(populated_cases_dir, "cases"))
+      File.write(File.join(populated_cases_dir, "cases", "stale.json"), "{}")
+      err_stale = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.call(
+          manifest: one_case,
+          evaluation_config: @eval_config,
+          spend_ledger_path: fresh_ledger_path("stale_cases"),
+          artifact_dir: populated_cases_dir,
+          client: no_call_client,
+          now: @fixed_now
+        )
+      end
+      assert_includes err_stale.message, "populated"
+
+      # 2. Symlinked artifact_dir rejected
+      outside_dir = File.join(dir, "outside_target_dir")
+      FileUtils.mkdir_p(outside_dir)
+      symlink_artifact_dir = File.join(dir, "symlink_artifact_dir")
+      File.symlink(outside_dir, symlink_artifact_dir)
+      err_sym_root = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.call(
+          manifest: one_case,
+          evaluation_config: @eval_config,
+          spend_ledger_path: fresh_ledger_path("sym_root"),
+          artifact_dir: symlink_artifact_dir,
+          client: no_call_client,
+          now: @fixed_now
+        )
+      end
+      assert_includes err_sym_root.message, "symlink"
+      assert_empty Dir.children(outside_dir)
+
+      # 3. Symlinked cases/ directory rejected
+      sym_cases_root = File.join(dir, "sym_cases_root")
+      FileUtils.mkdir_p(sym_cases_root)
+      File.symlink(outside_dir, File.join(sym_cases_root, "cases"))
+      err_sym_cases = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.call(
+          manifest: one_case,
+          evaluation_config: @eval_config,
+          spend_ledger_path: fresh_ledger_path("sym_cases"),
+          artifact_dir: sym_cases_root,
+          client: no_call_client,
+          now: @fixed_now
+        )
+      end
+      assert_includes err_sym_cases.message, "symlink"
+      assert_empty Dir.children(outside_dir)
+
+      # 4. Symlinked target file (aggregates.json) rejected without truncating target
+      victim_file = File.join(dir, "victim.txt")
+      File.write(victim_file, "DO_NOT_TRUNCATE")
+      File.chmod(0o644, victim_file)
+
+      sym_agg_root = File.join(dir, "sym_agg_root")
+      FileUtils.mkdir_p(sym_agg_root)
+      File.symlink(victim_file, File.join(sym_agg_root, "aggregates.json"))
+      err_sym_agg = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.call(
+          manifest: one_case,
+          evaluation_config: @eval_config,
+          spend_ledger_path: fresh_ledger_path("sym_agg"),
+          artifact_dir: sym_agg_root,
+          client: no_call_client,
+          now: @fixed_now
+        )
+      end
+      assert_includes err_sym_agg.message, "symlink"
+      assert_equal "DO_NOT_TRUNCATE", File.read(victim_file)
+      assert_equal 0o644, File.stat(victim_file).mode & 0o777
+
+      # 5. Symlinked per-case target file (both pre-existing and mid-run) rejected without touching target
+      sym_case_root = File.join(dir, "sym_case_root")
+      FileUtils.mkdir_p(File.join(sym_case_root, "cases"))
+      File.symlink(victim_file, File.join(sym_case_root, "cases", "synth-case-01.json"))
+      err_sym_case = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.call(
+          manifest: one_case,
+          evaluation_config: @eval_config,
+          spend_ledger_path: fresh_ledger_path("sym_case"),
+          artifact_dir: sym_case_root,
+          client: no_call_client,
+          now: @fixed_now
+        )
+      end
+      assert_includes err_sym_case.message, "symlink"
+      assert_equal "DO_NOT_TRUNCATE", File.read(victim_file)
+
+      # Mid-run planted symlink at target case file path
+      midrun_root = File.join(dir, "midrun_sym_case_root")
+      midrun_client = FakeClient.new do |kwargs|
+        File.symlink(victim_file, File.join(midrun_root, "cases", "synth-case-01.json"))
+        build_synthetic_replay_client.create_message(**kwargs)
+      end
+      err_midrun = assert_raises(ArgumentError) do
+        Ai::Grading::OfflineEvaluator.call(
+          manifest: one_case,
+          evaluation_config: @eval_config,
+          spend_ledger_path: fresh_ledger_path("midrun_sym"),
+          artifact_dir: midrun_root,
+          client: midrun_client,
+          now: @fixed_now
+        )
+      end
+      assert_includes err_midrun.message, "symlink"
+      assert_equal "DO_NOT_TRUNCATE", File.read(victim_file)
+      assert_empty no_call_client.calls
+    end
+  end
+
   private
+
+  def fresh_ledger_path(label = "ledger")
+    @ledger_seq += 1
+    File.join(@test_tmpdir, "#{label}_#{@ledger_seq}.jsonl")
+  end
 
   def load_fixture_hash
     JSON.parse(File.read(FIXTURE_PATH, encoding: Encoding::UTF_8))

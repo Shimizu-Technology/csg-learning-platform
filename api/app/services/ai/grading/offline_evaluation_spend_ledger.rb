@@ -19,13 +19,17 @@ module Ai
       DIR_MODE = 0o700
       FILE_MODE = 0o600
 
-      attr_reader :path, :approval_reference
+      attr_reader :path, :approval_reference, :allowance_microdollars, :last_summary
 
-      def initialize(path:, approval_reference:)
+      def initialize(path:, approval_reference:, allowance_microdollars: nil)
         enforce_non_production!
 
         @path = normalize_path!(path)
         @approval_reference = normalize_approval_reference!(approval_reference)
+        @allowance_microdollars = normalize_allowance_microdollars!(allowance_microdollars)
+        @expected_dev = nil
+        @expected_ino = nil
+        @last_summary = nil
         ensure_ledger_file!
         # Validate existing file fail-closed before any evaluation call starts.
         read_state!
@@ -34,29 +38,28 @@ module Ai
       def summary
         enforce_non_production!
         state = read_state!
-        ref_state = state.fetch(@approval_reference, empty_ref_state)
-        settled = ref_state[:settled_microdollars]
-        held = ref_state[:ambiguous_held_microdollars] + ref_state[:active_holds].values.sum
-
-        {
-          approval_reference: @approval_reference,
-          settled_microdollars: settled,
-          held_microdollars: held,
-          total_microdollars: settled + held
-        }
+        summary_from_state(state)
       end
 
-      def record_reserve!(hold_token:, reserved_microdollars:, case_id: nil, at: nil)
+      def record_reserve!(hold_token:, reserved_microdollars:, case_id: nil, at: nil, allowance_microdollars: nil)
         validate_hold_token!(hold_token)
         validate_non_negative_integer!(reserved_microdollars, field: "reserved_microdollars")
+        effective_allowance = if allowance_microdollars.nil?
+          @allowance_microdollars
+        else
+          normalize_allowance_microdollars!(allowance_microdollars)
+        end
 
         append_event!(
-          "ts" => format_timestamp(at),
-          "approval_reference" => @approval_reference,
-          "event" => "reserve",
-          "hold_token" => hold_token,
-          "case_id" => case_id&.to_s,
-          "reserved_microdollars" => reserved_microdollars
+          {
+            "ts" => format_timestamp(at),
+            "approval_reference" => @approval_reference,
+            "event" => "reserve",
+            "hold_token" => hold_token,
+            "case_id" => case_id&.to_s,
+            "reserved_microdollars" => reserved_microdollars
+          },
+          allowance_microdollars: effective_allowance
         )
       end
 
@@ -65,12 +68,14 @@ module Ai
         validate_non_negative_integer!(actual_microdollars, field: "actual_microdollars")
 
         append_event!(
-          "ts" => format_timestamp(at),
-          "approval_reference" => @approval_reference,
-          "event" => "settle",
-          "hold_token" => hold_token,
-          "case_id" => case_id&.to_s,
-          "actual_microdollars" => actual_microdollars
+          {
+            "ts" => format_timestamp(at),
+            "approval_reference" => @approval_reference,
+            "event" => "settle",
+            "hold_token" => hold_token,
+            "case_id" => case_id&.to_s,
+            "actual_microdollars" => actual_microdollars
+          }
         )
       end
 
@@ -78,11 +83,13 @@ module Ai
         validate_hold_token!(hold_token)
 
         append_event!(
-          "ts" => format_timestamp(at),
-          "approval_reference" => @approval_reference,
-          "event" => "release",
-          "hold_token" => hold_token,
-          "case_id" => case_id&.to_s
+          {
+            "ts" => format_timestamp(at),
+            "approval_reference" => @approval_reference,
+            "event" => "release",
+            "hold_token" => hold_token,
+            "case_id" => case_id&.to_s
+          }
         )
       end
 
@@ -91,12 +98,14 @@ module Ai
         validate_non_negative_integer!(held_microdollars, field: "held_microdollars")
 
         append_event!(
-          "ts" => format_timestamp(at),
-          "approval_reference" => @approval_reference,
-          "event" => "ambiguous_hold",
-          "hold_token" => hold_token,
-          "case_id" => case_id&.to_s,
-          "held_microdollars" => held_microdollars
+          {
+            "ts" => format_timestamp(at),
+            "approval_reference" => @approval_reference,
+            "event" => "ambiguous_hold",
+            "hold_token" => hold_token,
+            "case_id" => case_id&.to_s,
+            "held_microdollars" => held_microdollars
+          }
         )
       end
 
@@ -136,6 +145,15 @@ module Ai
         value.strip.freeze
       end
 
+      def normalize_allowance_microdollars!(value)
+        return nil if value.nil?
+        unless value.is_a?(Integer) && value.positive?
+          raise ArgumentError, "allowance_microdollars must be a positive Integer"
+        end
+
+        value
+      end
+
       def ensure_ledger_file!
         parent_dir = File.dirname(@path)
         unless File.directory?(parent_dir)
@@ -143,42 +161,113 @@ module Ai
           File.chmod(DIR_MODE, parent_dir)
         end
 
-        if File.exist?(@path)
-          if File.symlink?(@path) || !File.file?(@path)
-            raise LedgerError, "Spend ledger path must be a regular non-symlink file: #{@path}"
-          end
-          unless File.readable?(@path) && File.writable?(@path)
-            raise LedgerError, "Spend ledger file is not readable and writable: #{@path}"
-          end
-        else
-          File.open(@path, File::WRONLY | File::CREAT | File::APPEND, FILE_MODE) do |file|
+        begin
+          File.open(@path, File::RDWR | File::CREAT | File::EXCL | File::NOFOLLOW, FILE_MODE) do |file|
             file.chmod(FILE_MODE)
             file.fsync
+            stat = verify_open_ledger_fd!(file)
+            @expected_dev = stat.dev
+            @expected_ino = stat.ino
           end
+        rescue Errno::EEXIST
+          inspect_existing_ledger_file!
         end
+      rescue LedgerError
+        raise
+      rescue Errno::ELOOP
+        raise LedgerError, "Refusing to use symlinked spend ledger file: #{@path}"
       rescue SystemCallError => e
         raise LedgerError, "Unable to initialize spend ledger at #{@path}: #{e.message}"
       end
 
-      def read_state!
-        state = {}
-
-        File.open(@path, File::RDONLY, encoding: Encoding::UTF_8) do |file|
-          file.flock(File::LOCK_SH)
-          file.each_line.with_index(1) do |raw_line, line_number|
-            line = raw_line.strip
-            next if line.empty?
-
-            entry = parse_entry!(line, line_number: line_number)
-            apply_entry!(state, entry, line_number: line_number)
-          end
+      def inspect_existing_ledger_file!
+        File.open(@path, File::RDONLY | File::NOFOLLOW) do |file|
+          stat = verify_open_ledger_fd!(file)
+          @expected_dev = stat.dev
+          @expected_ino = stat.ino
         end
 
+        begin
+          File.open(@path, File::RDWR | File::NOFOLLOW) do |file|
+            verify_open_ledger_fd!(file)
+          end
+        rescue Errno::EACCES
+          raise LedgerError, "Spend ledger file is not readable and writable: #{@path}"
+        end
+      rescue Errno::ELOOP
+        raise LedgerError, "Refusing to use symlinked spend ledger file: #{@path}"
+      end
+
+      def verify_open_ledger_fd!(file)
+        stat = file.stat
+        unless stat.file?
+          raise LedgerError, "Spend ledger path must be a regular non-symlink file: #{@path}"
+        end
+        unless (stat.mode & 0o077).zero?
+          raise LedgerError,
+            format(
+              "Spend ledger file %<path>s has overly permissive mode %<mode>04o; " \
+              "refusing to replay untrusted records. Restore from a trusted 0600 copy.",
+              path: @path,
+              mode: stat.mode & 0o777
+            )
+        end
+        if @expected_dev && @expected_ino && (stat.dev != @expected_dev || stat.ino != @expected_ino)
+          raise LedgerError,
+            "Spend ledger file identity changed during active run at #{@path}; refusing to use replacement file"
+        end
+
+        stat
+      end
+
+      def read_state!
+        state = nil
+
+        File.open(@path, File::RDONLY | File::NOFOLLOW, encoding: Encoding::UTF_8) do |file|
+          file.flock(File::LOCK_SH)
+          verify_open_ledger_fd!(file)
+          state, = replay_io!(file)
+        end
+
+        @last_summary = summary_from_state(state)
         state
       rescue LedgerError
         raise
+      rescue Errno::ELOOP
+        raise LedgerError, "Refusing to use symlinked spend ledger file: #{@path}"
+      rescue Errno::ENOENT
+        raise LedgerError, "Spend ledger file disappeared at #{@path}; refusing to recreate"
       rescue SystemCallError, Encoding::InvalidByteSequenceError, Encoding::UndefinedConversionError => e
         raise LedgerError, "Unable to read spend ledger at #{@path}: #{e.message}"
+      end
+
+      def replay_io!(file)
+        state = {}
+        line_count = 0
+
+        file.each_line.with_index(1) do |raw_line, line_number|
+          line_count = line_number
+          line = raw_line.strip
+          next if line.empty?
+
+          entry = parse_entry!(line, line_number: line_number)
+          apply_entry!(state, entry, context: "Corrupted spend ledger line #{line_number}")
+        end
+
+        [ state, line_count ]
+      end
+
+      def summary_from_state(state)
+        ref_state = state.fetch(@approval_reference, empty_ref_state)
+        settled = ref_state[:settled_microdollars]
+        held = ref_state[:ambiguous_held_microdollars] + ref_state[:active_holds].values.sum
+
+        {
+          approval_reference: @approval_reference,
+          settled_microdollars: settled,
+          held_microdollars: held,
+          total_microdollars: settled + held
+        }.freeze
       end
 
       def parse_entry!(line, line_number:)
@@ -207,7 +296,7 @@ module Ai
         raise LedgerError, "Corrupted spend ledger JSON at line #{line_number}: #{e.message}"
       end
 
-      def apply_entry!(state, entry, line_number:)
+      def apply_entry!(state, entry, context:)
         ref = entry["approval_reference"].strip
         token = entry["hold_token"].strip
         ref_state = (state[ref] ||= empty_ref_state)
@@ -216,10 +305,10 @@ module Ai
         when "reserve"
           reserved = entry["reserved_microdollars"]
           unless reserved.is_a?(Integer) && reserved >= 0
-            raise LedgerError, "Corrupted spend ledger line #{line_number}: invalid reserved_microdollars"
+            raise LedgerError, "#{context}: invalid reserved_microdollars"
           end
           if ref_state[:seen_tokens].include?(token)
-            raise LedgerError, "Corrupted spend ledger line #{line_number}: duplicate hold_token #{token.inspect}"
+            raise LedgerError, "#{context}: duplicate hold_token #{token.inspect}"
           end
 
           ref_state[:seen_tokens] << token
@@ -227,27 +316,27 @@ module Ai
         when "settle"
           actual = entry["actual_microdollars"]
           unless actual.is_a?(Integer) && actual >= 0
-            raise LedgerError, "Corrupted spend ledger line #{line_number}: invalid actual_microdollars"
+            raise LedgerError, "#{context}: invalid actual_microdollars"
           end
           unless ref_state[:active_holds].key?(token)
-            raise LedgerError, "Corrupted spend ledger line #{line_number}: settle for unknown or closed hold_token #{token.inspect}"
+            raise LedgerError, "#{context}: settle for unknown or closed hold_token #{token.inspect}"
           end
 
           ref_state[:active_holds].delete(token)
           ref_state[:settled_microdollars] += actual
         when "release"
           unless ref_state[:active_holds].key?(token)
-            raise LedgerError, "Corrupted spend ledger line #{line_number}: release for unknown or closed hold_token #{token.inspect}"
+            raise LedgerError, "#{context}: release for unknown or closed hold_token #{token.inspect}"
           end
 
           ref_state[:active_holds].delete(token)
         when "ambiguous_hold"
           held = entry["held_microdollars"]
           unless held.is_a?(Integer) && held >= 0
-            raise LedgerError, "Corrupted spend ledger line #{line_number}: invalid held_microdollars"
+            raise LedgerError, "#{context}: invalid held_microdollars"
           end
           unless ref_state[:active_holds].key?(token)
-            raise LedgerError, "Corrupted spend ledger line #{line_number}: ambiguous_hold for unknown or closed hold_token #{token.inspect}"
+            raise LedgerError, "#{context}: ambiguous_hold for unknown or closed hold_token #{token.inspect}"
           end
 
           ref_state[:active_holds].delete(token)
@@ -264,19 +353,48 @@ module Ai
         }
       end
 
-      def append_event!(event)
+      def append_event!(event, allowance_microdollars: nil)
         enforce_non_production!
 
         line = JSON.generate(event) + "\n"
-        File.open(@path, File::WRONLY | File::CREAT | File::APPEND, FILE_MODE) do |file|
+        File.open(@path, File::RDWR | File::APPEND | File::NOFOLLOW, encoding: Encoding::UTF_8) do |file|
           file.flock(File::LOCK_EX)
-          file.chmod(FILE_MODE)
+          verify_open_ledger_fd!(file)
+
+          file.rewind
+          state, = replay_io!(file)
+          current_summary = summary_from_state(state)
+
+          apply_entry!(state, event, context: "Invalid spend ledger transition")
+
+          if event["event"] == "reserve" && allowance_microdollars
+            projected = current_summary[:total_microdollars] + event["reserved_microdollars"]
+            if projected > allowance_microdollars
+              @last_summary = current_summary
+              raise Ai::EvaluationBudgetExceededError,
+                "Evaluation allowance exceeded in spend ledger " \
+                "(committed=#{current_summary[:total_microdollars]}, " \
+                "requested=#{event['reserved_microdollars']}, " \
+                "allowance=#{allowance_microdollars})"
+            end
+          end
+
+          file.seek(0, IO::SEEK_END)
           file.write(line)
           file.flush
           file.fsync
+
+          @last_summary = summary_from_state(state)
         end
+
         event
-      rescue SystemCallError => e
+      rescue LedgerError, Ai::EvaluationBudgetExceededError
+        raise
+      rescue Errno::ELOOP
+        raise LedgerError, "Refusing to use symlinked spend ledger file: #{@path}"
+      rescue Errno::ENOENT
+        raise LedgerError, "Spend ledger file disappeared during active run at #{@path}; refusing to recreate"
+      rescue SystemCallError, Encoding::InvalidByteSequenceError, Encoding::UndefinedConversionError => e
         raise LedgerError, "Failed to persist spend ledger event at #{@path}: #{e.message}"
       end
 

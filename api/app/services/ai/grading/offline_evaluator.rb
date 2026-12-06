@@ -1,6 +1,7 @@
 require "digest"
 require "fileutils"
 require "json"
+require "securerandom"
 
 module Ai
   module Grading
@@ -137,13 +138,14 @@ module Ai
           "eval-#{Digest::SHA256.hexdigest(case_id.to_s)[0, 16]}"
         end
 
-        # Deletes ONLY regular non-symlink per-case `<case_id>.json` files inside
-        # `<artifact_dir>/cases/` while strictly preserving de-identified
-        # `aggregates.json` and any unrelated files/directories.
+        # Deletes ONLY regular non-symlink per-case `<case_id>.json` files listed
+        # in the run-owned sentinel inventory inside `<artifact_dir>/cases/` while
+        # strictly preserving de-identified `aggregates.json` (when present) and
+        # any unrelated files/directories.
         #
-        # Requires BOTH `.ai_grading_eval_artifacts` sentinel and a valid
-        # `aggregates.json` (containing a valid `frozen_sha256`) inside
-        # `artifact_dir`; refuses otherwise.
+        # Authenticates cleanup from a valid `.ai_grading_eval_artifacts` sentinel
+        # so crashed partial runs (written before `aggregates.json`) can still be
+        # cleaned up at the retention deadline.
         def destroy_per_case_artifacts!(artifact_dir:)
           if Ai::AnthropicClient.production_environment?
             raise Ai::EvaluationInProductionError,
@@ -166,28 +168,26 @@ module Ai
           end
 
           sentinel_path = File.join(expanded_dir, ARTIFACT_SENTINEL_FILENAME)
-          unless File.file?(sentinel_path) && !File.symlink?(sentinel_path)
+          sentinel = load_valid_sentinel(sentinel_path)
+          unless sentinel
             raise ArgumentError,
-              "Refusing to destroy artifacts: missing #{ARTIFACT_SENTINEL_FILENAME} sentinel in #{expanded_dir}"
+              "Refusing to destroy artifacts: missing or invalid #{ARTIFACT_SENTINEL_FILENAME} sentinel in #{expanded_dir}"
           end
 
           aggregates_path = File.join(expanded_dir, AGGREGATES_FILENAME)
-          unless valid_aggregates_file?(aggregates_path)
-            raise ArgumentError,
-              "Refusing to destroy artifacts: missing or invalid #{AGGREGATES_FILENAME} " \
-              "(valid frozen_sha256 required) in #{expanded_dir}"
+          if File.exist?(aggregates_path) || File.symlink?(aggregates_path)
+            unless valid_aggregates_file?(aggregates_path, expected_frozen_sha256: sentinel["frozen_sha256"])
+              raise ArgumentError,
+                "Refusing to destroy artifacts: invalid #{AGGREGATES_FILENAME} " \
+                "(valid matching frozen_sha256 required) in #{expanded_dir}"
+            end
           end
 
           cases_dir = File.join(expanded_dir, CASES_SUBDIR)
           deleted_paths = []
 
           if File.exist?(cases_dir) && !File.symlink?(cases_dir) && File.directory?(cases_dir)
-            Dir.children(cases_dir).sort.each do |entry|
-              next unless entry.end_with?(".json")
-
-              case_id = entry.delete_suffix(".json")
-              next unless OfflineEvaluationManifest::CASE_ID_FORMAT.match?(case_id) && !case_id.include?("..")
-
+            sentinel["case_artifact_files"].uniq.sort.each do |entry|
               entry_path = File.join(cases_dir, entry)
               next unless File.file?(entry_path) && !File.symlink?(entry_path)
 
@@ -208,13 +208,55 @@ module Ai
 
         private
 
-        def valid_aggregates_file?(path)
+        def load_valid_sentinel(path)
+          return nil unless File.file?(path) && !File.symlink?(path)
+
+          raw = File.open(path, File::RDONLY | File::NOFOLLOW, encoding: Encoding::UTF_8) do |file|
+            return nil unless file.stat.file?
+
+            file.read
+          end
+
+          parsed = JSON.parse(raw)
+          return nil unless parsed.is_a?(Hash)
+          return nil unless parsed["artifact_format"] == "ai_grading_offline_eval_v1"
+          return nil unless parsed["frozen_sha256"].is_a?(String) &&
+            OfflineEvaluationManifest::SHA256_HEX_FORMAT.match?(parsed["frozen_sha256"])
+
+          case_files = parsed["case_artifact_files"]
+          return nil unless case_files.is_a?(Array)
+          return nil unless case_files.all? { |entry| valid_case_artifact_filename?(entry) }
+
+          parsed
+        rescue JSON::ParserError, SystemCallError
+          nil
+        end
+
+        def valid_case_artifact_filename?(entry)
+          return false unless entry.is_a?(String) && entry.end_with?(".json")
+          return false unless File.basename(entry) == entry
+
+          case_id = entry.delete_suffix(".json")
+          OfflineEvaluationManifest::CASE_ID_FORMAT.match?(case_id) && !case_id.include?("..")
+        end
+
+        def valid_aggregates_file?(path, expected_frozen_sha256: nil)
           return false unless File.file?(path) && !File.symlink?(path)
 
-          parsed = JSON.parse(File.read(path, encoding: Encoding::UTF_8))
-          parsed.is_a?(Hash) &&
-            parsed["frozen_sha256"].is_a?(String) &&
-            OfflineEvaluationManifest::SHA256_HEX_FORMAT.match?(parsed["frozen_sha256"])
+          raw = File.open(path, File::RDONLY | File::NOFOLLOW, encoding: Encoding::UTF_8) do |file|
+            return false unless file.stat.file?
+
+            file.read
+          end
+
+          parsed = JSON.parse(raw)
+          return false unless parsed.is_a?(Hash)
+
+          sha = parsed["frozen_sha256"]
+          return false unless sha.is_a?(String) && OfflineEvaluationManifest::SHA256_HEX_FORMAT.match?(sha)
+          return false if expected_frozen_sha256 && !ActiveSupport::SecurityUtils.secure_compare(sha, expected_frozen_sha256)
+
+          true
         rescue JSON::ParserError, SystemCallError
           false
         end
@@ -231,16 +273,20 @@ module Ai
         @price_schedule_version = price_schedule_version.to_s
         Ai::Pricing.schedule_for(version: @price_schedule_version, model_id: PromptBuilder::MODEL_ID)
 
+        normalized_ledger_path = validate_spend_ledger_path!(spend_ledger_path)
+        @artifact_dir = normalize_artifact_dir(artifact_dir)
+        validate_artifact_dir_requirement!
+
         @spend_ledger, @prior_settled_microdollars, @prior_held_microdollars =
-          initialize_spend_ledger!(spend_ledger_path)
+          initialize_spend_ledger!(normalized_ledger_path)
         @budget_counter = Ai::EvaluationBudgetCounter.new(
           allowance_microdollars: @evaluation_config.allowance_microdollars,
           prior_settled_microdollars: @prior_settled_microdollars,
           prior_held_microdollars: @prior_held_microdollars
         )
         @client = client || Ai::AnthropicClient.new
-        @artifact_dir = normalize_artifact_dir(artifact_dir)
         @run_at = (now || Time.current).utc
+        @run_spent_microdollars = 0
       end
 
       def call
@@ -248,9 +294,11 @@ module Ai
 
         case_results = []
         @provider_calls = 0
+        @run_spent_microdollars = 0
         budget_exhausted = false
         any_work_ran = false
         aggregates_written = false
+        run_completed = false
         artifact_destroy_by = compute_artifact_destroy_by
 
         prepare_artifact_dir! if @artifact_dir
@@ -270,10 +318,13 @@ module Ai
             write_case_artifact!(case_result: case_result, artifact_destroy_by: artifact_destroy_by) if @artifact_dir
           end
 
+          run_completed = !budget_exhausted && case_results.size == @manifest.cases.size
+
           aggregates = build_aggregates(
             case_results: case_results,
             provider_calls: @provider_calls,
             budget_exhausted: budget_exhausted,
+            run_completed: run_completed,
             artifact_destroy_by: artifact_destroy_by
           )
           audit_checklist = build_audit_checklist(aggregates: aggregates)
@@ -296,6 +347,7 @@ module Ai
               case_results: case_results,
               provider_calls: @provider_calls,
               budget_exhausted: budget_exhausted,
+              run_completed: false,
               artifact_destroy_by: artifact_destroy_by
             )
             partial_checklist = build_audit_checklist(aggregates: partial_aggregates)
@@ -379,23 +431,34 @@ module Ai
         expected.freeze
       end
 
-      def initialize_spend_ledger!(raw_path)
-        return [ nil, 0, 0 ] if @dry_run
+      def validate_spend_ledger_path!(raw_path)
+        return nil if @dry_run
 
         normalized = raw_path.is_a?(String) || raw_path.is_a?(Pathname) ? raw_path.to_s.strip : nil
         normalized = nil if normalized && normalized.empty?
 
         if normalized.nil?
-          if @manifest.set_kind == "confirmation"
-            raise ArgumentError, "spend_ledger_path is required for confirmation evaluation runs"
-          end
-
-          return [ nil, 0, 0 ]
+          raise ArgumentError, "spend_ledger_path is required for non-dry evaluation runs"
         end
 
+        normalized
+      end
+
+      def validate_artifact_dir_requirement!
+        return if @dry_run
+        return unless @manifest.set_kind == "confirmation"
+        return unless @artifact_dir.nil?
+
+        raise ArgumentError, "artifact_dir is required for live confirmation evaluation runs"
+      end
+
+      def initialize_spend_ledger!(normalized_path)
+        return [ nil, 0, 0 ] if @dry_run
+
         ledger = OfflineEvaluationSpendLedger.new(
-          path: normalized,
-          approval_reference: @evaluation_config.approval_reference
+          path: normalized_path,
+          approval_reference: @evaluation_config.approval_reference,
+          allowance_microdollars: @evaluation_config.allowance_microdollars
         )
         prior = ledger.summary
         [ ledger, prior[:settled_microdollars], prior[:held_microdollars] ]
@@ -510,7 +573,8 @@ module Ai
           }
         end
 
-        # 4. Reserve worst-case cost BEFORE any provider call and persist durably.
+        # 4. Reserve worst-case cost atomically under the spend ledger's exclusive lock
+        #    BEFORE any provider call, then synchronize the in-memory counter.
         worst_case = Ai::Pricing.worst_case_microdollars(
           feature_key: FEATURE_KEY,
           max_output_tokens: prompt.max_tokens,
@@ -518,22 +582,19 @@ module Ai
           model_id: prompt.model_id
         )
 
-        hold_token = begin
-          @budget_counter.reserve!(worst_case)
-        rescue Ai::EvaluationBudgetExceededError
-          return { budget_exhausted: true, provider_called: false, case_result: nil }
-        end
-
+        hold_token = SecureRandom.uuid
         begin
-          @spend_ledger&.record_reserve!(
+          @spend_ledger.record_reserve!(
             hold_token: hold_token,
             reserved_microdollars: worst_case,
+            allowance_microdollars: @evaluation_config.allowance_microdollars,
             case_id: eval_case.case_id
           )
-        rescue StandardError
-          @budget_counter.release_unsent!(hold_token)
-          raise
+        rescue Ai::EvaluationBudgetExceededError
+          sync_budget_counter_from_ledger!(refresh: false)
+          return { budget_exhausted: true, provider_called: false, case_result: nil }
         end
+        sync_budget_counter_from_ledger!(refresh: false)
 
         # 5. Local client preflight check (zero network calls) before dispatch.
         #    `@budget_counter` (backed by `@spend_ledger`) enforces the cumulative
@@ -689,8 +750,8 @@ module Ai
       end
 
       def release_budget_hold!(hold_token:, case_id:)
-        @spend_ledger&.record_release!(hold_token: hold_token, case_id: case_id)
-        @budget_counter.release_unsent!(hold_token)
+        @spend_ledger.record_release!(hold_token: hold_token, case_id: case_id)
+        sync_budget_counter_from_ledger!(refresh: false)
       end
 
       def settle_budget!(hold_token:, worst_case:, response:, price_schedule_version:, case_id:)
@@ -703,25 +764,38 @@ module Ai
             version: price_schedule_version,
             model_id: PromptBuilder::MODEL_ID
           )
-          @spend_ledger&.record_settle!(
+          @spend_ledger.record_settle!(
             hold_token: hold_token,
             actual_microdollars: actual,
             case_id: case_id
           )
-          @budget_counter.settle!(hold_token, actual_microdollars: actual)
+          sync_budget_counter_from_ledger!(refresh: false)
+          @run_spent_microdollars += actual
           actual
         elsif !response.ambiguous?
           release_budget_hold!(hold_token: hold_token, case_id: case_id)
           0
         else
           # Ambiguous transport failure intentionally retains full worst-case hold.
-          @spend_ledger&.record_ambiguous_hold!(
+          @spend_ledger.record_ambiguous_hold!(
             hold_token: hold_token,
             held_microdollars: worst_case,
             case_id: case_id
           )
+          sync_budget_counter_from_ledger!(refresh: false)
+          @run_spent_microdollars += worst_case
           worst_case
         end
+      end
+
+      def sync_budget_counter_from_ledger!(refresh: false)
+        return unless @spend_ledger
+
+        snap = refresh ? @spend_ledger.summary : (@spend_ledger.last_summary || @spend_ledger.summary)
+        @budget_counter.sync!(
+          settled_microdollars: snap[:settled_microdollars],
+          held_microdollars: snap[:held_microdollars]
+        )
       end
 
       def short_circuit_outcome(eval_case, status:, safe_reason:, evidence: nil, block_reasons: [])
@@ -890,11 +964,19 @@ module Ai
         (@run_at + (retention_days * 86_400)).utc.iso8601
       end
 
-      def build_aggregates(case_results:, provider_calls:, budget_exhausted:, artifact_destroy_by:)
+      def build_aggregates(case_results:, provider_calls:, budget_exhausted:, run_completed:, artifact_destroy_by:)
+        begin
+          sync_budget_counter_from_ledger!(refresh: true)
+        rescue OfflineEvaluationSpendLedger::LedgerError
+          # Preserve the last synchronized snapshot if aggregate emission is running
+          # inside ensure after a ledger failure.
+        end
+
         budget_snap = @budget_counter.snapshot
         prior_total = @prior_settled_microdollars + @prior_held_microdollars
         total_spent = budget_snap[:settled_microdollars] + budget_snap[:held_microdollars]
-        run_spent = [ total_spent - prior_total, 0 ].max
+        run_spent = @run_spent_microdollars
+        completed = run_completed == true
 
         zero_call_short_circuits = case_results.count(&:zero_call_short_circuit)
         human_sufficient_cases = case_results.count(&:human_sufficient)
@@ -912,6 +994,7 @@ module Ai
         end
 
         coverage_gate_passed = !@dry_run &&
+          completed &&
           !budget_exhausted &&
           overall_denominator_met &&
           format_denominators_met &&
@@ -980,6 +1063,7 @@ module Ai
           "frozen_sha256" => @manifest.frozen_sha256,
           "expected_manifest_sha256_verified" => !@expected_manifest_sha256.nil?,
           "dry_run" => @dry_run,
+          "run_completed" => completed,
           "model" => @manifest.model,
           "prompt_version" => @manifest.prompt_version,
           "teaching_guide_version" => @manifest.teaching_guide_version,
@@ -1128,7 +1212,7 @@ module Ai
       end
 
       def build_audit_checklist(aggregates:)
-        {
+        checklist = {
           "non_production_verified" => !Ai::AnthropicClient.production_environment?,
           "allowance_within_phase1_cap" => aggregates["allowance_microdollars"] <= MAX_PHASE1_ALLOWANCE_MICRODOLLARS,
           "manifest_frozen_sha256_verified" => true,
@@ -1143,45 +1227,156 @@ module Ai
           "human_audit_zero_fabricated_raw_claims" => PENDING_HUMAN_AUDIT,
           "human_audit_zero_fabricated_displayed_claims" => PENDING_HUMAN_AUDIT,
           "human_audit_zero_invented_requirements" => PENDING_HUMAN_AUDIT
-        }.freeze
+        }
+
+        if @manifest.set_kind == "confirmation"
+          checklist["human_helpfulness_audit"] = {
+            "required" => true,
+            "status" => "pending_human_review",
+            "note" => "Human blind audit of per-case artifacts against the frozen helpfulness criteria is required before pilot enablement per #667."
+          }.freeze
+        end
+
+        checklist.freeze
       end
 
       def prepare_artifact_dir!
-        cases_dir = File.join(@artifact_dir, CASES_SUBDIR)
-        FileUtils.mkdir_p(@artifact_dir, mode: DIR_MODE)
-        File.chmod(DIR_MODE, @artifact_dir)
-        FileUtils.mkdir_p(cases_dir, mode: DIR_MODE)
-        File.chmod(DIR_MODE, cases_dir)
+        if @artifact_dir == "/" || @artifact_dir == File.expand_path("~")
+          raise ArgumentError, "Refusing to write artifacts to unsafe directory: #{@artifact_dir}"
+        end
+        if File.symlink?(@artifact_dir)
+          raise ArgumentError, "Refusing to use symlinked artifact_dir: #{@artifact_dir}"
+        end
+        if File.exist?(@artifact_dir) && !File.directory?(@artifact_dir)
+          raise ArgumentError, "artifact_dir exists and is not a directory: #{@artifact_dir}"
+        end
 
         sentinel_path = File.join(@artifact_dir, ARTIFACT_SENTINEL_FILENAME)
+        aggregates_path = File.join(@artifact_dir, AGGREGATES_FILENAME)
+        cases_dir = File.join(@artifact_dir, CASES_SUBDIR)
+
+        [ sentinel_path, aggregates_path, cases_dir ].each do |path|
+          if File.symlink?(path)
+            raise ArgumentError, "Refusing to use symlinked artifact path: #{path}"
+          end
+        end
+
+        if File.exist?(sentinel_path)
+          raise ArgumentError,
+            "Refusing to reuse populated artifact_dir (#{@artifact_dir}): #{ARTIFACT_SENTINEL_FILENAME} already exists"
+        end
+        if File.exist?(aggregates_path)
+          raise ArgumentError,
+            "Refusing to reuse populated artifact_dir (#{@artifact_dir}): #{AGGREGATES_FILENAME} already exists"
+        end
+        if File.exist?(cases_dir)
+          unless File.directory?(cases_dir)
+            raise ArgumentError, "Refusing to use non-directory cases path: #{cases_dir}"
+          end
+          Dir.children(cases_dir).each do |entry|
+            entry_path = File.join(cases_dir, entry)
+            if File.symlink?(entry_path)
+              raise ArgumentError, "Refusing to use symlinked artifact path: #{entry_path}"
+            end
+          end
+          unless Dir.empty?(cases_dir)
+            raise ArgumentError,
+              "Refusing to reuse populated artifact_dir (#{@artifact_dir}): #{CASES_SUBDIR}/ is not empty"
+          end
+        end
+
+        FileUtils.mkdir_p(@artifact_dir, mode: DIR_MODE) unless File.exist?(@artifact_dir)
+        if File.symlink?(@artifact_dir) || !File.directory?(@artifact_dir)
+          raise ArgumentError, "Refusing to use symlinked or non-directory artifact_dir: #{@artifact_dir}"
+        end
+        File.chmod(DIR_MODE, @artifact_dir)
+
+        Dir.mkdir(cases_dir, DIR_MODE) unless File.exist?(cases_dir)
+        if File.symlink?(cases_dir) || !File.directory?(cases_dir)
+          raise ArgumentError, "Refusing to use symlinked or non-directory cases path: #{cases_dir}"
+        end
+        File.chmod(DIR_MODE, cases_dir)
+
+        case_artifact_files = @manifest.cases.map { |eval_case| "#{eval_case.case_id}.json" }.sort
+        case_artifact_files.each do |filename|
+          target_path = File.join(cases_dir, filename)
+          if File.symlink?(target_path)
+            raise ArgumentError, "Refusing to use symlinked case artifact path: #{target_path}"
+          end
+        end
+
         sentinel_payload = JSON.generate(
           "artifact_format" => "ai_grading_offline_eval_v1",
           "program_phase" => @manifest.program_phase,
           "set_kind" => @manifest.set_kind,
           "frozen_sha256" => @manifest.frozen_sha256,
-          "created_at" => @run_at.utc.iso8601
+          "created_at" => @run_at.utc.iso8601,
+          "case_artifact_files" => case_artifact_files
         ) + "\n"
-        write_private_file!(sentinel_path, sentinel_payload)
+        write_atomic_private_file!(sentinel_path, sentinel_payload)
       end
 
       def write_case_artifact!(case_result:, artifact_destroy_by:)
-        case_path = File.join(@artifact_dir, CASES_SUBDIR, "#{case_result.case_id}.json")
+        cases_dir = File.join(@artifact_dir, CASES_SUBDIR)
+        if File.symlink?(@artifact_dir) || File.symlink?(cases_dir)
+          raise ArgumentError, "Refusing to write case artifact through symlinked directory: #{cases_dir}"
+        end
+
+        case_path = File.join(cases_dir, "#{case_result.case_id}.json")
         payload = JSON.pretty_generate(case_result.to_audit_hash(artifact_destroy_by: artifact_destroy_by)) + "\n"
-        write_private_file!(case_path, payload)
+        write_exclusive_private_file!(case_path, payload)
       end
 
       def write_aggregates_artifact!(aggregates:, audit_checklist:)
+        if File.symlink?(@artifact_dir)
+          raise ArgumentError, "Refusing to write aggregates through symlinked directory: #{@artifact_dir}"
+        end
+
         aggregates_payload = aggregates.merge("audit_checklist" => audit_checklist)
         aggregates_path = File.join(@artifact_dir, AGGREGATES_FILENAME)
-        write_private_file!(aggregates_path, JSON.pretty_generate(aggregates_payload) + "\n")
+        write_atomic_private_file!(aggregates_path, JSON.pretty_generate(aggregates_payload) + "\n")
       end
 
-      def write_private_file!(path, content)
-        File.open(path, File::WRONLY | File::CREAT | File::TRUNC, FILE_MODE) do |file|
+      def write_exclusive_private_file!(path, content)
+        if File.symlink?(path) || File.symlink?(File.dirname(path))
+          raise ArgumentError, "Refusing to follow symlinked artifact path: #{path}"
+        end
+
+        File.open(path, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, FILE_MODE, encoding: Encoding::UTF_8) do |file|
           file.chmod(FILE_MODE)
           file.write(content)
           file.flush
           file.fsync
+        end
+      rescue Errno::ELOOP
+        raise ArgumentError, "Refusing to follow symlinked artifact path: #{path}"
+      rescue Errno::EEXIST
+        raise ArgumentError, "Refusing to overwrite existing artifact path: #{path}"
+      end
+
+      def write_atomic_private_file!(path, content)
+        parent_dir = File.dirname(path)
+        if File.symlink?(path) || File.symlink?(parent_dir)
+          raise ArgumentError, "Refusing to follow symlinked artifact path: #{path}"
+        end
+
+        tmp_path = File.join(parent_dir, ".#{File.basename(path)}.tmp.#{Process.pid}.#{SecureRandom.hex(8)}")
+        begin
+          File.open(tmp_path, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, FILE_MODE, encoding: Encoding::UTF_8) do |file|
+            file.chmod(FILE_MODE)
+            file.write(content)
+            file.flush
+            file.fsync
+          end
+
+          if File.symlink?(path) || File.symlink?(parent_dir)
+            raise ArgumentError, "Refusing to overwrite symlinked artifact path: #{path}"
+          end
+
+          File.rename(tmp_path, path)
+        rescue StandardError
+          File.unlink(tmp_path) if File.exist?(tmp_path) || File.symlink?(tmp_path)
+          raise
         end
       end
     end
