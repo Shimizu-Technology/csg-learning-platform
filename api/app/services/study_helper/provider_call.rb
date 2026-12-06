@@ -1,0 +1,102 @@
+module StudyHelper
+  # The only study helper code that runs preflight, transport authorization and
+  # the provider call for one allocation of a turn envelope, and closes the
+  # claim afterwards. A claim leaves here `settled`, `ambiguous_hold` or
+  # `released_unsent`, or still `reserved` when it never reached authorization
+  # (TurnEnvelope.release_reserved_claims! releases that one).
+  #
+  # Anything other than a confirmed settle or a confirmed unbilled release ends
+  # in `ambiguous_hold`, the side that keeps money held.
+  class ProviderCall
+    Outcome = Data.define(:status, :claim, :error_code, :response) do
+      def settled? = status == :settled
+    end
+
+    def self.run(claim:, school:, request:, permission_check: nil, freshness_check: nil, switches_check: nil,
+                 school_context: nil, client: Ai::AnthropicClient.new)
+      new(
+        claim: claim, school: school, request: request, permission_check: permission_check,
+        freshness_check: freshness_check, switches_check: switches_check,
+        school_context: school_context, client: client
+      ).run
+    end
+
+    def initialize(claim:, school:, request:, permission_check:, freshness_check:, switches_check:,
+                   school_context:, client:)
+      @claim = claim
+      @school = school
+      @request = request.merge(feature_key: TurnEnvelope::FEATURE_KEY)
+      @permission_check = permission_check
+      @freshness_check = freshness_check
+      @switches_check = switches_check
+      @school_context = school_context
+      @client = client
+    end
+
+    def run
+      unless @claim.feature_key == TurnEnvelope::FEATURE_KEY
+        raise ArgumentError, "StudyHelper::ProviderCall only runs #{TurnEnvelope::FEATURE_KEY} claims"
+      end
+      # A corrective call runs only after the first call of its envelope settled.
+      return outcome(:corrective_not_allowed) unless TurnEnvelope.allocation_allowed?(@claim)
+
+      preflight = @client.preflight_check(**@request)
+      return outcome(:preflight_refused, error_code: preflight.error_code) unless preflight.ok?
+
+      authorization = Ai::SpendLedger.authorize_transport!(
+        claim: @claim,
+        school: @school,
+        school_context: @school_context,
+        switches_check: @switches_check,
+        permission_check: @permission_check,
+        freshness_check: @freshness_check
+      )
+      return outcome(:authorization_refused, error_code: authorization.status) unless authorization.ok?
+
+      response = begin
+        @client.create_message(**@request)
+      rescue StandardError
+        # It can't tell whether the request left, so the full hold stays.
+        Ai::SpendLedger.mark_ambiguous_hold!(claim: @claim)
+        raise
+      end
+
+      close_claim!(response)
+    end
+
+    private
+
+    def close_claim!(response)
+      if response.ok?
+        settlement = Ai::SpendLedger.settle!(
+          claim: @claim, usage: response.usage, provider_request_id: response.provider_request_id
+        )
+        return outcome(:settled, response: response) if settlement.ok?
+
+        hold_ambiguous!(response)
+        outcome(:settle_failed, error_code: settlement.status, response: response)
+      elsif response.ambiguous?
+        hold_ambiguous!(response)
+        outcome(:ambiguous, error_code: response.error_code, response: response)
+      else
+        release = Ai::SpendLedger.release_unbilled_dispatch!(
+          claim: @claim, reason: "#{response.error_code}:#{response.http_status || 'none'}"
+        )
+        if release.ok?
+          outcome(:unbilled_error, error_code: response.error_code, response: response)
+        else
+          hold_ambiguous!(response)
+          outcome(:ambiguous, error_code: response.error_code, response: response)
+        end
+      end
+    end
+
+    def hold_ambiguous!(response)
+      Ai::SpendLedger.mark_ambiguous_hold!(claim: @claim, provider_request_id: response.provider_request_id)
+    end
+
+    def outcome(status, error_code: nil, response: nil)
+      Outcome.new(status: status, claim: @claim.reload, error_code: error_code, response: response)
+    end
+  end
+end
