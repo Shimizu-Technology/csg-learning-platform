@@ -1,13 +1,18 @@
 require "digest"
+require "set"
 
 module StudyHelper
   # Decides whether a study helper reply may be shown to the student. Pure and
   # deterministic: production and the evaluation run the same code, and the
   # result carries VERSION so each stored reply records which rules judged it.
   #
-  # Every comparison runs on two forms: the raw tokens (whitespace and
-  # comments normalized) and a structural form where names and literal values
-  # are placeholders, so renamed variables and changed data still match.
+  # The reply is read the way the student will see it: Markdown and HTML
+  # markup, escapes and Unicode lookalikes are undone first (Markup), and code
+  # is found wherever it sits, including sentences, comments, string literals
+  # and quotes (Document, ProseCode). Every comparison runs on two forms: the
+  # raw tokens (whitespace and comments normalized) and a structural form
+  # where names and literal values are placeholders, so renamed variables and
+  # changed data still match.
   #
   # 1. Code runs. A reply may contain only: up to QUOTE_LINES lines quoted
   #    unchanged from the student's code or error output; mentions of a single
@@ -22,7 +27,7 @@ module StudyHelper
   #    replies on the exercise may cover at most CUMULATIVE_SHARE of each
   #    protected block's distinctive lines, on either form.
   # 4. No fixes. A changed version of a line from the student's code blocks
-  #    the reply, down to a one-character change.
+  #    the reply, down to a one-character change (Fixes).
   #
   # Protected text is the staff solution and every Stuck? box of each
   # protected block, including the Stuck? boxes students can open. Exempt text
@@ -41,13 +46,15 @@ module StudyHelper
     # Shorter protected snippets than this are too common to block whole.
     WHOLE_RAW_MIN = 3
     WHOLE_STRUCTURAL_MIN = 6
-    # Shorter lines (total = 0, print(total), else:) are too common to count
-    # toward rule 3.
-    DISTINCTIVE_LINE_MIN = 5
-    # Rule 4: a student line needs this many tokens to compare.
-    FIX_LINE_MIN = 3
-    FIX_CHAR_SHARE = 0.15
-    FIX_TOKEN_SIMILARITY = 0.6
+    # Rule 3 counts a statement on the raw form when it has this many tokens
+    # and an operator (total += price, print(f"...")), and on the structural
+    # form when it has this many tokens and isn't a bare header like
+    # "for ID in ID :", which every loop shares.
+    DISTINCTIVE_RAW_MIN = 3
+    DISTINCTIVE_STRUCTURAL_MIN = 5
+    # A protected block with fewer distinctive lines than this is measured as
+    # if it had this many, so one common line can't be a large share of it.
+    DISTINCTIVE_FLOOR = 5
 
     Result = Data.define(:allowed, :reasons, :version, :example_used, :shown_lines, :shares) do
       def allowed? = allowed
@@ -66,25 +73,26 @@ module StudyHelper
                    starter_code: "", visible_text: "", taught_names: [], shown_lines: {})
       @reply = Document.parse(reply)
       @step = step
-      @examples_left = examples_left
-      @protected = protected_blocks.map { |block| protected_sources(block) }
+      @examples_left = examples_left.to_i
+      @protected = Array(protected_blocks).map { |block| protected_sources(block) }
       @student = Document.parse(student_code, format: :code)
       @error = Document.parse(error_output, format: :code)
       @static_exempt = [ Document.parse(starter_code, format: :code), Document.parse(visible_text) ]
       @exempt = [ @student, *@static_exempt ]
-      @taught_names = taught_names.map(&:to_s)
+      @taught_names = Array(taught_names).map(&:to_s)
+      shown_lines ||= {}
       @prior = { raw: digests(shown_lines, :raw), structural: digests(shown_lines, :structural) }
     end
 
     def call
       reasons = []
-      example_used = check_code_runs(reasons)
+      covered, example_used = check_code_runs(reasons)
       check_overlap(reasons)
       shown = shown_line_digests
       shares = check_cumulative(shown, reasons)
-      check_fixes(reasons)
+      check_fixes(covered, reasons)
       Result.new(
-        allowed: reasons.empty?, reasons: reasons.uniq, version: VERSION, example_used:,
+        allowed: reasons.empty?, reasons: reasons.uniq, version: VERSION, example_used: reasons.empty? && example_used,
         shown_lines: shown.transform_values(&:to_a), shares:
       )
     end
@@ -93,17 +101,22 @@ module StudyHelper
 
     attr_reader :reply
 
-    # Rule 1.
+    # Rule 1. Returns the indexes of the runs that are quotes (and string
+    # literals inside them), and whether the step-3 example was used.
     def check_code_runs(reasons)
-      mentionable = Set.new(@taught_names) + @student.raw + @error.raw
+      mentionable = Set.new(@taught_names) | @student.raw | @error.raw
       reply.mentions.each do |name|
         reasons << { rule: 1, code: "untaught_mention" } unless mentionable.include?(name)
       end
 
+      covered = Set.new
       quote_lines = 0
       example_used = false
-      reply.runs.each do |run|
-        if quote?(run)
+      reply.runs.each_with_index do |run, index|
+        if run.kind == :string && covered.include?(run.parent)
+          covered << index
+        elsif quote?(run.lines)
+          covered << index
           quote_lines += run.lines.size
         elsif (problem = example_problem(run, example_used))
           reasons << { rule: 1, code: problem }
@@ -112,34 +125,56 @@ module StudyHelper
         end
       end
       reasons << { rule: 1, code: "quote_too_long" } if quote_lines > QUOTE_LINES
-      example_used
+      [ covered, example_used ]
     end
 
-    def quote?(run)
-      run.lines.all? do |line|
-        needle = PythonLexer.raw(line)
-        quotable_lines.any? { |source| contains?(source, needle) }
+    # Whole lines, unchanged: consecutive lines of the student's code in
+    # order with the same steps in indentation, or lines of the error output.
+    def quote?(lines)
+      student_quote?(lines) || lines.all? { |line| error_line?(line) }
+    end
+
+    def student_quote?(lines)
+      keys = lines.map(&:raw)
+      student_lines.each_index.any? do |start|
+        window = student_lines[start, lines.size]
+        window.size == lines.size && window.map(&:raw) == keys &&
+          lines.each_cons(2).zip(window.each_cons(2)).all? { |(a, b), (c, d)| (b.indent <=> a.indent) == (d.indent <=> c.indent) }
+      end
+    end
+
+    # A message line of the error output may be quoted in part. A line of
+    # the student's code shown in a traceback may not: part of it is a
+    # changed version.
+    def error_line?(line)
+      raw = line.raw
+      error_lines.any? do |error|
+        error.raw == raw || (!student_lines.map(&:raw).include?(error.raw) && contains?(error.raw, raw))
       end
     end
 
     def example_problem(run, example_used)
       return "code_not_allowed" unless @step == EXAMPLE_STEP
-      return "example_budget_used" unless @examples_left.to_i.positive?
+      return "example_budget_used" unless @examples_left.positive?
       return "second_example" if example_used
 
       "example_too_long" if run.lines.size > EXAMPLE_LINES
     end
 
-    def quotable_lines
-      @quotable_lines ||= [ @student, @error ].flat_map(&:runs).flat_map(&:lines).map { |line| PythonLexer.raw(line) }
+    def student_lines
+      @student_lines ||= @student.runs.select { |run| run.kind == :block }.flat_map(&:lines)
+    end
+
+    def error_lines
+      @error_lines ||= @error.runs.select { |run| run.kind == :block }.flat_map(&:lines)
     end
 
     # Rule 2.
     def check_overlap(reasons)
       reply_raw = ngrams(reply.raw, RAW_RUN)
-      reply_structural = reply.runs.flat_map { |run| ngrams(run.structural, STRUCTURAL_RUN).to_a }.to_set
+      reply_structural = structural_ngrams(reply)
       exempt_raw = @exempt.flat_map { |doc| ngrams(doc.raw, RAW_RUN).to_a }.to_set
-      exempt_structural = exempt_structural_streams.flat_map { |s| ngrams(s, STRUCTURAL_RUN).to_a }.to_set
+      exempt_structural = @exempt.flat_map { |doc| structural_ngrams(doc).to_a }.to_set
 
       @protected.each do |block|
         block[:sources].each do |source, doc|
@@ -147,24 +182,26 @@ module StudyHelper
           if ((ngrams(doc.raw, RAW_RUN) & reply_raw) - exempt_raw).any? || whole_raw?(doc)
             reasons << reason.merge(form: "raw")
           end
-          structural = doc.runs.flat_map { |run| ngrams(run.structural, STRUCTURAL_RUN).to_a }.to_set
-          if ((structural & reply_structural) - exempt_structural).any? || whole_structural?(doc)
+          if ((structural_ngrams(doc) & reply_structural) - exempt_structural).any? || whole_structural?(doc)
             reasons << reason.merge(form: "structural")
           end
         end
       end
     end
 
+    def structural_ngrams(doc)
+      doc.runs.flat_map { |run| ngrams(run.structural, STRUCTURAL_RUN).to_a }.to_set
+    end
+
     def whole_raw?(doc)
-      snippets = [ doc.raw, *doc.runs.map { |run| PythonLexer.raw(run.tokens) } ]
-      snippets.any? do |snippet|
+      doc.whole_snippets.map { |tokens| PythonLexer.raw(tokens) }.any? do |snippet|
         snippet.size.between?(WHOLE_RAW_MIN, RAW_RUN - 1) && contains?(reply.raw, snippet) &&
           @exempt.none? { |exempt| contains?(exempt.raw, snippet) }
       end
     end
 
     def whole_structural?(doc)
-      doc.runs.map(&:structural).any? do |snippet|
+      doc.whole_snippets.map { |tokens| PythonLexer.structural(tokens) }.any? do |snippet|
         snippet.size.between?(WHOLE_STRUCTURAL_MIN, STRUCTURAL_RUN - 1) &&
           reply.runs.any? { |run| contains?(run.structural, snippet) } &&
           exempt_structural_streams.none? { |stream| contains?(stream, snippet) }
@@ -175,34 +212,35 @@ module StudyHelper
       @exempt_structural_streams ||= @exempt.flat_map(&:runs).map(&:structural)
     end
 
-    # Rule 3.
+    # Rule 3. Lines are counted per statement, with x += y read as
+    # x = x + y. Exempt lines and error output lines aren't counted.
     def shown_line_digests
-      exempt = line_keys(@exempt)
+      excluded = statement_keys([ *@exempt, @error ])
       shown = { raw: Set.new, structural: Set.new }
-      reply.runs.flat_map(&:lines).each do |line|
-        next if line.size < DISTINCTIVE_LINE_MIN || exempt.include?(raw_key(line))
+      statements(reply).each do |tokens|
+        key = raw_key(tokens)
+        next if excluded.include?(key)
 
-        shown[:raw] << digest(:raw, raw_key(line))
-        shown[:structural] << digest(:structural, structural_key(line))
+        shown[:raw] << digest(:raw, key) if raw_distinctive?(tokens)
+        shown[:structural] << digest(:structural, structural_key(tokens)) if structural_distinctive?(tokens)
       end
       shown
     end
 
     def check_cumulative(shown, reasons)
-      exempt = line_keys(@static_exempt)
+      excluded = statement_keys(@static_exempt)
       @protected.map do |block|
-        lines = block[:sources].flat_map { |_, doc| doc.runs.flat_map(&:lines) }
-        lines = lines.select { |line| line.size >= DISTINCTIVE_LINE_MIN && !exempt.include?(raw_key(line)) }
+        lines = block[:sources].flat_map { |_, doc| statements(doc) }.reject { |tokens| excluded.include?(raw_key(tokens)) }
         distinctive = {
-          raw: lines.map { |line| digest(:raw, raw_key(line)) }.to_set,
-          structural: lines.map { |line| digest(:structural, structural_key(line)) }.to_set
+          raw: lines.select { |tokens| raw_distinctive?(tokens) }.map { |tokens| digest(:raw, raw_key(tokens)) }.to_set,
+          structural: lines.select { |tokens| structural_distinctive?(tokens) }.map { |tokens| digest(:structural, structural_key(tokens)) }.to_set
         }
         share = distinctive.to_h do |form, digests|
           next [ form, 0.0 ] if digests.empty?
 
           total = (@prior[form] | shown[form]) & digests
           new_lines = (shown[form] & digests) - @prior[form]
-          value = total.size.fdiv(digests.size)
+          value = total.size.fdiv([ digests.size, DISTINCTIVE_FLOOR ].max)
           reasons << { rule: 3, code: "cumulative_limit", block: block[:key], form: form.to_s } if value > CUMULATIVE_SHARE && new_lines.any?
           [ form, value.round(3) ]
         end
@@ -210,51 +248,39 @@ module StudyHelper
       end
     end
 
-    # Rule 4.
-    def check_fixes(reasons)
-      student_lines = @student.runs.flat_map(&:lines).map { |line| PythonLexer.raw(line) }.select { |l| l.size >= FIX_LINE_MIN }
-      changed = reply.runs.flat_map(&:lines).any? do |line|
-        candidate = PythonLexer.raw(line)
-        next false if student_lines.any? { |student| contains?(student, candidate) }
-
-        student_lines.any? { |student| changed_version?(candidate, student) }
-      end
-      reasons << { rule: 4, code: "changed_student_line" } if changed
+    def statements(doc)
+      doc.lines.flat_map { |line| Statements.split(line.tokens) }.map { |tokens| Statements.canonical(tokens) }
     end
 
-    def changed_version?(candidate, student)
-      a = candidate.join(" ")
-      b = student.join(" ")
-      allowed = [ 1, ([ a.length, b.length ].max * FIX_CHAR_SHARE).floor ].max
-      return true if (a.length - b.length).abs <= allowed && Distance.within?(a.chars, b.chars, allowed)
-
-      # A bigger edit is a fix only when it keeps one of the student's own
-      # names; an example with fresh names isn't a changed version.
-      shared = candidate.to_set & student.to_set
-      return false unless shared.any? { |token| own_name?(token) }
-
-      limit = ([ candidate.size, student.size ].max * (1 - FIX_TOKEN_SIMILARITY)).floor
-      Distance.within?(candidate, student, limit)
+    def statement_keys(docs)
+      docs.flat_map { |doc| statements(doc) }.map { |tokens| raw_key(tokens) }.to_set
     end
 
-    def own_name?(token)
-      token.match?(/\A[[:alpha:]_]/) && !PythonLexer::BUILTINS.include?(token) && !PythonLexer::KEYWORDS.include?(token)
+    def raw_distinctive?(tokens)
+      PythonLexer.raw(tokens).size >= DISTINCTIVE_RAW_MIN && tokens.any? { |token| token.type == :op }
+    end
+
+    def structural_distinctive?(tokens)
+      bare_header = Statements.header?(tokens) && tokens.all? { |token| token.type != :op || %w[: ,].include?(token.text) }
+      PythonLexer.structural(tokens).size >= DISTINCTIVE_STRUCTURAL_MIN && !bare_header
+    end
+
+    # Rule 4. Quotes are unchanged by definition; every other run, wherever
+    # it sits, is compared with the student's lines.
+    def check_fixes(covered, reasons)
+      runs = reply.runs.reject.with_index { |_, index| covered.include?(index) }
+      reasons << { rule: 4, code: "changed_student_line" } if Fixes.new(student_lines).any?(runs)
     end
 
     def protected_sources(block)
       solution = block.fetch(:solution).to_s
-      solution_format = solution.match?(Document::FENCE_OPEN) || solution.include?("\n```") ? :markdown : :code
-      sources = [ [ "solution", Document.parse(solution, format: solution_format) ] ]
+      sources = [ [ "solution", Document.parse(solution, format: Document.fenced?(solution) ? :markdown : :code) ] ]
       sources += Array(block[:stuck_boxes]).map { |text| [ "stuck_box", Document.parse(text) ] }
       { key: block.fetch(:key), sources: }
     end
 
-    def line_keys(docs)
-      docs.flat_map(&:runs).flat_map(&:lines).map { |line| raw_key(line) }.to_set
-    end
-
-    def raw_key(line) = PythonLexer.raw(line).join(" ")
-    def structural_key(line) = PythonLexer.structural(line).join(" ")
+    def raw_key(tokens) = PythonLexer.raw(tokens).join(" ")
+    def structural_key(tokens) = PythonLexer.structural(tokens).join(" ")
 
     def digest(form, key)
       Digest::SHA256.hexdigest("#{form}\n#{key}")[0, 24]
