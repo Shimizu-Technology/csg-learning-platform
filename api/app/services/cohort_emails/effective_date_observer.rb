@@ -1,18 +1,21 @@
 module CohortEmails
   class EffectiveDateObserver
-    # B1 passes the IDs whose effective first or last teaching slots actually
-    # changed, in its School → Cohort transaction. An exception rolls back
-    # both the teaching changes and the mail review transitions.
-    def self.call(cohort:, changed_module_ids:)
-      return if changed_module_ids.empty?
+    # B1 passes the module boundaries (`[module_id, "module_start" | "module_end"]`)
+    # whose effective first or last teaching slots actually changed, in its
+    # School → Cohort transaction. Direct callers may still pass `changed_module_ids:`
+    # to invalidate both boundaries. An exception rolls back both the teaching
+    # changes and the mail review transitions.
+    def self.call(cohort:, changed_module_ids: [], changed_module_boundaries: nil, school: nil, setting: nil, context: SchoolContext.current, now: Time.current)
+      return if changed_module_boundaries.nil? ? changed_module_ids.empty? : changed_module_boundaries.empty?
+      return unless CohortEmailConfiguration.table_exists? && CohortEmailOccurrence.table_exists?
 
-      setting = SchoolSetting.for_school_id(cohort.school_id)
+      setting ||= SchoolSetting.for_school_id(cohort.school_id)
       return unless setting
 
+      school ||= School.find(cohort.school_id)
       configuration = CohortEmailConfiguration.find_by(school_id: cohort.school_id, cohort_id: cohort.id)
-      now = Time.current
-      inputs = ApprovedInputs.new(cohort, school: School.find(cohort.school_id), setting:, configuration:, context: SchoolContext.current, now:)
-      affected = inputs.phase_validator.affected_date_boundaries(changed_module_ids)
+      inputs = ApprovedInputs.new(cohort, school:, setting:, configuration:, context:, now:)
+      affected = inputs.phase_validator.affected_date_boundaries(changed_module_ids, changed_module_boundaries:)
       return if affected.empty?
 
       CohortLifecycleHandler.new(cohort, now:).review! do |occurrence|
@@ -40,6 +43,5 @@ module CohortEmails
         affected.any? { |key, _boundary| key == phase }
       end
     end
-    private_class_method :field_affected?
   end
 end

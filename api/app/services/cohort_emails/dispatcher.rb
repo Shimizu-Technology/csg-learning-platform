@@ -310,7 +310,8 @@ module CohortEmails
       return true if !replay && rules.fetch("variants", []).any? { |variant| variant["enabled"] }
 
       texts = [ template.subject, template.body ]
-      texts.any? { |text| (text.scan(TemplateValidator::MERGE_FIELD).flatten & MergeFieldCatalog::PROGRESS_FIELDS.keys).any? }
+      enrollment_fields = MergeFieldCatalog::PROGRESS_FIELDS.keys + [ "first_lesson_link" ]
+      texts.any? { |text| (text.scan(TemplateValidator::MERGE_FIELD).flatten & enrollment_fields).any? }
     end
 
     def drain_acceptances(provider_ids)

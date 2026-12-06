@@ -21,12 +21,17 @@ module CohortEmails
     end
     private_class_method :canonical
 
-    def initialize(cohort, school:, setting:, configuration:, context:, now:)
+    def initialize(cohort, school:, setting:, configuration:, context:, now:, teaching_slots: nil)
       @cohort, @school, @setting, @context, @now = cohort, school, setting, context, now
       @configuration = configuration || CohortEmailConfiguration.new(school:, cohort:)
       @resolver = TemplateResolver.new(cohort, setting:, configuration: @configuration)
       @bindings = @configuration.persisted? ? @configuration.phase_bindings : @resolver.defaults_for_draft.fetch("phase_bindings")
-      @phase_validator = PhaseBindingValidator.new(cohort, @bindings, context:)
+      teaching_slots ||= CohortLearningDateLookup.teaching_slots_reader(
+        cohort,
+        module_ids: PhaseBindingValidator.referenced_module_ids(@bindings),
+        context:
+      )
+      @phase_validator = PhaseBindingValidator.new(cohort, @bindings, context:, teaching_slots:)
       @school_features = FeatureSwitches.for_setting(setting, school_id: school.id, school_slug: school.slug)
     end
 
@@ -174,9 +179,22 @@ module CohortEmails
       dates = resolve_phases.fetch(:resolved_phases)[key]
       if field == "live_class_link" || field.end_with?(".session_link")
         [ key, dates, office_hours_enabled?, session_input(bound_session(key)) ]
+      elsif field == "live_start_date" || field.end_with?(".start_date")
+        [ key, phase_date_input(key, dates, :start_date) ]
+      elsif field.end_with?(".end_date")
+        [ key, phase_date_input(key, dates, :end_date) ]
       else
         [ key, dates ]
       end
+    end
+
+    def phase_date_input(key, dates, attribute)
+      contradictory = resolve_phases.fetch(:validation_errors).any? do |issue|
+        issue[:path].start_with?("phase_bindings.#{key}.") && issue[:code] == "contradictory_dates"
+      end
+      return nil if contradictory
+
+      dates&.[](attribute)
     end
 
     def session_input(session)
