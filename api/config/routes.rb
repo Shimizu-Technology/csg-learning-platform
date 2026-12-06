@@ -56,6 +56,11 @@ Rails.application.routes.draw do
         put "test_cohorts/:cohort_id", to: "test_cohorts#update", as: :test_cohort
       end
 
+      namespace :study_helper do
+        put "readiness/:user_id", to: "readiness#update", as: :readiness
+        delete "readiness/:user_id", to: "readiness#destroy"
+      end
+
       namespace :public do
         resources :ai_disclosures, only: [ :index ]
       end

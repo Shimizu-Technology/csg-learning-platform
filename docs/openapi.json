@@ -8025,6 +8025,85 @@
         }
       }
     },
+    "/api/v1/study_helper/readiness/{user_id}": {
+      "put": {
+        "summary": "Set a learner's study helper readiness",
+        "description": "School admins, or staff who teach a cohort the learner is enrolled in. The learner must be an active or pending student on the school's roster. A real change is audited.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperReadinessSetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Readiness as saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReadinessSetResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff, or not assigned to teach a cohort for this learner"
+          },
+          "404": {
+            "description": "Not an active or pending student on this school's roster, or an unknown cohort"
+          },
+          "422": {
+            "description": "Invalid status or family_notified_on"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Clear a learner's study helper readiness",
+        "description": "Same access and roster rules as setting it. Clearing a learner with no readiness changes nothing.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperReadinessClearRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Readiness cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReadinessClearResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff, or not assigned to teach a cohort for this learner"
+          },
+          "404": {
+            "description": "Not an active or pending student on this school's roster, or an unknown cohort"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "name": "user_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ]
+    },
     "/api/v1/nudge_preferences": {
       "get": {
         "summary": "The learner's reminder preference",
@@ -11425,6 +11504,148 @@
       }
     },
     "schemas": {
+      "StudyHelperReadinessSetRequest": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "adult",
+              "minor_family_notified"
+            ]
+          },
+          "family_notified_on": {
+            "description": "YYYY-MM-DD, school time. Required for minor_family_notified, not allowed for adult, never in the future.",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cohort_id": {
+            "type": "integer",
+            "description": "Cohort to record on the audit row. The learner must be enrolled in it."
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReadinessClearRequest": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "integer",
+            "description": "Cohort to record on the audit row. The learner must be enrolled in it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StudyHelperReadinessWritten": {
+        "type": "object",
+        "description": "A saved readiness row. The roster's StudyHelperReadiness has no user, setter or timestamp.",
+        "properties": {
+          "user_id": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "adult",
+              "minor_family_notified"
+            ]
+          },
+          "family_notified_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set_by_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "user_id",
+          "status",
+          "family_notified_on",
+          "set_by_user_id",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReadinessSetResponse": {
+        "type": "object",
+        "properties": {
+          "readiness": {
+            "$ref": "#/components/schemas/StudyHelperReadinessWritten"
+          }
+        },
+        "required": [
+          "readiness"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReadinessClearResponse": {
+        "type": "object",
+        "properties": {
+          "readiness": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "readiness"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReadiness": {
+        "type": "object",
+        "description": "Staff attestation per learner per school. No age, birth date or ID; no under-13 value.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "adult",
+              "minor_family_notified"
+            ]
+          },
+          "family_notified_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "family_notified_on"
+        ],
+        "additionalProperties": false
+      },
       "CohortEmailPhaseAnchor": {
         "type": "object",
         "properties": {
@@ -30627,6 +30848,16 @@
                     },
                     "attendance": {
                       "$ref": "#/components/schemas/AttendanceSummary"
+                    },
+                    "study_helper_readiness": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/StudyHelperReadiness"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [

@@ -2709,6 +2709,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "study_helper_readiness", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.string "status", limit: 32, null: false
+    t.date "family_notified_on"
+    t.bigint "set_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "user_id"], name: "idx_study_helper_readiness_school_user", unique: true
+    t.index ["set_by_user_id"], name: "idx_study_helper_readiness_set_by", where: "(set_by_user_id IS NOT NULL)"
+    t.index ["user_id"], name: "idx_study_helper_readiness_user"
+    t.check_constraint "(status::text = 'minor_family_notified'::text) = (family_notified_on IS NOT NULL)", name: "chk_study_helper_readiness_family_notified_on"
+    t.check_constraint "status::text = ANY (ARRAY['adult'::character varying, 'minor_family_notified'::character varying]::text[])", name: "chk_study_helper_readiness_status"
+  end
+
   create_table "study_helper_test_cohorts", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "cohort_id", null: false
@@ -3420,6 +3435,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "study_helper_readiness", "schools", name: "fk_study_helper_readiness_school"
+  add_foreign_key "study_helper_readiness", "users", column: "set_by_user_id", name: "fk_study_helper_readiness_set_by", on_delete: :nullify
+  add_foreign_key "study_helper_readiness", "users", name: "fk_study_helper_readiness_user", on_delete: :cascade
   add_foreign_key "study_helper_test_cohorts", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_test_cohorts_cohort_school", on_delete: :cascade
   add_foreign_key "study_helper_test_cohorts", "schools", name: "fk_study_helper_test_cohorts_school"
   add_foreign_key "study_helper_test_cohorts", "users", column: "set_by_user_id", name: "fk_study_helper_test_cohorts_set_by", on_delete: :nullify

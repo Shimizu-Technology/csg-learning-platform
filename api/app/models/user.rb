@@ -109,6 +109,8 @@ class User < ApplicationRecord
   has_many :learner_ai_grading_decision_events, class_name: "AiGradingDecisionEvent", foreign_key: :learner_user_id, dependent: :nullify
   has_many :acted_ai_grading_decision_events, class_name: "AiGradingDecisionEvent", foreign_key: :actor_user_id, dependent: :nullify
   has_many :set_study_helper_test_cohorts, class_name: "StudyHelperTestCohort", foreign_key: :set_by_user_id, dependent: :nullify
+  has_many :study_helper_readinesses, class_name: "StudyHelperReadiness", dependent: :delete_all
+  has_many :set_study_helper_readinesses, class_name: "StudyHelperReadiness", foreign_key: :set_by_user_id, dependent: :nullify
 
   validates :clerk_id, presence: true, uniqueness: true
   validates :email, presence: true, uniqueness: { case_sensitive: false }
@@ -274,6 +276,8 @@ class User < ApplicationRecord
     notifications.user_id
     observer_acknowledgements.user_id
     push_subscriptions.user_id
+    study_helper_readiness.set_by_user_id
+    study_helper_readiness.user_id
     study_helper_test_cohorts.set_by_user_id
     user_blocks.blocked_user_id
     user_blocks.blocker_id

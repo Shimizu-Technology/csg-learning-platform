@@ -15,6 +15,8 @@ import {
 } from './maintenance';
 import type { GradingScale } from './gradingScale';
 import type {
+  StudyHelperReadiness,
+  StudyHelperReadinessStatus,
   VideoProgressInput,
   WatchProgressInput,
 } from '../types/api'
@@ -1770,6 +1772,16 @@ export const api = {
   createUser: (data: { email: string; role?: string; github_username?: string; skip_invite?: boolean }) =>
     fetchApi<UserUpdateResponse | (components['schemas']['SchoolInviteAcceptedResponse'] & { user?: never; warnings?: never })>('/api/v1/users', {
       method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  setStudyHelperReadiness: (userId: number, data: { status: StudyHelperReadinessStatus; family_notified_on?: string | null; cohort_id?: number }) =>
+    fetchApi<{ readiness: StudyHelperReadiness & { user_id: number } }>(`/api/v1/study_helper/readiness/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  clearStudyHelperReadiness: (userId: number, data: { cohort_id?: number } = {}) =>
+    fetchApi<{ readiness: null }>(`/api/v1/study_helper/readiness/${userId}`, {
+      method: 'DELETE',
       body: JSON.stringify(data),
     }),
   resendInvite: (userId: number) =>

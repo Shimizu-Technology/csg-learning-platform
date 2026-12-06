@@ -20,6 +20,7 @@ import { useRememberRoster } from '../../../lib/recordQueue'
 import { cohortPath, cohortStudentPath } from '../../../lib/routes'
 import { urlParsers, useUrlSearch, useUrlState } from '../../../lib/useUrlState'
 import type { CohortDetail, GithubAccessResponse, GithubAccessStatus } from '../../../types/api'
+import { StudyHelperReadinessControl } from './StudyHelperReadiness'
 
 export const ROSTER_FILTERS = [
   'all',
@@ -292,6 +293,15 @@ export function Students({ cohort, refreshCohort }: { cohort: CohortDetail; refr
                     )}
                   </div>
                   {invite.detail && <p className="mt-1 text-sm text-ink-secondary">{invite.detail}</p>}
+                  {student.study_helper_readiness !== undefined && (
+                    <StudyHelperReadinessControl
+                      cohortId={cohort.id}
+                      userId={student.user_id}
+                      name={student.full_name || student.email}
+                      readiness={student.study_helper_readiness}
+                      onSaved={refreshCohort}
+                    />
+                  )}
                   <p className="mt-1 text-xs text-ink-muted">
                     Last sign-in: {formatShortDateTime(student.last_sign_in_at, 'Not recorded')} · Last active:{' '}
                     {student.last_active_at !== undefined
