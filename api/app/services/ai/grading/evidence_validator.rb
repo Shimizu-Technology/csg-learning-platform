@@ -241,7 +241,8 @@ module Ai
           "dropped_quote_count" => @dropped_quote_count,
           "dropped_rating_count" => @dropped_rating_count,
           "dropped_feedback_sentence_count" => @dropped_feedback_sentence_count,
-          "rejection_reasons" => @rejection_reasons.uniq.sort
+          "rejection_reasons" => @rejection_reasons.uniq.sort,
+          "rejection_reason_counts" => @rejection_reasons.tally.sort.to_h
         }
 
         safe_reason = grade_result.ready? ? nil : "incomplete_verified_rubric_evidence"
@@ -622,7 +623,8 @@ module Ai
             "dropped_quote_count" => 0,
             "dropped_rating_count" => 0,
             "dropped_feedback_sentence_count" => 0,
-            "rejection_reasons" => [ reason ]
+            "rejection_reasons" => [ reason ],
+            "rejection_reason_counts" => { reason => 1 }
           }
         )
       end
