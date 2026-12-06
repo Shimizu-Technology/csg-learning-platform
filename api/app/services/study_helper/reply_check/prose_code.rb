@@ -23,16 +23,23 @@ module StudyHelper
     # done and found" are whole changed lines. Only a prose word or a file
     # name after the operator ends it ("total = price - it resets", "x = y
     # and you'll see", "total = price in main.py"), and so does an en or em
-    # dash, which is never a minus in prose. "and" and "or" list two things
-    # instead when what follows is a code span, one of the student's lines
-    # or a lone name of theirs ("compare print(totl) and total"), and "is"
-    # before a number is a sentence ("total = price is 4.50"). A spaced
-    # hyphen after a plain word is a dash ("the issue - total = price"), and
-    # so is one inside a word ("running-total"). A return, yield, raise, del
-    # or assert before code is part of it.
+    # dash, which is never a minus in prose. "and" and "or" continue code
+    # once it holds an assignment, a comparison or a statement keyword
+    # ("can_enter = has_ticket or is_vip", "return age >= 18 or is_vip").
+    # Before that they list two things when what follows is a code span,
+    # one of the student's lines or a lone name of theirs ("compare
+    # print(totl) and total"), and after it only when they join two of the
+    # student's lines written whole ("compare total = price and
+    # print(totl)"). "is" before a number is a sentence ("total = price is
+    # 4.50"). A spaced hyphen after a plain word is a dash ("the issue -
+    # total = price"), and so is one inside a word ("running-total"). A
+    # return, yield, raise, del or assert before code is part of it.
     #
     # A code span in a sentence reads as one operand (CODE_SPAN) that holds
     # code, so the same operators join it to what is written beside it.
+    # Document says what each span holds (Span): a span holding a statement
+    # starts code, and after "and" or "or" starts a statement of its own
+    # ("compare `total = 0` and `total = price`").
     #
     # Statement headers count too: "for x in xs:", "if not done:", "else:".
     # A header that is one keyword and a colon, or "if" with a single word
@@ -45,6 +52,12 @@ module StudyHelper
 
       # Stands in for a code span in a sentence (Document).
       CODE_SPAN = "\u0000".freeze
+      # What a code span's code holds: an expression (:expression), a
+      # comparison (:test) or a statement, an assignment or a statement
+      # keyword (:statement). quote: the span is one of the student's lines
+      # written whole.
+      Span = Data.define(:kind, :quote)
+      COMPARISONS = %w[== != < > <= >= in is not].to_set.freeze
 
       ALWAYS_CODE = %w[= == != <= >= += -= *= /= //= %= **= &= |= ^= @= >>= <<= := ** // << >>].to_set.freeze
       # Code between two operands however they are spaced, except "2+ more"
@@ -103,17 +116,19 @@ module StudyHelper
       # names: the student's own names, which make "total/count" code.
       # functions: the ones the student defines or calls, which make "calc
       # (prices)" a call. lines: the student's lines, each its raw tokens
-      # joined with spaces.
-      def self.spans(tokens, text = nil, names: nil, functions: nil, lines: nil)
-        new(tokens, text, names, functions, lines).spans
+      # joined with spaces. code_spans: each CODE_SPAN's Span, by the
+      # character where it stands.
+      def self.spans(tokens, text = nil, names: nil, functions: nil, lines: nil, code_spans: nil)
+        new(tokens, text, names, functions, lines, code_spans).spans
       end
 
-      def initialize(tokens, text, names, functions, lines)
+      def initialize(tokens, text, names, functions, lines, code_spans)
         @tokens = tokens
         @text = text
         @names = names || Set.new
         @functions = functions || Set.new
         @lines = lines || Set.new
+        @code_spans = code_spans || {}
         @matches = PythonLexer.pair_brackets(tokens)
         @openers = @matches.invert
       end
@@ -150,34 +165,65 @@ module StudyHelper
         end
       end
 
-      # "is" continues code only before True, False, None or one of the
-      # student's names ("done = found is None"), since "x = 5 is the
-      # answer" and "total = price is 4.50" are sentences, and "if" only
-      # with an "else" after it ("total = price if done else 0"). An operand
-      # that is assigned to starts a statement of its own ("total = price
-      # and total = 0").
+      # "is" continues code only before True, False, None, one of the
+      # student's names or a code span ("done = found is None"), since "x =
+      # 5 is the answer" and "total = price is 4.50" are sentences, and "if"
+      # only with an "else" after it ("total = price if done else 0"). An operand
+      # that is assigned to, or a code span holding a statement, starts a
+      # statement of its own ("total = price and total = 0").
       def continues?(chain, index, part)
         right = chain[index + 1]
         return false unless right && part.any?(&:code)
-        return false if Statements.assign?(tokens[right.last + 1]&.text.to_s)
+        return false if Statements.assign?(tokens[right.last + 1]&.text.to_s) || span_holds?(right, :statement)
 
         case tokens[chain[index].first].text
         when "is"
-          right.first == right.last && (PythonLexer::LITERAL_KEYWORDS.include?(tokens[right.first].text) || own_name?(right))
+          right.first == right.last && (PythonLexer::LITERAL_KEYWORDS.include?(tokens[right.first].text) || own_name?(right) || span?(right.first))
         when "if"
           !prose_operand?(right) && chain[(index + 2)..].any? { |item| item.kind == :op && keyword_at(item.first) == "else" }
         when "and", "or"
-          !prose_operand?(right) && !listed?(chain, index, right)
+          !prose_operand?(right) && !listed?(chain, index, right, part)
         else
           !prose_operand?(right)
         end
       end
 
-      # "and" or "or" naming a second thing: a code span, one of the
-      # student's lines, or a lone name of theirs that ends the chain.
-      def listed?(chain, index, right)
-        span?(right.first) || @lines.include?(tokens[right.first..right.last].map(&:text).join(" ")) ||
-          (own_name?(right) && chain[index + 2].nil?)
+      # "and" or "or" naming a second thing. Before code has started (see
+      # #started?), that is a code span, one of the student's lines, or a
+      # lone name of theirs that ends the chain. After it, only one of the
+      # student's lines written whole after another ("compare total = price
+      # and print(totl)"): otherwise the operator continues the code.
+      def listed?(chain, index, right, part)
+        return own_line?(part.first.first, part.last.last) && !own_name?(right) && own_line?(right.first, right.last) if started?(part)
+
+        span?(right.first) || own_line?(right.first, right.last) || (own_name?(right) && chain[index + 2].nil?)
+      end
+
+      # Whether the part holds code only a statement or a condition has: an
+      # assignment, a comparison, a code span holding either, or a return,
+      # yield, raise, del, assert, if, elif or while just before it.
+      def started?(part)
+        before = keyword_at(part.first.first - 1)
+        return true if Statements::SIMPLE.include?(before) || PythonLexer::CONDITION_HEADERS.include?(before)
+
+        part.any? do |item|
+          if item.kind == :op
+            Statements.assign?(tokens[item.first].text) || COMPARISONS.include?(tokens[item.first].text)
+          else
+            span_holds?(item, :test) || span_holds?(item, :statement)
+          end
+        end
+      end
+
+      # One of the student's lines, as plain tokens or a code span.
+      def own_line?(first, last)
+        return @code_spans[tokens[first].start]&.quote if first == last && span?(first)
+
+        @lines.include?(tokens[first..last].map(&:text).join(" "))
+      end
+
+      def span_holds?(item, kind)
+        item.first == item.last && span?(item.first) && @code_spans[tokens[item.first].start]&.kind == kind
       end
 
       def prose_operand?(item)

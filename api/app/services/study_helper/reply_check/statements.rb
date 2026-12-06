@@ -461,8 +461,25 @@ module StudyHelper
               string_end(start)
             elsif PythonLexer::CLOSERS.key?(token.text)
               closer(start)
+            elsif token.type == :keyword && token.text == "lambda"
+              lambda_end(start)
             end
           @operand_ends[index] = last && postfix(last)
+        end
+      end
+
+      # "lambda x, y=1: x + y": names, defaults and commas up to the colon,
+      # then the body.
+      def lambda_end(index)
+        colon = ((index + 1)...[ tokens.size, index + LIST_ITEMS ].min).find { |i| tokens[i].text == ":" } or return
+        return unless tokens[(index + 1)...colon].all? { |token| %i[name number].include?(token.type) || %w[, = * **].include?(token.text) }
+        return colon if @nesting >= NESTING
+
+        @nesting += 1
+        begin
+          expression_end(colon + 1) || colon
+        ensure
+          @nesting -= 1
         end
       end
 

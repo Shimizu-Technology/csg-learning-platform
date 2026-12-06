@@ -55,6 +55,7 @@ module StudyHelper
       # typo of the student's name.
       TYPO_MIN = 4
       MATCHED_LINES = 64
+      EMPTY_LITERAL = %w[" ' ( ) [ ] { }].to_set.freeze
 
       Reference = Data.define(:tokens, :raw, :header, :targets, :names)
 
@@ -210,12 +211,17 @@ module StudyHelper
 
       # Tokens inserted into the line, anywhere: "print(total, end='')" for
       # "print(total)". A line with none of the student's names and no
-      # keyword ("print()") is in every program, so it isn't theirs, and
-      # its names must still be names, not a keyword argument's
-      # ("print(1, sep=':')" next to "print(sep)").
+      # keyword ("print()"), or only a keyword and an empty literal ('return
+      # ""', "return []"), is in every program, so it isn't theirs, and its
+      # names must still be names, not a keyword argument's ("print(1,
+      # sep=':')" next to "print(sep)").
       def added?(candidate, raw, reference)
-        subsequence?(reference.raw, raw) && (reference.names.any? || keyword?(reference.tokens.first)) &&
+        subsequence?(reference.raw, raw) && (reference.names.any? || (keyword?(reference.tokens.first) && !empty_literal?(reference.raw))) &&
           (reference.names - own_names(candidate)).empty?
+      end
+
+      def empty_literal?(raw)
+        raw.size > 1 && raw.drop(1).all? { |text| EMPTY_LITERAL.include?(text) }
       end
 
       # A few tokens changed under the same head, with the words inside

@@ -67,7 +67,7 @@ module StudyHelper
   # visible text with the Stuck? boxes removed. Code a student types into a
   # chat message is not exempt, so it isn't an input here.
   class ReplyCheck
-    VERSION = "4".freeze
+    VERSION = "5".freeze
 
     RAW_RUN = 12
     STRUCTURAL_RUN = 16
@@ -269,13 +269,19 @@ module StudyHelper
     end
 
     # A code span or block (as Document.code_ranges gives it) that shows
-    # only lines of the student's code or the error output, unchanged. The
-    # decoded copy of the reply keeps it as shown.
+    # only lines of the student's code or the error output, unchanged, with
+    # no comments. The decoded copy of the reply keeps it as shown.
     def quoted_code?(code)
       ticks = code[/\A`+/]
       content = ticks ? Markup.span_content(code[ticks.size...-ticks.size].to_s) : code
-      lines = Document.parse(content, format: :code).lines
-      lines.any? && lines.all? { |line| student_positions.key?(line.exact) || error_lines.any? { |error| error.exact == line.exact } }
+      return false if PythonLexer.tokens(content).any? { |token| token.type == :comment }
+
+      lines = Document.read(content, format: :code).lines
+      lines.any? && lines.all? { |line| student_positions.key?(line.exact) || error_exact.include?(line.exact) }
+    end
+
+    def error_exact
+      @error_exact ||= error_lines.to_set(&:exact)
     end
 
     def error_lines

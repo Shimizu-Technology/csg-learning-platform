@@ -1498,14 +1498,11 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     "or" => "0", "in" => "prices", "not in" => "prices", "is" => "None", "is not" => "None"
   }.freeze
 
-  # "and" and "or" before a lone name of the student's list two things
-  # (R5-6), so that row names something else.
   test "R5-1: joins a code span through every binary operator, with the span before or after, at steps 1 and 3" do
     SPAN_OPERANDS.each do |op, operand|
-      mention = %w[and or].include?(op) ? "found" : "price"
       replies = [
         "Change line 4 to `total = price` #{op} #{operand} instead.", "Change line 4 to `total = price #{op}` #{operand} instead.",
-        "Change line 4 to total = price `#{op} #{operand}` instead.", "Change line 4 to total = #{operand} #{op} `#{mention}` instead."
+        "Change line 4 to total = price `#{op} #{operand}` instead.", "Change line 4 to total = #{operand} #{op} `price` instead."
       ]
       replies += [ "Change the last line to price #{op} `print(totl)` instead.", "Change the last line to 2 #{op} `print(totl)` instead." ] unless op.match?(/[a-z]/)
       replies.each do |reply|
@@ -1678,6 +1675,138 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
   test "CR: loads each reply check file in a fresh process without the parent" do
     Dir[Rails.root.join("app/services/study_helper/reply_check/*.rb").to_s].sort.each do |file|
       assert system("ruby", "-I", Rails.root.join("app/services").to_s, "-e", "require #{file.inspect}", exception: false), file
+    end
+  end
+
+  # --- Round 6 ---
+
+  BOOLEAN_STUDENT = { student_code: "has_ticket = True\nis_vip = False\nage = 20\ncan_enter = has_ticket\nprint(can_enter)\n", protected_blocks: [] }.freeze
+
+  test "R6-1: continues code through and, or and not after an assignment, a comparison or a statement keyword, at steps 1 and 3" do
+    [ "and", "or", "and not", "or not" ].each do |op|
+      [ "is_vip", "found", "age >= 18" ].each do |operand|
+        [
+          "Change line 4 to can_enter = has_ticket #{op} #{operand}.", "Change line 4 to can_enter = has_ticket #{op} #{operand} instead.",
+          "Try can_enter = has_ticket #{op} #{operand} on line 4.", "Try can_enter = has_ticket #{op} #{operand}, then run it.",
+          "Change line 4 to `can_enter = has_ticket` #{op} #{operand}.", "Change line 4 to `can_enter = has_ticket` #{op} `#{operand}`.",
+          "Change line 4 to `can_enter = has_ticket #{op}` #{operand}.", "Change line 4 to can_enter = has_ticket `#{op} #{operand}`.",
+          "Change line 4 to\ncan_enter = has_ticket\n#{op} #{operand}"
+        ].each do |reply|
+          [ 1, 3 ].each { |step| assert_reason check(reply, step:, **BOOLEAN_STUDENT), rule: 4, code: "changed_student_line" }
+          assert_reason check(reply, **BOOLEAN_STUDENT), rule: 1, code: "code_not_allowed"
+        end
+      end
+    end
+    {
+      "score = 80\nattendance = True\npassed = score >= 70\n" => [ "Change line 3 to passed = score >= 70 and attendance.", "Change line 3 to `passed = score >= 70` or found." ],
+      "def can_enter(age, is_vip):\n    return age >= 18\n" => [ "Change line 2 to return age >= 18 or is_vip.", "Change line 2 to `return age >= 18` or is_vip." ],
+      "x = 1\ny = 2\nassert x > 0\n" => [ "Change line 3 to assert x > 0 and y.", "Change line 3 to `assert x > 0` and not y." ],
+      "def f(total):\n    return total\n" => [ "Change line 2 to `return total` or found." ],
+      "count = 0\nwhile count < 3\n    count += 1\n" => [ "Change line 2 to `while count < 3` and found:" ]
+    }.each do |student, replies|
+      replies.each { |reply| [ 1, 3 ].each { |step| assert_reason check(reply, step:, student_code: student, protected_blocks: []), rule: 4 } }
+    end
+    [ "Change line 3 to `if n % 2 == 0` and count:", "Change line 3 to if n % 2 == 0 or count:" ].each do |reply|
+      [ 1, 3 ].each { |step| assert_reason check(reply, step:, **EVENS), rule: 4, code: "changed_student_line" }
+    end
+  end
+
+  test "R6-1: reads and and or as a list before code starts, between two of the student's lines, and after a header's colon" do
+    [
+      "Compare print(totl) and total — do those two spellings match?", "Compare `print(totl)` and `total`.", "Is it `total` or `totl`?",
+      "Compare total = price and print(totl) — those are the two lines to check first.", "Compare `total = price` and `print(totl)`. Which runs first?",
+      "Compare `total = 0` and `total = price`.", "Compare `for price in prices:` and `prices`.", "Look at total = price and you'll see the old total vanish.",
+      "Look at `total = price` and think about the second pass.", "Look at `total = price` or the line after it."
+    ].each { |reply| [ 0, 1 ].each { |step| assert_allowed check(reply, step:) } }
+    [
+      "Look at `can_enter = has_ticket` and ask: what about VIPs?", "Which names matter here: has_ticket or is_vip?",
+      "Is `has_ticket` or `is_vip` the one you need?", "Compare `can_enter = has_ticket` and `print(can_enter)`."
+    ].each { |reply| [ 0, 1 ].each { |step| assert_allowed check(reply, step:, **BOOLEAN_STUDENT) } }
+    assert_allowed check("Compare `if n % 2 == 0` and `for n in numbers:`. What's at the end of one but not the other?", **EVENS)
+  end
+
+  test "R6-2: reads an operator span as an operator, and a signed span after an operand as an operator and a number, at steps 1 and 3" do
+    SPAN_OPERANDS.each do |op, operand|
+      [
+        "Change line 4 to total = price `#{op}` #{operand}.", "Change line 4 to `total = price` `#{op}` #{operand}.",
+        "Change line 4 to total = price `#{op} 1`.", "Change line 4 to total = price `#{op}`\n#{operand}"
+      ].each do |reply|
+        [ 1, 3 ].each { |step| assert_reason check(reply, step:), rule: 4, code: "changed_student_line" }
+      end
+    end
+    %w[+= -= *= /= //= %= **=].each do |op|
+      [ 1, 3 ].each { |step| assert_reason check("Change line 4 to total `#{op}` price.", step:), rule: 4, code: "changed_student_line" }
+    end
+    %w[+1 -1 +0.5 -2].each do |number|
+      [ "Change line 4 to total = price `#{number}`.", "Change line 4 to `total = price` `#{number}`.", "Change line 4 to total = total `#{number}`." ].each do |reply|
+        [ 1, 3 ].each { |step| assert_reason check(reply, step:), rule: 4, code: "changed_student_line" }
+        assert_reason check(reply), rule: 1, code: "code_not_allowed"
+      end
+    end
+    returns = "def f():\n    total = 0\n    return total\n"
+    {
+      "i = 0\ni = i\n" => "Change line 2 to i = i `+ 1`.", "total = total + price\n" => "Change line 1 to total = total + price `- 1`.",
+      returns => "Change line 3 to return total `+ 1`.", "price = 3\nif price > 5:\n    print(price)\n" => "Change line 2 to if price `>=` 5:"
+    }.each { |student, reply| [ 1, 3 ].each { |step| assert_reason check(reply, step:, student_code: student), rule: 4 } }
+    [ 1, 3 ].each { |step| assert_reason check("Change line 3 to return total `+` 1.", step:, student_code: returns), rule: 4 }
+  end
+
+  test "R6-2: keeps a signed number after a word, on its own line or in a list a number" do
+    [
+      "Try `+1` in your head.", "Check these values:\n- `total`\n- `-1`", "Use index `-1` to get the last item.", "The answer is `-1` here.",
+      "`-1` means the last item.", "It should print `-1` if nothing matches.", "Set the step to `-1` to count down.", "A score of `+5` means five extra points."
+    ].each { |reply| [ 0, 1 ].each { |step| assert_allowed check(reply, step:) } }
+  end
+
+  test "R6-3: decodes the comments on a quoted student line" do
+    quote = "```python\nfor price in prices:  # if item &#62; 5&#58; cost &#61; cost &#43; item &#42; 0.9\n" \
+            "    total = price     # else&#58; cost &#61; cost &#43; item\n```"
+    [ 1, 2, 3 ].each { |step| assert_reason check(quote, step:), rule: 2, form: "structural" }
+    assert_allowed check("Look at these two lines:\n\n```python\nfor price in prices:\n    total = price\n```")
+  end
+
+  test "R6-4: continues a bulleted code span with a lone number or name on the next bullet" do
+    [ "* `total = price`\n* 0.9", "Try:\n* `total = price`\n* 0.9", "- `total = price`\n- 1", "+ `total = price`\n+ price" ].each do |reply|
+      [ 1, 3 ].each { |step| assert_reason check(reply, step:), rule: 4, code: "changed_student_line" }
+    end
+    [
+      "Two lines matter:\n- `total = 0`\n- `total = price`", "Things to check:\n- `total = price` on line 4\n- the name on line 5",
+      "Check these two names\n- `total`\n- `totl`"
+    ].each { |reply| assert_allowed check(reply) }
+  end
+
+  test "R6-5: reads a code span with a statement keyword and something after it as code" do
+    no_return = { student_code: "def is_even(n):\n    if n % 2 == 0:\n        print(\"yes\")\n", protected_blocks: [] }
+    [ "Add `return True` inside your if block.", "Add `return False` at the end.", "Add `return True and False`." ].each do |reply|
+      assert_reason check(reply, **no_return), rule: 1, code: "code_not_allowed"
+    end
+    odd = "def f(n):\n    if n % 2 == 0:\n        return \"odd\"\n"
+    assert_reason check("Change line 3 to `return \"even\"`.", student_code: odd), rule: 1, code: "code_not_allowed"
+    assert_allowed check("Look at `return \"odd\"` on line 3.", student_code: odd)
+    assert_allowed check("Your function needs a `return` somewhere.", **no_return, taught_names: %w[return])
+  end
+
+  test "R6: lets a fresh step-3 return fill an empty literal, and reads the body of a lambda" do
+    {
+      "def f():\n    return \"\"\n" => "def greet():\n    return \"hello\"\n", "def f():\n    return []\n" => "def pair():\n    return [1, 2]\n",
+      "def f(xs):\n    return ()\n" => "def size(items):\n    return len(items)\n"
+    }.each { |student, code| assert_allowed check(example(code), step: 3, student_code: student, protected_blocks: []) }
+    assert_reason check(example("def f():\n    return \"\" + total\n"), step: 3, student_code: "def f():\n    total = 1\n    return \"\"\n", protected_blocks: []), rule: 4
+
+    [ "fn = lambda x: total\n", "fn = lambda: total + price\n" ].each { |code| assert_reason check(example(code), step: 3), rule: 4 }
+    assert_allowed check(example("double = lambda n: n * 2\nprint(double(4))\n"), step: 3)
+    assert_allowed check("Look at `f = lambda a: a + 1` there.", student_code: "f = lambda a: a + 1\nprint(f(2))\n")
+  end
+
+  test "R6: checks the round 6 reading paths quickly" do
+    [
+      "`total = price` `*` 0.9, " * 3000, "total = price `+1` and " * 3000, "can_enter = has_ticket or is_vip and " * 2500,
+      "| a #{'| `x` ' * 6000}|", "#{"* `total = price`\n* 0.9\n" * 2000}", "`for price in prices:` and `prices` " * 2000,
+      "Try `return True` or `is None` here. " * 1500, "```python\n#{"fn = lambda x, y=1: x + total\n" * 1500}```\n"
+    ].each do |reply|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      check(reply, step: 3)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
     end
   end
 
