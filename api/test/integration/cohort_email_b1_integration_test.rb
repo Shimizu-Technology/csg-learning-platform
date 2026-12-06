@@ -519,6 +519,23 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
         @setting.update!(features: @setting.features.merge("learning_skip_dates" => false))
       end
 
+      dispatch_time = Time.utc(2027, 3, 16, 14, 5, 0)
+      learner_context = SchoolContext.resolve(user: @learner, selector: @school.slug)
+      render_for_learner = lambda do |occ, tmpl|
+        recipient = CohortEmails::PreviewRecipients.new(@cohort.reload, context: learner_context, now: dispatch_time).find(@learner.id)
+        CohortEmails::Preview.new(
+          @cohort, school: @school, context: learner_context, setting: @setting.reload,
+          template_key: tmpl.template_key, entry_key: nil, now: dispatch_time, approved_occurrence: occ.reload
+        ).dispatch(recipient:, user: @learner)
+      end
+      before_renders = {
+        fixed: render_for_learner.call(occ_fixed, t_fixed),
+        event: render_for_learner.call(occ_event, t_event)
+      }
+      before_renders.each_value do |rendered|
+        assert_includes rendered.fetch(:body), "/lessons/#{@lesson1.id}?cohort_id=#{@cohort.id}"
+      end
+
       result = CurriculumCopyForCohort.new(
         cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
       ).copy!
@@ -569,7 +586,6 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
       assert_empty CohortEmailAttentionItem.where(cohort: @cohort)
 
       # 4. TimelineBuilder sees zero changes / no reapproval required.
-      dispatch_time = Time.utc(2027, 3, 16, 14, 5, 0)
       timeline = CohortEmails::TimelineBuilder.new(
         @cohort, school: @school, setting: @setting.reload, context: @context, admin: true, now: dispatch_time
       ).call
@@ -588,6 +604,25 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
           "Expected matches_snapshot? true for #{occ.source_kind}"
       end
 
+      # 5b. Recipient-visible rendering before vs after equivalent copy: links resolve
+      # to the copied lesson ID and all other text/metadata is byte-for-byte identical.
+      { fixed: [ occ_fixed, t_fixed ], event: [ occ_event, t_event ] }.each do |label, (occ, tmpl)|
+        before_copy = before_renders.fetch(label)
+        after_copy = render_for_learner.call(occ, tmpl)
+        assert_equal before_copy.fetch(:subject), after_copy.fetch(:subject)
+        assert_equal before_copy.fetch(:signature), after_copy.fetch(:signature)
+        assert_equal before_copy.fetch(:category), after_copy.fetch(:category)
+        if before_copy.fetch(:preferences_url).nil?
+          assert_nil after_copy.fetch(:preferences_url)
+        else
+          assert_equal before_copy.fetch(:preferences_url), after_copy.fetch(:preferences_url)
+        end
+        assert_includes after_copy.fetch(:body), "/lessons/#{copied_lesson1.id}?cohort_id=#{@cohort.id}"
+        refute_includes after_copy.fetch(:body), "/lessons/#{@lesson1.id}?cohort_id=#{@cohort.id}"
+        expected_body = before_copy.fetch(:body).gsub("/lessons/#{@lesson1.id}", "/lessons/#{copied_lesson1.id}")
+        assert_equal expected_body, after_copy.fetch(:body)
+      end
+
       # 6. Dispatcher sends the unsent approved mail with the effective date and copied first lesson link!
       receipts = run_dispatcher(at: dispatch_time)
       assert_equal 1, receipts.size, "Expected 1 receipt, delivery=#{del_fixed.reload.values_at(:state, :reason_code, :next_eligible_at).inspect}"
@@ -596,6 +631,52 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
       assert_includes html, "March 16, 2027"
       assert_includes html, "/lessons/#{copied_lesson1.id}?cohort_id=#{@cohort.id}"
     end
+  end
+
+  test "private curriculum copy reopens approved mail when a recipient-visible field like first_lesson_link changes on copy" do
+    t_link = create_template("link-divergence",
+      body: "Start here: {first_lesson_link}",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 3 },
+      progress_scope: { "kind" => "phase", "phase_key" => "live" })
+    CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "live" => {
+          "label" => "Live",
+          "start_anchor" => { "kind" => "module_start", "module_id" => @mod1.id },
+          "progress_module_ids" => [ @mod1.id ]
+        }
+      },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "link_mail", t_link ])
+    )
+    revision = approve_schedule!(at: @now - 1.day)
+    occ = materialize_occurrence!(revision, "link_mail", t_link, state: "active", at: @now - 1.day)
+    del = plan_delivery!(occ, @learner, eligible_at: Time.utc(2027, 3, 15, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 19, 4, 59, 0))
+
+    cohort_id = @cohort.id
+    CurriculumCopyForCohort.stage_hook = lambda do |stage|
+      next unless stage == :learner_data
+
+      copied_cohort = Cohort.find(cohort_id)
+      copied_lesson1 = copied_cohort.curriculum.modules.find_by!(name: "Module One").lessons.find_by!(title: "Day 1 Lesson")
+      copied_lesson1.update_columns(published: false)
+    end
+    # Remove enrollments so verify! doesn't reject our injected divergence before testing email review reopening.
+    ModuleAssignment.where(enrollment_id: Enrollment.where(cohort_id: @cohort.id).select(:id)).delete_all
+    Enrollment.where(cohort_id: @cohort.id).delete_all
+
+    CurriculumCopyForCohort.new(
+      cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+    ).copy!
+
+    assert_equal "review_required", occ.reload.state
+    assert_equal "review_required", del.reload.state
+    assert_equal "reapproval_required", del.reason_code
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, recipient_delivery_id: del.id, reason_code: "reapproval_required"
+    )
   end
 
   test "private curriculum copy reopens affected unsent mail when a milestone date changes while preserving unaffected mail and sent history" do
