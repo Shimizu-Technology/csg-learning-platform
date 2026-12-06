@@ -778,4 +778,67 @@ class CoursePackageImporterTest < ActiveSupport::TestCase
       assert_includes error.message, expected
     end
   end
+
+  test "a package can set the final-project mark but never clear it, and the owner's mark wins over the package's" do
+    School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
+    SchoolAuditEvent.delete_all
+
+    rev1 = package
+    exercise_lesson = rev1["modules"][0]["lessons"][1]
+    exercise_lesson["blocks"][0]["study_helper_final_project"] = true
+    exercise_lesson["blocks"] << { "key" => "stretch", "block_type" => "exercise", "title" => "Stretch", "body" => "Go further." }
+
+    assert_nil CoursePackageImporter.new(rev1).preview[:skipped_final_project_mark]
+    curriculum = Curriculum.find(CoursePackageImporter.new(rev1).call.fetch(:curriculum_id))
+    blocks = curriculum.modules.first.lessons.find_by!(title: "E1").content_blocks.index_by { |block| block.metadata["package_block_key"] }
+    assert blocks.fetch("answer").study_helper_final_project
+    refute blocks.fetch("stretch").study_helper_final_project
+    assert_equal blocks.fetch("answer"), curriculum.study_helper_final_project_block
+    assert_equal [ [ false, true ] ], SchoolAuditEvent.where(action: "study_helper.final_project_marked").map { |event| event.changeset.fetch("study_helper_final_project") }
+
+    # A revision that drops the key keeps the mark.
+    rev2 = rev1.deep_dup
+    rev2["revision"] = "2026-10-05"
+    rev2["modules"][0]["lessons"][1]["blocks"][0].delete("study_helper_final_project")
+    CoursePackageImporter.new(rev2).call
+    assert blocks.fetch("answer").reload.study_helper_final_project
+
+    # The owner moves the mark; that isn't a manual edit, so the next revision
+    # still imports, and the package can't move the mark back.
+    StudyHelperFinalProjectMark.new(blocks.fetch("stretch")).call(marked: true)
+    rev3 = rev2.deep_dup
+    rev3["revision"] = "2026-10-06"
+    rev3["modules"][0]["lessons"][1]["blocks"][0]["study_helper_final_project"] = true
+    rev3["modules"][0]["lessons"][1]["blocks"][0]["body"] = "Revised prompt."
+    assert_equal({
+      lesson_key: "exercise-1", lesson_title: "E1", block_key: "answer", block_title: "answer",
+      marked_lesson_id: blocks.fetch("stretch").lesson_id, marked_lesson_title: "E1", marked_block_title: "Stretch"
+    }, CoursePackageImporter.new(rev3).preview[:skipped_final_project_mark])
+    CoursePackageImporter.new(rev3).call
+    assert_equal "Revised prompt.", blocks.fetch("answer").reload.body
+    refute blocks.fetch("answer").study_helper_final_project
+    assert blocks.fetch("stretch").reload.study_helper_final_project
+    assert_equal [ blocks.fetch("stretch").id ], ContentBlock.study_helper_final_project_in(curriculum.id).pluck(:id)
+  end
+
+  test "course package validation rejects a final-project mark that isn't true, isn't on an exercise, or appears twice" do
+    invalid_cases = [
+      [ "false", ->(p) { p["modules"][0]["lessons"][1]["blocks"][0]["study_helper_final_project"] = false }, "study_helper_final_project can only be true" ],
+      [ "string", ->(p) { p["modules"][0]["lessons"][1]["blocks"][0]["study_helper_final_project"] = "true" }, "study_helper_final_project can only be true" ],
+      [ "text block", ->(p) { p["modules"][0]["lessons"][0]["blocks"][1]["study_helper_final_project"] = true }, "only allowed on exercise or code_challenge blocks" ],
+      [ "two blocks", lambda { |p|
+        p["modules"][0]["lessons"][1]["blocks"][0]["study_helper_final_project"] = true
+        p["modules"][0]["lessons"][1]["blocks"] << { "key" => "second", "block_type" => "code_challenge", "study_helper_final_project" => true }
+      }, "Only one block can set study_helper_final_project" ]
+    ]
+
+    invalid_cases.each do |name, mutate, expected|
+      bad = package
+      mutate.call(bad)
+      error = assert_raises(CoursePackageImporter::InvalidPackage, "Expected failure for #{name}") do
+        CoursePackageImporter.new(bad).preview
+      end
+      assert_includes error.message, expected
+    end
+  end
 end

@@ -1968,6 +1968,8 @@ export const api = {
     fetchApi<components['schemas']['ExerciseCheckPolicyResponse']>(`/api/v1/content_blocks/${blockId}/check_policy`, { method: 'PUT', body: JSON.stringify(rules) }),
   deactivateExerciseCheckPolicy: (blockId: number) =>
     fetchApi<components['schemas']['ExerciseCheckPolicyResponse']>(`/api/v1/content_blocks/${blockId}/check_policy`, { method: 'DELETE' }),
+  setStudyHelperFinalProject: (blockId: number, marked: boolean) =>
+    fetchApi<components['schemas']['StudyHelperFinalProjectMarkResponse']>(`/api/v1/content_blocks/${blockId}/study_helper_final_project`, { method: 'PATCH', body: JSON.stringify({ marked }) }),
   saveLessonBlockEditor: (id: number, lesson: LessonBlockEditorInput['lesson']) =>
     fetchApi<LessonBlockEditorResponse>(`/api/v1/lessons/${id}/block_editor`, {
       method: 'PUT',

@@ -741,11 +741,11 @@ module CohortEmails
       assert_operator all_queries.size, :<=, 3, "Expected <= 3 bounded read-only queries, got #{all_queries.size}"
       assert_equal 0, summary[:schools_enabled]
       assert_equal 0, summary[:sends]
-      assert_equal 0, summary[:writes]
+      assert_equal 0, summary[:settled_writes]
       assert_equal true, summary[:skipped_disabled]
       assert_includes @log.string, "[CohortEmails::TickRunner]"
       assert_includes @log.string, '"sends":0'
-      assert_includes @log.string, '"writes":0'
+      assert_includes @log.string, '"settled_writes":0'
 
       # Through ScheduledTick: zero writes to any cohort_email_* / mail / alert / notification table
       # (only the single scheduled_task_runs checkpoint write).
@@ -764,10 +764,11 @@ module CohortEmails
     end
 
     test "env kill switch short-circuits cohort_emails with zero writes and zero http without affecting other tasks" do
-      # Validate boolean parser matching ScheduledTick.dry_run style
-      %w[1 true TRUE Yes].each { |v| assert TickRunner.disabled?("COHORT_EMAIL_TICK_DISABLED" => v) }
-      [ nil, "", "0", "false", "no" ].each { |v| refute TickRunner.disabled?("COHORT_EMAIL_TICK_DISABLED" => v) }
-      assert_raises(ArgumentError) { TickRunner.disabled?("COHORT_EMAIL_TICK_DISABLED" => "maybe") }
+      # Validate boolean parser: valid enabled/disabled values and fail-closed on unrecognized values
+      %w[1 true TRUE Yes].each { |v| assert TickRunner.disabled?({ "COHORT_EMAIL_TICK_DISABLED" => v }, logger: @logger) }
+      [ nil, "", "0", "false", "no" ].each { |v| refute TickRunner.disabled?({ "COHORT_EMAIL_TICK_DISABLED" => v }, logger: @logger) }
+      assert TickRunner.disabled?({ "COHORT_EMAIL_TICK_DISABLED" => "maybe" }, logger: @logger)
+      assert_includes @log.string, '[CohortEmails::TickRunner] invalid COHORT_EMAIL_TICK_DISABLED value="maybe"; failing closed (disabled)'
 
       school, setting, curriculum, admin = create_school("kill-switch")
       ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
@@ -796,6 +797,52 @@ module CohortEmails
       refute ScheduledTaskRun.exists?(name: "cohort_emails"), "Kill switch must not write ScheduledTaskRun for cohort_emails"
       assert_includes @log.string, '"disabled_by_env":true'
       assert_includes @log.string, '"status":"disabled"'
+      assert_includes @log.string, '"settled_writes":0'
+      assert_includes @log.string, '"sends":0'
+    end
+
+    test "invalid COHORT_EMAIL_TICK_DISABLED fails closed with single error log, zero writes, zero http, and other tasks still run" do
+      school, setting, curriculum, admin = create_school("invalid-kill")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      cohort = Cohort.create!(school_id: school.id, curriculum:, name: "Invalid Kill Cohort", start_date: @now.to_date)
+      occ = create_fixed_occurrence(school:, setting:, cohort:, admin:, key: "invalid-kill-mail")
+      delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "invalid-kill-due", resolved_cutoff_at: @now + 2.hours)
+
+      ENV["COHORT_EMAIL_TICK_DISABLED"] = "on"
+      other_ran = false
+      other_task = ScheduledTick::Task.new(name: "invalid_kill_other", daily_hour: nil, hold_lock: true, call: ->(*) { other_ran = true })
+      @task_names << "invalid_kill_other"
+
+      write_sql = /\A\s*(INSERT|UPDATE|DELETE)\b/i
+      cohort_writes = []
+      cb = lambda do |*, payload|
+        next unless payload[:sql].match?(write_sql)
+        next if payload[:sql].include?("scheduled_task_runs")
+
+        cohort_writes << payload[:sql]
+      end
+
+      transport_constructions = 0
+      Transport.stub(:new, ->(*, **) { transport_constructions += 1; raise "Transport.new must not be called when disabled" }) do
+        ActiveSupport::Notifications.subscribed(cb, "sql.active_record") do
+          assert ScheduledTick.new(now: @now, live_clock: -> { @now }, tasks: [ other_task, ScheduledTick::COHORT_EMAILS_TASK ], logger: @logger).call
+        end
+      end
+
+      assert other_ran, "Other scheduled tasks must still run when COHORT_EMAIL_TICK_DISABLED is invalid"
+      assert ScheduledTaskRun.exists?(name: "invalid_kill_other")
+      refute ScheduledTaskRun.exists?(name: "cohort_emails"), "Invalid kill switch must not write ScheduledTaskRun for cohort_emails"
+      assert_empty cohort_writes, "Invalid kill switch must perform zero DB writes outside other tasks, saw: #{cohort_writes.inspect}"
+      assert_equal 0, transport_constructions, "Invalid kill switch must not instantiate Transport"
+      assert_empty @requests, "Invalid kill switch must perform zero HTTP calls"
+      assert_equal "planned", delivery.reload.state
+
+      expected_error = '[CohortEmails::TickRunner] invalid COHORT_EMAIL_TICK_DISABLED value="on"; failing closed (disabled)'
+      assert_equal 1, @log.string.scan(expected_error).size, "Expected exactly one loud error log per tick, got:\n#{@log.string}"
+      assert_includes @log.string, '"disabled_by_env":true'
+      assert_includes @log.string, '"status":"disabled"'
+      assert_includes @log.string, '"settled_writes":0'
+      assert_includes @log.string, '"sends":0'
     end
 
     test "integrated tick obeys cohort pause, send budget hold, and suppression before any provider call" do

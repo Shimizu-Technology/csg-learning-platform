@@ -82,6 +82,7 @@ export function LessonEditor() {
       back={back}
       backupKey={localDraftKey(user.id, lessonId)}
       isAdmin={Boolean(user.is_admin)}
+      isPlatformOwner={user.is_platform_owner === true}
       maintenanceExempt={user.maintenance_exempt}
     />
   )
@@ -97,12 +98,14 @@ function BlockLessonEditor({
   back,
   backupKey,
   isAdmin,
+  isPlatformOwner,
   maintenanceExempt,
 }: {
   lessonId: number
   back: BackLink
   backupKey: string
   isAdmin: boolean
+  isPlatformOwner: boolean
   maintenanceExempt?: boolean
 }) {
   const backTo = back.to
@@ -114,6 +117,8 @@ function BlockLessonEditor({
   const { uploads, completeDeferredUpload, cancelUpload } = useUpload()
 
   const [server, setServer] = useState<LessonBlockEditorResponse | null>(null)
+  /** Blocks marked as the course's final project. Kept out of the draft: the owner's mark saves on its own. */
+  const [finalProjectIds, setFinalProjectIds] = useState<ReadonlySet<number>>(new Set())
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraftState] = useState<LessonDraft | null>(null)
   const [solutionRevision, setSolutionRevision] = useState(0)
@@ -203,12 +208,21 @@ function BlockLessonEditor({
       editor && (editor.busy || hasCheckPolicyEdits(editor)) && next.blocks.some((block) => block.id === Number(id)),
     )))
     setServer(response)
+    setFinalProjectIds(new Set(response.lesson.content_blocks.filter((block) => block.study_helper_final_project).map((block) => block.id)))
     updatedAtRef.current = response.lesson.updated_at
     baselineRef.current = new Map(next.blocks.map((block) => [block.id!, block]))
     setSavedSig(draftSignature(next))
     setStatus('idle')
     setSaveError(null)
   }, [setSavedSig, setStatus])
+
+  const markFinalProject = useCallback((result: { id: number; marked: boolean; clearedIds: number[] }) => {
+    setFinalProjectIds((current) => {
+      const next = new Set([...current].filter((blockId) => blockId !== result.id && !result.clearedIds.includes(blockId)))
+      if (result.marked) next.add(result.id)
+      return next
+    })
+  }, [])
 
   const loadVersion = useRef(0)
   const load = useCallback(async () => {
@@ -986,6 +1000,8 @@ function BlockLessonEditor({
                     onDrop={onDrop(index)}
                     onDragEnd={() => setDragState(null)}
                     canDuplicate={canAdd}
+                    finalProject={block.id !== null && finalProjectIds.has(block.id)}
+                    onFinalProjectMarked={isPlatformOwner ? markFinalProject : undefined}
                   />
                   <AddBlockMenu
                     label={index === blocks.length - 1 ? 'Add block at the end' : `Add block after block ${index + 1}`}

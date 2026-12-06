@@ -108,6 +108,22 @@ class AuthoringClonesTest < ActionDispatch::IntegrationTest
     assert_response :ok
   end
 
+  test "a curriculum clone keeps the study helper final-project mark and a module clone drops it" do
+    project = Lesson.where(module_id: @f.curriculum.modules.select(:id)).find_by!(title: "Project").content_blocks.sole
+    project.update_columns(study_helper_final_project: true)
+
+    clone_request("curricula", @f.curriculum.id)
+    assert_response :created
+    copy = Curriculum.find(response.parsed_body.dig("clone", "id"))
+    assert_equal [ "Project" ], ContentBlock.study_helper_final_project_in(copy.id).map { |block| block.lesson.title }
+
+    clone_request("modules", @f.modules.first.id, curriculum_id: @f.curriculum.id, position: 1, client_request_id: "final-project-module")
+    assert_response :created
+    cloned = CurriculumModule.find(response.parsed_body.dig("clone", "id")).all_lessons.find_by!(title: "Project").content_blocks.sole
+    refute cloned.study_helper_final_project
+    assert_equal [ project.id ], ContentBlock.study_helper_final_project_in(@f.curriculum.id).pluck(:id)
+  end
+
   test "cohort clone shifts schedule and config preserving inherited switches without people or activity" do
     source = @f.cohort
     source.update!(settings: source.settings.merge("features" => { "recordings" => nil, "help_requests" => false, "office_hours" => true }))

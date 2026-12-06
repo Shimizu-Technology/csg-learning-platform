@@ -7,15 +7,39 @@ module CohortEmails
 
     PHASE_ANCHORS = { "phase_start" => "start_anchor", "phase_end" => "end_anchor" }.freeze
 
-    def affected_date_boundaries(changed_module_ids)
-      changed = changed_module_ids.to_set
-      dependencies = @bindings.flat_map do |key, phase|
-        BOUNDARIES.filter_map { |boundary| [ [ key, boundary ], phase[boundary] ] if phase[boundary] }
+    def self.referenced_module_ids(bindings)
+      return [] unless bindings.is_a?(Hash)
+
+      bindings.each_value.flat_map do |phase|
+        next [] unless phase.is_a?(Hash)
+
+        BOUNDARIES.filter_map do |boundary|
+          anchor = phase[boundary]
+          anchor["module_id"] if anchor.is_a?(Hash) && MODULE_ANCHORS.include?(anchor["kind"]) && anchor["module_id"]
+        end
+      end.uniq
+    end
+
+    def affected_date_boundaries(changed_module_ids = [], changed_module_boundaries: nil)
+      changed_anchors = if changed_module_boundaries
+        changed_module_boundaries.to_set
+      else
+        Array(changed_module_ids).flat_map { |id| MODULE_ANCHORS.map { |kind| [ id, kind ] } }.to_set
       end
-      affected = dependencies.filter_map do |node, anchor|
-        node if MODULE_ANCHORS.include?(anchor["kind"]) && changed.include?(anchor["module_id"])
+      return Set.new if changed_anchors.empty?
+
+      affected = phase_dependencies.filter_map do |node, anchor|
+        node if MODULE_ANCHORS.include?(anchor["kind"]) && changed_anchors.include?([ anchor["module_id"], anchor["kind"] ])
       end.to_set
 
+      propagate_affected_boundaries(affected)
+    end
+
+    def propagate_affected_boundaries(initial)
+      affected = initial.to_set
+      return affected if affected.empty?
+
+      dependencies = phase_dependencies
       loop do
         before = affected.size
         dependencies.each do |node, anchor|
@@ -253,13 +277,29 @@ module CohortEmails
       [ anchor["phase_key"], boundary ] if boundary
     end
 
+    def phase_dependencies
+      @bindings.flat_map do |key, phase|
+        BOUNDARIES.filter_map { |boundary| [ [ key, boundary ], phase[boundary] ] if phase[boundary] }
+      end
+    end
+
+    def teaching_slots_reader
+      @teaching_slots || (@default_teaching_slots ||= CohortLearningDateLookup.teaching_slots_reader(
+        @cohort,
+        module_ids: self.class.referenced_module_ids(@bindings),
+        context: @context
+      ))
+    end
+
     def module_date(mod, ending:)
-      if @teaching_slots
-        slots = @teaching_slots.call(@cohort, mod)
-        return ending ? slots.max : slots.min
+      if (reader = teaching_slots_reader)
+        slots = reader.call(@cohort, mod)
+        return ending ? slots.max : slots.min unless slots.nil?
       end
 
-      start = @cohort.module_schedule_for(mod, context: @context)&.start_date || mod.legacy_start_date_for(@cohort)
+      start = @cohort.module_schedule_for(mod, context: @context)&.start_date ||
+        (@cohort.start_date && mod.legacy_start_date_for(@cohort))
+      return unless start
       return start unless ending
 
       teaching_days = mod.total_days || mod.week_count * 7

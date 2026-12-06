@@ -98,6 +98,19 @@ class Curriculum < ApplicationRecord
     cohorts.where(status: [ :upcoming, :active ]).or(cohorts.where(public_checkout_enabled: true)).exists?
   end
 
+  # The blocks the study helper checks treat as this course's final project:
+  # owner-set marks in its active (published, not archived) lessons. Marking a
+  # block in the editor clears every other mark in the course, and a package
+  # import never adds a second one, so this is normally one block or none.
+  # Checks that report problems should still look at every block returned.
+  def study_helper_final_project_blocks
+    ContentBlock.study_helper_final_project_in(id).merge(Lesson.active).order(:id)
+  end
+
+  def study_helper_final_project_block
+    study_helper_final_project_blocks.first
+  end
+
   private
 
   def lock_tree_for_destroy!

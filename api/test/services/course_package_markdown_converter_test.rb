@@ -2571,6 +2571,60 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
     end
   end
 
+  test "supports a set-only study_helper_final_project on one exercise block" do
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-single.md", <<~MD)
+        ---
+        key: single-ex
+        title: Single Exercise
+        lesson_type: exercise
+        release_day: 0
+        required: true
+        ---
+        Practice first.
+      MD
+      write_repo_file(dir, "modules/01-core/02-project.md", <<~MD)
+        ---
+        key: project
+        title: Project
+        lesson_type: exercise
+        release_day: 0
+        required: true
+        ---
+        <!-- block key=build type=exercise study_helper=no_ai_help study_helper_final_project=true -->
+        Build the expense summary.
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      lessons = package.dig("modules", 0, "lessons")
+      refute lessons[0].dig("blocks", 0).key?("study_helper_final_project")
+      assert_equal true, lessons[1].dig("blocks", 0, "study_helper_final_project")
+      assert_equal 2, CoursePackageImporter.new(package).preview[:lessons]
+    end
+
+    [ [ "exercise", "false", "study_helper_final_project can only be true" ],
+      [ "checkpoint", "true", "study_helper_final_project is only allowed on exercise or code_challenge blocks" ] ].each do |lesson_type, value, message|
+      Dir.mktmpdir do |dir|
+        write_minimal_course(dir)
+        write_repo_file(dir, "modules/01-core/01-project.md", <<~MD)
+          ---
+          key: project
+          title: Project
+          lesson_type: #{lesson_type}
+          release_day: 0
+          required: true
+          study_helper_final_project: #{value}
+          ---
+          Build it.
+        MD
+
+        error = assert_raises(CoursePackageMarkdownConverter::Error) { CoursePackageMarkdownConverter.new(dir).call }
+        assert_includes error.message, message
+      end
+    end
+  end
+
   def write_minimal_course(dir, schedule_days: "daily", total_days: 7)
     write_repo_file(dir, "course.yml", <<~YAML)
       key: sample-course

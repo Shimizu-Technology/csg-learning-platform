@@ -37,6 +37,7 @@ class ContentBlock < ApplicationRecord
   before_validation :reset_study_helper_setting_if_non_exercise
   validate :submission_runner_is_valid
   validate :study_helper_setting_allowed_for_block_type
+  validate :study_helper_final_project_allowed_for_block_type
   before_validation :clear_replaced_video_version_duration
   before_validation :establish_video_version_duration
   validate :video_versions_are_valid
@@ -52,6 +53,7 @@ class ContentBlock < ApplicationRecord
   after_update :reset_watch_progress_for_replaced_media, if: :reset_watch_progress_on_save?
   after_update :deactivate_check_policies_if_non_exercise, if: :saved_change_to_block_type?
   after_save :audit_study_helper_setting_change, if: :saved_change_to_study_helper_setting?
+  after_save :audit_study_helper_final_project_change, if: :saved_change_to_study_helper_final_project?
 
   WATCH_RESET_REQUIRED_MESSAGE = "Students have watched this video. Replace it from the web lesson editor, which asks before resetting their watch time.".freeze
 
@@ -67,6 +69,10 @@ class ContentBlock < ApplicationRecord
   attr_accessor :verified_s3_video_key, :verified_video_version_keys
 
   scope :ordered, -> { order(:position) }
+  # Every block marked as a course's final project, in any lesson state.
+  scope :study_helper_final_project_in, ->(curriculum_id) {
+    joins(lesson: :curriculum_module).where(modules: { curriculum_id: curriculum_id }, study_helper_final_project: true)
+  }
 
   # Runs before the dependent destroys above, so a block that holds learner
   # work is never deleted along with that work (lesson and module deletes
@@ -606,5 +612,19 @@ class ContentBlock < ApplicationRecord
 
   def audit_study_helper_setting_change
     SchoolAuditLedger.content_block_study_helper_setting_saved(self)
+  end
+
+  # Only a new mark is checked. A marked block whose type later changes keeps
+  # its mark, so the study helper checks still find it and refuse it (it can't
+  # be No AI help) instead of the course silently losing its final project.
+  def study_helper_final_project_allowed_for_block_type
+    return unless study_helper_final_project && will_save_change_to_study_helper_final_project?
+    return if exercise_like?
+
+    errors.add(:study_helper_final_project, "can only mark an exercise or code challenge block")
+  end
+
+  def audit_study_helper_final_project_change
+    SchoolAuditLedger.content_block_study_helper_final_project_saved(self)
   end
 end

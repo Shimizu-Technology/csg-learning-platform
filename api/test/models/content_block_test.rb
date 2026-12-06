@@ -177,4 +177,36 @@ class ContentBlockTest < ActiveSupport::TestCase
     assert_equal({ "lesson_id" => @lesson.id, "curriculum_id" => @lesson.curriculum_module.curriculum_id }, events.first.details)
     assert_equal "not_set", block.reload.study_helper_setting
   end
+
+  test "the final-project mark defaults off, goes only on exercise-like blocks, and stays through a later type change" do
+    School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
+    actor = User.create!(clerk_id: "cb_final_project_#{SecureRandom.hex(4)}", email: "cb-final-project@example.test", role: :admin)
+    SchoolAuditEvent.delete_all
+
+    %i[exercise code_challenge].each do |kind|
+      block = @lesson.content_blocks.create!(block_type: kind, position: 0)
+      refute block.study_helper_final_project
+      block.update!(study_helper_final_project: true)
+      assert block.reload.study_helper_final_project
+    end
+    %i[checkpoint text video].each do |kind|
+      block = @lesson.content_blocks.build(block_type: kind, position: 0, study_helper_final_project: true)
+      refute block.valid?
+      assert_includes block.errors[:study_helper_final_project], "can only mark an exercise or code challenge block"
+    end
+
+    project = SchoolAuditLedger::Current.set(actor: actor) do
+      block = @lesson.content_blocks.create!(block_type: :exercise, position: 1, title: "Expense summary", study_helper_final_project: true)
+      block.update!(title: "Expense summary, revised")
+      block.update!(block_type: :text, body: "Now a reading.")
+      block
+    end
+    assert project.reload.study_helper_final_project, "a type change keeps the mark so the checks still find and refuse it"
+    project.update!(study_helper_final_project: false)
+
+    events = SchoolAuditEvent.where(action: "study_helper.final_project_marked", subject_id: project.id).order(:id).to_a
+    assert_equal [ [ false, true ], [ true, false ] ], events.map { |event| event.changeset.fetch("study_helper_final_project") }
+    assert_equal actor.id, events.first.actor_id
+    assert_equal({ "lesson_id" => @lesson.id, "curriculum_id" => @lesson.curriculum_module.curriculum_id }, events.first.details)
+  end
 end

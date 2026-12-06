@@ -292,6 +292,7 @@ class CurriculumCopyForCohort
       @counts = {}
       learners_before = progress_signatures(@enrollment_ids)
       windows_before = submission_window_signature(@source_id)
+      email_before = capture_cohort_email_state!(cohort)
 
       copy_content!(cohort)
       stage!(:content)
@@ -304,6 +305,7 @@ class CurriculumCopyForCohort
       check_repoint_constraints!
       stage!(:learner_data)
       remap_references!
+      reconcile_cohort_email_state!(cohort, email_before)
       stage!(:references)
       record = record_copy!
       stage!(:redirects)
@@ -511,6 +513,8 @@ class CurriculumCopyForCohort
   end
 
   def remap_learning_date_adjustments!(cohort)
+    return unless CohortLearningDateAdjustment.table_exists?
+
     cohort.cohort_learning_date_adjustments.find_each do |adjustment|
       key = adjustment.parsed_key || {}
       new_key = case key[:kind]
@@ -615,6 +619,396 @@ class CurriculumCopyForCohort
     @counts["activity_events"] = remap_column(
       ActivityEvent.where(cohort_id: @locked_cohort.id, record_type: "ContentBlock"), :record_id, @block_map
     )
+  end
+
+  # Captures pre-copy email milestone resolution and snapshot baselines under
+  # canonical lock order (L8 Configuration -> L9 Revision -> L10 Occurrence),
+  # while L3 Curriculum and L6 Cohort are already held. Office-hour writes do
+  # not take these locks; instead we capture non-lesson field and bound-session
+  # inputs here and route affected entries/occurrences to review at reconcile
+  # if any session or other non-lesson input changed during the copy window.
+  def capture_cohort_email_state!(cohort)
+    return nil unless cohort.school_id &&
+      CohortEmailConfiguration.table_exists? &&
+      CohortEmailScheduleRevision.table_exists? &&
+      CohortEmailOccurrence.table_exists?
+
+    setting = SchoolSetting.for_school_id(cohort.school_id)
+    return nil unless setting
+
+    configuration = CohortEmailConfiguration.where(school_id: cohort.school_id, cohort_id: cohort.id)
+      .lock("FOR NO KEY UPDATE").first
+    revision = CohortEmailScheduleRevision.active.where(school_id: cohort.school_id, cohort_id: cohort.id)
+      .order(:id).lock("FOR NO KEY UPDATE").first
+    occurrences = open_email_occurrences_scope(cohort).preload(:template_version).order(:id).lock("FOR NO KEY UPDATE").to_a
+    return nil unless revision || occurrences.any?
+
+    school = School.find(cohort.school_id)
+    email_context = @context || SchoolContext.new(
+      user_id: @user&.id,
+      school_id: school.id,
+      school_slug: school.slug,
+      membership_id: nil,
+      state: "active",
+      role: "admin"
+    )
+    before_inputs = CohortEmails::ApprovedInputs.new(
+      cohort,
+      school: school,
+      setting: setting,
+      configuration: configuration,
+      context: email_context,
+      now: @now
+    )
+    before_phase_result = before_inputs.resolve_phases
+    before_dates = CohortEmails::TimelineDates.new(cohort, before_phase_result.fetch(:resolved_phases))
+
+    entries = revision&.schedule_snapshot&.fetch("entries", []) || []
+    template_ids = entries.filter_map { |entry| entry["template_version_id"] }.uniq
+    templates_by_id = if template_ids.any?
+      CohortEmailTemplateVersion.where(school_id: cohort.school_id, id: template_ids).index_by(&:id)
+    else
+      {}
+    end
+
+    entry_baselines = entries.each_with_object({}) do |entry, map|
+      key = entry["sequence_entry_key"]
+      next unless key
+
+      map[key] = capture_snapshot_baseline(entry, templates_by_id[entry["template_version_id"]], before_inputs, before_dates)
+    end
+    occurrence_baselines = occurrences.each_with_object({}) do |occurrence, map|
+      map[occurrence.id] = capture_snapshot_baseline(occurrence.message_snapshot, occurrence.template_version, before_inputs, before_dates)
+    end
+
+    {
+      school: school,
+      setting: setting,
+      email_context: email_context,
+      configuration: configuration,
+      revision: revision,
+      occurrences: occurrences,
+      templates_by_id: templates_by_id,
+      before_bindings: before_inputs.bindings.deep_dup,
+      before_phase_result: before_phase_result,
+      entry_baselines: entry_baselines,
+      occurrence_baselines: occurrence_baselines
+    }
+  end
+
+  def reconcile_cohort_email_state!(cohort, before)
+    return if before.nil?
+
+    cohort.association(:curriculum).reset
+    cohort.association(:cohort_module_schedules).reset
+    cohort.association(:office_hours).reset
+    configuration = before[:configuration]&.reload
+    after_inputs = CohortEmails::ApprovedInputs.new(
+      cohort,
+      school: before[:school],
+      setting: before[:setting],
+      configuration: configuration,
+      context: before[:email_context],
+      now: @now
+    )
+    after_phase_result = after_inputs.resolve_phases
+    after_dates = CohortEmails::TimelineDates.new(cohort, after_phase_result.fetch(:resolved_phases))
+    affected_boundaries, affected_progress_phases = email_copy_discrepancies(before, after_inputs, after_phase_result)
+
+    unmaterialized_attention = []
+    if (revision = before[:revision])
+      entries = revision.schedule_snapshot.fetch("entries", [])
+      revision_changed = false
+      non_equivalent_entries = []
+      updated_entries = entries.map do |entry|
+        baseline = before[:entry_baselines][entry["sequence_entry_key"]]
+        next entry unless baseline
+
+        template = before[:templates_by_id][entry["template_version_id"]]
+        equivalent, updated_entry, changed = evaluate_snapshot_remap(
+          entry, template, baseline, after_inputs, after_dates, affected_boundaries, affected_progress_phases
+        )
+        if equivalent
+          if changed
+            revision_changed = true
+            updated_entry
+          else
+            entry
+          end
+        else
+          non_equivalent_entries << entry
+          entry
+        end
+      end
+      if revision_changed
+        revision.update_columns(
+          schedule_snapshot: revision.schedule_snapshot.merge("entries" => updated_entries),
+          updated_at: @now
+        )
+      end
+      unmaterialized_attention = CohortEmails::EffectiveDateObserver.hold_unmaterialized_entries!(
+        cohort: cohort,
+        revision: revision,
+        entries: non_equivalent_entries,
+        after_dates: after_dates,
+        now: @now
+      )
+    end
+
+    occurrences = before[:occurrences]
+    if occurrences.any?
+      attempted_pending_occurrence_ids = CohortEmailRecipientDelivery
+        .where(school_id: cohort.school_id, occurrence_id: occurrences.map(&:id), scrubbed: false)
+        .where(state: CohortEmails::CohortLifecycleHandler::PENDING_STATES + %w[authorized])
+        .where("first_attempted_at IS NOT NULL OR attempt_number > 0 OR ever_ambiguous = TRUE OR state = 'retryable_uncertain'")
+        .distinct.pluck(:occurrence_id).to_set
+
+      affected_occurrence_ids = Set.new
+      occurrences.each do |occurrence|
+        baseline = before[:occurrence_baselines].fetch(occurrence.id)
+        equivalent, updated_snapshot, changed = evaluate_snapshot_remap(
+          occurrence.message_snapshot, occurrence.template_version, baseline, after_inputs, after_dates,
+          affected_boundaries, affected_progress_phases, source_kind: occurrence.source_kind
+        )
+        if equivalent
+          next unless changed
+
+          if attempted_pending_occurrence_ids.include?(occurrence.id) &&
+              updated_snapshot["message_digest"] != occurrence.message_snapshot["message_digest"]
+            affected_occurrence_ids.add(occurrence.id)
+          else
+            occurrence.update_columns(message_snapshot: updated_snapshot, updated_at: @now)
+          end
+        else
+          affected_occurrence_ids.add(occurrence.id)
+        end
+      end
+
+      if affected_occurrence_ids.any?
+        CohortEmails::CohortLifecycleHandler.new(cohort, now: @now).review! do |occurrence|
+          affected_occurrence_ids.include?(occurrence.id)
+        end
+      end
+    end
+
+    CohortEmails::EffectiveDateObserver.record_unmaterialized_attention!(cohort:, items: unmaterialized_attention)
+  end
+
+  def open_email_occurrences_scope(cohort)
+    pending = CohortEmailRecipientDelivery.where(
+      school_id: cohort.school_id,
+      state: CohortEmails::CohortLifecycleHandler::PENDING_STATES + %w[authorized]
+    )
+    base = CohortEmailOccurrence.where(
+      school_id: cohort.school_id,
+      cohort_id: cohort.id,
+      source_kind: %w[fixed_schedule event_trigger]
+    )
+    base.where(state: CohortEmails::CohortLifecycleHandler::OPEN_STATES)
+      .or(base.where(id: pending.select(:occurrence_id)))
+  end
+
+  def capture_snapshot_baseline(snapshot, template, approved_inputs, timeline_dates)
+    rules = snapshot.is_a?(Hash) ? snapshot["rules"] : nil
+    fields = template && rules.is_a?(Hash) ? approved_inputs.field_names(template, rules) : []
+    field_inputs = snapshot_field_inputs(snapshot, template, approved_inputs, fields)
+    digests = snapshot_digests(snapshot, template, approved_inputs, fields, field_inputs:)
+    message_digest_matched = digests.key?(:message_digest) && snapshot["message_digest"] == digests[:message_digest]
+    material_digest_matched = digests.key?(:material_digest) && snapshot["material_digest"] == digests[:material_digest]
+    if (!message_digest_matched || !material_digest_matched) && fields.any? { |field| CohortEmails::ApprovedInputs.phase_date_field?(field) }
+      legacy_field_inputs = snapshot_field_inputs(snapshot, template, approved_inputs, fields, legacy_phase_dates: true)
+      legacy_digests = snapshot_digests(snapshot, template, approved_inputs, fields, field_inputs: legacy_field_inputs)
+      message_digest_matched ||= legacy_digests.key?(:message_digest) && snapshot["message_digest"] == legacy_digests[:message_digest]
+      material_digest_matched ||= legacy_digests.key?(:material_digest) && snapshot["material_digest"] == legacy_digests[:material_digest]
+    end
+    {
+      fields: fields,
+      lesson_catalog: template && rules.is_a?(Hash) && fields.include?("first_lesson_link") ? approved_inputs.lesson_catalog(rules) : nil,
+      non_lesson_field_inputs: field_inputs&.except("first_lesson_link")&.as_json,
+      bound_session: rules.is_a?(Hash) ? approved_inputs.timing_session(rules).as_json : nil,
+      target_date: rules.is_a?(Hash) && rules["trigger"] ? timeline_dates.resolve(rules["trigger"]) : nil,
+      cutoff_date: rules.is_a?(Hash) && rules["validity"] ? timeline_dates.resolve(rules["validity"]) : nil,
+      message_digest_matched: message_digest_matched,
+      material_digest_matched: material_digest_matched
+    }
+  end
+
+  def snapshot_field_inputs(snapshot, template, approved_inputs, fields, legacy_phase_dates: false)
+    rules = snapshot.is_a?(Hash) ? snapshot["rules"] : nil
+    return nil unless template && rules.is_a?(Hash) && rules.key?("fields") && rules.key?("variants") && rules.key?("signer_role_key")
+
+    signers = Array(snapshot["signer_inputs"]).map { |item| item.is_a?(Hash) ? item.deep_symbolize_keys : item }
+    approved_inputs.field_inputs(template, fields, rules, signers:, legacy_phase_dates:)
+  end
+
+  def snapshot_digests(snapshot, template, approved_inputs, fields, field_inputs: nil)
+    rules = snapshot.is_a?(Hash) ? snapshot["rules"] : nil
+    return {} unless template && rules.is_a?(Hash) && rules.key?("fields") && rules.key?("variants") && rules.key?("signer_role_key")
+
+    signers = Array(snapshot["signer_inputs"]).map { |item| item.is_a?(Hash) ? item.deep_symbolize_keys : item }
+    field_inputs ||= approved_inputs.field_inputs(template, fields, rules, signers:)
+    base_digest = approved_inputs.base_message_digest(template, rules, signers, field_inputs)
+    message_digest = CohortEmails::ApprovedInputs.progress_message_digest(
+      base_digest,
+      rules["progress_scope"],
+      snapshot["progress_modules"]
+    )
+    material_inputs = {
+      template_version_id: snapshot["template_version_id"],
+      rules: rules,
+      target_date: snapshot["target_date"],
+      cutoff_date: snapshot["cutoff_date"],
+      school_time_zone: snapshot["school_time_zone"],
+      send_window: snapshot["send_window"],
+      quiet_window: snapshot["quiet_window"],
+      cohort_delivery: snapshot["cohort_delivery"],
+      signer_inputs: snapshot["signer_inputs"],
+      fields: field_inputs,
+      progress_modules: snapshot["progress_modules"],
+      bound_session: snapshot["bound_session"]
+    }
+    {
+      message_digest: message_digest,
+      material_digest: CohortEmails::ApprovedInputs.digest(material_inputs)
+    }
+  end
+
+  def email_copy_discrepancies(before, after_inputs, after_phase_result)
+    affected_boundaries = Set.new
+    affected_progress_phases = Set.new
+    before_resolved = before[:before_phase_result].fetch(:resolved_phases)
+    after_resolved = after_phase_result.fetch(:resolved_phases)
+    after_errors_by_path = after_phase_result.fetch(:validation_errors).group_by { |e| e[:path] }
+    after_bindings = after_inputs.bindings
+
+    (before[:before_bindings].keys | after_bindings.keys).each do |key|
+      before_phase = before[:before_bindings][key] || {}
+      after_phase = after_bindings[key] || {}
+      before_dates = before_resolved[key] || {}
+      after_dates = after_resolved[key] || {}
+
+      [ [ "start_anchor", :start_date ], [ "end_anchor", :end_date ] ].each do |boundary, attr|
+        before_anchor = before_phase[boundary]
+        unmapped = before_anchor &&
+          CohortEmails::PhaseBindingValidator::MODULE_ANCHORS.include?(before_anchor["kind"]) &&
+          !@module_map.key?(before_anchor["module_id"])
+        date_changed = before_dates[attr] != after_dates[attr]
+        unresolved_after = before_anchor && after_errors_by_path.key?("phase_bindings.#{key}.#{boundary}")
+
+        affected_boundaries.add([ key, boundary ]) if unmapped || date_changed || unresolved_after
+      end
+
+      if after_errors_by_path.fetch("phase_bindings.#{key}.end_anchor", []).any? { |e| e[:code] == "contradictory_dates" }
+        affected_boundaries.add([ key, "start_anchor" ])
+        affected_boundaries.add([ key, "end_anchor" ])
+      end
+
+      if before_phase.key?("progress_module_ids")
+        old_ids = Array(before_phase["progress_module_ids"])
+        mapped_ids = old_ids.map { |id| @module_map[id] }
+        if mapped_ids.any?(&:nil?) ||
+            after_phase["progress_module_ids"] != mapped_ids ||
+            after_errors_by_path.key?("phase_bindings.#{key}.progress_module_ids")
+          affected_progress_phases.add(key)
+        end
+      end
+    end
+
+    [
+      after_inputs.phase_validator.propagate_affected_boundaries(affected_boundaries),
+      affected_progress_phases
+    ]
+  end
+
+  def evaluate_snapshot_remap(snapshot, template, baseline, after_inputs, after_dates, affected_boundaries, affected_progress_phases, source_kind: nil)
+    rules = snapshot.is_a?(Hash) ? snapshot["rules"] : nil
+    unless rules.is_a?(Hash)
+      return [ true, snapshot, false ] unless snapshot.is_a?(Hash) && snapshot["progress_modules"].is_a?(Array)
+
+      mapped = snapshot["progress_modules"].map { |id| @module_map[id] }
+      return [ false, snapshot, false ] if mapped.any?(&:nil?)
+
+      updated = snapshot.merge("progress_modules" => mapped)
+      return [ true, updated, updated != snapshot ]
+    end
+
+    timing_affected = rules.values_at("trigger", "validity").any? do |rule|
+      affected_boundaries.include?(CohortEmails::TimelineDates.phase_dependency(rule))
+    end
+    return [ false, snapshot, false ] if timing_affected
+
+    trigger = rules["trigger"]
+    after_target = trigger ? after_dates.resolve(trigger) : nil
+    after_cutoff = rules["validity"] ? after_dates.resolve(rules["validity"]) : nil
+    return [ false, snapshot, false ] if after_target != baseline[:target_date] || after_cutoff != baseline[:cutoff_date]
+
+    is_event_trigger = source_kind == "event_trigger" ||
+      (source_kind.nil? && !CohortEmails::TimelineDates::FIXED.include?(trigger&.[]("kind")))
+    return [ false, snapshot, false ] if source_kind == "event_trigger" && trigger&.[]("kind") != "first_enrollment"
+
+    expected_target = is_event_trigger ? nil : after_target&.iso8601
+    if !is_event_trigger && (!CohortEmails::TimelineDates::FIXED.include?(trigger&.[]("kind")) || expected_target.nil?)
+      return [ false, snapshot, false ]
+    end
+    if snapshot["target_date"] != expected_target || snapshot["cutoff_date"] != after_cutoff&.iso8601
+      return [ false, snapshot, false ]
+    end
+
+    fields = baseline[:fields]
+    fields_affected = fields.any? do |field|
+      CohortEmails::EffectiveDateObserver.field_affected?(after_inputs.field_phase(field), field, affected_boundaries)
+    end
+    return [ false, snapshot, false ] if fields_affected
+
+    progress_phase_key = rules.dig("progress_scope", "phase_key")
+    return [ false, snapshot, false ] if progress_phase_key && affected_progress_phases.include?(progress_phase_key)
+
+    old_pm = snapshot["progress_modules"]
+    remapped_pm = if old_pm.is_a?(Array)
+      mapped = old_pm.map { |id| @module_map[id] }
+      if mapped.any?(&:nil?) ||
+          mapped != after_inputs.progress_modules(rules) ||
+          (mapped - after_inputs.phase_validator.modules.keys).any?
+        return [ false, snapshot, false ]
+      end
+      mapped
+    elsif snapshot.key?("progress_modules")
+      return [ false, snapshot, false ] if old_pm != after_inputs.progress_modules(rules)
+
+      old_pm
+    else
+      nil
+    end
+
+    if fields.include?("first_lesson_link")
+      mapped_catalog = Array(baseline[:lesson_catalog]).map { |id| @lesson_map[id] }
+      return [ false, snapshot, false ] if mapped_catalog.any?(&:nil?) || after_inputs.lesson_catalog(rules) != mapped_catalog
+    end
+
+    after_bound_session = after_inputs.timing_session(rules).as_json
+    if after_bound_session != baseline[:bound_session] ||
+        (snapshot.key?("bound_session") && snapshot["bound_session"] != after_bound_session)
+      return [ false, snapshot, false ]
+    end
+
+    after_field_inputs = snapshot_field_inputs(snapshot, template, after_inputs, fields)
+    if baseline[:non_lesson_field_inputs] &&
+        after_field_inputs&.except("first_lesson_link")&.as_json != baseline[:non_lesson_field_inputs]
+      return [ false, snapshot, false ]
+    end
+
+    needs_remap = (snapshot.key?("progress_modules") && remapped_pm != old_pm) ||
+      (fields.include?("first_lesson_link") && Array(baseline[:lesson_catalog]).any?)
+    return [ true, snapshot, false ] unless needs_remap
+
+    updated = snapshot.deep_dup
+    updated["progress_modules"] = remapped_pm if snapshot.key?("progress_modules")
+    if template
+      after_digests = snapshot_digests(updated, template, after_inputs, fields, field_inputs: after_field_inputs)
+      updated["message_digest"] = after_digests[:message_digest] if baseline[:message_digest_matched]
+      updated["material_digest"] = after_digests[:material_digest] if baseline[:material_digest_matched]
+    end
+    [ true, updated, updated != snapshot ]
   end
 
   def remap_help_requests!

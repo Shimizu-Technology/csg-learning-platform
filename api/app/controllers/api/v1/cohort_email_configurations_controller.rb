@@ -122,7 +122,13 @@ module Api
         draft = configuration.attributes.slice(*FIELDS)
         draft = draft.merge(resolver.defaults_for_draft) unless configuration.persisted?
         draft["sequence_overrides"] = resolver.sequence
-        phase_validator = CohortEmails::PhaseBindingValidator.new(cohort, draft.fetch("phase_bindings"), context: current_school_context)
+        phase_bindings = draft.fetch("phase_bindings")
+        teaching_slots = CohortLearningDateLookup.teaching_slots_reader(
+          cohort,
+          module_ids: CohortEmails::PhaseBindingValidator.referenced_module_ids(phase_bindings),
+          context: current_school_context
+        )
+        phase_validator = CohortEmails::PhaseBindingValidator.new(cohort, phase_bindings, context: current_school_context, teaching_slots:)
         entries = resolver.resolved_entries(resolver.sequence)
         feedback = phase_validator.call(aliases: resolver.aliases, roles: resolver.roles, entries: entries)
         templates = (resolver.template_options + entries.pluck(:template).compact).uniq(&:id)

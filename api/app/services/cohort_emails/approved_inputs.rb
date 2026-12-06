@@ -4,6 +4,10 @@ module CohortEmails
   class ApprovedInputs
     APP_LINK_FIELDS = %w[sign_in_link first_lesson_link office_hours live_class_link].freeze
 
+    def self.phase_date_field?(field)
+      field == "live_start_date" || field.end_with?(".start_date", ".end_date")
+    end
+
     def self.digest(inputs)
       Digest::SHA256.hexdigest(JSON.generate(canonical(inputs.as_json)))
     end
@@ -21,12 +25,17 @@ module CohortEmails
     end
     private_class_method :canonical
 
-    def initialize(cohort, school:, setting:, configuration:, context:, now:)
+    def initialize(cohort, school:, setting:, configuration:, context:, now:, teaching_slots: nil)
       @cohort, @school, @setting, @context, @now = cohort, school, setting, context, now
       @configuration = configuration || CohortEmailConfiguration.new(school:, cohort:)
       @resolver = TemplateResolver.new(cohort, setting:, configuration: @configuration)
       @bindings = @configuration.persisted? ? @configuration.phase_bindings : @resolver.defaults_for_draft.fetch("phase_bindings")
-      @phase_validator = PhaseBindingValidator.new(cohort, @bindings, context:)
+      teaching_slots ||= CohortLearningDateLookup.teaching_slots_reader(
+        cohort,
+        module_ids: PhaseBindingValidator.referenced_module_ids(@bindings),
+        context:
+      )
+      @phase_validator = PhaseBindingValidator.new(cohort, @bindings, context:, teaching_slots:)
       @school_features = FeatureSwitches.for_setting(setting, school_id: school.id, school_slug: school.slug)
     end
 
@@ -84,7 +93,7 @@ module CohortEmails
       @brand ||= SchoolBranding.for_school(@school)
     end
 
-    def field_inputs(template, fields, rules, signers:)
+    def field_inputs(template, fields, rules, signers:, legacy_phase_dates: false)
       values = fields.index_with do |field|
         case field
         when "cohort_name" then @cohort.name
@@ -95,7 +104,8 @@ module CohortEmails
           configuration.class_schedule_override.presence || [ office_hours_enabled?, schedule.approved_inputs ]
         when "office_hours"
           [ office_hours_enabled?, phase_validator.sessions.values.select(&:event_kind_office_hours?).map { |session| session_input(session) } ]
-        when *SchoolDefaults::PHASE_ALIASES, MergeFieldCatalog::PHASE_FIELDS then phase_input(field_phase(field), field)
+        when *SchoolDefaults::PHASE_ALIASES, MergeFieldCatalog::PHASE_FIELDS
+          phase_input(field_phase(field), field, legacy_phase_dates:)
         when MergeFieldCatalog::RESOURCE_FIELDS
           resource_key = Regexp.last_match(1)
           configuration.approved_resource_links.find { |item| item["key"] == resource_key }&.slice("url", "allowed_audiences")
@@ -127,6 +137,11 @@ module CohortEmails
       self.class.digest([ template.subject, template.body, signers, fields, rules.slice("category", "fields", "signer_role_key", "variants") ])
     end
 
+    def message_digest_for(template, rules, signers, fields, progress_modules, legacy_phase_dates: false)
+      base_digest = base_message_digest(template, rules, signers, field_inputs(template, fields, rules, signers:, legacy_phase_dates:))
+      self.class.progress_message_digest(base_digest, rules["progress_scope"], progress_modules)
+    end
+
     def matches_snapshot?(snapshot, template, signers, fields, source_kind: "fixed_schedule")
       rules = snapshot.fetch("rules")
       trigger = rules.fetch("trigger")
@@ -144,8 +159,13 @@ module CohortEmails
         snapshot["school_time_zone"] == school_zone &&
         snapshot.key?("progress_modules") && snapshot["progress_modules"] == progress_modules(rules)
 
-      base_digest = base_message_digest(template, rules, signers, field_inputs(template, fields, rules, signers:))
-      snapshot["message_digest"] == self.class.progress_message_digest(base_digest, rules["progress_scope"], snapshot["progress_modules"])
+      return true if snapshot["message_digest"] == message_digest_for(template, rules, signers, fields, snapshot["progress_modules"])
+      return false unless fields.any? { |field| self.class.phase_date_field?(field) }
+
+      # Pre-#560 approvals hashed the full phase hash for start/end date fields.
+      snapshot["message_digest"] == message_digest_for(
+        template, rules, signers, fields, snapshot["progress_modules"], legacy_phase_dates: true
+      )
     end
 
     def lesson_catalog(rules)
@@ -170,12 +190,34 @@ module CohortEmails
       [ template.subject, template.body, *rules.fetch("variants", []).flat_map { |variant| variant.values_at("subject", "body") } ]
     end
 
-    def phase_input(key, field)
+    def phase_input(key, field, legacy_phase_dates: false)
       dates = resolve_phases.fetch(:resolved_phases)[key]
       if field == "live_class_link" || field.end_with?(".session_link")
         [ key, dates, office_hours_enabled?, session_input(bound_session(key)) ]
+      elsif field == "live_start_date" || field.end_with?(".start_date")
+        [ key, legacy_phase_dates ? legacy_phase_dates_input(key, dates) : phase_date_input(key, dates, :start_date) ]
+      elsif field.end_with?(".end_date")
+        [ key, legacy_phase_dates ? legacy_phase_dates_input(key, dates) : phase_date_input(key, dates, :end_date) ]
       else
         [ key, dates ]
+      end
+    end
+
+    def phase_date_input(key, dates, attribute)
+      return nil if contradictory_phase?(key)
+
+      dates&.[](attribute)
+    end
+
+    def legacy_phase_dates_input(key, dates)
+      return nil if contradictory_phase?(key)
+
+      dates
+    end
+
+    def contradictory_phase?(key)
+      resolve_phases.fetch(:validation_errors).any? do |issue|
+        issue[:path].start_with?("phase_bindings.#{key}.") && issue[:code] == "contradictory_dates"
       end
     end
 

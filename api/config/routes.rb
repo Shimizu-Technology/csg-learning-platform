@@ -292,6 +292,7 @@ Rails.application.routes.draw do
           post :video_presign
           get :video_stream
           patch :video_progress
+          patch :study_helper_final_project
         end
       end
 

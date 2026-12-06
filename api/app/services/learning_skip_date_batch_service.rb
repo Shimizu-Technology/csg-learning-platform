@@ -284,6 +284,13 @@ class LearningSkipDateBatchService
       )
     end
 
+    notify_cohort_email_effective_dates!(
+      locked_cohorts: locked_cohorts,
+      raw_projections: raw_projections,
+      setting: setting,
+      now: commit_time
+    )
+
     persisted_skip_dates = load_school_skip_dates
     visible_skip_dates = if locked_scope_cohort
       persisted_skip_dates.select { |row| row.cohort_id.nil? || row.cohort_id == locked_scope_cohort.id }
@@ -307,6 +314,41 @@ class LearningSkipDateBatchService
 
   def learning_skip_dates_enabled?
     FeatureSwitches.enabled?(:learning_skip_dates, school: FeatureSwitches.for_setting(SchoolSetting.for_context(@context), school_id: @school.id, school_slug: @school.slug))
+  end
+
+  def notify_cohort_email_effective_dates!(locked_cohorts:, raw_projections:, setting:, now:)
+    projections_by_cohort_id = raw_projections.index_by { |proj| proj[:cohort_id] }
+
+    locked_cohorts.each do |cohort|
+      proj = projections_by_cohort_id[cohort.id]
+      next unless proj && proj[:eligible]
+
+      changed_boundaries = changed_module_boundaries_for(proj)
+      next if changed_boundaries.empty?
+
+      CohortEmails::EffectiveDateObserver.call(
+        cohort: cohort,
+        changed_module_boundaries: changed_boundaries,
+        school: @school,
+        setting: setting,
+        context: @context,
+        now: now
+      )
+    end
+  end
+
+  def changed_module_boundaries_for(proj)
+    boundaries = []
+    proj[:modules].each do |mod|
+      slots = mod[:slots]
+      next if slots.blank?
+
+      previous_dates = slots.map { |slot| Date.iso8601(slot[:previous_effective_date]) }
+      current_dates = slots.map { |slot| Date.iso8601(slot[:effective_date]) }
+      boundaries << [ mod[:module_id], "module_start" ] if previous_dates.min != current_dates.min
+      boundaries << [ mod[:module_id], "module_end" ] if previous_dates.max != current_dates.max
+    end
+    boundaries
   end
 
   def feature_transition_id

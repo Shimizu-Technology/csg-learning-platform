@@ -12,7 +12,7 @@ module CohortEmails
     ATTENTION_MAX_SECONDS = 5.seconds
     CAPACITY_BACKLOG_ALERT_KIND = DeliveryAlerts::COHORT_EMAIL_CAPACITY_BACKLOG_KIND
 
-    def self.disabled?(environment = ENV)
+    def self.disabled?(environment = ENV, logger: Rails.logger)
       raw = environment["COHORT_EMAIL_TICK_DISABLED"].to_s
       return false if raw.empty?
 
@@ -20,7 +20,8 @@ module CohortEmails
       return true if %w[1 true yes].include?(value)
       return false if %w[0 false no].include?(value)
 
-      raise ArgumentError, "COHORT_EMAIL_TICK_DISABLED must be empty, 0, false, no, 1, true or yes"
+      logger&.error("[CohortEmails::TickRunner] invalid COHORT_EMAIL_TICK_DISABLED value=#{raw.inspect}; failing closed (disabled)")
+      true
     end
 
     def self.max_passes(environment = ENV)
@@ -43,12 +44,12 @@ module CohortEmails
       value
     end
 
-    def self.preview(now: Time.current, live_clock: -> { Time.current }, environment: ENV)
-      if disabled?(environment)
+    def self.preview(now: Time.current, live_clock: -> { Time.current }, environment: ENV, logger: Rails.logger)
+      if disabled?(environment, logger:)
         return { would_plan: 0, would_claim: 0, would_expire: 0, would_alert: 0, disabled_by_env: true }
       end
 
-      new(clock: -> { now }, live_clock:, environment:).preview
+      new(clock: -> { now }, live_clock:, environment:, logger:).preview
     end
 
     def initialize(
@@ -77,11 +78,11 @@ module CohortEmails
       @logger = logger
     end
 
-    def call(metrics: {}, continuations: nil)
+    def call(metrics: {}, continuations: nil, already_disabled: false)
       started = @monotonic.call
       tick_now = @clock.call
 
-      if self.class.disabled?(@environment)
+      if already_disabled || self.class.disabled?(@environment, logger: @logger)
         summary = build_summary(tick_now:, started:, disabled_by_env: true, skipped_disabled: true)
         metrics.merge!(summary)
         @logger.info("[CohortEmails::TickRunner] #{summary.to_json}")
@@ -132,7 +133,7 @@ module CohortEmails
       totals = {
         passes: 0, claimed: 0, sends: 0, sent: 0, failed: 0,
         settled: 0, planned: 0, expired: 0, alerts: 0,
-        capacity_alerts: 0, writes: 0
+        capacity_alerts: 0, settled_writes: 0
       }
 
       maintenance = MaintenancePass.new(clock: @clock, live_clock: @live_clock, monotonic: @monotonic)
@@ -157,7 +158,7 @@ module CohortEmails
           # even when cohort_emails is disabled or cohorts are paused.
           maint_result = maintenance.call(school_id: school.id, remaining: pass_remaining)
           totals[:expired] += maint_result[:expired]
-          totals[:writes] += maint_result[:expired]
+          totals[:settled_writes] += maint_result[:expired]
           maint_backlog_by_school[school.id] = maint_result[:more]
 
           enabled = enabled_ids.include?(school.id)
@@ -183,7 +184,7 @@ module CohortEmails
             planner_backlog_by_school[school.id] = plan_result[:backlog_remaining]
             planned_count = plan_result[:planned].to_i
             totals[:planned] += planned_count
-            totals[:writes] += planned_count
+            totals[:settled_writes] += planned_count
           end
 
           # Stage 3: Dispatcher (enabled schools only; re-selects due work each pass)
@@ -202,7 +203,7 @@ module CohortEmails
             totals[:sent] += dispatch_stats[:sent]
             totals[:failed] += dispatch_stats[:failed]
             totals[:settled] += dispatch_stats[:settled]
-            totals[:writes] += dispatch_stats[:settled]
+            totals[:settled_writes] += dispatch_stats[:settled]
           end
 
           # Stage 4: AttentionManager
@@ -216,7 +217,7 @@ module CohortEmails
               max_duration: [ ATTENTION_MAX_SECONDS.to_f, pass_remaining.call ].min
             )
             totals[:alerts] += notified
-            totals[:writes] += notified
+            totals[:settled_writes] += notified
           end
           attention_backlog_by_school[school.id] = notified >= ATTENTION_MAX_ITEMS
           stage_skipped_by_school[school.id] = !planner_ran || !dispatcher_ran || !attention_ran
@@ -264,7 +265,7 @@ module CohortEmails
     end
 
     def preview
-      if self.class.disabled?(@environment)
+      if self.class.disabled?(@environment, logger: @logger)
         return { would_plan: 0, would_claim: 0, would_expire: 0, would_alert: 0, disabled_by_env: true }
       end
 
@@ -406,7 +407,7 @@ module CohortEmails
 
         if timed_out || invocation_remaining.call <= 0
           backlog_remaining = true
-          totals[:writes] += opened_attention
+          totals[:settled_writes] += opened_attention
           break
         end
 
@@ -419,7 +420,7 @@ module CohortEmails
           now: tick_now
         )
         totals[:capacity_alerts] += 1 if alert
-        totals[:writes] += opened_attention + (alert ? 1 : 0)
+        totals[:settled_writes] += opened_attention + (alert ? 1 : 0)
       end
 
       backlog_remaining
@@ -482,7 +483,7 @@ module CohortEmails
       schools_maintenance_only: 0,
       passes: 0, claimed: 0, sends: 0, sent: 0, failed: 0,
       settled: 0, planned: 0, expired: 0, alerts: 0,
-      capacity_alerts: 0, writes: 0,
+      capacity_alerts: 0, settled_writes: 0,
       backlog_remaining: false,
       planner_continuations: nil
     )
@@ -502,7 +503,7 @@ module CohortEmails
         expired:,
         alerts:,
         capacity_alerts:,
-        writes:,
+        settled_writes:,
         backlog_remaining:,
         duration_ms: ((@monotonic.call - started) * 1000).round
       }
