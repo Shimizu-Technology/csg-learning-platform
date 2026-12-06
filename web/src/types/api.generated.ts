@@ -12353,6 +12353,8 @@ export interface components {
             /** @description Present when the learner can read one or more attachments from their cohort. */
             attached_recordings?: components["schemas"]["AttachedRecording"][];
             published?: boolean;
+            /** @description Present for school-scoped learner lesson payloads. True only when the school has an active AI grading disclosure approval and both the school and cohort have AI grading assistance enabled. Derived notice flag; never exposes raw server-only feature switches. */
+            ai_grading_notice_active?: boolean;
         };
         /**
          * @description Learner status vocabulary shared with web and mobile (fixtures/shared-logic-parity.json, statuses). awaiting_review: every step handed in, some waiting for review. redo: a step has Redo requested.

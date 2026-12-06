@@ -17,11 +17,25 @@ import type { ContentBlockController } from './useContentBlockController'
 export function SubmissionBlock({ controller, ...props }: ContentBlockRendererProps & { controller: ContentBlockController }) {
   const { v2, setRevisionOpen, reviewResponseTime, submissions, latestSubmission, hasRedoRequest, canEditSubmission, submissionText, setSubmissionText, repoUrl, setRepoUrl, prUrl, setPrUrl, liveUrl, setLiveUrl, branchName, setBranchName, commitSha, setCommitSha, submissionNotes, setSubmissionNotes, showAdvancedRepoFields, setShowAdvancedRepoFields, isSubmitting, isSubmissionCheckpoint, isWorkBlock, detectedLang, runnerConfig, writtenSubmission, submissionType, usesGithubSyncSubmission, usesTextSubmission, usesRepoArtifactSubmission, requiresLiveUrl, workLocked, latestStatus, editAnswer, lockCopy, handleDraftChange, handleSubmit, submissionArtifacts, submissionStatusMessage } = controller
   const { submissionTextRevision, resetStarterCode } = controller
-  const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName } = props
+  const { block, isStaff, repositoryName, githubSetupShown, readOnly, submissionsCloseAt, reviewerName, aiGradingNoticeActive } = props
   const starterCode = runnerConfig.enabled ? runnerConfig.starterCode ?? '' : ''
   // Only before the first submission: later attempts start from the student's own work.
   const canResetStarter = Boolean(starterCode) && !latestSubmission && submissionText !== starterCode && !workLocked && !isSubmitting
   const isNewRepoAttempt = v2 && hasRedoRequest
+  const aiGradingDisclosure = aiGradingNoticeActive && !readOnly && isWorkBlock && submissionType !== 'manual_complete' ? (
+    <p data-testid="ai-grading-disclosure" className="text-xs leading-5 text-ink-muted">
+      Your instructor may use AI assistance when reviewing submissions.{' '}
+      <a
+        href="/privacy#ai-feature-disclosures"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="app-link"
+      >
+        Read the privacy disclosure
+      </a>
+      .
+    </p>
+  ) : null
   return (
     <>
       {!isStaff && ((isWorkBlock && submissionType !== 'manual_complete') || submissions.some((submission) => submission.grade)) && (
@@ -120,6 +134,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
               <p className="text-sm text-ink-muted">
                 {workLocked ? (readOnly ? 'This lesson is available for review. GitHub sync is disabled.' : 'GitHub sync is disabled after the submission window closes.') : 'Your instructor will sync and review your code from GitHub.'}
               </p>
+              {aiGradingDisclosure}
             </div>
           ) : submissionType === 'manual_complete' ? null : !canEditSubmission ? (
             <p className="text-sm text-ink-secondary">Exercise reviewed. Your work and feedback are above.</p>
@@ -179,8 +194,10 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 />
               )}
               {submissionStatusMessage}
-              <div className="flex items-center justify-end">
+              <div className={aiGradingDisclosure ? 'flex flex-wrap items-center justify-between gap-3' : 'flex items-center justify-end'}>
+                {aiGradingDisclosure}
                 <Button
+                  className={aiGradingDisclosure ? 'ml-auto' : undefined}
                   onClick={() => void handleSubmit()}
                   disabled={workLocked || isSubmitting || !submissionText.trim()}
                 >
@@ -312,6 +329,7 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                   {workLocked ? 'Closed' : isSubmitting ? 'Submitting…' : latestSubmission ? (hasRedoRequest ? 'Resubmit links' : 'Update links') : 'Submit links'}
                 </Button>
               </div>
+              {aiGradingDisclosure}
             </div>
           ) : null}
         </div>
