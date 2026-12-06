@@ -2,6 +2,8 @@ module Api
   module V1
     module AiFoundation
       class GradingExerciseConfigController < ApplicationController
+        class ConfigParamError < StandardError; end
+
         UPDATABLE_KEYS = %i[pilot_cohort_id approved_exercise_ids criterion_overrides gate_decision_ref].freeze
 
         self.school_access = :required
@@ -34,26 +36,26 @@ module Api
             record = current_school_context.scope(AiGradingExerciseConfig).lock("FOR UPDATE").first
             created = record.nil?
             before_snapshot = record ? audit_snapshot(record) : nil
+            before_ids = record ? Array(record.approved_exercise_ids).map(&:to_i) : []
+            before_formats = record ? record.approved_exercise_formats : {}
+            before_public_overrides = record ? record.public_criterion_overrides : {}
+            before_reflections = record ? record.reflection_criterion_ids : []
+            before_pilot_cohort_id = record&.pilot_cohort_id
+            before_gate_ref = record&.gate_decision_ref
+            used_gate_refs = record ? record.used_gate_decision_refs : []
 
-            next_pilot_cohort_id = parsed[:pilot_cohort_provided] ? parsed[:pilot_cohort_id] : record&.pilot_cohort_id
+            next_pilot_cohort_id = parsed[:pilot_cohort_provided] ? parsed[:pilot_cohort_id] : before_pilot_cohort_id
             next_approved_ids = if parsed[:approved_ids_provided]
               parsed[:approved_exercise_ids]
             else
-              Array(record&.approved_exercise_ids).map(&:to_i).uniq.sort
+              before_ids.uniq.sort
             end
             next_overrides = if parsed[:overrides_provided]
               parsed[:criterion_overrides]
             else
-              (record&.criterion_overrides || {}).dup
+              before_public_overrides.dup
             end
-            next_gate_ref = parsed[:gate_ref_provided] ? parsed[:gate_decision_ref] : record&.gate_decision_ref
-
-            enforce_gate_decision_on_expansion!(
-              record: record,
-              next_approved_ids: next_approved_ids,
-              next_overrides: next_overrides,
-              next_gate_ref: next_gate_ref
-            )
+            next_gate_ref = parsed[:gate_ref_provided] ? parsed[:gate_decision_ref] : before_gate_ref
 
             record ||= AiGradingExerciseConfig.new(
               school_id: current_school_context.school_id,
@@ -69,7 +71,25 @@ module Api
               raise ActiveRecord::RecordInvalid, record
             end
 
-            changed_fields = tracked_changed_fields(record, created: created)
+            enforce_gate_decision_on_expansion!(
+              created: created,
+              record: record,
+              before_ids: before_ids,
+              before_formats: before_formats,
+              before_reflections: before_reflections,
+              before_pilot_cohort_id: before_pilot_cohort_id,
+              used_gate_refs: used_gate_refs
+            )
+
+            changed_fields = tracked_changed_fields(
+              record,
+              created: created,
+              before_ids: before_ids,
+              before_formats: before_formats,
+              before_public_overrides: before_public_overrides,
+              before_pilot_cohort_id: before_pilot_cohort_id,
+              before_gate_ref: before_gate_ref
+            )
             if created || changed_fields.any?
               record.config_version += 1 unless created
               record.save!
@@ -98,7 +118,7 @@ module Api
           end
 
           render json: { grading_exercise_config: config_json(config) }
-        rescue ArgumentError, ActiveRecord::RecordInvalid => e
+        rescue ConfigParamError, ActiveRecord::RecordInvalid => e
           render json: { error: e.message }, status: :unprocessable_entity
         end
 
@@ -134,7 +154,7 @@ module Api
               result[:pilot_cohort_id] = nil
             else
               parsed_cohort_id = parse_positive_integer(raw_cohort_id)
-              raise ArgumentError, "pilot_cohort_id must be a positive integer or null" unless parsed_cohort_id
+              raise ConfigParamError, "pilot_cohort_id must be a positive integer or null" unless parsed_cohort_id
 
               result[:pilot_cohort_id] = parsed_cohort_id
             end
@@ -142,11 +162,11 @@ module Api
 
           if result[:approved_ids_provided]
             raw_ids = payload[:approved_exercise_ids]
-            raise ArgumentError, "approved_exercise_ids must be an array of positive integers" unless raw_ids.is_a?(Array)
+            raise ConfigParamError, "approved_exercise_ids must be an array of positive integers" unless raw_ids.is_a?(Array)
 
             parsed_ids = raw_ids.map do |item|
               parsed_id = parse_positive_integer(item)
-              raise ArgumentError, "approved_exercise_ids must contain only positive integers" unless parsed_id
+              raise ConfigParamError, "approved_exercise_ids must contain only positive integers" unless parsed_id
 
               parsed_id
             end
@@ -160,15 +180,19 @@ module Api
             elsif raw_overrides.is_a?(Hash)
               raw_overrides
             else
-              raise ArgumentError, "criterion_overrides must be an object mapping rubric criterion IDs to evidence kinds"
+              raise ConfigParamError, "criterion_overrides must be an object mapping rubric criterion IDs to evidence kinds"
             end
 
             normalized = {}
             raw_hash.each do |raw_key, raw_val|
-              unless raw_val.is_a?(String)
-                raise ArgumentError, "criterion_overrides values must be strings (#{AiGradingExerciseConfig::EVIDENCE_KINDS.join(' or ')})"
+              key = raw_key.to_s
+              unless AiGradingExerciseConfig::CRITERION_KEY_FORMAT.match?(key)
+                raise ConfigParamError, "criterion_overrides keys must be positive integer criterion IDs"
               end
-              normalized[raw_key.to_s] = raw_val
+              unless raw_val.is_a?(String)
+                raise ConfigParamError, "criterion_overrides values must be strings (#{AiGradingExerciseConfig::EVIDENCE_KINDS.join(' or ')})"
+              end
+              normalized[key] = raw_val
             end
             result[:criterion_overrides] = normalized
           end
@@ -180,41 +204,51 @@ module Api
             elsif raw_ref.is_a?(String) || raw_ref.is_a?(Numeric)
               result[:gate_decision_ref] = raw_ref.to_s.strip
             else
-              raise ArgumentError, "gate_decision_ref must be a string or null"
+              raise ConfigParamError, "gate_decision_ref must be a string or null"
             end
           end
 
           result
         end
 
-        def enforce_gate_decision_on_expansion!(record:, next_approved_ids:, next_overrides:, next_gate_ref:)
-          return if record.nil?
+        def enforce_gate_decision_on_expansion!(created:, record:, before_ids:, before_formats:, before_reflections:, before_pilot_cohort_id:, used_gate_refs:)
+          after_reflections = record.reflection_criterion_ids
+          candidate_ref = AiGradingExerciseConfig.normalize_gate_ref(record.gate_decision_ref)
 
-          before_ids = Array(record.approved_exercise_ids).map(&:to_i)
-          added_exercises = next_approved_ids - before_ids
+          if created
+            return unless after_reflections.any?
+            return if candidate_ref.present?
 
-          before_reflections = record.reflection_criterion_ids
-          after_reflections = next_overrides.select { |_, value| value == "reflection" }.keys.sort
+            raise ConfigParamError, "Declaring reflection criterion overrides requires a non-blank gate_decision_ref"
+          end
+
+          added_exercises = record.approved_exercise_ids - before_ids
           added_reflections = after_reflections - before_reflections
+          after_formats = record.approved_exercise_formats
+          format_changed = (record.approved_exercise_ids & before_ids).any? do |id|
+            id_str = id.to_s
+            before_formats[id_str].blank? || after_formats[id_str] != before_formats[id_str]
+          end
+          pilot_cohort_changed = record.pilot_cohort_id.present? && record.pilot_cohort_id != before_pilot_cohort_id
 
-          return unless added_exercises.any? || added_reflections.any?
+          return unless added_exercises.any? || added_reflections.any? || format_changed || pilot_cohort_changed
+          return if candidate_ref.present? && !used_gate_refs.include?(candidate_ref)
 
-          previous_ref = record.gate_decision_ref.to_s.strip
-          candidate_ref = next_gate_ref.to_s.strip
-          return if candidate_ref.present? && candidate_ref != previous_ref
-
-          raise ArgumentError,
-            "Expanding approved_exercise_ids or reflection criterion overrides requires a new distinct gate_decision_ref"
+          raise ConfigParamError,
+            "Expanding approved_exercise_ids, reflection criterion overrides, exercise formats, or changing pilot_cohort_id requires a new unused gate_decision_ref"
         end
 
-        def tracked_changed_fields(record, created:)
-          return %w[pilot_cohort_id approved_exercise_ids criterion_overrides gate_decision_ref] if created
+        def tracked_changed_fields(record, created:, before_ids:, before_formats:, before_public_overrides:, before_pilot_cohort_id:, before_gate_ref:)
+          if created
+            return %w[pilot_cohort_id approved_exercise_ids approved_exercise_formats criterion_overrides gate_decision_ref]
+          end
 
           fields = []
-          fields << "pilot_cohort_id" if record.will_save_change_to_pilot_cohort_id?
-          fields << "approved_exercise_ids" if record.will_save_change_to_approved_exercise_ids?
-          fields << "criterion_overrides" if record.will_save_change_to_criterion_overrides?
-          fields << "gate_decision_ref" if record.will_save_change_to_gate_decision_ref?
+          fields << "pilot_cohort_id" if record.pilot_cohort_id != before_pilot_cohort_id
+          fields << "approved_exercise_ids" if record.approved_exercise_ids != before_ids
+          fields << "approved_exercise_formats" if record.approved_exercise_formats != before_formats
+          fields << "criterion_overrides" if record.public_criterion_overrides != before_public_overrides
+          fields << "gate_decision_ref" if record.gate_decision_ref != before_gate_ref
           fields
         end
 
@@ -222,7 +256,8 @@ module Api
           {
             "pilot_cohort_id" => record.pilot_cohort_id,
             "approved_exercise_ids" => Array(record.approved_exercise_ids),
-            "criterion_overrides" => record.criterion_overrides.is_a?(Hash) ? record.criterion_overrides : {},
+            "approved_exercise_formats" => record.approved_exercise_formats,
+            "criterion_overrides" => record.public_criterion_overrides,
             "config_version" => record.config_version,
             "gate_decision_ref" => record.gate_decision_ref
           }
@@ -234,7 +269,8 @@ module Api
             school_id: record.school_id,
             pilot_cohort_id: record.pilot_cohort_id,
             approved_exercise_ids: record.approved_exercise_ids,
-            criterion_overrides: record.criterion_overrides,
+            approved_exercise_formats: record.approved_exercise_formats,
+            criterion_overrides: record.public_criterion_overrides,
             config_version: record.config_version,
             gate_decision_ref: record.gate_decision_ref,
             updated_by_user_id: record.updated_by_user_id,

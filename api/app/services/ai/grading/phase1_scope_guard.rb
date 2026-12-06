@@ -80,6 +80,10 @@ module Ai
           return deny(:cohort_outside_phase1_pilot_scope, school: school, cohort: cohort, enrollment: enrollment, config: config)
         end
 
+        unless actor.can_teach_cohort?(cohort, context: school_context)
+          return deny(:grader_not_authorized, school: school, cohort: cohort, enrollment: enrollment, config: config)
+        end
+
         unless AiFeatureApproval.for_school_feature(school.id, FEATURE_KEY).active.exists?
           return deny(:missing_feature_approval, school: school, cohort: cohort, enrollment: enrollment, config: config)
         end
@@ -95,10 +99,6 @@ module Ai
 
         if AiLearnerExclusion.for_school_feature(school.id, FEATURE_KEY).active.exists?(user_id: submission.user_id)
           return deny(:learner_excluded, school: school, cohort: cohort, enrollment: enrollment, config: config)
-        end
-
-        unless actor.can_teach_cohort?(cohort, context: school_context)
-          return deny(:grader_not_authorized, school: school, cohort: cohort, enrollment: enrollment, config: config)
         end
 
         Result.new(

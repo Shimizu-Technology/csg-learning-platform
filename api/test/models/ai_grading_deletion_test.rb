@@ -227,10 +227,30 @@ class AiGradingDeletionTest < ActiveSupport::TestCase
     assert_equal "school B code", s_b.attested_excerpt
     assert_equal learner.id, s_b.learner_user_id
 
-    # 2. RetentionPurger: content purge, retained_probe, and metadata purge respecting unsettled claims.
+    # 2. RetentionPurger: content purge, retained_probe, and metadata purge deleting all expired suggestions
+    # while leaving unsettled AiDispatchClaim and its held_microdollars completely intact.
     assert Ai::RetentionPurger.has_retained_content?(school_id: school_b.id, feature_key: "grading", now: now)
     assert_not Ai::RetentionPurger.has_retained_content?(school_id: school_a.id, feature_key: "grading", now: now)
 
+    school_b.school_memberships.create!(user: learner, role: :student, state: :active)
+    b_curriculum = Curriculum.create!(school_id: school_b.id, name: "Purge B Cur")
+    b_cohort = Cohort.create!(school_id: school_b.id, curriculum: b_curriculum, name: "Purge B Cohort", start_date: Date.current)
+    b_enrollment = Enrollment.create!(user: learner, cohort: b_cohort, school_id: school_b.id, curriculum_id: b_curriculum.id)
+    b_module = CurriculumModule.create!(curriculum: b_curriculum, name: "B Mod", position: 0)
+    b_lesson = Lesson.create!(curriculum_module: b_module, title: "B Lesson", position: 0, release_day: 0)
+    b_block = ContentBlock.create!(
+      lesson: b_lesson, block_type: :exercise, submission_type: :text_submission,
+      title: "B Exercise", body: "Write answer.", position: 0
+    )
+    b_submission = Submission.create!(
+      user: learner, enrollment: b_enrollment, content_block: b_block,
+      submission_type: :text_submission, text: "Answer text", num_submissions: 1
+    )
+
+    b_ledger = AiSpendLedger.create!(
+      school: school_b, feature_key: "grading", billing_month: "2025-11",
+      settled_microdollars: 18_000, held_microdollars: 25_000
+    )
     settled_claim = AiDispatchClaim.create!(
       school: school_b, feature_key: "grading", turn_envelope_id: SecureRandom.uuid, allocation_index: 1,
       claim_token: SecureRandom.uuid, billing_month: "2025-11", status: "settled",
@@ -257,7 +277,8 @@ class AiGradingDeletionTest < ActiveSupport::TestCase
       metadata_expires_at: now - 1.day
     )
     expired_unsettled_meta = AiGradingSuggestion.create!(
-      school: school_b, learner_user: learner, ai_dispatch_claim: unsettled_claim, attempt_number: 1, status: "ready",
+      school: school_b, learner_user: learner, submission: b_submission, ai_dispatch_claim: unsettled_claim,
+      attempt_number: 1, status: "ready",
       input_fingerprint: "fp-exp-unsettled", exercise_config_version: 1,
       content_expires_at: now - 9.months, content_purged_at: now - 9.months,
       metadata_expires_at: now - 1.day
@@ -267,13 +288,14 @@ class AiGradingDeletionTest < ActiveSupport::TestCase
       metadata: {}, metadata_expires_at: now - 1.day
     )
     unexpired_decision = AiGradingDecisionEvent.create!(
-      school: school_b, attempt_number: 1, grade_disposition: "edited", feedback_disposition: "edited",
+      school: school_b, ai_grading_suggestion: expired_unsettled_meta,
+      attempt_number: 1, grade_disposition: "edited", feedback_disposition: "edited",
       metadata: {}, metadata_expires_at: now + 30.days
     )
 
     counts = Ai::RetentionPurger.new.call(now: now)
     assert_equal 1, counts[:feature_content_purged]
-    assert_operator counts[:feature_metadata_purged], :>=, 2
+    assert_operator counts[:feature_metadata_purged], :>=, 3
 
     # Content-expired suggestion had its content scrubbed while metadata row remains.
     expired_content_only.reload
@@ -281,15 +303,19 @@ class AiGradingDeletionTest < ActiveSupport::TestCase
     assert_nil expired_content_only.draft_feedback
     assert expired_content_only.content_purged_at.present?
 
-    # Expired suggestion on settled claim & expired decision event were deleted.
+    # Expired suggestions (both settled AND unsettled claims) & expired decision event were deleted outright.
     assert_not AiGradingSuggestion.exists?(expired_settled_meta.id)
+    assert_not AiGradingSuggestion.exists?(expired_unsettled_meta.id),
+      "Metadata-expired suggestion must be deleted outright so zero submission_id/attempt_number survives"
+    assert_equal 0, AiGradingSuggestion.where(submission_id: b_submission.id).count
     assert_not AiGradingDecisionEvent.exists?(expired_decision.id)
     assert AiGradingDecisionEvent.exists?(unexpired_decision.id)
+    assert_nil unexpired_decision.reload.ai_grading_suggestion_id
 
-    # Expired suggestion on unsettled claim survives with user links scrubbed and unsettled claim preserved!
-    assert AiGradingSuggestion.exists?(expired_unsettled_meta.id)
-    assert_nil expired_unsettled_meta.reload.learner_user_id
+    # Unsettled AiDispatchClaim and its held_microdollars remain 100% intact!
     assert AiDispatchClaim.exists?(unsettled_claim.id)
     assert_equal "ambiguous_hold", unsettled_claim.reload.status
+    assert_equal 25_000, unsettled_claim.reserved_microdollars
+    assert_equal 25_000, b_ledger.reload.held_microdollars
   end
 end

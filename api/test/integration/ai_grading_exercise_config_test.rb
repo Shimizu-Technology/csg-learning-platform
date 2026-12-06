@@ -189,6 +189,7 @@ class AiGradingExerciseConfigTest < ActionDispatch::IntegrationTest
         body = response.parsed_body.fetch("grading_exercise_config")
         assert_equal @pilot_cohort.id, body["pilot_cohort_id"]
         assert_equal [ @text_block.id ], body["approved_exercise_ids"]
+        assert_equal({ @text_block.id.to_s => "text_submission" }, body["approved_exercise_formats"])
         assert_equal({}, body["criterion_overrides"])
         assert_equal 1, body["config_version"]
         assert_equal "GATE-INIT-1", body["gate_decision_ref"]
@@ -209,6 +210,8 @@ class AiGradingExerciseConfigTest < ActionDispatch::IntegrationTest
     assert_equal "grading_exercise_config_updated", create_audit.payload_meta["action"]
     assert_nil create_audit.payload_meta["before"]
     assert_equal [ @text_block.id ], create_audit.payload_meta.dig("after", "approved_exercise_ids")
+    assert_equal({ @text_block.id.to_s => "text_submission" }, create_audit.payload_meta.dig("after", "approved_exercise_formats"))
+    assert_equal({}, create_audit.payload_meta.dig("after", "criterion_overrides"))
 
     # Build a suggestion with current FreshnessFingerprint before expanding config.
     submission = Submission.create!(
@@ -308,7 +311,25 @@ class AiGradingExerciseConfigTest < ActionDispatch::IntegrationTest
       end
     end
 
-    # Audit events endpoint exposes structured before/after for config_updated to school admin.
+    # Audit events endpoint exposes structured before/after for grading config_updated,
+    # and strips before/after for non-grading config_updated events (N5).
+    AiAuditEvent.create!(
+      school_id: @csg.id,
+      feature_key: "study_helper",
+      event_type: "config_updated",
+      actor_user_id: @owner.id,
+      payload_meta: {
+        "action" => "study_helper_config_updated",
+        "config_id" => 99,
+        "version" => 1,
+        "updated_fields" => [ "prompt" ],
+        "before" => { "secret" => "must_strip" },
+        "after" => { "secret" => "must_strip" }
+      },
+      expires_at: 12.months.from_now,
+      created_at: Time.current
+    )
+
     as_user(@csg_admin, school: @csg) do
       get "/api/v1/ai_foundation/audit_events", headers: @headers, params: { feature_key: "grading", event_type: "config_updated" }
       assert_response :success
@@ -318,6 +339,174 @@ class AiGradingExerciseConfigTest < ActionDispatch::IntegrationTest
       assert_equal "grading_exercise_config_updated", latest_meta["action"]
       assert_equal 2, latest_meta.dig("before", "config_version")
       assert_equal 3, latest_meta.dig("after", "config_version")
+      assert_equal({ @text_block.id.to_s => "text_submission" }, latest_meta.dig("after", "approved_exercise_formats"))
+
+      get "/api/v1/ai_foundation/audit_events", headers: @headers, params: { feature_key: "study_helper", event_type: "config_updated" }
+      assert_response :success
+      helper_meta = response.parsed_body.fetch("audit_events").first.fetch("payload_meta")
+      assert_equal 99, helper_meta["config_id"]
+      assert_not helper_meta.key?("before")
+      assert_not helper_meta.key?("after")
+      assert_not helper_meta.key?("action")
+    end
+  end
+
+  test "B1 and S1/N4 enforce pinned formats, reject reserved override keys, full-history case-insensitive gate_decision_ref, reflection create ref, and pilot cohort change" do
+    as_user(@owner, school: @csg) do
+      # Reject reserved underscore keys and non-positive-integer keys in criterion_overrides with 422.
+      [
+        { "_approved_exercise_formats" => "reflection" },
+        { "_used_gate_decision_refs" => "external_artifact" },
+        { "_custom" => "reflection" },
+        { "0" => "reflection" },
+        { "-1" => "reflection" }
+      ].each do |bad_overrides|
+        put "/api/v1/ai_foundation/grading_exercise_config",
+          headers: @headers,
+          params: {
+            pilot_cohort_id: @pilot_cohort.id,
+            approved_exercise_ids: [ @text_block.id ],
+            criterion_overrides: bad_overrides,
+            gate_decision_ref: "GATE-BAD-KEY"
+          },
+          as: :json
+        assert_response :unprocessable_entity, "Expected 422 for bad criterion_overrides #{bad_overrides.inspect}"
+      end
+
+      # Model layer also rejects injected reserved keys.
+      injected = AiGradingExerciseConfig.new(
+        school: @csg,
+        pilot_cohort: @pilot_cohort,
+        approved_exercise_ids: [ @text_block.id ],
+        criterion_overrides: { "_approved_exercise_formats" => { @text_block.id.to_s => "text_submission" } }
+      )
+      assert_not injected.valid?
+
+      # Initial create declaring a reflection override with blank gate_decision_ref -> 422 (S1).
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          pilot_cohort_id: @pilot_cohort.id,
+          approved_exercise_ids: [ @text_block.id ],
+          criterion_overrides: { @criterion_reflection.id.to_s => "reflection" },
+          gate_decision_ref: "   "
+        },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal 0, AiGradingExerciseConfig.count
+
+      # Initial create with GATE-1 succeeds.
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          pilot_cohort_id: @pilot_cohort.id,
+          approved_exercise_ids: [ @text_block.id ],
+          criterion_overrides: {},
+          gate_decision_ref: "GATE-1"
+        },
+        as: :json
+      assert_response :success
+      body = response.parsed_body.fetch("grading_exercise_config")
+      assert_equal({ @text_block.id.to_s => "text_submission" }, body["approved_exercise_formats"])
+      assert_equal({}, body["criterion_overrides"])
+      assert_not body["criterion_overrides"].keys.any? { |k| k.start_with?("_") }
+
+      # Expand with GATE-2 succeeds.
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          approved_exercise_ids: [ @text_block.id, @repo_block.id ],
+          gate_decision_ref: "GATE-2"
+        },
+        as: :json
+      assert_response :success
+
+      # Narrowing update drops repo_block and clears gate_decision_ref; historical refs must NOT be dropped.
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          approved_exercise_ids: [ @text_block.id ],
+          gate_decision_ref: nil
+        },
+        as: :json
+      assert_response :success
+
+      # Re-expanding with GATE-1 (A -> B -> narrow -> A reuse) -> 422!
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          approved_exercise_ids: [ @text_block.id, @repo_block.id ],
+          gate_decision_ref: "GATE-1"
+        },
+        as: :json
+      assert_response :unprocessable_entity
+
+      # Re-expanding with case-only trick "gate-2" -> 422!
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          approved_exercise_ids: [ @text_block.id, @repo_block.id ],
+          gate_decision_ref: "gate-2"
+        },
+        as: :json
+      assert_response :unprocessable_entity
+
+      # Changing pilot_cohort_id to a different non-nil cohort without a new unused gate_decision_ref -> 422 (N4).
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          pilot_cohort_id: @other_cohort.id,
+          gate_decision_ref: "GATE-2"
+        },
+        as: :json
+      assert_response :unprocessable_entity
+
+      # Changing pilot_cohort_id WITH a fresh unused gate_decision_ref -> 200.
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          pilot_cohort_id: @other_cohort.id,
+          gate_decision_ref: "GATE-3"
+        },
+        as: :json
+      assert_response :success
+      assert_equal @other_cohort.id, response.parsed_body.dig("grading_exercise_config", "pilot_cohort_id")
+
+      # B1: Editing approved text_block to repo_url_submission requires a new unused gate_decision_ref to re-pin format.
+      @text_block.update!(submission_type: :repo_url_submission)
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          approved_exercise_ids: [ @text_block.id ],
+          gate_decision_ref: "gate-3"
+        },
+        as: :json
+      assert_response :unprocessable_entity
+
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          approved_exercise_ids: [ @text_block.id ],
+          gate_decision_ref: "GATE-4"
+        },
+        as: :json
+      assert_response :success
+      assert_equal(
+        { @text_block.id.to_s => "repo_url_submission" },
+        response.parsed_body.dig("grading_exercise_config", "approved_exercise_formats")
+      )
+
+      # B1: Editing approved block to prework_github_sync cannot be approved even if cohort has github_sync off.
+      @other_cohort.update!(settings: @other_cohort.settings.to_h.deep_merge("features" => { "github_sync" => false }))
+      @text_block.update!(submission_type: :prework_github_sync)
+      put "/api/v1/ai_foundation/grading_exercise_config",
+        headers: @headers,
+        params: {
+          approved_exercise_ids: [ @text_block.id ],
+          gate_decision_ref: "GATE-5"
+        },
+        as: :json
+      assert_response :unprocessable_entity
     end
   end
 

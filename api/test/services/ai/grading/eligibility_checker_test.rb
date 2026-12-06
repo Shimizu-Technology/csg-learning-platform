@@ -372,6 +372,95 @@ class Ai::Grading::EligibilityCheckerTest < ActiveSupport::TestCase
     assert_not Ai::Grading::FreshnessFingerprint.fresh?(suggestion, submission: submission, config: @config)
   end
 
+  test "B1 fails closed on pinned exercise format change and raw prework_github_sync even when cohort disables github_sync" do
+    # Scenario 1: text exercise approved, then edited to repo_url_submission -> :exercise_format_changed until re-pinned.
+    text_submission = Submission.create!(
+      user: @learner, enrollment: @pilot_enrollment, content_block: @text_block,
+      submission_type: :text_submission, text: "HTTP 200 is OK.", num_submissions: 1
+    )
+    assert Ai::Grading::EligibilityChecker.call(
+      school_context: @assigned_context, actor: @assigned_instructor, submission: text_submission
+    ).eligible?
+
+    @text_block.update!(submission_type: :repo_url_submission)
+    repo_submission = Submission.create!(
+      user: @learner, enrollment: @pilot_enrollment, content_block: @text_block,
+      submission_type: :repo_url_submission, repo_url: "https://github.com/example/repo",
+      notes: "Notes", num_submissions: 2, created_at: 1.minute.from_now
+    )
+    changed_res = Ai::Grading::EligibilityChecker.call(
+      school_context: @assigned_context,
+      actor: @assigned_instructor,
+      submission: repo_submission.reload,
+      attested_excerpt: "def hello; 'world'; end"
+    )
+    assert changed_res.ineligible?
+    assert_not changed_res.eligible_for_provider?
+    assert_equal :exercise_format_changed, changed_res.reason
+
+    # After owner re-saves config with new gate_decision_ref, pinned format updates and eligibility succeeds.
+    @config.update!(gate_decision_ref: "GATE-FORMAT-REPIN-2", config_version: @config.config_version + 1)
+    assert_equal "repo_url_submission", @config.reload.approved_format_for(@text_block.id)
+    repinned_res = Ai::Grading::EligibilityChecker.call(
+      school_context: @assigned_context,
+      actor: @assigned_instructor,
+      submission: repo_submission.reload,
+      attested_excerpt: "def hello; 'world'; end"
+    )
+    assert repinned_res.eligible?
+    assert repinned_res.eligible_for_provider?
+
+    # Scenario 2: approved block edited to prework_github_sync in a cohort with github_sync off
+    # must fail closed BEFORE cohort downgrade to text_submission.
+    @pilot_cohort.update!(settings: @pilot_cohort.settings.to_h.deep_merge("features" => { "github_sync" => false }))
+    @text_block.update!(submission_type: :prework_github_sync)
+    assert_equal "text_submission", @text_block.submission_type_for(@pilot_enrollment.reload),
+      "Cohort with github_sync off downgrades prework_github_sync to text_submission"
+
+    downgraded_submission = Submission.create!(
+      user: @learner, enrollment: @pilot_enrollment, content_block: @text_block,
+      submission_type: :text_submission, text: "Downgraded text answer.", num_submissions: 3,
+      created_at: 2.minutes.from_now
+    )
+    sync_res = Ai::Grading::EligibilityChecker.call(
+      school_context: @assigned_context, actor: @assigned_instructor, submission: downgraded_submission.reload
+    )
+    assert sync_res.ineligible?
+    assert_not sync_res.eligible_for_provider?
+    assert_equal :disallowed_submission_type, sync_res.reason
+  end
+
+  test "S2 unassigned CSG instructor gets grader_not_authorized without leaking learner exclusion, opt-in, or approval state" do
+    submission = Submission.create!(
+      user: @learner, enrollment: @pilot_enrollment, content_block: @text_block,
+      submission_type: :text_submission, text: "Detailed HTTP explanation.", num_submissions: 1
+    )
+
+    # Set Manual-grading-only exclusion on learner, disable cohort opt-in, and revoke approval.
+    AiLearnerExclusion.create!(
+      school: @csg, feature_key: "grading", user: @learner, active: true, set_at: Time.current
+    )
+    res_with_exclusion = Ai::Grading::EligibilityChecker.call(
+      school_context: @unassigned_context, actor: @unassigned_instructor, submission: submission
+    )
+    assert res_with_exclusion.ineligible?
+    assert_equal :grader_not_authorized, res_with_exclusion.reason
+
+    @pilot_cohort.update!(settings: { "features" => { "ai_grading_assistant" => false } })
+    res_without_opt_in = Ai::Grading::EligibilityChecker.call(
+      school_context: @unassigned_context, actor: @unassigned_instructor, submission: submission.reload
+    )
+    assert res_without_opt_in.ineligible?
+    assert_equal :grader_not_authorized, res_without_opt_in.reason
+
+    AiFeatureApproval.for_school_feature(@csg.id, "grading").update_all(status: "revoked", revoked_at: Time.current)
+    res_without_approval = Ai::Grading::EligibilityChecker.call(
+      school_context: @unassigned_context, actor: @unassigned_instructor, submission: submission.reload
+    )
+    assert res_without_approval.ineligible?
+    assert_equal :grader_not_authorized, res_without_approval.reason
+  end
+
   private
 
   def assert_zero_provider_calls

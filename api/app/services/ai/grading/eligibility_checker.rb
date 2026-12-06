@@ -62,12 +62,28 @@ module Ai
           return ineligible(:exercise_not_gradable, config: scope.config, rubric: rubric, criteria: criteria)
         end
 
-        block_submission_type = block.submission_type_for(scope.enrollment)
-        effective_type = submission.effective_submission_type
-        unless AiGradingExerciseConfig::ALLOWED_SUBMISSION_TYPES.include?(block_submission_type) &&
+        raw_block_type = block.submission_type.to_s
+        block_submission_type = block.submission_type_for(scope.enrollment).to_s
+        effective_type = submission.effective_submission_type.to_s
+        unless AiGradingExerciseConfig::ALLOWED_SUBMISSION_TYPES.include?(raw_block_type) &&
+            AiGradingExerciseConfig::ALLOWED_SUBMISSION_TYPES.include?(block_submission_type) &&
             AiGradingExerciseConfig::ALLOWED_SUBMISSION_TYPES.include?(effective_type)
           return ineligible(
             :disallowed_submission_type,
+            config: scope.config,
+            submission_type: raw_block_type.presence || effective_type,
+            rubric: rubric,
+            criteria: criteria
+          )
+        end
+
+        pinned_format = scope.config.approved_format_for(block.id)
+        if pinned_format.blank? ||
+            raw_block_type != pinned_format ||
+            block_submission_type != pinned_format ||
+            effective_type != pinned_format
+          return ineligible(
+            :exercise_format_changed,
             config: scope.config,
             submission_type: effective_type,
             rubric: rubric,

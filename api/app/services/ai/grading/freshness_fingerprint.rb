@@ -69,6 +69,7 @@ module Ai
             config_version: @config&.config_version,
             pilot_cohort_id: @config&.pilot_cohort_id,
             approved_exercise_ids: Array(@config&.approved_exercise_ids).map(&:to_i).sort,
+            approved_exercise_formats: @config ? @config.approved_exercise_formats : {},
             criterion_overrides: @config ? @config.overrides_for_criteria(criteria) : {}
           },
           # Instructional context intentionally excludes content_block.solution.

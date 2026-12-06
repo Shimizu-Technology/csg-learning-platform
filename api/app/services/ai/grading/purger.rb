@@ -96,12 +96,15 @@ module Ai
         end
 
         # Registered on Ai::RetentionPurger as 12-month metadata purger.
+        # Deletes all expired suggestion rows outright so zero submission_id or
+        # attempt_number survives past metadata_expires_at; unsettled
+        # AiDispatchClaim rows and their held_microdollars stay intact because
+        # the FK points from ai_grading_suggestions -> ai_dispatch_claims.
         def purge_expired_metadata(now: Time.current, batch_size: DEFAULT_BATCH_SIZE)
           return 0 unless tables_ready?
 
           total = 0
-          total += delete_expired_deletable_suggestions!(now: now, batch_size: batch_size)
-          total += scrub_expired_unsettled_claim_suggestions!(now: now, batch_size: batch_size)
+          total += delete_expired_suggestions!(now: now, batch_size: batch_size)
           total += delete_expired_decision_events!(now: now, batch_size: batch_size)
           total
         end
@@ -160,10 +163,9 @@ module Ai
         private
 
         def tables_ready?
-          conn = ApplicationRecord.connection
-          conn.data_source_exists?(:ai_grading_suggestions) &&
-            conn.data_source_exists?(:ai_grading_decision_events) &&
-            conn.data_source_exists?(:ai_grading_exercise_configs)
+          AiGradingExerciseConfig.table_exists? &&
+            AiGradingSuggestion.table_exists? &&
+            AiGradingDecisionEvent.table_exists?
         end
 
         def scrub_suggestions!(suggestions, now:, suppress:, clear_users: false, clear_cohort: false, clear_submission: false)
@@ -209,14 +211,11 @@ module Ai
           events.size
         end
 
-        def delete_expired_deletable_suggestions!(now:, batch_size:)
+        def delete_expired_suggestions!(now:, batch_size:)
           deleted_total = 0
-          terminal_claim_ids = AiDispatchClaim.where(status: AiDispatchClaim::TERMINAL_STATUSES).select(:id)
 
           loop do
-            expired = AiGradingSuggestion.metadata_expired(now: now)
-            ids = expired.where(ai_dispatch_claim_id: nil)
-              .or(expired.where(ai_dispatch_claim_id: terminal_claim_ids))
+            ids = AiGradingSuggestion.metadata_expired(now: now)
               .order(:id)
               .limit(batch_size)
               .pluck(:id)
@@ -227,48 +226,6 @@ module Ai
           end
 
           deleted_total
-        end
-
-        def scrub_expired_unsettled_claim_suggestions!(now:, batch_size:)
-          scrubbed_total = 0
-          after_id = 0
-          unsettled_claim_ids = AiDispatchClaim.unsettled.select(:id)
-
-          loop do
-            batch_count = 0
-            last_id = after_id
-
-            AiGradingSuggestion.transaction do
-              suggestions = AiGradingSuggestion.metadata_expired(now: now)
-                .where(ai_dispatch_claim_id: unsettled_claim_ids)
-                .where(
-                  "content_purged_at IS NULL OR learner_user_id IS NOT NULL OR " \
-                  "requested_by_user_id IS NOT NULL OR cohort_id IS NOT NULL"
-                )
-                .where("id > ?", after_id)
-                .order(:id)
-                .limit(batch_size)
-                .lock("FOR UPDATE SKIP LOCKED")
-                .to_a
-              break if suggestions.empty?
-
-              last_id = suggestions.last.id
-              batch_count = suggestions.size
-              scrubbed_total += scrub_suggestions!(
-                suggestions,
-                now: now,
-                suppress: true,
-                clear_users: true,
-                clear_cohort: true
-              )
-            end
-
-            break if batch_count < batch_size
-
-            after_id = last_id
-          end
-
-          scrubbed_total
         end
 
         def delete_expired_decision_events!(now:, batch_size:)

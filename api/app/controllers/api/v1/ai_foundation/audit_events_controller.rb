@@ -42,9 +42,7 @@ module Api
             exclusion_staff_refs_cleared unsettled_claims_scrubbed
             finalized_claims_scrubbed audit_events_scrubbed
           ].freeze,
-          "config_updated" => %w[
-            action config_id version updated_fields approved_exercise_count before after
-          ].freeze,
+          "config_updated" => %w[config_id version updated_fields approved_exercise_count].freeze,
           "readiness_set" => %w[course_id version status previous_status family_notified_on].freeze,
           "readiness_cleared" => %w[course_id version reason previous_status].freeze,
           "ladder_reset" => %w[lesson_id content_block_id reason].freeze,
@@ -53,6 +51,8 @@ module Api
           "worrying_alert_sent" => %w[conversation_id alert_id category].freeze,
           "test_cohort_set" => %w[enabled previous_enabled daily_limit_override previous_daily_limit_override].freeze
         }.freeze
+
+        GRADING_CONFIG_UPDATED_EXTRA_KEYS = %w[action before after].freeze
 
         self.school_access = :required
 
@@ -87,10 +87,16 @@ module Api
           parsed ? [ parsed, MAX_LIMIT ].min : DEFAULT_LIMIT
         end
 
-        def sanitize_payload_meta(event_type, payload_meta)
+        def sanitize_payload_meta(row)
+          payload_meta = row.payload_meta
           return {} unless payload_meta.is_a?(Hash)
 
-          allowed_keys = SAFE_PAYLOAD_META_KEYS.fetch(event_type, [])
+          allowed_keys = SAFE_PAYLOAD_META_KEYS.fetch(row.event_type, [])
+          if row.feature_key == "grading" &&
+              row.event_type == "config_updated" &&
+              payload_meta["action"] == "grading_exercise_config_updated"
+            allowed_keys = allowed_keys + GRADING_CONFIG_UPDATED_EXTRA_KEYS
+          end
           payload_meta.slice(*allowed_keys)
         end
 
@@ -103,7 +109,7 @@ module Api
             actor_user_id: row.actor_user_id,
             subject_user_id: row.subject_user_id,
             cohort_id: row.cohort_id,
-            payload_meta: sanitize_payload_meta(row.event_type, row.payload_meta),
+            payload_meta: sanitize_payload_meta(row),
             expires_at: row.expires_at.iso8601,
             created_at: row.created_at.iso8601
           }
