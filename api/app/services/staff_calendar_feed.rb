@@ -13,14 +13,21 @@ class StaffCalendarFeed < PrivateCalendarFeed
   end
 
   def each_deadline
+    closes = CohortLearningDateLookup.closes_for_cohorts([ @cohort ]).fetch(@cohort.id, {})
     windows = @context.scope(CohortModuleSubmissionWindow)
-      .where(cohort_id: @cohort.id, curriculum_id: @cohort.curriculum_id, submissions_close_at: @window)
+      .where(cohort_id: @cohort.id, curriculum_id: @cohort.curriculum_id)
+      .where.not(submissions_close_at: nil)
       .includes(:curriculum_module)
     url = destination(schedule_path(@cohort.id))
     windows.find_each do |window|
+      close_fact = closes[CohortLearningDateAdjustment.week_close_key(window.module_id, window.week_number)]
+      starts_at = close_fact&.effective_at || window.submissions_close_at
+      next unless @window.cover?(starts_at)
+
       mod = window.curriculum_module
-      yield Event.new(uid: uid("shared-deadline", window.id), starts_at: window.submissions_close_at,
-        ends_at: nil, changed_at: [ window.updated_at, mod.updated_at ].max,
+      changed_at = [ window.updated_at, mod.updated_at, close_fact&.updated_at ].compact.max
+      yield Event.new(uid: uid("shared-deadline", window.id), starts_at: starts_at,
+        ends_at: nil, changed_at: changed_at,
         title: "#{mod.name} · Week #{window.week_number} submissions due", url: url)
     end
   end
