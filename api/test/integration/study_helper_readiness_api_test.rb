@@ -139,6 +139,53 @@ class StudyHelperReadinessApiTest < ActionDispatch::IntegrationTest
     assert_equal 0, AiAuditEvent.where(event_type: %w[readiness_set readiness_cleared]).count
   end
 
+  test "a learner whose membership is revoked or paused is off the roster and can't be set or cleared" do
+    StudyHelperReadiness.create!(school: @csg, user: @learner, status: "adult")
+
+    %w[revoked paused].each do |state|
+      @csg.school_memberships.find_by!(user: @learner).update!(state: state)
+
+      [ @csg_admin, @instructor ].each do |actor|
+        put_readiness(actor, status: "minor_family_notified", family_notified_on: "2026-12-01")
+        assert_response :not_found, "#{actor.email} should not set readiness for a #{state} learner"
+        put_readiness(actor, status: "adult", cohort_id: @cohort.id)
+        assert_response :not_found
+        delete_readiness(actor)
+        assert_response :not_found, "#{actor.email} should not clear readiness for a #{state} learner"
+        delete_readiness(actor, cohort_id: @cohort.id)
+        assert_response :not_found
+      end
+    end
+
+    assert_equal "adult", StudyHelperReadiness.find_by!(school_id: @csg.id, user_id: @learner.id).status
+    assert_equal 0, AiAuditEvent.where(event_type: %w[readiness_set readiness_cleared]).count
+
+    # Back on the roster, and pending learners are on it too, the same writes work.
+    @csg.school_memberships.find_by!(user: @learner).update!(state: "active")
+    put_readiness(@instructor, status: "minor_family_notified", family_notified_on: "2026-12-01")
+    assert_response :success
+    @csg.school_memberships.find_by!(user: @learner).update!(state: "pending")
+    delete_readiness(@instructor)
+    assert_response :success
+    refute StudyHelperReadiness.exists?(school_id: @csg.id, user_id: @learner.id)
+  end
+
+  test "the documented set and clear request bodies and responses match what the API sends" do
+    put_readiness(@instructor, status: "minor_family_notified", family_notified_on: "2026-12-01", cohort_id: @cohort.id)
+    assert_response :success
+    OpenapiContract.validate_request!(request)
+    assert_equal %w[family_notified_on set_by_user_id status updated_at user_id], response.parsed_body.fetch("readiness").keys.sort
+
+    delete_readiness(@instructor, cohort_id: @cohort.id)
+    assert_response :success
+    OpenapiContract.validate_request!(request)
+    assert_nil response.parsed_body.fetch("readiness")
+
+    put_readiness(@csg_admin, status: "adult")
+    assert_response :success
+    OpenapiContract.validate_request!(request)
+  end
+
   test "readiness is per learner per school" do
     put_readiness(@instructor, status: "adult")
     assert_response :success

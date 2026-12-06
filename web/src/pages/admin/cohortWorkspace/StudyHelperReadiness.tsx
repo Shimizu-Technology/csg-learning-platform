@@ -102,7 +102,10 @@ export function StudyHelperReadinessControl({
                   name={`${id}-readiness`}
                   value={option.value}
                   checked={choice === option.value}
-                  onChange={() => setChoice(option.value)}
+                  onChange={() => {
+                    setChoice(option.value)
+                    setError('')
+                  }}
                   className="size-4 shrink-0 accent-action-primary"
                 />
                 <span>{option.label}</span>
@@ -117,7 +120,10 @@ export function StudyHelperReadinessControl({
                 type="date"
                 value={notifiedOn}
                 max={schoolDateInputValue(new Date())}
-                onChange={(event) => setNotifiedOn(event.target.value)}
+                onChange={(event) => {
+                  setNotifiedOn(event.target.value)
+                  setError('')
+                }}
                 className="app-control mt-1 block w-full sm:w-56"
               />
             </label>

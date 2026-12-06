@@ -37,9 +37,9 @@ class StudyHelperReadinessConcurrencyTest < ActiveSupport::TestCase
           barrier.pop
           StudyHelperReadiness.set!(school_id: @school.id, user_id: @learner.id, actor: @staff[i], **write)
           results << :ok
-        rescue StandardError => e
-          results << e
         end
+      rescue StandardError => e
+        results << e
       end
     end
     2.times { barrier << true }
@@ -64,9 +64,9 @@ class StudyHelperReadinessConcurrencyTest < ActiveSupport::TestCase
         barrier.pop
         StudyHelperReadiness.clear!(school_id: @school.id, user_id: @learner.id, actor: @staff[0])
         results << :ok
-      rescue StandardError => e
-        results << e
       end
+    rescue StandardError => e
+      results << e
     end
     @threads << Thread.new do
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
@@ -74,9 +74,9 @@ class StudyHelperReadinessConcurrencyTest < ActiveSupport::TestCase
         StudyHelperReadiness.set!(school_id: @school.id, user_id: @learner.id, status: "minor_family_notified",
           family_notified_on: Date.new(2026, 12, 1), actor: @staff[1])
         results << :ok
-      rescue StandardError => e
-        results << e
       end
+    rescue StandardError => e
+      results << e
     end
     2.times { barrier << true }
     assert_equal [ :ok, :ok ], 2.times.map { results.pop }

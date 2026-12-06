@@ -89,6 +89,29 @@ describe('study helper readiness on the roster', () => {
     expect(container.querySelector('fieldset')).toBeNull()
   })
 
+  it('drops a stale validation error as soon as the date or the choice changes', async () => {
+    render(null)
+    act(() => button('Set readiness').click())
+    choose('13–17, family notified')
+    await act(async () => button('Save').click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Enter the date the family was notified.')
+
+    const date = container.querySelector('input[type="date"]') as HTMLInputElement
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(date, '2026-12-01')
+      date.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+
+    // A refusal from the server goes the same way when the choice changes.
+    vi.spyOn(api, 'clearStudyHelperReadiness').mockResolvedValue({ data: null, error: 'Not allowed', status: 403 })
+    choose('Not set')
+    await act(async () => button('Save').click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Not allowed')
+    choose('Adult')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('clears readiness with Not set and shows a refusal from the server', async () => {
     const clear = vi.spyOn(api, 'clearStudyHelperReadiness')
       .mockResolvedValueOnce({ data: null, error: 'You are not assigned to teach a cohort for this learner', status: 403 })

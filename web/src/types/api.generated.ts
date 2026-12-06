@@ -7934,6 +7934,117 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/study_helper/readiness/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a learner's study helper readiness
+         * @description School admins, or staff who teach a cohort the learner is enrolled in. The learner must be an active or pending student on the school's roster. A real change is audited.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    user_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperReadinessSetRequest"];
+                };
+            };
+            responses: {
+                /** @description Readiness as saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReadinessSetResponse"];
+                    };
+                };
+                /** @description Not staff, or not assigned to teach a cohort for this learner */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not an active or pending student on this school's roster, or an unknown cohort */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid status or family_notified_on */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        /**
+         * Clear a learner's study helper readiness
+         * @description Same access and roster rules as setting it. Clearing a learner with no readiness changes nothing.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    user_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperReadinessClearRequest"];
+                };
+            };
+            responses: {
+                /** @description Readiness cleared */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReadinessClearResponse"];
+                    };
+                };
+                /** @description Not staff, or not assigned to teach a cohort for this learner */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not an active or pending student on this school's roster, or an unknown cohort */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nudge_preferences": {
         parameters: {
             query?: never;
@@ -11380,6 +11491,34 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        StudyHelperReadinessSetRequest: {
+            /** @enum {string} */
+            status: "adult" | "minor_family_notified";
+            /** @description YYYY-MM-DD, school time. Required for minor_family_notified, not allowed for adult, never in the future. */
+            family_notified_on?: string | null;
+            /** @description Cohort to record on the audit row. The learner must be enrolled in it. */
+            cohort_id?: number;
+        };
+        StudyHelperReadinessClearRequest: {
+            /** @description Cohort to record on the audit row. The learner must be enrolled in it. */
+            cohort_id?: number;
+        };
+        /** @description A saved readiness row. The roster's StudyHelperReadiness has no user, setter or timestamp. */
+        StudyHelperReadinessWritten: {
+            user_id: number;
+            /** @enum {string} */
+            status: "adult" | "minor_family_notified";
+            family_notified_on: string | null;
+            set_by_user_id: number | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        StudyHelperReadinessSetResponse: {
+            readiness: components["schemas"]["StudyHelperReadinessWritten"];
+        };
+        StudyHelperReadinessClearResponse: {
+            readiness: null;
+        };
         /** @description Staff attestation per learner per school. No age, birth date or ID; no under-13 value. */
         StudyHelperReadiness: {
             /** @enum {string} */
