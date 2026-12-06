@@ -138,9 +138,11 @@ class StudentToday
   end
 
   def pace_json
-    return nil unless program_active?
+    return @progress.pace_summary if program_active?
+    return unless mode == "self_paced" && !@read_only && @enrollment.joined_at
+    return unless @progress.plan && !@progress.plan.learner_pace?
 
-    @progress.pace_summary
+    @progress.pace_summary(require_target: true, include_self_paced_staff_plan: true)
   end
 
   # The agreed plan: the saved, active learning plan the learner already sees,

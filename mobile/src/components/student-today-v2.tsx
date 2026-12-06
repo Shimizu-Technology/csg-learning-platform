@@ -84,6 +84,8 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
   };
 
   const paceChosen = pace?.plan_source === 'learner_pace' && pace.weeks != null;
+  const behind = today.mode === 'self_paced' && today.pace?.behind ? today.pace.weeks_behind : 0;
+  const behindLine = behind > 0 ? `You’re about ${behind} ${behind === 1 ? 'week' : 'weeks'} behind.` : null;
   const [showAllCatchUp, setShowAllCatchUp] = useState(false);
   const [showAllQuestions, setShowAllQuestions] = useState(false);
   const needsYouItems = today.needs_you?.items ?? [];
@@ -253,6 +255,7 @@ export function StudentTodayV2({ dashboard, githubApp, refresh }: { dashboard: S
       {catchUp && (
         <LearningCard>
           <SectionHeading title={catchUp.title || 'Catch-up plan'} />
+          {behindLine && <Badge label={behindLine} tone="warning" />}
           <Text style={styles.meta}>
             {catchUp.remaining_count} {catchUp.remaining_count === 1 ? 'lesson' : 'lessons'} left
             {catchUp.target_date ? ` · target ${formatCourseDate(catchUp.target_date, { withYear: false, weekday: true })}` : ''}

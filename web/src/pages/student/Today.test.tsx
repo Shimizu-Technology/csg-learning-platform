@@ -255,6 +255,19 @@ it('a staff-saved plan shows the update date, five lessons, Show all and Ask to 
   expect(hero.textContent).toContain('Ask Audreana to change it')
 })
 
+it('self-paced learner on a staff-set plan shows the behind line only when behind', async () => {
+  state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
+  const items = [{ lesson_id: 500, title: 'Variables and Types', kind: 'exercise', due_on: '2026-11-24', available: true, status: 'open' }]
+  const plan = { title: 'Staff catch-up plan', target_date: '2026-12-15', agreed_at: '2026-11-18T00:00:00Z', agreed_by: person(2, 'Audreana Synthetic'), remaining_count: 1, items }
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({ mode: 'self_paced', pace: { behind: true, weeks_behind: 1, overdue_count: 1 }, catch_up_plan: plan })) } })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(container.querySelector('[data-region="next-action"]')?.textContent).toContain('You’re about 1 week behind.')
+
+  mocks.getDashboard.mockResolvedValue({ data: { dashboard: onDashboard(studentToday({ mode: 'self_paced', pace: { behind: false, weeks_behind: 0, overdue_count: 0 }, catch_up_plan: plan })) } })
+  await render('/dashboard?cohort_id=9', <TodayRoute />)
+  expect(container.querySelector('[data-region="next-action"]')?.textContent).not.toContain('behind')
+})
+
 it('paused: says since when, that work is saved and how to resume, with no next step or Join', async () => {
   state.cohort = { ready: true, selectedCohort: cohort(9, true), selectedCohortId: 9, error: null }
   mocks.getDashboard.mockResolvedValue({ data: { dashboard: { ...onDashboard(studentToday({ paused: true, read_only: true, pace: null, this_week: null, next_session: null, needs_you: { count: 0, items: [] }, waiting: { count: 0, items: [] } })), enrollment_status: 'paused', paused_since: '2026-10-02' } } })

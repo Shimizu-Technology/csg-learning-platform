@@ -418,8 +418,14 @@ class LearnerProgress
     }
   end
 
-  def pace_summary(require_target: false)
+  def pace_summary(require_target: false, include_self_paced_staff_plan: false)
+    # Today and staff Students also report staff milestones in self-paced courses.
+    # Reminders, exports, and personal pace continue to use the usual schedule.
     result = pace
+    if !result && include_self_paced_staff_plan && @cohort.self_paced? && !@cohort.alumni? &&
+        @enrollment.active? && @plan && !@plan.learner_pace?
+      result = milestone_pace
+    end
     return unless result
     return if require_target && !result[:has_target]
 
