@@ -4,6 +4,8 @@ class AiGradingSuggestion < ApplicationRecord
     ready
     insufficient_evidence
     validation_failed
+    interrupted
+    dismissed
     failed
     suppressed
     purged
@@ -42,11 +44,23 @@ class AiGradingSuggestion < ApplicationRecord
   validate :jsonb_fields_have_expected_shapes
 
   def content_purged?
-    content_purged_at.present?
+    content_purged_at.present? || status == "purged"
   end
 
   def suppressed?
-    suppressed_at.present?
+    suppressed_at.present? || status == "suppressed"
+  end
+
+  def interrupted?
+    status == "interrupted"
+  end
+
+  def dismissed?
+    status == "dismissed"
+  end
+
+  def content_expired?(now: Time.current)
+    content_expires_at.present? && content_expires_at <= now
   end
 
   private

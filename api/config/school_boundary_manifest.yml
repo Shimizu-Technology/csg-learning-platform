@@ -244,6 +244,16 @@ api/v1/ai_foundation/exclusions#index:
     - *clerk_legacy_subject
     - lookup: "index: scope.where(user_id: target_user_id)"
       guard: "Filters optional user_id strictly inside current_school_context.scope(AiLearnerExclusion) and instructor_visible_learner_ids."
+api/v1/ai_foundation/grading_audit_events#index:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiGradingDecisionEvent / AiGradingSuggestion) minimized metadata"
+  routes:
+    - "GET /api/v1/ai_foundation/grading_audit_events(.:format)"
+  tests:
+    - test/integration/ai_grading_suggestions_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/ai_foundation/grading_exercise_config#show:
   observer: deny
   scope: school_scoped
@@ -304,6 +314,77 @@ api/v1/ai_foundation/usage_summary#show:
   tests:
     - test/integration/ai_foundation_api_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_grading/suggestions#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_staff! + current_school_context.scope(Submission) + Ai::Grading::SuggestionGenerator (Phase1ScopeGuard, eligibility, screened payload review digest, throttles, spend ledger, pre/post-transport rechecks)"
+  routes:
+    - "POST /api/v1/submissions/:submission_id/ai_grading_suggestion(.:format)"
+  tests:
+    - test/integration/ai_grading_suggestions_test.rb
+  reviewed_lookups: &ai_grading_suggestion_lookups
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_submission: current_school_context.scope(Submission)\n            .includes(:user, :enrollment, content_block: [ :rubric, { lesson: { curriculum_module: :curriculum } } ])\n            .find(params[:submission_id])"
+      guard: "Loads the submission strictly inside current_school_context.scope(Submission) after verifying active staff school context, before Phase1ScopeGuard verifies cohort teaching access."
+api/v1/ai_grading/suggestions#dismiss:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_staff! + current_school_context.scope(Submission) + Phase1ScopeGuard + locked school-scoped AiGradingSuggestion dismiss and AiGradingDecisionEvent"
+  routes:
+    - "POST /api/v1/submissions/:submission_id/ai_grading_suggestion/dismiss(.:format)"
+  tests:
+    - test/integration/ai_grading_suggestions_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "find_dismiss_target: AiGradingSuggestion.where(\n            school_id: school_id,\n            submission_id: @submission.id,\n            attempt_number: @submission.num_submissions\n          )"
+      guard: "Scopes dismiss lookup strictly to scope.school.id, @submission.id, and @submission.num_submissions after Phase1ScopeGuard verifies active school staff cohort access."
+    - lookup: "set_submission: current_school_context.scope(Submission)\n            .includes(:user, :enrollment, content_block: [ :rubric, { lesson: { curriculum_module: :curriculum } } ])\n            .find(params[:submission_id])"
+      guard: "Loads the submission strictly inside current_school_context.scope(Submission) after verifying active staff school context, before Phase1ScopeGuard verifies cohort teaching access."
+api/v1/ai_grading/suggestions#preview:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_staff! + current_school_context.scope(Submission) + Ai::Grading::EligibilityChecker + Ai::Grading::EvidenceBuilder"
+  routes:
+    - "POST /api/v1/submissions/:submission_id/ai_grading_suggestion/preview(.:format)"
+  tests:
+    - test/integration/ai_grading_suggestions_test.rb
+  reviewed_lookups: *ai_grading_suggestion_lookups
+api/v1/ai_grading/suggestions#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_staff! + current_school_context.scope(Submission) + Phase1ScopeGuard + school-scoped AiGradingSuggestion"
+  routes:
+    - "GET /api/v1/submissions/:submission_id/ai_grading_suggestion(.:format)"
+  tests:
+    - test/integration/ai_grading_suggestions_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "latest_suggestion_for_submission: AiGradingSuggestion\n            .where(\n              school_id: school_id,\n              submission_id: @submission.id,\n              attempt_number: @submission.num_submissions\n            )"
+      guard: "Scopes suggestion lookup strictly to scope.school.id, @submission.id, and @submission.num_submissions after Phase1ScopeGuard verifies active school staff cohort access."
+    - lookup: "set_submission: current_school_context.scope(Submission)\n            .includes(:user, :enrollment, content_block: [ :rubric, { lesson: { curriculum_module: :curriculum } } ])\n            .find(params[:submission_id])"
+      guard: "Loads the submission strictly inside current_school_context.scope(Submission) after verifying active staff school context, before Phase1ScopeGuard verifies cohort teaching access."
 api/v1/announcements#create:
   observer: deny
   scope: school_scoped
