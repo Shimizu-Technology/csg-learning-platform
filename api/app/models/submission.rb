@@ -42,6 +42,10 @@ class Submission < ApplicationRecord
   has_many :github_check_runs, dependent: :destroy
   has_many :github_issue_deliveries, dependent: :destroy
   has_one :submission_grade_suggestion, dependent: :destroy
+  has_many :ai_grading_suggestions
+  has_many :ai_grading_decision_events
+
+  before_destroy :purge_ai_grading_for_deleted_submission
 
   validate :grader_must_belong_to_school, if: -> { SchoolContext.enabled? && graded_by_id.present? && (will_save_change_to_graded_by_id? || will_save_change_to_graded_at?) }
 
@@ -131,5 +135,9 @@ class Submission < ApplicationRecord
     return if SupportStaffAccess.staff_in_school?(grader, school_id: resolved_school_id)
 
     errors.add(:grader, "must be active staff in this school")
+  end
+
+  def purge_ai_grading_for_deleted_submission
+    Ai::Grading::Purger.cleanup_for_deleted_submission!(id)
   end
 end

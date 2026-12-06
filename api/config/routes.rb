@@ -47,6 +47,7 @@ Rails.application.routes.draw do
         resources :exclusions, only: [ :index, :create, :destroy ]
         resources :audit_events, only: [ :index ]
         resource :usage_summary, only: [ :show ], controller: :usage_summary
+        resource :grading_exercise_config, only: [ :show, :update ], controller: :grading_exercise_config
       end
 
       namespace :public do
