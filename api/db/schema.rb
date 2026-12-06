@@ -2709,6 +2709,50 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "study_helper_block_checks", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "curriculum_id", null: false
+    t.bigint "content_block_id", null: false
+    t.bigint "gate_record_id"
+    t.string "kind", limit: 16, null: false
+    t.string "version_set_digest", limit: 64, null: false
+    t.string "fingerprint", limit: 64, null: false
+    t.integer "fingerprint_version", limit: 2, null: false
+    t.boolean "passed", null: false
+    t.jsonb "report", default: {}, null: false
+    t.bigint "recorded_by_user_id"
+    t.datetime "recorded_at", null: false
+    t.index ["content_block_id", "version_set_digest", "kind", "fingerprint_version", "fingerprint"], name: "idx_study_helper_block_checks_passing", unique: true, where: "passed"
+    t.index ["curriculum_id", "version_set_digest"], name: "idx_study_helper_block_checks_course_version_set"
+    t.index ["recorded_by_user_id"], name: "idx_study_helper_block_checks_recorded_by", where: "(recorded_by_user_id IS NOT NULL)"
+    t.index ["school_id", "curriculum_id", "content_block_id"], name: "idx_study_helper_block_checks_school_block"
+    t.index ["school_id", "curriculum_id", "gate_record_id"], name: "idx_study_helper_block_checks_gate_record", where: "(gate_record_id IS NOT NULL)"
+    t.check_constraint "(kind::text = 'gate_fixture'::text) = (gate_record_id IS NOT NULL)", name: "chk_study_helper_block_checks_gate_record"
+    t.check_constraint "fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_block_checks_fingerprint_format"
+    t.check_constraint "fingerprint_version > 0", name: "chk_study_helper_block_checks_fingerprint_version"
+    t.check_constraint "jsonb_typeof(report) = 'object'::text", name: "chk_study_helper_block_checks_report_object"
+    t.check_constraint "kind::text = ANY (ARRAY['block_check'::character varying, 'gate_fixture'::character varying]::text[])", name: "chk_study_helper_block_checks_kind"
+    t.check_constraint "version_set_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_block_checks_digest_format"
+  end
+
+  create_table "study_helper_gate_records", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "curriculum_id", null: false
+    t.jsonb "version_set", null: false
+    t.string "version_set_digest", limit: 64, null: false
+    t.jsonb "report", null: false
+    t.datetime "approved_at", null: false
+    t.bigint "recorded_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["curriculum_id", "version_set_digest"], name: "idx_study_helper_gate_records_course_version_set", unique: true
+    t.index ["recorded_by_user_id"], name: "idx_study_helper_gate_records_recorded_by", where: "(recorded_by_user_id IS NOT NULL)"
+    t.index ["school_id", "curriculum_id", "id"], name: "idx_study_helper_gate_records_school_curriculum_id", unique: true
+    t.check_constraint "jsonb_typeof(report) = 'object'::text", name: "chk_study_helper_gate_records_report_object"
+    t.check_constraint "jsonb_typeof(version_set) = 'object'::text", name: "chk_study_helper_gate_records_version_set_object"
+    t.check_constraint "version_set_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_gate_records_digest_format"
+  end
+
   create_table "study_helper_readiness", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "user_id", null: false
@@ -3435,6 +3479,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "study_helper_block_checks", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_study_helper_block_checks_block_school", on_delete: :cascade
+  add_foreign_key "study_helper_block_checks", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_block_checks_curriculum_school", on_delete: :cascade
+  add_foreign_key "study_helper_block_checks", "schools", name: "fk_study_helper_block_checks_school"
+  add_foreign_key "study_helper_block_checks", "study_helper_gate_records", column: ["school_id", "curriculum_id", "gate_record_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_study_helper_block_checks_gate_record", on_delete: :cascade
+  add_foreign_key "study_helper_block_checks", "users", column: "recorded_by_user_id", name: "fk_study_helper_block_checks_recorded_by", on_delete: :nullify
+  add_foreign_key "study_helper_gate_records", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_gate_records_curriculum_school", on_delete: :cascade
+  add_foreign_key "study_helper_gate_records", "schools", name: "fk_study_helper_gate_records_school"
+  add_foreign_key "study_helper_gate_records", "users", column: "recorded_by_user_id", name: "fk_study_helper_gate_records_recorded_by", on_delete: :nullify
   add_foreign_key "study_helper_readiness", "schools", name: "fk_study_helper_readiness_school"
   add_foreign_key "study_helper_readiness", "users", column: "set_by_user_id", name: "fk_study_helper_readiness_set_by", on_delete: :nullify
   add_foreign_key "study_helper_readiness", "users", name: "fk_study_helper_readiness_user", on_delete: :cascade
