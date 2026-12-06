@@ -120,6 +120,15 @@ class ScheduledTick
     ),
     Task.new(name: "db_backup_freshness", daily_hour: nil,
       call: ->(now, _last_date, metrics) { DbBackupFreshness.new.call(now: now, metrics: metrics) }),
+    # Hourly: sweep crashed AI dispatch claims, prune expired throttle buckets/holds,
+    # run registered feature content purgers, and enforce metadata retention caps
+    # while scrubbing (never deleting) expired unsettled financial holds.
+    Task.new(
+      name: "ai_retention_purge",
+      daily_hour: nil,
+      hold_lock: false,
+      call: ->(now, _last_date, metrics) { Ai::RetentionPurger.new.call(now: now, metrics: metrics) }
+    ),
     # Hourly: bounded round-robin cohort email maintenance, planning, dispatch,
     # and attention notifications. Runs last and outside the global advisory lock
     # so slow HTTP or a school backlog never blocks existing scheduled tasks.
@@ -271,6 +280,7 @@ class ScheduledTick
     when "github_webhook_retention" then GithubWebhookDelivery.prune_preview(now: @now)
     when "github_reconciliation" then GithubReconciliationService.preview(@now)
     when "github_issue_deliveries" then GithubIssueDeliveryDrain.preview(@now)
+    when "ai_retention_purge" then Ai::RetentionPurger.preview(@now)
     when "cohort_emails" then CohortEmails::TickRunner.preview(now: @now, live_clock: @live_clock)
     else {}
     end

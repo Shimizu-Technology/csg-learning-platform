@@ -43,9 +43,14 @@ Rails.application.routes.draw do
         resources :budgets, only: [ :index ]
         put "budgets/:feature_key", to: "budgets#update", as: :budget
         resources :reconciliations, only: [ :create ]
+        resources :operator_purges, only: [ :create ]
         resources :exclusions, only: [ :index, :create, :destroy ]
         resources :audit_events, only: [ :index ]
         resource :usage_summary, only: [ :show ], controller: :usage_summary
+      end
+
+      namespace :public do
+        resources :ai_disclosures, only: [ :index ]
       end
 
       # Assistant posting credentials (isolated from Clerk; see AgentPostingToken)

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createBrand, hafaClassBrand, publicBrand } from './brand'
-import { isNonCsgSchool, legalContextForViewer, publishedPolicyUrl } from './legalBrand'
+import { aiDisclosureQueryForViewer, aiFeatureLabel, formatDisclosureDate, isNonCsgSchool, legalContextForViewer, publishedPolicyUrl } from './legalBrand'
 
 const viewer = { isLoading: false, isSignedIn: true, user: {} }
 
@@ -51,4 +51,42 @@ it.each([undefined, null, '/privacy', 'javascript:alert(1)', 'https://', `${orig
 
 it.each(['https://school.example.test/privacy', `${origin}/published/privacy`])('keeps a published policy URL (%s)', (url) => {
   expect(publishedPolicyUrl(url, origin)).toBe(url)
+})
+
+it('maps AI feature keys, formats disclosure dates, and scopes disclosure queries by viewer and host', () => {
+  expect(aiFeatureLabel('grading')).toBe('AI Grading Assistant')
+  expect(aiFeatureLabel('study_helper')).toBe('AI Study Helper')
+  expect(formatDisclosureDate('2026-12-06')).toBe('December 6, 2026')
+  expect(formatDisclosureDate('invalid')).toBe('invalid')
+
+  expect(aiDisclosureQueryForViewer({ isLoading: true, isSignedIn: false, user: null }, 'learn.codeschoolofguam.com')).toEqual({
+    ready: false,
+    authenticated: false,
+    schoolSlug: null,
+    hostname: null,
+  })
+  expect(aiDisclosureQueryForViewer({ isLoading: false, isSignedIn: false, user: null }, 'learn.codeschoolofguam.com')).toEqual({
+    ready: true,
+    authenticated: false,
+    schoolSlug: null,
+    hostname: 'learn.codeschoolofguam.com',
+  })
+  expect(aiDisclosureQueryForViewer({ isLoading: false, isSignedIn: false, user: null }, 'class.shimizu-technology.com')).toEqual({
+    ready: true,
+    authenticated: false,
+    schoolSlug: null,
+    hostname: 'class.shimizu-technology.com',
+  })
+  expect(aiDisclosureQueryForViewer({ isLoading: false, isSignedIn: true, schoolSlug: 'csg', user: {} }, 'class.shimizu-technology.com')).toEqual({
+    ready: true,
+    authenticated: true,
+    schoolSlug: 'csg',
+    hostname: null,
+  })
+  expect(aiDisclosureQueryForViewer({ isLoading: false, isSignedIn: true, schoolSlug: 'demo', user: {} }, 'learn.codeschoolofguam.com')).toEqual({
+    ready: true,
+    authenticated: true,
+    schoolSlug: 'demo',
+    hostname: null,
+  })
 })

@@ -20,6 +20,7 @@ module ApiRateLimits
     bootstrap: { to: 600, within: 1.minute },
     catalog: { to: 300, within: 1.minute },
     certificate: { to: 60, within: 1.minute },
+    ai_disclosures: { to: 120, within: 1.minute },
     github_webhooks: { to: 600, within: 1.minute },
     resend_webhooks: { to: 600, within: 1.minute },
     calendar_feed_ip: { to: 120, within: 1.minute },
@@ -71,6 +72,7 @@ module ApiRateLimits
     when :bootstrap then controller == "api/v1/sessions"
     when :catalog then controller == "api/v1/course_offerings"
     when :certificate then controller == "api/v1/certificates" && action == "show"
+    when :ai_disclosures then controller == "api/v1/public/ai_disclosures" && action == "index"
     when :github_webhooks then controller == "api/v1/github_webhooks" && action == "create"
     end
   end

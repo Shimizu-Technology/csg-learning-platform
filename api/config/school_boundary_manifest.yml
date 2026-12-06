@@ -244,6 +244,16 @@ api/v1/ai_foundation/exclusions#index:
     - *clerk_legacy_subject
     - lookup: "index: scope.where(user_id: target_user_id)"
       guard: "Filters optional user_id strictly inside current_school_context.scope(AiLearnerExclusion) and instructor_visible_learner_ids."
+api/v1/ai_foundation/operator_purges#create:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + Ai::OperatorPurger scoped to current_school_context.school_id"
+  routes:
+    - "POST /api/v1/ai_foundation/operator_purges(.:format)"
+  tests:
+    - test/integration/ai_foundation_operator_purge_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/ai_foundation/reconciliations#create:
   observer: deny
   scope: school_scoped
@@ -4042,6 +4052,16 @@ api/v1/progress#update:
       guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
     - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
       guard: "Checks only the selected school's redirects for the locked enrollment after a lesson or assignment denial, and treats a redirect with a replacement block as a stale write."
+api/v1/public/ai_disclosures#index:
+  observer: deny
+  scope: public
+  school_path: membership
+  policy: "Public rate-limited read-only endpoint: optional verified Clerk session resolves active school context strictly via SchoolContext.resolve; signed-out visitors resolve CSG only on known CSG hosts and return [] on neutral/non-CSG hosts (arbitrary school_id params ignored)"
+  routes:
+    - "GET /api/v1/public/ai_disclosures(.:format)"
+  tests:
+    - test/integration/public_ai_disclosures_test.rb
+  reviewed_lookups: []
 api/v1/push_subscriptions#configuration:
   observer: deny
   scope: platform_global

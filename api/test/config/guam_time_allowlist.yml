@@ -75,6 +75,10 @@ api/test/integration/activity_history_test.rb:
   count: 1
   signature: 4d8cea1775a4bb9534994ef74328994a1fcc2b55837fc2bd6761f3d69d579019
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/ai_foundation_api_test.rb:
+  count: 3
+  signature: 8586f25a736719241c851713baef6374f9104c31e74ec3a40ccde2b303dc7156
+  reason: Test fixture for school-local time zone behavior across CSG and second-school tenants.
 api/test/integration/bulk_optional_extras_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
@@ -283,6 +287,10 @@ api/test/migrations/csg_school_bootstrap_schema_test.rb:
   count: 2
   signature: 09c17e6be15c8c9e28c86c074589cc375f0fc00c3524cf487bf64f8e87c5fe6f
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/models/ai_foundation_deletion_test.rb:
+  count: 2
+  signature: b58f71e4900fb0b1a0fb34cc9327bb4965cf5fbf73c43ab02b66ab9cfaba7bf4
+  reason: Test fixture for school-local time zone behavior across CSG and second-school tenants.
 api/test/models/curriculum_authoring_constraints_test.rb:
   count: 1
   signature: c89d992d8d412e06a7e2c73226a14f94c3f0437092279fe8c615cffeea4efb7c
@@ -323,6 +331,26 @@ api/test/models/workspace_test.rb:
   count: 1
   signature: 1172e4fa3c931a3781744916665fb8d991e89c19477b304a87516c677a40402b
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/services/ai/cohort_opt_in_gate_test.rb:
+  count: 1
+  signature: c0d16bfce9b188e42670b21d03691e84ab50c899e78d9868def660b531260cd1
+  reason: Test fixture for school-local time zone behavior across CSG and second-school tenants.
+api/test/services/ai/spend_ledger_concurrency_test.rb:
+  count: 1
+  signature: e836aedcf74694213d2038b639977b3baae93d9935c5eefeb20f42300b0780cc
+  reason: Test fixture for school-local time zone behavior across CSG and second-school tenants.
+api/test/services/ai/spend_ledger_test.rb:
+  count: 4
+  signature: e74e59b4e266d062d3a2853827ad8e025f59c55fc4e873572a6759307017c87f
+  reason: Test fixture for school-local time zone behavior across CSG and second-school tenants.
+api/test/services/ai/throttles_concurrency_test.rb:
+  count: 1
+  signature: 6040889c8ccb0ca7f463116ca8c55d006ef79f0e26d512bd724744a2247c3ce0
+  reason: Test fixture for school-local time zone behavior across CSG and second-school tenants.
+api/test/services/ai/throttles_test.rb:
+  count: 1
+  signature: c0be0363315f4c47c8af4584145f0afc284ff4dd3139e8b8a1c2bb8d1093b9a5
+  reason: Test fixture for school-local time zone behavior across CSG and second-school tenants.
 api/test/services/cohort_emails/window_calculator_test.rb:
   count: 1
   signature: c80221915c00d9016b7b76839221d7685a624417a919289dacd0a749de6fb00e
