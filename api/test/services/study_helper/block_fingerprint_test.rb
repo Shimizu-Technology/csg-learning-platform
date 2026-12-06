@@ -26,7 +26,7 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
 
   Block = Struct.new(:solution, :body)
 
-  test "reads from the first Stuck? box, whatever its case, markup or open state, to the last closing tag" do
+  test "reads from the first Stuck? box, whatever its case, markup or open state, to the end" do
     text = StudyHelper::BlockFingerprint.stuck_text(BODY)
     assert text.start_with?("<details open>")
     assert text.end_with?("Use a loop.</DETAILS>")
@@ -46,16 +46,17 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     assert_equal body, StudyHelper::BlockFingerprint.stuck_text(body)
   end
 
-  test "a Stuck? box with no closing tag runs to the end of the body" do
-    body = "Intro.\n\n</details>\n\n<details><summary>Stuck?</summary>\n\nUse solution A."
-    assert_equal "<details><summary>Stuck?</summary>\n\nUse solution A.", StudyHelper::BlockFingerprint.stuck_text(body)
-  end
-
-  test "edits before the first Stuck? box or after the last closing tag leave the fingerprint alone" do
+  test "edits before the first Stuck? box leave the fingerprint alone, and edits after it don't" do
     body = "#{BODY}\nGood luck!"
     base = StudyHelper::BlockFingerprint.for(Block.new("x", body))
-    assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Good luck!", "Good luck, friend!")))
     assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Run it twice.", "Run it again.")))
+    refute_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Good luck!", "Good luck, friend!")))
+  end
+
+  test "a box counts as a Stuck? box unless its summary is found and plainly isn't one" do
+    assert StudyHelper::BlockFingerprint.stuck_text("<details>Use solution A.</details>")
+    assert StudyHelper::BlockFingerprint.stuck_text("<details><summary>Stuck? #{'x' * 600}</summary>Use solution A.</details>")
+    assert_nil StudyHelper::BlockFingerprint.stuck_text("<details><summary>Check your work</summary>Run it twice.</details>")
   end
 
   test "a very long run of backticks or tildes is just text" do
@@ -79,6 +80,11 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     "a quoted > on a tag inside the summary" => %(<details><summary><span title="a>b">Stuck?</span></summary>Use solution A.</details>),
     "an apostrophe in an unquoted attribute" => "<details title=don't><summary>Stuck?</summary>It's solution A.</details>",
     "a box inside a Markdown quote" => "> <details>\n> <summary>Stuck?</summary>\n>\n> Use solution A.\n> </details>",
+    "an unclosed Stuck? box holding a closed box" =>
+      "<details><summary>Stuck?</summary><details><summary>More</summary>Example.</details>Use solution A.",
+    "whitespace filling the summary window" => "<details>#{' ' * 501}<summary>Stuck?</summary>Use solution A.</details>",
+    "markup before the summary" => "<details><div class=\"hint\"></div><summary>Stuck?</summary>Use solution A.</details>",
+    "a second summary reading Stuck?" => "<details><span><summary>Hint</summary></span><summary>Stuck?</summary>Use solution A.</details>",
     "a tilde fence holding a backtick line" => "<details><summary>Stuck?</summary>\n\n~~~\n```\n</details>\n~~~\n\nUse solution A.\n</details>"
   }.freeze
 

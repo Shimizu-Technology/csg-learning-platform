@@ -4,34 +4,37 @@ require "json"
 
 module StudyHelper
   # The fingerprint of an exercise block's protected text: its staff solution
-  # and the stretch of its body holding its Stuck? boxes. A Stuck? box is a
-  # <details> box whose <summary> starts with "Stuck?" (any case, after any
-  # tags or Markdown emphasis), with or without the open attribute. A gate
-  # record or block check stores the fingerprint the runner tested, and a pass
-  # counts only while the block's current fingerprint matches it, so a change
-  # to the solution or a Stuck? box needs a rerun.
+  # and its body from the first Stuck? box on. A Stuck? box is a <details>
+  # box whose <summary> starts with "Stuck?" (any case, after any tags or
+  # Markdown emphasis), with or without the open attribute. A gate record or
+  # block check stores the fingerprint the runner tested, and a pass counts
+  # only while the block's current fingerprint matches it, so a change to the
+  # solution or a Stuck? box needs a rerun.
   #
-  # The stretch runs from the first Stuck? box's opening tag to the last
-  # </details> in the body, or to the end of the body when a Stuck? box opens
-  # after that. A box's real closing tag can't come later, so no reading of
-  # the markup (code examples, fences, malformed tags) can leave protected
-  # text out. Edits before the first Stuck? box don't change the fingerprint;
-  # edits between or after boxes may, which only asks for a rerun.
+  # Where a box ends depends on markup that authored bodies can get wrong
+  # (code examples, fences, unclosed or malformed tags), so the fingerprint
+  # doesn't look for it: it takes the body from the first Stuck? box's
+  # opening tag to the end. For the same reason a <details> box counts as a
+  # Stuck? box unless its summary is found and plainly isn't one. Edits
+  # before the first Stuck? box leave the fingerprint alone; edits after it
+  # ask for a rerun.
   #
   # Bump VERSION with any change to what is read or how it is normalized:
   # stored fingerprints of the old version then stop matching.
   module BlockFingerprint
-    VERSION = 2
+    VERSION = 3
     FORMAT = /\A[0-9a-f]{64}\z/
     # Two readings of a tag: plainly, it ends at its first ">"; carefully, a
-    # quoted attribute value may hold ">". An opening tag either finds counts.
+    # quoted attribute value may hold ">". A tag either reading finds counts.
     TAG_REST = { plain: %q([^>]*), careful: %q{(?:[^>"']|"[^"]*"|'[^']*')*} }.freeze
     OPENING_TAGS = TAG_REST.values.map { |rest| %r{<details\b#{rest}>}i }.freeze
-    CLOSING_TAG = %r{</details\b[^>]*>}i
-    SUMMARY_OPEN = /\A\s*<summary\b/i
-    SUMMARIES = TAG_REST.values.map { |rest| %r{\A\s*<summary\b#{rest}>(.*?)</summary\s*>}im }.freeze
+    SUMMARY_TAG = /<summary\b/i
+    DETAILS_TAG = %r{</?details\b}i
+    SUMMARIES = TAG_REST.values.map { |rest| %r{\G<summary\b#{rest}>(.*?)</summary\s*>}im }.freeze
     ANY_TAGS = TAG_REST.values.map { |rest| %r{<#{rest}>} }.freeze
-    # How far past a box's opening tag its summary is read.
+    # How far past a box's opening tag (and any whitespace) its summary is
+    # looked for and read. The next <details> or </details> tag ends it
+    # sooner: a summary past it belongs to another box.
     SUMMARY_WINDOW = 500
     STUCK = /\Astuck\?/i
     QUOTE_MARKERS = /^[ \t]*(?:>[ \t]?)+/
@@ -43,40 +46,45 @@ module StudyHelper
       Digest::SHA256.hexdigest(JSON.generate(payload))
     end
 
-    # The stretch of the body holding its Stuck? boxes, as written, or nil
-    # when it has none.
+    # The body from the first Stuck? box's opening tag to the end, as
+    # written, or nil when it has no Stuck? box.
     def stuck_text(body)
       text = body.to_s.gsub("\r\n", "\n")
-      openings = OPENING_TAGS.flat_map { |tag| matches(text, tag) }.select { |match| stuck_summary?(text, match.end(0)) }
-      return if openings.empty?
-
-      first = openings.map { |match| match.begin(0) }.min
-      last_open = openings.map { |match| match.end(0) }.max
-      last_close = matches(text, CLOSING_TAG).last&.end(0)
-      normalize(text[first...(last_close && last_close > last_open ? last_close : text.size)])
+      first = OPENING_TAGS.filter_map { |tag| first_stuck_opening(text, tag) }.min
+      normalize(text[first..]) if first
     end
 
-    def matches(text, pattern)
-      found = []
-      text.scan(pattern) { found << Regexp.last_match }
-      found
-    end
-
-    # Whether the box whose opening tag ends at from has a Stuck? summary.
-    # Tags and Markdown emphasis before the word don't count: <b>Stuck?</b>
-    # and **Stuck?** are both Stuck? boxes, and either reading of the tags
-    # counts, inside a Markdown quote too. A summary that doesn't close
-    # within the window counts as well.
-    def stuck_summary?(text, from)
-      inner = text[from, SUMMARY_WINDOW].gsub(QUOTE_MARKERS, "")
-      return false unless inner.match?(SUMMARY_OPEN)
-
-      summaries = SUMMARIES.filter_map { |pattern| inner[pattern, 1] }
-      return true if summaries.empty?
-
-      summaries.any? do |summary|
-        ANY_TAGS.any? { |tags| CGI.unescapeHTML(summary.gsub(tags, "")).squish.sub(/\A[*_~`\s]+/, "").match?(STUCK) }
+    # The offset of the first opening tag found with tag whose box is a
+    # Stuck? box, or nil.
+    def first_stuck_opening(text, tag)
+      text.scan(tag) do
+        match = Regexp.last_match
+        return match.begin(0) if stuck_summary?(text, match.end(0))
       end
+      nil
+    end
+
+    # Whether the box whose opening tag ends at from is a Stuck? box: true
+    # unless the window holds a summary and every summary there closes in it
+    # and no reading of any starts with "Stuck?". Tags and Markdown emphasis
+    # before the word don't count (<b>Stuck?</b> and **Stuck?** are both
+    # Stuck? boxes), nor do Markdown quote markers.
+    def stuck_summary?(text, from)
+      start = text.index(/\S/, from) or return false
+      window = text[start, SUMMARY_WINDOW].gsub(QUOTE_MARKERS, "")
+      window = window[0, window.index(DETAILS_TAG) || window.size]
+      offsets = []
+      window.scan(SUMMARY_TAG) { offsets << Regexp.last_match.begin(0) }
+      return true if offsets.empty?
+
+      offsets.any? do |at|
+        summaries = SUMMARIES.map { |pattern| pattern.match(window, at)&.[](1) }
+        summaries.any?(&:nil?) || summaries.any? { |summary| stuck_words?(summary) }
+      end
+    end
+
+    def stuck_words?(summary)
+      ANY_TAGS.any? { |tags| CGI.unescapeHTML(summary.gsub(tags, "")).squish.sub(/\A[*_~`\s]+/, "").match?(STUCK) }
     end
 
     def normalize(text)
