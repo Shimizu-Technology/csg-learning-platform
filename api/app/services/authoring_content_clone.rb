@@ -108,6 +108,9 @@ class AuthoringContentClone
       r["curriculum_id"] = curriculum_key
       r["body"] = LessonVideoMarkers.remap(r["body"], @maps.fetch(ContentBlock))
       %w[body solution].each { |key| r[key] = rewrite_links(r[key]) }
+      # A whole-course copy keeps its final project; a copied module is never
+      # its destination course's final project until the owner marks it.
+      r["study_helper_final_project"] = false if @module_id
     end
     Lesson.ensure_required_teaching_content!(scope_for(Lesson).where(id: @lesson_map.values))
     copy(KnowledgeCheck, scope_for(KnowledgeCheck).where(content_block_id: block_ids)) do |r|

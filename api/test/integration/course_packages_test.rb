@@ -270,6 +270,25 @@ class CoursePackagesTest < ActionDispatch::IntegrationTest
     } ], body.dig("preview", "skipped_study_helper_changes")
   end
 
+  test "preview response matches OpenAPI contract when the package's final-project mark would be skipped" do
+    pkg = @package.deep_dup
+    pkg["modules"][0]["lessons"][1]["blocks"][0]["study_helper_final_project"] = true
+    pkg["modules"][0]["lessons"][1]["blocks"] << { "key" => "owner-pick", "block_type" => "exercise", "title" => "Owner pick", "body" => "Build it." }
+    as_user(@admin) { post "/api/v1/course_packages", params: { package: pkg }, headers: auth_headers, as: :json }
+    assert_response :created
+    other = ContentBlock.find_by!(title: "Owner pick")
+    StudyHelperFinalProjectMark.new(other).call(marked: true)
+
+    revised = pkg.deep_dup
+    revised["revision"] = "2026-10-05"
+    as_user(@admin) { post "/api/v1/course_packages/preview", params: { package: revised }, headers: auth_headers, as: :json }
+    assert_response :success
+    assert_equal({
+      "lesson_key" => "exercise-1", "lesson_title" => "E1", "block_key" => "answer", "block_title" => "answer",
+      "marked_lesson_id" => other.lesson_id, "marked_lesson_title" => other.lesson.title, "marked_block_title" => "Owner pick"
+    }, response.parsed_body.dig("preview", "skipped_final_project_mark"))
+  end
+
   private
 
 

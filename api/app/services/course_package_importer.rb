@@ -42,7 +42,8 @@ class CoursePackageImporter
       existing_curriculum_id: existing&.id, unchanged: unchanged,
       status: existing&.status || "draft", assigned: existing ? existing_cohorts(existing).exists? : false,
       **where_used(existing),
-      skipped_study_helper_changes: existing && !unchanged ? skipped_study_helper_changes(existing) : []
+      skipped_study_helper_changes: existing && !unchanged ? skipped_study_helper_changes(existing) : [],
+      skipped_final_project_mark: existing && !unchanged ? skipped_final_project_mark(existing) : nil
     }
   end
 
@@ -167,6 +168,12 @@ class CoursePackageImporter
           record.assign_attributes(block_type: block.fetch("block_type"), position: block_position, title: block["title"], body: block["body"], solution: block["solution"], filename: block["filename"], submission_type: block.fetch("submission_type", "manual_complete"), metadata: metadata)
           if block.key?("study_helper") && study_helper_setting_update_for(record, block["study_helper"]) == :apply
             record.study_helper_setting = block["study_helper"]
+          end
+          # Set-only: an import never clears the mark, and never adds a second
+          # one when the owner has already marked another block in this course.
+          if block["study_helper_final_project"] == true && !record.study_helper_final_project &&
+              !ContentBlock.study_helper_final_project_in(mod.curriculum_id).where.not(id: record.id).exists?
+            record.study_helper_final_project = true
           end
           if block.key?("video_segments")
             normalized_segments = normalize_package_video_segments(block["video_segments"])
@@ -400,6 +407,7 @@ class CoursePackageImporter
     list!(@package["modules"], 1..20)
     unique_keys!(@package["modules"])
     lesson_count = 0
+    final_project_blocks = 0
     @package["modules"].each do |mod|
       object!(mod)
       identifier!(mod["key"])
@@ -431,6 +439,10 @@ class CoursePackageImporter
           text!(block["filename"], 160)
           validate_rubric!(block["rubric"]) if block.key?("rubric")
           validate_study_helper!(block["study_helper"], block_type: block["block_type"], lesson_key: lesson["key"], block_key: block["key"]) if block.key?("study_helper")
+          if block.key?("study_helper_final_project")
+            validate_study_helper_final_project!(block["study_helper_final_project"], block_type: block["block_type"], lesson_key: lesson["key"], block_key: block["key"])
+            final_project_blocks += 1
+          end
           fail_with("Media must be attached through the normal upload flow") if block.keys.any? { |key| key.match?(/video|s3|media_url/i) && !ALLOWED_VIDEO_BLOCK_KEYS.include?(key) }
           validate_video_segments!(block["video_segments"], block_type: block["block_type"], lesson_key: lesson["key"], block_key: block["key"]) if block.key?("video_segments")
           if MEDIA_BLOCK_TYPES.include?(block["block_type"]) && media_reference_in_body?(block["body"])
@@ -440,6 +452,7 @@ class CoursePackageImporter
       end
     end
     fail_with("Too many lessons") if lesson_count > 250
+    fail_with("Only one block can set study_helper_final_project") if final_project_blocks > 1
   end
 
   def matching_digest?(curriculum)
@@ -477,6 +490,40 @@ class CoursePackageImporter
     unless setting.is_a?(String) && ContentBlock.study_helper_settings.key?(setting)
       fail_with("Study helper setting must be one of #{ContentBlock.study_helper_settings.keys.join(', ')} (#{context})")
     end
+  end
+
+  def validate_study_helper_final_project!(value, block_type:, lesson_key:, block_key:)
+    context = "lesson '#{lesson_key}' block '#{block_key}'"
+    unless EXERCISE_BLOCK_TYPES.include?(block_type)
+      fail_with("study_helper_final_project is only allowed on exercise or code_challenge blocks (#{context})")
+    end
+    unless value == true
+      fail_with("study_helper_final_project can only be true; a package can't clear the mark (#{context})")
+    end
+  end
+
+  # The package's final-project block, when the course already marks a
+  # different block. The import keeps the owner's mark and skips the package's.
+  def skipped_final_project_mark(curriculum)
+    lesson_data, block_data = @package.fetch("modules").flat_map { |mod| mod.fetch("lessons") }
+      .flat_map { |lesson| lesson.fetch("blocks").map { |block| [ lesson, block ] } }
+      .find { |_lesson, block| block["study_helper_final_project"] == true }
+    return unless block_data
+
+    record = nil
+    each_existing_block_revision(curriculum) { |_lesson, data, existing| record = existing if data.equal?(block_data) }
+    current = ContentBlock.study_helper_final_project_in(curriculum.id).where.not(id: record&.id).includes(:lesson).order(:id).first
+    return unless current
+
+    {
+      lesson_key: lesson_data.fetch("key"),
+      lesson_title: lesson_data.fetch("title"),
+      block_key: block_data.fetch("key"),
+      block_title: block_data["title"].presence || record&.title.presence || block_data.fetch("key"),
+      marked_lesson_id: current.lesson_id,
+      marked_lesson_title: current.lesson.title,
+      marked_block_title: current.display_title(fallback: "Untitled block")
+    }
   end
 
   def study_helper_setting_update_for(record, requested)

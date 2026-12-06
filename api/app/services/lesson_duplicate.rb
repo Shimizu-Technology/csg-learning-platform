@@ -104,7 +104,8 @@ class LessonDuplicate
       blocks = @scoped ? @context.scope(@lesson.content_blocks) : @lesson.content_blocks
       blocks.includes(:knowledge_check, :exercise_check_policies).each do |block|
         new_block = copy.content_blocks.new(
-          block.attributes.except("id", "lesson_id", "created_at", "updated_at", "s3_video_uploaded_by_id", "s3_video_uploaded_at")
+          # A copy is never the course's final project: only the owner marks it.
+          block.attributes.except("id", "lesson_id", "created_at", "updated_at", "s3_video_uploaded_by_id", "s3_video_uploaded_at", "study_helper_final_project")
         )
         if block.s3_video_key.present?
           new_block.verified_s3_video_key = block.s3_video_key

@@ -1867,6 +1867,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/content_blocks/{id}/study_helper_final_project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Mark or unmark a block as its course's final project
+         * @description Platform owner only. Marking clears any other mark in the course. The lesson's version doesn't advance.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperFinalProjectMarkInput"];
+                };
+            };
+            responses: {
+                /** @description Successful response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperFinalProjectMarkResponse"];
+                    };
+                };
+                /** @description Not the platform owner */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Not an exercise or code challenge block, or marked isn't a boolean */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiValidationError"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/content_blocks/{id}/video_progress": {
         parameters: {
             query?: never;
@@ -12375,6 +12438,8 @@ export interface components {
              * @enum {string}
              */
             study_helper_setting?: "not_set" | "hints_on" | "no_ai_help";
+            /** @description Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as its course's final project for the AI study helper checks (set by the platform owner, or by a course package). */
+            study_helper_final_project?: boolean;
             /** @description Present for students with saved progress. */
             progress?: {
                 status: string;
@@ -17328,6 +17393,8 @@ export interface components {
             cohorts: components["schemas"]["CoursePackageCohort"][];
             /** @description Exercise blocks whose declared study_helper setting would be skipped on import because an import never moves a block away from no_ai_help or from hints_on back to not_set. */
             skipped_study_helper_changes: components["schemas"]["CoursePackageSkippedStudyHelperChange"][];
+            /** @description The package's study_helper_final_project block when the course already marks a different block. The import keeps that mark and skips the package's. */
+            skipped_final_project_mark: components["schemas"]["CoursePackageSkippedFinalProjectMark"] | null;
         };
         CoursePackageSkippedStudyHelperChange: {
             lesson_key: string;
@@ -17338,6 +17405,26 @@ export interface components {
             current: "not_set" | "hints_on" | "no_ai_help";
             /** @enum {string} */
             requested: "not_set" | "hints_on" | "no_ai_help";
+        };
+        CoursePackageSkippedFinalProjectMark: {
+            lesson_key: string;
+            lesson_title: string;
+            block_key: string;
+            block_title: string;
+            marked_lesson_id: number;
+            marked_lesson_title: string;
+            marked_block_title: string;
+        };
+        StudyHelperFinalProjectMarkInput: {
+            marked: boolean;
+        };
+        StudyHelperFinalProjectMarkResponse: {
+            content_block: {
+                id: number;
+                study_helper_final_project: boolean;
+            };
+            /** @description Other blocks in the course whose final-project mark this request cleared. */
+            cleared_block_ids: number[];
         };
         CoursePackagePreviewResponse: {
             preview: components["schemas"]["CoursePackagePreview"];

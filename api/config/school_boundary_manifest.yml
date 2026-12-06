@@ -1508,6 +1508,16 @@ api/v1/content_blocks#show:
     - test/integration/school_curriculum_authoring_test.rb
     - test/integration/school_curriculum_authoring_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/content_blocks#study_helper_final_project:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + school staff + content_block_scope + PlatformOwner.granted_to? (not observing) + curriculum FOR UPDATE"
+  routes:
+    - "PATCH /api/v1/content_blocks/:id/study_helper_final_project(.:format)"
+  tests:
+    - test/integration/study_helper_final_project_mark_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/content_blocks#update:
   observer: deny
   scope: school_scoped
