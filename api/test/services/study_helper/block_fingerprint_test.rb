@@ -26,59 +26,60 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
 
   Block = Struct.new(:solution, :body)
 
-  test "reads every Stuck? box, whatever its case, markup or open state, and no other box" do
-    boxes = StudyHelper::BlockFingerprint.stuck_boxes(BODY)
-    assert_equal 2, boxes.size
-    assert_includes boxes.first, "return sum(items)"
-    assert_equal "<DETAILS><SUMMARY>**stuck?** Another hint</SUMMARY>Use a loop.</DETAILS>", boxes.last
-    assert_empty StudyHelper::BlockFingerprint.stuck_boxes("<details><summary>Hint: stuck?</summary>x</details>")
-    assert_empty StudyHelper::BlockFingerprint.stuck_boxes(nil)
+  test "reads from the first Stuck? box, whatever its case, markup or open state, to the last closing tag" do
+    text = StudyHelper::BlockFingerprint.stuck_text(BODY)
+    assert text.start_with?("<details open>")
+    assert text.end_with?("Use a loop.</DETAILS>")
+    assert_includes text, "return sum(items)"
+    refute_includes text, "Run it twice."
+    assert_nil StudyHelper::BlockFingerprint.stuck_text("<details><summary>Hint: stuck?</summary>x</details>")
+    assert_nil StudyHelper::BlockFingerprint.stuck_text(nil)
   end
 
   test "a Stuck? box inside another box is found" do
     body = "<details><summary>More</summary><details><summary>Stuck?</summary>inner</details></details>"
-    assert_equal [ "<details><summary>Stuck?</summary>inner</details>" ], StudyHelper::BlockFingerprint.stuck_boxes(body)
+    assert_equal "<details><summary>Stuck?</summary>inner</details></details>", StudyHelper::BlockFingerprint.stuck_text(body)
   end
 
   test "a quoted > in a tag's attributes doesn't hide the box" do
     body = %(<details title="a>b"><summary class='c>d'>Stuck?</summary>old answer</details>)
-    assert_equal [ body ], StudyHelper::BlockFingerprint.stuck_boxes(body)
-  end
-
-  test "a </details> in a fenced example doesn't close the box, and an edit after the fence changes the fingerprint" do
-    body = <<~MARKDOWN
-      <details><summary>Stuck?</summary>
-
-      ```html
-      </details>
-      ```
-
-      Use solution A.
-      </details>
-    MARKDOWN
-    assert(StudyHelper::BlockFingerprint.stuck_boxes(body).any? { |box| box.include?("Use solution A.") })
-
-    block = ContentBlock.new(solution: "x", body: body)
-    edited = ContentBlock.new(solution: "x", body: body.sub("solution A", "solution B"))
-    refute_equal StudyHelper::BlockFingerprint.for(block), StudyHelper::BlockFingerprint.for(edited)
+    assert_equal body, StudyHelper::BlockFingerprint.stuck_text(body)
   end
 
   test "a Stuck? box with no closing tag runs to the end of the body" do
-    body = "<details><summary>Stuck?</summary>\n\n```\nnever closed\n</details>\n\nUse solution A."
-    assert_includes StudyHelper::BlockFingerprint.stuck_boxes(body), body
+    body = "Intro.\n\n</details>\n\n<details><summary>Stuck?</summary>\n\nUse solution A."
+    assert_equal "<details><summary>Stuck?</summary>\n\nUse solution A.", StudyHelper::BlockFingerprint.stuck_text(body)
   end
 
-  # Malformed or unusual markup a reading can get wrong. In each, an edit to
-  # the Stuck? box's text must change the fingerprint.
+  test "edits before the first Stuck? box or after the last closing tag leave the fingerprint alone" do
+    body = "#{BODY}\nGood luck!"
+    base = StudyHelper::BlockFingerprint.for(Block.new("x", body))
+    assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Good luck!", "Good luck, friend!")))
+    assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Run it twice.", "Run it again.")))
+  end
+
+  test "a very long run of backticks or tildes is just text" do
+    body = "#{'`' * 100_001}\n<details><summary>Stuck?</summary>Use solution A.</details>\n#{'~' * 100_001}"
+    assert_includes StudyHelper::BlockFingerprint.stuck_text(body), "Use solution A."
+  end
+
+  # Markup a reader can get wrong. In each, an edit to the Stuck? box's text
+  # must change the fingerprint.
   MISREAD_BODIES = {
+    "a </details> in a fenced example" => "<details><summary>Stuck?</summary>\n\n```html\n</details>\n```\n\nUse solution A.\n</details>",
     "an unclosed fence in a quote before the box" => "> ```\n> code\n\n<details><summary>Stuck?</summary>Use solution A.</details>",
     "an indented code block showing a fence" => "    ```\n    code\n\n<details><summary>Stuck?</summary>Use solution A.</details>",
     "an indented fence line inside a fenced example in the box" =>
       "<details><summary>Stuck?</summary>\n\n```\n    ```\n</details>\n```\n\nUse solution A.\n</details>",
     "an unclosed fence in HTML before the box" => "<div>\n```\n</div>\n<details><summary>Stuck?</summary>Use solution A.</details>",
+    "an inline triple-backtick span before the box" =>
+      "Use ```python``` here.\n\n<details><summary>Stuck?</summary>\n\n```\n</details>\n```\n\nUse solution A.\n</details>",
+    "a fenced example indented in a list item before the box" =>
+      "10. Example:\n\n    ```\n    x = 1\n\n<details><summary>Stuck?</summary>\n\n~~~\n</details>\n~~~\n\nUse solution A.\n</details>",
     "a quoted > on a tag inside the summary" => %(<details><summary><span title="a>b">Stuck?</span></summary>Use solution A.</details>),
     "an apostrophe in an unquoted attribute" => "<details title=don't><summary>Stuck?</summary>It's solution A.</details>",
-    "a tilde fence that a backtick line doesn't close" => "<details><summary>Stuck?</summary>\n\n~~~\n```\n</details>\n~~~\n\nUse solution A.\n</details>"
+    "a box inside a Markdown quote" => "> <details>\n> <summary>Stuck?</summary>\n>\n> Use solution A.\n> </details>",
+    "a tilde fence holding a backtick line" => "<details><summary>Stuck?</summary>\n\n~~~\n```\n</details>\n~~~\n\nUse solution A.\n</details>"
   }.freeze
 
   MISREAD_BODIES.each do |name, body|

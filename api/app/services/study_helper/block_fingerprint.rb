@@ -4,117 +4,71 @@ require "json"
 
 module StudyHelper
   # The fingerprint of an exercise block's protected text: its staff solution
-  # and every Stuck? box in its body. A Stuck? box is a <details> box whose
-  # <summary> starts with "Stuck?" (any case, after any tags or Markdown
-  # emphasis), with or without the open attribute. A gate record or block check stores the fingerprint the runner
-  # tested, and a pass counts only while the block's current fingerprint
-  # matches it, so a change to the solution or a Stuck? box needs a rerun and
-  # other text edits don't.
+  # and the stretch of its body holding its Stuck? boxes. A Stuck? box is a
+  # <details> box whose <summary> starts with "Stuck?" (any case, after any
+  # tags or Markdown emphasis), with or without the open attribute. A gate
+  # record or block check stores the fingerprint the runner tested, and a pass
+  # counts only while the block's current fingerprint matches it, so a change
+  # to the solution or a Stuck? box needs a rerun.
   #
-  # Authored bodies can be malformed, so the body is read two ways and every
-  # box either reading finds counts. A reading that gets the markup wrong can
-  # then only add text to the fingerprint, never hide a box:
-  # - plainly: a tag ends at its first ">", and every </details> closes;
-  # - carefully: a quoted attribute value may hold ">", and a </details>
-  #   inside fenced code is an example that doesn't close the box.
-  # An opening tag always opens, and a Stuck? box with no closing tag runs to
-  # the end of the body.
+  # The stretch runs from the first Stuck? box's opening tag to the last
+  # </details> in the body, or to the end of the body when a Stuck? box opens
+  # after that. A box's real closing tag can't come later, so no reading of
+  # the markup (code examples, fences, malformed tags) can leave protected
+  # text out. Edits before the first Stuck? box don't change the fingerprint;
+  # edits between or after boxes may, which only asks for a rerun.
   #
   # Bump VERSION with any change to what is read or how it is normalized:
   # stored fingerprints of the old version then stop matching.
   module BlockFingerprint
     VERSION = 2
     FORMAT = /\A[0-9a-f]{64}\z/
+    # Two readings of a tag: plainly, it ends at its first ">"; carefully, a
+    # quoted attribute value may hold ">". An opening tag either finds counts.
     TAG_REST = { plain: %q([^>]*), careful: %q{(?:[^>"']|"[^"]*"|'[^']*')*} }.freeze
-    DETAILS_TAGS = TAG_REST.transform_values { |rest| %r{<(/?)details\b#{rest}>}i }.freeze
+    OPENING_TAGS = TAG_REST.values.map { |rest| %r{<details\b#{rest}>}i }.freeze
+    CLOSING_TAG = %r{</details\b[^>]*>}i
+    SUMMARY_OPEN = /\A\s*<summary\b/i
     SUMMARIES = TAG_REST.values.map { |rest| %r{\A\s*<summary\b#{rest}>(.*?)</summary\s*>}im }.freeze
     ANY_TAGS = TAG_REST.values.map { |rest| %r{<#{rest}>} }.freeze
-    SUMMARY_OPEN = /\A\s*<summary\b/i
     # How far past a box's opening tag its summary is read.
     SUMMARY_WINDOW = 500
     STUCK = /\Astuck\?/i
-    QUOTE = /\A(?:[ \t]*>)*/
-    FENCE_OPEN = /\A[ \t]*(`{3,}|~{3,})/
+    QUOTE_MARKERS = /^[ \t]*(?:>[ \t]?)+/
 
     module_function
 
     def for(block)
-      payload = { "version" => VERSION, "solution" => normalize(block.solution), "stuck_boxes" => stuck_boxes(block.body) }
+      payload = { "version" => VERSION, "solution" => normalize(block.solution), "stuck_text" => stuck_text(block.body) }
       Digest::SHA256.hexdigest(JSON.generate(payload))
     end
 
-    # Every Stuck? box either reading finds, in document order, as written
-    # (opening tag to closing tag). A box that lies inside another one found
-    # is already part of its text, so it isn't repeated.
-    def stuck_boxes(body)
+    # The stretch of the body holding its Stuck? boxes, as written, or nil
+    # when it has none.
+    def stuck_text(body)
       text = body.to_s.gsub("\r\n", "\n")
-      ranges = read_boxes(text, DETAILS_TAGS[:plain], []) + read_boxes(text, DETAILS_TAGS[:careful], fence_ranges(text))
-      reach = -1
-      ranges.uniq.sort_by { |range| [ range.begin, -range.end ] }.filter_map do |range|
-        next if range.end <= reach
+      openings = OPENING_TAGS.flat_map { |tag| matches(text, tag) }.select { |match| stuck_summary?(text, match.end(0)) }
+      return if openings.empty?
 
-        reach = range.end
-        normalize(text[range])
-      end
+      first = openings.map { |match| match.begin(0) }.min
+      last_open = openings.map { |match| match.end(0) }.max
+      last_close = matches(text, CLOSING_TAG).last&.end(0)
+      normalize(text[first...(last_close && last_close > last_open ? last_close : text.size)])
     end
 
-    # The character ranges of the Stuck? boxes found with tag. A closing tag
-    # that starts inside one of the fences doesn't close.
-    def read_boxes(text, tag, fences)
-      open = []
-      boxes = []
-      text.scan(tag) do
-        match = Regexp.last_match
-        if match[1].empty?
-          open << match
-        elsif !in_fence?(fences, match.begin(0)) && (start = open.pop)
-          boxes << (start.begin(0)...match.end(0)) if stuck_summary?(text, start.end(0), match.begin(0))
-        end
-      end
-      open.each { |start| boxes << (start.begin(0)...text.size) if stuck_summary?(text, start.end(0), text.size) }
-      boxes
+    def matches(text, pattern)
+      found = []
+      text.scan(pattern) { found << Regexp.last_match }
+      found
     end
 
-    # fences are in order and don't overlap.
-    def in_fence?(fences, offset)
-      fences.bsearch { |range| range.end > offset }&.cover?(offset) || false
-    end
-
-    # The character ranges of the body's fenced code blocks, fences included.
-    # A fence opens on a line of three or more backticks or tildes, at any
-    # indent and quote depth, and closes only on a line at the same quote
-    # depth with up to three spaces, the same character at least as many
-    # times, and nothing else. An unclosed fence runs to the end. Reading a
-    # fence too generously only keeps a box open longer.
-    def fence_ranges(text)
-      ranges = []
-      offset = 0
-      fence = nil
-      text.split("\n", -1).each do |line|
-        depth = line[QUOTE].count(">")
-        bare = line.sub(QUOTE, "")
-        if fence
-          marker, depth_open, start = fence
-          if depth == depth_open && bare.match?(/\A {0,3}#{Regexp.escape(marker[0])}{#{marker.size},}[ \t]*\z/)
-            ranges << (start...(offset + line.size))
-            fence = nil
-          end
-        elsif (opening = bare.match(FENCE_OPEN))
-          fence = [ opening[1], depth, offset ]
-        end
-        offset += line.size + 1
-      end
-      ranges << (fence.last...text.size) if fence
-      ranges
-    end
-
-    # Whether the box whose opening tag ends at from (and whose closing tag,
-    # if any, starts at to) has a Stuck? summary. Tags and Markdown emphasis
-    # before the word don't count: <b>Stuck?</b> and **Stuck?** are both
-    # Stuck? boxes, and either reading of the tags counts. A summary that
-    # doesn't close within the window counts too.
-    def stuck_summary?(text, from, to)
-      inner = text[from...[ to, from + SUMMARY_WINDOW ].min]
+    # Whether the box whose opening tag ends at from has a Stuck? summary.
+    # Tags and Markdown emphasis before the word don't count: <b>Stuck?</b>
+    # and **Stuck?** are both Stuck? boxes, and either reading of the tags
+    # counts, inside a Markdown quote too. A summary that doesn't close
+    # within the window counts as well.
+    def stuck_summary?(text, from)
+      inner = text[from, SUMMARY_WINDOW].gsub(QUOTE_MARKERS, "")
       return false unless inner.match?(SUMMARY_OPEN)
 
       summaries = SUMMARIES.filter_map { |pattern| inner[pattern, 1] }
