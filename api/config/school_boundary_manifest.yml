@@ -4648,6 +4648,52 @@ api/v1/student_recordings#index:
     - test/integration/school_files_and_recordings_test.rb
     - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/readiness#destroy:
+  observer: deny
+  scope: school_scoped
+  school_path: enrollment
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + learner enrolled at this school + active school admin or can_teach_cohort? for a cohort the learner is enrolled in + StudyHelperReadiness.set!/clear! (school lock, row lock, audit on a real change)"
+  routes:
+    - "DELETE /api/v1/study_helper/readiness/:user_id(.:format)"
+  tests:
+    - test/integration/study_helper_readiness_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "authorize_target_learner!: Enrollment.for_school(context: current_school_context).where(user_id: target_user_id)"
+      guard: "Reads the learner's enrollments strictly at this school; no enrollment here is a 404."
+    - lookup: "authorize_target_learner!: current_school_context.cohorts.find(cohort_id)"
+      guard: "Finds the named cohort strictly inside current_school_context.cohorts after checking the learner is enrolled in it."
+    - lookup: "authorize_target_learner!: current_school_context.cohorts.where(id: enrollments.select(:cohort_id))"
+      guard: "Limits candidate cohorts to this school's cohorts holding the learner's enrollments here before can_teach_cohort?."
+api/v1/study_helper/readiness#update:
+  observer: deny
+  scope: school_scoped
+  school_path: enrollment
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + learner enrolled at this school + active school admin or can_teach_cohort? for a cohort the learner is enrolled in + StudyHelperReadiness.set!/clear! (school lock, row lock, audit on a real change)"
+  routes:
+    - "PUT /api/v1/study_helper/readiness/:user_id(.:format)"
+  tests:
+    - test/integration/study_helper_readiness_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "authorize_target_learner!: Enrollment.for_school(context: current_school_context).where(user_id: target_user_id)"
+      guard: "Reads the learner's enrollments strictly at this school; no enrollment here is a 404."
+    - lookup: "authorize_target_learner!: current_school_context.cohorts.find(cohort_id)"
+      guard: "Finds the named cohort strictly inside current_school_context.cohorts after checking the learner is enrolled in it."
+    - lookup: "authorize_target_learner!: current_school_context.cohorts.where(id: enrollments.select(:cohort_id))"
+      guard: "Limits candidate cohorts to this school's cohorts holding the learner's enrollments here before can_teach_cohort?."
 api/v1/submission_audits#index:
   observer: deny
   scope: school_scoped

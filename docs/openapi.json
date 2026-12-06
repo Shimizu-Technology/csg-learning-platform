@@ -11367,6 +11367,34 @@
       }
     },
     "schemas": {
+      "StudyHelperReadiness": {
+        "type": "object",
+        "description": "Staff attestation per learner per school. No age, birth date or ID; no under-13 value.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "adult",
+              "minor_family_notified"
+            ]
+          },
+          "family_notified_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "family_notified_on"
+        ],
+        "additionalProperties": false
+      },
       "CohortEmailPhaseAnchor": {
         "type": "object",
         "properties": {
@@ -30529,6 +30557,16 @@
                     },
                     "attendance": {
                       "$ref": "#/components/schemas/AttendanceSummary"
+                    },
+                    "study_helper_readiness": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/StudyHelperReadiness"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [

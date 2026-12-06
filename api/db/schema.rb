@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_030000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -2613,6 +2613,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "study_helper_readiness", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.string "status", limit: 32, null: false
+    t.date "family_notified_on"
+    t.bigint "set_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "user_id"], name: "idx_study_helper_readiness_school_user", unique: true
+    t.index ["set_by_user_id"], name: "idx_study_helper_readiness_set_by", where: "(set_by_user_id IS NOT NULL)"
+    t.index ["user_id"], name: "idx_study_helper_readiness_user"
+    t.check_constraint "(status::text = 'minor_family_notified'::text) = (family_notified_on IS NOT NULL)", name: "chk_study_helper_readiness_family_notified_on"
+    t.check_constraint "status::text = ANY (ARRAY['adult'::character varying, 'minor_family_notified'::character varying]::text[])", name: "chk_study_helper_readiness_status"
+  end
+
   create_table "submission_audit_reviews", force: :cascade do |t|
     t.bigint "content_block_id", null: false
     t.bigint "reviewed_by_id"
@@ -3297,6 +3312,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "study_helper_readiness", "schools", name: "fk_study_helper_readiness_school"
+  add_foreign_key "study_helper_readiness", "users", column: "set_by_user_id", name: "fk_study_helper_readiness_set_by", on_delete: :nullify
+  add_foreign_key "study_helper_readiness", "users", name: "fk_study_helper_readiness_user", on_delete: :cascade
   add_foreign_key "submission_audit_reviews", "content_blocks"
   add_foreign_key "submission_audit_reviews", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submission_audit_reviews_content_block_school", validate: false
   add_foreign_key "submission_audit_reviews", "school_memberships", column: ["school_id", "reviewed_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submission_audit_reviews_reviewed_by_membership", validate: false
