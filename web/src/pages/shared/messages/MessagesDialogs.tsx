@@ -374,13 +374,18 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
                 {workspaceError}
               </div>
             )}
+            {membersWorkspaceStatus === 'error' && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink">
+                <span>
+                  {activeMembersDetail
+                    ? 'Couldn’t refresh members for this community. Showing previously loaded members.'
+                    : 'Couldn’t load members for this community. Check your connection and try again.'}
+                </span>
+                <Button variant="secondary" size="sm" onClick={retryMembersWorkspace}>Try again</Button>
+              </div>
+            )}
             {!activeMembersDetail ? (
-              membersWorkspaceStatus === 'error' ? (
-                <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink">
-                  <span>Couldn’t load members for this community. Check your connection and try again.</span>
-                  <Button variant="secondary" size="sm" onClick={retryMembersWorkspace}>Try again</Button>
-                </div>
-              ) : (
+              membersWorkspaceStatus !== 'error' && (
                 <p role="status" className="py-6 text-center text-sm text-ink-muted">Loading members…</p>
               )
             ) : (

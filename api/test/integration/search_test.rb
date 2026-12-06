@@ -505,6 +505,40 @@ class SearchTest < ActionDispatch::IntegrationTest
     assert_empty groups
   end
 
+  test "number-only lesson queries do not match unrelated cohort resource links" do
+    @cohort.update!(settings: {
+      class_resources: [
+        { title: "Cohort Handbook", description: "Orientation notes", url: "https://example.invalid/handbook" },
+        { title: "Git Cheat Sheet", description: "Common commands", url: "https://example.invalid/git" }
+      ]
+    })
+    lesson_five = Lesson.find_by(id: 5) || Lesson.create!(id: 5, curriculum_module: @module, title: "Intro to Variables", position: 10, release_day: 0)
+    lesson_multi = Lesson.find_by(id: 218) || Lesson.create!(id: 218, curriculum_module: @module, title: "Create the Organizer React Client", position: 11, release_day: 0)
+
+    [ @student, @admin ].each do |viewer|
+      [ "5", "#5" ].each do |query|
+        search(viewer, query)
+        assert_response :success, "#{viewer.role} query #{query}"
+        assert_equal [ lesson_five.id.to_s ], groups.fetch("lesson").map { |r| r["id"] }
+        refute groups.key?("resource"), "expected no unrelated resource links for #{viewer.role} query #{query}, got #{groups["resource"].inspect}"
+      end
+
+      search(viewer, "lesson 5")
+      assert_response :success, "#{viewer.role} query lesson 5"
+      assert_equal lesson_five.id.to_s, groups.fetch("lesson").first["id"]
+      refute groups.key?("resource"), "expected no unrelated resource links for #{viewer.role} query lesson 5, got #{groups["resource"].inspect}"
+
+      search(viewer, "218")
+      assert_response :success
+      assert_equal [ lesson_multi.id.to_s ], groups.fetch("lesson").map { |r| r["id"] }
+      refute groups.key?("resource"), "expected no unrelated resource links for #{viewer.role} query 218"
+
+      search(viewer, "Handbook")
+      assert_response :success
+      assert_equal [ "Cohort Handbook" ], groups.fetch("resource").map { |r| r["title"] }
+    end
+  end
+
   private
 
   def groups = response.parsed_body.fetch("groups").to_h { |group| [ group.fetch("type"), group.fetch("results") ] }
