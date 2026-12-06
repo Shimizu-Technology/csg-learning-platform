@@ -5,14 +5,20 @@ module Ai
   class EvaluationBudgetCounter
     attr_reader :allowance_microdollars
 
-    def initialize(allowance_microdollars:)
+    def initialize(allowance_microdollars:, prior_settled_microdollars: 0, prior_held_microdollars: 0)
       unless allowance_microdollars.is_a?(Integer) && allowance_microdollars.positive?
         raise ArgumentError, "allowance_microdollars must be a positive Integer"
       end
+      unless prior_settled_microdollars.is_a?(Integer) && prior_settled_microdollars >= 0
+        raise ArgumentError, "prior_settled_microdollars must be a non-negative Integer"
+      end
+      unless prior_held_microdollars.is_a?(Integer) && prior_held_microdollars >= 0
+        raise ArgumentError, "prior_held_microdollars must be a non-negative Integer"
+      end
 
       @allowance_microdollars = allowance_microdollars
-      @settled_microdollars = 0
-      @held_microdollars = 0
+      @settled_microdollars = prior_settled_microdollars
+      @held_microdollars = prior_held_microdollars
       @active_holds = {}
       @mutex = Mutex.new
     end
@@ -59,6 +65,21 @@ module Ai
 
         @held_microdollars -= reserved
         true
+      end
+    end
+
+    def sync!(settled_microdollars:, held_microdollars:)
+      unless settled_microdollars.is_a?(Integer) && settled_microdollars >= 0
+        raise ArgumentError, "settled_microdollars must be a non-negative Integer"
+      end
+      unless held_microdollars.is_a?(Integer) && held_microdollars >= 0
+        raise ArgumentError, "held_microdollars must be a non-negative Integer"
+      end
+
+      @mutex.synchronize do
+        @settled_microdollars = settled_microdollars
+        @held_microdollars = held_microdollars
+        @active_holds.clear
       end
     end
 

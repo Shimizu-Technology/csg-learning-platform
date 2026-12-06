@@ -268,6 +268,10 @@ module Ai
       end
 
       def aligned_objectives(block:, lesson:)
+        if block.is_a?(Ai::Grading::OfflineEvaluationManifest::ContentBlock)
+          return Array(block.learning_objectives)
+        end
+
         objective_ids = []
         if block&.persisted?
           objective_ids.concat(ObjectiveAlignment.where(content_block_id: block.id).pluck(:learning_objective_id))
