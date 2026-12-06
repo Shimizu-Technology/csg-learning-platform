@@ -6,5 +6,5 @@
 Rails.application.config.filter_parameters += [
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc,
   :state, /\Acode\z/, :code_verifier, :audio, :raw_text, :suggested_text, :transcript, :package, :package_base64,
-  :cohort_email_reply_to, :title_override
+  :cohort_email_reply_to, :title_override, :attested_excerpt, :ai_grading_attribution
 ]

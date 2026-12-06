@@ -22352,6 +22352,16 @@
           "retry_after": {
             "type": "integer",
             "minimum": 1
+          },
+          "code": {
+            "type": "string"
+          },
+          "resets_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "throttle_scope": {
+            "type": "string"
           }
         },
         "required": [

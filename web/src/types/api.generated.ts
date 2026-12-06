@@ -13916,6 +13916,10 @@ export interface components {
         ApiRateLimitError: {
             error: string;
             retry_after: number;
+            code?: string;
+            /** Format: date-time */
+            resets_at?: string;
+            throttle_scope?: string;
         };
         /** @description Rails exception middleware returns {status:404,error:"Not Found"} in production. Detailed exception responses additionally include exception/traces. Without a JSON Accept header Rails may return an empty body; shared error validation applies only to JSON responses. */
         RailsNotFoundError: {
