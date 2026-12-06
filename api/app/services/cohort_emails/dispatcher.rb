@@ -251,7 +251,7 @@ module CohortEmails
       entry = locks.revision.schedule_snapshot.fetch("entries", []).find do |item|
         item["sequence_entry_key"] == occurrence.sequence_entry_key
       end
-      return false unless entry && entry["template_version_id"] == template.id && entry["template_key"] == occurrence.template_key
+      return false unless entry && !entry["review_required"] && entry["template_version_id"] == template.id && entry["template_key"] == occurrence.template_key
 
       signers = signer_inputs(occurrence)
       role_keys = signers.pluck("role_key")
@@ -310,7 +310,8 @@ module CohortEmails
       return true if !replay && rules.fetch("variants", []).any? { |variant| variant["enabled"] }
 
       texts = [ template.subject, template.body ]
-      texts.any? { |text| (text.scan(TemplateValidator::MERGE_FIELD).flatten & MergeFieldCatalog::PROGRESS_FIELDS.keys).any? }
+      enrollment_fields = MergeFieldCatalog::PROGRESS_FIELDS.keys + [ "first_lesson_link" ]
+      texts.any? { |text| (text.scan(TemplateValidator::MERGE_FIELD).flatten & enrollment_fields).any? }
     end
 
     def drain_acceptances(provider_ids)
