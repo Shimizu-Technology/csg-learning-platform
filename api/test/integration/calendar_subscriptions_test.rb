@@ -998,7 +998,437 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "holiday shifts update learner and staff feeds in place, keep personal extensions personal, and persist when holiday editing turns off" do
+    @settings.update!(features: { "calendar_subscriptions" => true, "learning_skip_dates" => true })
+    mod = @window.curriculum_module
+    nominal_close = Time.utc(2027, 3, 16, 22, 0, 0)
+    personal_lesson_close = Time.utc(2027, 3, 20, 22, 0, 0)
+    personal_week_close = Time.utc(2027, 3, 19, 22, 0, 0)
+    week_title = "Foundations · Week 1 submissions due"
+    urls = nil
+    before = nil
+    after_first = nil
+    after_second = nil
+
+    travel_to(Time.utc(2027, 3, 10, 12, 0, 0)) do
+      @cohort.update!(start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 4, 30))
+      CohortModuleSchedule.create!(cohort: @cohort, curriculum_module: mod, start_date: Date.new(2027, 3, 15),
+        school_id: @school.id, curriculum_id: @cohort.curriculum_id)
+      @window.update!(submissions_close_at: nominal_close)
+      second_lesson = mod.lessons.create!(title: "Checkpoint", release_day: 1, published: true)
+      second_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+
+      @enrollment.learner_extensions.create!(scope: "lesson", lesson: @lesson, granted_by: @admin,
+        granted_at: Time.current, reason: "Personal lesson extension", submissions_close_at: personal_lesson_close)
+
+      classmate = person("calendar-holiday-classmate", :student)
+      membership(classmate, @school)
+      classmate_enrollment = @cohort.enrollments.create!(user: classmate, school_id: @school.id, curriculum_id: @cohort.curriculum_id)
+      ModuleAssignment.find_or_create_by!(enrollment: classmate_enrollment, curriculum_module: mod)
+
+      week_extended = person("calendar-holiday-week-extended", :student)
+      membership(week_extended, @school)
+      week_extended_enrollment = @cohort.enrollments.create!(user: week_extended, school_id: @school.id, curriculum_id: @cohort.curriculum_id)
+      ModuleAssignment.find_or_create_by!(enrollment: week_extended_enrollment, curriculum_module: mod)
+      week_extended_enrollment.learner_extensions.create!(scope: "module", curriculum_module: mod, week_number: 1,
+        granted_by: @admin, granted_at: Time.current, reason: "Personal week extension", submissions_close_at: personal_week_close)
+
+      instructor = teaching_instructor
+      urls = {
+        learner: issue(user: @learner).fetch("url"),
+        classmate: issue(user: classmate).fetch("url"),
+        week_extended: issue(user: week_extended).fetch("url"),
+        instructor: issue(user: instructor, path: teaching_path).fetch("url"),
+        admin: issue(user: @admin, path: teaching_path).fetch("url")
+      }
+
+      before = urls.transform_values do |url|
+        feed(url)
+        assert_response :ok
+        calendar_events.index_by { |event| event.fetch("SUMMARY") }
+      end
+
+      assert_equal [ week_title, "Practice due" ].sort, before.fetch(:learner).keys.sort
+      assert_equal [ week_title ], before.fetch(:classmate).keys
+      assert_equal [ week_title ], before.fetch(:week_extended).keys
+      assert_equal [ week_title ], before.fetch(:instructor).keys
+      assert_equal [ week_title ], before.fetch(:admin).keys
+      assert_equal calendar_time(personal_lesson_close), before.fetch(:learner).fetch("Practice due").fetch("DTSTART")
+      assert_equal calendar_time(personal_week_close), before.fetch(:week_extended).fetch(week_title).fetch("DTSTART")
+      %i[learner classmate instructor admin].each do |holder|
+        assert_equal calendar_time(nominal_close), before.fetch(holder).fetch(week_title).fetch("DTSTART")
+      end
+    end
+
+    # First holiday shift: Monday 2027-03-15 moves Week 1 close from Mar 16 to Mar 17.
+    travel_to(Time.utc(2027, 3, 10, 13, 0, 0)) do
+      apply_skip_dates!(add: [ { skip_on: "2027-03-15", label: "School Holiday" } ])
+
+      first_shifted_close = Time.utc(2027, 3, 17, 22, 0, 0)
+      after_first = urls.transform_values do |url|
+        feed(url)
+        assert_response :ok
+        calendar_events.index_by { |event| event.fetch("SUMMARY") }
+      end
+
+      %i[learner classmate instructor admin].each do |holder|
+        orig = before.fetch(holder).fetch(week_title)
+        moved = after_first.fetch(holder).fetch(week_title)
+        assert_equal orig.fetch("UID"), moved.fetch("UID")
+        assert_equal calendar_time(first_shifted_close), moved.fetch("DTSTART")
+        refute moved.key?("DTEND")
+        assert_operator moved.fetch("SEQUENCE").to_i, :>, orig.fetch("SEQUENCE").to_i
+        assert_operator moved.fetch("LAST-MODIFIED"), :>, orig.fetch("LAST-MODIFIED")
+      end
+      assert_equal 2, after_first.fetch(:learner).size
+      assert_equal before.fetch(:learner).fetch("Practice due").fetch("UID"), after_first.fetch(:learner).fetch("Practice due").fetch("UID")
+      assert_equal calendar_time(personal_lesson_close), after_first.fetch(:learner).fetch("Practice due").fetch("DTSTART")
+      assert_equal 1, after_first.fetch(:classmate).size
+      assert_equal 1, after_first.fetch(:instructor).size
+      assert_equal 1, after_first.fetch(:admin).size
+      assert_equal calendar_time(personal_week_close), after_first.fetch(:week_extended).fetch(week_title).fetch("DTSTART")
+      assert_equal before.fetch(:week_extended).fetch(week_title).fetch("UID"), after_first.fetch(:week_extended).fetch(week_title).fetch("UID")
+    end
+
+    # Second holiday shift updates the existing adjustment row and must strictly advance SEQUENCE.
+    travel_to(Time.utc(2027, 3, 10, 14, 0, 0)) do
+      apply_skip_dates!(cohort_id: @cohort.id, add: [ { skip_on: "2027-03-16", label: "Cohort Closure" } ])
+
+      second_shifted_close = Time.utc(2027, 3, 18, 22, 0, 0)
+      after_second = urls.transform_values do |url|
+        feed(url)
+        assert_response :ok
+        calendar_events.index_by { |event| event.fetch("SUMMARY") }
+      end
+
+      %i[learner classmate instructor admin].each do |holder|
+        prev = after_first.fetch(holder).fetch(week_title)
+        moved = after_second.fetch(holder).fetch(week_title)
+        assert_equal prev.fetch("UID"), moved.fetch("UID")
+        assert_equal calendar_time(second_shifted_close), moved.fetch("DTSTART")
+        assert_operator moved.fetch("SEQUENCE").to_i, :>, prev.fetch("SEQUENCE").to_i
+        assert_operator moved.fetch("LAST-MODIFIED"), :>, prev.fetch("LAST-MODIFIED")
+      end
+
+      # Turning holiday editing off preserves the published shifted deadlines across all feeds.
+      @settings.update!(features: { "calendar_subscriptions" => true, "learning_skip_dates" => false })
+      %i[learner classmate instructor admin].each do |holder|
+        feed(urls.fetch(holder))
+        assert_response :ok
+        events = calendar_events.index_by { |event| event.fetch("SUMMARY") }
+        assert_equal after_second.fetch(holder).fetch(week_title), events.fetch(week_title)
+      end
+    end
+  end
+
+  test "an equivalent private curriculum copy preserves adjusted and frozen deadline entries and subsequent edits update them in place" do
+    @settings.update!(features: { "calendar_subscriptions" => true, "learning_skip_dates" => true })
+    mod = @window.curriculum_module
+    source_curriculum = @cohort.curriculum
+    week1_nominal = Time.utc(2027, 3, 16, 22, 0, 0)
+    week2_nominal = Time.utc(2027, 3, 23, 22, 0, 0)
+    personal_close = Time.utc(2027, 3, 28, 22, 0, 0)
+    week1_title = "Foundations · Week 1 submissions due"
+    week2_title = "Foundations · Week 2 submissions due"
+    ext_title = "Week 2 Exercise due"
+    learner_url = nil
+    staff_url = nil
+    peer_staff_url = nil
+    before_copy = nil
+
+    travel_to(Time.utc(2027, 3, 10, 12, 0, 0)) do
+      mod.update!(total_days: 14)
+      @cohort.update!(start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 5, 30))
+      CohortModuleSchedule.create!(cohort: @cohort, curriculum_module: mod, start_date: Date.new(2027, 3, 15),
+        school_id: @school.id, curriculum_id: source_curriculum.id)
+      @window.update!(submissions_close_at: week1_nominal)
+
+      week2_lesson_a = mod.lessons.create!(title: "Week 2 Exercise", release_day: 7, published: true)
+      week2_lesson_a.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+      week2_lesson_b = mod.lessons.create!(title: "Week 2 Lab", release_day: 8, published: true)
+      week2_lesson_b.content_blocks.create!(block_type: :exercise, position: 0, title: "Lab", submission_type: :text_submission)
+      @cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 2, submissions_close_at: week2_nominal)
+
+      unadjusted_mod = source_curriculum.modules.create!(name: "Projects", school_id: @school.id, total_days: 7, position: 1)
+      unadjusted_lesson = unadjusted_mod.lessons.create!(title: "Capstone", release_day: 0, published: true)
+      unadjusted_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Capstone", submission_type: :text_submission)
+      ModuleAssignment.find_or_create_by!(enrollment: @enrollment, curriculum_module: unadjusted_mod)
+      CohortModuleSchedule.create!(cohort: @cohort, curriculum_module: unadjusted_mod, start_date: Date.new(2027, 4, 5),
+        school_id: @school.id, curriculum_id: source_curriculum.id)
+      @cohort.cohort_module_submission_windows.create!(curriculum_module: unadjusted_mod, week_number: 1,
+        submissions_close_at: Time.utc(2027, 4, 9, 22, 0, 0))
+
+      @enrollment.learner_extensions.create!(scope: "lesson", lesson: week2_lesson_a, granted_by: @admin,
+        granted_at: Time.current, reason: "Personal extension", submissions_close_at: personal_close)
+
+      # Second cohort sharing the curriculum so CurriculumCopyForCohort can fork a private copy.
+      peer_cohort = Cohort.create!(name: "Peer Cohort", school_id: @school.id, curriculum: source_curriculum,
+        start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 5, 30), status: :active)
+      CohortModuleSchedule.create!(cohort: peer_cohort, curriculum_module: mod, start_date: Date.new(2027, 3, 15),
+        school_id: @school.id, curriculum_id: source_curriculum.id)
+      peer_cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 1, submissions_close_at: week1_nominal)
+      peer_cohort.cohort_module_submission_windows.create!(curriculum_module: mod, week_number: 2, submissions_close_at: week2_nominal)
+
+      instructor = teaching_instructor
+      learner_url = issue(user: @learner).fetch("url")
+      staff_url = issue(user: instructor, path: teaching_path).fetch("url")
+      peer_staff_url = issue(user: @admin, path: teaching_path(peer_cohort)).fetch("url")
+    end
+
+    # Shift both Week 1 (to Mar 17) and Week 2 (to Mar 24) via school holidays.
+    travel_to(Time.utc(2027, 3, 10, 13, 0, 0)) do
+      apply_skip_dates!(add: [
+        { skip_on: "2027-03-15", label: "Week 1 Holiday" },
+        { skip_on: "2027-03-22", label: "Week 2 Holiday" }
+      ])
+    end
+
+    # Advance past Week 1's shifted close (Mar 17) and publish an unrelated future holiday
+    # so Week 1's adjustment is materialized with frozen_at while Week 2 remains movable.
+    travel_to(Time.utc(2027, 3, 18, 12, 0, 0)) do
+      apply_skip_dates!(add: [ { skip_on: "2027-05-01", label: "May Holiday" } ])
+    end
+
+    week1_adj = @cohort.cohort_learning_date_adjustments.find_by!(
+      schedule_item_key: CohortLearningDateAdjustment.week_close_key(mod.id, 1)
+    )
+    week2_adj = @cohort.cohort_learning_date_adjustments.find_by!(
+      schedule_item_key: CohortLearningDateAdjustment.week_close_key(mod.id, 2)
+    )
+    assert_predicate week1_adj.frozen_at, :present?
+    assert_nil week2_adj.frozen_at
+
+    projects_title = "Projects · Week 1 submissions due"
+
+    travel_to(Time.utc(2027, 3, 18, 12, 30, 0)) do
+      feed(learner_url)
+      assert_response :ok
+      learner_before = calendar_events
+      feed(staff_url)
+      assert_response :ok
+      staff_before = calendar_events
+      before_copy = {
+        learner: learner_before.index_by { |event| event.fetch("SUMMARY") },
+        staff: staff_before.index_by { |event| event.fetch("SUMMARY") }
+      }
+      assert_equal 4, learner_before.size
+      assert_equal 3, staff_before.size
+      assert_equal "20270317T220000Z", before_copy[:learner].fetch(week1_title).fetch("DTSTART")
+      assert_equal "20270324T220000Z", before_copy[:learner].fetch(week2_title).fetch("DTSTART")
+      assert_equal "20270409T220000Z", before_copy[:learner].fetch(projects_title).fetch("DTSTART")
+      assert_equal "20270317T220000Z", before_copy[:staff].fetch(week1_title).fetch("DTSTART")
+      assert_equal "20270324T220000Z", before_copy[:staff].fetch(week2_title).fetch("DTSTART")
+      assert_equal "20270409T220000Z", before_copy[:staff].fetch(projects_title).fetch("DTSTART")
+    end
+
+    # Make an equivalent private curriculum copy for @cohort.
+    travel_to(Time.utc(2027, 3, 18, 13, 0, 0)) do
+      context = SchoolContext.resolve(user: @admin, selector: @school.slug)
+      result = CurriculumCopyForCohort.new(
+        cohort: @cohort,
+        user: @admin,
+        source_curriculum_id: source_curriculum.id,
+        context: context
+      ).copy!
+      refute result.already_copied
+      assert_not_equal source_curriculum.id, @cohort.reload.curriculum_id
+
+      feed(learner_url)
+      assert_response :ok
+      learner_after = calendar_events
+      assert_equal 4, learner_after.size
+      learner_by_title = learner_after.index_by { |event| event.fetch("SUMMARY") }
+      [ week1_title, week2_title, projects_title, ext_title ].each do |title|
+        assert_equal before_copy[:learner].fetch(title), learner_by_title.fetch(title)
+      end
+
+      feed(staff_url)
+      assert_response :ok
+      staff_after = calendar_events
+      assert_equal 3, staff_after.size
+      staff_by_title = staff_after.index_by { |event| event.fetch("SUMMARY") }
+      [ week1_title, week2_title, projects_title ].each do |title|
+        assert_equal before_copy[:staff].fetch(title), staff_by_title.fetch(title)
+      end
+    end
+
+    # Subsequent holiday shift and direct window edit on the copied cohort update
+    # both entries in place without creating second events.
+    travel_to(Time.utc(2027, 3, 18, 14, 0, 0)) do
+      apply_skip_dates!(cohort_id: @cohort.id, add: [ { skip_on: "2027-03-24", label: "Copied Cohort Shift" } ])
+      copied_projects_mod = @cohort.reload.curriculum.modules.find_by!(name: "Projects")
+      patch "/api/v1/cohorts/#{@cohort.id}/modules/#{copied_projects_mod.id}/submission_windows",
+        params: { submission_windows: [ { week_number: 1, submissions_close_at: "2027-04-12T22:00:00Z" } ] },
+        headers: auth(user: @admin), as: :json
+      assert_response :ok
+
+      feed(learner_url)
+      assert_response :ok
+      learner_edited = calendar_events
+      assert_equal 4, learner_edited.size
+      learner_by_title = learner_edited.index_by { |event| event.fetch("SUMMARY") }
+      assert_equal before_copy[:learner].fetch(week1_title), learner_by_title.fetch(week1_title)
+      assert_equal before_copy[:learner].fetch(week2_title).fetch("UID"), learner_by_title.fetch(week2_title).fetch("UID")
+      assert_equal "20270325T220000Z", learner_by_title.fetch(week2_title).fetch("DTSTART")
+      assert_operator learner_by_title.fetch(week2_title).fetch("SEQUENCE").to_i, :>, before_copy[:learner].fetch(week2_title).fetch("SEQUENCE").to_i
+      assert_equal before_copy[:learner].fetch(projects_title).fetch("UID"), learner_by_title.fetch(projects_title).fetch("UID")
+      assert_equal "20270412T220000Z", learner_by_title.fetch(projects_title).fetch("DTSTART")
+      assert_operator learner_by_title.fetch(projects_title).fetch("SEQUENCE").to_i, :>, before_copy[:learner].fetch(projects_title).fetch("SEQUENCE").to_i
+
+      feed(staff_url)
+      assert_response :ok
+      staff_edited = calendar_events
+      assert_equal 3, staff_edited.size
+      staff_by_title = staff_edited.index_by { |event| event.fetch("SUMMARY") }
+      assert_equal before_copy[:staff].fetch(week1_title), staff_by_title.fetch(week1_title)
+      assert_equal before_copy[:staff].fetch(week2_title).fetch("UID"), staff_by_title.fetch(week2_title).fetch("UID")
+      assert_equal "20270325T220000Z", staff_by_title.fetch(week2_title).fetch("DTSTART")
+      assert_operator staff_by_title.fetch(week2_title).fetch("SEQUENCE").to_i, :>, before_copy[:staff].fetch(week2_title).fetch("SEQUENCE").to_i
+      assert_equal before_copy[:staff].fetch(projects_title).fetch("UID"), staff_by_title.fetch(projects_title).fetch("UID")
+      assert_equal "20270412T220000Z", staff_by_title.fetch(projects_title).fetch("DTSTART")
+      assert_operator staff_by_title.fetch(projects_title).fetch("SEQUENCE").to_i, :>, before_copy[:staff].fetch(projects_title).fetch("SEQUENCE").to_i
+
+      # Peer cohort still on the shared curriculum is untouched by the copied cohort's holiday.
+      feed(peer_staff_url)
+      assert_response :ok
+      peer_events = calendar_events.index_by { |event| event.fetch("SUMMARY") }
+      assert_equal "20270324T220000Z", peer_events.fetch(week2_title).fetch("DTSTART")
+    end
+  end
+
+  test "shifted learner and staff feeds enforce rotation, revocation, calendar switch-off, and account deletion" do
+    @settings.update!(features: { "calendar_subscriptions" => true, "learning_skip_dates" => true })
+    mod = @window.curriculum_module
+    nominal_close = Time.utc(2027, 3, 16, 22, 0, 0)
+    instructor = nil
+    learner_sub = nil
+    staff_sub = nil
+
+    travel_to(Time.utc(2027, 3, 10, 12, 0, 0)) do
+      @cohort.update!(start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 4, 30))
+      CohortModuleSchedule.create!(cohort: @cohort, curriculum_module: mod, start_date: Date.new(2027, 3, 15),
+        school_id: @school.id, curriculum_id: @cohort.curriculum_id)
+      @window.update!(submissions_close_at: nominal_close)
+
+      instructor = teaching_instructor
+      learner_sub = issue(user: @learner)
+      staff_sub = issue(user: instructor, path: teaching_path)
+    end
+
+    travel_to(Time.utc(2027, 3, 10, 13, 0, 0)) do
+      apply_skip_dates!(add: [ { skip_on: "2027-03-15", label: "Holiday" } ])
+
+      feed(learner_sub.fetch("url"))
+      assert_response :ok
+      learner_uid = calendar_events.sole.fetch("UID")
+      assert_equal "20270317T220000Z", calendar_events.sole.fetch("DTSTART")
+
+      feed(staff_sub.fetch("url"))
+      assert_response :ok
+      staff_uid = calendar_events.sole.fetch("UID")
+      assert_equal "20270317T220000Z", calendar_events.sole.fetch("DTSTART")
+
+      # Rotation invalidates the previous bearer and keeps the shifted deadline UID on the new bearer.
+      rotated_learner = mutate(:post, path: "#{MANAGEMENT}/rotate", generation: learner_sub.fetch("generation"))
+      assert_response :created
+      feed(learner_sub.fetch("url"))
+      assert_denial
+      feed(rotated_learner.fetch("url"))
+      assert_response :ok
+      assert_equal learner_uid, calendar_events.sole.fetch("UID")
+      assert_equal "20270317T220000Z", calendar_events.sole.fetch("DTSTART")
+
+      rotated_staff = mutate(:post, path: "#{teaching_path}/rotate", generation: staff_sub.fetch("generation"), user: instructor)
+      assert_response :created
+      feed(staff_sub.fetch("url"))
+      assert_denial
+      feed(rotated_staff.fetch("url"))
+      assert_response :ok
+      assert_equal staff_uid, calendar_events.sole.fetch("UID")
+      assert_equal "20270317T220000Z", calendar_events.sole.fetch("DTSTART")
+
+      # Turning calendar_subscriptions off denies both feeds.
+      @settings.update!(features: { "calendar_subscriptions" => false, "learning_skip_dates" => true })
+      feed(rotated_learner.fetch("url"))
+      assert_denial
+      feed(rotated_staff.fetch("url"))
+      assert_denial
+
+      @settings.update!(features: { "calendar_subscriptions" => true, "learning_skip_dates" => true })
+      feed(rotated_staff.fetch("url"))
+      assert_response :ok
+
+      # Explicit revocation denies the staff feed.
+      mutate(:delete, path: teaching_path, generation: rotated_staff.fetch("generation"), user: instructor)
+      assert_response :ok
+      feed(rotated_staff.fetch("url"))
+      assert_denial
+
+      # Account deletion exclusion denies the learner feed.
+      @learner.data_deletion_requests.create!
+      feed(rotated_learner.fetch("url"))
+      assert_denial
+    end
+  end
+
+  test "learner and staff feeds include holiday-shifted deadlines entering the window and exclude those shifted past it" do
+    travel_to(Time.utc(2027, 3, 10, 12, 0, 0)) do
+      entering_mod = @window.curriculum_module
+      @window.update!(submissions_close_at: 30.days.ago - 12.hours)
+      leaving_mod = @cohort.curriculum.modules.create!(name: "Leaving", school_id: @school.id, total_days: 7)
+      leaving_lesson = leaving_mod.lessons.create!(title: "Leaving exercise", release_day: 0, published: true)
+      leaving_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Work", submission_type: :text_submission)
+      ModuleAssignment.find_or_create_by!(enrollment: @enrollment, curriculum_module: leaving_mod)
+      leaving_window = @cohort.cohort_module_submission_windows.create!(curriculum_module: leaving_mod, week_number: 1,
+        submissions_close_at: 366.days.from_now - 12.hours)
+
+      instructor = teaching_instructor
+      urls = [ issue(user: @learner).fetch("url"), issue(user: instructor, path: teaching_path).fetch("url") ]
+      urls.each do |url|
+        feed(url)
+        assert_response :ok
+        assert_equal [ "Leaving · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+      end
+
+      @cohort.cohort_learning_date_adjustments.create!(
+        school: @school,
+        schedule_item_key: CohortLearningDateAdjustment.week_close_key(entering_mod.id, 1),
+        nominal_value: @window.submissions_close_at.iso8601,
+        effective_value: 29.days.ago.iso8601
+      )
+      @cohort.cohort_learning_date_adjustments.create!(
+        school: @school,
+        schedule_item_key: CohortLearningDateAdjustment.week_close_key(leaving_mod.id, leaving_window.week_number),
+        nominal_value: leaving_window.submissions_close_at.iso8601,
+        effective_value: 367.days.from_now.iso8601
+      )
+
+      urls.each do |url|
+        feed(url)
+        assert_response :ok
+        assert_equal [ "Foundations · Week 1 submissions due" ], calendar_events.pluck("SUMMARY")
+        assert_equal calendar_time(29.days.ago), calendar_events.sole.fetch("DTSTART")
+      end
+    end
+  end
+
   private
+
+  def apply_skip_dates!(cohort_id: nil, add: [], remove_ids: [], confirm_conflicts: true, confirm_shortening: true)
+    context = SchoolContext.resolve(user: @admin, selector: @school.slug)
+    service = LearningSkipDateBatchService.new(context: context, now: Time.current)
+    preview = service.preview(cohort_id: cohort_id, add: add, remove_ids: remove_ids)
+    service.apply!(
+      cohort_id: cohort_id,
+      add: add,
+      remove_ids: remove_ids,
+      fingerprint: preview.fetch(:fingerprint),
+      cutoff_date: preview.fetch(:cutoff_date),
+      confirm_conflicts: confirm_conflicts,
+      confirm_shortening: confirm_shortening,
+      actor: @admin
+    )
+  end
 
   def teaching_path(cohort = @cohort)
     "/api/v1/cohorts/#{cohort.id}/calendar_subscription"
