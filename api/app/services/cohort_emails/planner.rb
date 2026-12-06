@@ -74,20 +74,108 @@ module CohortEmails
           ids = page.filter_map { |entry| entries.occurrence_for(entry, existing)&.id }
           [ ids, work.size > ENTRIES ]
         end
-        return revisit if occurrence_ids.blank?
+        if occurrence_ids.present?
+          ENROLLMENT_PAGES.times do
+            return true if exhausted?(MAX_SECONDS / 2.0)
 
-        ENROLLMENT_PAGES.times do
-          return true if exhausted?(MAX_SECONDS / 2.0)
+            break unless fanout_learners(cohort_id, revision_id, occurrence_ids)
+          end
+          revisit ||= student_work(occurrences(cohort_id, occurrence_ids)).exists?
+          staff_work(occurrences(cohort_id, occurrence_ids)).order(:id).each do |row|
+            return true if exhausted?(MAX_SECONDS / 2.0)
 
-          break unless fanout_learners(cohort_id, revision_id, occurrence_ids)
+            revisit = true if fanout_staff(row, revision_id)
+          end
         end
-        revisit ||= student_work(occurrences(cohort_id, occurrence_ids)).exists?
-        staff_work(occurrences(cohort_id, occurrence_ids)).order(:id).each do |row|
-          return true if exhausted?(MAX_SECONDS / 2.0)
+        revisit ||= revisit_fixed_learners(cohort_id, revision_id)
+        revisit
+      end
 
-          revisit = true if fanout_staff(row, revision_id)
+      def revisit_fixed_learners(cohort_id, revision_id)
+        completed = CohortEmailOccurrence.where(school_id: @school_id, cohort_id:, schedule_revision_id: revision_id,
+          source_kind: "fixed_schedule", state: PlanningEntries::LIVE)
+          .where.not(initial_fanout_completed_at: nil)
+          .where("expires_at IS NULL OR expires_at > ?", @now)
+          .where("message_snapshot #>> '{rules,audience,students}' = 'true'")
+          .order(:id).limit(ENTRIES).to_a
+        return false if completed.empty?
+
+        revisit = false
+        completed.each do |candidate|
+          return true if exhausted?(MAX_SECONDS / 2.0)
+          next if candidate.resolved_separately? || candidate.initial_fanout_last_enrollment_id.zero?
+
+          pending_allowed = candidate.message_snapshot.dig("rules", "audience", "include_pending_students") == true &&
+            candidate.message_snapshot.dig("rules", "category") == "required_logistics"
+          after_id = 0
+          more = false
+          ENROLLMENT_PAGES.times do
+            return true if exhausted?(MAX_SECONDS / 2.0)
+
+            page = newly_eligible_enrollments(candidate, after_id:, pending_allowed:)
+            if page.empty?
+              more = false
+              break
+            end
+
+            inserted = locked(cohort_id, revision_id:, user_ids: page.map(&:last)) do |cohort, revision, audience, users|
+              row = occurrences(cohort.id, [ candidate.id ]).where.not(initial_fanout_completed_at: nil)
+                .lock("FOR NO KEY UPDATE").first
+              next 0 unless row && row.schedule_revision_id == revision.id && !row.resolved_separately?
+
+              approved_at = approval_times(revision, [ row.message_snapshot ])[approval_sequence(revision, row.message_snapshot)]
+              next 0 unless approved_at
+
+              learners = page.filter_map do |enrollment_id, user_id|
+                recipient = audience.learner(user_id)
+                recipient if recipient&.enrollment&.id == enrollment_id
+              end
+              next 0 if learners.empty?
+
+              captures = CohortEmailTriggerEvent.where(school_id: @school_id, cohort_id:, kind: "first_enrollment",
+                recipient_user_id: learners.map { |recipient| recipient.enrollment.user_id }).pluck(:recipient_user_id, :occurred_at).to_h
+              plan_learners(row, cohort, audience, users, learners, approved_at, captures:)
+            end.to_i
+            if page.size < ENROLLMENTS || inserted.zero?
+              more = false
+              break
+            end
+
+            after_id = page.last.first
+            more = true
+          end
+          revisit ||= more
         end
         revisit
+      end
+
+      def newly_eligible_enrollments(occurrence, after_id:, pending_allowed:)
+        planned = CohortEmailRecipientDelivery.where(school_id: @school_id, occurrence_id: occurrence.id)
+          .where.not(recipient_user_id: nil)
+        scope = Enrollment.active(at: @now)
+          .where(school_id: @school_id, cohort_id: occurrence.cohort_id, id: (after_id + 1)..occurrence.initial_fanout_last_enrollment_id)
+          .joins(<<~SQL.squish)
+            INNER JOIN school_memberships ON school_memberships.user_id = enrollments.user_id
+              AND school_memberships.school_id = enrollments.school_id
+            INNER JOIN users ON users.id = enrollments.user_id
+          SQL
+          .merge(SchoolMembership.student)
+          .merge(User.not_archived)
+          .where("BTRIM(users.email) <> ''")
+          .where.not(user_id: planned.select(:recipient_user_id))
+          .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
+        scope = if pending_allowed
+          scope.where(<<~SQL.squish, @now - User::INVITE_LINK_LIFETIME)
+            school_memberships.state = 'active' OR (
+              school_memberships.state = 'pending'
+              AND school_memberships.invitation_sent_at >= school_memberships.updated_at
+              AND school_memberships.invitation_sent_at > ?
+            )
+          SQL
+        else
+          scope.where(school_memberships: { state: "active" })
+        end
+        scope.order(:id).limit(ENROLLMENTS).pluck(:id, :user_id)
       end
 
       def fanout_learners(cohort_id, revision_id, occurrence_ids)
@@ -213,8 +301,11 @@ module CohortEmails
       end
 
       def trigger_effects(entries, trigger, cohort, revision, audience, learner, user, limit: ENTRIES)
+        return [] unless learner
+
         approvals = approval_times(revision, entries)
         versions = templates(entries)
+        welcome_at = welcome_eligible_at(trigger, audience.membership(user.id)) if trigger.kind == "first_enrollment" && !learner.pending
         entries.lazy.filter_map do |entry|
           next unless audience.for_entry(entry, [ learner ], template: versions[entry.fetch("template_version_id")]).any?
 
@@ -222,10 +313,26 @@ module CohortEmails
           approved_at = approvals[sequence]
           next unless approved_at
 
-          timing = EnrollmentPolicy.new(entry, cohort:, now: @now).timing(user:, learner: true, joined_at: trigger.occurred_at,
+          joined_at = entry["target_date"] ? trigger.occurred_at : (welcome_at || trigger.occurred_at)
+          timing = EnrollmentPolicy.new(entry, cohort:, now: @now).timing(user:, learner: true, joined_at:,
             approved_at:, catch_up: trigger.capture_seq >= sequence, pending: learner.pending)
           [ entry, timing ] if timing
         end.first(limit)
+      end
+
+      def welcome_eligible_at(trigger, membership)
+        return trigger.occurred_at unless membership&.active?
+
+        activated_at = SchoolAuditEvent.where(
+          school_id: @school_id,
+          subject_type: "SchoolMembership",
+          subject_id: membership.id,
+          action: %w[invite.redeemed membership.state_changed]
+        ).where("changeset -> 'state' = ?::jsonb", '["pending","active"]')
+          .where("created_at >= ?", trigger.occurred_at)
+          .order(:created_at, :id)
+          .pick(:created_at)
+        [ trigger.occurred_at, activated_at ].compact.max
       end
 
       def write_trigger_page(scope, trigger, entries, effects, user)
@@ -267,7 +374,7 @@ module CohortEmails
       end
 
       def insert_deliveries(occurrence, deliveries)
-        return if deliveries.empty?
+        return 0 if deliveries.empty?
 
         identity = { school_id: @school_id, occurrence_id: occurrence.id }
         keys = deliveries.to_h { |user, _| [ user.id, recipient_keys(user) ] }
@@ -282,6 +389,7 @@ module CohortEmails
             state: "planned")
         end
         CohortEmailRecipientDelivery.insert_all(rows, returning: false) if rows.any?
+        rows.size
       end
 
       def locked(cohort_id, revision_id: nil, user_ids: [])

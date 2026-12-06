@@ -13,7 +13,7 @@ class CohortEmailEnrollmentCaptureTest < ActionDispatch::IntegrationTest
     @threads = []
     @prefix = "email-enrollment-#{SecureRandom.hex(4)}"
     @env = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", KEY_ENV)
-    CsgSchoolBootstrap.new(apply: true).run
+    @created_csg = School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: School::CSG_TIME_ZONE) unless School.csg
     @schools = %w[east west].map { |side| School.create!(slug: "#{@prefix}-#{side}", name: side.capitalize, time_zone: "UTC") }
     ENV["ACTIVE_SCHOOL_SLUGS"] = @schools.map(&:slug).join(",")
     ENV[KEY_ENV] = { current: "test", keys: { test: "ab" * 32 } }.to_json
@@ -37,6 +37,10 @@ class CohortEmailEnrollmentCaptureTest < ActionDispatch::IntegrationTest
     SchoolSetting.where(school_id: ids).delete_all
     School.where(id: ids).delete_all
     delete_test_users(User.where("email LIKE ?", "#{@prefix}-%@example.test").to_a)
+    if @created_csg
+      SchoolAuditEvent.where(school_id: @created_csg.id).delete_all
+      @created_csg.delete
+    end
     %w[ACTIVE_SCHOOL_SLUGS].push(KEY_ENV).each { |key| ENV[key] = @env[key] } if @env
   end
 

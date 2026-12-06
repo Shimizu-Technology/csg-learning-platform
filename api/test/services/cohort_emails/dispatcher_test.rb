@@ -979,6 +979,66 @@ module CohortEmails
       assert_equal 0, charges
     end
 
+    test "pending pre-start delivery is excluded if school-local midnight crosses cohort start before final authorization" do
+      @cohort.update!(start_date: Date.new(2027, 3, 16))
+      @now = Time.utc(2027, 3, 15, 23, 59, 59)
+      pre_start = create_occurrence("pre-start-midnight", target_date: Date.new(2027, 3, 15),
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+
+      pending_delivery, pending_member = plan(pre_start, 2)
+      pending_member.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
+      # Saved cutoff is after cohort start and send window is open across UTC midnight (e.g. Guam daytime).
+      pending_delivery.update!(resolved_cutoff_at: Time.utc(2027, 3, 18, 0),
+        dispatch_timing: { "send_zone" => "Pacific/Guam", "local_target_date" => "2027-03-16",
+          "first_eligible_utc_at" => @now.iso8601,
+          "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
+
+      # Cross midnight right after prepare reads the clock (before DeliveryAttempt's final auth clock read).
+      reads = 0
+      advancing_clock = lambda do
+        reads += 1
+        # MaintenancePass (1) + DueWorkSelector claim (1) + DeliveryAttempt claim (1) + Dispatcher#prepare (1) = 4 reads before midnight.
+        reads <= 4 ? Time.utc(2027, 3, 15, 23, 59, 59) : Time.utc(2027, 3, 16, 0, 0, 1)
+      end
+      dispatcher = Dispatcher.new(transport: @transport, clock: advancing_clock,
+        monotonic: -> { @elapsed }, sleeper: ->(seconds) { @elapsed += seconds })
+
+      receipts = dispatcher.call(school_id: @school.id)
+      assert_empty receipts
+      assert_equal [ "skipped", "not_eligible_for_email" ], pending_delivery.reload.values_at(:state, :reason_code)
+      assert_equal 0, charges
+    end
+
+    test "pending pre-start delivery rolls back budget charge and is excluded if midnight crosses during admission" do
+      @cohort.update!(start_date: Date.new(2027, 3, 16))
+      @now = Time.utc(2027, 3, 15, 23, 59, 59)
+      pre_start = create_occurrence("pre-start-admit-midnight", target_date: Date.new(2027, 3, 15),
+        "audience" => { "staff" => false, "students" => true, "include_pending_students" => true })
+      @delivery.update!(state: "skipped")
+
+      pending_delivery, pending_member = plan(pre_start, 2)
+      pending_member.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
+      pending_delivery.update!(resolved_cutoff_at: Time.utc(2027, 3, 18, 0),
+        dispatch_timing: { "send_zone" => "Pacific/Guam", "local_target_date" => "2027-03-16",
+          "first_eligible_utc_at" => @now.iso8601,
+          "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
+
+      # Cross midnight right after DeliveryAttempt's post-prepare clock read (during admit, read #6).
+      reads = 0
+      advancing_clock = lambda do
+        reads += 1
+        reads <= 5 ? Time.utc(2027, 3, 15, 23, 59, 59) : Time.utc(2027, 3, 16, 0, 0, 1)
+      end
+      dispatcher = Dispatcher.new(transport: @transport, clock: advancing_clock,
+        monotonic: -> { @elapsed }, sleeper: ->(seconds) { @elapsed += seconds })
+
+      receipts = dispatcher.call(school_id: @school.id)
+      assert_empty receipts
+      assert_equal [ "skipped", "not_eligible_for_email" ], pending_delivery.reload.values_at(:state, :reason_code)
+      assert_equal 0, charges
+    end
+
     private
 
     def response(status, body = "", headers = "")

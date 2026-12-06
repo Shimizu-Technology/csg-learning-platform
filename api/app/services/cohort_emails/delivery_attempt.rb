@@ -142,6 +142,10 @@ module CohortEmails
         finish(delivery, now, reason)
         return
       end
+      if pending_past_start?(delivery, locks, now)
+        settle_excluded(delivery, now)
+        return
+      end
       return unless window_open?(delivery, now, quiet_window)
 
       raise ActiveRecord::Rollback unless pass_time?(remaining)
@@ -156,6 +160,7 @@ module CohortEmails
           raise ActiveRecord::Rollback unless pass_time?(remaining)
 
           if admitted && (elapsed_deadline(delivery, now) ||
+            pending_past_start?(delivery, locks, now) ||
             !WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:))
             raise ActiveRecord::Rollback
           end
@@ -165,6 +170,10 @@ module CohortEmails
         return unless admitted
         if (reason = elapsed_deadline(delivery, now))
           finish(delivery, now, reason)
+          return
+        end
+        if pending_past_start?(delivery, locks, now)
+          settle_excluded(delivery, now)
           return
         end
         return unless window_open?(delivery, now, quiet_window)
@@ -330,6 +339,18 @@ module CohortEmails
 
     def excluded?(delivery)
       DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id)
+    end
+
+    def pending_past_start?(delivery, locks, now)
+      cohort = locks.cohort
+      return false unless cohort.start_date
+
+      user = locks.users.find { |record| record.id == delivery.recipient_user_id }
+      membership = locks.memberships.find { |record| record.user_id == delivery.recipient_user_id }
+      return false unless membership&.student? && (membership.pending? || user&.invite_pending?)
+
+      zone = SchoolContext.enabled? ? locks.school.time_zone : LearningCalendar.time_zone(school_id: nil)
+      now.in_time_zone(zone).to_date >= cohort.start_date
     end
   end
 end

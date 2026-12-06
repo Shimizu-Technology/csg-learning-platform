@@ -9,6 +9,10 @@ module CohortEmails
       (@learners ||= learners_by_user_id)[user_id]
     end
 
+    def membership(user_id)
+      @memberships[user_id]
+    end
+
     def awaiting_invitation?(user_id)
       member = @memberships[user_id]
       return false unless member&.student? && member.pending? && eligible_user?(user_id)

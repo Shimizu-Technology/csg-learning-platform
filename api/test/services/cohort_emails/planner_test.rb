@@ -451,6 +451,134 @@ module CohortEmails
       assert_equal Time.utc(2027, 3, 18), delivery.resolved_cutoff_at
     end
 
+    test "preapproval and switch-on staged enrollments receive ordinary pre-start mail once invited before send" do
+      preapproval = learner(state: :pending)
+      preapproval_member = SchoolMembership.find_by!(school: @school, user: preapproval)
+      preapproval_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      capture_for(preapproval)
+
+      existing_no_trigger = learner(state: :pending)
+      existing_member = SchoolMembership.find_by!(school: @school, user: existing_no_trigger)
+      existing_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      enroll(existing_no_trigger, at: @now - 2.days)
+
+      preapproval_accept = learner(state: :pending)
+      accept_member = SchoolMembership.find_by!(school: @school, user: preapproval_accept)
+      accept_member.update_columns(updated_at: @now - 2.days, invitation_sent_at: nil)
+      capture_for(preapproval_accept)
+
+      pre_start = fixed_entry("pre-start-ordinary", date: @now.to_date + 1, cutoff: @now.to_date + 4, pending: true)
+      default_off = fixed_entry("ordinary-active-only", date: @now.to_date + 1, cutoff: @now.to_date + 2, pending: false)
+      past_catchup = fixed_entry("past-catchup", date: @now.to_date - 1, cutoff: @now.to_date + 2, policy: "catch_up", pending: false)
+      approve([ event_entry, pre_start, default_off, past_catchup ], approved_at: @now)
+
+      result = run_planner
+      refute result.fetch(:backlog_remaining)
+      assert_empty deliveries
+      assert occurrences.where(sequence_entry_key: %w[pre-start-ordinary ordinary-active-only]).all?(&:initial_fanout_completed_at)
+
+      # School sends invitations and one learner accepts before the ordinary future send.
+      @now += 2.hours
+      preapproval_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+      existing_member.update_columns(updated_at: @now - 1.minute, invitation_sent_at: @now)
+      preapproval_accept.update!(clerk_id: "accepted-#{preapproval_accept.id}")
+      SchoolAuditLedger.redeeming(preapproval_accept) { accept_member.update!(state: :active) }
+
+      result = run_planner
+      refute result.fetch(:backlog_remaining)
+      planned_by_entry = deliveries.includes(:occurrence).group_by { |d| d.occurrence.sequence_entry_key }
+        .transform_values { |rows| rows.map(&:recipient_user_id).sort }
+
+      assert_equal [ preapproval.id, existing_no_trigger.id, preapproval_accept.id ].sort, planned_by_entry["pre-start-ordinary"]
+      assert_equal [ preapproval_accept.id ], planned_by_entry["ordinary-active-only"]
+      # Approval fences still block old welcomes and past-nominal catch-up for preapproval / pre-switch learners.
+      assert_nil planned_by_entry["welcome"]
+      assert_nil planned_by_entry["past-catchup"]
+
+      # Repeated planning does not duplicate or livelock.
+      refute run_planner.fetch(:backlog_remaining)
+      assert_equal 4, deliveries.count
+    end
+
+    test "pending first-enrollment welcome starts its first_eligible_day window at acceptance without re-dating active learners or preference edits" do
+      approve([ event_entry ], approved_at: @now - 1.day)
+
+      pending_user = learner(state: :pending)
+      pending_member = SchoolMembership.find_by!(school: @school, user: pending_user)
+      pending_member.update_columns(updated_at: @now, invitation_sent_at: @now)
+      active_user = learner(state: :active)
+      active_member = SchoolMembership.find_by!(school: @school, user: active_user)
+
+      pending_trigger = active_trigger = nil
+      travel_to(@now) do
+        pending_trigger = capture_for(pending_user)
+        active_trigger = capture_for(active_user)
+      end
+
+      # On Monday, pending user cannot receive welcome; trigger stays pending.
+      travel_to(@now) { run_planner }
+      assert_equal [ active_user.id ], deliveries.pluck(:recipient_user_id)
+      refute pending_trigger.reload.planned?
+
+      # Next day (Tuesday, past Monday midnight), pending user accepts invitation.
+      tuesday = @now + 1.day
+      travel_to(tuesday) do
+        pending_user.update!(clerk_id: "accepted-#{pending_user.id}")
+        SchoolAuditLedger.redeeming(pending_user) { pending_member.update!(state: :active) }
+        @now = tuesday
+        run_planner
+      end
+
+      assert pending_trigger.reload.planned?
+      welcome = deliveries.find_by!(recipient_user_id: pending_user.id)
+      assert_equal "entry:welcome:trigger:#{pending_trigger.id}", welcome.occurrence.occurrence_key
+      assert_equal Time.utc(2027, 3, 16, 10), welcome.next_eligible_at
+      assert_equal Time.utc(2027, 3, 17, 0), welcome.resolved_cutoff_at
+
+      # Repeated planning inserts at most one delivery.
+      travel_to(tuesday + 1.hour) do
+        @now = tuesday + 1.hour
+        run_planner
+      end
+      assert_equal 1, deliveries.where(recipient_user_id: pending_user.id).count
+
+      # Already-active learner whose trigger was missed past Monday midnight is NOT re-dated to Tuesday.
+      missed_active = learner(state: :active)
+      missed_trigger = nil
+      travel_to(Time.utc(2027, 3, 15, 10)) do
+        @now = Time.utc(2027, 3, 15, 10)
+        missed_trigger = capture_for(missed_active)
+      end
+      travel_to(tuesday) do
+        @now = tuesday
+        run_planner
+      end
+      assert missed_trigger.reload.planned?
+      refute deliveries.exists?(recipient_user_id: missed_active.id)
+
+      # Later membership preference edit after Tuesday midnight does NOT reset acceptance clock.
+      late_pref_user = learner(state: :pending)
+      late_pref_member = SchoolMembership.find_by!(school: @school, user: late_pref_user)
+      late_pref_member.update_columns(updated_at: Time.utc(2027, 3, 15, 10), invitation_sent_at: Time.utc(2027, 3, 15, 10))
+      late_pref_trigger = nil
+      travel_to(Time.utc(2027, 3, 15, 10)) do
+        @now = Time.utc(2027, 3, 15, 10)
+        late_pref_trigger = capture_for(late_pref_user)
+      end
+      travel_to(tuesday) do
+        late_pref_user.update!(clerk_id: "accepted-#{late_pref_user.id}")
+        SchoolAuditLedger.redeeming(late_pref_user) { late_pref_member.update!(state: :active) }
+      end
+      wednesday = tuesday + 1.day
+      travel_to(wednesday) do
+        late_pref_member.update!(optional_cohort_email_enabled: false)
+        @now = wednesday
+        run_planner
+      end
+      assert late_pref_trigger.reload.planned?
+      refute deliveries.exists?(recipient_user_id: late_pref_user.id)
+    end
+
     private
 
     def learner(state: :active, zone: "UTC")
