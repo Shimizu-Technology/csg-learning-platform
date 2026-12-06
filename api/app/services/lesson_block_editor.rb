@@ -352,6 +352,16 @@ class LessonBlockEditor
 
       block.submission_type = type
     end
+    if payload.key?(:study_helper_setting)
+      setting = payload[:study_helper_setting]
+      if setting.nil? || setting == ""
+        block.study_helper_setting = :not_set
+      elsif ContentBlock.study_helper_settings.key?(setting.to_s)
+        block.study_helper_setting = setting.to_s
+      else
+        raise Invalid.new("study_helper_setting must be one of #{ContentBlock.study_helper_settings.keys.join(', ')}")
+      end
+    end
     block.submission_config = payload[:submission_config].to_h if payload.key?(:submission_config)
     if payload.key?(:rubric_id)
       rubric_id = payload[:rubric_id].presence

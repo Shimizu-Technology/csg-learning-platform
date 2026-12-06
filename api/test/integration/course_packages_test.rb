@@ -248,6 +248,28 @@ class CoursePackagesTest < ActionDispatch::IntegrationTest
     assert JSON.parse(response.body).dig("import", "curriculum_id").present?
   end
 
+  test "preview response matches OpenAPI contract when reporting skipped study_helper changes" do
+    pkg = @package.deep_dup
+    pkg["modules"][0]["lessons"][1]["blocks"][0]["study_helper"] = "no_ai_help"
+    as_user(@admin) { post "/api/v1/course_packages", params: { package: pkg }, headers: auth_headers, as: :json }
+    assert_response :created
+
+    revised = pkg.deep_dup
+    revised["revision"] = "2026-10-05"
+    revised["modules"][0]["lessons"][1]["blocks"][0]["study_helper"] = "hints_on"
+    as_user(@admin) { post "/api/v1/course_packages/preview", params: { package: revised }, headers: auth_headers, as: :json }
+    assert_response :success
+    body = response.parsed_body
+    assert_equal [ {
+      "lesson_key" => "exercise-1",
+      "lesson_title" => "E1",
+      "block_key" => "answer",
+      "block_title" => "answer",
+      "current" => "no_ai_help",
+      "requested" => "hints_on"
+    } ], body.dig("preview", "skipped_study_helper_changes")
+  end
+
   private
 
 

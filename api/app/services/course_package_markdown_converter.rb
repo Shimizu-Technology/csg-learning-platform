@@ -70,17 +70,19 @@ class CoursePackageMarkdownConverter
   MODULE_KEYS = %w[key title description total_days schedule_days module_type].freeze
   LESSON_KEYS = %w[
     key title lesson_type release_day required blocks
-    block_key block_type block_title filename submission_type rubric solution solution_file video_segments
+    block_key block_type block_title filename submission_type study_helper rubric solution solution_file video_segments
   ].freeze
   SINGLE_BLOCK_SHORTCUT_KEYS = %w[
-    block_key block_type block_title filename submission_type rubric solution solution_file video_segments
+    block_key block_type block_title filename submission_type study_helper rubric solution solution_file video_segments
   ].freeze
   BLOCK_KEYS = %w[
-    key block_type type title body solution solution_file filename submission_type rubric video_segments
+    key block_type type title body solution solution_file filename submission_type study_helper rubric video_segments
   ].freeze
   RUBRIC_KEYS = %w[title description criteria].freeze
   CRITERION_KEYS = %w[title description].freeze
   MEDIA_BLOCK_TYPES = %w[video recording].freeze
+  EXERCISE_BLOCK_TYPES = %w[exercise code_challenge].freeze
+  STUDY_HELPER_SETTINGS = %w[not_set hints_on no_ai_help].freeze
   ALLOWED_VIDEO_KEYS = %w[video_segments].freeze
   VIDEO_SEGMENT_KEYS = %w[label start_seconds end_seconds required].freeze
   MAX_VIDEO_SEGMENTS = 40
@@ -471,6 +473,7 @@ class CoursePackageMarkdownConverter
     attrs["title"] = frontmatter["block_title"] if frontmatter.key?("block_title")
     attrs["filename"] = frontmatter["filename"] if frontmatter.key?("filename")
     attrs["submission_type"] = frontmatter["submission_type"] if frontmatter.key?("submission_type")
+    attrs["study_helper"] = frontmatter["study_helper"] if frontmatter.key?("study_helper")
     attrs["rubric"] = frontmatter["rubric"] if frontmatter.key?("rubric")
     attrs["solution"] = frontmatter["solution"] if frontmatter.key?("solution")
     attrs["solution_file"] = frontmatter["solution_file"] if frontmatter.key?("solution_file")
@@ -630,6 +633,12 @@ class CoursePackageMarkdownConverter
     else
       "manual_complete"
     end
+    study_helper = if attrs.key?("study_helper")
+      unless EXERCISE_BLOCK_TYPES.include?(block_type)
+        fail_at!("study_helper is only allowed on exercise or code_challenge blocks", path: path, line: line)
+      end
+      validate_enum!(attrs["study_helper"], STUDY_HELPER_SETTINGS, "study_helper", path: path, line: line)
+    end
 
     if attrs.key?("body") && !inline_body.nil? && !inline_body.strip.empty?
       fail_at!("Block '#{key}' cannot specify both frontmatter 'body' and Markdown body content", path: path, line: line)
@@ -678,6 +687,7 @@ class CoursePackageMarkdownConverter
     result["solution"] = solution unless solution.nil?
     result["filename"] = filename unless filename.nil?
     result["submission_type"] = submission_type
+    result["study_helper"] = study_helper unless study_helper.nil?
     result["rubric"] = rubric unless rubric.nil?
     result["video_segments"] = video_segments unless video_segments.nil?
     result

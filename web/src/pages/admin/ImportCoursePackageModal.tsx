@@ -4,6 +4,7 @@ import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { RecordLink } from '../../components/shared/RecordLink'
 import { api } from '../../lib/api'
+import { studyHelperSettingLabel } from './lessonEditor/studyHelperSetting'
 
 type Preview = NonNullable<Awaited<ReturnType<typeof api.previewCoursePackage>>['data']>['preview']
 
@@ -89,6 +90,18 @@ export function ImportCoursePackageModal({ onClose, onImported }: { onClose: () 
               <li className="rounded-xl border border-line bg-surface-raised px-3 py-2"><span className="block text-lg font-semibold tabular-nums text-ink">{preview.blocks}</span> content blocks</li>
             </ul>
             <p className="mt-3 text-sm text-ink-secondary">{preview.unchanged ? `This exact package is already imported. Current status: ${preview.status}${preview.assigned ? ', assigned to a cohort' : ', unassigned'}.` : preview.existing_curriculum_id ? 'This revises the unassigned draft previously imported from this package.' : 'A new, unassigned draft will be created.'}</p>
+            {preview.skipped_study_helper_changes.length > 0 && (
+              <div className="mt-3 rounded-xl border border-warning-line bg-warning-soft px-3 py-2.5 text-sm text-warning-ink" data-skipped-study-helper="">
+                <p className="font-semibold">Some AI study helper settings won't change:</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs leading-5">
+                  {preview.skipped_study_helper_changes.map((item) => (
+                    <li key={`${item.lesson_key}:${item.block_key}`}>
+                      <span className="font-semibold">{item.lesson_title} · {item.block_title}</span>: stays {studyHelperSettingLabel(item.current)} (package requested {studyHelperSettingLabel(item.requested)})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {preview.curriculum && <div className="mt-3 border-t border-line pt-3 text-sm text-ink-secondary" data-package-where-used="">
               <p>Imported as <RecordLink record={{ type: 'curriculum', id: preview.curriculum.id }} variant="inline" peek={false}>{preview.curriculum.name}</RecordLink>{preview.curriculum.revision ? `, revision ${preview.curriculum.revision}` : ''}.</p>
               {preview.cohorts.length > 0 ? <>

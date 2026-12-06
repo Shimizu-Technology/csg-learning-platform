@@ -162,6 +162,28 @@ describe('block lesson draft', () => {
     expect(restored.alignments[0].block_key).toBe(restored.blocks[3].key)
     expect(restored.blocks[0].key).toBe(draft.blocks[0].key)
   })
+
+  it('defaults study_helper_setting to not_set and sends it only for exercise and code_challenge blocks', () => {
+    const draft = draftFromLesson({
+      ...lesson,
+      content_blocks: [
+        block(10, 'text'),
+        block(12, 'exercise', { study_helper_setting: 'hints_on' }),
+        block(13, 'code_challenge'),
+        block(14, 'checkpoint'),
+      ],
+    } as unknown as LessonDetail)
+
+    expect(draft.blocks.map((item) => item.study_helper_setting)).toEqual(['not_set', 'hints_on', 'not_set', 'not_set'])
+    expect(newBlock('exercise').study_helper_setting).toBe('not_set')
+    expect(duplicateBlock(draft.blocks[1]).study_helper_setting).toBe('hints_on')
+
+    const payload = draftPayload(draft, { baseUpdatedAt: lesson.updated_at, baseline: baselineFor(draft) })
+    expect(payload.blocks[0]).not.toHaveProperty('study_helper_setting')
+    expect(payload.blocks[1].study_helper_setting).toBe('hints_on')
+    expect(payload.blocks[2].study_helper_setting).toBe('not_set')
+    expect(payload.blocks[3]).not.toHaveProperty('study_helper_setting')
+  })
 })
 
 it('resolves actual video placements without changing inline, fenced, or HTML code', () => {

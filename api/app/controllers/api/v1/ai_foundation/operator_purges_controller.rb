@@ -17,8 +17,15 @@ module Api
             return render json: { error: "user_id must be a positive integer" }, status: :unprocessable_entity
           end
 
-          feature_key = scalar_param(:feature_key)
-          feature_key = parse_feature_key!(feature_key) if feature_key.present?
+          feature_key = nil
+          if params.key?(:feature_key) && !params[:feature_key].nil?
+            raw_feature_key = params[:feature_key]
+            unless raw_feature_key.is_a?(String) && Ai::Features.valid?(raw_feature_key.strip)
+              return render json: { error: "Invalid feature_key." }, status: :unprocessable_entity
+            end
+
+            feature_key = parse_feature_key!(raw_feature_key.strip)
+          end
 
           result = Ai::OperatorPurger.new.call(
             school: current_school,

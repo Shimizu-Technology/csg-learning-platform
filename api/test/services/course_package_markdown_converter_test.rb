@@ -2519,6 +2519,58 @@ class CoursePackageMarkdownConverterTest < ActiveSupport::TestCase
     end
   end
 
+  test "supports study_helper on exercise and code_challenge blocks and rejects it on other block types" do
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-single.md", <<~MD)
+        ---
+        key: single-ex
+        title: Single Exercise
+        lesson_type: exercise
+        release_day: 0
+        required: true
+        study_helper: hints_on
+        ---
+        Solve the exercise.
+      MD
+      write_repo_file(dir, "modules/01-core/02-multi.md", <<~MD)
+        ---
+        key: multi-ex
+        title: Multi Block
+        lesson_type: exercise
+        release_day: 0
+        required: true
+        ---
+        <!-- block key=challenge type=code_challenge study_helper=no_ai_help -->
+        No AI on this challenge.
+      MD
+
+      package = CoursePackageMarkdownConverter.new(dir).call
+      lessons = package.dig("modules", 0, "lessons")
+      assert_equal "hints_on", lessons[0].dig("blocks", 0, "study_helper")
+      assert_equal "no_ai_help", lessons[1].dig("blocks", 0, "study_helper")
+      assert_equal 2, CoursePackageImporter.new(package).preview[:lessons]
+    end
+
+    Dir.mktmpdir do |dir|
+      write_minimal_course(dir)
+      write_repo_file(dir, "modules/01-core/01-checkpoint.md", <<~MD)
+        ---
+        key: check
+        title: Checkpoint
+        lesson_type: checkpoint
+        release_day: 0
+        required: true
+        study_helper: no_ai_help
+        ---
+        Check your knowledge.
+      MD
+
+      error = assert_raises(CoursePackageMarkdownConverter::Error) { CoursePackageMarkdownConverter.new(dir).call }
+      assert_includes error.message, "study_helper is only allowed on exercise or code_challenge blocks"
+    end
+  end
+
   def write_minimal_course(dir, schedule_days: "daily", total_days: 7)
     write_repo_file(dir, "course.yml", <<~YAML)
       key: sample-course

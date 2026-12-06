@@ -7,11 +7,13 @@ module Ai
   #   2. Deletes ai_learner_exclusions for (school_id, target_user_id) while
   #      leaving other schools' exclusions untouched.
   #   3. Scrubs personal fields (requester_user_id, subject_user_id, cohort_id,
-  #      dedupe_key, fingerprint) on unsettled ai_dispatch_claims at that school
-  #      without deleting the claims or changing ai_spend_ledgers.held_microdollars.
-  #   4. Scrubs/de-identifies finalized ai_dispatch_claims and ai_audit_events
-  #      referencing target_user_id at that school, and nulls staff attribution
-  #      (set_by_user_id / cleared_by_user_id) on other users' exclusions at that school.
+  #      dedupe_key, fingerprint, reconciliation_note) on unsettled ai_dispatch_claims
+  #      at that school without deleting the claims or changing
+  #      ai_spend_ledgers.held_microdollars.
+  #   4. Scrubs/de-identifies finalized ai_dispatch_claims (including
+  #      reconciliation_note) and ai_audit_events referencing target_user_id at
+  #      that school, and nulls staff attribution (set_by_user_id /
+  #      cleared_by_user_id) on other users' exclusions at that school.
   #   5. Writes one minimized operator_purge ai_audit_events row with actor_user_id,
   #      subject_user_id: nil, and structured aggregate counts only (zero user PII).
   class OperatorPurger
@@ -229,7 +231,8 @@ module Ai
       return 0 if claims.empty?
 
       claims.each do |claim|
-        updates = { updated_at: now }
+        # Clearing reconciliation_note also scrubs notes written by the purged operator when they acted as reconciler (reconciled_by_user_id).
+        updates = { updated_at: now, reconciliation_note: nil }
         if claim.requester_user_id == user_id || claim.subject_user_id == user_id
           updates[:requester_user_id] = nil
           updates[:subject_user_id] = nil

@@ -111,4 +111,70 @@ class ContentBlockTest < ActiveSupport::TestCase
     assert_equal "your exercise", block.display_title
     assert_equal "Exercise", block.display_title(fallback: "Exercise")
   end
+
+  test "study_helper_setting defaults to not_set and is allowed only on exercise and code_challenge blocks" do
+    %i[exercise code_challenge].each do |kind|
+      block = @lesson.content_blocks.create!(block_type: kind, position: 0)
+      assert_equal "not_set", block.study_helper_setting
+      assert block.study_helper_setting_not_set?
+
+      block.update!(study_helper_setting: :hints_on)
+      assert_equal "hints_on", block.reload.study_helper_setting
+
+      block.update!(study_helper_setting: :no_ai_help)
+      assert_equal "no_ai_help", block.reload.study_helper_setting
+    end
+
+    %i[checkpoint text video recording].each do |kind|
+      block = @lesson.content_blocks.build(block_type: kind, position: 0, study_helper_setting: :hints_on)
+      refute block.valid?, "Expected #{kind} with hints_on to be invalid"
+      assert_includes block.errors[:study_helper_setting], "is only available for exercise and code challenge blocks"
+
+      saved = @lesson.content_blocks.create!(block_type: kind, position: 1)
+      assert_equal "not_set", saved.study_helper_setting
+      assert_raises(ActiveRecord::StatementInvalid) do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          ContentBlock.where(id: saved.id).update_all(study_helper_setting: 1)
+        end
+      end
+    end
+
+    exercise = @lesson.content_blocks.create!(block_type: :exercise, position: 2)
+    assert_raises(ActiveRecord::StatementInvalid) do
+      ActiveRecord::Base.transaction(requires_new: true) do
+        ContentBlock.where(id: exercise.id).update_all(study_helper_setting: 9)
+      end
+    end
+  end
+
+  test "changing study_helper_setting audits once per change and resets cleanly when block_type becomes non-exercise" do
+    school = School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    actor = User.create!(clerk_id: "cb_audit_actor_#{SecureRandom.hex(4)}", email: "cb-audit@example.test", role: :admin)
+    SchoolAuditEvent.delete_all
+
+    block = SchoolAuditLedger::Current.set(actor: actor) do
+      @lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Loop practice")
+    end
+    assert_empty SchoolAuditEvent.where(action: "study_helper.block_setting_changed")
+
+    SchoolAuditLedger::Current.set(actor: actor) do
+      block.update!(study_helper_setting: :hints_on)
+      block.update!(title: "Loop practice updated")
+      block.update!(study_helper_setting: :no_ai_help)
+      block.update!(block_type: :checkpoint)
+    end
+
+    events = SchoolAuditEvent.where(action: "study_helper.block_setting_changed", subject_id: block.id).order(:id).to_a
+    assert_equal 3, events.size
+    assert_equal [ school.id ] * 3, events.map(&:school_id)
+    assert_equal [ actor.id ] * 3, events.map(&:actor_id)
+    assert_equal [ "ContentBlock" ] * 3, events.map(&:subject_type)
+    assert_equal [
+      { "study_helper_setting" => %w[not_set hints_on] },
+      { "study_helper_setting" => %w[hints_on no_ai_help] },
+      { "study_helper_setting" => %w[no_ai_help not_set] }
+    ], events.map(&:changeset)
+    assert_equal({ "lesson_id" => @lesson.id, "curriculum_id" => @lesson.curriculum_module.curriculum_id }, events.first.details)
+    assert_equal "not_set", block.reload.study_helper_setting
+  end
 end

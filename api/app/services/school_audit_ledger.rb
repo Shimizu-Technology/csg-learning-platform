@@ -220,6 +220,36 @@ module SchoolAuditLedger
     write(rows.map { |action, changes| build_row(school_id, action, "Cohort", cohort.id, changes, {}) })
   end
 
+  def content_block_study_helper_setting_saved(block)
+    return unless block.saved_change_to_study_helper_setting?
+
+    before, after = block.saved_change_to_study_helper_setting
+    from = normalize_study_helper_setting(before)
+    to = normalize_study_helper_setting(after)
+    return if from == to || !ledger_available?
+
+    school_id = block[:school_id] || (block.lesson&.school_id if block.lesson_id) || (existing_csg_id unless SchoolContext.enabled?)
+    return unless school_id
+
+    curriculum_id = block[:curriculum_id] || (block.lesson&.curriculum_id if block.lesson_id) || (block.lesson&.curriculum_module&.curriculum_id if block.lesson_id)
+    details = { "lesson_id" => block.lesson_id, "curriculum_id" => curriculum_id }.compact
+    record!(
+      school_id: school_id,
+      action: "study_helper.block_setting_changed",
+      subject_type: "ContentBlock",
+      subject_id: block.id,
+      changeset: { "study_helper_setting" => [ from, to ] },
+      details: details
+    )
+  end
+
+  def normalize_study_helper_setting(value)
+    return "not_set" if value.nil?
+    return ContentBlock.study_helper_settings.key(value) || "not_set" if value.is_a?(Integer)
+
+    value.to_s
+  end
+
   def attendance_changes(change, keys)
     before, after = change || []
     keys.each_with_object({}) do |key, changed|

@@ -575,3 +575,23 @@ web/src/types/api.generated.ts:
   count: 3
   signature: 642c2777e602cb4635ef37aed265b3e9252d2c094a305e72fe887a338060b55a
   reason: Generated API documentation names the deployment compatibility default.
+api/test/services/ai/study_helper_client_settings_test.rb:
+  count: 1
+  signature: 621b3d446af1d6a3be7ceb92d33c8307da786469195f6d65eb9a4f016ae6b12a
+  reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/integration/lesson_block_editor_test.rb:
+  count: 1
+  signature: 112cbb649d2deb4f9bf02be3427e1096e0e8af828809fc1e4c9d17bca93951c8
+  reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/models/content_block_test.rb:
+  count: 1
+  signature: 7c17f6494093901f343c9b5acb4dfbdc96b8789ce42ab352e31fe65e6125adee
+  reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/services/course_package_importer_test.rb:
+  count: 1
+  signature: 112cbb649d2deb4f9bf02be3427e1096e0e8af828809fc1e4c9d17bca93951c8
+  reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/services/curriculum_copy_for_cohort_test.rb:
+  count: 1
+  signature: 112cbb649d2deb4f9bf02be3427e1096e0e8af828809fc1e4c9d17bca93951c8
+  reason: Test fixture for school-local time zone behavior in study helper tests.
