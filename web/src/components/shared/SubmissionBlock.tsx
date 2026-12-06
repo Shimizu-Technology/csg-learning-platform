@@ -194,10 +194,10 @@ export function SubmissionBlock({ controller, ...props }: ContentBlockRendererPr
                 />
               )}
               {submissionStatusMessage}
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className={aiGradingDisclosure ? 'flex flex-wrap items-center justify-between gap-3' : 'flex items-center justify-end'}>
                 {aiGradingDisclosure}
                 <Button
-                  className="ml-auto"
+                  className={aiGradingDisclosure ? 'ml-auto' : undefined}
                   onClick={() => void handleSubmit()}
                   disabled={workLocked || isSubmitting || !submissionText.trim()}
                 >
