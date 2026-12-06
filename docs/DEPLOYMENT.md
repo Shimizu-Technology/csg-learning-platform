@@ -327,8 +327,17 @@ Configure these optional variables on the scheduled cron runner to control the
 | Variable | Default | Behavior |
 | --- | --- | --- |
 | `COHORT_EMAIL_TICK_DISABLED` | unset (enabled) | Emergency operations kill switch without a deploy. Case-insensitive with surrounding whitespace ignored: unset/empty, `0`, `false`, or `no` = enabled; `1`, `true`, or `yes` = disabled. Any unrecognized non-empty value fails closed as disabled and logs an error (`[CohortEmails::TickRunner] invalid COHORT_EMAIL_TICK_DISABLED ...; failing closed (disabled)`). When disabled, `cohort_emails` short-circuits with `status: "disabled"`, `disabled_by_env: true`, zero DB writes (including no `scheduled_task_runs` checkpoint write), and zero HTTP calls while all other scheduled tasks continue running normally. |
-| `COHORT_EMAIL_MAX_PASSES` | `6` | Positive integer capping the invocation-wide maximum number of round-robin passes across active schools. |
-| `COHORT_EMAIL_MAX_TICK_SECONDS` | `300` | Positive number capping the invocation-wide wall-clock budget in seconds. The runner also stops 30 seconds before the UTC hour boundary regardless of this value. |
+| `COHORT_EMAIL_MAX_PASSES` | `6` | Positive integer capping the invocation-wide maximum number of round-robin passes across active schools. Non-integer or non-positive values (for example `0` or `6.0`) raise `ArgumentError` before any cohort-email DB write or HTTP transport call, recording an error checkpoint and `DeliverySignals.failure!` for `cohort_emails` while all other scheduled tasks still run. |
+| `COHORT_EMAIL_MAX_TICK_SECONDS` | `300` | Positive number capping the invocation-wide wall-clock budget in seconds. The runner also stops 30 seconds before the UTC hour boundary regardless of this value. Non-numeric or non-positive values raise `ArgumentError` before any cohort-email DB write or HTTP transport call, recording an error checkpoint and `DeliverySignals.failure!` for `cohort_emails` while all other scheduled tasks still run. |
+
+**Emergency stop and rollback without a deploy:** Set `COHORT_EMAIL_TICK_DISABLED=1`
+on the scheduled cron runner (`csg-learning-platform-scheduled-jobs`). It takes
+effect on the next scheduled tick with no deploy, skips `cohort_emails` with zero
+DB writes and zero provider calls, and leaves all other scheduled tasks unaffected.
+Existing `scheduled_task_runs` checkpoints (`last_succeeded_at` and any saved
+`planner_continuations`) remain untouched while disabled; unset
+`COHORT_EMAIL_TICK_DISABLED` (or set it to `0`/`false`/`no`) to resume work from
+the stored checkpoint on the next tick.
 
 #### Activation pre-check and optional approved follow-up baseline
 

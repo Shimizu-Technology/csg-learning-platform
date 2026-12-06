@@ -206,7 +206,7 @@ class ScheduledTick
     metrics = { claimed: 0, sent: 0, failed: 0 }
     name = ScheduledTaskRun.task_key(task.name, school_id: school&.id)
     if task.name == "cohort_emails" && CohortEmails::TickRunner.disabled?(ENV, logger: @logger)
-      CohortEmails::TickRunner.new(clock: advancing_clock, live_clock: @live_clock, logger: @logger).call(metrics: metrics, disabled: true)
+      CohortEmails::TickRunner.new(clock: advancing_clock, live_clock: @live_clock, logger: @logger).call(metrics: metrics, already_disabled: true)
       return { name: name, status: "disabled", **metrics, duration_ms: ((monotonic - started) * 1000).round }
     end
 

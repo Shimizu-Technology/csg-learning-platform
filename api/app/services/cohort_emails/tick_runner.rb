@@ -78,12 +78,11 @@ module CohortEmails
       @logger = logger
     end
 
-    def call(metrics: {}, continuations: nil, disabled: nil)
+    def call(metrics: {}, continuations: nil, already_disabled: false)
       started = @monotonic.call
       tick_now = @clock.call
 
-      is_disabled = disabled.nil? ? self.class.disabled?(@environment, logger: @logger) : disabled
-      if is_disabled
+      if already_disabled || self.class.disabled?(@environment, logger: @logger)
         summary = build_summary(tick_now:, started:, disabled_by_env: true, skipped_disabled: true)
         metrics.merge!(summary)
         @logger.info("[CohortEmails::TickRunner] #{summary.to_json}")

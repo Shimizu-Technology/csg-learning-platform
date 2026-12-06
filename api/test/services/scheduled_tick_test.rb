@@ -139,10 +139,9 @@ class ScheduledTickTest < ActiveSupport::TestCase
     previous_disabled = ENV["COHORT_EMAIL_TICK_DISABLED"]
     ENV.delete("COHORT_EMAIL_TICK_DISABLED")
 
-    original_new = CohortEmails::TickRunner.method(:new)
-    CohortEmails::TickRunner.define_singleton_method(:new) { |*_, **| exploding_runner }
-
-    assert_not tick(now, [ locked_task, earlier_unlocked, ScheduledTick::COHORT_EMAILS_TASK, later_unlocked ])
+    CohortEmails::TickRunner.stub(:new, ->(*, **) { exploding_runner }) do
+      assert_not tick(now, [ locked_task, earlier_unlocked, ScheduledTick::COHORT_EMAILS_TASK, later_unlocked ])
+    end
 
     assert_equal %i[locked unlocked_before unlocked_after], @calls
     [ locked_task, earlier_unlocked, later_unlocked ].each do |task|
@@ -157,7 +156,6 @@ class ScheduledTickTest < ActiveSupport::TestCase
     assert_equal "StandardError", cohort_checkpoint.last_result["error"]
     assert_includes @log.string, '"name":"cohort_emails","status":"error"'
   ensure
-    CohortEmails::TickRunner.define_singleton_method(:new, original_new) if defined?(original_new) && original_new
     ENV["COHORT_EMAIL_TICK_DISABLED"] = previous_disabled
   end
 
