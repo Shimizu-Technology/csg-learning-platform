@@ -148,6 +148,8 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 const REQUEST_TIMEOUT_MS = 12_000;
 const EDITOR_VIDEO_COMPLETION_PATH = '/api/v1/video_upload_complete';
 export const CURRICULUM_COPY_TIMEOUT_MS = 30_000;
+/** Above the server AI provider deadline (25s) and safely below Render's request deadline. */
+export const AI_GRADING_GENERATE_TIMEOUT_MS = 45_000;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 const CACHE_FALLBACK_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const CACHE_PREFIX = 'csg-api-cache:';
@@ -279,6 +281,11 @@ export interface ApiResponse<T> {
   errorKind?: ApiErrorKind;
   errorCode?: string;
   retryAfter?: number;
+  resetsAt?: string;
+  throttleScope?: string;
+  safeReason?: string;
+  aiGradingStatus?: string;
+  errorReasons?: string[];
   endsAt?: string | null;
   schools?: SelectableSchool[];
   /** Blocks an error is about, e.g. the videos a save would reset watch progress on (confirm_watch_reset). */
@@ -410,11 +417,33 @@ async function fetchApi<T>(
           }
         }
 
+        const resetsAt = typeof errorBody.resets_at === 'string'
+          ? errorBody.resets_at
+          : response.headers?.get?.('X-AI-Grading-Reset-At') || undefined;
+        const throttleScope = typeof errorBody.throttle_scope === 'string'
+          ? errorBody.throttle_scope
+          : response.headers?.get?.('X-AI-Grading-Throttle-Scope') || undefined;
+        const safeReason = typeof errorBody.safe_reason === 'string'
+          ? errorBody.safe_reason
+          : response.headers?.get?.('X-AI-Grading-Reason') || undefined;
+        const aiGradingStatus = typeof errorBody.status === 'string' ? errorBody.status : undefined;
+        const rawReasons = Array.isArray(errorBody.reasons)
+          ? errorBody.reasons
+          : Array.isArray(errorBody.block_reasons)
+            ? errorBody.block_reasons
+            : null;
+        const errorReasons = rawReasons ? rawReasons.filter((item: unknown): item is string => typeof item === 'string') : undefined;
+
         return {
           data: null,
           error,
           errorCode,
           ...(retryAfter !== undefined ? { retryAfter } : {}),
+          ...(resetsAt !== undefined ? { resetsAt } : {}),
+          ...(throttleScope !== undefined ? { throttleScope } : {}),
+          ...(safeReason !== undefined ? { safeReason } : {}),
+          ...(aiGradingStatus !== undefined ? { aiGradingStatus } : {}),
+          ...(errorReasons && errorReasons.length > 0 ? { errorReasons } : {}),
           ...(maintenance ? { endsAt } : {}),
           ...(errorCode === 'school_selection_required' && Array.isArray(errorBody.schools) ? { schools: errorBody.schools } : {}),
           latestSubmissionId: typeof errorBody.latest_submission_id === 'number' ? errorBody.latest_submission_id : undefined,
@@ -1608,12 +1637,74 @@ export const api = {
       criterion_results?: { rubric_criterion_id: number; rating: import('../types/api').RubricRating; feedback?: string }[];
       suggestion_decision?: 'accepted' | 'overridden' | 'dismissed';
       suggestion_override_reason?: string;
+      ai_grading_attribution?: import('./aiGradingApi').AiGradingAttributionInput;
     },
   ) =>
     fetchApi<SubmissionResponse>(`/api/v1/submissions/${id}/grade`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
+  getAiGradingSuggestion: (submissionId: number) =>
+    fetchApi<import('./aiGradingApi').AiGradingShowData>(
+      `/api/v1/submissions/${submissionId}/ai_grading_suggestion`,
+      { cache: 'no-store' },
+    ),
+  previewAiGradingSuggestion: (submissionId: number, data?: { attested_excerpt?: string }) =>
+    fetchApi<import('./aiGradingApi').AiGradingPreviewData>(
+      `/api/v1/submissions/${submissionId}/ai_grading_suggestion/preview`,
+      {
+        method: 'POST',
+        cache: 'no-store',
+        body: JSON.stringify(data || {}),
+      },
+    ),
+  generateAiGradingSuggestion: (
+    submissionId: number,
+    data: import('./aiGradingApi').AiGradingGenerateInput,
+  ) =>
+    fetchApi<import('./aiGradingApi').AiGradingGenerateData>(
+      `/api/v1/submissions/${submissionId}/ai_grading_suggestion`,
+      {
+        method: 'POST',
+        cache: 'no-store',
+        body: JSON.stringify(data),
+      },
+      true,
+      AI_GRADING_GENERATE_TIMEOUT_MS,
+    ),
+  dismissAiGradingSuggestion: (submissionId: number, data?: { suggestion_id?: number }) =>
+    fetchApi<import('./aiGradingApi').AiGradingDismissData>(
+      `/api/v1/submissions/${submissionId}/ai_grading_suggestion/dismiss`,
+      {
+        method: 'POST',
+        cache: 'no-store',
+        body: JSON.stringify(data || {}),
+      },
+    ),
+  listAiLearnerExclusions: (params?: { feature_key?: 'grading' | 'study_helper'; user_id?: number; include_cleared?: boolean }) =>
+    fetchApi<import('./aiGradingApi').AiLearnerExclusionsData>(
+      `/api/v1/ai_foundation/exclusions${queryString({
+        feature_key: params?.feature_key ?? 'grading',
+        user_id: params?.user_id,
+        include_cleared: params?.include_cleared ? 'true' : undefined,
+      })}`,
+      { cache: 'no-store' },
+    ),
+  setAiLearnerExclusion: (data: { user_id: number; cohort_id?: number | null; feature_key?: 'grading' | 'study_helper' }) =>
+    fetchApi<import('./aiGradingApi').AiLearnerExclusionData>('/api/v1/ai_foundation/exclusions', {
+      method: 'POST',
+      cache: 'no-store',
+      body: JSON.stringify({
+        feature_key: data.feature_key ?? 'grading',
+        user_id: data.user_id,
+        ...(data.cohort_id ? { cohort_id: data.cohort_id } : {}),
+      }),
+    }),
+  clearAiLearnerExclusion: (exclusionId: number) =>
+    fetchApi<import('./aiGradingApi').AiLearnerExclusionData>(
+      `/api/v1/ai_foundation/exclusions/${exclusionId}`,
+      { method: 'DELETE', cache: 'no-store' },
+    ),
   evaluateSubmissionGradeSuggestion: (id: number) =>
     fetchApi<components['schemas']['EvaluateGradeSuggestionResponse']>(
       `/api/v1/submissions/${id}/evaluate_grade_suggestion`,

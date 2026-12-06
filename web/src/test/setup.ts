@@ -22,15 +22,27 @@ if (typeof Range !== 'undefined') {
 
 // Shortcut keys pressed in one test are not still "held" in the next (heldKeys.ts): tests
 // often dispatch keydown without keyup.
-import { afterEach, beforeEach } from 'vitest'
+import { afterEach, beforeEach, vi } from 'vitest'
+import { api } from '../lib/api'
 import { resetHeldKeys } from '../lib/heldKeys'
 import { installGradingQueueFromSubmissions } from './gradingQueueMock'
 afterEach(() => resetHeldKeys())
 
 // Tests describe grading work as the api.getSubmissions list; the paged queue endpoint
 // (GET /grading_queue) is served from that list with the server's rules (gradingQueueMock.ts).
+// AI grading suggestions default to school_switch_disabled so unrelated review tests do not
+// issue unmocked fetches; AI grading tests spy on api.getAiGradingSuggestion explicitly.
 beforeEach(() => {
   installGradingQueueFromSubmissions()
+  if (typeof api.getAiGradingSuggestion === 'function') {
+    vi.spyOn(api, 'getAiGradingSuggestion').mockResolvedValue({
+      data: null,
+      error: 'AI grading suggestion is not available for this submission',
+      errorCode: 'school_switch_disabled',
+      status: 403,
+      errorKind: 'forbidden',
+    })
+  }
 })
 
 // A grading draft kept in localStorage by one test must not restore into the next (gradingDrafts.ts).
