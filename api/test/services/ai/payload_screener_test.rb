@@ -107,6 +107,84 @@ class Ai::PayloadScreenerTest < ActiveSupport::TestCase
     )
     assert jwk_result.blocked?
     assert_includes jwk_result.block_reasons, "unredactable_secret_structure"
+
+    reversed_jwk = '{"d":"abcdefghijklmnop","kty":"RSA"}'
+    reversed_jwk_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "s1", label: "Answer", text: reversed_jwk } ]
+    )
+    assert reversed_jwk_result.blocked?
+    assert_includes reversed_jwk_result.block_reasons, "unredactable_secret_structure"
+
+    full_private_jwk = '{"p":"prime_p_value_123456","q":"prime_q_value_123456","dp":"dp_exponent_123456","dq":"dq_exponent_123456","qi":"qi_coeff_123456789","kty":"RSA","n":"abc1234567890","e":"AQAB"}'
+    full_jwk_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "s1", label: "Answer", text: full_private_jwk } ]
+    )
+    assert full_jwk_result.blocked?
+    assert_includes full_jwk_result.block_reasons, "unredactable_secret_structure"
+
+    public_jwk_plus_other_json = '{"kty":"RSA","n":"abc1234567890","e":"AQAB"} {"p":"paragraph_text_value_12345"}'
+    public_jwk_result = Ai::PayloadScreener.screen(
+      segments: [ { id: "s1", label: "Answer", text: public_jwk_plus_other_json } ]
+    )
+    assert public_jwk_result.ok?
+  end
+
+  test "redacts quoted JSON credential keys with single or double quotes while preserving surrounding structure" do
+    text = <<~TEXT
+      Config payload: {"password":"my-secret-value","client_secret": "topsecret","api_key":"api_key_val_999"}
+      Single quoted: {'password': 'single-secret-val', 'auth_token'="eq-secret-val"}
+      Unquoted: password=unquoted_secret, token="quoted_val", secret:colon_val
+    TEXT
+
+    result = Ai::PayloadScreener.screen(
+      segments: [ { id: "cfg", label: "Config", text: text } ]
+    )
+    assert result.ok?
+    redacted = result.segments.first[:redacted_text]
+
+    refute_includes redacted, "my-secret-value"
+    refute_includes redacted, "topsecret"
+    refute_includes redacted, "api_key_val_999"
+    refute_includes redacted, "single-secret-val"
+    refute_includes redacted, "eq-secret-val"
+    refute_includes redacted, "unquoted_secret"
+    refute_includes redacted, "quoted_val"
+    refute_includes redacted, "colon_val"
+    assert_includes redacted, "Config payload: {[REDACTED_SECRET],[REDACTED_SECRET],[REDACTED_SECRET]}"
+  end
+
+  test "merges overlapping redaction spans cleanly without leaking URL suffix and preserves reversible position_map" do
+    original = "Header: Bearer https://private.example.com/path/to/secret?key=1 — trailing note stays intact."
+
+    result = Ai::PayloadScreener.screen(
+      segments: [ { id: "hdr", label: "Header", text: original } ]
+    )
+    assert result.ok?
+    segment = result.segments.first
+    redacted = segment[:redacted_text]
+    map = segment[:position_map]
+
+    assert_equal "Header: [REDACTED_SECRET] — trailing note stays intact.", redacted
+    refute_includes redacted, "://private.example.com"
+    refute_includes redacted, "/path/to/secret"
+
+    before_quote = "Header: "
+    b_start = redacted.index(before_quote)
+    b_end = b_start + before_quote.length
+    ob_start, ob_end = Ai::PayloadScreener.map_redacted_span_to_original(map, b_start, b_end)
+    assert_equal before_quote, original[ob_start...ob_end]
+    assert_equal [ b_start, b_end ], Ai::PayloadScreener.map_original_span_to_redacted(map, ob_start, ob_end)
+
+    after_quote = " — trailing note stays intact."
+    a_start = redacted.index(after_quote)
+    a_end = a_start + after_quote.length
+    oa_start, oa_end = Ai::PayloadScreener.map_redacted_span_to_original(map, a_start, a_end)
+    assert_equal after_quote, original[oa_start...oa_end]
+    assert_equal [ a_start, a_end ], Ai::PayloadScreener.map_original_span_to_redacted(map, oa_start, oa_end)
+
+    placeholder_start = redacted.index("[REDACTED_SECRET]")
+    assert_nil Ai::PayloadScreener.map_redacted_span_to_original(map, placeholder_start, placeholder_start + "[REDACTED_SECRET]".length)
+    assert_nil Ai::PayloadScreener.map_redacted_span_to_original(map, b_start, a_end)
   end
 
   test "position_map deterministically round-trips quotes including multi-byte CHamoru text and rejects redacted spans" do

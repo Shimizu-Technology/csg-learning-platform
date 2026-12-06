@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 class Ai::SpendLedgerTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
@@ -906,6 +907,189 @@ class Ai::SpendLedgerTest < ActiveSupport::TestCase
     assert Notification.visible_to(@owner, context: owner_school_a_ctx).exists?(id: owner_notice.id)
     assert_not Notification.visible_to(@school_admin, context: school_a_admin_ctx).exists?(id: owner_notice.id)
     assert_not Notification.visible_to(chicago_admin, context: chicago_admin_ctx).exists?(id: owner_notice.id)
+  end
+
+  test "authorize_transport rejects mismatched school_context before release-on-denial and preserves School A claim, dedupe_key, and hold" do
+    approve_feature!(@guam_school, "grading")
+    set_budget!(@guam_school, "grading", 200_000)
+    @chicago_school.school_memberships.create!(user: @school_admin, role: :admin, state: :active)
+    chicago_ctx = SchoolContext.for_school(@school_admin, @chicago_school.id)
+    now = Time.utc(2026, 12, 10, 12, 0, 0)
+
+    res = Ai::SpendLedger.reserve_single!(
+      school: @guam_school,
+      feature_key: "grading",
+      reserved_microdollars: 26_000,
+      prompt_version: "v1",
+      subject_user: @student,
+      dedupe_key: "school-a-protected-dedupe",
+      now: now
+    )
+    assert res.ok?
+
+    # Mismatched school_context (Chicago context while passing Guam school & Guam claim)
+    denied_ctx = Ai::SpendLedger.authorize_transport!(
+      claim: res.claim,
+      school: @guam_school,
+      school_context: chicago_ctx,
+      now: now + 1
+    )
+    assert denied_ctx.denied?
+    assert_equal :school_mismatch, denied_ctx.status
+
+    claim = res.claim.reload
+    assert_equal "reserved", claim.status
+    assert_equal "school-a-protected-dedupe", claim.dedupe_key
+    assert_equal 26_000, res.ledger.reload.held_microdollars
+
+    # Also mismatched school + matching school_context (Chicago school + Chicago context on Guam claim)
+    denied_school = Ai::SpendLedger.authorize_transport!(
+      claim: res.claim,
+      school: @chicago_school,
+      school_context: chicago_ctx,
+      now: now + 2
+    )
+    assert denied_school.denied?
+    assert_equal :school_mismatch, denied_school.status
+
+    claim.reload
+    assert_equal "reserved", claim.status
+    assert_equal "school-a-protected-dedupe", claim.dedupe_key
+    assert_equal 26_000, res.ledger.reload.held_microdollars
+  end
+
+  test "reserve_turn_envelope and month rollover re-read budget after locking ledger so lowered caps and pauses are enforced" do
+    approve_feature!(@guam_school, "grading")
+    budget = set_budget!(@guam_school, "grading", 100_000)
+    now = Time.utc(2026, 12, 15, 5, 0, 0)
+
+    # 1. reserve_turn_envelope!: cap lowered concurrently right as ledger lock is acquired (even with query cache on)
+    orig_upsert = Ai::SpendLedger.method(:upsert_and_lock_ledger!)
+    begin
+      Ai::SpendLedger.singleton_class.define_method(:upsert_and_lock_ledger!) do |**kwargs|
+        ledger = orig_upsert.call(**kwargs)
+        AiFeatureBudget.where(id: budget.id).update_all(monthly_limit_microdollars: 20_000)
+        ledger
+      end
+
+      res = ActiveRecord::Base.cache do
+        Ai::SpendLedger.reserve_single!(
+          school: @guam_school,
+          feature_key: "grading",
+          reserved_microdollars: 50_000,
+          prompt_version: "v1",
+          now: now
+        )
+      end
+      assert res.denied?
+      assert_equal :budget_exceeded, res.status
+      assert_equal 0, AiDispatchClaim.where(school_id: @guam_school.id).count
+    ensure
+      Ai::SpendLedger.singleton_class.define_method(:upsert_and_lock_ledger!, orig_upsert)
+    end
+
+    # 2. reserve_turn_envelope!: dispatch paused concurrently right as ledger lock is acquired (with query cache on)
+    budget.reload.update!(monthly_limit_microdollars: 100_000, dispatch_paused: false, dispatch_paused_at: nil, dispatch_pause_reason: nil)
+    begin
+      Ai::SpendLedger.singleton_class.define_method(:upsert_and_lock_ledger!) do |**kwargs|
+        ledger = orig_upsert.call(**kwargs)
+        AiFeatureBudget.where(id: budget.id).update_all(
+          dispatch_paused: true,
+          dispatch_paused_at: now,
+          dispatch_pause_reason: "manual_pause"
+        )
+        ledger
+      end
+
+      paused_res = ActiveRecord::Base.cache do
+        Ai::SpendLedger.reserve_single!(
+          school: @guam_school,
+          feature_key: "grading",
+          reserved_microdollars: 20_000,
+          prompt_version: "v1",
+          now: now
+        )
+      end
+      assert paused_res.denied?
+      assert_equal :dispatch_paused, paused_res.status
+      assert_equal 0, AiDispatchClaim.where(school_id: @guam_school.id).count
+    ensure
+      Ai::SpendLedger.singleton_class.define_method(:upsert_and_lock_ledger!, orig_upsert)
+    end
+
+    # 3. perform_month_rollover!: lowered cap & pause committed before rollover ledger lock are enforced
+    budget.reload.update!(monthly_limit_microdollars: 100_000, dispatch_paused: false, dispatch_paused_at: nil, dispatch_pause_reason: nil)
+    before_midnight = Time.utc(2026, 12, 31, 13, 59, 50)
+    after_midnight = Time.utc(2026, 12, 31, 14, 0, 10)
+
+    c1 = Ai::SpendLedger.reserve_single!(
+      school: @guam_school, feature_key: "grading", reserved_microdollars: 30_000,
+      prompt_version: "v1", now: before_midnight
+    )
+    assert c1.ok?
+
+    orig_ensure = Ai::SpendLedger.method(:ensure_ledger_row!)
+    begin
+      lowered = false
+      Ai::SpendLedger.singleton_class.define_method(:ensure_ledger_row!) do |**kwargs|
+        result = orig_ensure.call(**kwargs)
+        unless lowered
+          lowered = true
+          AiFeatureBudget.where(id: budget.id).update_all(monthly_limit_microdollars: 20_000)
+        end
+        result
+      end
+
+      rollover_denied = ActiveRecord::Base.cache do
+        Ai::SpendLedger.authorize_transport!(claim: c1.claim, school: @guam_school, now: after_midnight)
+      end
+      assert rollover_denied.denied?
+      assert_equal :rollover_budget_exceeded, rollover_denied.status
+      assert_equal "released_unsent", c1.claim.reload.status
+      dec_ledger = AiSpendLedger.find_by!(school_id: @guam_school.id, feature_key: "grading", billing_month: "2026-12")
+      jan_ledger = AiSpendLedger.find_by!(school_id: @guam_school.id, feature_key: "grading", billing_month: "2027-01")
+      assert_equal 0, dec_ledger.held_microdollars
+      assert_equal 0, jan_ledger.held_microdollars
+    ensure
+      Ai::SpendLedger.singleton_class.define_method(:ensure_ledger_row!, orig_ensure)
+    end
+
+    # Rollover denied with :dispatch_paused when budget is paused concurrently before rollover ledger lock
+    budget.reload.update!(monthly_limit_microdollars: 100_000, dispatch_paused: false, dispatch_paused_at: nil, dispatch_pause_reason: nil)
+    c2 = Ai::SpendLedger.reserve_single!(
+      school: @guam_school, feature_key: "grading", reserved_microdollars: 30_000,
+      prompt_version: "v1", now: before_midnight
+    )
+    assert c2.ok?
+
+    begin
+      paused = false
+      Ai::SpendLedger.singleton_class.define_method(:ensure_ledger_row!) do |**kwargs|
+        result = orig_ensure.call(**kwargs)
+        unless paused
+          paused = true
+          AiFeatureBudget.where(id: budget.id).update_all(
+            dispatch_paused: true,
+            dispatch_paused_at: after_midnight,
+            dispatch_pause_reason: "manual_pause"
+          )
+        end
+        result
+      end
+
+      rollover_paused = ActiveRecord::Base.cache do
+        Ai::SpendLedger.authorize_transport!(claim: c2.claim, school: @guam_school, now: after_midnight)
+      end
+      assert rollover_paused.denied?
+      assert_equal :dispatch_paused, rollover_paused.status
+      assert_equal "released_unsent", c2.claim.reload.status
+      dec_ledger = AiSpendLedger.find_by!(school_id: @guam_school.id, feature_key: "grading", billing_month: "2026-12")
+      jan_ledger = AiSpendLedger.find_by!(school_id: @guam_school.id, feature_key: "grading", billing_month: "2027-01")
+      assert_equal 0, dec_ledger.held_microdollars
+      assert_equal 0, jan_ledger.held_microdollars
+    ensure
+      Ai::SpendLedger.singleton_class.define_method(:ensure_ledger_row!, orig_ensure)
+    end
   end
 
   private

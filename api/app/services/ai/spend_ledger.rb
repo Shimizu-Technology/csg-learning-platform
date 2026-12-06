@@ -128,14 +128,10 @@ module Ai
         dedupe_expires_at = now + ttl_seconds
 
         AiSpendLedger.transaction(requires_new: true) do
-          # Re-verify approval & budget inside the reservation transaction.
+          # Re-verify approval inside the reservation transaction.
           unless AiFeatureApproval.for_school_feature(school.id, normalized_feature).active.exists?
             return denied(:unapproved)
           end
-
-          current_budget = AiFeatureBudget.for_school_feature(school.id, normalized_feature).first
-          return denied(:missing_budget) unless current_budget
-          return denied(:dispatch_paused) if current_budget.dispatch_paused?
 
           if !turn_envelope_id.nil? && AiDispatchClaim.exists?(turn_envelope_id: resolved_turn_envelope_id)
             return denied(:duplicate_turn_envelope)
@@ -147,6 +143,14 @@ module Ai
             billing_month: billing_month,
             now: now
           )
+
+          # Read budget fresh AFTER locking the ledger row (ledger -> budget order)
+          # so concurrent cap reductions or pauses committed before the ledger lock
+          # are enforced without risking lock-order inversion deadlocks.
+          current_budget = AiFeatureBudget.for_school_feature(school.id, normalized_feature)
+            .lock("FOR SHARE").first
+          return denied(:missing_budget) unless current_budget
+          return denied(:dispatch_paused) if current_budget.dispatch_paused?
 
           if ledger.settled_microdollars + ledger.held_microdollars + total_reserve > current_budget.monthly_limit_microdollars
             return Result.new(
@@ -227,17 +231,18 @@ module Ai
         token = claim_token || claim&.claim_token
         return denied(:claim_not_found) if token.blank?
         return denied(:missing_school) unless school&.persisted?
+        return denied(:school_mismatch) if school_context && school_context.school_id != school.id
 
         AiDispatchClaim.transaction do
           locked_claim = AiDispatchClaim.lock("FOR UPDATE").find_by(claim_token: token)
           return denied(:claim_not_found) unless locked_claim
           return denied(:school_mismatch) unless locked_claim.school_id == school.id
+          return denied(:school_mismatch) if school_context && school_context.school_id != locked_claim.school_id
           return Result.new(ok: false, status: :claim_not_reserved, claim: locked_claim, claims: [], ledger: nil, resets_at: nil) unless locked_claim.reserved?
 
           failure = check_transport_authorization(
             claim: locked_claim,
             school: school,
-            school_context: school_context,
             switches_check: switches_check,
             permission_check: permission_check,
             freshness_check: freshness_check,
@@ -260,20 +265,20 @@ module Ai
 
           current_month = billing_month_for(school, at: now)
           if current_month != locked_claim.billing_month
-            rollover_ledger = perform_month_rollover!(
+            rollover_status, rollover_ledger = perform_month_rollover!(
               claim: locked_claim,
               target_month: current_month,
-              budget: budget,
               now: now
             )
-            unless rollover_ledger
+            unless rollover_status == :ok
+              resets_at = rollover_status == :rollover_budget_exceeded ? next_billing_month_reset_at(school, at: now) : nil
               return Result.new(
                 ok: false,
-                status: :rollover_budget_exceeded,
+                status: rollover_status,
                 claim: locked_claim,
                 claims: [],
-                ledger: nil,
-                resets_at: next_billing_month_reset_at(school, at: now)
+                ledger: rollover_status == :rollover_budget_exceeded ? nil : rollover_ledger,
+                resets_at: resets_at
               )
             end
           end
@@ -654,9 +659,8 @@ module Ai
         nil
       end
 
-      def check_transport_authorization(claim:, school:, school_context:, switches_check:,
+      def check_transport_authorization(claim:, school:, switches_check:,
                                         permission_check:, freshness_check:, check_exclusion:)
-        return :school_mismatch if school_context && school_context.school_id != school.id
         return :inactive_school unless active_school?(school)
         return :unapproved unless AiFeatureApproval.for_school_feature(school.id, claim.feature_key).active.exists?
 
@@ -674,7 +678,7 @@ module Ai
         nil
       end
 
-      def perform_month_rollover!(claim:, target_month:, budget:, now:)
+      def perform_month_rollover!(claim:, target_month:, now:)
         old_month = claim.billing_month
         ensure_ledger_row!(school_id: claim.school_id, feature_key: claim.feature_key, billing_month: old_month, now: now)
         ensure_ledger_row!(school_id: claim.school_id, feature_key: claim.feature_key, billing_month: target_month, now: now)
@@ -690,22 +694,34 @@ module Ai
         old_ledger = locked.fetch(old_month)
         new_ledger = locked.fetch(target_month)
 
-        if new_ledger.settled_microdollars + new_ledger.held_microdollars + claim.reserved_microdollars > budget.monthly_limit_microdollars
+        # Read budget fresh AFTER locking ledger rows (claim -> ledger -> budget order)
+        # so concurrent cap reductions or pauses are enforced without lock inversion.
+        fresh_budget = AiFeatureBudget.for_school_feature(claim.school_id, claim.feature_key)
+          .lock("FOR SHARE").first
+        denial_status = if fresh_budget.nil?
+          :missing_budget
+        elsif fresh_budget.dispatch_paused?
+          :dispatch_paused
+        elsif new_ledger.settled_microdollars + new_ledger.held_microdollars + claim.reserved_microdollars > fresh_budget.monthly_limit_microdollars
+          :rollover_budget_exceeded
+        end
+
+        if denial_status
           decrement_held!(old_ledger, claim.reserved_microdollars)
           old_ledger.save!
           claim.update!(status: "released_unsent", dedupe_key: nil, updated_at: now)
-          return nil
+          return [ denial_status, old_ledger ]
         end
 
         decrement_held!(old_ledger, claim.reserved_microdollars)
         old_ledger.save!
 
         new_ledger.held_microdollars += claim.reserved_microdollars
-        maybe_emit_budget_warning!(ledger: new_ledger, budget: budget, now: now)
+        maybe_emit_budget_warning!(ledger: new_ledger, budget: fresh_budget, now: now)
         new_ledger.save!
 
         claim.billing_month = target_month
-        new_ledger
+        [ :ok, new_ledger ]
       end
 
       def release_claim_hold!(claim:, now: Time.current)

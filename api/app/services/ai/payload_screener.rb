@@ -32,7 +32,11 @@ module Ai
 
     COMPLETE_PEM_REGEX = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/
     UNCLOSED_PEM_SECRET_HEADER_REGEX = /-----BEGIN [A-Z0-9 ]*(?:PRIVATE|SECRET|RSA|DSA|EC|OPENSSH|PGP)[^-\r\n]*-----/
-    PRIVATE_JWK_REGEX = /"kty"\s*:\s*"(?:RSA|EC|OKP)"[\s\S]{0,4000}"d"\s*:\s*"[A-Za-z0-9_\-]{12,}"/
+    JWK_KTY_REGEX = /"kty"\s*:\s*"(?:RSA|EC|OKP)"/
+    JWK_PRIVATE_FIELD_REGEX = /"(?:d|p|q|dp|dq|qi)"\s*:\s*"[A-Za-z0-9_\-]{12,}"/
+    PRIVATE_JWK_MAX_DISTANCE = 8_000
+
+    SECRET_KEY_NAMES = "password|passwd|pwd|token|secret|api_key|apikey|access_token|refresh_token|client_secret|auth_token"
 
     SECRET_REGEXES = [
       COMPLETE_PEM_REGEX,
@@ -43,7 +47,7 @@ module Ai
       /\bAKIA[0-9A-Z]{16}\b/,
       /\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b/,
       /\bBearer\s+[A-Za-z0-9\-._~+\/]+=*/i,
-      /\b(?:password|passwd|pwd|token|secret|api_key|apikey|access_token|refresh_token|client_secret|auth_token)\s*[:=]\s*(?:"[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|[^\s,;'"`]{4,200})/i
+      /(?:"(?:#{SECRET_KEY_NAMES})"|'(?:#{SECRET_KEY_NAMES})'|\b(?:#{SECRET_KEY_NAMES}))\s*[:=]\s*(?:"[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|[^\s,;'"`]{4,200})/i
     ].freeze
 
     SCHEME_URL_REGEX = %r{\b(?:https?|ftp)://[^\s<>()\[\]"'`]+}i
@@ -173,13 +177,49 @@ module Ai
 
       # Remove complete PEM blocks before checking for truncated/unclosed PEM private key headers.
       without_complete_pem = utf8.gsub(COMPLETE_PEM_REGEX, "")
-      if without_complete_pem.match?(UNCLOSED_PEM_SECRET_HEADER_REGEX) || utf8.match?(PRIVATE_JWK_REGEX)
+      if without_complete_pem.match?(UNCLOSED_PEM_SECRET_HEADER_REGEX) || contains_private_jwk?(utf8)
         reasons << "unredactable_secret_structure"
       end
 
       reasons
     rescue Encoding::UndefinedConversionError, Encoding::InvalidByteSequenceError
       [ "invalid_utf8_encoding" ]
+    end
+
+    def contains_private_jwk?(text)
+      kty_spans = []
+      scan_matches(text, JWK_KTY_REGEX) { |start_idx, end_idx| kty_spans << [ start_idx, end_idx ] }
+      return false if kty_spans.empty?
+
+      private_spans = []
+      scan_matches(text, JWK_PRIVATE_FIELD_REGEX) { |start_idx, end_idx| private_spans << [ start_idx, end_idx ] }
+      return false if private_spans.empty?
+
+      kty_spans.any? do |k_start, k_end|
+        private_spans.any? do |p_start, p_end|
+          between = if k_end <= p_start
+            text[k_end...p_start]
+          elsif p_end <= k_start
+            text[p_end...k_start]
+          else
+            ""
+          end
+          between.length <= PRIVATE_JWK_MAX_DISTANCE && same_json_object_segment?(between)
+        end
+      end
+    end
+
+    def same_json_object_segment?(between)
+      depth = 0
+      between.each_char do |char|
+        if char == "{"
+          depth += 1
+        elsif char == "}"
+          depth -= 1
+          return false if depth.negative?
+        end
+      end
+      depth.zero?
     end
 
     def redact_segment(segment_id, text)
@@ -313,14 +353,18 @@ module Ai
       accepted = []
       ordered.each do |span|
         if accepted.empty? || span[:start] >= accepted.last[:end]
-          accepted << span
-        elsif CATEGORY_PRIORITY.fetch(span[:category]) < CATEGORY_PRIORITY.fetch(accepted.last[:category]) &&
-              span[:end] > accepted.last[:end]
-          # Extend coverage if a higher-priority secret spans past a lower-priority overlap.
+          accepted << span.dup
+        else
+          prev = accepted.last
+          merged_category = if CATEGORY_PRIORITY.fetch(span[:category]) < CATEGORY_PRIORITY.fetch(prev[:category])
+            span[:category]
+          else
+            prev[:category]
+          end
           accepted[-1] = {
-            category: span[:category],
-            start: accepted.last[:start],
-            end: span[:end]
+            category: merged_category,
+            start: prev[:start],
+            end: [ prev[:end], span[:end] ].max
           }
         end
       end

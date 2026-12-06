@@ -239,14 +239,152 @@ class AiFoundationOperatorPurgeTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "validates user_id and optional feature_key" do
+  test "rejects malformed, blank, non-scalar, and unknown feature_key with 422 without deleting or scrubbing any rows" do
+    now = Time.utc(2026, 12, 6, 12, 0, 0)
+    purger_called = false
+
+    Ai::OperatorPurger.register_user_content_purger("grading") do |**|
+      purger_called = true
+      1
+    end
+    Ai::OperatorPurger.register_user_content_purger("study_helper") do |**|
+      purger_called = true
+      1
+    end
+
+    grading_excl = AiLearnerExclusion.create!(school: @csg, feature_key: "grading", user: @student, active: true, set_by_user: @instructor, set_at: now)
+    helper_excl = AiLearnerExclusion.create!(school: @csg, feature_key: "study_helper", user: @student, active: true, set_by_user: @instructor, set_at: now)
+    claim_res = Ai::SpendLedger.reserve_single!(
+      school: @csg,
+      feature_key: "grading",
+      reserved_microdollars: 25_000,
+      prompt_version: "v1",
+      requester_user: @instructor,
+      subject_user: @student,
+      cohort: @csg_cohort,
+      dedupe_key: "malformed-fk-claim",
+      fingerprint: "fp-malformed-fk",
+      now: now
+    )
+    assert claim_res.ok?
+    audit = AiAuditEvent.create!(
+      school: @csg,
+      feature_key: "study_helper",
+      event_type: "exclusion_set",
+      actor_user: @instructor,
+      subject_user: @student,
+      cohort: @csg_cohort,
+      payload_meta: { "email" => @student.email },
+      expires_at: now + 12.months,
+      created_at: now
+    )
+
     as_user(@owner, school: @csg) do
       post "/api/v1/ai_foundation/operator_purges", headers: @headers, params: { user_id: "bad" }, as: :json
       assert_response :unprocessable_entity
 
-      post "/api/v1/ai_foundation/operator_purges", headers: @headers, params: { user_id: @student.id, feature_key: "unknown" }, as: :json
-      assert_response :unprocessable_entity
+      [
+        [ "grading" ],
+        { key: "grading" },
+        "",
+        "   ",
+        "unknown"
+      ].each do |bad_feature_key|
+        assert_no_difference "AiAuditEvent.count" do
+          post "/api/v1/ai_foundation/operator_purges",
+            headers: @headers,
+            params: { user_id: @student.id, feature_key: bad_feature_key },
+            as: :json
+          assert_response :unprocessable_entity, "Expected 422 for feature_key=#{bad_feature_key.inspect}"
+          assert_equal({ "error" => "Invalid feature_key." }, response.parsed_body)
+        end
+      end
     end
+
+    assert_not purger_called
+    assert AiLearnerExclusion.exists?(grading_excl.id)
+    assert AiLearnerExclusion.exists?(helper_excl.id)
+    claim = claim_res.claim.reload
+    assert_equal @student.id, claim.subject_user_id
+    assert_equal "malformed-fk-claim", claim.dedupe_key
+    assert_equal "fp-malformed-fk", claim.fingerprint
+    audit.reload
+    assert_equal @student.id, audit.subject_user_id
+    assert_equal({ "email" => @student.email }, audit.payload_meta)
+  end
+
+  test "clears reconciliation_note on scrubbed claims while preserving accounting amounts and timestamps" do
+    now = Time.utc(2026, 12, 6, 12, 0, 0)
+    reconciled_at = now + 5
+
+    # Finalized reconciled claim with PII-bearing reconciliation_note.
+    rec_res = Ai::SpendLedger.reserve_single!(
+      school: @csg,
+      feature_key: "grading",
+      reserved_microdollars: 30_000,
+      prompt_version: "v1",
+      requester_user: @instructor,
+      subject_user: @student,
+      cohort: @csg_cohort,
+      dedupe_key: "reconciled-note-key",
+      fingerprint: "fp-reconciled-note",
+      now: now
+    )
+    assert Ai::SpendLedger.authorize_transport!(claim: rec_res.claim, school: @csg, check_exclusion: false, now: now + 1).ok?
+    assert Ai::SpendLedger.mark_ambiguous_hold!(claim: rec_res.claim, provider_request_id: "req_rec_note_1", now: now + 2).ok?
+    rec = Ai::SpendLedger.reconcile!(
+      claim: rec_res.claim,
+      actor: @owner,
+      actual_microdollars: 12_500,
+      note: "Verified Anthropic Console bill for #{@student.email}",
+      provider_request_id: "req_rec_note_1",
+      now: reconciled_at
+    )
+    assert rec.ok?
+
+    # Unsettled claim with a reconciliation_note populated.
+    unsettled_res = Ai::SpendLedger.reserve_single!(
+      school: @csg,
+      feature_key: "grading",
+      reserved_microdollars: 40_000,
+      prompt_version: "v1",
+      requester_user: @instructor,
+      subject_user: @student,
+      cohort: @csg_cohort,
+      dedupe_key: "unsettled-note-key",
+      fingerprint: "fp-unsettled-note",
+      now: now
+    )
+    assert Ai::SpendLedger.authorize_transport!(claim: unsettled_res.claim, school: @csg, check_exclusion: false, now: now + 1).ok?
+    assert Ai::SpendLedger.mark_ambiguous_hold!(claim: unsettled_res.claim, provider_request_id: "req_unsettled_note_1", now: now + 2).ok?
+    unsettled_res.claim.update_columns(reconciliation_note: "Pending review for #{@student.email}")
+
+    as_user(@owner, school: @csg) do
+      post "/api/v1/ai_foundation/operator_purges",
+        headers: @headers,
+        params: { user_id: @student.id, feature_key: "grading" },
+        as: :json
+      assert_response :success
+    end
+
+    reconciled_claim = rec_res.claim.reload
+    assert_nil reconciled_claim.reconciliation_note
+    assert_nil reconciled_claim.requester_user_id
+    assert_nil reconciled_claim.subject_user_id
+    assert_nil reconciled_claim.cohort_id
+    assert_nil reconciled_claim.dedupe_key
+    assert_nil reconciled_claim.fingerprint
+    assert_equal reconciled_at, reconciled_claim.reconciled_at
+    assert_equal 12_500, reconciled_claim.settled_microdollars
+    assert_equal 30_000, reconciled_claim.reserved_microdollars
+    assert_equal "req_rec_note_1", reconciled_claim.provider_request_id
+
+    unsettled_claim = unsettled_res.claim.reload
+    assert_nil unsettled_claim.reconciliation_note
+    assert_nil unsettled_claim.requester_user_id
+    assert_nil unsettled_claim.subject_user_id
+    assert_equal 40_000, unsettled_claim.reserved_microdollars
+    assert_equal "req_unsettled_note_1", unsettled_claim.provider_request_id
   end
 
   private
