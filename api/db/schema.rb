@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_120100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -944,6 +944,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
     t.string "video_url"
     t.bigint "school_id"
     t.bigint "curriculum_id"
+    t.integer "study_helper_setting", limit: 2, default: 0, null: false
     t.index ["block_type"], name: "index_content_blocks_on_block_type"
     t.index ["lesson_id", "position"], name: "index_content_blocks_on_lesson_id_and_position"
     t.index ["lesson_id"], name: "index_content_blocks_on_lesson_id"
@@ -952,6 +953,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
     t.index ["school_id", "curriculum_id", "id"], name: "idx_content_blocks_school_id_curriculum_id_id", unique: true
     t.index ["school_id", "id"], name: "idx_content_blocks_school_id_id", unique: true
     t.index ["submission_type"], name: "index_content_blocks_on_submission_type"
+    t.check_constraint "study_helper_setting = 0 OR (block_type = ANY (ARRAY[2, 3]))", name: "chk_content_blocks_study_helper_setting_exercise_only"
+    t.check_constraint "study_helper_setting = ANY (ARRAY[0, 1, 2])", name: "chk_content_blocks_study_helper_setting_valid"
   end
 
   add_check_constraint "content_blocks", "(school_id IS NULL) = (curriculum_id IS NULL)", name: "chk_content_blocks_ownership_keys", validate: false

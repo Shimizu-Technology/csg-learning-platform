@@ -68,7 +68,7 @@ module Api
           confirm_watch_reset_block_ids: [],
           blocks: [
             :id, :client_id, :block_type, :title, :body, :solution, :filename, :video_url,
-            :submission_type, :rubric_id, :s3_video_key, :s3_video_content_type, :s3_video_size,
+            :submission_type, :study_helper_setting, :rubric_id, :s3_video_key, :s3_video_content_type, :s3_video_size,
             { submission_config: {} }, { metadata: {} },
             { video_segments: [ :label, :start_seconds, :end_seconds, :required ] },
             { knowledge_check: [ :prompt, :correct_option, :explanation, :learning_objective_id, { options: [] } ] }

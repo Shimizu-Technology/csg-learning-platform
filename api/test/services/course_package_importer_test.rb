@@ -657,4 +657,125 @@ class CoursePackageImporterTest < ActiveSupport::TestCase
     assert_equal true, CoursePackageImporter.new(package).preview[:unchanged]
     assert_equal({ curriculum_id: curriculum.id, unchanged: true }, CoursePackageImporter.new(package).call)
   end
+
+  test "course package declares study_helper per exercise block, skips weakening changes in preview and call, and does not block re-import" do
+    School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    SchoolAuditEvent.delete_all
+
+    rev1 = package
+    exercise_lesson = rev1["modules"][0]["lessons"][1]
+    exercise_lesson["blocks"] << {
+      "key" => "challenge",
+      "block_type" => "code_challenge",
+      "title" => "Challenge",
+      "body" => "Solve the challenge.",
+      "submission_type" => "text_submission",
+      "study_helper" => "no_ai_help"
+    }
+    exercise_lesson["blocks"] << {
+      "key" => "unset-ex",
+      "block_type" => "exercise",
+      "title" => "Unset exercise",
+      "body" => "Default setting.",
+      "submission_type" => "text_submission"
+    }
+    exercise_lesson["blocks"][0]["study_helper"] = "hints_on"
+
+    first_preview = CoursePackageImporter.new(rev1).preview
+    assert_equal [], first_preview[:skipped_study_helper_changes]
+
+    result = CoursePackageImporter.new(rev1).call
+    curriculum = Curriculum.find(result[:curriculum_id])
+    blocks = curriculum.modules.first.lessons.find_by!(title: "E1").content_blocks.index_by { |b| b.metadata["package_block_key"] }
+
+    assert_equal "hints_on", blocks.fetch("answer").study_helper_setting
+    assert_equal "no_ai_help", blocks.fetch("challenge").study_helper_setting
+    assert_equal "not_set", blocks.fetch("unset-ex").study_helper_setting
+    assert_equal 2, SchoolAuditEvent.where(action: "study_helper.block_setting_changed").count
+
+    # Manual study_helper_setting change after import does NOT count as a manual edit blocking revision.
+    blocks.fetch("answer").update!(study_helper_setting: :no_ai_help)
+
+    # Rev 2 requests:
+    # - answer: hints_on (currently no_ai_help -> MUST skip, keep no_ai_help)
+    # - challenge: not_set (currently no_ai_help -> MUST skip, keep no_ai_help)
+    # - unset-ex: hints_on (currently not_set -> MUST apply)
+    rev2 = rev1.deep_dup
+    rev2["revision"] = "2026-10-05"
+    rev2_blocks = rev2["modules"][0]["lessons"][1]["blocks"]
+    rev2_blocks[0]["study_helper"] = "hints_on"
+    rev2_blocks[1]["study_helper"] = "not_set"
+    rev2_blocks[2]["study_helper"] = "hints_on"
+
+    rev2_preview = CoursePackageImporter.new(rev2).preview
+    assert_equal [
+      {
+        lesson_key: "exercise-1",
+        lesson_title: "E1",
+        block_key: "answer",
+        block_title: "answer",
+        current: "no_ai_help",
+        requested: "hints_on"
+      },
+      {
+        lesson_key: "exercise-1",
+        lesson_title: "E1",
+        block_key: "challenge",
+        block_title: "Challenge",
+        current: "no_ai_help",
+        requested: "not_set"
+      }
+    ], rev2_preview[:skipped_study_helper_changes]
+
+    CoursePackageImporter.new(rev2).call
+    assert_equal "no_ai_help", blocks.fetch("answer").reload.study_helper_setting
+    assert_equal "no_ai_help", blocks.fetch("challenge").reload.study_helper_setting
+    assert_equal "hints_on", blocks.fetch("unset-ex").reload.study_helper_setting
+
+    # Rev 3 upgrades unset-ex from hints_on -> no_ai_help, omits study_helper on answer (keeps no_ai_help),
+    # and requests not_set on a hints_on block (skipped).
+    rev3 = rev2.deep_dup
+    rev3["revision"] = "2026-10-06"
+    rev3_blocks = rev3["modules"][0]["lessons"][1]["blocks"]
+    rev3_blocks[0].delete("study_helper")
+    rev3_blocks[1].delete("study_helper")
+    rev3_blocks[2]["study_helper"] = "no_ai_help"
+
+    assert_equal [], CoursePackageImporter.new(rev3).preview[:skipped_study_helper_changes]
+    CoursePackageImporter.new(rev3).call
+    assert_equal "no_ai_help", blocks.fetch("answer").reload.study_helper_setting
+    assert_equal "no_ai_help", blocks.fetch("challenge").reload.study_helper_setting
+    assert_equal "no_ai_help", blocks.fetch("unset-ex").reload.study_helper_setting
+
+    # Also verify hints_on -> not_set is skipped when block is currently hints_on
+    blocks.fetch("unset-ex").update!(study_helper_setting: :hints_on)
+    rev4 = rev3.deep_dup
+    rev4["revision"] = "2026-10-07"
+    rev4["modules"][0]["lessons"][1]["blocks"][2]["study_helper"] = "not_set"
+    rev4_preview = CoursePackageImporter.new(rev4).preview
+    assert_equal 1, rev4_preview[:skipped_study_helper_changes].size
+    assert_equal({ current: "hints_on", requested: "not_set" }, rev4_preview[:skipped_study_helper_changes].first.slice(:current, :requested))
+    CoursePackageImporter.new(rev4).call
+    assert_equal "hints_on", blocks.fetch("unset-ex").reload.study_helper_setting
+  end
+
+  test "course package validation rejects study_helper on non-exercise blocks or invalid values" do
+    invalid_cases = [
+      [ "text block", ->(p) { p["modules"][0]["lessons"][0]["blocks"][1]["study_helper"] = "hints_on" }, "only allowed on exercise or code_challenge blocks" ],
+      [ "video block", ->(p) { p["modules"][0]["lessons"][0]["blocks"][0]["study_helper"] = "no_ai_help" }, "only allowed on exercise or code_challenge blocks" ],
+      [ "checkpoint block", ->(p) { p["modules"][0]["lessons"][1]["blocks"][0]["block_type"] = "checkpoint"; p["modules"][0]["lessons"][1]["blocks"][0]["study_helper"] = "no_ai_help" }, "only allowed on exercise or code_challenge blocks" ],
+      [ "unknown string", ->(p) { p["modules"][0]["lessons"][1]["blocks"][0]["study_helper"] = "enabled" }, "Study helper setting must be one of not_set, hints_on, no_ai_help" ],
+      [ "nil value", ->(p) { p["modules"][0]["lessons"][1]["blocks"][0]["study_helper"] = nil }, "Study helper setting must be one of not_set, hints_on, no_ai_help" ],
+      [ "integer value", ->(p) { p["modules"][0]["lessons"][1]["blocks"][0]["study_helper"] = 1 }, "Study helper setting must be one of not_set, hints_on, no_ai_help" ]
+    ]
+
+    invalid_cases.each do |name, mutate, expected|
+      bad = package
+      mutate.call(bad)
+      error = assert_raises(CoursePackageImporter::InvalidPackage, "Expected failure for #{name}") do
+        CoursePackageImporter.new(bad).preview
+      end
+      assert_includes error.message, expected
+    end
+  end
 end

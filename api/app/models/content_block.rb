@@ -9,6 +9,11 @@ class ContentBlock < ApplicationRecord
     repo_url_submission: 3,
     repo_and_live_url_submission: 4
   }, prefix: true
+  enum :study_helper_setting, {
+    not_set: 0,
+    hints_on: 1,
+    no_ai_help: 2
+  }, prefix: true, default: :not_set, validate: true
 
   has_one :submission_audit_review, dependent: :destroy
 
@@ -29,7 +34,9 @@ class ContentBlock < ApplicationRecord
   validates :position, presence: true, numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   before_validation :normalize_video_url
   before_validation :normalize_submission_runner
+  before_validation :reset_study_helper_setting_if_non_exercise
   validate :submission_runner_is_valid
+  validate :study_helper_setting_allowed_for_block_type
   before_validation :clear_replaced_video_version_duration
   before_validation :establish_video_version_duration
   validate :video_versions_are_valid
@@ -44,6 +51,7 @@ class ContentBlock < ApplicationRecord
   validate :media_replacement_respects_watch_progress, on: :update, if: :playable_media_replaced?
   after_update :reset_watch_progress_for_replaced_media, if: :reset_watch_progress_on_save?
   after_update :deactivate_check_policies_if_non_exercise, if: :saved_change_to_block_type?
+  after_save :audit_study_helper_setting_change, if: :saved_change_to_study_helper_setting?
 
   WATCH_RESET_REQUIRED_MESSAGE = "Students have watched this video. Replace it from the web lesson editor, which asks before resetting their watch time.".freeze
 
@@ -580,5 +588,23 @@ class ContentBlock < ApplicationRecord
     return "prework_github_sync" if filename.present? && lesson&.curriculum_module&.prework?
 
     "manual_complete"
+  end
+
+  def reset_study_helper_setting_if_non_exercise
+    return unless persisted? && will_save_change_to_block_type? && !exercise_like?
+    return if will_save_change_to_study_helper_setting? || study_helper_setting_not_set?
+
+    self.study_helper_setting = :not_set
+  end
+
+  def study_helper_setting_allowed_for_block_type
+    return if exercise_like? || study_helper_setting_not_set?
+    return unless self.class.study_helper_settings.key?(study_helper_setting.to_s)
+
+    errors.add(:study_helper_setting, "is only available for exercise and code challenge blocks")
+  end
+
+  def audit_study_helper_setting_change
+    SchoolAuditLedger.content_block_study_helper_setting_saved(self)
   end
 end

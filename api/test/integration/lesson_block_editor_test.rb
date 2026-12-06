@@ -92,6 +92,81 @@ class LessonBlockEditorTest < ActionDispatch::IntegrationTest
     assert_equal before, progress.reload.attributes
   end
 
+  test "saves study_helper_setting on exercise and code_challenge blocks, audits changes, omits on checkpoints and student views, and refuses invalid values" do
+    School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    challenge = @lesson.content_blocks.create!(block_type: :code_challenge, position: 4, title: "Bonus challenge")
+    SchoolAuditEvent.delete_all
+
+    get_editor(@admin)
+    assert_response :success
+    returned = response.parsed_body.dig("lesson", "content_blocks").index_by { |item| item["id"] }
+    assert_equal "not_set", returned.fetch(@exercise.id)["study_helper_setting"]
+    assert_equal "not_set", returned.fetch(challenge.id)["study_helper_setting"]
+    refute returned.fetch(@checkpoint.id).key?("study_helper_setting")
+    refute returned.fetch(@text.id).key?("study_helper_setting")
+    refute returned.fetch(@video.id).key?("study_helper_setting")
+
+    body = payload
+    body[:blocks].find { |block| block[:id] == @exercise.id }[:study_helper_setting] = "hints_on"
+    body[:blocks].find { |block| block[:id] == challenge.id }[:study_helper_setting] = "no_ai_help"
+    put_editor(@admin, body)
+    assert_response :success
+
+    assert_equal "hints_on", @exercise.reload.study_helper_setting
+    assert_equal "no_ai_help", challenge.reload.study_helper_setting
+    events = SchoolAuditEvent.where(action: "study_helper.block_setting_changed").order(:id).to_a
+    assert_equal [ @exercise.id, challenge.id ], events.map(&:subject_id)
+    assert_equal [ @admin.id, @admin.id ], events.map(&:actor_id)
+    assert_equal [
+      { "study_helper_setting" => %w[not_set hints_on] },
+      { "study_helper_setting" => %w[not_set no_ai_help] }
+    ], events.map(&:changeset)
+
+    # Checkpoints reject nonzero study_helper_setting and invalid values return 422
+    bad_checkpoint = payload
+    bad_checkpoint[:blocks].find { |block| block[:id] == @checkpoint.id }[:study_helper_setting] = "hints_on"
+    put_editor(@admin, bad_checkpoint)
+    assert_response :unprocessable_entity
+    assert_equal "not_set", @checkpoint.reload.study_helper_setting
+
+    bad_value = payload
+    bad_value[:blocks].find { |block| block[:id] == @exercise.id }[:study_helper_setting] = "enabled"
+    put_editor(@admin, bad_value)
+    assert_response :unprocessable_entity
+    assert_equal "hints_on", @exercise.reload.study_helper_setting
+
+    # ContentBlocksController PATCH also updates and audits
+    as_user(@admin) do
+      patch "/api/v1/content_blocks/#{@exercise.id}", params: { study_helper_setting: "no_ai_help" }, headers: auth_headers, as: :json
+    end
+    assert_response :success
+    assert_equal "no_ai_help", response.parsed_body.dig("content_block", "study_helper_setting")
+    assert_equal({ "study_helper_setting" => %w[hints_on no_ai_help] },
+      SchoolAuditEvent.where(action: "study_helper.block_setting_changed", subject_id: @exercise.id).order(:id).last.changeset)
+
+    # Legacy mobile editor PATCH /api/v1/lessons/:id/editor also updates and audits
+    as_user(@admin) do
+      patch "/api/v1/lessons/#{@lesson.id}/editor", params: {
+        editor: {
+          base_updated_at: @lesson.reload.updated_at.iso8601(6),
+          title: @lesson.title,
+          exercise: { id: @exercise.id, study_helper_setting: "hints_on" }
+        }
+      }, headers: auth_headers, as: :json
+    end
+    assert_response :success
+    assert_equal "hints_on", @exercise.reload.study_helper_setting
+    assert_equal({ "study_helper_setting" => %w[no_ai_help hints_on] },
+      SchoolAuditEvent.where(action: "study_helper.block_setting_changed", subject_id: @exercise.id).order(:id).last.changeset)
+
+    # Student lesson payload never exposes study_helper_setting
+    ModuleAssignment.create!(enrollment: @enrollment, curriculum_module: @module, unlocked: true)
+    as_user(@student) { get "/api/v1/lessons/#{@lesson.id}", headers: auth_headers }
+    assert_response :success
+    student_blocks = response.parsed_body.dig("lesson", "content_blocks")
+    assert student_blocks.none? { |item| item.key?("study_helper_setting") }
+  end
+
   test "saves runner starter code and checks, and refuses a malformed runner with 422" do
     runner = { enabled: true, language: "javascript", starter_code: "function ticketPrice(age) {}",
                checks: [ { id: "kids", name: "Kids pay 5", code: "assertEqual(5, ticketPrice(8))" } ] }

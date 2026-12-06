@@ -1,5 +1,6 @@
 import { BLOCK_LABELS } from './blockLabels'
 import type { LessonDraft } from './blockDraft'
+import { normalizeStudyHelperSetting } from './studyHelperSetting'
 
 /*
  * A crash backup of unsaved lesson edits, in this browser only. It is never
@@ -36,7 +37,16 @@ export function readLocalDraft(key: string): LocalDraftBackup | null {
     const parsed = JSON.parse(raw) as Partial<LocalDraftBackup>
     if (typeof parsed.savedAt !== 'number' || typeof parsed.baseUpdatedAt !== 'string' || !parsed.draft || !Array.isArray(parsed.draft.blocks) ||
       !Array.isArray(parsed.draft.removed_block_ids) || !Array.isArray(parsed.draft.alignments)) return null
-    return parsed as LocalDraftBackup
+    return {
+      ...(parsed as LocalDraftBackup),
+      draft: {
+        ...parsed.draft,
+        blocks: parsed.draft.blocks.map((block) => ({
+          ...block,
+          study_helper_setting: normalizeStudyHelperSetting(block.study_helper_setting),
+        })),
+      },
+    }
   } catch {
     return null
   }
