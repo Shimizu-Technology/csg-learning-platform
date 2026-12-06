@@ -101,8 +101,15 @@ module CohortEmails
         fixed_count = revisions.includes(:cohort).order(:cohort_id).limit(COHORTS).sum do |revision|
           PlanningEntries.new(revision.cohort, revision, now: @now).fixed_work.first(ENTRIES).size
         end
+        min_created_at = base_completed_fixed_occurrences.minimum(:created_at)
+        revisit_count = if min_created_at
+          @revisit_audit_since = min_created_at - AUDIT_LOOKBACK
+          completed_fixed_occurrences.limit(ENTRIES).count
+        else
+          0
+        end
         trigger_count = pending.limit(TRIGGERS * TRIGGER_PAGES).count
-        fixed_count + trigger_count
+        fixed_count + revisit_count + trigger_count
       end
 
       private
@@ -383,7 +390,6 @@ module CohortEmails
       def trigger_pass(cursor)
         after = cursor.values_at(:capture_seq, :id)
         revisit = cursor[:revisit] == true
-        short_page = false
         stopped = false
         TRIGGER_PAGES.times do
           if exhausted?
@@ -402,14 +408,10 @@ module CohortEmails
             after = [ trigger.capture_seq, trigger.id ]
           end
           break if stopped
-
-          if page.size < TRIGGERS
-            short_page = true
-            break
-          end
+          break if page.size < TRIGGERS
         end
 
-        done = (short_page && !stopped) || (!stopped && !triggers_after(after).exists?)
+        done = !stopped && !triggers_after(after).exists?
         { capture_seq: after.first, id: after.last, done:, revisit: }
       end
 

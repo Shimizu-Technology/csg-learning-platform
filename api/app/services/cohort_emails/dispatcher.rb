@@ -21,7 +21,10 @@ module CohortEmails
       budget = remaining ? [ PASS_SECONDS, [ remaining.call, 0.0 ].max ].min : PASS_SECONDS
       deadline = @monotonic.call + budget
       @maintenance.call(school_id:, remaining: -> { deadline - @monotonic.call }) if run_maintenance
-      return [] if @monotonic.call >= deadline
+      if @monotonic.call >= deadline
+        stats&.merge!(claimed: 0, processed: 0, sends: 0, sent: 0, failed: 0, settled: 0, stopped_early: true, batch_full: false)
+        return []
+      end
 
       candidates = selector.claim(token:, handled_ids:)
       if candidates.empty?
@@ -40,7 +43,9 @@ module CohortEmails
       accepted_provider_ids = []
       processed = 0
       handled_in_pass = 0
+      transport_failures = 0
       stopped_early = false
+      on_transport_error = ->(_outcome) { transport_failures += 1 }
       candidates.each_with_index do |candidate, index|
         if @monotonic.call + (index.zero? ? 0 : PACE_SECONDS) >= deadline
           stopped_early = true
@@ -54,24 +59,34 @@ module CohortEmails
         end
 
         processed += 1
+        handled_before = handled_in_pass
         on_handled = -> { handled_ids.add(candidate.id); handled_in_pass += 1 }
-        receipt = dispatch(candidate, token, deadline, assignments, on_handled:)
-        next unless receipt
+        receipt = dispatch(candidate, token, deadline, assignments, on_handled:, on_transport_error:)
+        unless receipt
+          if handled_in_pass == handled_before && ((deadline - @monotonic.call) * 1000).floor <= 0
+            stopped_early = true
+            break
+          end
+          next
+        end
 
         accepted_id = @settlement.call(receipt.attempt, receipt.response, drain_acceptance: false)
         accepted_provider_ids << accepted_id if accepted_id
         receipts << receipt
         yield receipt if block_given?
       end
+      stopped_early ||= @monotonic.call >= deadline
       drain_acceptances(accepted_provider_ids)
       drained = true
+      sends = receipts.size + transport_failures
+      sent = accepted_provider_ids.size
       stats&.merge!(
         claimed: candidates.size,
         processed: processed,
-        sends: receipts.size,
-        sent: accepted_provider_ids.size,
-        failed: receipts.size - accepted_provider_ids.size,
-        settled: receipts.size,
+        sends: sends,
+        sent: sent,
+        failed: sends - sent,
+        settled: sends,
         stopped_early: stopped_early,
         batch_full: candidates.size >= DueWorkSelector::LIMIT
       )
@@ -87,9 +102,9 @@ module CohortEmails
 
     private
 
-    def dispatch(candidate, token, deadline, assignments, on_handled:)
+    def dispatch(candidate, token, deadline, assignments, on_handled:, on_transport_error: nil)
       ids = signer_ids(candidate.occurrence, assignments)
-      result = authorize(candidate, token, deadline, ids, on_handled:)
+      result = authorize(candidate, token, deadline, ids, on_handled:, on_transport_error:)
       return result if result || @monotonic.call >= deadline
 
       # A remap may have won before Tx Auth acquired its fences.
@@ -103,7 +118,7 @@ module CohortEmails
       return unless fresh
 
       if current_ids != ids || signer_inputs(fresh.occurrence) != signer_inputs(candidate.occurrence)
-        authorize(fresh, token, deadline, current_ids, on_handled:)
+        authorize(fresh, token, deadline, current_ids, on_handled:, on_transport_error:)
       end
     end
 
@@ -137,10 +152,10 @@ module CohortEmails
       people_role_keys(occurrence).index_with { |key| assignments[[ occurrence.cohort_id, key ]] }
     end
 
-    def authorize(candidate, token, deadline, ids, on_handled:)
+    def authorize(candidate, token, deadline, ids, on_handled:, on_transport_error: nil)
       approved_signers = signer_inputs(candidate.occurrence)
       @attempt.call(candidate, queue_token: token, signer_ids: ids, approved_signer_ids: approved_signers.pluck("staff_user_id"),
-        remaining: -> { deadline - @monotonic.call }, admit: method(:admit), on_handled:) do |delivery, locks|
+        remaining: -> { deadline - @monotonic.call }, admit: method(:admit), on_handled:, on_transport_error:) do |delivery, locks|
         if people_role_keys(locks.occurrence).to_set == ids.keys.to_set && signer_inputs(locks.occurrence) == approved_signers
           prepare(delivery, locks, approved_signers)
         end
@@ -264,6 +279,11 @@ module CohortEmails
         enrollment_id = delivery[:active_enrollment_id]
         return nil unless enrollment_id
 
+        expires_at = if delivery.has_attribute?(:active_enrollment_access_expires_at)
+          Enrollment.type_for_attribute(:access_expires_at).cast(delivery[:active_enrollment_access_expires_at])
+        end
+        return nil unless expires_at.nil? || expires_at > now
+
         eligible_membership = membership.active? || (
           membership.pending? &&
           membership.invitation_sent_at.present? &&
@@ -274,7 +294,8 @@ module CohortEmails
 
         enrollment = Enrollment.new(
           id: enrollment_id, school_id: locks.school.id, cohort_id: locks.cohort.id,
-          curriculum_id: locks.cohort.curriculum_id, user_id: user.id, status: :active
+          curriculum_id: locks.cohort.curriculum_id, user_id: user.id, status: :active,
+          access_expires_at: expires_at
         )
         enrollment.association(:user).target = user
         return PreviewRecipients::Recipient.new(enrollment:, pending: membership.pending? || user.invite_pending?)

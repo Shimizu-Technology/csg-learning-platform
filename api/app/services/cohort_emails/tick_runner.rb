@@ -6,10 +6,11 @@ module CohortEmails
     DEFAULT_MAX_PASSES = 6
     DEFAULT_MAX_TICK_SECONDS = 300
     HOUR_BOUNDARY_MARGIN = 30.seconds
+    EXHAUSTION_RESERVE = 5.seconds
     PER_PASS_WALL_BUDGET = 50.seconds
     ATTENTION_MAX_ITEMS = 100
     ATTENTION_MAX_SECONDS = 5.seconds
-    CAPACITY_BACKLOG_ALERT_KIND = "cohort_email_capacity_backlog".freeze
+    CAPACITY_BACKLOG_ALERT_KIND = DeliveryAlerts::COHORT_EMAIL_CAPACITY_BACKLOG_KIND
 
     def self.disabled?(environment = ENV)
       raw = environment["COHORT_EMAIL_TICK_DISABLED"].to_s
@@ -69,8 +70,8 @@ module CohortEmails
       @monotonic = monotonic
       @sleeper = sleeper
       @environment = environment
-      @max_passes = max_passes || self.class.max_passes(environment)
-      @max_tick_seconds = max_tick_seconds || self.class.max_tick_seconds(environment)
+      @max_passes = max_passes
+      @max_tick_seconds = max_tick_seconds
       @per_pass_wall_budget = per_pass_wall_budget
       @key_ring = key_ring
       @logger = logger
@@ -86,6 +87,9 @@ module CohortEmails
         @logger.info("[CohortEmails::TickRunner] #{summary.to_json}")
         return summary
       end
+
+      max_passes = resolved_max_passes
+      max_tick_seconds = resolved_max_tick_seconds
 
       Transport.require_committed_transaction!
 
@@ -106,8 +110,12 @@ module CohortEmails
 
       tick_hour_end = Time.at(((tick_now.to_i / 3600) + 1) * 3600).utc
       until_hour_margin = [ (tick_hour_end - HOUR_BOUNDARY_MARGIN - tick_now).to_f, 0.0 ].max
-      invocation_deadline = started + [ @max_tick_seconds.to_f, until_hour_margin ].min
-      invocation_remaining = -> { [ invocation_deadline - @monotonic.call, 0.0 ].max }
+      total_budget = [ max_tick_seconds.to_f, until_hour_margin ].min
+      invocation_deadline = started + total_budget
+      reserve = total_budget > EXHAUSTION_RESERVE.to_f ? EXHAUSTION_RESERVE.to_f : 0.0
+      work_deadline = invocation_deadline - reserve
+      invocation_remaining = -> { [ invocation_deadline - @monotonic.call, (tick_hour_end - HOUR_BOUNDARY_MARGIN - @clock.call).to_f ].min.clamp(0.0, Float::INFINITY) }
+      work_remaining = -> { [ work_deadline - @monotonic.call, (tick_hour_end - HOUR_BOUNDARY_MARGIN - @clock.call).to_f - reserve ].min.clamp(0.0, Float::INFINITY) }
 
       start_index = (tick_now.to_i / 3600) % schools.size
       ordered_schools = schools.rotate(start_index)
@@ -115,6 +123,10 @@ module CohortEmails
       handled_ids_by_school = Hash.new { |hash, key| hash[key] = Set.new }
       continuations_by_school = normalize_continuations(continuations)
       planner_backlog_by_school = Hash.new(false)
+      maint_backlog_by_school = Hash.new(false)
+      attention_backlog_by_school = Hash.new(false)
+      stage_skipped_by_school = Hash.new(false)
+      visited_schools = Set.new
       school_done = {}
 
       totals = {
@@ -127,30 +139,35 @@ module CohortEmails
       planner = Planner.new(clock: @clock, monotonic: @monotonic, key_ring: @key_ring) if enabled_schools.any?
       dispatcher = nil
 
-      @max_passes.times do
-        break if invocation_remaining.call <= 0
+      max_passes.times do
+        break if work_remaining.call <= 0
 
         active_in_round = ordered_schools.reject { |school| school_done[school.id] }
         break if active_in_round.empty?
 
         totals[:passes] += 1
         active_in_round.each do |school|
-          break if invocation_remaining.call <= 0
+          break if work_remaining.call <= 0
 
-          pass_deadline = [ @monotonic.call + @per_pass_wall_budget.to_f, invocation_deadline ].min
-          pass_remaining = -> { [ pass_deadline - @monotonic.call, 0.0 ].max }
+          visited_schools.add(school.id)
+          pass_deadline = [ @monotonic.call + @per_pass_wall_budget.to_f, work_deadline ].min
+          pass_remaining = -> { [ pass_deadline - @monotonic.call, (tick_hour_end - HOUR_BOUNDARY_MARGIN - @clock.call).to_f - reserve ].min.clamp(0.0, Float::INFINITY) }
 
           # Stage 1: MaintenancePass runs for every school with open A2 rows,
           # even when cohort_emails is disabled or cohorts are paused.
           maint_result = maintenance.call(school_id: school.id, remaining: pass_remaining)
           totals[:expired] += maint_result[:expired]
           totals[:writes] += maint_result[:expired]
+          maint_backlog_by_school[school.id] = maint_result[:more]
 
           enabled = enabled_ids.include?(school.id)
           dispatch_stats = { claimed: 0, sends: 0, sent: 0, failed: 0, settled: 0, stopped_early: false, batch_full: false }
+          planner_ran = !enabled
+          dispatcher_ran = !enabled
 
           # Stage 2: Planner (enabled schools only)
           if enabled && pass_remaining.call > 0
+            planner_ran = true
             plan_result = planner.call(
               school_id: school.id,
               continuation: continuations_by_school[school.id.to_s],
@@ -171,6 +188,7 @@ module CohortEmails
 
           # Stage 3: Dispatcher (enabled schools only; re-selects due work each pass)
           if enabled && pass_remaining.call > 0
+            dispatcher_ran = true
             dispatcher ||= build_dispatcher
             dispatcher.call(
               school_id: school.id,
@@ -189,7 +207,10 @@ module CohortEmails
 
           # Stage 4: AttentionManager
           notified = 0
-          if pass_remaining.call > 0 && DeliveryAlerts.notify_admins?(school)
+          should_notify_admins = DeliveryAlerts.notify_admins?(school)
+          attention_ran = !should_notify_admins
+          if should_notify_admins && pass_remaining.call > 0
+            attention_ran = true
             notified = AttentionManager.new(school, clock: @clock).call(
               max_items: ATTENTION_MAX_ITEMS,
               max_duration: [ ATTENTION_MAX_SECONDS.to_f, pass_remaining.call ].min
@@ -197,10 +218,16 @@ module CohortEmails
             totals[:alerts] += notified
             totals[:writes] += notified
           end
+          attention_backlog_by_school[school.id] = notified >= ATTENTION_MAX_ITEMS
+          stage_skipped_by_school[school.id] = !planner_ran || !dispatcher_ran || !attention_ran
 
-          more_work = maint_result[:more] || notified >= ATTENTION_MAX_ITEMS
+          more_work = maint_result[:more] || attention_backlog_by_school[school.id] || stage_skipped_by_school[school.id]
           if enabled
             more_work ||= planner_backlog_by_school[school.id] || dispatch_stats[:stopped_early] || dispatch_stats[:batch_full]
+            if !more_work && dispatch_stats[:claimed].zero?
+              more_work = DueWorkSelector.new(school_id: school.id, clock: @clock, live_clock: @live_clock)
+                .has_live_leased_due?(handled_ids: handled_ids_by_school[school.id])
+            end
           end
           school_done[school.id] = true unless more_work
         end
@@ -210,8 +237,13 @@ module CohortEmails
         ordered_schools:,
         enabled_ids:,
         school_done:,
+        visited_schools:,
         handled_ids_by_school:,
         planner_backlog_by_school:,
+        maint_backlog_by_school:,
+        attention_backlog_by_school:,
+        stage_skipped_by_school:,
+        invocation_remaining:,
         tick_now:,
         tick_hour_end:,
         totals:
@@ -308,12 +340,39 @@ module CohortEmails
       Transport.new(url:, api_key:, clock: @clock, live_clock: @live_clock)
     end
 
-    def handle_exhaustion(ordered_schools:, enabled_ids:, school_done:, handled_ids_by_school:, planner_backlog_by_school:, tick_now:, tick_hour_end:, totals:)
+    def resolved_max_passes
+      @resolved_max_passes ||= @max_passes || self.class.max_passes(@environment)
+    end
+
+    def resolved_max_tick_seconds
+      @resolved_max_tick_seconds ||= @max_tick_seconds || self.class.max_tick_seconds(@environment)
+    end
+
+    def handle_exhaustion(
+      ordered_schools:,
+      enabled_ids:,
+      school_done:,
+      visited_schools:,
+      handled_ids_by_school:,
+      planner_backlog_by_school:,
+      maint_backlog_by_school:,
+      attention_backlog_by_school:,
+      stage_skipped_by_school:,
+      invocation_remaining:,
+      tick_now:,
+      tick_hour_end:,
+      totals:
+    )
       unfinished = ordered_schools.reject { |school| school_done[school.id] }
       return false if unfinished.empty?
 
       backlog_remaining = false
       unfinished.each do |school|
+        if invocation_remaining.call <= 0
+          backlog_remaining = true
+          break
+        end
+
         unless enabled_ids.include?(school.id)
           backlog_remaining = true
           next
@@ -321,20 +380,34 @@ module CohortEmails
 
         selector = DueWorkSelector.new(school_id: school.id, clock: @clock, live_clock: @live_clock)
         backlog = selector.remaining_backlog(handled_ids: handled_ids_by_school[school.id], next_hour_tick: tick_hour_end)
-        backlog_remaining = true if backlog[:total].positive? || planner_backlog_by_school[school.id]
+        if backlog[:total].positive? ||
+            !visited_schools.include?(school.id) ||
+            planner_backlog_by_school[school.id] ||
+            maint_backlog_by_school[school.id] ||
+            attention_backlog_by_school[school.id] ||
+            stage_skipped_by_school[school.id] ||
+            selector.has_live_leased_due?(handled_ids: handled_ids_by_school[school.id])
+          backlog_remaining = true
+        end
 
         next unless backlog[:at_risk].positive? || backlog[:required_at_risk].any?
 
+        opened_attention = 0
+        timed_out = false
         backlog[:required_at_risk].each do |delivery|
-          occurrence = delivery.occurrence
-          CohortEmailAttentionItem.create_or_find_open!(
-            cohort: occurrence.cohort,
-            dedupe_key: "required_mail_at_cutoff:delivery:#{delivery.id}",
-            reason_code: "required_mail_at_cutoff",
-            schedule_revision_id: occurrence.schedule_revision_id,
-            occurrence_id: occurrence.id,
-            recipient_delivery_id: delivery.id
-          )
+          if invocation_remaining.call <= 0
+            backlog_remaining = true
+            timed_out = true
+            break
+          end
+
+          opened_attention += 1 if open_at_cutoff_attention(delivery, tick_hour_end:)
+        end
+
+        if timed_out || invocation_remaining.call <= 0
+          backlog_remaining = true
+          totals[:writes] += opened_attention
+          break
         end
 
         alert = DeliveryAlerts.raise!(
@@ -346,10 +419,51 @@ module CohortEmails
           now: tick_now
         )
         totals[:capacity_alerts] += 1 if alert
-        totals[:writes] += backlog[:required_at_risk].size + (alert ? 1 : 0)
+        totals[:writes] += opened_attention + (alert ? 1 : 0)
       end
 
       backlog_remaining
+    end
+
+    def open_at_cutoff_attention(candidate, tick_hour_end:)
+      return false unless candidate.recipient_user_id
+
+      CohortEmailRecipientDelivery.uncached do
+        CohortEmailRecipientDelivery.transaction do
+          user = User.lock("FOR SHARE").find_by(id: candidate.recipient_user_id) # L4
+          next false unless user
+
+          cohort_id = candidate.occurrence&.cohort_id ||
+            CohortEmailOccurrence.where(id: candidate.occurrence_id, school_id: candidate.school_id).pick(:cohort_id)
+          next false unless cohort_id
+
+          cohort = Cohort.lock("FOR SHARE").find_by(id: cohort_id, school_id: candidate.school_id) # L6
+          next false unless cohort
+
+          delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE SKIP LOCKED").find_by(
+            id: candidate.id, school_id: candidate.school_id, occurrence_id: candidate.occurrence_id
+          ) # L11
+          next false unless delivery
+          next false if delivery.scrubbed? || delivery.recipient_user_id != user.id
+          next false unless DueWorkSelector::QUEUED_STATES.include?(delivery.state)
+          next false unless delivery.resolved_cutoff_at.present? && delivery.resolved_cutoff_at <= tick_hour_end
+          next false if DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: user.id)
+
+          occurrence = CohortEmailOccurrence.find_by(id: delivery.occurrence_id, school_id: delivery.school_id)
+          next false unless occurrence && occurrence.cohort_id == cohort.id && !occurrence.resolved_separately?
+
+          CohortEmailAttentionItem.create_or_find_open!( # L12
+            cohort: cohort,
+            dedupe_key: "required_mail_at_cutoff:delivery:#{delivery.id}",
+            reason_code: "required_mail_at_cutoff",
+            schedule_revision_id: occurrence.schedule_revision_id,
+            occurrence_id: occurrence.id,
+            recipient_delivery_id: delivery.id,
+            cohort_locked: true
+          )
+          true
+        end
+      end
     end
 
     def normalize_continuations(continuations)

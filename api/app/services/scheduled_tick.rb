@@ -54,7 +54,13 @@ class ScheduledTick
     name: "cohort_emails",
     daily_hour: nil,
     hold_lock: false,
-    call: ->(now, _last_date, metrics) { CohortEmails::TickRunner.new(clock: -> { now }, live_clock: -> { Time.current }).call(metrics: metrics) }
+    call: ->(now, _last_date, metrics) {
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      CohortEmails::TickRunner.new(
+        clock: -> { now + [ Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, 0.0 ].max },
+        live_clock: -> { Time.current }
+      ).call(metrics: metrics)
+    }
   )
 
   TASKS = [
@@ -122,6 +128,7 @@ class ScheduledTick
 
   def initialize(now: Time.current, dry_run: self.class.dry_run, tasks: TASKS, logger: Rails.logger, live_clock: -> { Time.current })
     @now, @dry_run, @tasks, @logger, @live_clock = now, dry_run, tasks, logger, live_clock
+    @started_monotonic = monotonic
   end
 
   def call
@@ -190,7 +197,7 @@ class ScheduledTick
     metrics = { claimed: 0, sent: 0, failed: 0 }
     name = ScheduledTaskRun.task_key(task.name, school_id: school&.id)
     if task.name == "cohort_emails" && CohortEmails::TickRunner.disabled?
-      CohortEmails::TickRunner.new(clock: -> { @now }, live_clock: @live_clock, logger: @logger).call(metrics: metrics)
+      CohortEmails::TickRunner.new(clock: advancing_clock, live_clock: @live_clock, logger: @logger).call(metrics: metrics)
       return { name: name, status: "disabled", **metrics, duration_ms: ((monotonic - started) * 1000).round }
     end
 
@@ -215,7 +222,7 @@ class ScheduledTick
           school_id: school.id, **unlock_options)
         metrics[:deferred_cohorts] = held if held.any?
       elsif task.equal?(COHORT_EMAILS_TASK)
-        CohortEmails::TickRunner.new(clock: -> { @now }, live_clock: @live_clock, logger: @logger).call(
+        CohortEmails::TickRunner.new(clock: advancing_clock, live_clock: @live_clock, logger: @logger).call(
           metrics: metrics,
           continuations: state&.last_result&.fetch("planner_continuations", nil)
         )
@@ -271,23 +278,28 @@ class ScheduledTick
 
   def record_result(name, state, result, school_date:, succeeded:)
     state ||= ScheduledTaskRun.create_or_find_by!(name: name)
-    updates = [
-      "last_attempted_at = ?",
-      "last_result = ?::jsonb",
-      "updated_at = ?"
-    ]
-    binds = [ @now, result.to_json, Time.current ]
-    if succeeded
-      updates << "last_succeeded_at = GREATEST(COALESCE(last_succeeded_at, ?), ?)"
-      binds.push(@now, @now)
-      if school_date
-        updates << "last_school_date = GREATEST(COALESCE(last_school_date, ?), ?)"
-        binds.push(school_date, school_date)
+    ScheduledTaskRun.uncached do
+      state.with_lock do
+        attributes = {}
+        if state.last_attempted_at.nil? || @now >= state.last_attempted_at
+          attributes[:last_attempted_at] = @now
+          attributes[:last_result] = result
+        end
+        if succeeded
+          next_succeeded_at = [ state.last_succeeded_at, @now ].compact.max
+          attributes[:last_succeeded_at] = next_succeeded_at if next_succeeded_at != state.last_succeeded_at
+          if school_date
+            next_school_date = [ state.last_school_date, school_date ].compact.max
+            attributes[:last_school_date] = next_school_date if next_school_date != state.last_school_date
+          end
+        end
+        state.update!(attributes) if attributes.any?
       end
     end
-    ScheduledTaskRun.where(id: state.id).update_all(
-      ApplicationRecord.sanitize_sql_array([ updates.join(", "), *binds ])
-    )
+  end
+
+  def advancing_clock
+    -> { @now + [ monotonic - @started_monotonic, 0.0 ].max }
   end
 
   def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)

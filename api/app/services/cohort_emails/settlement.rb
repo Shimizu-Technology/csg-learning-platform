@@ -31,7 +31,7 @@ module CohortEmails
     def expire(candidate)
       Transport.require_committed_transaction!
       with_delivery(candidate, nonblocking: true) do |delivery, user, _membership, _cohort|
-        next if delivery.scrubbed?
+        next false if delivery.scrubbed?
 
         now = @clock.call
         live_now = @live_clock.call
@@ -39,7 +39,7 @@ module CohortEmails
         cutoff_elapsed = delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= now
         expired_authorization = delivery.state == "authorized" &&
           delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at <= live_now
-        next unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
+        next false unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
         reason = if delivery.retry_invalidated?
@@ -52,9 +52,9 @@ module CohortEmails
         state = cutoff_elapsed ? "expired" : "failed"
         terminal(delivery, now, state, reason, excluded: excluded?(user))
         true
-      end
+      end || false
     rescue ActiveRecord::LockWaitTimeout
-      false
+      :locked
     end
 
     private
@@ -153,7 +153,7 @@ module CohortEmails
             ),
             locked AS MATERIALIZED (
               SELECT d.id, d.school_id, d.occurrence_id, d.state, d.scrubbed,
-                     d.recipient_user_id, d.attempt_number, d.attempt_token
+                     d.recipient_user_id, d.attempt_number, d.attempt_token, d.ever_ambiguous
               FROM cohort_email_recipient_deliveries d
               WHERE d.id = :id AND d.school_id = :school_id AND d.occurrence_id = :occurrence_id
                 AND EXISTS (SELECT 1 FROM l6)
@@ -200,11 +200,30 @@ module CohortEmails
             )
             SELECT EXISTS (SELECT 1 FROM normal_accept) AS accepted,
                    (SELECT COUNT(*) FROM scrubbed_accept) AS scrubbed_count,
-                   (SELECT COUNT(*) FROM resolved_attention) AS resolved_count
+                   (SELECT COUNT(*) FROM resolved_attention) AS resolved_count,
+                   COALESCE((
+                     SELECT locked.attempt_number > :attempt_number
+                         OR locked.ever_ambiguous
+                         OR locked.state <> 'authorized'
+                     FROM locked
+                   ), FALSE) AS needs_attention_recheck
           SQL
           row = CohortEmailRecipientDelivery.connection.exec_query(sql, "CohortEmailSettlement Accept").rows.first
-          accepted = ActiveModel::Type::Boolean.new.cast(row&.first)
+          bool = ActiveModel::Type::Boolean.new
+          accepted = bool.cast(row&.first)
+          needs_attention_recheck = bool.cast(row&.[](3))
           if accepted
+            if needs_attention_recheck
+              recheck_sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { now:, school_id: attempt.school_id, cohort_id:, id: attempt.id } ])
+                UPDATE cohort_email_attention_items
+                SET resolved_at = :now, resolution_code = 'cleared_automatically', updated_at = :now
+                WHERE school_id = :school_id
+                  AND cohort_id = :cohort_id
+                  AND recipient_delivery_id = :id
+                  AND resolved_at IS NULL
+              SQL
+              CohortEmailRecipientDelivery.connection.exec_update(recheck_sql, "CohortEmailSettlement RecheckAttention")
+            end
             SchoolMailAcceptanceRecorder.enqueue_in_transaction!(school_id: attempt.school_id,
               recipient_digest: SchoolMailDelivery.recipient_digest(address), provider_id:)
           end

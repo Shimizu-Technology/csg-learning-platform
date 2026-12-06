@@ -329,25 +329,66 @@ module CohortEmails
       assert_nil run_row.last_succeeded_at
       assert_equal "partial", run_row.last_result["status"]
 
-      # Overlapping first runs on ScheduledTaskRun must be conflict-safe and keep last_succeeded_at monotonic (GREATEST).
+      # Overlapping first runs on ScheduledTaskRun must be conflict-safe and keep last_succeeded_at monotonic.
       race_name = "m4_overlap_checkpoint_#{SecureRandom.hex(4)}"
       @task_names << race_name
       t1 = @now
       t2 = @now + 2.hours
-      barrier = Queue.new
+      entered = Queue.new
+      release = Queue.new
       workers = [ t2, t1 ].map do |timestamp|
         Thread.new do
           Rails.application.executor.wrap do
-            task = ScheduledTick::Task.new(name: race_name, daily_hour: nil, hold_lock: false, call: ->(*) { barrier << true })
+            task = ScheduledTick::Task.new(name: race_name, daily_hour: nil, hold_lock: false, call: ->(*) {
+              entered << true
+              release.pop
+            })
             ScheduledTick.new(now: timestamp, tasks: [ task ], logger: @logger).call
           end
         end
       end
       @threads.concat(workers)
+      2.times { assert entered.pop }
+      2.times { release << true }
       workers.each { |w| assert w.join(10); assert w.value }
 
       checkpoint = ScheduledTaskRun.find_by!(name: race_name)
-      assert_equal t2, checkpoint.last_succeeded_at, "last_succeeded_at must remain monotonic (GREATEST)"
+      assert_equal t2, checkpoint.last_succeeded_at, "last_succeeded_at must remain monotonic"
+      assert_equal t2, checkpoint.last_attempted_at, "older tick must not overwrite newer last_attempted_at"
+
+      # Deterministic older-slower-tick check: older tick finishing after a newer tick must not overwrite
+      # last_attempted_at or last_result (including planner_continuations).
+      stale_name = "m4_stale_checkpoint_#{SecureRandom.hex(4)}"
+      @task_names << stale_name
+      older_entered = Queue.new
+      older_release = Queue.new
+      older_worker = Thread.new do
+        Rails.application.executor.wrap do
+          task = ScheduledTick::Task.new(name: stale_name, daily_hour: nil, hold_lock: false, call: ->(_n, _l, m) {
+            m[:planner_continuations] = { "1" => { "fixed" => { "cohort_id" => 1 } } }
+            m[:backlog_remaining] = true
+            older_entered << true
+            older_release.pop
+          })
+          ScheduledTick.new(now: t1, tasks: [ task ], logger: @logger).call
+        end
+      end
+      @threads << older_worker
+      assert older_entered.pop
+
+      newer_task = ScheduledTick::Task.new(name: stale_name, daily_hour: nil, hold_lock: false, call: ->(_n, _l, m) {
+        m[:planner_continuations] = { "1" => { "fixed" => { "cohort_id" => 99 } } }
+        m[:backlog_remaining] = true
+      })
+      assert ScheduledTick.new(now: t2, tasks: [ newer_task ], logger: @logger).call
+
+      older_release << true
+      assert older_worker.join(10)
+      assert older_worker.value
+
+      stale_checkpoint = ScheduledTaskRun.find_by!(name: stale_name)
+      assert_equal t2, stale_checkpoint.last_attempted_at
+      assert_equal({ "1" => { "fixed" => { "cohort_id" => 99 } } }, stale_checkpoint.last_result["planner_continuations"])
     end
 
     def test_r2_m3_numeric_sql_ceilings
@@ -462,8 +503,22 @@ module CohortEmails
       ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
       cohort = Cohort.create!(school_id: school.id, curriculum:, name: "Dry Run Cohort", start_date: @now.to_date)
 
-      # 1 fixed entry ready to plan, 1 due delivery to claim, 1 expired delivery to expire, 1 alert to notify.
+      # 1 existing occurrence with 1 due delivery to claim, 1 expired delivery to expire, 1 alert to notify,
+      # PLUS 1 un-planned approved fixed entry ready to plan!
       occ = create_fixed_occurrence(school:, setting:, cohort:, admin:, key: "dry-occ")
+      unplanned_template = CohortEmailTemplateVersion.create!(
+        school:, template_key: "dry-unplanned", version: 1, name: "Unplanned",
+        subject: "Hello {first_name}", body: "Unplanned for {cohort_name}."
+      )
+      unplanned_snap = build_fixed_snapshot(
+        cohort:, school:, setting:, admin:, template: unplanned_template,
+        key: "dry-unplanned-entry", target_date: @now.to_date, cutoff_date: @now.to_date + 1
+      )
+      rev = occ.schedule_revision
+      rev.update!(schedule_snapshot: {
+        entries: rev.schedule_snapshot.fetch("entries") + [ unplanned_snap.merge(first_approved_seq: rev.approval_seq) ]
+      })
+
       plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "dry-due", resolved_cutoff_at: @now + 2.hours)
       plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "dry-exp", resolved_cutoff_at: @now - 5.minutes)
       CohortEmailAttentionItem.create!(
@@ -475,18 +530,22 @@ module CohortEmails
       write_sql = /\A\s*(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\b/i
       cb = ->(*, payload) { writes << payload[:sql] if payload[:sql].match?(write_sql) }
 
+      transport_constructions = 0
       preview = nil
-      ActiveSupport::Notifications.subscribed(cb, "sql.active_record") do
-        preview = TickRunner.preview(now: @now, live_clock: -> { @now })
-        assert ScheduledTick.new(now: @now, live_clock: -> { @now }, dry_run: true, tasks: [ ScheduledTick::COHORT_EMAILS_TASK ], logger: @logger).call
+      Transport.stub(:new, ->(*, **) { transport_constructions += 1; raise "Transport.new must not be called in dry run" }) do
+        ActiveSupport::Notifications.subscribed(cb, "sql.active_record") do
+          preview = TickRunner.preview(now: @now, live_clock: -> { @now })
+          assert ScheduledTick.new(now: @now, live_clock: -> { @now }, dry_run: true, tasks: [ ScheduledTick::COHORT_EMAILS_TASK ], logger: @logger).call
+        end
       end
 
       assert_empty writes, "Dry run must perform zero DB writes, saw: #{writes.inspect}"
+      assert_equal 0, transport_constructions, "Dry run must not instantiate Transport"
       assert_empty @requests, "Dry run must perform zero HTTP calls"
       assert_equal 1, preview[:would_claim]
       assert_equal 1, preview[:would_expire]
       assert_equal 1, preview[:would_alert]
-      assert_operator preview[:would_plan], :>=, 0
+      assert_equal 1, preview[:would_plan]
       assert_includes @log.string, '"status":"would_run"'
     end
 
@@ -619,7 +678,8 @@ module CohortEmails
         created_at: @now - 30.minutes
       )
 
-      # Verify EXPLAIN ANALYZE uses idx_school_audit_events_school_created (no Seq Scan on school_audit_events!)
+      # Verify EXPLAIN ANALYZE uses idx_school_audit_events_school_created for BOTH per-occurrence paging
+      # and occurrence discovery (completed_fixed_occurrences) with no Seq Scan on school_audit_events!
       ActiveRecord::Base.connection.execute("ANALYZE school_audit_events, enrollments, school_memberships, cohort_email_occurrences")
       pass = Planner.const_get(:Pass).new(school_id: school.id, now: @now, monotonic: -> { 0 }, key_ring: @ring, remaining: nil)
       pass.instance_variable_set(:@activation, rev.activation_version)
@@ -630,6 +690,16 @@ module CohortEmails
       assert_includes plan_lines, "idx_school_audit_events_school_created",
         "Expected index scan on idx_school_audit_events_school_created:\n#{plan_lines}"
       refute_match(/Seq Scan on school_audit_events/, plan_lines)
+
+      discovery_plan = ActiveRecord::Base.connection.exec_query(
+        "EXPLAIN (ANALYZE, BUFFERS) #{pass.send(:completed_fixed_occurrences).order(:id).limit(20).to_sql}"
+      ).rows.map(&:first).join("\n")
+      assert_includes discovery_plan, "idx_school_audit_events_school_created",
+        "Expected index scan on idx_school_audit_events_school_created in completed_fixed_occurrences:\n#{discovery_plan}"
+      refute_match(/Seq Scan on school_audit_events/, discovery_plan)
+
+      # Also verify Planner#preview_count reflects revisit-only work!
+      assert_operator Planner.new(clock: -> { @now }, key_ring: @ring).preview_count(school_id: school.id, school:, setting:), :>=, 1
 
       # Also capture a new welcome trigger: must be planned and dispatched even alongside live revisit work!
       welcome_user = create_student_without_enrollment(school, "new-welcome")
@@ -762,6 +832,328 @@ module CohortEmails
       assert_equal "planned", paused_delivery.reload.state
       assert_equal [ "failed", "suppressed" ], suppressed_delivery.reload.values_at(:state, :reason_code)
       assert_equal [ "held", "email_budget" ], held_delivery.reload.values_at(:state, :reason_code)
+    end
+
+    test "remaining_backlog filters required deliveries in SQL past over 100 optional rows and excludes expired and deletion-excluded" do
+      school, setting, curriculum, admin = create_school("backlog-sql")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      cohort = Cohort.create!(school_id: school.id, curriculum:, name: "Backlog Cohort", start_date: @now.to_date)
+
+      opt_template = CohortEmailTemplateVersion.create!(
+        school:, template_key: "opt-msg", version: 1, name: "Optional",
+        subject: "Opt {first_name}", body: "Optional body",
+        rules: TemplateRules.normalize("category" => "optional")
+      )
+      opt_snap = build_fixed_snapshot(cohort:, school:, setting:, admin:, template: opt_template,
+        key: "opt-entry", target_date: @now.to_date, cutoff_date: @now.to_date)
+      req_template = CohortEmailTemplateVersion.create!(
+        school:, template_key: "req-msg", version: 1, name: "Required",
+        subject: "Req {first_name}", body: "Required body",
+        rules: TemplateRules.normalize("category" => "required_logistics")
+      )
+      req_snap = build_fixed_snapshot(cohort:, school:, setting:, admin:, template: req_template,
+        key: "req-entry", target_date: @now.to_date, cutoff_date: @now.to_date)
+      rev = approve_revision(school:, cohort:, setting:, entries: [ opt_snap, req_snap ])
+
+      opt_occ = CohortEmailOccurrence.create!(
+        school:, cohort:, schedule_revision: rev, template_version: opt_template,
+        template_key: "opt-msg", sequence_entry_key: "opt-entry", occurrence_key: "entry:opt-entry",
+        source_kind: "fixed_schedule", source_key: "opt-entry", activation_version: rev.activation_version,
+        state: "active", anchor_date: @now.to_date, scheduled_at: @now,
+        initial_fanout_completed_at: @now - 1.hour, staff_fanout_completed_at: @now - 1.hour,
+        message_snapshot: opt_snap
+      )
+      req_occ = CohortEmailOccurrence.create!(
+        school:, cohort:, schedule_revision: rev, template_version: req_template,
+        template_key: "req-msg", sequence_entry_key: "req-entry", occurrence_key: "entry:req-entry",
+        source_kind: "fixed_schedule", source_key: "req-entry", activation_version: rev.activation_version,
+        state: "active", anchor_date: @now.to_date, scheduled_at: @now,
+        initial_fanout_completed_at: @now - 1.hour, staff_fanout_completed_at: @now - 1.hour,
+        message_snapshot: req_snap
+      )
+
+      # 105 optional deliveries sorting BEFORE the required delivery.
+      105.times do |i|
+        user = User.create!(email: "opt-#{i}-#{SecureRandom.hex(3)}@example.test",
+          clerk_id: "opt-#{i}-#{SecureRandom.hex(3)}", first_name: "Opt", role: :student)
+        @users << user
+        CohortEmailRecipientDelivery.create!(
+          school:, occurrence: opt_occ, recipient_user: user,
+          recipient_key: @ring.current_for(school_id: school.id, user_id: user.id),
+          state: "planned", resolved_cutoff_at: @now + 10.minutes
+        )
+      end
+
+      # 1 already-expired required delivery (must be excluded from at_risk and required_at_risk).
+      plan_delivery(school:, cohort:, curriculum:, occurrence: req_occ, tag: "req-expired", resolved_cutoff_at: @now - 5.minutes)
+
+      # 1 deletion-excluded required delivery (must be excluded from required_at_risk).
+      excluded_delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: req_occ, tag: "req-deleted", resolved_cutoff_at: @now + 15.minutes)
+      DataDeletionRequest.create!(user: excluded_delivery.recipient_user, status: :pending)
+
+      # 1 eligible required delivery sorting AFTER all 105 optional deliveries!
+      eligible_required = plan_delivery(school:, cohort:, curriculum:, occurrence: req_occ, tag: "req-eligible", resolved_cutoff_at: @now + 20.minutes)
+
+      selector = DueWorkSelector.new(school_id: school.id, clock: -> { @now }, live_clock: -> { @now })
+      backlog = selector.remaining_backlog(handled_ids: Set.new, next_hour_tick: @now + 1.hour, required_limit: 100)
+
+      assert_equal 108, backlog[:total]
+      assert_equal 107, backlog[:at_risk]
+      assert_equal [ eligible_required.id ], backlog[:required_at_risk].map(&:id)
+    end
+
+    test "locked maintenance row returns :locked and keeps maintenance and school pending" do
+      school, setting, curriculum, admin = create_school("maint-lock")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      cohort = Cohort.create!(school_id: school.id, curriculum:, name: "Lock Cohort", start_date: @now.to_date)
+      occ = create_fixed_occurrence(school:, setting:, cohort:, admin:, key: "maint-lock-occ")
+      expired = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "locked-exp", resolved_cutoff_at: @now - 5.minutes)
+
+      locked = Queue.new
+      release = Queue.new
+      holder = Thread.new do
+        Rails.application.executor.wrap do
+          CohortEmailRecipientDelivery.transaction do
+            CohortEmailRecipientDelivery.lock("FOR UPDATE").find(expired.id)
+            locked << true
+            release.pop
+          end
+        end
+      end
+      @threads << holder
+      assert locked.pop
+
+      begin
+        assert_equal :locked, Settlement.new(clock: -> { @now }, live_clock: -> { @now }).expire(expired)
+        maint_result = MaintenancePass.new(clock: -> { @now }, live_clock: -> { @now }).call(school_id: school.id)
+        assert_equal 0, maint_result[:expired]
+        assert_equal true, maint_result[:more]
+
+        summary = build_runner(max_passes: 1).call
+        assert_equal 0, summary[:expired]
+        assert_equal true, summary[:backlog_remaining]
+      ensure
+        release << true
+        assert holder.join(10)
+      end
+
+      summary_after = build_runner(max_passes: 2).call
+      assert_equal 1, summary_after[:expired]
+      assert_equal false, summary_after[:backlog_remaining]
+      assert_equal "expired", expired.reload.state
+    end
+
+    test "disabled kill switch works even when limit env vars are misconfigured" do
+      ENV["COHORT_EMAIL_TICK_DISABLED"] = "1"
+      ENV["COHORT_EMAIL_MAX_PASSES"] = "0"
+      ENV["COHORT_EMAIL_MAX_TICK_SECONDS"] = "-10"
+
+      runner_summary = TickRunner.new(clock: -> { @now }, logger: @logger).call
+      assert_equal true, runner_summary[:disabled_by_env]
+      assert_equal true, runner_summary[:skipped_disabled]
+
+      preview = TickRunner.preview(now: @now)
+      assert_equal true, preview[:disabled_by_env]
+
+      assert ScheduledTick.new(now: @now, live_clock: -> { @now }, tasks: [ ScheduledTick::COHORT_EMAILS_TASK ], logger: @logger).call
+      assert_includes @log.string, '"status":"disabled"'
+    end
+
+    test "handle_exhaustion skips accepted and deletion-excluded deliveries under lock and capacity alert has dedicated copy" do
+      school, setting, curriculum, admin = create_school("exhaust-lock")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      cohort = Cohort.create!(school_id: school.id, curriculum:, name: "Exhaust Lock Cohort", start_date: @now.to_date)
+      occ = create_fixed_occurrence(school:, setting:, cohort:, admin:, key: "exhaust-lock-occ")
+
+      open_delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "ex-open", resolved_cutoff_at: @now + 20.minutes)
+      accepted_delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "ex-accepted", resolved_cutoff_at: @now + 20.minutes)
+      deleted_delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "ex-deleted", resolved_cutoff_at: @now + 20.minutes)
+
+      # Transition accepted_delivery and deletion-exclude deleted_delivery AFTER selection (simulated by passing candidates directly).
+      accepted_delivery.update!(state: "accepted", provider_id: "already-sent-1", settled_at: @now)
+      DataDeletionRequest.create!(user: deleted_delivery.recipient_user, status: :pending)
+
+      runner = build_runner
+      tick_hour_end = @now + 1.hour
+      assert_equal true, runner.send(:open_at_cutoff_attention, open_delivery, tick_hour_end:)
+      assert_equal false, runner.send(:open_at_cutoff_attention, accepted_delivery, tick_hour_end:)
+      assert_equal false, runner.send(:open_at_cutoff_attention, deleted_delivery, tick_hour_end:)
+
+      assert_equal [ open_delivery.id ], CohortEmailAttentionItem.open.where(school:, reason_code: "required_mail_at_cutoff").pluck(:recipient_delivery_id)
+
+      # Verify capacity-specific DeliveryAlerts title & body copy (singular & plural).
+      singular = SchoolDeliveryAlert.new(school:, kind: TickRunner::CAPACITY_BACKLOG_ALERT_KIND, count: 1, threshold: 0, window_start: @now)
+      plural = SchoolDeliveryAlert.new(school:, kind: TickRunner::CAPACITY_BACKLOG_ALERT_KIND, count: 15, threshold: 0, window_start: @now)
+      assert_equal "Cohort email backlog at risk of expiry", DeliveryAlerts.title(singular)
+      assert_includes DeliveryAlerts.body(singular), "1 pending cohort email is at risk of expiring"
+      assert_includes DeliveryAlerts.body(plural), "15 pending cohort emails are at risk of expiring"
+      refute_includes DeliveryAlerts.body(plural), "failures in the last hour"
+    end
+
+    test "dispatcher handles budget stop on last candidate, counts transport errors separately from NotStarted, and rechecks access expiry" do
+      school, setting, curriculum, admin = create_school("disp-edge")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      cohort = Cohort.create!(school_id: school.id, curriculum:, name: "Disp Edge Cohort", start_date: @now.to_date)
+      occ = create_fixed_occurrence(school:, setting:, cohort:, admin:, key: "disp-edge-occ")
+
+      # 1) Single candidate hitting pass deadline during authorization without consuming lease -> stopped_early: true.
+      only_delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "last-cand", resolved_cutoff_at: @now + 2.hours)
+      elapsed_clock = 0.0
+      reads = 0
+      tight_monotonic = -> {
+        reads += 1
+        elapsed_clock += 35.0 if reads >= 3
+        elapsed_clock
+      }
+      stats = {}
+      dispatcher = Dispatcher.new(transport: @transport, clock: -> { @now }, live_clock: -> { @now }, monotonic: tight_monotonic, sleeper: ->(*) { })
+      dispatcher.call(school_id: school.id, run_maintenance: false, stats:)
+      assert_equal true, stats[:stopped_early]
+      assert_nil only_delivery.reload.queue_lease_token
+      only_delivery.destroy!
+
+      # 2) Transport error accounting: DefinitelyUnsent & Uncertain count as sends/failed; NotStarted does not.
+      d_unsent = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "t-unsent", resolved_cutoff_at: @now + 2.hours)
+      d_uncertain = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "t-uncertain", resolved_cutoff_at: @now + 2.hours)
+      d_not_started = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "t-notstarted", resolved_cutoff_at: @now + 2.hours)
+
+      err_transport = Object.new
+      err_transport.define_singleton_method(:post!) do |attempt, **|
+        case attempt.id
+        when d_unsent.id then raise Transport::DefinitelyUnsent
+        when d_uncertain.id then raise Transport::Uncertain
+        when d_not_started.id then raise Transport::NotStarted
+        end
+      end
+      err_stats = {}
+      err_dispatcher = Dispatcher.new(transport: err_transport, clock: -> { @now }, live_clock: -> { @now }, monotonic: -> { 0.0 }, sleeper: ->(*) { })
+      err_dispatcher.call(school_id: school.id, run_maintenance: false, stats: err_stats)
+      assert_equal 3, err_stats[:claimed]
+      assert_equal 2, err_stats[:sends]
+      assert_equal 0, err_stats[:sent]
+      assert_equal 2, err_stats[:failed]
+      assert_equal 2, err_stats[:settled]
+      CohortEmailRecipientDelivery.where(id: [ d_unsent.id, d_uncertain.id, d_not_started.id ]).delete_all
+
+      # 3) Fast-path resolve_learner rechecks access_expires_at at prepare's now.
+      expiring_delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "access-exp", resolved_cutoff_at: @now + 2.hours)
+      Enrollment.where(school_id: school.id, user_id: expiring_delivery.recipient_user_id).update_all(access_expires_at: @now + 1.second)
+      clock_reads = 0
+      advancing = -> {
+        clock_reads += 1
+        # DueWorkSelector#claim uses read 1; lock_delivery uses read 2 (still active); prepare uses read 3 (+2s -> expired!).
+        clock_reads >= 3 ? @now + 2.seconds : @now
+      }
+      @requests.clear
+      exp_dispatcher = Dispatcher.new(transport: @transport, clock: advancing, live_clock: -> { @now }, monotonic: -> { 0.0 }, sleeper: ->(*) { })
+      exp_dispatcher.call(school_id: school.id, run_maintenance: false)
+      assert_empty @requests
+      assert_equal [ "skipped", "not_eligible_for_email" ], expiring_delivery.reload.values_at(:state, :reason_code)
+    end
+
+    test "tick runner stops inside final 30s hour margin, rechecks schools whose lease expires mid-run, and keeps skipped stages unfinished" do
+      school_a, setting_a, curr_a, admin_a = create_school("lease-a")
+      school_b, setting_b, curr_b, admin_b = create_school("lease-b")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = [ school_a.slug, school_b.slug ].join(",")
+
+      cohort_a = Cohort.create!(school_id: school_a.id, curriculum: curr_a, name: "Lease A", start_date: @now.to_date)
+      cohort_b = Cohort.create!(school_id: school_b.id, curriculum: curr_b, name: "Lease B", start_date: @now.to_date)
+      occ_a = create_fixed_occurrence(school: school_a, setting: setting_a, cohort: cohort_a, admin: admin_a, key: "lease-a-occ")
+      occ_b = create_fixed_occurrence(school: school_b, setting: setting_b, cohort: cohort_b, admin: admin_b, key: "lease-b-occ")
+
+      d_a = plan_delivery(school: school_a, cohort: cohort_a, curriculum: curr_a, occurrence: occ_a, tag: "la", resolved_cutoff_at: @now + 2.hours)
+      d_b = plan_delivery(school: school_b, cohort: cohort_b, curriculum: curr_b, occurrence: occ_b, tag: "lb", resolved_cutoff_at: @now + 2.hours)
+
+      # 1) Entering inside final 30s of the hour runs 0 passes and leaves backlog_remaining: true.
+      late_now = Time.utc(2027, 3, 15, 9, 59, 35)
+      late_summary = build_runner(clock: -> { late_now }, live_clock: -> { late_now }).call
+      assert_equal 0, late_summary[:passes]
+      assert_equal 0, late_summary[:sends]
+      assert_equal true, late_summary[:backlog_remaining]
+
+      # 2) School A's delivery has a live lease (+20s) on pass 1; School B's send advances live_now by 25s
+      # so School A is rechecked on pass 2 and sends d_a!
+      live_now = @now
+      d_a.update_columns(queue_lease_token: "other-worker", queue_lease_expires_at: live_now + 20.seconds)
+      sent_ids = []
+      lease_transport = Object.new
+      lease_transport.define_singleton_method(:post!) do |attempt, **|
+        sent_ids << attempt.id
+        live_now += 25.seconds if attempt.id == d_b.id
+        Transport::Response.new(status: 200, body: JSON.generate(id: "lease-#{attempt.id}"), headers: "")
+      end
+
+      @elapsed = 0.0
+      lease_summary = build_runner(transport: lease_transport, clock: -> { @now }, live_clock: -> { live_now }, max_passes: 3).call
+      assert_equal [ d_b.id, d_a.id ], sent_ids
+      assert_equal 2, lease_summary[:sent]
+      assert_equal false, lease_summary[:backlog_remaining]
+
+      # 3) Enabled school whose pass budget runs out during Maintenance (skipping Planner/Dispatcher) stays unfinished.
+      @elapsed = 0.0
+      slow_maint = Object.new
+      elapsed_ref = ->(s) { @elapsed += s }
+      slow_maint.define_singleton_method(:call) { |**| elapsed_ref.call(55.0); { expired: 0, processed: 0, more: false } }
+      MaintenancePass.stub(:new, ->(*, **) { slow_maint }) do
+        skipped_summary = build_runner(max_passes: 1, max_tick_seconds: 120, per_pass_wall_budget: 50.seconds).call
+        assert_equal true, skipped_summary[:backlog_remaining]
+      end
+    end
+
+    test "settlement accept_fast resolves required_mail_uncertain committed while waiting on delivery lock" do
+      school, setting, curriculum, admin = create_school("accept-race")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      cohort = Cohort.create!(school_id: school.id, curriculum:, name: "Race Cohort", start_date: @now.to_date)
+      occ = create_fixed_occurrence(school:, setting:, cohort:, admin:, key: "race-occ")
+      delivery = plan_delivery(school:, cohort:, curriculum:, occurrence: occ, tag: "race-u", resolved_cutoff_at: @now + 2.hours)
+
+      body = JSON.generate(to: delivery.recipient_user.email, from: SchoolBranding.for_school(school).email_sender,
+        reply_to: setting.cohort_email_reply_to, subject: "Hello", html: "<div>Body</div>")
+      delivery.update!(
+        state: "authorized", attempt_number: 1, attempt_token: "tok-1",
+        first_attempted_at: @now, replay_body: body, replay_deadline_at: @now + 23.hours,
+        attempt_lease_expires_at: @now + 2.minutes, attempt_required_logistics: true
+      )
+      attempt_snapshot = CohortEmailRecipientDelivery.includes(:occurrence).find(delivery.id)
+
+      holder_locked = Queue.new
+      holder_release = Queue.new
+      holder = in_thread do
+        CohortEmailRecipientDelivery.transaction do
+          locked_cohort = Cohort.lock("FOR SHARE").find(cohort.id)
+          row = CohortEmailRecipientDelivery.lock("FOR UPDATE").find(delivery.id)
+          holder_locked << true
+          holder_release.pop
+          row.update!(state: "uncertain", ever_ambiguous: true, replay_body: nil, settled_at: @now,
+            attempt_token: nil, attempt_lease_expires_at: nil)
+          CohortEmailAttentionItem.create_or_find_open!(
+            cohort: locked_cohort, dedupe_key: "required_mail_uncertain:delivery:#{row.id}",
+            reason_code: "required_mail_uncertain", schedule_revision_id: occ.schedule_revision_id,
+            occurrence_id: occ.id, recipient_delivery_id: row.id, cohort_locked: true
+          )
+        end
+      end
+      assert holder_locked.pop
+
+      settler_thread = in_thread do
+        Settlement.new(clock: -> { @now + 10.seconds }, live_clock: -> { @now + 10.seconds }).call(
+          attempt_snapshot,
+          Transport::Response.new(status: 200, body: JSON.generate(id: "late-accept-1"), headers: ""),
+          drain_acceptance: false
+        )
+      end
+
+      wait_until_blocked_or_done(settler_thread)
+      holder_release << true
+
+      assert holder.join(10)
+      assert settler_thread.join(10)
+      assert_equal "late-accept-1", settler_thread.value
+      assert_equal "accepted", delivery.reload.state
+
+      item = CohortEmailAttentionItem.find_by!(recipient_delivery_id: delivery.id, reason_code: "required_mail_uncertain")
+      assert_not_nil item.resolved_at, "Post-lock attention recheck must resolve required_mail_uncertain committed while waiting on L11"
+      assert_equal "cleared_automatically", item.resolution_code
     end
 
     private

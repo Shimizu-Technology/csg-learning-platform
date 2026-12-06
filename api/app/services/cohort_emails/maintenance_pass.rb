@@ -32,7 +32,12 @@ module CohortEmails
           end
 
           seen << candidate.id
-          expired += 1 if @settlement.expire(candidate)
+          outcome = @settlement.expire(candidate)
+          if outcome == :locked
+            more = true
+          elsif outcome
+            expired += 1
+          end
         end
         if page.size < PAGE_SIZE
           break

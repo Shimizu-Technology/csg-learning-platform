@@ -4,6 +4,35 @@ module CohortEmails
     LEASE = 90.seconds
     QUEUED_STATES = %w[planned held retryable_uncertain].freeze
     SCHEDULED_SOURCE_KINDS = %w[fixed_schedule event_trigger].freeze
+    REQUIRED_DELIVERY_SQL = <<~SQL.squish.freeze
+      (
+        (
+          (cohort_email_recipient_deliveries.first_attempted_at IS NOT NULL
+            OR cohort_email_recipient_deliveries.attempt_number > 0
+            OR cohort_email_recipient_deliveries.ever_ambiguous = TRUE)
+          AND cohort_email_recipient_deliveries.attempt_required_logistics IS DISTINCT FROM FALSE
+        )
+        OR (
+          cohort_email_recipient_deliveries.first_attempted_at IS NULL
+          AND cohort_email_recipient_deliveries.attempt_number <= 0
+          AND cohort_email_recipient_deliveries.ever_ambiguous = FALSE
+          AND COALESCE(
+            (
+              SELECT v
+              FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(cohort_email_occurrences.message_snapshot #> '{rules,variants}') = 'array'
+                     THEN cohort_email_occurrences.message_snapshot #> '{rules,variants}'
+                     ELSE '[]'::jsonb
+                END
+              ) AS v
+              WHERE v ->> 'key' IS NOT DISTINCT FROM cohort_email_recipient_deliveries.variant_key
+              LIMIT 1
+            ),
+            cohort_email_occurrences.message_snapshot -> 'rules'
+          ) ->> 'category' = 'required_logistics'
+        )
+      )
+    SQL
 
     def initialize(school_id:, clock: -> { Time.current }, live_clock: clock)
       @school_id, @clock, @live_clock = school_id, clock, live_clock
@@ -38,16 +67,40 @@ module CohortEmails
         .count
     end
 
+    def has_live_leased_due?(handled_ids: [])
+      now = @clock.call
+      live_now = @live_clock.call
+      due_candidates(now, handled_ids, live_now:)
+        .where("cohort_email_recipient_deliveries.queue_lease_expires_at > ?", live_now)
+        .exists?
+    end
+
     # Remaining due work accounting, counting rows with expired leases as available.
     def remaining_backlog(handled_ids:, next_hour_tick:, required_limit: 100)
-      scope = due(@clock.call, handled_ids, live_now: @live_clock.call)
+      now = @clock.call
+      live_now = @live_clock.call
+      scope = due(now, handled_ids, live_now:)
       total = scope.count
       return { total: 0, at_risk: 0, required_at_risk: [] } if total.zero?
 
-      at_risk_scope = scope.where("cohort_email_recipient_deliveries.resolved_cutoff_at IS NOT NULL AND cohort_email_recipient_deliveries.resolved_cutoff_at <= ?", next_hour_tick)
+      at_risk_scope = scope
+        .where("cohort_email_recipient_deliveries.resolved_cutoff_at IS NOT NULL")
+        .where("cohort_email_recipient_deliveries.resolved_cutoff_at > ? AND cohort_email_recipient_deliveries.resolved_cutoff_at <= ?", now, next_hour_tick)
+        .where("cohort_email_recipient_deliveries.replay_deadline_at IS NULL OR cohort_email_recipient_deliveries.replay_deadline_at > ?", live_now)
       at_risk = at_risk_scope.count
       required_at_risk = if at_risk.positive?
-        at_risk_scope.includes(occurrence: :cohort).limit(required_limit).select { |delivery| required_delivery?(delivery) }
+        excluded_statuses = DataDeletionRequest.statuses.values_at("pending", "processing", "completed")
+        at_risk_scope
+          .joins(:occurrence)
+          .where.not(recipient_user_id: nil)
+          .where(
+            "NOT EXISTS (SELECT 1 FROM data_deletion_requests ddr WHERE ddr.status IN (?) AND ddr.user_id = cohort_email_recipient_deliveries.recipient_user_id)",
+            excluded_statuses
+          )
+          .where(REQUIRED_DELIVERY_SQL)
+          .includes(occurrence: :cohort)
+          .limit(required_limit)
+          .to_a
       else
         []
       end
@@ -56,32 +109,35 @@ module CohortEmails
 
     private
 
-    def due(now, handled_ids, live_now: @live_clock.call)
+    def due_candidates(now, handled_ids, live_now: @live_clock.call)
       scope = CohortEmailRecipientDelivery.where(school_id: @school_id, scrubbed: false)
-      queued = scope.where(state: QUEUED_STATES).where("next_eligible_at IS NULL OR next_eligible_at <= ?", now)
+      queued = scope.where(state: QUEUED_STATES)
+        .where("cohort_email_recipient_deliveries.next_eligible_at IS NULL OR cohort_email_recipient_deliveries.next_eligible_at <= ?", now)
       scheduled = CohortEmailOccurrence.where(school_id: @school_id, source_kind: SCHEDULED_SOURCE_KINDS)
       paused = CohortEmailDispatchControl.where(school_id: @school_id).where.not(paused_at: nil).select(:cohort_id)
       available = Cohort.where(school_id: @school_id).where.not(status: :archived).where.not(id: paused)
       current = scheduled.where(state: %w[planned active], cohort_id: available.select(:id)).select(:id)
       unattempted = queued.where(first_attempted_at: nil, occurrence_id: current)
-      attempted = queued.where("first_attempted_at IS NOT NULL OR state = ?", "retryable_uncertain")
+      attempted = queued.where(
+        "cohort_email_recipient_deliveries.first_attempted_at IS NOT NULL OR cohort_email_recipient_deliveries.state = ?",
+        "retryable_uncertain"
+      )
       reclaimable = scope.where(state: "authorized", attempt_lease_expires_at: ..live_now)
       relation = unattempted.or(attempted).or(reclaimable)
-        .where("queue_lease_expires_at IS NULL OR queue_lease_expires_at <= ?", live_now)
         .where(occurrence_id: scheduled.select(:id))
       excluded = handled_ids.to_a
       relation = relation.where.not(id: excluded) if excluded.any?
-      relation.order(Arel.sql("resolved_cutoff_at ASC NULLS LAST, next_eligible_at ASC NULLS FIRST, id ASC"))
+      relation
     end
 
-    def required_delivery?(delivery)
-      if delivery.first_attempted_at || delivery.attempt_number.positive? || delivery.ever_ambiguous?
-        return delivery.attempt_required_logistics != false
-      end
-
-      rules = delivery.occurrence.message_snapshot.fetch("rules", {})
-      variant = rules.fetch("variants", []).find { |item| item["key"] == delivery.variant_key }
-      (variant || rules)["category"] == "required_logistics"
+    def due(now, handled_ids, live_now: @live_clock.call)
+      due_candidates(now, handled_ids, live_now:)
+        .where("cohort_email_recipient_deliveries.queue_lease_expires_at IS NULL OR cohort_email_recipient_deliveries.queue_lease_expires_at <= ?", live_now)
+        .order(Arel.sql(
+          "cohort_email_recipient_deliveries.resolved_cutoff_at ASC NULLS LAST, " \
+          "cohort_email_recipient_deliveries.next_eligible_at ASC NULLS FIRST, " \
+          "cohort_email_recipient_deliveries.id ASC"
+        ))
     end
   end
 end

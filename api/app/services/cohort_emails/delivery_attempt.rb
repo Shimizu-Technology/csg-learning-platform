@@ -19,7 +19,7 @@ module CohortEmails
     # external work or change a replay variant. The optional admission callback
     # may register post-commit charging once preparation and timing pass.
     def call(delivery, body: nil, queue_token: nil, signer_ids: {}, approved_signer_ids: [],
-      admit: nil, remaining: nil, on_handled: nil, &authorize)
+      admit: nil, remaining: nil, on_handled: nil, on_transport_error: nil, &authorize)
       raise ArgumentError, "Attempt authorization is required" unless authorize
 
       attempt, quiet_window = claim(delivery, body:, queue_token:, signer_ids:, approved_signer_ids:, authorize:,
@@ -34,10 +34,16 @@ module CohortEmails
       @settlement.call(attempt, :not_started) if attempt
       nil
     rescue Transport::DefinitelyUnsent
-      @settlement.call(attempt, :transient) if attempt
+      if attempt
+        @settlement.call(attempt, :transient)
+        on_transport_error&.call(:transient)
+      end
       nil
     rescue Transport::Uncertain
-      @settlement.call(attempt, :ambiguous) if attempt
+      if attempt
+        @settlement.call(attempt, :ambiguous)
+        on_transport_error&.call(:ambiguous)
+      end
       nil
     end
 
@@ -252,23 +258,33 @@ module CohortEmails
     def lock_delivery(id, locks:, now:)
       excluded_statuses = DataDeletionRequest.statuses.values_at("pending", "processing", "completed")
       active_status = Enrollment.statuses.fetch("active")
-      select_sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, excluded_statuses, locks.school.id, locks.cohort.id, locks.cohort.curriculum_id, active_status, now ])
+      enrollment_filter = <<~SQL.squish
+        WHERE e.school_id = :school_id
+          AND e.cohort_id = :cohort_id
+          AND e.curriculum_id = :curriculum_id
+          AND e.user_id = cohort_email_recipient_deliveries.recipient_user_id
+          AND e.status = :active_status
+          AND (e.access_expires_at IS NULL OR e.access_expires_at > :now)
+        ORDER BY e.id ASC
+        LIMIT 1
+      SQL
+      binds = {
+        excluded_statuses:,
+        school_id: locks.school.id,
+        cohort_id: locks.cohort.id,
+        curriculum_id: locks.cohort.curriculum_id,
+        active_status:,
+        now:
+      }
+      select_sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, binds ])
         "cohort_email_recipient_deliveries".*,
         EXISTS (
           SELECT 1 FROM data_deletion_requests ddr
-          WHERE ddr.status IN (?)
+          WHERE ddr.status IN (:excluded_statuses)
             AND ddr.user_id = cohort_email_recipient_deliveries.recipient_user_id
         ) AS recipient_excluded,
-        (
-          SELECT e.id FROM enrollments e
-          WHERE e.school_id = ?
-            AND e.cohort_id = ?
-            AND e.curriculum_id = ?
-            AND e.user_id = cohort_email_recipient_deliveries.recipient_user_id
-            AND e.status = ?
-            AND (e.access_expires_at IS NULL OR e.access_expires_at > ?)
-          LIMIT 1
-        ) AS active_enrollment_id
+        (SELECT e.id FROM enrollments e #{enrollment_filter}) AS active_enrollment_id,
+        (SELECT e.access_expires_at FROM enrollments e #{enrollment_filter}) AS active_enrollment_access_expires_at
       SQL
       CohortEmailRecipientDelivery.select(Arel.sql(select_sql)).lock("FOR NO KEY UPDATE").find(id)
     end
