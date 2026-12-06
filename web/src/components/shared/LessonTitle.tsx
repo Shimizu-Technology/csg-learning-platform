@@ -34,7 +34,8 @@ export function LessonTitle({
     <>
       <span className={numberClassName}>
         {renderNumber ? renderNumber(idText) : idText}
-        <span aria-hidden="true">{LESSON_TITLE_SEPARATOR}</span>
+        <span aria-hidden="true">{LESSON_TITLE_SEPARATOR.trimEnd()}</span>
+        {' '}
       </span>
       {label}
     </>

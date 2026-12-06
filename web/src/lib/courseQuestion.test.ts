@@ -33,6 +33,41 @@ describe('course question draft handoff', () => {
     expect(prefillCourseQuestion(7, 20, 'Lists', 'https://learn.test/lessons/42', localStorage)).toBe(false)
     expect(readComposerDraft(key, localStorage)).toEqual(original)
   })
+  it('dedupes an existing context link by destination URL when reopened with a numbered label', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const url = 'https://learn.test/lessons/42?cohort_id=4'
+    expect(prefillCourseQuestion(7, 20, 'Lists', url, localStorage)).toBe(true)
+    const first = readComposerDraft(key, localStorage)!
+    expect(prefillCourseQuestion(7, 20, 'Lesson 42 · Lists', url, localStorage)).toBe(true)
+    const second = readComposerDraft(key, localStorage)!
+    expect(second).toEqual(first)
+    expect(second.body.match(/Question about:/g)).toHaveLength(1)
+  })
+  it('keeps distinct lesson and exercise targets as separate links', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const lessonUrl = 'https://learn.test/lessons/42?cohort_id=4'
+    const exerciseUrl = `${lessonUrl}#block-99`
+    expect(prefillCourseQuestion(7, 20, 'Lesson 42 · Lists', lessonUrl, localStorage)).toBe(true)
+    expect(prefillCourseQuestion(7, 20, 'Lesson 42 · Lists · Practice', exerciseUrl, localStorage)).toBe(true)
+    const draft = readComposerDraft(key, localStorage)!
+    expect(draft.body.match(/Question about:/g)).toHaveLength(2)
+    expect(draft.body).toContain(`(${lessonUrl})`)
+    expect(draft.body).toContain(`(${exerciseUrl})`)
+
+    localStorage.clear()
+    expect(prefillCourseQuestion(7, 20, 'Lesson 42 · Lists · Practice', exerciseUrl, localStorage)).toBe(true)
+    expect(prefillCourseQuestion(7, 20, 'Lesson 42 · Lists', lessonUrl, localStorage)).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.body.match(/Question about:/g)).toHaveLength(2)
+  })
+  it('succeeds on a near-limit draft that already has the link under an older label', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const url = 'https://learn.test/lessons/42?cohort_id=4'
+    const prefix = `${courseQuestionContext('Lists', url)}\n\n`
+    const original = { version: 1 as const, body: `${prefix}${'x'.repeat(4990 - prefix.length)}`, content: { type: 'doc', content: [] } }
+    writeComposerDraft(key, original, localStorage)
+    expect(prefillCourseQuestion(7, 20, 'Lesson 42 · Lists', url, localStorage)).toBe(true)
+    expect(readComposerDraft(key, localStorage)).toEqual(original)
+  })
   it('writes a readable link with the lesson title instead of a raw URL', () => {
     expect(prefillCourseQuestion(7, 20, 'Loops [part 2]', 'https://learn.test/lessons/396?cohort_id=2', localStorage)).toBe(true)
     const draft = readComposerDraft(composerDestinationKey(7, { type: 'dm', id: 20 }, null), localStorage)!

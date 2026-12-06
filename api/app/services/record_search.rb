@@ -355,16 +355,20 @@ class RecordSearch
       row(r, r.title, "resource", context: { cohort_id: @cohorts.find { |c| c.curriculum_id == r.curriculum_id }&.id, query: plain(r.title) }, snippet: r.filename)
     end
     check_deadline!
-    links = resource_cohorts.flat_map do |cohort|
-      check_deadline!
-      enrollment = @enrollments.find { |e| e.cohort_id == cohort.id }
-      next [] unless viewer_staff? || enrollment
-      cohort.class_resources_for_read(enrollment).filter_map.with_index do |resource, index|
+    links = if @words.any?
+      resource_cohorts.flat_map do |cohort|
         check_deadline!
-        text = [ resource["title"], resource["description"] ].join(" ")
-        next unless @words.all? { |word| plain(text).downcase.include?(word.downcase) }
-        row(cohort, resource["title"], "resource", id: index + 1, context: { cohort_id: cohort.id, query: plain(resource["title"]) }, snippet: resource["description"]).merge(id: "link-#{cohort.id}-#{index}")
+        enrollment = @enrollments.find { |e| e.cohort_id == cohort.id }
+        next [] unless viewer_staff? || enrollment
+        cohort.class_resources_for_read(enrollment).filter_map.with_index do |resource, index|
+          check_deadline!
+          text = [ resource["title"], resource["description"] ].join(" ")
+          next unless @words.all? { |word| plain(text).downcase.include?(word.downcase) }
+          row(cohort, resource["title"], "resource", id: index + 1, context: { cohort_id: cohort.id, query: plain(resource["title"]) }, snippet: resource["description"]).merge(id: "link-#{cohort.id}-#{index}")
+        end
       end
+    else
+      []
     end
     if links.any?
       group = @groups.find { |g| g[:type] == "resource" }

@@ -451,4 +451,52 @@ describe('New DM and Manage members targeting in All chats vs single workspace',
     expect(dialog.textContent).toContain('Staff Lounge members')
     expect(document.activeElement).toBe(dialog.querySelector('[aria-label="Change community (currently Staff Lounge)"]'))
   })
+
+  it('shows the retry banner when reloading Manage members fails even if cached members are shown', async () => {
+    fixture.admin = true
+    const manageableAlumni = { ...alumni, can_manage: true }
+    const existingMember = { id: 9, full_name: 'Jordan Alumni', email: 'jordan@example.com', role: 'student', membership_role: 'member', is_staff: false, is_admin: false, avatar_url: null }
+    const refreshedMember = { id: 10, full_name: 'Casey Fresh', email: 'casey@example.com', role: 'student', membership_role: 'member', is_staff: false, is_admin: false, avatar_url: null }
+    let alumniFetches = 0
+    fixture.responses.getWorkspaces = { workspaces: [manageableAlumni, { ...program, can_manage: false }] }
+    fixture.responses.getWorkspace = vi.fn((id: number) => {
+      if (id !== manageableAlumni.id) return { workspace: { ...program, can_manage: false, members: [] } }
+      alumniFetches += 1
+      if (alumniFetches === 1) return { workspace: { ...manageableAlumni, members: [existingMember] } }
+      if (alumniFetches === 2) return null
+      return { workspace: { ...manageableAlumni, members: [existingMember, refreshedMember] } }
+    })
+    fixture.responses.getUsers = vi.fn(() => ({ users: [] }))
+
+    await open('/messages')
+
+    // First open loads and caches QA Alumni members.
+    await click(container.querySelector('[aria-label="Inbox options"]'))
+    await click(Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === 'Manage QA Alumni members'))
+    await tick()
+    let dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Jordan Alumni')
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+
+    // Close and reopen when the reload fails.
+    await click(dialog.querySelector('[aria-label="Close QA Alumni members"]'))
+    await tick()
+    await click(container.querySelector('[aria-label="Inbox options"]'))
+    await click(Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === 'Manage QA Alumni members'))
+    await tick()
+
+    dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Jordan Alumni')
+    const alert = dialog.querySelector('[role="alert"]')
+    expect(alert).not.toBeNull()
+    expect(alert?.textContent).toContain('Couldn’t refresh members')
+    const retryButton = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.includes('Try again'))
+    expect(retryButton).not.toBeUndefined()
+
+    // Clicking Try again reloads and clears the error banner.
+    await click(retryButton)
+    await tick()
+    expect(dialog.querySelector('[role="alert"]')).toBeNull()
+    expect(dialog.textContent).toContain('Casey Fresh')
+  })
 })

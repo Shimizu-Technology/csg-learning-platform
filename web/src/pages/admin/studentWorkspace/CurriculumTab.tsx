@@ -211,7 +211,7 @@ export function CurriculumTab({
               placeholder="Search by lesson number (218, #218, lesson 218) or title…"
               aria-label="Search curriculum by lesson number or title"
               className={
-                'min-h-11 w-full rounded-xl border border-line bg-surface pl-10 pr-10 text-sm text-ink ' +
+                'min-h-11 w-full rounded-xl border border-line bg-surface pl-10 pr-11 text-sm text-ink ' +
                 'placeholder:text-ink-muted focus:border-line-strong focus:outline-none focus:ring-2 focus:ring-action-primary/25'
               }
             />
@@ -221,8 +221,8 @@ export function CurriculumTab({
                 aria-label="Clear lesson search"
                 onClick={() => setFilters({ q: '' }, { history: 'replace' })}
                 className={
-                  'absolute right-1.5 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center ' +
-                  'justify-center rounded-lg text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                  'absolute right-0 top-1/2 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center ' +
+                  'justify-center rounded-xl text-ink-muted hover:bg-surface-sunken hover:text-ink'
                 }
               >
                 <X className="h-4 w-4" aria-hidden="true" />

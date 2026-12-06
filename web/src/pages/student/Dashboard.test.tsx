@@ -326,7 +326,7 @@ it('gives a paused learner the server next step to read, without promising they 
   const hero = html.slice(html.indexOf('data-region="next-action"'), html.indexOf('data-region="feedback"'))
   expect(hero).toContain('Paused · read only')
   expect(hero).toContain('hand in work while paused')
-  expect(hero).toContain('Next lesson to read: <span class="font-normal tabular-nums text-ink-muted">239<span aria-hidden="true"> · </span></span>Model One-to-Many Relationships in Rails')
+  expect(hero).toContain('Next lesson to read: <span class="font-normal tabular-nums text-ink-muted">239<span aria-hidden="true"> ·</span> </span>Model One-to-Many Relationships in Rails')
   expect(hero).toContain('href="/lessons/239"')
   expect(html).toContain('Feedback to review')
   expect(html).not.toContain('Feedback to act on')
@@ -335,7 +335,7 @@ it('gives a paused learner the server next step to read, without promising they 
 
 it('frames a fresh alumni library without course percentages or empty modules', () => {
   const html = renderToStaticMarkup(<MemoryRouter><Dashboard previewData={previewData} disableStaffRedirect /></MemoryRouter>)
-  expect(html).toContain('Start with <span class="font-normal tabular-nums text-ink-muted">239<span aria-hidden="true"> · </span></span>Model')
+  expect(html).toContain('Start with <span class="font-normal tabular-nums text-ink-muted">239<span aria-hidden="true"> ·</span> </span>Model')
   expect(html).toContain('Recently added')
   expect(html).not.toContain('0%')
   expect(html).not.toContain('caught up')
