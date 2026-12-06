@@ -67,6 +67,26 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert_empty SchoolAuditEvent.where(action: "study_helper.block_setting_changed")
   end
 
+  test "copy keeps the final-project mark without audit events, and the mark survives an edit on the copy" do
+    ensure_final_project_school!
+    exercise = @f.blocks.fetch(:exercise)
+    exercise.update!(study_helper_final_project: true)
+    SchoolAuditEvent.where(action: "study_helper.final_project_marked").delete_all
+
+    copy!(@f.instructor)
+
+    copy_curriculum = @f.cohort.reload.curriculum
+    copied = copy_curriculum.study_helper_final_project_block
+    assert_not_equal exercise.id, copied.id
+    assert_equal exercise.title, copied.title
+    assert_equal exercise, @f.curriculum.study_helper_final_project_block
+    assert_empty SchoolAuditEvent.where(action: "study_helper.final_project_marked")
+
+    copied.lesson.with_authoring_lock { copied.update!(title: "Build it, revised", solution: "print('done')") }
+    assert copied.reload.study_helper_final_project
+    assert_equal copied, copy_curriculum.study_helper_final_project_block
+  end
+
   test "copy remaps learner extension targets and revision history" do
     enrollment = @f.cohort.enrollments.find_by!(user: @f.learner)
     content = AssignedLearningContent.new(enrollment)
@@ -673,6 +693,10 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
 
   def service(user)
     CurriculumCopyForCohort.new(cohort: @f.cohort, user: user, source_curriculum_id: @f.curriculum.id)
+  end
+
+  def ensure_final_project_school!
+    School.csg || School.create!(id: School::CSG_ID, slug: School::CSG_SLUG, name: School::CSG_NAME, time_zone: "UTC")
   end
 
   def copy!(user)

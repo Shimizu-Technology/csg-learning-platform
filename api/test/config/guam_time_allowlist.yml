@@ -595,3 +595,11 @@ api/test/services/curriculum_copy_for_cohort_test.rb:
   count: 1
   signature: 112cbb649d2deb4f9bf02be3427e1096e0e8af828809fc1e4c9d17bca93951c8
   reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/services/study_helper/provider_call_test.rb:
+  count: 1
+  signature: 439224621d36659371f59d214b688556ee1b5b2fe92cd5f68eb1808f89e4f65d
+  reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/services/study_helper/turn_envelope_concurrency_test.rb:
+  count: 1
+  signature: 5d98339032cc43d3ee1638b9ffd435387d4e7fb32e0e9985f1a49c20b1206068
+  reason: Test fixture for school-local time zone behavior in study helper tests.

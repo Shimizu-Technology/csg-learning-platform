@@ -100,6 +100,75 @@ class CohortLearningDateLookup
     closes_for_cohorts([ cohort ]).fetch(cohort.id, {})
   end
 
+  # Published teaching-slot effective dates for one cohort, keyed by
+  # `module:<id>:slot:<release_day>`. Reads committed rows even when the
+  # `learning_skip_dates` school switch is turned off.
+  def self.slot_dates_for_cohort(cohort)
+    return {} if cohort.nil? || cohort.school_id.nil? || cohort.self_paced? || cohort.personal_release? || cohort.alumni?
+    return {} unless CohortLearningDateAdjustment.table_exists?
+
+    CohortLearningDateAdjustment.where(school_id: cohort.school_id, cohort_id: cohort.id)
+      .where("schedule_item_key LIKE ?", "module:%:slot:%")
+      .pluck(:schedule_item_key, :effective_value)
+      .to_h
+  end
+
+  # Lazily batch-loads a cohort's published slot adjustments, module schedules,
+  # and published lesson release days on first module lookup (zero queries when
+  # no module-bound phase anchors are resolved). Returns `Array<Date>` for
+  # modules with published lessons, or `nil` when a module has no published
+  # lessons so callers fall back to nominal schedule/total_days bounds.
+  def self.teaching_slots_reader(cohort, module_ids: nil, context: SchoolContext.current)
+    loaded = false
+    slot_adjustments = nil
+    release_days_by_module = nil
+    schedules_by_module = nil
+
+    lambda do |target_cohort, mod|
+      unless loaded
+        loaded = true
+        ids = module_ids ? Array(module_ids).compact.uniq : nil
+        if ids&.empty?
+          slot_adjustments = {}
+          release_days_by_module = {}
+          schedules_by_module = {}
+        else
+          slot_adjustments = slot_dates_for_cohort(target_cohort)
+          lesson_scope = Lesson.where(archived_at: nil, published: true)
+          if target_cohort.school_id
+            lesson_scope = lesson_scope.where(school_id: target_cohort.school_id)
+            lesson_scope = lesson_scope.where(curriculum_id: target_cohort.curriculum_id) if target_cohort.curriculum_id
+          end
+          lesson_scope = ids ? lesson_scope.where(module_id: ids) : lesson_scope.where(curriculum_id: target_cohort.curriculum_id)
+          release_days_by_module = Hash.new { |h, k| h[k] = [] }
+          lesson_scope.distinct.pluck(:module_id, :release_day).each do |mid, day|
+            release_days_by_module[mid] << day
+          end
+          release_days_by_module.each_value(&:sort!)
+
+          schedule_scope = target_cohort.teaching_schedules(context: context)
+          if ids && !schedule_scope.is_a?(Array) && !schedule_scope.loaded?
+            schedule_scope = schedule_scope.where(module_id: ids)
+          end
+          schedules_by_module = schedule_scope.index_by(&:module_id)
+        end
+      end
+
+      days = release_days_by_module[mod.id]
+      next nil if days.blank?
+
+      start_date = schedules_by_module[mod.id]&.start_date ||
+        (target_cohort.start_date && mod.legacy_start_date_for(target_cohort))
+      next nil unless start_date
+
+      first_day_index = mod.first_scheduled_day_index
+      days.map do |day|
+        adjusted = slot_adjustments[CohortLearningDateAdjustment.module_slot_key(mod.id, day)]
+        adjusted ? Date.iso8601(adjusted) : start_date + (day - first_day_index)
+      end
+    end
+  end
+
   # Adapt the joined effective value (lesson override or slot fallback) to the
   # same input shape as a cohort's batched release lookup.
   def self.single_lesson_release(lesson, effective_value)

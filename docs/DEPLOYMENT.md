@@ -239,6 +239,7 @@ Verify actual compute usage during rollout; no persistent polling daemon exists.
 | `expo_push_receipts` | Once per UTC hour slot. Drains due receipts directly, without delayed inline enqueues. The existing 15-minute minimum backoff, lookup limit and 24-hour age bound remain; the next cron opportunity is hourly. |
 | `learner_nudges` | Once per UTC hour slot (W9.3). New reminders require both the school switch and the cohort opt-in. Sends nothing 21:00–08:00 Guam (`quiet_hours: true`). The next morning tick rechecks pending deliveries against current settings and progress. Records each event under a unique key and enforces a daily cap per learner across enrollments. Processes enrollments in batches of 200 within a 5-minute budget and saves its cursor on `BacklogRemaining`. Optional evaluation failures fail the task while essential access-ending notices continue. Recovery checks deliveries pending for 5 minutes and expires those older than 12 hours (`push_expired`). Dry run reports `would_claim`. Rules and copy are in `api/app/services/learner_nudges.rb`. See `docs/qa/w9-nudges-2026-11-18.md` for QA. |
 | `github_reconciliation` | Once per UTC hour slot (X-6.6), running outside the global advisory-lock transaction (`hold_lock: false`) with per-binding claim leases, a 15-binding cap, and a 20-second wall-clock budget. Requires both `github_app` and `github_reconciliation` On at the school and cohort levels, and respects per-binding `activated_at` boundaries so historical cohorts are never back-crawled. Resolves exact commit SHAs before fetching files, replays `staged` webhook deliveries, refreshes pending check runs, and evaluates pure grade suggestions without writing `Submission.grade`. Dry run reports `would_claim` and `staged_deliveries` with zero DB writes and zero GitHub HTTP calls. |
+| `cohort_emails` | Once per UTC hour slot, running last and outside the global advisory-lock transaction (`hold_lock: false`). Runs bounded round-robin maintenance, planning, dispatch, and admin attention notifications across enabled schools (and maintenance-only passes for disabled schools with open rows). Partial runs leave `last_succeeded_at` un-advanced so the next tick continues. Dry run reports `would_plan`, `would_claim`, `would_expire`, and `would_alert` with zero DB writes and zero HTTP calls. |
 
 The digest scans a rolling **three-school-day cap**, even when a successful
 checkpoint exists. This includes content released/assigned after yesterday's
@@ -317,6 +318,26 @@ school date, last attempted time and saved `last_result` with those counts,
 including failed attempts. Dry runs and skips do not overwrite stored results.
 Render history supplies whole-tick attempts. Keep `/health` database-free and
 use `/api/v1/ready` for the aggregate scheduler freshness signal described below.
+
+#### Cohort email tick environment variables
+
+Configure these optional variables on the scheduled cron runner to control the
+`cohort_emails` task without a deploy:
+
+| Variable | Default | Behavior |
+| --- | --- | --- |
+| `COHORT_EMAIL_TICK_DISABLED` | unset (enabled) | Emergency operations kill switch without a deploy. Case-insensitive with surrounding whitespace ignored: unset/empty, `0`, `false`, or `no` = enabled; `1`, `true`, or `yes` = disabled. Any unrecognized non-empty value fails closed as disabled and logs an error (`[CohortEmails::TickRunner] invalid COHORT_EMAIL_TICK_DISABLED ...; failing closed (disabled)`). When disabled, `cohort_emails` short-circuits with `status: "disabled"`, `disabled_by_env: true`, zero DB writes (including no `scheduled_task_runs` checkpoint write), and zero HTTP calls while all other scheduled tasks continue running normally. |
+| `COHORT_EMAIL_MAX_PASSES` | `6` | Positive integer capping the invocation-wide maximum number of round-robin passes across active schools. Non-integer or non-positive values (for example `0` or `6.0`) raise `ArgumentError` before any cohort-email DB write or HTTP transport call, recording an error checkpoint and `DeliverySignals.failure!` for `cohort_emails` while all other scheduled tasks still run. |
+| `COHORT_EMAIL_MAX_TICK_SECONDS` | `300` | Positive number capping the invocation-wide wall-clock budget in seconds. The runner also stops 30 seconds before the UTC hour boundary regardless of this value. Non-numeric or non-positive values raise `ArgumentError` before any cohort-email DB write or HTTP transport call, recording an error checkpoint and `DeliverySignals.failure!` for `cohort_emails` while all other scheduled tasks still run. |
+
+**Emergency stop and rollback without a deploy:** Set `COHORT_EMAIL_TICK_DISABLED=1`
+on the scheduled cron runner (`csg-learning-platform-scheduled-jobs`). It takes
+effect on the next scheduled tick with no deploy, skips `cohort_emails` with zero
+DB writes and zero provider calls, and leaves all other scheduled tasks unaffected.
+Existing `scheduled_task_runs` checkpoints (`last_succeeded_at` and any saved
+`planner_continuations`) remain untouched while disabled; unset
+`COHORT_EMAIL_TICK_DISABLED` (or set it to `0`/`false`/`no`) to resume work from
+the stored checkpoint on the next tick.
 
 #### Activation pre-check and optional approved follow-up baseline
 

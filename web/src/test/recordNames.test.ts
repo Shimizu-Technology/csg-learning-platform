@@ -32,6 +32,7 @@ const EXCEPTIONS: Record<string, RecordNameException> = {
   'src/pages/student/StudentCohortHome.tsx home.cohort.name': 'Title of the cohort home',
   // No id to link with.
   'src/pages/admin/ImportCoursePackageModal.tsx item.lesson_title': 'Package import preview carries package keys (lesson_key), not database lesson IDs',
+  'src/pages/admin/ImportCoursePackageModal.tsx skippedMark.lesson_title': 'The package lesson is named by its package key (lesson_key); the marked lesson beside it is linked',
   'src/pages/admin/PrivateMeetings.tsx booking.student_name': 'Shown only when the booking has no student id; otherwise linked',
   'src/pages/student/Profile.tsx enrollment.cohort_name': 'Withdrawn or expired enrollments cannot open their cohort; readable enrollments are linked',
   'src/pages/shared/Announcements.tsx announcement.cohort_name': 'Shown only when the announcement has no cohort id; otherwise linked',

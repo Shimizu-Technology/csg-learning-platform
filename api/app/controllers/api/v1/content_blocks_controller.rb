@@ -6,12 +6,13 @@ module Api
 
       before_action :authenticate_user!
       include AuthenticatedRateLimits
-      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update, :generic_video_presign, :video_presign ]
+      after_action :no_store_staff_response!, only: [ :index, :show, :create, :update, :generic_video_presign, :video_presign, :study_helper_final_project ]
       before_action :require_staff!, except: [ :video_stream, :video_progress ]
       before_action :require_student!, only: [ :video_progress ]
       include LessonEditAuthorization
       before_action :set_lesson, only: [ :index, :create ]
-      before_action :set_content_block, only: [ :show, :update, :destroy, :video_presign, :video_stream, :video_progress ]
+      before_action :set_content_block, only: [ :show, :update, :destroy, :video_presign, :video_stream, :video_progress, :study_helper_final_project ]
+      before_action :require_study_helper_owner!, only: [ :study_helper_final_project ]
       # Admins, or instructors with editing access for every cohort using the
       # lesson's curriculum (LessonEditAccess). Writes re-check in their
       # transaction before the lesson lock.
@@ -146,6 +147,26 @@ module Api
           fields: presigned.fields,
           s3_key: s3_key
         }.merge(SchoolContext.enabled? ? { complete_upload: true } : {})
+      end
+
+      # PATCH /api/v1/content_blocks/:id/study_helper_final_project
+      #
+      # Owner-only: marks or unmarks the block as its course's final project
+      # for the study helper checks. Marking clears any other mark in the
+      # course; cleared_block_ids names those blocks.
+      def study_helper_final_project
+        marked = params[:marked]
+        unless [ true, false ].include?(marked)
+          return render json: { errors: [ "marked must be true or false" ] }, status: :unprocessable_entity
+        end
+
+        cleared = StudyHelperFinalProjectMark.new(@content_block).call(marked: marked)
+        render json: {
+          content_block: { id: @content_block.id, study_helper_final_project: @content_block.study_helper_final_project },
+          cleared_block_ids: cleared
+        }
+      rescue ActiveRecord::RecordInvalid => error
+        render json: { errors: error.record.errors.full_messages }, status: :unprocessable_entity
       end
 
       # POST /api/v1/content_blocks/:id/video_presign
@@ -360,6 +381,12 @@ module Api
         @lesson = lesson_scope.find(params[:lesson_id])
       end
 
+      def require_study_helper_owner!
+        return if PlatformOwner.granted_to?(current_user) && !current_school_context&.observer?
+
+        render_forbidden("Platform owner access required")
+      end
+
       def edited_lesson
         @lesson || @content_block.lesson
       end
@@ -497,6 +524,7 @@ module Api
           submission_type_explicit: cb.submission_type,
           submission_config: cb.submission_config || {},
           **(cb.exercise_like? ? { study_helper_setting: cb.study_helper_setting } : {}),
+          **(cb.exercise_like? || cb.study_helper_final_project ? { study_helper_final_project: cb.study_helper_final_project } : {}),
           metadata: cb.metadata,
           s3_video_key: cb.s3_video_key,
           s3_video_content_type: cb.s3_video_content_type,

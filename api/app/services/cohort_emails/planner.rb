@@ -452,7 +452,7 @@ module CohortEmails
           page = applicable.first(ENTRIES)
           effects = trigger_effects(page, trigger, cohort, revision, audience, learner, user)
           more = applicable.size > ENTRIES
-          write_trigger_page(scope, trigger, entries, effects, user) do |locked_trigger|
+          write_trigger_page(scope, trigger, entries, effects, user, cohort:) do |locked_trigger|
             locked_trigger.update!(planned: !more, planned_revision: revision.revision,
               planned_through_entry_key: more ? page.last.fetch("sequence_entry_key") : nil)
           end
@@ -503,12 +503,16 @@ module CohortEmails
         transitions.where("changeset -> 'state' = ?::jsonb", '["pending","active"]').pick(:created_at) || trigger.occurred_at
       end
 
-      def write_trigger_page(scope, trigger, entries, effects, user)
+      def write_trigger_page(scope, trigger, entries, effects, user, cohort: nil)
         page = effects.map(&:first)
         existing = entries.lock_existing(page, trigger:, mode: "FOR SHARE")
         deliveries = effects.filter_map do |entry, timing|
           row = entries.occurrence_for(entry, existing, trigger:)
-          [ row, timing ] if entries.live?(row)
+          if entries.live?(row)
+            [ row, timing, false ]
+          elsif entry["review_required"] && entries.held_for_review?(row)
+            [ row, timing, true ]
+          end
         end
 
         locked = scope.lock("FOR NO KEY UPDATE").find_by(id: trigger.id)
@@ -517,7 +521,23 @@ module CohortEmails
         progress = %w[planned_revision planned_through_entry_key]
         raise RetryPlanning unless locked.attributes.slice(*progress) == trigger.attributes.slice(*progress)
 
-        deliveries.each { |row, timing| insert_deliveries(row, [ [ user, timing ] ]) }
+        held_attention = []
+        deliveries.each do |row, timing, held|
+          if held
+            insert_deliveries(row, [ [ user, timing.merge(next_eligible_at: nil) ] ],
+              state: "review_required", reason_code: "reapproval_required")
+            if cohort && EffectiveDateObserver.required_entry?(row.message_snapshot)
+              held_attention << {
+                dedupe_key: "reapproval_required:occurrence:#{row.id}",
+                schedule_revision_id: row.schedule_revision_id,
+                occurrence_id: row.id
+              }
+            end
+          else
+            insert_deliveries(row, [ [ user, timing ] ])
+          end
+        end
+        EffectiveDateObserver.record_unmaterialized_attention!(cohort:, items: held_attention) if cohort && held_attention.any?
         yield locked if block_given?
       end
 
@@ -541,7 +561,7 @@ module CohortEmails
         @key_ring.all_for(school_id: @school_id, user_id: user.id)
       end
 
-      def insert_deliveries(occurrence, deliveries)
+      def insert_deliveries(occurrence, deliveries, state: "planned", reason_code: nil)
         return 0 if deliveries.empty?
 
         identity = { school_id: @school_id, occurrence_id: occurrence.id }
@@ -554,7 +574,7 @@ module CohortEmails
           next if stored_users&.include?(user.id) || keys.fetch(user.id).any? { |key| stored_keys&.include?(key) }
 
           identity.merge(timing, recipient_user_id: user.id, recipient_key: @key_ring.current_for(school_id: @school_id, user_id: user.id),
-            state: "planned")
+            state:, reason_code:)
         end
         CohortEmailRecipientDelivery.insert_all(rows, returning: false) if rows.any?
         @planned += rows.size

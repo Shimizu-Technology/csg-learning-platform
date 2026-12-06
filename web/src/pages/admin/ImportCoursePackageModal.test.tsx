@@ -8,7 +8,7 @@ import { ImportCoursePackageModal } from './ImportCoursePackageModal'
 
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: true } }) }))
 
-const preview = { key: 'python', revision: 'v1', title: 'Python', modules: 1, lessons: 26, blocks: 36, existing_curriculum_id: null, unchanged: false, status: 'draft', assigned: false, curriculum: null, cohorts: [], skipped_study_helper_changes: [] }
+const preview = { key: 'python', revision: 'v1', title: 'Python', modules: 1, lessons: 26, blocks: 36, existing_curriculum_id: null, unchanged: false, status: 'draft', assigned: false, curriculum: null, cohorts: [], skipped_study_helper_changes: [], skipped_final_project_mark: null }
 
 describe('course package import', () => {
   let container: HTMLDivElement
@@ -116,5 +116,31 @@ describe('course package import', () => {
     const notice = container.querySelector('[data-skipped-study-helper]')!
     expect(notice.textContent).toContain('Expense-summary project · Project exercise')
     expect(notice.textContent).toContain('stays No AI help (package requested Hints on)')
+  })
+  it('says when the package would move the final project mark', async () => {
+    vi.mocked(api.previewCoursePackage).mockResolvedValueOnce({
+      data: {
+        preview: {
+          ...preview,
+          existing_curriculum_id: 12,
+          skipped_final_project_mark: {
+            lesson_key: 'project',
+            lesson_title: 'Final project',
+            block_key: 'main',
+            block_title: 'Expense-summary project',
+            marked_lesson_id: 44,
+            marked_lesson_title: 'Capstone',
+            marked_block_title: 'Owner pick',
+          },
+        },
+      },
+      error: null,
+      status: 200,
+    })
+    await load('{}')
+    const notice = container.querySelector('[data-skipped-final-project]')!
+    expect(notice.textContent).toContain('The final project mark stays on Capstone · Owner pick.')
+    expect(notice.textContent).toContain('The package marks Final project · Expense-summary project')
+    expect(notice.querySelector('a')?.getAttribute('href')).toContain('/lessons/44')
   })
 })

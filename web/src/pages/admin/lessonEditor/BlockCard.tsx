@@ -21,6 +21,7 @@ import { BLOCK_LABELS, emptyCheck, type BlockDraft, type CheckDraft } from './bl
 import { REVIEWED_SUBMISSION_TYPES, submissionTypeHint } from './submissionTypes'
 import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperSettingHint, studyHelperSettingLabel } from './studyHelperSetting'
 import type { ShowUnderGroup } from './showUnder'
+import { FinalProjectMark } from './FinalProjectMark'
 import { LiveUrlToggle, SubmissionTypeSelect } from './SubmissionTypeField'
 
 export function hasLearnerWork(activity?: BlockLearnerActivity) {
@@ -66,11 +67,16 @@ interface BlockCardProps {
   onDrop: (event: DragEvent<HTMLElement>) => void
   onDragEnd: () => void
   canDuplicate: boolean
+  /** The block is marked as its course's final project (staff see it; only the platform owner changes it). */
+  finalProject?: boolean
+  /** Platform owner only: the mark saved on its own, outside the draft. */
+  onFinalProjectMarked?: (result: { id: number; marked: boolean; clearedIds: number[] }) => void
 }
 
 export function BlockCard({
   block, lessonVideos = [], showUnder, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
+  finalProject = false, onFinalProjectMarked,
 }: BlockCardProps) {
   const id = useId()
   const bodyEditor = useRef<MarkdownEditorHandle | null>(null)
@@ -171,6 +177,7 @@ export function BlockCard({
               {studyHelperSettingLabel(block.study_helper_setting)}
             </Badge>
           )}
+          {finalProject && <Badge tone="brand">Final project</Badge>}
           {workSummary && <Badge tone="info">{workSummary}</Badge>}
         </span>
         {!readOnly && (
@@ -418,6 +425,10 @@ export function BlockCard({
             </div>
             <p className="mt-1 text-xs text-ink-muted">{studyHelperSettingHint(block.study_helper_setting)}</p>
           </div>
+        )}
+
+        {(isExercise || finalProject) && onFinalProjectMarked && (
+          <FinalProjectMark blockId={block.id} marked={finalProject} onMarked={onFinalProjectMarked} />
         )}
 
         {isExercise && !readOnly && (

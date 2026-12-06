@@ -565,6 +565,7 @@ Learner rows are updated in place (progress, submissions and their criterion res
 | `GET` | `/api/v1/content_blocks/:id` | Authenticated | Show block |
 | `PATCH` | `/api/v1/content_blocks/:id` | Admin | Update block. `block_type` can't change once the block has learner work (422). Replacing or removing a video (hosted upload or link) that students have progress on returns 422 unless `confirm_watch_reset=true`, which resets that progress; old watch credit never carries over to new media |
 | `DELETE` | `/api/v1/content_blocks/:id` | Admin | Delete block; 422 when it has learner work |
+| `PATCH` | `/api/v1/content_blocks/:id/study_helper_final_project` | Platform owner | Body `{ "marked": true \| false }`. Marks the exercise or code challenge block as its course's final project for the AI study helper checks, or clears the mark. Marking clears any other mark in the course (`cleared_block_ids`). Audited as `study_helper.final_project_marked`. The mark isn't lesson content: the lesson's version doesn't advance, and block editor saves never change it. `422` for a non-exercise block or a non-boolean `marked` |
 
 **Create body:**
 ```json

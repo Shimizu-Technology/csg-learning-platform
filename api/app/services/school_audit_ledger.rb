@@ -228,6 +228,19 @@ module SchoolAuditLedger
     to = normalize_study_helper_setting(after)
     return if from == to || !ledger_available?
 
+    record_content_block!(block, "study_helper.block_setting_changed", { "study_helper_setting" => [ from, to ] })
+  end
+
+  def content_block_study_helper_final_project_saved(block)
+    return unless block.saved_change_to_study_helper_final_project?
+
+    from, to = block.saved_change_to_study_helper_final_project.map { |value| value == true }
+    return if from == to || !ledger_available?
+
+    record_content_block!(block, "study_helper.final_project_marked", { "study_helper_final_project" => [ from, to ] })
+  end
+
+  def record_content_block!(block, action, changeset)
     school_id = block[:school_id] || (block.lesson&.school_id if block.lesson_id) || (existing_csg_id unless SchoolContext.enabled?)
     return unless school_id
 
@@ -235,10 +248,10 @@ module SchoolAuditLedger
     details = { "lesson_id" => block.lesson_id, "curriculum_id" => curriculum_id }.compact
     record!(
       school_id: school_id,
-      action: "study_helper.block_setting_changed",
+      action: action,
       subject_type: "ContentBlock",
       subject_id: block.id,
-      changeset: { "study_helper_setting" => [ from, to ] },
+      changeset: changeset,
       details: details
     )
   end

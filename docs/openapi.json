@@ -2424,6 +2424,64 @@
         ]
       }
     },
+    "/api/v1/content_blocks/{id}/study_helper_final_project": {
+      "patch": {
+        "summary": "Mark or unmark a block as its course's final project",
+        "description": "Platform owner only. Marking clears any other mark in the course. The lesson's version doesn't advance.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperFinalProjectMarkInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperFinalProjectMarkResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the platform owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an exercise or code challenge block, or marked isn't a boolean",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/content_blocks/{id}/video_progress": {
       "patch": {
         "responses": {
@@ -15443,6 +15501,10 @@
               "no_ai_help"
             ],
             "description": "Present for staff readers on exercise and code_challenge blocks. Controls whether the AI study helper may appear on the block."
+          },
+          "study_helper_final_project": {
+            "type": "boolean",
+            "description": "Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as its course's final project for the AI study helper checks (set by the platform owner, or by a course package)."
           },
           "progress": {
             "type": "object",
@@ -38052,6 +38114,17 @@
             "items": {
               "$ref": "#/components/schemas/CoursePackageSkippedStudyHelperChange"
             }
+          },
+          "skipped_final_project_mark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoursePackageSkippedFinalProjectMark"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The package's study_helper_final_project block when the course already marks a different block. The import keeps that mark and skips the package's."
           }
         },
         "required": [
@@ -38067,7 +38140,8 @@
           "assigned",
           "curriculum",
           "cohorts",
-          "skipped_study_helper_changes"
+          "skipped_study_helper_changes",
+          "skipped_final_project_mark"
         ],
         "additionalProperties": false,
         "description": "What importing a course package would do. Writes nothing."
@@ -38111,6 +38185,87 @@
           "block_title",
           "current",
           "requested"
+        ],
+        "additionalProperties": false
+      },
+      "CoursePackageSkippedFinalProjectMark": {
+        "type": "object",
+        "properties": {
+          "lesson_key": {
+            "type": "string"
+          },
+          "lesson_title": {
+            "type": "string"
+          },
+          "block_key": {
+            "type": "string"
+          },
+          "block_title": {
+            "type": "string"
+          },
+          "marked_lesson_id": {
+            "type": "integer"
+          },
+          "marked_lesson_title": {
+            "type": "string"
+          },
+          "marked_block_title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lesson_key",
+          "lesson_title",
+          "block_key",
+          "block_title",
+          "marked_lesson_id",
+          "marked_lesson_title",
+          "marked_block_title"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperFinalProjectMarkInput": {
+        "type": "object",
+        "properties": {
+          "marked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "marked"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperFinalProjectMarkResponse": {
+        "type": "object",
+        "properties": {
+          "content_block": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "study_helper_final_project": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "study_helper_final_project"
+            ],
+            "additionalProperties": false
+          },
+          "cleared_block_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Other blocks in the course whose final-project mark this request cleared."
+          }
+        },
+        "required": [
+          "content_block",
+          "cleared_block_ids"
         ],
         "additionalProperties": false
       },

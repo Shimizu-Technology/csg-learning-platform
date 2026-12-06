@@ -102,6 +102,14 @@ export function ImportCoursePackageModal({ onClose, onImported }: { onClose: () 
                 </ul>
               </div>
             )}
+            {preview.skipped_final_project_mark && (() => {
+              const skippedMark = preview.skipped_final_project_mark
+              return (
+                <p className="mt-3 rounded-xl border border-warning-line bg-warning-soft px-3 py-2.5 text-sm text-warning-ink" data-skipped-final-project="">
+                  The final project mark stays on <RecordLink record={{ type: 'lesson', id: skippedMark.marked_lesson_id }} variant="inline" peek={false}>{skippedMark.marked_lesson_title}</RecordLink> · {skippedMark.marked_block_title}. The package marks <span className="font-semibold">{skippedMark.lesson_title} · {skippedMark.block_title}</span>, and an import never moves the mark.
+                </p>
+              )
+            })()}
             {preview.curriculum && <div className="mt-3 border-t border-line pt-3 text-sm text-ink-secondary" data-package-where-used="">
               <p>Imported as <RecordLink record={{ type: 'curriculum', id: preview.curriculum.id }} variant="inline" peek={false}>{preview.curriculum.name}</RecordLink>{preview.curriculum.revision ? `, revision ${preview.curriculum.revision}` : ''}.</p>
               {preview.cohorts.length > 0 ? <>
