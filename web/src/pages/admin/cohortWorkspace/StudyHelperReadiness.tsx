@@ -3,7 +3,7 @@ import { Badge } from '../../../components/ui/Badge'
 import { Button } from '../../../components/ui/Button'
 import { api } from '../../../lib/api'
 import { formatShortDate } from '../../../lib/format'
-import { schoolTimeZone } from '../../../lib/schoolTime'
+import { schoolDateInputValue } from '../../../lib/schoolTime'
 import type { StudyHelperReadiness as Readiness, StudyHelperReadinessStatus } from '../../../types/api'
 
 type Choice = StudyHelperReadinessStatus | 'not_set'
@@ -18,10 +18,6 @@ export function readinessLabel(readiness: Readiness | null | undefined): string 
   if (!readiness) return 'Not set'
   if (readiness.status === 'adult') return 'Adult'
   return `13–17, family notified ${formatShortDate(readiness.family_notified_on)}`
-}
-
-function todayInSchool(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: schoolTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 }
 
 /**
@@ -84,7 +80,7 @@ export function StudyHelperReadinessControl({
   return (
     <div className="mt-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={readiness ? 'info' : 'neutral'}>Study helper: {readinessLabel(readiness)}</Badge>
+        <Badge tone={readiness ? 'info' : 'neutral'} multiline className="max-w-full sm:whitespace-nowrap">Study helper: {readinessLabel(readiness)}</Badge>
         {!editing && (
           <Button variant="quiet" size="sm" onClick={open} aria-label={`Change study helper readiness for ${name}`}>
             {readiness ? 'Change' : 'Set readiness'}
@@ -92,13 +88,13 @@ export function StudyHelperReadinessControl({
         )}
       </div>
       {editing && (
-        <fieldset className="mt-2 rounded-xl border border-line bg-surface-sunken p-3" disabled={saving}>
-          <legend className="px-1 text-sm font-semibold text-ink-secondary">Study helper readiness for {name}</legend>
+        <fieldset className="mt-2 min-w-0 rounded-xl border border-line bg-surface-sunken p-3" disabled={saving}>
+          <legend className="break-words px-1 text-sm font-semibold text-ink-secondary">Study helper readiness for {name}</legend>
           <div className="grid gap-2 sm:grid-cols-3">
             {CHOICES.map((option) => (
               <label
                 key={option.value}
-                className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2
+                className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line bg-surface-raised px-3 py-2
                   text-sm font-semibold text-ink-secondary has-checked:border-line-strong has-checked:text-ink"
               >
                 <input
@@ -120,7 +116,7 @@ export function StudyHelperReadinessControl({
                 id={`${id}-notified`}
                 type="date"
                 value={notifiedOn}
-                max={todayInSchool()}
+                max={schoolDateInputValue(new Date())}
                 onChange={(event) => setNotifiedOn(event.target.value)}
                 className="app-control mt-1 block w-full sm:w-56"
               />
