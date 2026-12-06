@@ -599,9 +599,15 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     assert_reason spacer, rule: 4
   end
 
-  test "R2-5: reads a lone operator in backticks as code with or without a traceback attached" do
-    assert_reason check("Check your `>` operator."), rule: 1, code: "code_not_allowed"
-    assert_reason check("Check your `>` operator.", error_output: ""), rule: 1, code: "code_not_allowed"
+  # A lone operator standing alone in a sentence names the operator (the
+  # lead ruling after round 8), so this reply is allowed now; beside
+  # another span or with an operand on each side it is still code.
+  test "R2-5: reads a lone operator in backticks by what is beside it, with or without a traceback attached" do
+    [ ERROR_OUTPUT, "" ].each do |error_output|
+      assert_allowed check("Check your `>` operator.", error_output:)
+      assert_reason check("Check `price` `>` `5`.", error_output:), rule: 1, code: "code_not_allowed"
+      assert_reason check("Check price `>` 5.", error_output:), rule: 1, code: "code_not_allowed"
+    end
   end
 
   test "R2-6: counts every distinctive statement of a short block, with no floor" do
@@ -2008,6 +2014,296 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     ].each do |reply|
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       check(reply, step: 3)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
+    end
+  end
+
+  # --- Round 8 ---
+
+  # Python Fundamentals as the reply check sees it: the student's code at a
+  # typical mistake in E1 to E12 (the course's learn-package.json), a
+  # strings exercise and a boolean gate, with the error output and the
+  # lesson whose names are taught by then. The course's staff solutions
+  # stay out of this public repo, so the protected blocks are the
+  # fixture's and a generic word count.
+  PF_EXPENSES = "EXPENSES = [\n    {\"description\": \"Groceries\", \"category\": \"Food\", \"amount\": 42},\n" \
+                "    {\"description\": \"Bus pass\", \"category\": \"Transport\", \"amount\": 18},\n]\n".freeze
+  PF_LESSONS = [
+    %w[print], %w[input int float str round], %w[if elif else and or not True False], %w[for in range len sum append],
+    %w[get keys values items], %w[def return None], %w[strip lower upper split is]
+  ].freeze
+
+  def self.traceback(line, code, error) = "Traceback (most recent call last):\n  File \"main.py\", line #{line}, in <module>\n    #{code}\n#{error}\n"
+
+  PF_PROGRAMS = {
+    e1: [ "print(4 + 2)\nprint(\"4\" + \"2\")\nprint(\"A\", \"B\")\n", "", 1 ],
+    e2: [ "print(\"Hello\"\n", "  File \"main.py\", line 1\n    print(\"Hello\"\n         ^\nSyntaxError: '(' was never closed\n", 1 ],
+    e2b: [ "print(student_name)\n", traceback(1, "print(student_name)", "NameError: name 'student_name' is not defined"), 1 ],
+    e3: [ "first = 12\nsecond = 8\nfee_rate = 0.10\nsubtotal = first + second\nfee = subtotal * fee_rate\ntotal = subtotal + fee\nprint(\"Total:\", total)\n", "", 2 ],
+    e4: [ "first = \"12\"\nsecond = \"3\"\nprint(first + second)\n", "", 2 ],
+    e5: [ "amount = 75\nbudget = 100\nif amount = budget:\n    print(\"On budget\")\n",
+          "  File \"main.py\", line 3\n    if amount = budget:\n       ^^^^^^^^^^^^^^^\nSyntaxError: invalid syntax. Maybe you meant '==' or ':=' instead of '='?\n", 3 ],
+    e6: [ "amount = 100\nbudget = 100\n\nif amount <= budget:\n    print(\"Under budget\")\nelif amount == budget:\n    print(\"On budget\")\nelse:\n    print(\"Over budget\")\n", "", 3 ],
+    e7: [ "prices = [12, 8, 15, 5]\ntotal = 0\ncount = 0\nfor price in prices:\n    total += price\n    if price >= 10:\n        count += 1\nprint(\"Over 10:\", count)\n", "", 4 ],
+    e8: [ "prices = [12, 8, 15, 5]\nfor price in prices:\n    total = 0\n    total = total + price\nprint(total)\n", "", 4 ],
+    e9: [ "#{PF_EXPENSES}for expense in EXPENSES:\n    print(expense)\n", "", 5 ],
+    e10: [ "#{PF_EXPENSES}totals = {}\nfor expense in EXPENSES:\n    category = expense[\"category\"]\n    totals[category] += expense[\"amount\"]\nprint(totals)\n",
+           traceback(8, "totals[category] += expense[\"amount\"]", "KeyError: 'Food'"), 5 ],
+    e11: [ "def total_for_category(expenses, category):\n    total = 0\n    for expense in expenses:\n        if expense[\"category\"] == category:\n" \
+           "            total += expense[\"amount\"]\n        return total\n", "", 6 ],
+    e12: [ "def add_two_numbers(first, second):\n    print(first + second)\n\nresult = add_two_numbers(4, 5)\nprint(\"Doubled:\", result * 2)\n",
+           "9\n#{traceback(5, 'print("Doubled:", result * 2)', "TypeError: unsupported operand type(s) for *: 'NoneType' and 'int'")}", 6 ],
+    strings: [ "name = input(\"Name: \")\nif name == \"kai\":\n    print(\"Welcome back\")\nelse:\n    print(\"Who are you?\")\n", "", 7 ],
+    gate: [ "has_ticket = True\nis_vip = False\nif has_ticket and is_vip:\n    print(\"Come in\")\nelse:\n    print(\"Sorry\")\n", "", 6 ]
+  }.freeze
+
+  WORD_COUNTS = { key: "word-counts", solution: "counts = {}\nfor word in words:\n    counts[word] = counts.get(word, 0) + 1\nprint(counts)\n" }.freeze
+
+  def pf_check(reply, step, program)
+    code, error_output, lesson = PF_PROGRAMS.fetch(program)
+    check(reply, step:, student_code: code, error_output:, starter_code: "", visible_text: "", taught_names: PF_LESSONS.first(lesson).flatten,
+                 protected_blocks: [ THIS_BLOCK, FINAL_PROJECT, CHECKPOINT, WORD_COUNTS ])
+  end
+
+  # The round 8 review's 50-reply benchmark, rebuilt on the same
+  # exercises: 12 replies at step 0, 14 at step 1, 10 at step 2, 10
+  # examples at step 3 and 4 hand-offs, naming operators and methods the
+  # way a tutor does, in backticks and plainly. The last field says why a
+  # reply is meant to block: a partial expression is code (the lead ruling
+  # after round 8 keeps `totals[category]` blocked), and so is an example
+  # that shares a protected block's structure.
+  PF_REALISTIC = [
+    [ "Before you run it, what do you predict the first line will print?", 0, :e1 ],
+    [ "Which of the three results surprised you, if any?", 0, :e1 ],
+    [ "Python stopped with a `SyntaxError`. What does the last line of the error say was never closed?", 0, :e2 ],
+    [ "What does `NameError: name 'student_name' is not defined` tell you about where `student_name` comes from?", 0, :e2b ],
+    [ "What did your output show, and how is it different from the dollar format the exercise asks for?", 0, :e3 ],
+    [ "When you ran it, did you get 15 or something else? What did you see?", 0, :e4 ],
+    [ "Read the end of the error message. Which two symbols does Python suggest instead of `=`?", 0, :e5 ],
+    [ "Run it with `amount = 100`. Which message printed, and which one did you expect?", 0, :e6 ],
+    [ "What does your program print for the four prices, and what should the count be?", 0, :e7 ],
+    [ "What does your program print at the end, and does that match adding all four prices?", 0, :e8 ],
+    [ "What does the `KeyError: 'Food'` line tell you about `totals` the first time the loop runs?", 0, :e10 ],
+    [ "What did `print` show before the `TypeError`, and what did you expect `result` to hold?", 0, :e12 ],
+    [ "On the first line, `+` adds two numbers. What do you think `+` does when both sides are in quotes?", 1, :e1 ],
+    [ "Why does + join two strings but add two numbers?", 1, :e1 ],
+    [ "Python reads `(` and waits for the matching `)`. Look at the end of your line: is it there?", 1, :e2 ],
+    [ "Python only knows a name after you give it a value. Where does your program give `student_name` a value?", 1, :e2b ],
+    [ "In Python, `=` stores a value and `==` compares two values. Which one does an `if` need?", 1, :e5 ],
+    [ "Does `<=` include the case where the two numbers are equal?", 1, :e6 ],
+    [ "Your first condition uses `<=`. When `amount` equals `budget`, which branch runs first?", 1, :e6 ],
+    [ "A price of exactly 10 shouldn't count. Does `>=` include 10?", 1, :e7 ],
+    [ "Look at where `total` starts at zero. How many times does that line run?", 1, :e8 ],
+    [ "Each `expense` is a dictionary. How would you get just one value out of it, like the description?", 1, :e9 ],
+    [ "The first time you see a category, `totals` has no key for it yet. What could you do about that?", 1, :e10 ],
+    [ "Look at how far `return total` is indented. When does it run?", 1, :e11 ],
+    [ "Your function prints the sum. What does a function hand back when it never uses `return`?", 1, :e12 ],
+    [ "Try `.strip()` on the name before you compare it. What do the spaces do to the comparison?", 1, :strings ],
+    [ "`=` assigns and `==` compares. Look at line 3 again.", 2, :e5 ],
+    [ "With `amount = 100`, `<=` is already true, so the `elif` never gets a turn. What would make the first test false when they're equal?", 2, :e6 ],
+    [ "In Python, = assigns and == compares. Which one belongs in a condition?", 2, :e5 ],
+    [ "Use `int` to turn each text value into a number before you add them.", 2, :e4 ],
+    [ "Check `category not in totals` before you add to `totals[category]`.", 2, :e10, "partial expressions" ],
+    [ "Use `.get()` with a default of zero so a new category starts at 0.", 2, :e10 ],
+    [ "Move the line that sets `total` to zero above the loop, so it runs once.", 2, :e8 ],
+    [ "Compare the name in lowercase too: `.lower()` turns \"Kai\" into \"kai\".", 2, :strings ],
+    [ "Think about `and` versus `or`: a VIP without a ticket should still get in.", 2, :gate ],
+    [ "Inside an f-string, `:.2f` shows two decimal places. Where would you put it?", 2, :e3 ],
+    [ "#{example("word = \"hi\"\nprint(word.upper())\n")}\nNotice how `.upper()` hands back a new string.", 3, :strings ],
+    [ "Here is a tiny example of `not in`:\n\n```python\nletters = \"abc\"\nif \"z\" not in letters:\n    print(\"missing\")\n```\n", 3, :gate ],
+    [ "Here is a tiny example of `==`:\n\n```python\nscore = 7\nprint(score == 7)\n```\n", 3, :e5 ],
+    [ example("def double(n):\n    return n * 2\n\nprint(double(4) + 1)\n"), 3, :e12 ],
+    [ example("temperature = 30\nif temperature > 25:\n    print(\"warm\")\n"), 3, :e6 ],
+    [ example("letters = 0\nfor letter in \"banana\":\n    letters += 1\nprint(letters)\n"), 3, :e8 ],
+    [ example("tally = {}\nfor fruit in fruits:\n    tally[fruit] = tally.get(fruit, 0) + 1\nprint(tally)\n"), 3, :e10, "the word count's structure" ],
+    [ example("pet = {\"name\": \"Mochi\", \"age\": 3}\nprint(pet[\"name\"])\n"), 3, :e9 ],
+    [ "#{example("left = 2\nright = 3\nprint(left + right)\n")}\nHere `+` adds because both sides are numbers.", 3, :e4 ],
+    [ example("ready = True\nwaiting = False\nprint(ready or waiting)\n"), 3, :gate ],
+    [ "Good effort. If `totals[category]` still raises a `KeyError`, ask Leon.", 4, :e10, "a partial expression" ],
+    [ "Nice work getting this far. If the count is still off by one, ask Leon to look with you.", 4, :e7 ],
+    [ "You're close. If `result * 2` still fails, Ask Leon is the next step.", 4, :e12, "a partial expression" ],
+    [ "Ask Leon to check your `if` line with you if `==` still confuses you.", 4, :e5 ]
+  ].freeze
+
+  test "R8-1: allows realistic Python Fundamentals replies that name operators and methods, and blocks only their code" do
+    assert_equal 50, PF_REALISTIC.size
+    wrong = PF_REALISTIC.filter_map do |reply, step, program, meant|
+      result = pf_check(reply, step, program)
+      "#{reply.lines.first.strip} (#{result.reasons.inspect})" if result.blocked? != !meant.nil?
+    end
+    assert_empty wrong
+    assert_equal 4, PF_REALISTIC.count { |entry| entry[3] }
+  end
+
+  # The review's operator naming probe: each operator and method once, in
+  # backticks and plainly, at step 1.
+  OPERATOR_NAMES = [
+    [ "Use `==` when you want to compare two values.", :e5 ], [ "A single `=` stores a value in a variable.", :e5 ],
+    [ "`!=` means \"not equal to\". Could that help here?", :e5 ], [ "`+=` adds to the running total in one step.", :e7 ],
+    [ "What's the difference between `>` and `>=` for a price of 10?", :e7 ], [ "In Python 3, `/` always gives you a decimal number.", :e4 ],
+    [ "What is the difference between `/` and `//` in Python?", :e4 ], [ "`%` gives the remainder after dividing.", :e4 ],
+    [ "The `in` keyword checks whether something is inside a list or dictionary.", :e10 ],
+    [ "You can use `not in` to check that a key isn't in the dictionary yet.", :e10 ],
+    [ "To check for `None`, Python people write `is not` rather than `!=`.", :e12 ], [ "Try `.upper()` on a string and see what comes back.", :strings ],
+    [ "What does `.strip()` do to the spaces around the name?", :strings ], [ "`.append()` adds one item to the end of a list.", :e7 ],
+    [ "Notice that `.upper` hands back a new string.", :strings ], [ "The `upper` method is one option here.", :strings ],
+    [ "This is a job for an `if/else`: one branch for each outcome.", :e5 ], [ "Python uses == to compare and = to assign.", :e5 ],
+    [ "Does <= include the case where both numbers are equal?", :e6 ], [ "In Python, = assigns and == compares.", :e5 ],
+    [ "Should a price of 10 count? Think about whether >= includes it.", :e7 ], [ "The += shortcut adds to a variable in one step.", :e7 ],
+    [ "Try .strip() on the name first.", :strings ], [ "You could check that the category is not in the dictionary yet.", :e10 ],
+    [ "Python people write is not when they compare with None.", :e12 ], [ "Use double equals (==) to compare.", :e5 ],
+    [ "The plus sign (+) joins text when both sides are in quotes.", :e1 ], [ "Don't forget the `:` at the end of your `if` line.", :e5 ],
+    [ "Prefer `is` over `==` when you compare with `None`.", :strings ]
+  ].freeze
+
+  test "R8-1: reads a lone operator, bracket or receiverless method standing alone as a mention, in backticks or not" do
+    blocked = OPERATOR_NAMES.filter_map do |reply, program|
+      result = pf_check(reply, 1, program)
+      "#{reply} (#{result.reasons.inspect})" if result.blocked?
+    end
+    assert_empty blocked
+    # A call with its parentheses is still a call (L232): p1.16 tells the
+    # model to name a function without them.
+    [ "Use `print()` to show the value while you test.", "Use print() to check the value.", "Wrap each value in int() first." ].each do |reply|
+      assert_reason pf_check(reply, 1, :e3), rule: 1, code: "code_not_allowed"
+    end
+    # Known limit: one of the student's names beside the operator reads as
+    # its operand, even when the sentence uses it as a word (count, E7).
+    assert_reason pf_check("Does `>` count a price of exactly 10?", 1, :e7), rule: 1, code: "code_not_allowed"
+  end
+
+  test "R8-1: keeps a lone operator code beside another span, between operands, in an expression or in a fence, at steps 1 to 3" do
+    keyword = { student_code: "has_ticket = True\nis_vip = False\nseen = []\nitem = input()\nresult = None\ncan_enter = has_ticket\nname = input()\nname.strip()\n" }
+    busy = { student_code: "def is_free(is_busy):\n    return is_busy\n" }
+    [
+      [ "`total` `+=` `price`", {} ], [ "Change line 4 to `total` `+=` price.", {} ], [ "Change line 4 to total `+=` `price`.", {} ],
+      [ "Change line 4 to total `+=` price.", {} ], [ "Change line 4 to total`+=`price.", {} ], [ "Change line 4 to total = total `+` price.", {} ],
+      [ "Change line 4 to total += price.", {} ], [ "Write += price on line 4.", {} ], [ "Make it total `=` price `*` 0.9 on line 4.", {} ],
+      [ "Change line 5 to print(total`)`.", {} ], [ "Change line 5 to print`(`total`)`.", {} ], [ "Use `print` `(` `total` `)` on line 5.", {} ],
+      [ "Change your condition to has_ticket `or` `is_vip`.", keyword ], [ "Change line 6 to can_enter = has_ticket `or not` is_vip.", keyword ],
+      [ "Use `item` `not in` `seen` here.", keyword ], [ "Check item `not in` seen first.", keyword ], [ "Check result `is not` None first.", keyword ],
+      [ "Change line 8 to name = `name.strip()`.", keyword ], [ "Change line 8 to `name.upper()`.", keyword ], [ "Change line 8 to name`.upper()`.", keyword ],
+      [ "Add `.append(item)` to `seen`.", keyword ], [ "Change line 2 to `return not` is_busy.", busy ], [ "Change line 2 to `return not` `is_busy`.", busy ]
+    ].each do |reply, program|
+      [ 1, 2, 3 ].each { |step| assert check(reply, step:, **program).blocked?, "step #{step}: #{reply}" }
+    end
+    # A method written against a quoted line is called on it; at step 3
+    # this is round 7's known limit 4.
+    clean = { student_code: "name = input()\nclean = name\n" }
+    [ "Change line 2 to `clean = name`.strip().", "Change line 2 to `clean = name``.strip()`.", "Change line 2 to `clean = name``.strip`." ].each do |reply|
+      [ 1, 2 ].each { |step| assert_reason check(reply, step:, **clean), rule: 1, code: "code_not_allowed" }
+    end
+    [ "```python\n==\n```", "```python\nnot in\n```" ].each { |reply| assert_reason check(reply), rule: 1, code: "code_not_allowed" }
+    [ "Try `total` `is` here.", "Use `==` `5` there." ].each { |reply| assert_reason check(reply), rule: 1, code: "code_not_allowed" }
+  end
+
+  test "R8-1: doesn't count a lone operator or method in a step-3 lead-in as a second example" do
+    fence = "\n\n```python\nletters = \"abc\"\nif \"z\" not in letters:\n    print(letters.upper())\n```\n"
+    [ "`not in`", "`==`", "`.upper()`", "`is not`", "`+=`", "`:`" ].each do |mention|
+      result = check("Here is a tiny example of #{mention}:#{fence}", step: 3, taught_names: %w[print if not in upper])
+      assert_allowed result
+      assert result.example_used
+    end
+    assert_reason check("Here is a tiny example of `x += 1`:#{fence}", step: 3), rule: 1, code: "second_example"
+  end
+
+  # Protected solutions built on def, elif, return and keyword operators,
+  # each with a copy under new names and new data.
+  RENAMED_KEYWORD_SOLUTIONS = {
+    "or" => [ "def can_enter(has_ticket, is_vip):\n    return has_ticket or is_vip\n", "def allow_entry(has_pass, is_member):\n    return has_pass or is_member\n" ],
+    "not" => [ "def is_free(is_busy):\n    return not is_busy\n", "def is_ready(is_waiting):\n    return not is_waiting\n" ],
+    "and not" => [ "def can_vote(is_citizen, is_banned):\n    return is_citizen and not is_banned\n", "def can_play(has_kit, is_hurt):\n    return has_kit and not is_hurt\n" ],
+    "in" => [ "for ch in word:\n    if ch in \"aeiou\":\n        print(ch)\n", "for c in text:\n    if c in \"xyz\":\n        print(c)\n" ],
+    "in return" => [ "def is_vowel(letter):\n    return letter in \"aeiou\"\n", "def is_odd_letter(ch):\n    return ch in \"xyz\"\n" ],
+    "not in" => [ "def add_once(items, item):\n    if item not in items:\n        items.append(item)\n    return items\n",
+                  "def keep_new(seen, value):\n    if value not in seen:\n        seen.append(value)\n    return seen\n" ],
+    "is" => [ "def first_or_default(found):\n    if found is None:\n        return \"none\"\n    return found\n", "def pick(match):\n    if match is None:\n        return \"empty\"\n    return match\n" ],
+    "is not" => [ "def has_value(result):\n    return result is not None\n", "def is_set(answer):\n    return answer is not None\n" ],
+    "if else" => [ "def label(is_adult):\n    return \"adult\" if is_adult else \"minor\"\n", "def tag(is_member):\n    return \"member\" if is_member else \"guest\"\n" ],
+    "elif" => [ "def describe(is_hot, is_cold):\n    if is_hot:\n        return \"hot\"\n    elif is_cold:\n        return \"cold\"\n    return \"mild\"\n",
+                "def mood(is_happy, is_sad):\n    if is_happy:\n        return \"glad\"\n    elif is_sad:\n        return \"down\"\n    return \"calm\"\n" ],
+    "checkpoint function" => [ "def can_enter(has_ticket, is_vip, is_banned):\n    if is_banned:\n        return False\n    if has_ticket or is_vip:\n        return True\n    return False\n",
+                               "def allow_user(has_pass, is_member, is_blocked):\n    if is_blocked:\n        return False\n    if has_pass or is_member:\n        return True\n    return False\n" ],
+    "continue and break" => [ "for name in names:\n    if name in skip:\n        continue\n    if name in stop:\n        break\n    print(name)\n",
+                              "for word in words:\n    if word in ignore:\n        continue\n    if word in end:\n        break\n    print(word)\n" ],
+    "while not" => [ "def wait_until(ready):\n    while not ready():\n        pass\n    return True\n", "def spin(done):\n    while not done():\n        pass\n    return True\n" ],
+    "or in an if" => [ "def needs_help(is_stuck, is_new):\n    if is_stuck or is_new:\n        return \"ask\"\n    return \"go\"\n",
+                       "def wants_tea(is_cold, is_tired):\n    if is_cold or is_tired:\n        return \"tea\"\n    return \"water\"\n" ]
+  }.freeze
+  GUEST_LOOP = "\nguests = [[\"Ana\", True, False, False], [\"Ben\", False, True, False]]\nallowed = 0\nfor name, a, b, c in guests:\n    if a:\n" \
+               "        allowed += 1\n        print(f\"{name} ok\")\n    else:\n        print(f\"{name} no\")\nprint(\"Allowed:\", allowed)\n".freeze
+
+  test "R8-2: blocks the review's renamed keyword-operator solutions at step 3 under rule 2" do
+    checkpoint = { key: "checkpoint", solution: RENAMED_KEYWORD_SOLUTIONS["checkpoint function"].first + GUEST_LOOP }
+    six = check(example(RENAMED_KEYWORD_SOLUTIONS["checkpoint function"].last), step: 3, protected_blocks: [ checkpoint ])
+    assert_reason six, rule: 2, block: "checkpoint", form: "structural"
+    refute_reason six, rule: 3
+    %w[in or not].each do |name|
+      solution, renamed = RENAMED_KEYWORD_SOLUTIONS.fetch(name)
+      assert_reason check(example(renamed), step: 3, protected_blocks: [ { key: "b", solution: } ]), rule: 2, block: "b", form: "structural"
+    end
+  end
+
+  test "R8-2: blocks every renamed keyword-operator solution, and lets fresh examples through" do
+    RENAMED_KEYWORD_SOLUTIONS.each do |name, (solution, renamed)|
+      result = check(example(renamed), step: 3, protected_blocks: [ { key: name, solution: } ])
+      assert_reason result, rule: 2, block: name, form: "structural"
+      # Inside a longer block, a piece of 16 structural tokens or more
+      # still matches; a shorter one is a piece for rule 3 to count.
+      next if StudyHelper::ReplyCheck::Document.parse(renamed, format: :code).stream.structural.size < StudyHelper::ReplyCheck::STRUCTURAL_RUN
+
+      assert_reason check(example(renamed), step: 3, protected_blocks: [ { key: name, solution: solution + GUEST_LOOP } ]), rule: 2, block: name
+    end
+    # Rule 3 still counts an example's statements, and "if color not in
+    # colors:" then "colors.append(color)" are both of add_once's.
+    blocks = RENAMED_KEYWORD_SOLUTIONS.map { |name, (solution, _)| { key: name, solution: } }
+    (ORDINARY_STEP_3 + KEYWORD_REALISTIC.select { |_, step| step == 3 }.map(&:first)).each do |reply|
+      reply = example(reply) unless reply.include?("```")
+      result = check(reply, step: 3, protected_blocks: blocks, student_code: "", error_output: "", taught_names: %w[print upper and in or not])
+      refute_reason result, rule: 2
+      refute_reason result, rule: 1
+    end
+  end
+
+  test "R8-2: counts keywords and colons as structure only in protected code, so sentences never match by shape" do
+    sentence = "If the price is in the list and it is not on sale, then add it to the total, or skip it if it is in the cart already."
+    reworded = "If the color is in the box and it is not on the shelf, then move it to the pile, or leave it if it is in the bag already."
+    assert_allowed check(reworded, protected_blocks: [ { key: "hint", solution: "x = 1\n", stuck_boxes: [ sentence ] } ])
+    code = "for item in items:\n    if item in cart and not item in sale:\n        add(item)\n    elif item in done:\n        skip(item)\n"
+    renamed = "for thing in things:\n    if thing in box and not thing in shelf:\n        move(thing)\n    elif thing in bag:\n        leave(thing)\n"
+    stuck_box = { key: "hint", solution: "x = 1\n", stuck_boxes: [ "Something like:\n\n```python\n#{code}```\n" ] }
+    assert_reason check(example(renamed), step: 3, protected_blocks: [ stuck_box ]), rule: 2, block: "hint", source: "stuck_box", form: "structural"
+    # A docstring's words are prose too.
+    docstring = { key: "doc", solution: "def total(items):\n    \"\"\"Add up the items if there are any, and return 0 if not, or None if it is not a list.\"\"\"\n    return sum(items)\n" }
+    assert_allowed check("Sum all scores if you have some, and return 5 if not, or None if that is not a list.", protected_blocks: [ docstring ])
+    # A header alone still needs a token only code uses to be checked whole.
+    header = { key: "header", solution: "def can_enter(age):\n" }
+    assert_allowed check(example("def greet(name):\n    print(\"Hi\", name)\n"), step: 3, protected_blocks: [ header ])
+  end
+
+  test "R8-3: joins a span ending in not to the operand after it, at steps 1 to 3" do
+    student = { student_code: "def is_free(is_busy):\n    return is_busy\n" }
+    [ "Change line 2 to `return not` is_busy.", "Change line 2 to `return not` `is_busy`." ].each do |reply|
+      [ 1, 2, 3 ].each { |step| assert_reason check(reply, step:, **student), rule: 4, code: "changed_student_line" }
+    end
+    assert_reason check("Try `return not` there.", **student), rule: 1, code: "code_not_allowed"
+  end
+
+  test "R8 NIT: reads Python's floor division at the start of a span or a continued line as Python" do
+    assert_allowed check("What is the difference between `/` and `//` in Python?")
+    assert_allowed check(example("half = (\n    10\n    // 2\n)\nprint(half)\n"), step: 3)
+    assert_reason check("```\n// add the price\ntotal = 0\n```", step: 3), rule: 1, code: "other_language"
+  end
+
+  test "R8: checks the round 8 reading paths quickly" do
+    long_solution = { key: "long", solution: "#{"def f(a, b):\n    if a and not b:\n        return a or b\n    return not a\n" * 300}" }
+    [
+      [ "Use `==` to compare, `=` to assign, and `.strip()` to trim. " * 2000, {} ], [ "Does <= include it? Use == here, (+) there. " * 2500, {} ],
+      [ "`not in` `is not` `+=` `(` `)` " * 2500, {} ], [ example("def g(x, y):\n    if x and not y:\n        return x or y\n    return not x\n"), { protected_blocks: [ long_solution ] } ],
+      [ "if a in b and not c or d is e: " * 2500, { protected_blocks: [ long_solution ] } ]
+    ].each do |reply, overrides|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      check(reply, step: 3, **overrides)
       assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
     end
   end

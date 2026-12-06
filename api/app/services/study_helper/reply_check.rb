@@ -44,10 +44,14 @@ module StudyHelper
   #    lines written one statement per line, in the course language, with
   #    its strings and comments. Any other code run blocks the reply, and so
   #    does a code block in another language. A file name (`main.py`) is a
-  #    label, not code.
+  #    label, not code, and an operator, bracket or method named alone in a
+  #    sentence (`==`, `not in`, `)`, `.upper()`) is a mention of it.
   # 2. Protected overlap. A run of RAW_RUN raw or STRUCTURAL_RUN structural
   #    tokens anywhere in the reply that matches protected text blocks the
   #    reply, and so does a shorter protected snippet that appears whole.
+  #    In protected code, keywords and colons give a run its shape too, so
+  #    a renamed solution built on def, return and keyword operators
+  #    matches.
   #    Runs that also appear in exempt text don't count.
   # 3. Cumulative limit. Statements shown across all of this learner's
   #    replies on the exercise may cover at most CUMULATIVE_SHARE of each
@@ -67,7 +71,7 @@ module StudyHelper
   # visible text with the Stuck? boxes removed. Code a student types into a
   # chat message is not exempt, so it isn't an input here.
   class ReplyCheck
-    VERSION = "6".freeze
+    VERSION = "7".freeze
 
     RAW_RUN = 12
     STRUCTURAL_RUN = 16
@@ -83,8 +87,9 @@ module StudyHelper
     WHOLE_RAW_MIN = 3
     WHOLE_STRUCTURAL_MIN = 6
     # Structural runs are compared only when they hold this many tokens that
-    # only code uses (Structural::SIGNAL), so prose never matches prose by
-    # shape alone.
+    # only code uses (Structural::SIGNAL), or, in a piece of protected code,
+    # this many of its keywords and colons too (#check_overlap), so prose
+    # never matches prose by shape alone.
     STRUCTURAL_SIGNALS = 2
     # Rule 3 counts a statement on the raw form when it has this many tokens
     # and an operator (total += price, print(f"..."), a keyword operator
@@ -289,12 +294,19 @@ module StudyHelper
       @error_lines ||= @error.runs.select { |run| run.kind == :block }.flat_map(&:lines)
     end
 
-    # Rule 2, on the whole reply.
+    # Rule 2, on the whole reply. A structural run of protected text is
+    # compared when it has STRUCTURAL_SIGNALS tokens only code uses, or,
+    # inside a piece of its code (Document#units), as many of its
+    # keywords and colons too, so a renamed solution built on def, return
+    # and keyword operators still matches, while a Stuck? box's sentences
+    # never match a reply's by shape alone. The reply and the exempt text
+    # are read the same way as code: a run counts only when it matches
+    # one of the protected runs.
     def check_overlap(reasons)
       reply_raw = ngrams(reply.stream.raw, RAW_RUN)
-      reply_structural = structural_ngrams(reply.stream)
+      reply_structural = structural_ngrams(reply.stream, keywords: true)
       exempt_raw = @exempt.flat_map { |doc| ngrams(doc.stream.raw, RAW_RUN).to_a }.to_set
-      exempt_structural = @exempt.flat_map { |doc| structural_ngrams(doc.stream).to_a }.to_set
+      exempt_structural = @exempt.flat_map { |doc| structural_ngrams(doc.stream, keywords: true).to_a }.to_set
 
       @protected.each do |block|
         block[:sources].each do |source, doc|
@@ -302,15 +314,27 @@ module StudyHelper
           if ((ngrams(doc.stream.raw, RAW_RUN) & reply_raw) - exempt_raw).any? || whole_raw?(doc)
             reasons << reason.merge(form: "raw")
           end
-          if ((structural_ngrams(doc.stream) & reply_structural) - exempt_structural).any? || whole_structural?(doc)
+          if ((protected_structural(doc) & reply_structural) - exempt_structural).any? || whole_structural?(doc)
             reasons << reason.merge(form: "structural")
           end
         end
       end
     end
 
-    def structural_ngrams(stream)
-      stream.structural.each_cons(STRUCTURAL_RUN).select { |gram| Structural.signals(gram) >= STRUCTURAL_SIGNALS }.to_set
+    # keywords: count code's keywords and colons as signals (Structural),
+    # but not inside its string literals when strings is false.
+    def structural_ngrams(stream, keywords: false, strings: true)
+      symbols = stream.structural
+      inside = Structural.in_strings(symbols) unless strings
+      symbols.each_cons(STRUCTURAL_RUN).with_index.filter_map do |gram, start|
+        gram if Structural.signals(gram, keywords:, inside: inside&.slice(start, STRUCTURAL_RUN)) >= STRUCTURAL_SIGNALS
+      end.to_set
+    end
+
+    def protected_structural(doc)
+      doc.units.each_with_object(structural_ngrams(doc.stream)) do |unit, grams|
+        grams.merge(structural_ngrams(unit, keywords: true, strings: false))
+      end
     end
 
     def whole_raw?(doc)
@@ -322,9 +346,17 @@ module StudyHelper
 
     def whole_structural?(doc)
       doc.whole_snippets.map(&:structural).any? do |snippet|
-        snippet.size.between?(WHOLE_STRUCTURAL_MIN, STRUCTURAL_RUN - 1) && Structural.signals(snippet).positive? &&
+        snippet.size.between?(WHOLE_STRUCTURAL_MIN, STRUCTURAL_RUN - 1) && whole_signals?(snippet) &&
           contains?(reply.stream.structural, snippet) && @exempt.none? { |exempt| contains?(exempt.stream.structural, snippet) }
       end
+    end
+
+    # A whole snippet is code, so its keywords and colons count, except in
+    # a header alone ("def ID ( ID ) :"), which every function with as
+    # many parameters starts with: that still needs a token only code uses.
+    def whole_signals?(snippet)
+      Structural.signals(snippet).positive? ||
+        (!Structural.header?(snippet) && Structural.signals(snippet, keywords: true, inside: Structural.in_strings(snippet)).positive?)
     end
 
     # Rule 3. Statements are read from each piece of code in the reply, with

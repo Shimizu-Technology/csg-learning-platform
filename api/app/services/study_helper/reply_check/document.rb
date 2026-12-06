@@ -41,7 +41,10 @@ module StudyHelper
     # `for loop`, `"Total:"`, `for price in prices`), a file name
     # (`main.py`), and a signed number or percentage (`-1`, `+1`, `90%`),
     # is a label, not a code run: it is read with the sentence around it, a
-    # number label as one number. A keyword operator is an operator like
+    # number label as one number. A lone operator, bracket or punctuation
+    # mark standing alone in a sentence names it, as a mention names a
+    # keyword (the lead ruling after round 8): `==`, `not in`, `)`, `:`,
+    # `if/else`, `.upper()` (#span_kind). A keyword operator is an operator like
     # any other (PythonLexer.keyword_operator?), so `has_ticket or is_vip`,
     # `not done` and `"adult" if is_adult else "minor"` are code. A return,
     # yield, raise, del or assert with something after it (`return True`)
@@ -97,6 +100,10 @@ module StudyHelper
       TABLE_ROW = /\A\s*\|/
       LABEL = /\A[-+]?\d[\d_.]*%?\z/
       FILE_NAME = /\A[[:alpha:]_][\w-]*\.(?:py|txt|csv|json|md)\z/
+      # A bracket or punctuation mark on its own, and an f-string format
+      # spec ("`:.2f`"), which a sentence names (#span_kind).
+      SYMBOLS = %w[( ) [ ] { } : , . ;].map { |symbol| [ symbol ] }.to_set.freeze
+      FORMAT_SPEC = /\A:(?=\S)(?:.?[<>=^])?[-+ ]?z?#?0?\d*[,_]?(?:\.\d+)?[bcdeEfFgGnosxX%]?\z/
       # Marks a line whose bullet was skipped, so the code spans on either
       # side of it are separate pieces of code.
       BULLET_MARK = "\u0001".freeze
@@ -361,6 +368,19 @@ module StudyHelper
         @flat << Markup.inline_pieces(shown.join("\n")).map { |_, piece| piece.tr("\n", " ") }.join(" ")
         pieces = Markup.inline_pieces(text).map { |kind, piece| kind == :code ? [ kind, piece.delete(BULLET_MARK) ] : [ kind, piece ] }
         reads = pieces.map { |kind, piece| span_kind(piece) if kind == :code }
+        # A lone operator, bracket or punctuation mark beside another code
+        # span is code with it, and so is a single keyword operator
+        # ("has_ticket `or` `is_vip`"). Otherwise a bracket or punctuation
+        # mark reads as a label. A method written against a code span is
+        # called on it ("`clean = name``.strip()`").
+        reads.each_index do |index|
+          reads[index] = :code if reads[index] == :mention && pieces[index].last.start_with?(".") && index.positive? && pieces[index - 1].first == :code
+          operator = reads[index] == :mention && pieces[index].last.strip.match?(PythonLexer::KEYWORD_OPERATOR)
+          next unless operator || %i[operator symbol].include?(reads[index])
+
+          reads[index] = :code if beside_span?(pieces, index)
+          reads[index] = :label if reads[index] == :symbol
+        end
         scan, numbers, spans, code_spans, operators = sentence(pieces, reads)
         found = prose_runs(scan, numbers, spans, code_spans, operators)
         joined = found.flat_map { |_, covered| covered }.to_set
@@ -379,10 +399,21 @@ module StudyHelper
         found.each { |code, _| add_code(code, :prose, nil, 0) }
       end
 
+      # Whether a code span has another code span beside it, with only
+      # spaces between.
+      def beside_span?(pieces, index)
+        [ -1, 1 ].any? do |step|
+          near = index + step
+          near += step if near.between?(0, pieces.size - 1) && pieces[near].first == :text && pieces[near].last.strip.empty?
+          near.between?(0, pieces.size - 1) && pieces[near].first == :code
+        end
+      end
+
       # The paragraph as the code search reads it: each mention and label
-      # span as its text, a number label as one number, and each code span
-      # as one operand (ProseCode::CODE_SPAN) with the operator it starts or
-      # ends with beside it. A signed number label after an operand or an
+      # span as its text, a number label as one number, each lone operator
+      # span as that operator, and each code span as one operand
+      # (ProseCode::CODE_SPAN) with the operator it starts or ends with
+      # beside it. A signed number label after an operand or an
       # operator becomes a code span here (reads changes to :code). Returns
       # the text, the number labels' places, each code span's place, content
       # and piece, each CODE_SPAN's ProseCode::Span by its place, and the
@@ -397,7 +428,7 @@ module StudyHelper
           reads[index] = :code if reads[index] == :number && piece.strip.start_with?("-", "+") && attached?(scan)
           if kind == :text
             scan << Markup.without_emphasis(piece.delete(BULLET_MARK))
-          elsif reads[index] == :code
+          elsif %i[code operator].include?(reads[index])
             stand_in, read, offsets = placeholder(piece)
             code_spans[scan.size + stand_in.index(ProseCode::CODE_SPAN)] = read if read
             operators.merge(offsets.map { |offset| scan.size + offset })
@@ -478,7 +509,10 @@ module StudyHelper
 
         if token.type == :keyword
           return "in" if token.text == "not" && code[index + 1]&.text == "in" && inward.positive?
-          return joining_operator(code, index - 1, inward) if token.text == "not" && inward.negative? && code.size > -index + 1
+          # A "not" at the end belongs to the operator before it ("is not",
+          # "and not"), or else waits for its operand ("`return not`
+          # is_busy").
+          return (code.size > -index && joining_operator(code, index - 1, inward)) || "not" if token.text == "not" && inward.negative?
 
           token.text if PythonLexer::KEYWORD_BINARY.include?(token.text)
         elsif token.type == :op && (Statements::BINARY.include?(token.text) || Statements.assign?(token.text))
@@ -601,15 +635,28 @@ module StudyHelper
       end
 
       # How a code span reads: a single name is a mention (:mention), a
-      # number label is :number, other inline code without an operator (a
-      # symbol or a keyword operator used as one) is a label (:label), and
-      # anything else is a code run (:code). Mentions and labels are read
-      # with their sentence.
+      # number label is :number, a lone operator is :operator, a lone
+      # bracket or punctuation mark or a format spec is :symbol, other
+      # inline code without an operator (a symbol or a keyword operator
+      # used as one) is a label (:label), and anything else is a code run
+      # (:code). Mentions and labels are read with their sentence.
+      #
+      # A lone operator (`==`, `+=`, `not in`, `is not`) names the operator
+      # in a sentence, as a mention names a keyword, unless what is beside
+      # it makes it code: another code span (#flush_paragraph), or an
+      # operand that only code has ("total `+=` price", ProseCode). A lone
+      # `(`, `)` or `:`, a format spec (`:.2f`) and keywords joined by
+      # symbols (`if/else`, `else:`) name what they show the same way, read
+      # as labels, so "print(total`)`" is still a call. A method named with
+      # empty parentheses and no receiver (`.upper()`) is a mention of the
+      # method, as `.upper` is.
       def span_kind(content)
         text = content.tr("\n", " ")
         tokens = PythonLexer.tokens(text)
         code = tokens.reject { |token| token.type == :comment }
-        return :mention if code.size <= 2 && mention_name(text, code) && %i[name keyword].include?(code.last.type) && tokens.size == code.size
+        return :mention if %i[name keyword].include?(mention_token(code)&.type) && tokens.size == code.size
+        return :operator if tokens.size == code.size && lone_operator?(code)
+        return :symbol if tokens.size == code.size && symbol?(code, text)
         return :number if text.strip.match?(LABEL) || (code.map(&:text).join.match?(LABEL) && !%w[- +].include?(code.first.text))
         return :code if code.size > 1 && code.first.type == :keyword && (Statements::SIMPLE.include?(code.first.text) || joining_operator(code, 0, 1))
         return :label if (code.none? { |token| token.type == :op } && !PythonLexer.keyword_operator?(code)) || text.strip.match?(FILE_NAME)
@@ -617,10 +664,29 @@ module StudyHelper
         :code
       end
 
-      def mention_name(content, code = PythonLexer.tokens(content.tr("\n", " ")))
-        texts = code.map(&:text)
-        texts = texts.drop(1) if texts.first == "."
-        texts.first if texts.size == 1
+      # A lone bracket or punctuation mark, a format spec, or keywords with
+      # symbols and no operand or bracket (`if/else`, `else:`).
+      def symbol?(code, text)
+        return true if SYMBOLS.include?(code.map(&:text)) || text.strip.match?(FORMAT_SPEC)
+
+        keywords, symbols = code.partition { |token| token.type == :keyword }
+        keywords.any? && symbols.any? && keywords.none? { |token| PythonLexer::LITERAL_KEYWORDS.include?(token.text) } &&
+          symbols.all? { |token| token.type == :op && !PythonLexer::CLOSERS.key?(token.text) && !PythonLexer::OPENERS.key?(token.text) }
+      end
+
+      def lone_operator?(code)
+        (code.size == 1 && joining_operator(code, 0, 1) && code.first.type == :op) || code.map(&:text).join(" ").match?(PythonLexer::KEYWORD_OPERATOR)
+      end
+
+      def mention_name(content)
+        mention_token(PythonLexer.tokens(content.tr("\n", " ")))&.text
+      end
+
+      # The name a span holds alone: `upper`, `.upper` or `.upper()`.
+      def mention_token(code)
+        code = code[0...-2] if code.size == 4 && code.first.text == "." && code.last(2).map(&:text) == %w[( )]
+        code = code.drop(1) if code.first&.text == "."
+        code.first if code.size == 1
       end
 
       def add_span(content)

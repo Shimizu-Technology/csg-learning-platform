@@ -42,7 +42,13 @@ module StudyHelper
     # ("compare `total = 0` and `total = price`"). An operator written
     # inside a span is code, so it joins the operands on either side
     # ("return has_ticket `or is_vip`", "return result `is not` None"),
-    # unless one is a prose word ("Try `or is_vip`").
+    # unless one is a prose word ("Try `or is_vip`"), and a "not" at the
+    # end of a span joins the operand after it ("`return not` is_busy").
+    #
+    # An operator standing alone names the operator, in a span or written
+    # plainly ("Use == to compare", "Does `<=` include equal values?"):
+    # see #alone?. A method named with empty parentheses and no receiver
+    # (".strip()") names the method.
     #
     # Statement headers count too: "for x in xs:", "if not done:", "else:".
     # A header that is one keyword and a colon, or "if" with a single word
@@ -82,6 +88,9 @@ module StudyHelper
       # with one ("the sum (in dollars)") holds words.
       NOT_STARTS = %w[and or in is for if else elif].to_set.freeze
       AFTER_CODE = [ ")", "]", "}" ].to_set.freeze
+      # Brackets and punctuation a sentence writes around an operator it
+      # names: "(==)", "==, =".
+      NAMING_MARKS = %w[( ) [ ] { } , . ; : !].to_set.freeze
       PLURALS = %w[s es].to_set.freeze
       QUOTE_REACH = 40
       LINE_WORDS = %w[line lines Line Lines].to_set.freeze
@@ -90,7 +99,7 @@ module StudyHelper
       # "price in your loop". One of the student's names never counts.
       PROSE_WORDS = %w[
         a an the this that these those it its they them their there here what when where which who whom whose why how
-        you your yours we our us he she his her him me my so then but because since though although unless until also
+        you your yours we our us he she his her him me my so then but because since though although unless until whether also
         just only even still again too very now first next finally otherwise instead maybe probably always never often
         usually really actually basically see notice check look try think remember compare run ask watch read every each
         any some all both either neither none nothing something everything anything more less most least of on at by to
@@ -274,11 +283,8 @@ module StudyHelper
           following = last + 1
           if tokens[following]&.type == :op && OPERATORS.include?(tokens[following].text)
             index = following + 1
-          elsif PythonLexer::KEYWORD_BINARY.include?(keyword_at(following))
-            index = following + 1
-            index += 1 if keyword_at(index) == "not"
-          elsif keyword_at(following) == "not" && keyword_at(following + 1) == "in"
-            index = following + 2
+          elsif (operator_end = PythonLexer.keyword_operator_end(tokens, following))
+            index = operator_end + 1
           else
             return [ last, compound ]
           end
@@ -336,7 +342,7 @@ module StudyHelper
           if (last = operand_end(index, after_operator: found.last&.kind == :op))
             found << Item.new(kind: :operand, first: index, last:, code: code_operand?(index, last))
             index = last + 1
-          elsif (last = PythonLexer.keyword_operator_end(tokens, index, PythonLexer::KEYWORD_JOINERS))
+          elsif (last = PythonLexer.keyword_operator_end(tokens, index, PythonLexer::KEYWORD_JOINERS) || span_not(index))
             found << Item.new(kind: :op, first: index, last:, code: false)
             index = last + 1
           else
@@ -346,6 +352,12 @@ module StudyHelper
           end
         end
         found
+      end
+
+      # A "not" written at the end of a span joins the operand after it
+      # ("`return not` is_busy").
+      def span_not(index)
+        index if keyword_at(index) == "not" && @span_operators.include?(tokens[index].start)
       end
 
       # Splits the items into operand (op operand)* chains, then marks the
@@ -368,15 +380,21 @@ module StudyHelper
       def mark_operators(chain)
         trailing = []
         trailing.unshift(chain.pop) while chain.last&.kind == :op
+        joining = chain.each_index.select { |i| chain[i].kind == :op && i.positive? && !prose_operand?(chain[i - 1]) && !prose_operand?(chain[i + 1]) }
         marked = chain.each_with_index.map do |item, i|
           next item unless item.kind == :op
 
           left = chain[i - 1] if i.positive?
-          item.with(code: code_operator?(item.first, left, chain[i + 1]) || written_in_span?(item, left, chain[i + 1]))
+          right = chain[i + 1]
+          next item if (joining.empty? || joining == [ i ]) && alone?(item, left, right)
+
+          item.with(code: code_operator?(item.first, left, right) || written_in_span?(item, left, right))
         end
-        # A dangling assignment ("set total =") is still code.
+        # A dangling assignment ("set total =") is still code, unless it
+        # names the operator ("Python uses = for that").
         dangling = trailing.first
-        dangling && ALWAYS_CODE.include?(tokens[dangling.first].text) ? marked + [ dangling.with(code: true) ] : marked
+        named = dangling && joining.empty? && alone?(dangling, chain.last, nil)
+        dangling && !named && ALWAYS_CODE.include?(tokens[dangling.first].text) ? marked + [ dangling.with(code: true) ] : marked
       end
 
       def code_operator?(index, left_item, right_item)
@@ -396,6 +414,34 @@ module StudyHelper
         return !prose_operand?(right_item) && ((spaced_left && spaced_right) || division?(left_item, right_item)) if text == "/"
 
         subtraction?(left_item, right_item, spaced_left && spaced_right)
+      end
+
+      # An operator stands alone, and names the operator as a mention names
+      # a keyword (the lead ruling after round 8), when no other operator in
+      # its chain joins two operands that aren't prose words ("ok = ready
+      # and done" is code, "Prefer is over == here" isn't) and nothing only
+      # code has is beside it: a number, a string, a call, a code span, one
+      # of the student's names or another operator ("-->=<!--"). Written in
+      # a span, the words on either side are then prose ("A single `=`
+      # stores a value"); written plainly, a prose word or nothing must be
+      # on one side ("Use == to compare", "Does <= include equal values?",
+      # "== compares, = assigns", "(==)"), since "a = b" is how code is
+      # written in a sentence. "total `+=` price" and "Write += price" are
+      # code.
+      def alone?(item, left_item, right_item)
+        sides = [ left_item, right_item ]
+        return false if [ item.first - 1, item.last + 1 ].any? { |near| operator_symbol?(near) } || sides.any? { |side| side && code_side?(side) }
+
+        @span_operators.include?(tokens[item.first].start) || sides.any? { |side| side.nil? || prose_operand?(side) }
+      end
+
+      def operator_symbol?(index)
+        index >= 0 && tokens[index]&.type == :op && !NAMING_MARKS.include?(tokens[index].text)
+      end
+
+      def code_side?(item)
+        item.code || item.last > item.first || own_name?(item) || tokens[item.first].type == :number ||
+          PythonLexer::LITERAL_KEYWORDS.include?(tokens[item.first].text)
       end
 
       # A hyphen subtracts when spaced like arithmetic before a number ("x -
@@ -489,8 +535,20 @@ module StudyHelper
         end
       end
 
+      # A method named with empty parentheses and no receiver (".upper()")
+      # names the method, as a mention does.
       def code_operand?(first, last)
+        return false if method_name?(first, last)
+
         span?(first) || (LITERAL_OPENERS.include?(tokens[first].text) && last > first + 1) || call_or_subscript?(first, last)
+      end
+
+      # A code span before the dot is its receiver, however it is spaced
+      # ("`clean = name`.strip()").
+      def method_name?(first, last)
+        last == first + 2 && first.positive? && tokens[first - 1].text == "." && adjacent?(first - 1, first) &&
+          !(first > 1 && (adjacent?(first - 2, first - 1) || span?(first - 2))) && tokens[first + 1].text == "(" && tokens[last].text == ")" &&
+          adjacent?(first, first + 1)
       end
 
       def call_or_subscript?(first, last)

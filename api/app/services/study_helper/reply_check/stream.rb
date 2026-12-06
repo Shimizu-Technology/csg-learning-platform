@@ -65,8 +65,9 @@ module StudyHelper
     # dropped, so a flipped condition or reordered operands still match.
     module Structural
       # Tokens that only code uses. A structural n-gram is compared only
-      # when it has at least two of these (a built-in call counts too), so
-      # two sentences with the same shape never match.
+      # when it has at least two of these (a built-in call counts too, and
+      # in code its keywords and colons: #signals), so two sentences with
+      # the same shape never match.
       SIGNAL = %w[= CMP + - * / // % ** [ ] { } @ & | ^ ~ << >> :=].to_set.freeze
       CALL_BEFORE = [ "ID", ")", "]" ].to_set.freeze
       COMPARISONS = %w[== != < > <= >=].to_set.freeze
@@ -131,10 +132,36 @@ module StudyHelper
         symbols
       end
 
-      def signals(symbols)
+      # keywords: the symbols are code, so its statement keywords (def,
+      # elif, return and the rest), keyword operators and colons count too,
+      # and code built on them ("def ID ( ID ) : return not ID") has a
+      # shape. Prose uses these as words and punctuation, so they never
+      # count there, nor inside a string literal where inside (#in_strings)
+      # marks one. A literal keyword is already LIT.
+      def signals(symbols, keywords: false, inside: nil)
         symbols.each_with_index.count do |symbol, index|
-          SIGNAL.include?(symbol) || (PythonLexer::BUILTINS.include?(symbol) && symbols[index + 1] == "(")
+          SIGNAL.include?(symbol) || (PythonLexer::BUILTINS.include?(symbol) && symbols[index + 1] == "(") ||
+            (keywords && !inside&.[](index) && (symbol == ":" || PythonLexer::KEYWORDS.include?(symbol)))
         end
+      end
+
+      # Whether each symbol is inside a string literal (its quotes
+      # included): from an opening quote to the same quote again.
+      def in_strings(symbols)
+        quote = nil
+        symbols.map do |symbol|
+          if PythonLexer::QUOTES.include?(symbol) && (quote.nil? || quote == symbol)
+            quote = quote ? nil : symbol
+            true
+          else
+            !quote.nil?
+          end
+        end
+      end
+
+      # A single header line and nothing else: "def ID ( ID ) :".
+      def header?(symbols)
+        PythonLexer::BLOCK_HEADERS.include?(symbols.first) && symbols.index(":") == symbols.size - 1
       end
 
       # Drops grouping parentheses and keeps a call's: "(price * 0.9)" and

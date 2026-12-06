@@ -4,8 +4,10 @@ module StudyHelper
     # line that can't be Python because it is written the way JavaScript,
     # C, Java, Ruby, PHP, Go, Rust or a shell writes it. A statement that
     # starts with "name :=" is Go, since Python allows a bare walrus only
-    # in a condition or inside brackets. Rule 1 blocks such a run at every
-    # step, so a step-3 example has to be Python.
+    # in a condition or inside brackets, and a line that starts with "//" is
+    # a comment unless only an operand follows, which is Python's floor
+    # division continuing a line ("// 2"). Rule 1 blocks such a run at
+    # every step, so a step-3 example has to be Python.
     module ForeignCode
       LINE = %r{
         \A\s*(?:
@@ -18,7 +20,7 @@ module StudyHelper
           | (?:puts|echo)\s+\S
           | end\s*\z
           | elsif\b
-          | //
+          | //(?!\s*(?:\d[\d_.]*|[A-Za-z_]\w*)?[\s)\]\}]*\z)
           | /\*
           | <\?php
           | [A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s*:=
