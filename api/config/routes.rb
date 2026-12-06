@@ -48,6 +48,7 @@ Rails.application.routes.draw do
         resources :audit_events, only: [ :index ]
         resource :usage_summary, only: [ :show ], controller: :usage_summary
         resource :grading_exercise_config, only: [ :show, :update ], controller: :grading_exercise_config
+        resources :grading_audit_events, only: [ :index ], controller: :grading_audit_events
       end
 
       namespace :public do
@@ -443,6 +444,10 @@ Rails.application.routes.draw do
       post "submissions/batch_grade", to: "submission_batches#create"
       resources :submissions, only: [ :index, :show, :create, :update ] do
         resource :github_checks, only: [ :show, :create ], controller: "submission_github_checks"
+        resource :ai_grading_suggestion, only: [ :show, :create ], controller: "ai_grading/suggestions" do
+          post :preview
+          post :dismiss
+        end
         member do
           patch :grade
           get :github_issue
