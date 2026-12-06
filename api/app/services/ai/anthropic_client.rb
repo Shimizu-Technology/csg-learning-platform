@@ -6,8 +6,9 @@ module Ai
   # Shared Anthropic Messages API client.
   # Uses Ruby stdlib Net::HTTP with zero automatic retries, pinned model
   # claude-sonnet-5-5, no tools, no extended thinking, strict serialized-body
-  # token/byte bounds, strict connect+read deadline, and hard production refusal
-  # of evaluation mode and credentials.
+  # token/byte bounds, monotonic total-deadline enforcement alongside per-socket
+  # open/write/read timeouts, and hard production refusal of evaluation mode
+  # and credentials.
   class AnthropicClient
     ENDPOINT = URI("https://api.anthropic.com/v1/messages").freeze
     ANTHROPIC_VERSION = "2023-06-01".freeze
@@ -16,6 +17,21 @@ module Ai
     MAX_TIMEOUT_SECONDS = 55
     FRAMING_OVERHEAD_TOKENS = 64
     MAX_BYTES_PER_TOKEN_CAP = 4
+
+    PreflightResult = Data.define(
+      :ok,
+      :error_code,
+      :response,
+      :feature_key,
+      :max_output_tokens,
+      :serialized_body,
+      :estimated_input_tokens,
+      :serialized_bytesize,
+      :api_key
+    ) do
+      def ok? = ok == true
+      def error? = !ok?
+    end
 
     Response = Data.define(
       :status,
@@ -89,11 +105,16 @@ module Ai
       @timeout_seconds = timeout_seconds
     end
 
-    def create_message(feature_key:, messages:, prompt_version:, teaching_guide_version: nil,
-                       system: nil, max_tokens: nil, mode: :production,
-                       evaluation_config: nil, evaluation_counter: nil,
-                       model_id: MODEL_ID, price_schedule_version: Ai::Pricing::CURRENT_VERSION,
-                       thinking: nil, tools: nil)
+    # Local pre-dispatch validation intended to run BEFORE
+    # Ai::SpendLedger.authorize_transport! marks a claim `dispatched`.
+    # Validates evaluation isolation, disabled options, feature key, pinned
+    # model, prompt_version, pricing schedule, output/input bounds, and API key
+    # presence with zero side effects and zero network calls.
+    def preflight_check(feature_key:, messages:, prompt_version:, teaching_guide_version: nil,
+                        system: nil, max_tokens: nil, mode: :production,
+                        evaluation_config: nil, evaluation_counter: nil,
+                        model_id: MODEL_ID, price_schedule_version: Ai::Pricing::CURRENT_VERSION,
+                        thinking: nil, tools: nil)
       enforce_evaluation_isolation!(
         mode: mode,
         evaluation_config: evaluation_config,
@@ -117,63 +138,114 @@ module Ai
       limits = Ai::Features.token_limits_for(normalized_feature)
       resolved_max_tokens = max_tokens.nil? ? limits[:max_output_tokens] : max_tokens
       unless resolved_max_tokens.is_a?(Integer) && resolved_max_tokens.positive? && resolved_max_tokens <= limits[:max_output_tokens]
-        return error_response(
-          error_code: :output_bound_exceeded,
-          ambiguous: false,
-          prompt_version: prompt_version,
-          teaching_guide_version: teaching_guide_version
+        return preflight_error(
+          error_response(
+            error_code: :output_bound_exceeded,
+            ambiguous: false,
+            prompt_version: prompt_version,
+            teaching_guide_version: teaching_guide_version
+          ),
+          feature_key: normalized_feature
         )
       end
 
       payload = build_payload(system: system, messages: messages, max_tokens: resolved_max_tokens)
       serialized_body = serialize_payload(payload)
       if serialized_body.nil?
-        return error_response(
-          error_code: :input_bound_exceeded,
-          ambiguous: false,
-          prompt_version: prompt_version,
-          teaching_guide_version: teaching_guide_version
+        return preflight_error(
+          error_response(
+            error_code: :input_bound_exceeded,
+            ambiguous: false,
+            prompt_version: prompt_version,
+            teaching_guide_version: teaching_guide_version
+          ),
+          feature_key: normalized_feature
         )
       end
 
       max_bytes = self.class.max_input_bytes_for(normalized_feature)
       estimated_tokens = self.class.estimate_upper_bound_tokens(serialized_body)
       if serialized_body.bytesize > max_bytes || estimated_tokens.nil? || estimated_tokens > limits[:max_input_tokens]
-        return error_response(
-          error_code: :input_bound_exceeded,
-          ambiguous: false,
+        return preflight_error(
+          error_response(
+            error_code: :input_bound_exceeded,
+            ambiguous: false,
+            estimated_input_tokens: estimated_tokens,
+            serialized_bytesize: serialized_body.bytesize,
+            prompt_version: prompt_version,
+            teaching_guide_version: teaching_guide_version
+          ),
+          feature_key: normalized_feature,
           estimated_input_tokens: estimated_tokens,
-          serialized_bytesize: serialized_body.bytesize,
-          prompt_version: prompt_version,
-          teaching_guide_version: teaching_guide_version
+          serialized_bytesize: serialized_body.bytesize
         )
       end
 
-      resolved_api_key, eval_hold_token = prepare_credentials_and_eval_budget!(
-        mode: mode,
-        feature_key: normalized_feature,
-        max_output_tokens: resolved_max_tokens,
-        price_schedule_version: price_schedule_version,
-        evaluation_config: evaluation_config,
-        evaluation_counter: evaluation_counter
-      )
-      if resolved_api_key.to_s.strip.empty?
-        evaluation_counter.release_unsent!(eval_hold_token) if eval_hold_token
-        return error_response(
-          error_code: :missing_api_key,
-          ambiguous: false,
+      resolved_api_key = resolve_api_key(mode: mode, evaluation_config: evaluation_config)
+      if resolved_api_key.empty?
+        return preflight_error(
+          error_response(
+            error_code: :missing_api_key,
+            ambiguous: false,
+            estimated_input_tokens: estimated_tokens,
+            serialized_bytesize: serialized_body.bytesize,
+            prompt_version: prompt_version,
+            teaching_guide_version: teaching_guide_version
+          ),
+          feature_key: normalized_feature,
           estimated_input_tokens: estimated_tokens,
-          serialized_bytesize: serialized_body.bytesize,
-          prompt_version: prompt_version,
-          teaching_guide_version: teaching_guide_version
+          serialized_bytesize: serialized_body.bytesize
         )
       end
+
+      PreflightResult.new(
+        ok: true,
+        error_code: nil,
+        response: nil,
+        feature_key: normalized_feature,
+        max_output_tokens: resolved_max_tokens,
+        serialized_body: serialized_body,
+        estimated_input_tokens: estimated_tokens,
+        serialized_bytesize: serialized_body.bytesize,
+        api_key: resolved_api_key
+      )
+    end
+
+    def create_message(feature_key:, messages:, prompt_version:, teaching_guide_version: nil,
+                       system: nil, max_tokens: nil, mode: :production,
+                       evaluation_config: nil, evaluation_counter: nil,
+                       model_id: MODEL_ID, price_schedule_version: Ai::Pricing::CURRENT_VERSION,
+                       thinking: nil, tools: nil)
+      preflight = preflight_check(
+        feature_key: feature_key,
+        messages: messages,
+        prompt_version: prompt_version,
+        teaching_guide_version: teaching_guide_version,
+        system: system,
+        max_tokens: max_tokens,
+        mode: mode,
+        evaluation_config: evaluation_config,
+        evaluation_counter: evaluation_counter,
+        model_id: model_id,
+        price_schedule_version: price_schedule_version,
+        thinking: thinking,
+        tools: tools
+      )
+      return preflight.response if preflight.error?
+
+      eval_hold_token = reserve_eval_budget!(
+        mode: mode,
+        feature_key: preflight.feature_key,
+        max_output_tokens: preflight.max_output_tokens,
+        price_schedule_version: price_schedule_version,
+        evaluation_counter: evaluation_counter
+      )
 
       started_at = monotonic_now
       response = execute_http(
-        api_key: resolved_api_key,
-        serialized_body: serialized_body,
-        estimated_tokens: estimated_tokens,
+        api_key: preflight.api_key,
+        serialized_body: preflight.serialized_body,
+        estimated_tokens: preflight.estimated_input_tokens,
         prompt_version: prompt_version,
         teaching_guide_version: teaching_guide_version
       )
@@ -186,7 +258,7 @@ module Ai
       )
 
       log_safe_telemetry(
-        feature_key: normalized_feature,
+        feature_key: preflight.feature_key,
         response: response,
         duration_ms: ((monotonic_now - started_at) * 1000).round
       )
@@ -222,21 +294,38 @@ module Ai
       end
     end
 
-    def prepare_credentials_and_eval_budget!(mode:, feature_key:, max_output_tokens:, price_schedule_version:,
-                                             evaluation_config:, evaluation_counter:)
+    def resolve_api_key(mode:, evaluation_config:)
       if mode.to_sym == :evaluation
-        worst_case = Ai::Pricing.worst_case_microdollars(
-          feature_key: feature_key,
-          max_output_tokens: max_output_tokens,
-          version: price_schedule_version,
-          model_id: MODEL_ID
-        )
-        hold_token = evaluation_counter.reserve!(worst_case)
-        [ evaluation_config.api_key, hold_token ]
+        evaluation_config.api_key.to_s.strip
       else
-        key = (@api_key || ENV["ANTHROPIC_API_KEY"]).to_s.strip
-        [ key, nil ]
+        (@api_key || ENV["ANTHROPIC_API_KEY"]).to_s.strip
       end
+    end
+
+    def reserve_eval_budget!(mode:, feature_key:, max_output_tokens:, price_schedule_version:, evaluation_counter:)
+      return nil unless mode.to_sym == :evaluation
+
+      worst_case = Ai::Pricing.worst_case_microdollars(
+        feature_key: feature_key,
+        max_output_tokens: max_output_tokens,
+        version: price_schedule_version,
+        model_id: MODEL_ID
+      )
+      evaluation_counter.reserve!(worst_case)
+    end
+
+    def preflight_error(response, feature_key:, estimated_input_tokens: nil, serialized_bytesize: nil)
+      PreflightResult.new(
+        ok: false,
+        error_code: response.error_code,
+        response: response,
+        feature_key: feature_key,
+        max_output_tokens: nil,
+        serialized_body: nil,
+        estimated_input_tokens: estimated_input_tokens,
+        serialized_bytesize: serialized_bytesize,
+        api_key: nil
+      )
     end
 
     def settle_eval_budget!(response:, evaluation_counter:, eval_hold_token:, price_schedule_version:)
@@ -292,6 +381,10 @@ module Ai
       request["anthropic-version"] = ANTHROPIC_VERSION
       request.body = serialized_body
 
+      # Net::HTTP applies read_timeout per socket read; cap open/write/read
+      # timeouts to the remaining monotonic budget and enforce a post-response
+      # monotonic deadline guard so slow multi-read responses cannot exceed the
+      # configured total provider deadline.
       raw_response = http.start do |conn|
         remaining = deadline - monotonic_now
         raise Net::ReadTimeout, "AI provider total deadline elapsed before response" if remaining <= 0
@@ -299,6 +392,10 @@ module Ai
         conn.read_timeout = remaining
         conn.write_timeout = remaining if conn.respond_to?(:write_timeout=)
         conn.request(request)
+      end
+
+      if monotonic_now > deadline
+        raise Net::ReadTimeout, "AI provider total deadline elapsed during response"
       end
 
       parse_http_response(

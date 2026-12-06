@@ -118,8 +118,40 @@ class Ai::CohortOptInGateTest < ActiveSupport::TestCase
     assert_equal [ "Missing readiness signoff" ], pos_err.reasons
     assert_equal [ { "code" => "readiness_missing" } ], pos_err.blocks
 
-    # Structured { ok: true } passes
+    # Structured { ok: true } and { "ok" => true } pass
     Ai::CohortOptInGate.register("study_helper", ->(cohort, gate_actor) { { ok: cohort == @cohort && gate_actor == actor } })
     assert_equal true, Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id, actor: actor)
+
+    Ai::CohortOptInGate.register("study_helper", ->(**) { { "ok" => true } })
+    assert_equal true, Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id, actor: actor)
+  end
+
+  test "fails closed on nil, missing ok, non-boolean ok, and unexpected truthy return values" do
+    [
+      nil,
+      {},
+      { ok: nil },
+      { "ok" => nil },
+      { ok: "true" },
+      { ok: 1 },
+      "ok",
+      1,
+      Object.new
+    ].each do |malformed_value|
+      Ai::CohortOptInGate.register("study_helper", ->(**) { malformed_value })
+      err = assert_raises(Ai::CohortOptInGate::RejectedError, "Expected #{malformed_value.inspect} to reject") do
+        Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id)
+      end
+      assert_match(/does not meet study_helper opt-in requirements/, err.message)
+    end
+
+    # Hash missing `ok` but carrying `reasons`/`blocks` still rejects and surfaces them
+    Ai::CohortOptInGate.register("study_helper", ->(**) { { reasons: [ "missing" ], blocks: [ { "code" => "no_ok" } ] } })
+    err = assert_raises(Ai::CohortOptInGate::RejectedError) do
+      Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id)
+    end
+    assert_equal "missing", err.message
+    assert_equal [ "missing" ], err.reasons
+    assert_equal [ { "code" => "no_ok" } ], err.blocks
   end
 end

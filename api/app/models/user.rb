@@ -253,7 +253,6 @@ class User < ApplicationRecord
     ai_learner_exclusions.user_id
     auth_sessions.user_id
     cable_token_nonces.user_id
-    calendar_subscriptions.user_id
     channel_read_states.user_id
     clerk_identities.user_id
     cohort_instructor_assignments.user_id
@@ -266,6 +265,7 @@ class User < ApplicationRecord
     user_blocks.blocked_user_id
     user_blocks.blocker_id
     workspace_memberships.user_id
+    calendar_subscriptions.user_id
   ].freeze
 
   # Every "table.column" with a foreign key into users, read from the database

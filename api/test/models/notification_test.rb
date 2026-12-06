@@ -78,4 +78,68 @@ class NotificationTest < ModelCoverageTestCase
       end
     end
   end
+
+  test "unscoped AiSpendLedger warning notification is visible to PlatformOwner without membership in warned school and hidden from all non-owners" do
+    saved_active = ENV["ACTIVE_SCHOOL_SLUGS"]
+    saved_owner = ENV["PLATFORM_OWNER_USER_ID"]
+    begin
+      school_a = School.create!(slug: "notif-a-#{SecureRandom.hex(4)}", name: "Notif School A", time_zone: "America/Chicago")
+      school_b = School.create!(slug: "notif-b-#{SecureRandom.hex(4)}", name: "Notif School B", time_zone: "America/Chicago")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = "#{school_a.slug},#{school_b.slug}"
+
+      owner = User.create!(clerk_id: "notif_owner_#{SecureRandom.hex(4)}", email: "notif-owner-#{SecureRandom.hex(4)}@example.test", role: :admin)
+      ENV["PLATFORM_OWNER_USER_ID"] = owner.id.to_s
+      admin_a = User.create!(clerk_id: "notif_admin_a_#{SecureRandom.hex(4)}", email: "notif-admin-a-#{SecureRandom.hex(4)}@example.test", role: :admin)
+      admin_b = User.create!(clerk_id: "notif_admin_b_#{SecureRandom.hex(4)}", email: "notif-admin-b-#{SecureRandom.hex(4)}@example.test", role: :admin)
+      instructor_a = User.create!(clerk_id: "notif_instr_a_#{SecureRandom.hex(4)}", email: "notif-instr-a-#{SecureRandom.hex(4)}@example.test", role: :instructor)
+      student_a = User.create!(clerk_id: "notif_stud_a_#{SecureRandom.hex(4)}", email: "notif-stud-a-#{SecureRandom.hex(4)}@example.test", role: :student)
+      observer_a = User.create!(clerk_id: "notif_obs_a_#{SecureRandom.hex(4)}", email: "notif-obs-a-#{SecureRandom.hex(4)}@example.test", role: :student)
+
+      # Owner is ONLY a member of School A, NOT School B
+      school_a.school_memberships.create!(user: owner, role: :admin, state: :active)
+      school_a.school_memberships.create!(user: admin_a, role: :admin, state: :active)
+      school_b.school_memberships.create!(user: admin_b, role: :admin, state: :active)
+      school_a.school_memberships.create!(user: instructor_a, role: :instructor, state: :active)
+      school_a.school_memberships.create!(user: student_a, role: :student, state: :active)
+      school_a.school_memberships.create!(user: observer_a, role: :observer, state: :active)
+
+      school_b_ledger = AiSpendLedger.create!(
+        school: school_b, feature_key: "grading", billing_month: "2026-12",
+        settled_microdollars: 0, held_microdollars: 20_000_000
+      )
+
+      # Unscoped (school_id: nil) AiSpendLedger notification for owner AND even if erroneously addressed to non-owners
+      owner_notice = Notification.create!(
+        user: owner, notifiable: school_b_ledger, school_id: nil,
+        notification_type: :system, title: "80% warning", path: "/admin/settings"
+      )
+      [ admin_a, admin_b, instructor_a, student_a, observer_a ].each do |non_owner|
+        Notification.create!(
+          user: non_owner, notifiable: school_b_ledger, school_id: nil,
+          notification_type: :system, title: "80% warning", path: "/admin/settings"
+        )
+      end
+
+      assert Notification.visible_to(owner, context: SchoolContext.for_school(owner, school_a.id)).exists?(id: owner_notice.id)
+      assert owner.notifications.visible_to(owner, context: SchoolContext.for_school(owner, school_a.id)).exists?(id: owner_notice.id)
+
+      # Non-owners NEVER see school_id: nil AiSpendLedger notifications (not their own, not owner's)
+      assert_not Notification.visible_to(admin_a, context: SchoolContext.for_school(admin_a, school_a.id)).exists?(notifiable: school_b_ledger)
+      assert_not Notification.visible_to(admin_b, context: SchoolContext.for_school(admin_b, school_b.id)).exists?(notifiable: school_b_ledger)
+      assert_not Notification.visible_to(instructor_a, context: SchoolContext.for_school(instructor_a, school_a.id)).exists?(notifiable: school_b_ledger)
+      assert_not Notification.visible_to(student_a, context: SchoolContext.for_school(student_a, school_a.id)).exists?(notifiable: school_b_ledger)
+      assert_not Notification.visible_to(observer_a, context: SchoolContext.for_school(observer_a, school_a.id)).exists?(notifiable: school_b_ledger)
+    ensure
+      if saved_active.nil?
+        ENV.delete("ACTIVE_SCHOOL_SLUGS")
+      else
+        ENV["ACTIVE_SCHOOL_SLUGS"] = saved_active
+      end
+      if saved_owner.nil?
+        ENV.delete("PLATFORM_OWNER_USER_ID")
+      else
+        ENV["PLATFORM_OWNER_USER_ID"] = saved_owner
+      end
+    end
+  end
 end

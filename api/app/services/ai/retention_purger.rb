@@ -158,7 +158,7 @@ module Ai
       raise ArgumentError, "batch_size must be a positive integer" unless batch_size.is_a?(Integer) && batch_size.positive?
 
       counts = {
-        stale_claims_swept: sweep_stale_claims!(now: now, batch_size: batch_size),
+        stale_claims_swept: 0,
         throttle_holds_released: 0,
         throttle_holds_deleted: 0,
         throttle_buckets_deleted: 0,
@@ -166,19 +166,51 @@ module Ai
         feature_metadata_purged: 0,
         audit_events_deleted: 0,
         finalized_claims_deleted: 0,
-        unsettled_claims_scrubbed: 0
+        unsettled_claims_scrubbed: 0,
+        errors: 0
       }
+      first_error = nil
 
-      released_holds, deleted_holds, deleted_buckets = cleanup_throttles!(now: now, batch_size: batch_size)
-      counts[:throttle_holds_released] = released_holds
-      counts[:throttle_holds_deleted] = deleted_holds
-      counts[:throttle_buckets_deleted] = deleted_buckets
+      capture_error = lambda do |step_name, error|
+        counts[:errors] += 1
+        first_error ||= error
+        Rails.error.report(error, context: { task: "ai_retention_purge", step: step_name })
+      end
 
-      counts[:feature_content_purged] = purge_registered_feature_content!(now: now, batch_size: batch_size)
-      counts[:feature_metadata_purged] = purge_registered_feature_metadata!(now: now, batch_size: batch_size)
-      counts[:audit_events_deleted] = delete_expired_audit_events!(now: now, batch_size: batch_size)
-      counts[:finalized_claims_deleted] = delete_expired_finalized_claims!(now: now, batch_size: batch_size)
-      counts[:unsettled_claims_scrubbed] = scrub_expired_unsettled_claims!(now: now, batch_size: batch_size)
+      run_step = lambda do |step_name, &block|
+        block.call
+      rescue StandardError => e
+        capture_error.call(step_name, e)
+        nil
+      end
+
+      swept = run_step.call("sweep_stale_claims") { sweep_stale_claims!(now: now, batch_size: batch_size) }
+      counts[:stale_claims_swept] = swept if swept
+
+      throttle_result = run_step.call("cleanup_throttles") { cleanup_throttles!(now: now, batch_size: batch_size) }
+      if throttle_result
+        counts[:throttle_holds_released], counts[:throttle_holds_deleted], counts[:throttle_buckets_deleted] = throttle_result
+      end
+
+      counts[:feature_content_purged] = purge_registered_feature_content!(
+        now: now,
+        batch_size: batch_size,
+        on_error: capture_error
+      )
+      counts[:feature_metadata_purged] = purge_registered_feature_metadata!(
+        now: now,
+        batch_size: batch_size,
+        on_error: capture_error
+      )
+
+      audit_deleted = run_step.call("delete_expired_audit_events") { delete_expired_audit_events!(now: now, batch_size: batch_size) }
+      counts[:audit_events_deleted] = audit_deleted if audit_deleted
+
+      finalized_deleted = run_step.call("delete_expired_finalized_claims") { delete_expired_finalized_claims!(now: now, batch_size: batch_size) }
+      counts[:finalized_claims_deleted] = finalized_deleted if finalized_deleted
+
+      unsettled_scrubbed = run_step.call("scrub_expired_unsettled_claims") { scrub_expired_unsettled_claims!(now: now, batch_size: batch_size) }
+      counts[:unsettled_claims_scrubbed] = unsettled_scrubbed if unsettled_scrubbed
 
       if metrics.is_a?(Hash)
         total = counts[:stale_claims_swept] +
@@ -193,6 +225,8 @@ module Ai
         metrics[:claimed] = metrics.fetch(:claimed, 0) + total
         metrics.merge!(counts)
       end
+
+      raise first_error if first_error
 
       counts
     end
@@ -318,7 +352,7 @@ module Ai
       deleted_total
     end
 
-    def purge_registered_feature_content!(now:, batch_size:)
+    def purge_registered_feature_content!(now:, batch_size:, on_error:)
       purged_total = 0
       purgers = self.class.registered_content_purgers
 
@@ -331,12 +365,14 @@ module Ai
           batch_size: batch_size
         )
         purged_total += extract_purged_count(result)
+      rescue StandardError => e
+        on_error.call("feature_content_purge:#{feature_key}", e)
       end
 
       purged_total
     end
 
-    def purge_registered_feature_metadata!(now:, batch_size:)
+    def purge_registered_feature_metadata!(now:, batch_size:, on_error:)
       purged_total = 0
       purgers = self.class.registered_metadata_purgers
 
@@ -349,6 +385,8 @@ module Ai
           batch_size: batch_size
         )
         purged_total += extract_purged_count(result)
+      rescue StandardError => e
+        on_error.call("feature_metadata_purge:#{feature_key}", e)
       end
 
       purged_total

@@ -11,4 +11,5 @@ class AiFeatureBudget < ApplicationRecord
     numericality: { only_integer: true, greater_than_or_equal_to: 0 }
   validates :warning_threshold_bps, presence: true,
     numericality: { only_integer: true, greater_than_or_equal_to: 0, less_than_or_equal_to: 10_000 }
+  validates :dispatch_paused, inclusion: { in: [ true, false ] }
 end

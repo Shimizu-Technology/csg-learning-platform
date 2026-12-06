@@ -164,8 +164,12 @@ class Notification < ApplicationRecord
               Enrollment.statuses.fetch("paused")).arel.exists)
         scope.where.not(notifiable_type: "CohortFile").or(scope.where(notifiable_type: "CohortFile").where(readable_file.arel.exists))
       end
-      next scope.where.not(notifiable_type: "Intervention")
+      scope = scope.where.not(notifiable_type: "Intervention")
         .or(scope.where(notifiable_type: "Intervention", notifiable_id: owned_case_ids))
+      if PlatformOwner.granted_to?(user)
+        scope = scope.or(where(school_id: nil, user_id: user.id, notifiable_type: "AiSpendLedger"))
+      end
+      next scope
     end
 
     visible_message_ids = Message.where(channel_id: Channel.visible_for(user).select(:id))

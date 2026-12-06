@@ -11289,6 +11289,42 @@
           }
         }
       }
+    },
+    "/api/v1/public/ai_disclosures": {
+      "get": {
+        "operationId": "listPublicAiDisclosures",
+        "summary": "List school-scoped public AI feature disclosures for the privacy notice",
+        "parameters": [
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Optional known public hostname when calling the API directly without an Origin header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-School-Slug",
+            "in": "header",
+            "description": "Optional school selector for authenticated multi-school callers.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "School-scoped AI feature disclosures (empty array when none are approved or retained)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPublicDisclosuresResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -45905,6 +45941,62 @@
             ]
           }
         ]
+      },
+      "AiPublicDisclosure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "feature_key",
+          "status",
+          "policy_version",
+          "effective_on",
+          "disclosure_summary",
+          "school_slug"
+        ],
+        "properties": {
+          "feature_key": {
+            "type": "string",
+            "enum": [
+              "grading",
+              "study_helper"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "retired"
+            ]
+          },
+          "policy_version": {
+            "type": "string"
+          },
+          "effective_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "disclosure_summary": {
+            "type": "string"
+          },
+          "school_slug": {
+            "type": "string"
+          }
+        }
+      },
+      "AiPublicDisclosuresResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "disclosures"
+        ],
+        "properties": {
+          "disclosures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiPublicDisclosure"
+            }
+          }
+        }
       }
     },
     "responses": {

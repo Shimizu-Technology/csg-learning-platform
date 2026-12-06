@@ -313,4 +313,108 @@ class Ai::AnthropicClientTest < ActiveSupport::TestCase
     end
     assert_requested(stub, times: 1)
   end
+
+  test "preflight_check validates bounds, API key, pricing, feature, and production evaluation isolation locally before dispatch" do
+    # Missing API key refused locally with zero HTTP
+    no_key_client = Ai::AnthropicClient.new(api_key: nil)
+    missing_key = no_key_client.preflight_check(
+      feature_key: "grading",
+      messages: [ { role: "user", content: "ok" } ],
+      prompt_version: "grading_v1"
+    )
+    assert missing_key.error?
+    assert_equal :missing_api_key, missing_key.error_code
+    assert_equal :missing_api_key, missing_key.response.error_code
+    assert_not missing_key.response.ambiguous?
+
+    client = Ai::AnthropicClient.new(api_key: "test-prod-key")
+
+    # Output bound exceeded
+    out_err = client.preflight_check(
+      feature_key: "grading",
+      messages: [ { role: "user", content: "ok" } ],
+      max_tokens: 1_001,
+      prompt_version: "grading_v1"
+    )
+    assert out_err.error?
+    assert_equal :output_bound_exceeded, out_err.error_code
+
+    # Input bound exceeded
+    in_err = client.preflight_check(
+      feature_key: "grading",
+      messages: [ { role: "user", content: "word " * 4_500 } ],
+      prompt_version: "grading_v1"
+    )
+    assert in_err.error?
+    assert_equal :input_bound_exceeded, in_err.error_code
+
+    # Unknown feature and missing pricing raise
+    assert_raises(Ai::UnknownFeatureError) do
+      client.preflight_check(feature_key: "unknown", messages: [ { role: "user", content: "ok" } ], prompt_version: "v1")
+    end
+    assert_raises(Ai::PricingUnavailableError) do
+      client.preflight_check(
+        feature_key: "grading",
+        messages: [ { role: "user", content: "ok" } ],
+        prompt_version: "v1",
+        price_schedule_version: "missing_v99"
+      )
+    end
+
+    # Production evaluation refusal
+    ENV["AI_ENV_MODE"] = "production"
+    ENV["AI_EVALUATION_MODE"] = "true"
+    assert_raises(Ai::EvaluationInProductionError) do
+      client.preflight_check(feature_key: "grading", messages: [ { role: "user", content: "ok" } ], prompt_version: "v1")
+    end
+    ENV.delete("AI_EVALUATION_MODE")
+    ENV.delete("AI_ENV_MODE")
+
+    # Valid preflight succeeds with serialized payload and token estimate
+    ok = client.preflight_check(
+      feature_key: "grading",
+      messages: [ { role: "user", content: "short answer" } ],
+      prompt_version: "grading_v1"
+    )
+    assert ok.ok?
+    assert_equal "grading", ok.feature_key
+    assert_equal 1_000, ok.max_output_tokens
+    assert ok.serialized_body.is_a?(String)
+    assert ok.estimated_input_tokens.positive?
+    assert_not_requested(:post, "https://api.anthropic.com/v1/messages")
+  end
+
+  test "enforces monotonic total deadline guard when response completes past deadline" do
+    stub_request(:post, "https://api.anthropic.com/v1/messages")
+      .to_return(
+        status: 200,
+        headers: { "content-type" => "application/json" },
+        body: JSON.generate(
+          id: "msg_slow",
+          model: "claude-sonnet-5-5",
+          content: [ { type: "text", text: "late" } ],
+          usage: { input_tokens: 10, output_tokens: 5 }
+        )
+      )
+
+    # Simulate monotonic clock advancing past the 5s deadline during response completion:
+    # Call 1 (create_message started_at) = 100.0
+    # Call 2 (execute_http deadline = 100.0 + 5.0 = 105.0) = 100.0
+    # Call 3 (inside http.start remaining = 105.0 - 101.0 = 4.0 > 0) = 101.0
+    # Call 4 (post-response guard: 106.0 > 105.0 -> raises Net::ReadTimeout!) = 106.0
+    # Call 5 (telemetry duration) = 106.0
+    ticks = [ 100.0, 100.0, 101.0, 106.0, 106.0 ]
+    client = Ai::AnthropicClient.new(api_key: "test-prod-key", timeout_seconds: 5)
+    client.define_singleton_method(:monotonic_now) { ticks.shift || 106.0 }
+
+    resp = client.create_message(
+      feature_key: "grading",
+      messages: [ { role: "user", content: "slow response" } ],
+      prompt_version: "grading_v1"
+    )
+
+    assert resp.error?
+    assert_equal :timeout, resp.error_code
+    assert resp.ambiguous?
+  end
 end

@@ -443,4 +443,84 @@ class Ai::RetentionPurgerTest < ActiveSupport::TestCase
     assert ScheduledTick.new(now: t0 + 1.hour, tasks: [ task ], logger: logger).call
     assert_equal 0, run_state.reload.last_result["claimed"]
   end
+
+  test "isolates failing feature purger so remaining purgers and 12-month metadata purges still run before re-raising" do
+    t0 = Time.utc(2026, 12, 6, 10, 0, 0)
+    t_future = t0 + 13.months
+
+    expired_audit = AiAuditEvent.create!(
+      school: @csg,
+      feature_key: "grading",
+      event_type: "config_updated",
+      actor_user: @requester,
+      payload_meta: { "version" => 1 },
+      expires_at: t0 + 12.months,
+      created_at: t0
+    )
+
+    settled_res = Ai::SpendLedger.reserve_single!(
+      school: @csg, feature_key: "grading", reserved_microdollars: 25_000,
+      prompt_version: "v1", requester_user: @requester, subject_user: @learner, cohort: @cohort, now: t0
+    )
+    assert Ai::SpendLedger.authorize_transport!(claim: settled_res.claim, school: @csg, now: t0 + 1).ok?
+    assert Ai::SpendLedger.settle!(claim: settled_res.claim, usage: { input_tokens: 1_000, output_tokens: 100 }, now: t0 + 2).ok?
+
+    ambiguous_res = Ai::SpendLedger.reserve_single!(
+      school: @csg, feature_key: "grading", reserved_microdollars: 30_000,
+      prompt_version: "v1", requester_user: @requester, subject_user: @learner, cohort: @cohort,
+      fingerprint: "fp-isolated", now: t0
+    )
+    assert Ai::SpendLedger.authorize_transport!(claim: ambiguous_res.claim, school: @csg, now: t0 + 1).ok?
+    assert Ai::SpendLedger.mark_ambiguous_hold!(claim: ambiguous_res.claim, now: t0 + 2).ok?
+
+    study_helper_content_ran = false
+    study_helper_metadata_ran = false
+
+    Ai::RetentionPurger.register_content_purger("grading") do |**|
+      raise RuntimeError, "grading content purge boom"
+    end
+    Ai::RetentionPurger.register_content_purger("study_helper") do |**|
+      study_helper_content_ran = true
+      2
+    end
+    Ai::RetentionPurger.register_metadata_purger("study_helper") do |**|
+      study_helper_metadata_ran = true
+      1
+    end
+
+    reported = []
+    metrics = {}
+    orig_report = Rails.error.method(:report)
+    begin
+      Rails.error.define_singleton_method(:report) do |error, **kwargs|
+        reported << [ error.message, kwargs[:context] ]
+      end
+
+      err = assert_raises(RuntimeError) do
+        Ai::RetentionPurger.new.call(now: t_future, metrics: metrics)
+      end
+      assert_equal "grading content purge boom", err.message
+    ensure
+      Rails.error.define_singleton_method(:report, orig_report)
+    end
+
+    assert study_helper_content_ran, "subsequent content purger must still run"
+    assert study_helper_metadata_ran, "metadata purger must still run"
+    assert_not AiAuditEvent.exists?(expired_audit.id), "expired audit events must still be deleted"
+    assert_not AiDispatchClaim.exists?(settled_res.claim.id), "expired finalized claims must still be deleted"
+
+    scrubbed = ambiguous_res.claim.reload
+    assert_nil scrubbed.requester_user_id
+    assert_nil scrubbed.subject_user_id
+    assert_nil scrubbed.cohort_id
+    assert_nil scrubbed.fingerprint
+
+    assert_equal 1, metrics[:errors]
+    assert_equal 2, metrics[:feature_content_purged]
+    assert_equal 1, metrics[:feature_metadata_purged]
+    assert_equal 1, metrics[:audit_events_deleted]
+    assert_equal 1, metrics[:finalized_claims_deleted]
+    assert_equal 1, metrics[:unsettled_claims_scrubbed]
+    assert_equal [ [ "grading content purge boom", { task: "ai_retention_purge", step: "feature_content_purge:grading" } ] ], reported
+  end
 end

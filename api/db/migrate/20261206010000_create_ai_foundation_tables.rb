@@ -14,6 +14,8 @@ class CreateAiFoundationTables < ActiveRecord::Migration[8.1]
     budget_warning_emitted
     reconciliation_applied
     stale_claim_swept
+    unbilled_dispatch_released
+    cost_overrun
     exclusion_set
     exclusion_cleared
     operator_purge
@@ -71,6 +73,9 @@ class CreateAiFoundationTables < ActiveRecord::Migration[8.1]
       t.string :feature_key, limit: 32, null: false
       t.bigint :monthly_limit_microdollars, null: false
       t.integer :warning_threshold_bps, null: false, default: 8000
+      t.boolean :dispatch_paused, null: false, default: false
+      t.datetime :dispatch_paused_at
+      t.string :dispatch_pause_reason
       t.bigint :updated_by_user_id
       t.timestamps
 

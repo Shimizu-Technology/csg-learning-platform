@@ -6,6 +6,8 @@ class AiAuditEvent < ApplicationRecord
     budget_warning_emitted
     reconciliation_applied
     stale_claim_swept
+    unbilled_dispatch_released
+    cost_overrun
     exclusion_set
     exclusion_cleared
     operator_purge

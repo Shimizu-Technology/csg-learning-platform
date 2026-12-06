@@ -576,6 +576,149 @@ class AiFoundationApiTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "only PlatformOwner can unpause a cost-overrun paused budget and usage_summary exposes dispatch_paused" do
+    AiFeatureApproval.create!(
+      school: @csg, feature_key: "grading", status: "active",
+      approval_reference: "CSG-PAUSE-1", permitted_use: "Grading",
+      policy_version: "v1", effective_on: Date.current,
+      disclosure_summary: "Disclosure", approved_by_user: @owner
+    )
+    budget = AiFeatureBudget.create!(
+      school: @csg, feature_key: "grading",
+      monthly_limit_microdollars: 25_000_000, warning_threshold_bps: 8000,
+      dispatch_paused: true, dispatch_paused_at: Time.current,
+      dispatch_pause_reason: "observed_cost_exceeded_reservation",
+      updated_by_user: @owner
+    )
+
+    # Usage summary exposes dispatch_paused state
+    as_user(@csg_admin, school: @csg) do
+      get "/api/v1/ai_foundation/usage_summary", headers: @headers, params: { feature_key: "grading" }
+      assert_response :success
+      grading = response.parsed_body.fetch("features").first
+      assert_equal true, grading["dispatch_paused"]
+      assert_equal "observed_cost_exceeded_reservation", grading["dispatch_pause_reason"]
+      assert grading["dispatch_paused_at"].present?
+
+      # School admin cannot unpause (403)
+      put "/api/v1/ai_foundation/budgets/grading", headers: @headers,
+        params: { monthly_limit_microdollars: 25_000_000, dispatch_paused: false }, as: :json
+      assert_response :forbidden
+    end
+    assert budget.reload.dispatch_paused?
+
+    # Non-boolean dispatch_paused rejected with 422
+    as_user(@owner, school: @csg) do
+      put "/api/v1/ai_foundation/budgets/grading", headers: @headers,
+        params: { dispatch_paused: "false" }, as: :json
+      assert_response :unprocessable_entity
+
+      # Platform owner unpauses cleanly and clears pause timestamp/reason
+      put "/api/v1/ai_foundation/budgets/grading", headers: @headers,
+        params: { dispatch_paused: false }, as: :json
+      assert_response :success
+      body = response.parsed_body.fetch("budget")
+      assert_equal false, body["dispatch_paused"]
+      assert_nil body["dispatch_paused_at"]
+      assert_nil body["dispatch_pause_reason"]
+      assert_equal 25_000_000, body["monthly_limit_microdollars"]
+    end
+
+    audit = AiAuditEvent.where(school_id: @csg.id, feature_key: "grading", event_type: "budget_updated").order(:id).last
+    assert_equal true, audit.payload_meta["before_dispatch_paused"]
+    assert_equal false, audit.payload_meta["after_dispatch_paused"]
+  end
+
+  test "audit_events endpoint sanitizes payload_meta through allowlist and strips claim_token and unlisted keys" do
+    reconcile_event = AiAuditEvent.create!(
+      school: @csg,
+      feature_key: "grading",
+      event_type: "reconciliation_applied",
+      actor_user: @owner,
+      payload_meta: {
+        "claim_id" => 101,
+        "claim_token" => "secret-claim-token-uuid",
+        "billing_month" => "2026-12",
+        "reserved_microdollars" => 26_000,
+        "actual_microdollars" => 12_000,
+        "raw_prompt" => "must-not-leak"
+      },
+      expires_at: 12.months.from_now
+    )
+    release_event = AiAuditEvent.create!(
+      school: @csg,
+      feature_key: "grading",
+      event_type: "unbilled_dispatch_released",
+      actor_user: @owner,
+      payload_meta: {
+        "claim_id" => 102,
+        "claim_token" => "another-secret-token",
+        "billing_month" => "2026-12",
+        "reason" => "http_429",
+        "reserved_microdollars" => 26_000,
+        "extra_unlisted" => "hidden"
+      },
+      expires_at: 12.months.from_now
+    )
+
+    as_user(@csg_admin, school: @csg) do
+      get "/api/v1/ai_foundation/audit_events", headers: @headers, params: { feature_key: "grading" }
+      assert_response :success
+      events_by_id = response.parsed_body.fetch("audit_events").index_by { |e| e["id"] }
+
+      rec_meta = events_by_id.fetch(reconcile_event.id).fetch("payload_meta")
+      assert_equal 101, rec_meta["claim_id"]
+      assert_equal 12_000, rec_meta["actual_microdollars"]
+      assert_not rec_meta.key?("claim_token")
+      assert_not rec_meta.key?("raw_prompt")
+
+      rel_meta = events_by_id.fetch(release_event.id).fetch("payload_meta")
+      assert_equal 102, rel_meta["claim_id"]
+      assert_equal "http_429", rel_meta["reason"]
+      assert_not rel_meta.key?("claim_token")
+      assert_not rel_meta.key?("extra_unlisted")
+    end
+  end
+
+  test "PlatformOwner without School B membership reads School B 80 percent warning via GET /api/v1/notifications in CSG context" do
+    # Remove owner's membership from School B so owner is only a member of CSG
+    SchoolMembership.where(school_id: @school_b.id, user_id: @owner.id).delete_all
+
+    AiFeatureApproval.create!(
+      school: @school_b, feature_key: "grading", status: "active",
+      approval_reference: "SCHB-WARN-1", permitted_use: "Grading",
+      policy_version: "v1", effective_on: Date.current,
+      disclosure_summary: "Disclosure", approved_by_user: @owner
+    )
+    AiFeatureBudget.create!(
+      school: @school_b, feature_key: "grading",
+      monthly_limit_microdollars: 100_000, warning_threshold_bps: 8000,
+      updated_by_user: @owner
+    )
+
+    res = Ai::SpendLedger.reserve_single!(
+      school: @school_b, feature_key: "grading", reserved_microdollars: 85_000, prompt_version: "v1"
+    )
+    assert res.ok?
+
+    owner_notice = Notification.find_by!(user: @owner, notifiable: res.ledger)
+    assert_nil owner_notice.school_id
+
+    as_user(@owner, school: @csg) do
+      get "/api/v1/notifications", headers: @headers
+      assert_response :success
+      ids = response.parsed_body.fetch("notifications").map { |n| n["id"] }
+      assert_includes ids, owner_notice.id
+    end
+
+    as_user(@csg_admin, school: @csg) do
+      get "/api/v1/notifications", headers: @headers
+      assert_response :success
+      ids = response.parsed_body.fetch("notifications").map { |n| n["id"] }
+      assert_not_includes ids, owner_notice.id
+    end
+  end
+
   private
 
   def as_user(user, school:, &block)

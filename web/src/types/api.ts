@@ -1397,3 +1397,6 @@ export type LearningSkipDateSummary = components['schemas']['LearningSkipDateSum
 export type LearningSkipDatesIndexResponse = components['schemas']['LearningSkipDatesIndexResponse'];
 export type LearningSkipDatesPreviewResponse = components['schemas']['LearningSkipDatesPreviewResponse'];
 export type LearningSkipDatesApplyResponse = components['schemas']['LearningSkipDatesApplyResponse'];
+
+export type AiPublicDisclosure = components['schemas']['AiPublicDisclosure'];
+export type AiPublicDisclosuresResponse = components['schemas']['AiPublicDisclosuresResponse'];

@@ -110,6 +110,7 @@ module Ai
 
         budget = AiFeatureBudget.for_school_feature(school.id, normalized_feature).first
         return denied(:missing_budget) unless budget
+        return denied(:dispatch_paused) if budget.dispatch_paused?
 
         if dedupe_key.present?
           dedupe_result = handle_existing_dedupe!(
@@ -126,7 +127,7 @@ module Ai
         ttl_seconds = dedupe_ttl || (Ai::AnthropicClient.provider_timeout_seconds + DEFAULT_DEDUPE_GRACE_SECONDS)
         dedupe_expires_at = now + ttl_seconds
 
-        AiSpendLedger.transaction do
+        AiSpendLedger.transaction(requires_new: true) do
           # Re-verify approval & budget inside the reservation transaction.
           unless AiFeatureApproval.for_school_feature(school.id, normalized_feature).active.exists?
             return denied(:unapproved)
@@ -134,6 +135,7 @@ module Ai
 
           current_budget = AiFeatureBudget.for_school_feature(school.id, normalized_feature).first
           return denied(:missing_budget) unless current_budget
+          return denied(:dispatch_paused) if current_budget.dispatch_paused?
 
           if !turn_envelope_id.nil? && AiDispatchClaim.exists?(turn_envelope_id: resolved_turn_envelope_id)
             return denied(:duplicate_turn_envelope)
@@ -242,14 +244,18 @@ module Ai
             check_exclusion: check_exclusion
           )
           if failure
-            ledger = release_claim_hold!(claim: locked_claim)
+            ledger = release_claim_hold!(claim: locked_claim, now: now)
             return Result.new(ok: false, status: failure, claim: locked_claim, claims: [], ledger: ledger, resets_at: nil)
           end
 
           budget = AiFeatureBudget.for_school_feature(school.id, locked_claim.feature_key).first
           unless budget
-            ledger = release_claim_hold!(claim: locked_claim)
+            ledger = release_claim_hold!(claim: locked_claim, now: now)
             return Result.new(ok: false, status: :missing_budget, claim: locked_claim, claims: [], ledger: ledger, resets_at: nil)
+          end
+          if budget.dispatch_paused?
+            ledger = release_claim_hold!(claim: locked_claim, now: now)
+            return Result.new(ok: false, status: :dispatch_paused, claim: locked_claim, claims: [], ledger: ledger, resets_at: nil)
           end
 
           current_month = billing_month_for(school, at: now)
@@ -272,9 +278,11 @@ module Ai
             end
           end
 
+          refreshed_dedupe_expires_at = now + Ai::AnthropicClient.provider_timeout_seconds + DEFAULT_DEDUPE_GRACE_SECONDS
           locked_claim.update!(
             status: "dispatched",
-            transmitted_at: now
+            transmitted_at: now,
+            dedupe_expires_at: refreshed_dedupe_expires_at
           )
 
           Result.new(ok: true, status: :dispatched, claim: locked_claim, claims: [ locked_claim ], ledger: nil, resets_at: nil)
@@ -292,7 +300,7 @@ module Ai
           if locked_claim.settled?
             return Result.new(ok: true, status: :already_settled, claim: locked_claim, claims: [ locked_claim ], ledger: nil, resets_at: nil)
           end
-          unless locked_claim.dispatched?
+          unless locked_claim.dispatched? || locked_claim.ambiguous_hold?
             return Result.new(ok: false, status: :invalid_state, claim: locked_claim, claims: [], ledger: nil, resets_at: nil)
           end
 
@@ -317,6 +325,10 @@ module Ai
           )
           decrement_held!(ledger, locked_claim.reserved_microdollars)
           ledger.settled_microdollars += actual_cost
+
+          current_budget = AiFeatureBudget.for_school_feature(locked_claim.school_id, locked_claim.feature_key)
+            .lock("FOR UPDATE").first
+          maybe_emit_budget_warning!(ledger: ledger, budget: current_budget, now: now) if current_budget
           ledger.save!
 
           locked_claim.update!(
@@ -329,6 +341,14 @@ module Ai
             provider_request_id: provider_request_id.presence || locked_claim.provider_request_id,
             settled_at: now,
             dedupe_key: nil
+          )
+
+          handle_cost_overrun!(
+            claim: locked_claim,
+            actual_microdollars: actual_cost,
+            budget: current_budget,
+            actor_user_id: locked_claim.requester_user_id,
+            now: now
           )
 
           Result.new(ok: true, status: :settled, claim: locked_claim, claims: [ locked_claim ], ledger: ledger, resets_at: nil)
@@ -380,6 +400,52 @@ module Ai
         end
       end
 
+      # Release a dispatched claim whose provider response is definitively known
+      # to be unbilled. Callers MUST invoke this ONLY when
+      # `response.error? && !response.ambiguous?` (e.g., definitive 4xx/429
+      # refusals). Ambiguous timeouts, 5xx, or lost responses MUST remain in
+      # `ambiguous_hold` for owner reconciliation.
+      def release_unbilled_dispatch!(claim: nil, claim_token: nil, reason:, now: Time.current)
+        token = claim_token || claim&.claim_token
+        return denied(:claim_not_found) if token.blank?
+
+        trimmed_reason = reason.to_s.strip
+        return denied(:missing_reason) if trimmed_reason.empty?
+
+        AiDispatchClaim.transaction(requires_new: true) do
+          locked_claim = AiDispatchClaim.lock("FOR UPDATE").find_by(claim_token: token)
+          return denied(:claim_not_found) unless locked_claim
+          if locked_claim.released_unsent?
+            return Result.new(ok: true, status: :released_unsent, claim: locked_claim, claims: [ locked_claim ], ledger: nil, resets_at: nil)
+          end
+          unless locked_claim.dispatched?
+            return Result.new(ok: false, status: :invalid_state, claim: locked_claim, claims: [], ledger: nil, resets_at: nil)
+          end
+
+          ledger = release_claim_hold!(claim: locked_claim, now: now)
+
+          AiAuditEvent.create!(
+            school_id: locked_claim.school_id,
+            feature_key: locked_claim.feature_key,
+            event_type: "unbilled_dispatch_released",
+            actor_user_id: locked_claim.requester_user_id,
+            subject_user_id: locked_claim.subject_user_id,
+            cohort_id: locked_claim.cohort_id,
+            payload_meta: {
+              "claim_id" => locked_claim.id,
+              "claim_token" => locked_claim.claim_token,
+              "billing_month" => locked_claim.billing_month,
+              "reason" => trimmed_reason,
+              "reserved_microdollars" => locked_claim.reserved_microdollars
+            },
+            expires_at: now + AiAuditEvent::DEFAULT_RETENTION,
+            created_at: now
+          )
+
+          Result.new(ok: true, status: :released_unsent, claim: locked_claim, claims: [ locked_claim ], ledger: ledger, resets_at: nil)
+        end
+      end
+
       # Manual reconciliation of an ambiguous_hold claim against verified
       # Anthropic Console usage. Strictly PlatformOwner.granted_to?(actor).
       def reconcile!(claim: nil, claim_token: nil, actor:, actual_microdollars:, note:,
@@ -413,6 +479,10 @@ module Ai
 
           decrement_held!(ledger, locked_claim.reserved_microdollars)
           ledger.settled_microdollars += actual_microdollars
+
+          current_budget = AiFeatureBudget.for_school_feature(locked_claim.school_id, locked_claim.feature_key)
+            .lock("FOR UPDATE").first
+          maybe_emit_budget_warning!(ledger: ledger, budget: current_budget, now: now) if current_budget
           ledger.save!
 
           locked_claim.update!(
@@ -447,6 +517,14 @@ module Ai
             created_at: now
           )
 
+          handle_cost_overrun!(
+            claim: locked_claim,
+            actual_microdollars: actual_microdollars,
+            budget: current_budget,
+            actor_user_id: actor.id,
+            now: now
+          )
+
           Result.new(ok: true, status: :reconciled, claim: locked_claim, claims: [ locked_claim ], ledger: ledger, resets_at: nil)
         end
       end
@@ -465,7 +543,7 @@ module Ai
         claim_id = claim.is_a?(AiDispatchClaim) ? claim.id : claim
         return nil unless claim_id
 
-        AiDispatchClaim.transaction do
+        AiDispatchClaim.transaction(requires_new: true) do
           locked = AiDispatchClaim.where(id: claim_id).lock("FOR UPDATE SKIP LOCKED").first
           return nil unless locked
           return nil unless locked.reserved? || locked.dispatched?
@@ -666,6 +744,35 @@ module Ai
             ])
           )
         end
+      end
+
+      def handle_cost_overrun!(claim:, actual_microdollars:, budget:, actor_user_id: nil, now:)
+        return unless actual_microdollars > claim.reserved_microdollars
+
+        if budget
+          budget.update!(
+            dispatch_paused: true,
+            dispatch_paused_at: now,
+            dispatch_pause_reason: "observed_cost_exceeded_reservation"
+          )
+        end
+
+        AiAuditEvent.create!(
+          school_id: claim.school_id,
+          feature_key: claim.feature_key,
+          event_type: "cost_overrun",
+          actor_user_id: actor_user_id,
+          subject_user_id: claim.subject_user_id,
+          cohort_id: claim.cohort_id,
+          payload_meta: {
+            "billing_month" => claim.billing_month,
+            "claim_id" => claim.id,
+            "reserved_microdollars" => claim.reserved_microdollars,
+            "actual_microdollars" => actual_microdollars
+          },
+          expires_at: now + AiAuditEvent::DEFAULT_RETENTION,
+          created_at: now
+        )
       end
 
       def maybe_emit_budget_warning!(ledger:, budget:, now:)

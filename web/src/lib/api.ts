@@ -125,20 +125,11 @@ import type {
   LearningSkipDatesIndexResponse,
   LearningSkipDatesPreviewResponse,
   LearningSkipDatesApplyResponse,
+  AiPublicDisclosure,
+  AiPublicDisclosuresResponse,
 } from '../types/api';
 
-export interface AiPublicDisclosure {
-  feature_key: 'grading' | 'study_helper' | string;
-  status: 'active' | 'retired';
-  policy_version: string;
-  effective_on: string;
-  disclosure_summary: string;
-  school_slug: string;
-}
-
-export interface AiPublicDisclosuresResponse {
-  disclosures: AiPublicDisclosure[];
-}
+export type { AiPublicDisclosure, AiPublicDisclosuresResponse };
 
 export interface GradingQueueParams {
   cohort_id?: number | null

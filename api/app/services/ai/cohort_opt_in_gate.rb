@@ -94,25 +94,24 @@ module Ai
       end
 
       def handle_gate_result!(result, feature_key:)
+        return true if result == true
+
         default_message = "Cohort does not meet #{feature_key} opt-in requirements."
 
-        if result == false
-          raise RejectedError, default_message
-        elsif result.is_a?(Hash)
-          ok = result.key?(:ok) ? result[:ok] : result["ok"]
-          if ok == false
-            reasons = result.key?(:reasons) ? result[:reasons] : result["reasons"]
-            blocks = result.key?(:blocks) ? result[:blocks] : result["blocks"]
-            message = result[:error] || result["error"] || result[:message] || result["message"]
-            if message.to_s.strip.empty?
-              first_reason = Array(reasons).first
-              message = first_reason.is_a?(String) && !first_reason.strip.empty? ? first_reason : default_message
-            end
-            raise RejectedError.new(message, reasons: reasons, blocks: blocks)
+        if result.is_a?(Hash)
+          return true if result[:ok] == true || result["ok"] == true
+
+          reasons = result.key?(:reasons) ? result[:reasons] : result["reasons"]
+          blocks = result.key?(:blocks) ? result[:blocks] : result["blocks"]
+          message = result[:error] || result["error"] || result[:message] || result["message"]
+          if message.to_s.strip.empty?
+            first_reason = Array(reasons).first
+            message = first_reason.is_a?(String) && !first_reason.strip.empty? ? first_reason : default_message
           end
+          raise RejectedError.new(message, reasons: reasons, blocks: blocks)
         end
 
-        true
+        raise RejectedError, default_message
       end
     end
   end
