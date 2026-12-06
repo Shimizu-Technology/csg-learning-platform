@@ -349,17 +349,57 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     assert_operator trigger.capture_seq, :>, revision.approval_seq
   end
 
-  test "off-school fulfillment and first open remain no-ops without a key ring" do
+  test "off-school fulfillment, renewal, and first open succeed with zero cohort_email_* SQL writes and without a key ring" do
     @setting.update!(features: { "cohort_emails" => false })
     ENV.delete(KEY_ENV)
     learner = create_person("off-school", role: :student)
 
-    fulfill_purchase(learner, session_id: "cs_off_1", intent_id: "pi_off_1")
-    enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
-    enrollment.record_first_course_open!
+    statements = capture_sql do
+      fulfill_purchase(learner, session_id: "cs_off_1", intent_id: "pi_off_1")
+      enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
+      enrollment.record_first_course_open!
+      # Renew/reactivate existing school-scoped enrollment while switch is off.
+      fulfill_purchase(learner, session_id: "cs_off_2", intent_id: "pi_off_2")
+      enrollment.reload.record_first_course_open!
+    end
 
-    assert enrollment.reload.first_opened_at.present?
+    enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
+    assert enrollment.active?
+    assert enrollment.first_opened_at.present?
+    email_writes = statements.select { |sql| sql.match?(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?cohort_email_/i) }
+    assert_empty email_writes, "Expected zero SQL writes to cohort_email_* tables, got: #{email_writes.inspect}"
     assert_empty CohortEmailTriggerEvent.where(school_id: @school.id)
+  end
+
+  test "two concurrent first opens on the same cohort and user finish without deadlock and record a single first_opened_at" do
+    [ false, true ].each do |emails_enabled|
+      @setting.update!(features: { "cohort_emails" => emails_enabled })
+      learner = create_person("race-open-#{emails_enabled}", role: :student)
+      enrollment = Enrollment.create!(user: learner, cohort: @cohort, status: :active, access_expires_at: 6.months.from_now)
+
+      ready = Queue.new
+      start = Queue.new
+      threads = 2.times.map do
+        in_thread do
+          ready << true
+          start.pop
+          Enrollment.find(enrollment.id).record_first_course_open!
+          Enrollment.find(enrollment.id).first_opened_at
+        end
+      end
+
+      2.times { ready.pop }
+      2.times { start << true }
+      timestamps = threads.map { |t| Timeout.timeout(20) { t.value } }
+
+      persisted = enrollment.reload.first_opened_at
+      assert persisted.present?
+      assert_equal [ persisted, persisted ], timestamps
+      expected_events = emails_enabled ? 1 : 0
+      assert_equal expected_events, CohortEmailTriggerEvent.where(
+        school_id: @school.id, cohort_id: @cohort.id, recipient_user_id: learner.id, kind: "first_course_open"
+      ).count
+    end
   end
 
   test "first_course_open does not re-trigger fixed-schedule dated catch-up emails" do
