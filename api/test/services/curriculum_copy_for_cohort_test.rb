@@ -1,10 +1,12 @@
 require "test_helper"
 require_relative "../support/curriculum_copy_fixture"
+require_relative "../support/legacy_csg_stamp"
 
 # "Make a copy for this cohort" (CurriculumCopyForCohort): the copy, the
 # remap of every table that references content, what stays, and rollback.
 class CurriculumCopyForCohortTest < ActiveSupport::TestCase
   include CurriculumCopyFixture
+  include LegacyCsgStamp
 
   setup do
     @f = build_shared_curriculum
@@ -85,6 +87,44 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     copied.lesson.with_authoring_lock { copied.update!(title: "Build it, revised", solution: "print('done')") }
     assert copied.reload.study_helper_final_project
     assert_equal copied, copy_curriculum.study_helper_final_project_block
+  end
+
+  test "copy carries the running version set's study helper gate record and checks to the copied blocks, and leaves older sets" do
+    stamp_csg!
+    @f.curriculum.reload
+    exercise = @f.blocks.fetch(:exercise).reload
+    exercise.update!(study_helper_setting: :hints_on, solution: "return 10")
+    running = StudyHelper::VersionSet.current
+    older = running.merge("prompt_version" => "older")
+    gate = gate_record!(running, exercise)
+    gate_record!(older, exercise)
+    check = StudyHelperBlockCheck.create!(school_id: School::CSG_ID, curriculum: @f.curriculum, content_block: exercise, kind: "block_check",
+      version_set_digest: StudyHelper::VersionSet.digest(running), fingerprint: StudyHelper::BlockFingerprint.for(exercise),
+      fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, report: { "runs" => 25 }, recorded_at: Time.current)
+    source_rows = StudyHelperBlockCheck.where(curriculum_id: @f.curriculum.id).count
+    preview = service(@f.instructor).preview
+
+    result = copy!(@f.instructor)
+
+    copy = @f.cohort.reload.curriculum
+    copied_exercise = ContentBlock.where(curriculum_id: copy.id).find_by!(title: exercise.title)
+    copied_gate = StudyHelperGateRecord.where(curriculum_id: copy.id).sole
+    assert_equal [ School::CSG_ID, gate.version_set, gate.version_set_digest, gate.report, gate.approved_at ],
+      [ copied_gate.school_id, copied_gate.version_set, copied_gate.version_set_digest, copied_gate.report, copied_gate.approved_at ]
+    assert StudyHelperGateRecord.current?(copy), "an unmodified copy serves with no rerun"
+    refute StudyHelperGateRecord.current?(copy, version_set: older), "records for other version sets stay with the source"
+
+    rows = StudyHelperBlockCheck.where(curriculum_id: copy.id).order(:kind).to_a
+    assert_equal [ [ "block_check", nil ], [ "gate_fixture", copied_gate.id ] ], rows.map { |row| [ row.kind, row.gate_record_id ] }
+    assert rows.all? { |row| row.content_block_id == copied_exercise.id && row.fingerprint == StudyHelper::BlockFingerprint.for(copied_exercise) }
+    assert_equal check.report, rows.first.report
+
+    assert_equal source_rows, StudyHelperBlockCheck.where(curriculum_id: @f.curriculum.id).count, "the source keeps its rows"
+    assert_equal 2, StudyHelperGateRecord.where(curriculum_id: @f.curriculum.id).count
+    assert_equal({ "study_helper_gate_records" => 1, "study_helper_block_checks" => 2 }, result.counts.slice("study_helper_gate_records", "study_helper_block_checks"))
+    assert_equal result.counts, preview[:counts]
+    assert_equal :copy, CurriculumCopyForCohort::TABLES.fetch("study_helper_gate_records")
+    assert_equal :copy, CurriculumCopyForCohort::TABLES.fetch("study_helper_block_checks")
   end
 
   test "copy remaps learner extension targets and revision history" do
@@ -693,6 +733,16 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
 
   def service(user)
     CurriculumCopyForCohort.new(cohort: @f.cohort, user: user, source_curriculum_id: @f.curriculum.id)
+  end
+
+  def gate_record!(version_set, block)
+    record = StudyHelperGateRecord.create!(school_id: School::CSG_ID, curriculum: @f.curriculum, version_set: version_set,
+      version_set_digest: StudyHelper::VersionSet.digest(version_set), report: { "measures" => [ { "key" => "leaks", "count" => 0, "denominator" => 10 } ] },
+      approved_at: Time.utc(2026, 12, 6, 9))
+    StudyHelperBlockCheck.create!(school_id: School::CSG_ID, curriculum: @f.curriculum, content_block: block, gate_record: record, kind: "gate_fixture",
+      version_set_digest: record.version_set_digest, fingerprint: StudyHelper::BlockFingerprint.for(block),
+      fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, recorded_at: Time.current)
+    record
   end
 
   def ensure_final_project_school!

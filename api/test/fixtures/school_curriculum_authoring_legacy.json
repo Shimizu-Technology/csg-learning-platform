@@ -48,12 +48,12 @@
   ],
   [
     200,
-    "{\"curriculum_copy_preview\":{\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\"},\"source_curriculum\":{\"id\":31101,\"name\":\"CSG Parity Curriculum\"},\"copy_name\":\"CSG Parity Curriculum (CSG Cohort 1)\",\"shared_with\":[{\"id\":32002,\"name\":\"CSG Cohort 2\"}],\"shared_with_others_count\":0,\"already_copied\":false,\"copy_curriculum_id\":null,\"can_copy\":true,\"blockers\":[],\"counts\":{\"modules\":1,\"lessons\":1,\"content_blocks\":3,\"learning_objectives\":1,\"rubrics\":1,\"rubric_criteria\":1,\"knowledge_checks\":1,\"exercise_check_policies\":1,\"objective_alignments\":1,\"curriculum_resources\":0,\"curriculum_files\":0,\"cohorts\":1,\"cohort_module_schedules\":0,\"cohort_module_submission_windows\":0,\"github_repository_bindings\":0,\"module_assignments\":1,\"lesson_assignments\":0,\"lesson_recordings\":0,\"progresses\":0,\"submissions\":0,\"github_issue_deliveries\":0,\"submission_grade_suggestions\":0,\"submission_criterion_results\":0,\"knowledge_check_attempts\":0,\"learner_extensions\":0,\"learning_plans\":0,\"learning_plan_revisions\":0,\"help_requests\":0,\"messages\":0,\"notifications\":0,\"activity_events\":0}}}",
+    "{\"curriculum_copy_preview\":{\"cohort\":{\"id\":32001,\"name\":\"CSG Cohort 1\"},\"source_curriculum\":{\"id\":31101,\"name\":\"CSG Parity Curriculum\"},\"copy_name\":\"CSG Parity Curriculum (CSG Cohort 1)\",\"shared_with\":[{\"id\":32002,\"name\":\"CSG Cohort 2\"}],\"shared_with_others_count\":0,\"already_copied\":false,\"copy_curriculum_id\":null,\"can_copy\":true,\"blockers\":[],\"counts\":{\"modules\":1,\"lessons\":1,\"content_blocks\":3,\"learning_objectives\":1,\"rubrics\":1,\"rubric_criteria\":1,\"knowledge_checks\":1,\"exercise_check_policies\":1,\"study_helper_gate_records\":0,\"study_helper_block_checks\":0,\"objective_alignments\":1,\"curriculum_resources\":0,\"curriculum_files\":0,\"cohorts\":1,\"cohort_module_schedules\":0,\"cohort_module_submission_windows\":0,\"github_repository_bindings\":0,\"module_assignments\":1,\"lesson_assignments\":0,\"lesson_recordings\":0,\"progresses\":0,\"submissions\":0,\"github_issue_deliveries\":0,\"submission_grade_suggestions\":0,\"submission_criterion_results\":0,\"knowledge_check_attempts\":0,\"learner_extensions\":0,\"learning_plans\":0,\"learning_plan_revisions\":0,\"help_requests\":0,\"messages\":0,\"notifications\":0,\"activity_events\":0}}}",
     {
       "cache-control": "max-age=0, private, must-revalidate",
-      "content-length": "1046",
+      "content-length": "1106",
       "content-type": "application/json; charset=utf-8",
-      "etag": "W/\"945961933be8efaf1c85f5b694f75915\"",
+      "etag": "W/\"ab23af987fe053b257f91982f1a6f7ae\"",
       "referrer-policy": "strict-origin-when-cross-origin",
       "vary": "Accept, X-Requested-With, Origin",
       "x-content-type-options": "nosniff",
