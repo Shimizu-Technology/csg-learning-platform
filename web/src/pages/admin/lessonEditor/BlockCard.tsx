@@ -71,12 +71,15 @@ interface BlockCardProps {
   finalProject?: boolean
   /** Platform owner only: the mark saved on its own, outside the draft. */
   onFinalProjectMarked?: (result: { id: number; marked: boolean; clearedIds: number[] }) => void
+  /** Platform owner only: set this block to No AI help and save the lesson. */
+  onSetNoAiHelp?: () => void
+  setNoAiHelpDisabled?: boolean
 }
 
 export function BlockCard({
   block, lessonVideos = [], showUnder, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
-  finalProject = false, onFinalProjectMarked,
+  finalProject = false, onFinalProjectMarked, onSetNoAiHelp, setNoAiHelpDisabled,
 }: BlockCardProps) {
   const id = useId()
   const bodyEditor = useRef<MarkdownEditorHandle | null>(null)
@@ -136,6 +139,17 @@ export function BlockCard({
   const badge = isExercise || block.block_type === 'checkpoint'
     ? (reviewed ? 'Submission' : block.block_type === 'checkpoint' && block.check ? 'Retrieval check' : isExercise ? 'Practice' : null)
     : null
+  const studyHelperBadges = (
+    <>
+      {isExercise && block.study_helper_setting !== 'not_set' && (
+        <Badge tone={block.study_helper_setting === 'hints_on' ? 'success' : 'warning'}>
+          {studyHelperSettingLabel(block.study_helper_setting)}
+        </Badge>
+      )}
+      {finalProject && <Badge tone="brand">Final project</Badge>}
+    </>
+  )
+  const hasStudyHelperBadges = (isExercise && block.study_helper_setting !== 'not_set') || finalProject
 
   return (
     <article
@@ -172,12 +186,7 @@ export function BlockCard({
         <span className="hidden items-center gap-1.5 sm:flex">
           {block.id === null && <Badge tone="warning">New</Badge>}
           {badge && <Badge tone={reviewed ? 'brand' : 'neutral'}>{badge}</Badge>}
-          {isExercise && block.study_helper_setting !== 'not_set' && (
-            <Badge tone={block.study_helper_setting === 'hints_on' ? 'success' : 'warning'}>
-              {studyHelperSettingLabel(block.study_helper_setting)}
-            </Badge>
-          )}
-          {finalProject && <Badge tone="brand">Final project</Badge>}
+          {studyHelperBadges}
           {workSummary && <Badge tone="info">{workSummary}</Badge>}
         </span>
         {!readOnly && (
@@ -236,6 +245,10 @@ export function BlockCard({
           </div>
         )}
       </header>
+      {/* The header's badges are hidden below sm, so the study-helper ones get their own strip on phones. */}
+      {hasStudyHelperBadges && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-1.5 sm:hidden">{studyHelperBadges}</div>
+      )}
 
       <div className="grid grid-cols-1 gap-3 px-3 py-4 sm:px-4">
         {problem && <p role="status" className="rounded-xl border border-warning-line bg-warning-soft px-3 py-2 text-sm text-warning-ink">{problem}</p>}
@@ -428,7 +441,14 @@ export function BlockCard({
         )}
 
         {(isExercise || finalProject) && onFinalProjectMarked && (
-          <FinalProjectMark blockId={block.id} marked={finalProject} onMarked={onFinalProjectMarked} />
+          <FinalProjectMark
+            blockId={block.id}
+            marked={finalProject}
+            onMarked={onFinalProjectMarked}
+            studyHelperSetting={block.study_helper_setting}
+            onSetNoAiHelp={readOnly ? undefined : onSetNoAiHelp}
+            setNoAiHelpDisabled={setNoAiHelpDisabled}
+          />
         )}
 
         {isExercise && !readOnly && (

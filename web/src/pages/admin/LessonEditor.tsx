@@ -1002,6 +1002,11 @@ function BlockLessonEditor({
                     canDuplicate={canAdd}
                     finalProject={block.id !== null && finalProjectIds.has(block.id)}
                     onFinalProjectMarked={isPlatformOwner ? markFinalProject : undefined}
+                    onSetNoAiHelp={isPlatformOwner ? () => {
+                      updateBlock(block.key, { study_helper_setting: 'no_ai_help' })
+                      void save()
+                    } : undefined}
+                    setNoAiHelpDisabled={saving || publishing || status === 'conflict' || writesPaused}
                   />
                   <AddBlockMenu
                     label={index === blocks.length - 1 ? 'Add block at the end' : `Add block after block ${index + 1}`}
