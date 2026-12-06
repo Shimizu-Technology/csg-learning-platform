@@ -69,6 +69,13 @@ Rails.application.routes.draw do
       namespace :agent do
         resources :messages, only: :create
       end
+
+      # Study helper gate records (owner-only)
+      namespace :study_helper do
+        scope "curricula/:curriculum_id", as: :curriculum do
+          resources :gate_records, only: [ :index, :create, :destroy ]
+        end
+      end
       resources :agent_posting_tokens, only: [ :index, :create ] do
         member { patch :revoke }
       end

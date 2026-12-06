@@ -4760,6 +4760,63 @@ api/v1/student_recordings#index:
     - test/integration/school_files_and_recordings_test.rb
     - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/gate_records#create:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + school-scoped curriculum lookup + curriculum FOR NO KEY UPDATE, fixture blocks FOR SHARE limited to the curriculum's school and id, gate record and fixture rows stamped with the curriculum's school, study_helper.gate_recorded audit"
+  routes:
+    - "POST /api/v1/study_helper/curricula/:curriculum_id/gate_records(.:format)"
+  tests:
+    - test/integration/study_helper_gate_records_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_curriculum: current_school_context.scope(Curriculum).find(params[:curriculum_id])"
+      guard: "Finds the curriculum strictly inside current_school_context.scope(Curriculum) after verifying PlatformOwner access in an active, non-observer school context."
+api/v1/study_helper/gate_records#destroy:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + school-scoped curriculum lookup + curriculum FOR NO KEY UPDATE + gate record found by id, school and curriculum, study_helper.gate_removed audit"
+  routes:
+    - "DELETE /api/v1/study_helper/curricula/:curriculum_id/gate_records/:id(.:format)"
+  tests:
+    - test/integration/study_helper_gate_records_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_curriculum: current_school_context.scope(Curriculum).find(params[:curriculum_id])"
+      guard: "Finds the curriculum strictly inside current_school_context.scope(Curriculum) after verifying PlatformOwner access in an active, non-observer school context."
+api/v1/study_helper/gate_records#index:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + school-scoped curriculum lookup + gate records filtered by the curriculum's school and id"
+  routes:
+    - "GET /api/v1/study_helper/curricula/:curriculum_id/gate_records(.:format)"
+  tests:
+    - test/integration/study_helper_gate_records_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_curriculum: current_school_context.scope(Curriculum).find(params[:curriculum_id])"
+      guard: "Finds the curriculum strictly inside current_school_context.scope(Curriculum) after verifying PlatformOwner access in an active, non-observer school context."
 api/v1/study_helper/readiness#destroy:
   observer: deny
   scope: school_scoped
