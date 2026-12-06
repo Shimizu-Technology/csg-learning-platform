@@ -127,10 +127,17 @@ module CohortEmails
       self.class.digest([ template.subject, template.body, signers, fields, rules.slice("category", "fields", "signer_role_key", "variants") ])
     end
 
-    def matches_snapshot?(snapshot, template, signers, fields)
+    def matches_snapshot?(snapshot, template, signers, fields, source_kind: "fixed_schedule")
       rules = snapshot.fetch("rules")
+      trigger = rules.fetch("trigger")
       dates = TimelineDates.new(@cohort, resolve_phases.fetch(:resolved_phases))
-      return false unless snapshot["target_date"].present? && snapshot["target_date"] == dates.resolve(rules.fetch("trigger"))&.iso8601 &&
+      target_matches = if source_kind == "event_trigger"
+        trigger["kind"] == "first_enrollment" && snapshot["target_date"].nil?
+      else
+        TimelineDates::FIXED.include?(trigger["kind"]) && snapshot["target_date"].present? &&
+          snapshot["target_date"] == dates.resolve(trigger)&.iso8601
+      end
+      return false unless target_matches &&
         snapshot["cutoff_date"] == dates.resolve(rules.fetch("validity"))&.iso8601 &&
         snapshot["bound_session"] == timing_session(rules).as_json &&
         snapshot["cohort_delivery"] == @cohort.course_delivery &&

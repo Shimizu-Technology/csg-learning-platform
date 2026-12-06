@@ -17,7 +17,7 @@ module CohortEmails
       raise TransactionOpenError, "Cohort email transport requires a committed attempt"
     end
 
-    def initialize(url:, api_key:, clock: -> { Time.current })
+    def initialize(url:, api_key:, clock: -> { Time.current }, live_clock: clock)
       endpoint = URI.parse(url)
       loopback_stub = Rails.env.test? && endpoint.is_a?(URI::HTTP) && endpoint.host == "127.0.0.1"
       raise ArgumentError, "Cohort email transport requires HTTPS" unless endpoint.is_a?(URI::HTTPS) || loopback_stub
@@ -25,7 +25,7 @@ module CohortEmails
         raise ArgumentError, "Cohort email transport requires asynchronous DNS in libcurl"
       end
 
-      @url, @api_key, @clock = url, api_key, clock
+      @url, @api_key, @clock, @live_clock = url, api_key, clock, live_clock
     end
 
     def post!(delivery, quiet_window:, remaining: nil)
@@ -69,27 +69,36 @@ module CohortEmails
     private
 
     def timeout_ms(delivery, quiet_window)
-      start = @clock.call
-      bounds = [ delivery.attempt_lease_expires_at, delivery.replay_deadline_at, delivery.resolved_cutoff_at ]
-      raise NotStarted if bounds.any?(&:nil?)
+      live_start = @live_clock.call
+      schedule_start = @clock.call
+      live_bounds = [ delivery.attempt_lease_expires_at, delivery.replay_deadline_at ]
+      cutoff = delivery.resolved_cutoff_at
+      raise NotStarted if live_bounds.any?(&:nil?) || cutoff.nil?
 
       window_open = ->(instant) { WindowCalculator.eligible_at?(delivery, instant:, quiet_window:) }
-      raise NotStarted unless window_open.call(start)
+      raise NotStarted unless window_open.call(schedule_start)
 
-      deadline = [ start + MAX_SECONDS, *bounds ].min
+      live_ceiling = [ live_start + MAX_SECONDS, *live_bounds ].min
+      max_duration = [ live_ceiling.to_r - live_start.to_r, cutoff.to_r - schedule_start.to_r ].min
+      raise NotStarted if max_duration <= 0
+
+      schedule_deadline = schedule_start + max_duration
       # Send and quiet window boundaries (including IANA offset changes) have
       # whole-second precision. Find the first closure within the HTTP budget.
-      (start.to_i + 1...deadline.to_r.ceil).each do |second|
+      (schedule_start.to_i + 1...schedule_deadline.to_r.ceil).each do |second|
         boundary = Time.at(second).utc
         next if window_open.call(boundary)
 
-        deadline = boundary
+        schedule_deadline = boundary
         break
       end
-      now = @clock.call
-      raise NotStarted if now < start
+      live_now = @live_clock.call
+      schedule_now = @clock.call
+      raise NotStarted if live_now < live_start || schedule_now < schedule_start
 
-      ((deadline.to_r - now.to_r) * 1000).floor
+      remaining_live = live_ceiling.to_r - live_now.to_r
+      remaining_schedule = schedule_deadline.to_r - schedule_now.to_r
+      ([ remaining_live, remaining_schedule ].min * 1000).floor
     end
   end
 end

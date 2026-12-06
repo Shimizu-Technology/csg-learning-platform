@@ -1,6 +1,12 @@
 namespace :scheduled do
   desc "Run due scheduled work once (SCHEDULED_TICK_DRY_RUN=1 reports without writes or sends)"
   task tick: :environment do
+    begin
+      qa_now = ScheduledTick.resolve_qa_clock(ENV)
+    rescue ArgumentError => error
+      abort error.message
+    end
+
     Rails.logger.info("[ScheduledTick] revision=#{AppRevision.current}")
     if MaintenanceMode.status.enabled?
       message = "[ScheduledTick] skipped_during_maintenance at=#{Time.current.utc.iso8601}"
@@ -9,7 +15,9 @@ namespace :scheduled do
       next
     end
 
-    abort "Scheduled tick failed; inspect [ScheduledTick] summary" unless ScheduledTick.new(dry_run: ScheduledTick.dry_run).call
+    tick_options = { dry_run: ScheduledTick.dry_run }
+    tick_options[:now] = qa_now if qa_now
+    abort "Scheduled tick failed; inspect [ScheduledTick] summary" unless ScheduledTick.new(**tick_options).call
   end
 
   desc "Report each scheduled task's last successful tick and school date"

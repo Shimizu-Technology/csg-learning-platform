@@ -7,6 +7,7 @@
 # separate processes raise one alert.
 module DeliveryAlerts
   SETTINGS_PATH = "/admin/settings?tab=sending".freeze
+  COHORT_EMAIL_CAPACITY_BACKLOG_KIND = "cohort_email_capacity_backlog".freeze
 
   def self.raise!(school_id:, kind:, count:, threshold:, window_start:, dedupe_key: nil, now: Time.current)
     dedupe_key ||= "cooldown:#{cooldown_start(now).to_i}"
@@ -43,6 +44,7 @@ module DeliveryAlerts
 
   def self.title(alert, released: false)
     return released ? "Sending was paused" : "Sending paused" if alert.hold?
+    return "Cohort email backlog at risk of expiry" if alert.kind == COHORT_EMAIL_CAPACITY_BACKLOG_KIND
 
     "Delivery problems: #{channel_label(alert.channel)}"
   end
@@ -58,6 +60,12 @@ module DeliveryAlerts
       text = "Sending for #{school&.name || 'this school'} was paused#{" (#{label})" if label} and has since been resumed."
       text += " Sending is paused again because #{current_hold.reason_label}." if current_hold
       return text
+    end
+
+    if alert.kind == COHORT_EMAIL_CAPACITY_BACKLOG_KIND
+      noun = alert.count == 1 ? "pending cohort email is" : "pending cohort emails are"
+      return "#{alert.count} #{noun} at risk of expiring before the next scheduled send because the hourly dispatch budget was exhausted. " \
+        "Unreached deliveries remain queued; check cohort email queue volume and API logs."
     end
 
     "#{alert.count} #{channel_label(alert.channel)} failures in the last hour (alert threshold #{alert.threshold}). " \
