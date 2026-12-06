@@ -21433,6 +21433,21 @@
             ],
             "format": "date-time",
             "description": "Optional ISO-8601 timestamp when scheduled maintenance is expected to end."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Included when a cohort opt-in precondition rejects an update."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "description": "Included when a cohort opt-in precondition returns structured blocking items."
           }
         },
         "required": [

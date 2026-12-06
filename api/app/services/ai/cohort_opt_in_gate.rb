@@ -3,7 +3,15 @@ module Ai
   # Features such as `study_helper` register their own server-side course/version
   # gate here so FeatureSettingsController enforces it before allowing cohort opt-in.
   class CohortOptInGate
-    class RejectedError < ArgumentError; end
+    class RejectedError < ArgumentError
+      attr_reader :reasons, :blocks
+
+      def initialize(message = nil, reasons: [], blocks: [])
+        @reasons = Array(reasons)
+        @blocks = Array(blocks)
+        super(message)
+      end
+    end
 
     @mutex = Mutex.new
     @gates = {}
@@ -44,7 +52,7 @@ module Ai
       # Validates whether `cohort` in `school_id` satisfies the registered
       # opt-in precondition for `feature_key`. Passes by default when no
       # feature-specific gate is registered.
-      def validate!(feature_key:, cohort:, school_id:)
+      def validate!(feature_key:, cohort:, school_id:, actor: nil)
         normalized = Ai::Features.normalize!(feature_key)
         if cohort.nil? || school_id.nil? || cohort.school_id != school_id
           raise RejectedError, "Cohort does not belong to this school."
@@ -53,27 +61,58 @@ module Ai
         gate = @mutex.synchronize { @gates[normalized] }
         return true unless gate
 
-        result = invoke_gate(gate, feature_key: normalized, cohort: cohort, school_id: school_id)
-        if result == false
-          raise RejectedError, "Cohort does not meet #{normalized} opt-in requirements."
-        end
-
-        true
+        result = invoke_gate(gate, feature_key: normalized, cohort: cohort, school_id: school_id, actor: actor)
+        handle_gate_result!(result, feature_key: normalized)
       end
 
       private
 
-      def invoke_gate(gate, feature_key:, cohort:, school_id:)
+      def invoke_gate(gate, feature_key:, cohort:, school_id:, actor:)
         params = gate.respond_to?(:parameters) ? gate.parameters : gate.method(:call).parameters
-        accepts_feature_key = params.any? do |kind, name|
-          kind == :keyrest || ((kind == :key || kind == :keyreq) && name == :feature_key)
+        has_keywords = params.any? { |kind, _| kind == :key || kind == :keyreq || kind == :keyrest }
+        has_keyrest = params.any? { |kind, _| kind == :keyrest }
+        accepted_keys = params.filter_map { |kind, name| name if kind == :key || kind == :keyreq }
+        positional = params.select { |kind, _| kind == :req || kind == :opt }
+        has_rest = params.any? { |kind, _| kind == :rest }
+
+        kwargs = { feature_key: feature_key, cohort: cohort, school_id: school_id, actor: actor }
+        positional_args = [ cohort, actor ]
+
+        if has_keywords && positional.empty? && !has_rest
+          call_kwargs = has_keyrest ? kwargs : kwargs.slice(*accepted_keys)
+          gate.call(**call_kwargs)
+        elsif !has_keywords && (positional.any? || has_rest)
+          call_pos = has_rest ? positional_args : positional_args.first(positional.size)
+          gate.call(*call_pos)
+        elsif has_keywords && (positional.any? || has_rest)
+          call_kwargs = has_keyrest ? kwargs : kwargs.slice(*accepted_keys)
+          call_pos = has_rest ? positional_args : positional_args.first(positional.size)
+          gate.call(*call_pos, **call_kwargs)
+        else
+          gate.call
+        end
+      end
+
+      def handle_gate_result!(result, feature_key:)
+        default_message = "Cohort does not meet #{feature_key} opt-in requirements."
+
+        if result == false
+          raise RejectedError, default_message
+        elsif result.is_a?(Hash)
+          ok = result.key?(:ok) ? result[:ok] : result["ok"]
+          if ok == false
+            reasons = result.key?(:reasons) ? result[:reasons] : result["reasons"]
+            blocks = result.key?(:blocks) ? result[:blocks] : result["blocks"]
+            message = result[:error] || result["error"] || result[:message] || result["message"]
+            if message.to_s.strip.empty?
+              first_reason = Array(reasons).first
+              message = first_reason.is_a?(String) && !first_reason.strip.empty? ? first_reason : default_message
+            end
+            raise RejectedError.new(message, reasons: reasons, blocks: blocks)
+          end
         end
 
-        if accepts_feature_key
-          gate.call(feature_key: feature_key, cohort: cohort, school_id: school_id)
-        else
-          gate.call(cohort: cohort, school_id: school_id)
-        end
+        true
       end
     end
   end

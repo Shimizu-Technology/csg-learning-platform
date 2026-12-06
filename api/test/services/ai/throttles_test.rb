@@ -143,4 +143,66 @@ class Ai::ThrottlesTest < ActiveSupport::TestCase
     )
     assert_equal :missing_school, res_missing.status
   end
+
+  test "check_and_increment_all atomically checks multiple buckets and leaves actor_minute untouched when school_minute refuses" do
+    now = Time.utc(2026, 12, 10, 12, 0, 0)
+    window = now.utc.beginning_of_minute.strftime("%Y%m%d%H%M")
+    expires = now.utc.beginning_of_minute + 2.minutes
+
+    # Two requests from learner:1 fill school_minute (limit 2) while actor_minute has headroom (limit 5)
+    2.times do
+      res = Ai::Throttles.check_and_increment_all!(
+        school: @school,
+        feature_key: "study_helper",
+        checks: [
+          { scope_type: "school_minute", scope_key: "school:#{@school.id}", window_key: window, limit: 2, expires_at: expires },
+          { scope_type: "actor_minute", scope_key: "learner:1", window_key: window, limit: 5, expires_at: expires }
+        ],
+        now: now
+      )
+      assert res.ok?
+    end
+
+    # learner:1 hits school_minute cap -> denied naming school_minute, actor_minute stays at 2 (not 3)
+    denied_existing = Ai::Throttles.check_and_increment_all!(
+      school: @school,
+      feature_key: "study_helper",
+      checks: [
+        { scope_type: "actor_minute", scope_key: "learner:1", window_key: window, limit: 5, expires_at: expires },
+        { scope_type: "school_minute", scope_key: "school:#{@school.id}", window_key: window, limit: 2, expires_at: expires }
+      ],
+      now: now
+    )
+    assert denied_existing.throttled?
+    assert_equal :throttled, denied_existing.status
+    assert_equal "school_minute", denied_existing.scope_type
+
+    learner1_bucket = AiThrottleBucket.find_by!(
+      school_id: @school.id, feature_key: "study_helper", scope_type: "actor_minute", scope_key: "learner:1", window_key: window
+    )
+    assert_equal 2, learner1_bucket.committed_count
+
+    # Fresh learner:2 also hits school_minute cap -> denied and learner:2 actor_minute bucket is untouched/rolled back
+    denied_fresh = Ai::Throttles.check_and_increment_all!(
+      school: @school,
+      feature_key: "study_helper",
+      checks: [
+        { scope_type: "actor_minute", scope_key: "learner:2", window_key: window, limit: 5, expires_at: expires },
+        { scope_type: "school_minute", scope_key: "school:#{@school.id}", window_key: window, limit: 2, expires_at: expires }
+      ],
+      now: now
+    )
+    assert denied_fresh.throttled?
+    assert_equal "school_minute", denied_fresh.scope_type
+    assert_nil AiThrottleBucket.find_by(
+      school_id: @school.id, feature_key: "study_helper", scope_type: "actor_minute", scope_key: "learner:2", window_key: window
+    )
+
+    # Validation fail-closed cases
+    assert_equal :unknown_feature, Ai::Throttles.check_and_increment_all!(school: @school, feature_key: "bad", checks: [ { scope_type: "actor_minute", scope_key: "u:1", window_key: window, limit: 1, expires_at: expires } ]).status
+    assert_equal :missing_school, Ai::Throttles.check_and_increment_all!(school: nil, feature_key: "study_helper", checks: [ { scope_type: "actor_minute", scope_key: "u:1", window_key: window, limit: 1, expires_at: expires } ]).status
+    assert_equal :invalid_checks, Ai::Throttles.check_and_increment_all!(school: @school, feature_key: "study_helper", checks: []).status
+    assert_equal :invalid_scope_type, Ai::Throttles.check_and_increment_all!(school: @school, feature_key: "study_helper", checks: [ { scope_type: "bogus", scope_key: "u:1", window_key: window, limit: 1, expires_at: expires } ]).status
+    assert_equal :invalid_limit, Ai::Throttles.check_and_increment_all!(school: @school, feature_key: "study_helper", checks: [ { scope_type: "actor_minute", scope_key: "u:1", window_key: window, limit: 0, expires_at: expires } ]).status
+  end
 end

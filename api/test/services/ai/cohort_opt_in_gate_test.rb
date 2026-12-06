@@ -75,4 +75,51 @@ class Ai::CohortOptInGateTest < ActiveSupport::TestCase
     refute Ai::CohortOptInGate.registered?("grading")
     assert_equal true, Ai::CohortOptInGate.validate!(feature_key: "grading", cohort: @cohort, school_id: @school.id)
   end
+
+  test "supports actor keyword arg, positional (cohort, actor) gates, and structured hash rejections" do
+    actor = User.create!(clerk_id: "gate_actor_#{SecureRandom.hex(4)}", email: "gate-actor-#{SecureRandom.hex(4)}@example.test", role: :admin)
+
+    # Keyword-arg gate receiving actor: and returning structured symbol-keyed rejection
+    observed_kw = nil
+    Ai::CohortOptInGate.register("study_helper") do |cohort:, school_id:, feature_key:, actor:|
+      observed_kw = [ cohort.id, school_id, feature_key, actor&.id ]
+      {
+        ok: false,
+        reasons: [ "Course gate has not passed" ],
+        blocks: [ { "code" => "course_gate_unpassed", "detail" => "Missing readiness" } ]
+      }
+    end
+
+    err = assert_raises(Ai::CohortOptInGate::RejectedError) do
+      Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id, actor: actor)
+    end
+    assert_equal [ @cohort.id, @school.id, "study_helper", actor.id ], observed_kw
+    assert_equal "Course gate has not passed", err.message
+    assert_equal [ "Course gate has not passed" ], err.reasons
+    assert_equal [ { "code" => "course_gate_unpassed", "detail" => "Missing readiness" } ], err.blocks
+
+    # Positional (cohort, actor) gate returning string-keyed rejection
+    observed_pos = nil
+    Ai::CohortOptInGate.register("study_helper", ->(cohort, gate_actor) {
+      observed_pos = [ cohort.id, gate_actor&.id ]
+      {
+        "ok" => false,
+        "error" => "Custom positional rejection",
+        "reasons" => [ "Missing readiness signoff" ],
+        "blocks" => [ { "code" => "readiness_missing" } ]
+      }
+    })
+
+    pos_err = assert_raises(Ai::CohortOptInGate::RejectedError) do
+      Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id, actor: actor)
+    end
+    assert_equal [ @cohort.id, actor.id ], observed_pos
+    assert_equal "Custom positional rejection", pos_err.message
+    assert_equal [ "Missing readiness signoff" ], pos_err.reasons
+    assert_equal [ { "code" => "readiness_missing" } ], pos_err.blocks
+
+    # Structured { ok: true } passes
+    Ai::CohortOptInGate.register("study_helper", ->(cohort, gate_actor) { { ok: cohort == @cohort && gate_actor == actor } })
+    assert_equal true, Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id, actor: actor)
+  end
 end

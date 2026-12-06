@@ -18,6 +18,13 @@ class CreateAiFoundationTables < ActiveRecord::Migration[8.1]
     exclusion_cleared
     operator_purge
     config_updated
+    readiness_set
+    readiness_cleared
+    ladder_reset
+    conversation_read
+    review_marked
+    worrying_alert_sent
+    test_cohort_set
   ].freeze
 
   def up

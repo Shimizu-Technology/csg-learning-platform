@@ -1,6 +1,8 @@
 require "test_helper"
 
 class Ai::SpendLedgerTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   setup do
     @saved_active_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
     @saved_owner_id = ENV["PLATFORM_OWNER_USER_ID"]
@@ -166,11 +168,12 @@ class Ai::SpendLedgerTest < ActiveSupport::TestCase
     assert_equal 26_000, jan_ledger.reload.held_microdollars
   end
 
-  test "stale crashed-claim expiry sweeps to ambiguous_hold, keeps full hold, audits, and unblocks explicit retry" do
+  test "stale crashed-claim expiry sweeps reserved to released_unsent and dispatched to ambiguous_hold and unblocks retry" do
     approve_feature!(@guam_school, "grading")
     set_budget!(@guam_school, "grading", 200_000)
     t0 = Time.utc(2026, 12, 10, 10, 0, 0)
 
+    # Case 1: Expired `reserved` claim (never handed to HTTP transport) -> released_unsent, releases hold
     first = Ai::SpendLedger.reserve_single!(
       school: @guam_school, feature_key: "grading", reserved_microdollars: 26_000,
       prompt_version: "v1", dedupe_key: "attempt:42:fp1", dedupe_ttl: 30, now: t0
@@ -194,7 +197,7 @@ class Ai::SpendLedgerTest < ActiveSupport::TestCase
       school: @guam_school, feature_key: "grading", dedupe_key: "attempt:42:fp1", now: t0 + 35
     )
 
-    # Fresh explicit retry sweeps stale claim to ambiguous_hold, keeps full hold, clears dedupe_key, logs audit, and reserves fresh claim
+    # Fresh explicit retry sweeps expired reserved claim to released_unsent, releases hold, clears dedupe_key, logs audit, and reserves fresh claim
     retry_res = Ai::SpendLedger.reserve_single!(
       school: @guam_school, feature_key: "grading", reserved_microdollars: 26_000,
       prompt_version: "v1", dedupe_key: "attempt:42:fp1", dedupe_ttl: 30, now: t0 + 35
@@ -203,16 +206,47 @@ class Ai::SpendLedgerTest < ActiveSupport::TestCase
     refute_equal first.claim.id, retry_res.claim.id
 
     first.claim.reload
-    assert_equal "ambiguous_hold", first.claim.status
+    assert_equal "released_unsent", first.claim.status
     assert_nil first.claim.dedupe_key
 
-    # Ledger holds BOTH the swept ambiguous claim (26,000) AND the fresh retry (26,000) = 52,000
+    # Ledger holds ONLY the fresh retry (26,000), because expired reserved claim released its 26,000 hold
     ledger = AiSpendLedger.find_by!(school_id: @guam_school.id, feature_key: "grading", billing_month: first.claim.billing_month)
-    assert_equal 52_000, ledger.held_microdollars
+    assert_equal 26_000, ledger.held_microdollars
 
-    audit = AiAuditEvent.find_by!(school_id: @guam_school.id, feature_key: "grading", event_type: "stale_claim_swept")
-    assert_equal first.claim.id, audit.payload_meta["claim_id"]
-    assert_equal 26_000, audit.payload_meta["reserved_microdollars"]
+    reserved_audit = AiAuditEvent.where(school_id: @guam_school.id, feature_key: "grading", event_type: "stale_claim_swept").order(:id).last
+    assert_equal first.claim.id, reserved_audit.payload_meta["claim_id"]
+    assert_equal "reserved", reserved_audit.payload_meta["previous_status"]
+    assert_equal "released_unsent", reserved_audit.payload_meta["outcome"]
+    assert_equal "dedupe_rollover", reserved_audit.payload_meta["reason"]
+    assert_equal 26_000, reserved_audit.payload_meta["reserved_microdollars"]
+
+    # Case 2: Expired `dispatched` claim (potentially billed) -> ambiguous_hold, keeps full hold
+    assert Ai::SpendLedger.authorize_transport!(claim: retry_res.claim, school: @guam_school, now: t0 + 36).ok?
+    assert_nil Ai::SpendLedger.sweep_expired_claim!(retry_res.claim, now: t0 + 50)
+
+    retry_after_dispatch = Ai::SpendLedger.reserve_single!(
+      school: @guam_school, feature_key: "grading", reserved_microdollars: 26_000,
+      prompt_version: "v1", dedupe_key: "attempt:42:fp1", dedupe_ttl: 30, now: t0 + 70
+    )
+    assert retry_after_dispatch.ok?
+    refute_equal retry_res.claim.id, retry_after_dispatch.claim.id
+
+    retry_res.claim.reload
+    assert_equal "ambiguous_hold", retry_res.claim.status
+    assert_nil retry_res.claim.dedupe_key
+
+    # Ledger holds BOTH the swept dispatched claim (26,000) AND the fresh retry (26,000) = 52,000
+    assert_equal 52_000, ledger.reload.held_microdollars
+
+    dispatched_audit = AiAuditEvent.where(school_id: @guam_school.id, feature_key: "grading", event_type: "stale_claim_swept").order(:id).last
+    assert_equal retry_res.claim.id, dispatched_audit.payload_meta["claim_id"]
+    assert_equal "dispatched", dispatched_audit.payload_meta["previous_status"]
+    assert_equal "ambiguous_hold", dispatched_audit.payload_meta["outcome"]
+    assert_equal "dedupe_rollover", dispatched_audit.payload_meta["reason"]
+    assert_equal 26_000, dispatched_audit.payload_meta["reserved_microdollars"]
+
+    # Sweeping an already-swept claim is a no-op
+    assert_nil Ai::SpendLedger.sweep_expired_claim!(retry_res.claim, now: t0 + 75)
   end
 
   test "2-call turn envelope releases unused allocation, settles idempotently, preserves ambiguous holds, and enforces owner-only reconciliation" do
@@ -340,6 +374,196 @@ class Ai::SpendLedgerTest < ActiveSupport::TestCase
     assert_equal :unapproved, auth2.status
     assert_equal "released_unsent", res2.claim.reload.status
     assert_equal 0, res2.ledger.reload.held_microdollars
+  end
+
+  test "reserve_turn_envelope supports optional caller-supplied turn_envelope_id with UUID validation and duplicate rollback" do
+    approve_feature!(@guam_school, "study_helper")
+    set_budget!(@guam_school, "study_helper", 500_000)
+    now = Time.utc(2026, 12, 10, 12, 0, 0)
+
+    # Malformed turn_envelope_id fails closed with zero DB mutations
+    [ "not-a-uuid", "", "12345", 42 ].each do |bad_id|
+      res = Ai::SpendLedger.reserve_turn_envelope!(
+        school: @guam_school,
+        feature_key: "study_helper",
+        allocations: [ 27_000, 27_000 ],
+        prompt_version: "helper_v1",
+        turn_envelope_id: bad_id,
+        now: now
+      )
+      assert res.denied?
+      assert_equal :invalid_turn_envelope_id, res.status
+    end
+    assert_equal 0, AiDispatchClaim.where(school_id: @guam_school.id).count
+    assert_equal 0, AiSpendLedger.where(school_id: @guam_school.id).count
+
+    # Valid caller-supplied UUID (mixed case normalized to lowercase)
+    supplied_uuid = SecureRandom.uuid.upcase
+    ok_res = Ai::SpendLedger.reserve_turn_envelope!(
+      school: @guam_school,
+      feature_key: "study_helper",
+      allocations: [ 27_000, 27_000 ],
+      prompt_version: "helper_v1",
+      turn_envelope_id: supplied_uuid,
+      now: now
+    )
+    assert ok_res.ok?
+    assert_equal [ supplied_uuid.downcase, supplied_uuid.downcase ], ok_res.claims.map(&:turn_envelope_id)
+    assert_equal 54_000, ok_res.ledger.held_microdollars
+
+    # Duplicate turn_envelope_id rolls back cleanly without inflating held_microdollars
+    dup_res = Ai::SpendLedger.reserve_turn_envelope!(
+      school: @guam_school,
+      feature_key: "study_helper",
+      allocations: [ 27_000, 27_000 ],
+      prompt_version: "helper_v1",
+      turn_envelope_id: supplied_uuid,
+      now: now
+    )
+    assert dup_res.denied?
+    assert_equal :duplicate_turn_envelope, dup_res.status
+    assert_nil dup_res.claim
+    assert_equal [], dup_res.claims
+    assert_nil dup_res.ledger
+    assert_nil dup_res.resets_at
+    assert_equal 54_000, ok_res.ledger.reload.held_microdollars
+    assert_equal 2, AiDispatchClaim.where(school_id: @guam_school.id).count
+  end
+
+  test "80 percent budget warning sends in-app Notification once per month to active school admins and platform owner only" do
+    approve_feature!(@guam_school, "grading")
+    set_budget!(@guam_school, "grading", 100_000, warning_threshold_bps: 8000)
+
+    instructor = User.create!(clerk_id: "clerk_ai_instr_#{SecureRandom.hex(4)}", email: "instr-#{SecureRandom.hex(4)}@example.test", role: :instructor)
+    observer = User.create!(clerk_id: "clerk_ai_obs_#{SecureRandom.hex(4)}", email: "obs-#{SecureRandom.hex(4)}@example.test", role: :student)
+    paused_admin = User.create!(clerk_id: "clerk_ai_padmin_#{SecureRandom.hex(4)}", email: "padmin-#{SecureRandom.hex(4)}@example.test", role: :admin)
+    archived_admin = User.create!(clerk_id: "clerk_ai_aadmin_#{SecureRandom.hex(4)}", email: "aadmin-#{SecureRandom.hex(4)}@example.test", role: :admin, archived_at: Time.current)
+    other_school_admin = User.create!(clerk_id: "clerk_ai_oadmin_#{SecureRandom.hex(4)}", email: "oadmin-#{SecureRandom.hex(4)}@example.test", role: :admin)
+
+    @guam_school.school_memberships.create!(user: @school_admin, role: :admin, state: :active)
+    @guam_school.school_memberships.create!(user: @student, role: :student, state: :active)
+    @guam_school.school_memberships.create!(user: instructor, role: :instructor, state: :active)
+    @guam_school.school_memberships.create!(user: observer, role: :observer, state: :active)
+    @guam_school.school_memberships.create!(user: paused_admin, role: :admin, state: :paused)
+    @guam_school.school_memberships.create!(user: archived_admin, role: :admin, state: :active)
+    @chicago_school.school_memberships.create!(user: other_school_admin, role: :admin, state: :active)
+
+    now = Time.utc(2026, 12, 15, 5, 0, 0)
+
+    # Cross 80% threshold: notifies @school_admin + @owner (in-app only, zero jobs)
+    assert_no_enqueued_jobs do
+      res = Ai::SpendLedger.reserve_single!(
+        school: @guam_school,
+        feature_key: "grading",
+        reserved_microdollars: 85_000,
+        prompt_version: "v1",
+        subject_user: @student,
+        now: now
+      )
+      assert res.ok?
+
+      notices = Notification.where(notifiable: res.ledger).order(:user_id).to_a
+      assert_equal [ @owner.id, @school_admin.id ].sort, notices.map(&:user_id)
+      notices_by_user = notices.index_by(&:user_id)
+      # Active school admin gets school-scoped notification; platform owner without school membership gets platform-routed (nil school_id) notification
+      assert_equal @guam_school.id, notices_by_user.fetch(@school_admin.id).school_id
+      assert_nil notices_by_user.fetch(@owner.id).school_id
+      notices.each do |notice|
+        assert_equal "system", notice.notification_type
+        assert_equal "/admin/settings", notice.path
+        assert_includes notice.title, "80%"
+        assert_includes notice.body, "2026-12"
+        assert_not_includes notice.body, @student.email
+      end
+
+      # Visibility check: active school admin sees it; student, instructor, observer, other school admin do not
+      admin_ctx = SchoolContext.for_school(@school_admin, @guam_school.id)
+      student_ctx = SchoolContext.for_school(@student, @guam_school.id)
+      instructor_ctx = SchoolContext.for_school(instructor, @guam_school.id)
+      other_admin_ctx = SchoolContext.for_school(other_school_admin, @chicago_school.id)
+
+      assert Notification.visible_to(@school_admin, context: admin_ctx).exists?(notifiable: res.ledger)
+      assert_not Notification.visible_to(@student, context: student_ctx).exists?(notifiable: res.ledger)
+      assert_not Notification.visible_to(instructor, context: instructor_ctx).exists?(notifiable: res.ledger)
+      assert_not Notification.visible_to(other_school_admin, context: other_admin_ctx).exists?(notifiable: res.ledger)
+    end
+
+    # Subsequent reserve in same month does NOT duplicate notifications
+    assert_no_difference "Notification.count" do
+      res2 = Ai::SpendLedger.reserve_single!(
+        school: @guam_school, feature_key: "grading", reserved_microdollars: 10_000, prompt_version: "v1", now: now + 10
+      )
+      assert res2.ok?
+    end
+
+    # Month rollover inside authorize_transport! emits notification once for the new month
+    before_midnight = Time.utc(2026, 12, 31, 13, 59, 50)
+    after_midnight = Time.utc(2026, 12, 31, 14, 0, 10)
+    set_budget_limit = AiFeatureBudget.find_by!(school: @guam_school, feature_key: "grading")
+    set_budget_limit.update!(monthly_limit_microdollars: 200_000)
+    # Give owner an active admin membership too to verify deduplication by user_id
+    @guam_school.school_memberships.create!(user: @owner, role: :admin, state: :active)
+
+    dec_reserve = Ai::SpendLedger.reserve_single!(
+      school: @guam_school, feature_key: "grading", reserved_microdollars: 100_000, prompt_version: "v1", now: before_midnight
+    )
+    assert dec_reserve.ok?
+    jan_ledger = AiSpendLedger.create!(
+      school: @guam_school, feature_key: "grading", billing_month: "2027-01",
+      settled_microdollars: 70_000, held_microdollars: 0
+    )
+
+    assert_difference "Notification.count", 2 do
+      auth = Ai::SpendLedger.authorize_transport!(claim: dec_reserve.claim, school: @guam_school, now: after_midnight)
+      assert auth.ok?
+    end
+    jan_notices = Notification.where(notifiable: jan_ledger).order(:user_id).to_a
+    assert_equal [ @owner.id, @school_admin.id ].sort, jan_notices.map(&:user_id)
+    assert_equal [ @guam_school.id, @guam_school.id ], jan_notices.map(&:school_id)
+    assert_not_nil jan_ledger.reload.warning_emitted_at
+
+    # Resilient to pre-existing Notification unique index conflict inside reservation transaction
+    feb_ledger = AiSpendLedger.create!(
+      school: @guam_school, feature_key: "grading", billing_month: "2027-02",
+      settled_microdollars: 150_000, held_microdollars: 0
+    )
+    Notification.create!(
+      user: @owner, notifiable: feb_ledger, school_id: @guam_school.id,
+      notification_type: :system, title: "Preexisting", path: "/admin/settings"
+    )
+    feb_now = Time.utc(2027, 2, 10, 5, 0, 0)
+    assert_difference "Notification.count", 1 do
+      feb_res = Ai::SpendLedger.reserve_single!(
+        school: @guam_school, feature_key: "grading", reserved_microdollars: 20_000, prompt_version: "v1", now: feb_now
+      )
+      assert feb_res.ok?
+      assert_equal 20_000, feb_ledger.reload.held_microdollars
+    end
+  end
+
+  test "AiAuditEvent accepts all seven study_helper audit event types in model and DB CHECK constraint" do
+    helper_event_types = %w[
+      readiness_set
+      readiness_cleared
+      ladder_reset
+      conversation_read
+      review_marked
+      worrying_alert_sent
+      test_cohort_set
+    ]
+    now = Time.utc(2026, 12, 10, 12, 0, 0)
+
+    helper_event_types.each do |event_type|
+      event = AiAuditEvent.create!(
+        school: @guam_school,
+        feature_key: "study_helper",
+        event_type: event_type,
+        payload_meta: { "kind" => event_type },
+        expires_at: now + AiAuditEvent::DEFAULT_RETENTION,
+        created_at: now
+      )
+      assert_equal event_type, event.event_type
+    end
   end
 
   private

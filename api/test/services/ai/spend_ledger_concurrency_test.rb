@@ -30,6 +30,8 @@ class Ai::SpendLedgerConcurrencyTest < ActiveSupport::TestCase
   teardown do
     finish_test_threads(@threads)
     if @school
+      ledger_ids = AiSpendLedger.where(school_id: @school.id).select(:id)
+      Notification.where(notifiable_type: "AiSpendLedger", notifiable_id: ledger_ids).delete_all
       AiAuditEvent.where(school_id: @school.id).delete_all
       AiDispatchClaim.where(school_id: @school.id).delete_all
       AiSpendLedger.where(school_id: @school.id).delete_all

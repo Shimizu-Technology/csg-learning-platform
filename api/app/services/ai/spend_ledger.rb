@@ -6,6 +6,12 @@ module Ai
   # session advisory locks).
   class SpendLedger
     DEFAULT_DEDUPE_GRACE_SECONDS = 15
+    UUID_FORMAT = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
+    BUDGET_WARNING_PATH = "/admin/settings".freeze
+    FEATURE_LABELS = {
+      "grading" => "AI grading assistant",
+      "study_helper" => "AI study helper"
+    }.freeze
 
     Result = Data.define(:ok, :status, :claim, :claims, :ledger, :resets_at) do
       def ok? = ok == true
@@ -34,7 +40,7 @@ module Ai
                           price_schedule_version: Ai::Pricing::CURRENT_VERSION,
                           requester_user: nil, subject_user: nil, cohort: nil,
                           dedupe_key: nil, dedupe_ttl: nil, fingerprint: nil,
-                          school_context: nil, now: Time.current)
+                          turn_envelope_id: nil, school_context: nil, now: Time.current)
         result = reserve_turn_envelope!(
           school: school,
           feature_key: feature_key,
@@ -49,6 +55,7 @@ module Ai
           dedupe_key: dedupe_key,
           dedupe_ttl: dedupe_ttl,
           fingerprint: fingerprint,
+          turn_envelope_id: turn_envelope_id,
           school_context: school_context,
           now: now
         )
@@ -67,7 +74,7 @@ module Ai
                                  price_schedule_version: Ai::Pricing::CURRENT_VERSION,
                                  requester_user: nil, subject_user: nil, cohort: nil,
                                  dedupe_key: nil, dedupe_ttl: nil, fingerprint: nil,
-                                 school_context: nil, now: Time.current)
+                                 turn_envelope_id: nil, school_context: nil, now: Time.current)
         precheck = validate_scope_and_feature(school: school, feature_key: feature_key, school_context: school_context)
         return precheck if precheck
 
@@ -84,6 +91,9 @@ module Ai
           default_price_schedule_version: price_schedule_version
         )
         return denied(:invalid_allocations) unless normalized_allocations
+
+        resolved_turn_envelope_id = resolve_turn_envelope_id(turn_envelope_id)
+        return denied(:invalid_turn_envelope_id) unless resolved_turn_envelope_id
 
         # Fail closed on missing/unverified pricing schedule before any ledger mutation.
         begin
@@ -115,7 +125,6 @@ module Ai
         total_reserve = normalized_allocations.sum { |alloc| alloc[:reserved_microdollars] }
         ttl_seconds = dedupe_ttl || (Ai::AnthropicClient.provider_timeout_seconds + DEFAULT_DEDUPE_GRACE_SECONDS)
         dedupe_expires_at = now + ttl_seconds
-        turn_envelope_id = SecureRandom.uuid
 
         AiSpendLedger.transaction do
           # Re-verify approval & budget inside the reservation transaction.
@@ -125,6 +134,10 @@ module Ai
 
           current_budget = AiFeatureBudget.for_school_feature(school.id, normalized_feature).first
           return denied(:missing_budget) unless current_budget
+
+          if !turn_envelope_id.nil? && AiDispatchClaim.exists?(turn_envelope_id: resolved_turn_envelope_id)
+            return denied(:duplicate_turn_envelope)
+          end
 
           ledger = upsert_and_lock_ledger!(
             school_id: school.id,
@@ -153,7 +166,7 @@ module Ai
             AiDispatchClaim.create!(
               school_id: school.id,
               feature_key: normalized_feature,
-              turn_envelope_id: turn_envelope_id,
+              turn_envelope_id: resolved_turn_envelope_id,
               allocation_index: allocation_index,
               claim_token: SecureRandom.uuid,
               billing_month: billing_month,
@@ -183,15 +196,23 @@ module Ai
           )
         end
       rescue ActiveRecord::RecordNotUnique => error
-        raise unless active_dedupe_conflict?(error)
+        if active_dedupe_conflict?(error)
+          existing = find_active_dedupe_claim(
+            school: school,
+            feature_key: normalized_feature,
+            dedupe_key: dedupe_key,
+            now: now
+          )
+          Result.new(ok: false, status: :duplicate_in_flight, claim: existing, claims: [], ledger: nil, resets_at: nil)
+        elsif turn_envelope_conflict?(error)
+          denied(:duplicate_turn_envelope)
+        else
+          raise
+        end
+      rescue ActiveRecord::RecordInvalid => error
+        raise unless duplicate_turn_envelope_validation_error?(error)
 
-        existing = find_active_dedupe_claim(
-          school: school,
-          feature_key: normalized_feature,
-          dedupe_key: dedupe_key,
-          now: now
-        )
-        Result.new(ok: false, status: :duplicate_in_flight, claim: existing, claims: [], ledger: nil, resets_at: nil)
+        denied(:duplicate_turn_envelope)
       end
 
       # Short DB admission transaction immediately before HTTP transport.
@@ -430,6 +451,61 @@ module Ai
         end
       end
 
+      # Shared stale-claim sweep used by both inline dedupe rollover and
+      # Ai::RetentionPurger.
+      # - Past-expiry `reserved` claims were provably never handed to HTTP
+      #   transport (authorize_transport! commits `dispatched` before network
+      #   send), so they transition to `released_unsent` and release their hold
+      #   in strict claim -> ledger lock order.
+      # - Past-expiry `dispatched` claims may have reached the provider, so they
+      #   transition to `ambiguous_hold` while preserving full held_microdollars.
+      def sweep_expired_claim!(claim, now: Time.current, reason: "expired")
+        return nil unless claim
+
+        claim_id = claim.is_a?(AiDispatchClaim) ? claim.id : claim
+        return nil unless claim_id
+
+        AiDispatchClaim.transaction do
+          locked = AiDispatchClaim.where(id: claim_id).lock("FOR UPDATE SKIP LOCKED").first
+          return nil unless locked
+          return nil unless locked.reserved? || locked.dispatched?
+          return nil if locked.dedupe_expires_at.nil? || locked.dedupe_expires_at > now
+
+          previous_status = locked.status
+          if locked.reserved?
+            release_claim_hold!(claim: locked, now: now)
+            outcome = "released_unsent"
+          else
+            # Dispatched claim may have reached the provider; preserve full
+            # reserved_microdollars in ai_spend_ledgers.held_microdollars.
+            locked.update!(status: "ambiguous_hold", dedupe_key: nil, updated_at: now)
+            outcome = "ambiguous_hold"
+          end
+
+          AiAuditEvent.create!(
+            school_id: locked.school_id,
+            feature_key: locked.feature_key,
+            event_type: "stale_claim_swept",
+            actor_user_id: nil,
+            subject_user_id: locked.subject_user_id,
+            cohort_id: locked.cohort_id,
+            payload_meta: {
+              "claim_id" => locked.id,
+              "claim_token" => locked.claim_token,
+              "billing_month" => locked.billing_month,
+              "previous_status" => previous_status,
+              "outcome" => outcome,
+              "reason" => reason.to_s,
+              "reserved_microdollars" => locked.reserved_microdollars
+            },
+            expires_at: now + AiAuditEvent::DEFAULT_RETENTION,
+            created_at: now
+          )
+
+          locked
+        end
+      end
+
       private
 
       def validate_scope_and_feature(school:, feature_key:, school_context:)
@@ -482,8 +558,9 @@ module Ai
       end
 
       # Non-expired active dedupe returns :duplicate_in_flight.
-      # Expired active dedupe (dedupe_expires_at <= now) is swept to ambiguous_hold
-      # (keeping its full held_microdollars), dedupe_key nulled, audited as
+      # Expired active dedupe (dedupe_expires_at <= now) is swept through the
+      # shared helper (reserved -> released_unsent releasing hold; dispatched ->
+      # ambiguous_hold keeping full hold), dedupe_key nulled, audited as
       # stale_claim_swept, and the fresh explicit retry proceeds.
       def handle_existing_dedupe!(school:, feature_key:, dedupe_key:, now:)
         existing = AiDispatchClaim.for_school_feature(school.id, feature_key)
@@ -495,36 +572,7 @@ module Ai
           return Result.new(ok: false, status: :duplicate_in_flight, claim: existing, claims: [], ledger: nil, resets_at: nil)
         end
 
-        AiDispatchClaim.transaction do
-          locked = AiDispatchClaim.for_school_feature(school.id, feature_key)
-            .active
-            .where(id: existing.id)
-            .where("dedupe_expires_at IS NOT NULL AND dedupe_expires_at <= ?", now)
-            .lock("FOR UPDATE SKIP LOCKED")
-            .first
-          next unless locked
-
-          previous_status = locked.status
-          locked.update!(status: "ambiguous_hold", dedupe_key: nil, updated_at: now)
-          AiAuditEvent.create!(
-            school_id: locked.school_id,
-            feature_key: locked.feature_key,
-            event_type: "stale_claim_swept",
-            actor_user_id: nil,
-            subject_user_id: locked.subject_user_id,
-            cohort_id: locked.cohort_id,
-            payload_meta: {
-              "claim_id" => locked.id,
-              "claim_token" => locked.claim_token,
-              "billing_month" => locked.billing_month,
-              "previous_status" => previous_status,
-              "reserved_microdollars" => locked.reserved_microdollars
-            },
-            expires_at: now + AiAuditEvent::DEFAULT_RETENTION,
-            created_at: now
-          )
-        end
-
+        sweep_expired_claim!(existing, now: now, reason: "dedupe_rollover")
         nil
       end
 
@@ -642,6 +690,69 @@ module Ai
           expires_at: now + AiAuditEvent::DEFAULT_RETENTION,
           created_at: now
         )
+        notify_budget_warning_recipients!(ledger: ledger, budget: budget, now: now)
+      end
+
+      def notify_budget_warning_recipients!(ledger:, budget:, now:)
+        recipient_ids = budget_warning_recipient_ids(school_id: ledger.school_id)
+        return if recipient_ids.empty?
+
+        member_user_ids = SchoolMembership.where(school_id: ledger.school_id, user_id: recipient_ids).pluck(:user_id).to_set
+        feature_label = FEATURE_LABELS.fetch(ledger.feature_key, ledger.feature_key)
+        threshold_pct = format_threshold_percentage(budget.warning_threshold_bps)
+        title = "#{feature_label} reached #{threshold_pct}% of monthly budget"
+        body = "#{feature_label} usage for #{ledger.billing_month} has reached the #{threshold_pct}% monthly budget warning threshold."
+
+        recipient_ids.each do |user_id|
+          notification_school_id = member_user_ids.include?(user_id) ? ledger.school_id : nil
+          Notification.transaction(requires_new: true) do
+            Notification.create!(
+              user_id: user_id,
+              notifiable: ledger,
+              school_id: notification_school_id,
+              notification_type: :system,
+              title: title,
+              body: body,
+              path: BUDGET_WARNING_PATH,
+              created_at: now,
+              updated_at: now
+            )
+          end
+        rescue ActiveRecord::RecordNotUnique
+          next
+        end
+      end
+
+      def budget_warning_recipient_ids(school_id:)
+        ids = SchoolMembership.active
+          .where(school_id: school_id, role: "admin")
+          .joins(:user)
+          .merge(User.not_archived)
+          .pluck(:user_id)
+
+        if !SchoolContext.enabled? && school_id == School::CSG_ID
+          ids.concat(LegacyCsgMembership.staff_recipients(User.not_archived, roles: :admin).pluck(:id))
+        end
+
+        owner = PlatformOwner.user
+        ids << owner.id if owner && !owner.archived?
+
+        ids.compact.uniq.sort
+      end
+
+      def format_threshold_percentage(bps)
+        if (bps % 100).zero?
+          (bps / 100).to_s
+        else
+          format("%.2f", bps / 100.0).sub(/0+\z/, "").sub(/\.\z/, "")
+        end
+      end
+
+      def resolve_turn_envelope_id(turn_envelope_id)
+        return SecureRandom.uuid if turn_envelope_id.nil?
+        return nil unless turn_envelope_id.is_a?(String) && UUID_FORMAT.match?(turn_envelope_id)
+
+        turn_envelope_id.downcase
       end
 
       def decrement_held!(ledger, amount)
@@ -663,11 +774,23 @@ module Ai
         [ input, output, cw, cr ].all? { |value| value.is_a?(Integer) && value >= 0 }
       end
 
-      def active_dedupe_conflict?(error)
+      def unique_constraint_name(error)
         pg_error = error.cause
-        constraint = pg_error.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) if pg_error.is_a?(PG::UniqueViolation)
-        constraint == "idx_ai_dispatch_claims_active_dedupe" ||
+        pg_error.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) if pg_error.is_a?(PG::UniqueViolation)
+      end
+
+      def active_dedupe_conflict?(error)
+        unique_constraint_name(error) == "idx_ai_dispatch_claims_active_dedupe" ||
           error.message.include?("idx_ai_dispatch_claims_active_dedupe")
+      end
+
+      def turn_envelope_conflict?(error)
+        unique_constraint_name(error) == "idx_ai_dispatch_claims_envelope_allocation" ||
+          error.message.include?("idx_ai_dispatch_claims_envelope_allocation")
+      end
+
+      def duplicate_turn_envelope_validation_error?(error)
+        error.record.is_a?(AiDispatchClaim) && error.record.errors.of_kind?(:allocation_index, :taken)
       end
 
       def denied(status)

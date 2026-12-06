@@ -34,14 +34,16 @@ class Ai::RetentionPurgerTest < ActiveSupport::TestCase
     )
 
     Ai::RetentionPurger.reset_content_purgers!
+    Ai::RetentionPurger.reset_metadata_purgers!
   end
 
   teardown do
     Ai::RetentionPurger.reset_content_purgers!
+    Ai::RetentionPurger.reset_metadata_purgers!
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
-  test "sweeps expired reserved and dispatched claims to ambiguous_hold preserving held_microdollars and clearing dedupe_key" do
+  test "sweeps expired reserved claims to released_unsent and expired dispatched claims to ambiguous_hold clearing dedupe_key" do
     t0 = Time.utc(2026, 12, 6, 10, 0, 0)
 
     r1 = Ai::SpendLedger.reserve_single!(
@@ -97,8 +99,8 @@ class Ai::RetentionPurgerTest < ActiveSupport::TestCase
     counts = Ai::RetentionPurger.new.call(now: t0 + 60, batch_size: 1)
     assert_equal 2, counts[:stale_claims_swept]
 
-    # Both stale claims moved to ambiguous_hold with dedupe_key cleared.
-    assert_equal "ambiguous_hold", r1.claim.reload.status
+    # Expired reserved claim releases hold -> released_unsent; expired dispatched -> ambiguous_hold.
+    assert_equal "released_unsent", r1.claim.reload.status
     assert_nil r1.claim.dedupe_key
     assert_equal "ambiguous_hold", r2.claim.reload.status
     assert_nil r2.claim.dedupe_key
@@ -107,14 +109,26 @@ class Ai::RetentionPurgerTest < ActiveSupport::TestCase
     assert_equal "reserved", r3.claim.reload.status
     assert_equal "fresh-reserved", r3.claim.dedupe_key
 
-    # Ledger held_microdollars is completely preserved (no funds released on ambiguous crash).
-    assert_equal 90_000, ledger.reload.held_microdollars
+    # Ledger releases the expired reserved claim (30,000) while preserving dispatched (40,000) + fresh (20,000) = 60,000.
+    assert_equal 60_000, ledger.reload.held_microdollars
 
-    # Audit events recorded for both swept claims.
+    # Audit events recorded for both swept claims with outcome and reason.
     sweeps = AiAuditEvent.where(school_id: @csg.id, feature_key: "grading", event_type: "stale_claim_swept").order(:id).to_a
     assert_equal 2, sweeps.size
     assert_equal %w[reserved dispatched], sweeps.map { |e| e.payload_meta["previous_status"] }
+    assert_equal %w[released_unsent ambiguous_hold], sweeps.map { |e| e.payload_meta["outcome"] }
+    assert_equal %w[retention_purge retention_purge], sweeps.map { |e| e.payload_meta["reason"] }
     assert_equal [ 30_000, 40_000 ], sweeps.map { |e| e.payload_meta["reserved_microdollars"] }
+
+    # Both swept dedupe_keys are now unblocked for explicit retry.
+    assert Ai::SpendLedger.reserve_single!(
+      school: @csg, feature_key: "grading", reserved_microdollars: 10_000,
+      prompt_version: "v1", dedupe_key: "stale-reserved", dedupe_ttl: 300, now: t0 + 61
+    ).ok?
+    assert Ai::SpendLedger.reserve_single!(
+      school: @csg, feature_key: "grading", reserved_microdollars: 10_000,
+      prompt_version: "v1", dedupe_key: "stale-dispatched", dedupe_ttl: 300, now: t0 + 61
+    ).ok?
 
     # Second run at the same time is idempotent.
     second = Ai::RetentionPurger.new.call(now: t0 + 60)
@@ -224,6 +238,51 @@ class Ai::RetentionPurgerTest < ActiveSupport::TestCase
 
     Ai::RetentionPurger.unregister_content_purger("grading")
     assert_not Ai::RetentionPurger.has_retained_content?(school_id: @csg.id, feature_key: "grading", now: t0)
+  end
+
+  test "invokes registered feature metadata purgers in step 4 after content purgers, reports metrics, and supports unregister and idempotency" do
+    t0 = Time.utc(2026, 12, 6, 12, 0, 0)
+    order = []
+    remaining_metadata = 4
+
+    Ai::RetentionPurger.register_content_purger("study_helper") do |feature_key:, now:, batch_size:|
+      order << [ :content, feature_key, now, batch_size ]
+      2
+    end
+
+    Ai::RetentionPurger.register_metadata_purger("study_helper") do |feature_key:, now:, batch_size:|
+      order << [ :metadata, feature_key, now, batch_size ]
+      purged = remaining_metadata
+      remaining_metadata = 0
+      { deleted: purged }
+    end
+
+    Ai::RetentionPurger.register_metadata_purger("grading", ->(now:) {
+      order << [ :metadata, "grading", now, nil ]
+      1
+    })
+
+    metrics = {}
+    counts = Ai::RetentionPurger.new.call(now: t0, metrics: metrics, batch_size: 25)
+    assert_equal 2, counts[:feature_content_purged]
+    assert_equal 5, counts[:feature_metadata_purged]
+    assert_equal 5, metrics[:feature_metadata_purged]
+    assert_equal 7, metrics[:claimed]
+    assert_equal [
+      [ :content, "study_helper", t0, 25 ],
+      [ :metadata, "grading", t0, nil ],
+      [ :metadata, "study_helper", t0, 25 ]
+    ], order
+
+    # Second run is idempotent for exhausted study_helper metadata purger
+    Ai::RetentionPurger.unregister_metadata_purger("grading")
+    rerun_metrics = {}
+    rerun = Ai::RetentionPurger.new.call(now: t0, metrics: rerun_metrics, batch_size: 25)
+    assert_equal 0, rerun[:feature_metadata_purged]
+    assert_equal 2, rerun_metrics[:claimed]
+
+    Ai::RetentionPurger.reset_metadata_purgers!
+    assert_empty Ai::RetentionPurger.registered_metadata_purgers
   end
 
   test "deletes expired audit events without touching active learner exclusions, deletes expired finalized claims, and scrubs expired unsettled claims while keeping held_microdollars" do

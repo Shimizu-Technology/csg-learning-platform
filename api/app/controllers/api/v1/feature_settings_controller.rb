@@ -123,6 +123,8 @@ module Api
         render json: result
       rescue RolloutRestricted
         render_forbidden("Not available for schools yet.", code: "feature_rollout_restricted")
+      rescue Ai::CohortOptInGate::RejectedError => e
+        render json: { error: e.message, reasons: e.reasons, blocks: e.blocks }, status: :unprocessable_entity
       rescue ArgumentError, ActiveRecord::RecordInvalid => e
         render json: { error: e.message }, status: :unprocessable_entity
       end
@@ -171,7 +173,7 @@ module Api
 
       def validate_ai_cohort_opt_in!(features, before:, context:)
         Ai::Features::SWITCH_KEYS.each do |feature_key, switch_key|
-          next unless features[switch_key] == true
+          next unless features[switch_key] == true && before[:overrides][switch_key] != true
 
           unless context
             raise ArgumentError, "AI features require an active school context."
@@ -179,7 +181,12 @@ module Api
           unless before[:defaults][switch_key] == true
             raise ArgumentError, "Turn on #{switch_key} for the school before opting a cohort in."
           end
-          Ai::CohortOptInGate.validate!(feature_key: feature_key, cohort: cohort, school_id: context.school_id)
+          Ai::CohortOptInGate.validate!(
+            feature_key: feature_key,
+            cohort: cohort,
+            school_id: context.school_id,
+            actor: current_user
+          )
         end
       end
 

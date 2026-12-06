@@ -70,58 +70,49 @@ module Ai
         end
       end
 
-      # Atomically checks and increments all four grading limits in one
-      # transaction so a denial on any limit rolls back all four increments.
-      def check_and_increment_grading!(school:, actor_key:, attempt_key:, now: Time.current, limits: GRADING_LIMITS)
+      # Atomically checks and increments an arbitrary list of throttle buckets in
+      # one transaction using deterministic lock order to prevent deadlocks. If
+      # any bucket lacks headroom, the transaction rolls back with zero
+      # increments and returns a throttled result naming the limiting scope_type.
+      def check_and_increment_all!(school:, feature_key:, checks:, now: Time.current)
+        return denied(:unknown_feature) unless Ai::Features.valid?(feature_key)
         return denied(:missing_school) unless school&.persisted?
+        return denied(:invalid_checks) unless checks.is_a?(Array) && checks.any?
 
-        minute_start = now.utc.beginning_of_minute
-        minute_window = minute_start.strftime("%Y%m%d%H%M")
-        minute_expires = minute_start + 2.minutes
+        normalized_checks = []
+        checks.each do |raw|
+          return denied(:invalid_checks) unless raw.is_a?(Hash)
 
-        local_now = now.in_time_zone(school.time_zone)
-        day_window = local_now.strftime("%Y-%m-%d")
-        day_expires = local_now.end_of_day + 1.second
+          scope_type = (raw.key?(:scope_type) ? raw[:scope_type] : raw["scope_type"]).to_s
+          scope_key = (raw.key?(:scope_key) ? raw[:scope_key] : raw["scope_key"]).to_s
+          window_key = (raw.key?(:window_key) ? raw[:window_key] : raw["window_key"]).to_s
+          limit = raw.key?(:limit) ? raw[:limit] : raw["limit"]
+          expires_at = raw.key?(:expires_at) ? raw[:expires_at] : raw["expires_at"]
 
-        checks = [
-          {
-            scope_type: "actor_day",
-            scope_key: actor_key.to_s,
-            window_key: day_window,
-            limit: limits.fetch(:actor_day),
-            expires_at: day_expires
-          },
-          {
-            scope_type: "actor_minute",
-            scope_key: actor_key.to_s,
-            window_key: minute_window,
-            limit: limits.fetch(:actor_minute),
-            expires_at: minute_expires
-          },
-          {
-            scope_type: "attempt_dispatch",
-            scope_key: attempt_key.to_s,
-            window_key: "lifetime",
-            limit: limits.fetch(:attempt_dispatch),
-            expires_at: now + ATTEMPT_WINDOW_TTL
-          },
-          {
-            scope_type: "school_minute",
-            scope_key: "school:#{school.id}",
-            window_key: minute_window,
-            limit: limits.fetch(:school_minute),
-            expires_at: minute_expires
+          return denied(:invalid_scope_type) unless AiThrottleBucket::SCOPE_TYPES.include?(scope_type)
+          return denied(:invalid_limit) unless limit.is_a?(Integer) && limit.positive?
+          return denied(:invalid_checks) if scope_key.empty? || window_key.empty? || !expires_at.respond_to?(:to_time)
+
+          normalized_checks << {
+            scope_type: scope_type,
+            scope_key: scope_key,
+            window_key: window_key,
+            limit: limit,
+            expires_at: expires_at
           }
-        ].sort_by { |c| [ c[:scope_type], c[:scope_key], c[:window_key] ] }
+        end
+
+        sorted_checks = normalized_checks.sort_by { |c| [ c[:scope_type], c[:scope_key], c[:window_key] ] }
+        normalized_feature = feature_key.to_s
 
         outcome = nil
-        AiThrottleBucket.transaction do
-          buckets = checks.map do |spec|
+        AiThrottleBucket.transaction(requires_new: true) do
+          buckets = sorted_checks.map do |spec|
             [
               spec,
               upsert_and_lock_bucket!(
                 school_id: school.id,
-                feature_key: "grading",
+                feature_key: normalized_feature,
                 scope_type: spec[:scope_type],
                 scope_key: spec[:scope_key],
                 window_key: spec[:window_key],
@@ -168,6 +159,53 @@ module Ai
           )
         end
         outcome
+      end
+
+      # Atomically checks and increments all four grading limits in one
+      # transaction so a denial on any limit rolls back all four increments.
+      def check_and_increment_grading!(school:, actor_key:, attempt_key:, now: Time.current, limits: GRADING_LIMITS)
+        return denied(:missing_school) unless school&.persisted?
+
+        minute_start = now.utc.beginning_of_minute
+        minute_window = minute_start.strftime("%Y%m%d%H%M")
+        minute_expires = minute_start + 2.minutes
+
+        local_now = now.in_time_zone(school.time_zone)
+        day_window = local_now.strftime("%Y-%m-%d")
+        day_expires = local_now.end_of_day + 1.second
+
+        checks = [
+          {
+            scope_type: "actor_day",
+            scope_key: actor_key.to_s,
+            window_key: day_window,
+            limit: limits.fetch(:actor_day),
+            expires_at: day_expires
+          },
+          {
+            scope_type: "actor_minute",
+            scope_key: actor_key.to_s,
+            window_key: minute_window,
+            limit: limits.fetch(:actor_minute),
+            expires_at: minute_expires
+          },
+          {
+            scope_type: "attempt_dispatch",
+            scope_key: attempt_key.to_s,
+            window_key: "lifetime",
+            limit: limits.fetch(:attempt_dispatch),
+            expires_at: now + ATTEMPT_WINDOW_TTL
+          },
+          {
+            scope_type: "school_minute",
+            scope_key: "school:#{school.id}",
+            window_key: minute_window,
+            limit: limits.fetch(:school_minute),
+            expires_at: minute_expires
+          }
+        ]
+
+        check_and_increment_all!(school: school, feature_key: "grading", checks: checks, now: now)
       end
 
       # Atomic count-on-success daily quota hold.

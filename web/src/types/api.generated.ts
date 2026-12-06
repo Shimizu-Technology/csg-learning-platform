@@ -13617,6 +13617,12 @@ export interface components {
              * @description Optional ISO-8601 timestamp when scheduled maintenance is expected to end.
              */
             ends_at?: string | null;
+            /** @description Included when a cohort opt-in precondition rejects an update. */
+            reasons?: string[];
+            /** @description Included when a cohort opt-in precondition returns structured blocking items. */
+            blocks?: {
+                [key: string]: unknown;
+            }[];
         };
         ApiValidationError: {
             errors: string[];

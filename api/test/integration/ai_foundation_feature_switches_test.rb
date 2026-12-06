@@ -275,6 +275,78 @@ class AiFoundationFeatureSwitchesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "cohort opt-in gate receives actor, renders structured 422 reasons/blocks, and runs only on off/nil -> true transition" do
+    create_active_approval(school: @csg, feature_key: "study_helper")
+    as_user(@owner, school: @csg) do
+      patch "/api/v1/feature_settings", headers: @headers,
+        params: { features: { ai_study_helper: true } }, as: :json
+      assert_response :success
+    end
+
+    # Structured rejection returns 422 with error, reasons, and blocks, and receives actor: current_user
+    observed_actors = []
+    gate_allow = false
+    Ai::CohortOptInGate.register("study_helper") do |cohort:, school_id:, actor:|
+      observed_actors << [ cohort.id, school_id, actor&.id ]
+      if gate_allow
+        { ok: true }
+      else
+        {
+          ok: false,
+          reasons: [ "Course readiness check has not passed" ],
+          blocks: [ { code: "readiness_not_passed", cohort_id: cohort.id } ]
+        }
+      end
+    end
+
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { ai_study_helper: true } }, as: :json
+      assert_response :unprocessable_entity
+      assert_equal "Course readiness check has not passed", response.parsed_body["error"]
+      assert_equal [ "Course readiness check has not passed" ], response.parsed_body["reasons"]
+      assert_equal [ { "code" => "readiness_not_passed", "cohort_id" => @csg_cohort.id } ], response.parsed_body["blocks"]
+    end
+    assert_equal [ [ @csg_cohort.id, @csg.id, @csg_admin.id ] ], observed_actors
+
+    # Allow opt-in -> nil -> true passes and persists
+    gate_allow = true
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { ai_study_helper: true } }, as: :json
+      assert_response :success
+      assert_equal true, response.parsed_body.dig("features", "ai_study_helper")
+      assert_equal true, response.parsed_body.dig("overrides", "ai_study_helper")
+    end
+    assert_equal 2, observed_actors.size
+
+    # Now make the gate fail again: unrelated cohort save resending unchanged ai_study_helper: true MUST NOT re-trigger the gate!
+    gate_allow = false
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { recordings: false, ai_study_helper: true } }, as: :json
+      assert_response :success
+      assert_equal true, response.parsed_body.dig("features", "ai_study_helper")
+      assert_equal false, response.parsed_body.dig("features", "recordings")
+    end
+    assert_equal 2, observed_actors.size
+
+    # Opt out (true -> false) then try to opt back in (false -> true) -> gate runs again and rejects!
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { ai_study_helper: false } }, as: :json
+      assert_response :success
+    end
+
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { ai_study_helper: true } }, as: :json
+      assert_response :unprocessable_entity
+      assert_equal [ "Course readiness check has not passed" ], response.parsed_body["reasons"]
+    end
+    assert_equal 3, observed_actors.size
+  end
+
   private
 
   def create_active_approval(school:, feature_key:)

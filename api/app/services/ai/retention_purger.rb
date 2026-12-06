@@ -3,15 +3,18 @@ module Ai
   # ScheduledTick::TASKS as `ai_retention_purge`.
   #
   # Ordered steps per run:
-  #   1. Crashed-claim dedupe sweep: lock stale reserved/dispatched claims past
-  #      dedupe_expires_at with FOR UPDATE SKIP LOCKED, move to ambiguous_hold
-  #      (preserving reserved_microdollars in ai_spend_ledgers.held_microdollars),
-  #      clear dedupe_key, and record stale_claim_swept audit events.
+  #   1. Crashed-claim dedupe sweep (via shared Ai::SpendLedger.sweep_expired_claim!):
+  #      lock stale reserved/dispatched claims past dedupe_expires_at with
+  #      FOR UPDATE SKIP LOCKED; move reserved -> released_unsent (releasing
+  #      held_microdollars in claim -> ledger lock order) and dispatched ->
+  #      ambiguous_hold (preserving full held_microdollars), clear dedupe_key,
+  #      and record stale_claim_swept audit events.
   #   2. Throttle cleanup: release/delete expired ai_throttle_holds (decrementing
   #      held_count on unexpired buckets under row lock) and delete expired
   #      ai_throttle_buckets.
   #   3. Feature content purge: invoke registered per-feature 90-day content purgers.
   #   4. Metadata purge & unsettled-hold scrubbing (<=12-month cap):
+  #      - Invoke registered per-feature metadata purgers.
   #      - Delete expired ai_audit_events (NEVER altering ai_learner_exclusions).
   #      - Delete expired finalized ai_dispatch_claims (settled/released_unsent/reconciled).
   #      - Retain expired unsettled ai_dispatch_claims (reserved/dispatched/ambiguous_hold)
@@ -24,6 +27,7 @@ module Ai
 
     @mutex = Mutex.new
     @content_purgers = {}
+    @metadata_purgers = {}
 
     class << self
       def register_content_purger(feature_key, callable = nil, retained_probe: nil, &block)
@@ -56,6 +60,36 @@ module Ai
       def registered_content_purgers
         @mutex.synchronize do
           @content_purgers.dup
+        end
+      end
+
+      def register_metadata_purger(feature_key, callable = nil, &block)
+        normalized = Ai::Features.normalize!(feature_key)
+        purger = callable || block
+        raise ArgumentError, "A callable or block is required to register a metadata purger" unless purger.respond_to?(:call)
+
+        @mutex.synchronize do
+          @metadata_purgers[normalized] = purger
+        end
+        purger
+      end
+
+      def unregister_metadata_purger(feature_key)
+        normalized = Ai::Features.normalize!(feature_key)
+        @mutex.synchronize do
+          @metadata_purgers.delete(normalized)
+        end
+      end
+
+      def reset_metadata_purgers!
+        @mutex.synchronize do
+          @metadata_purgers.clear
+        end
+      end
+
+      def registered_metadata_purgers
+        @mutex.synchronize do
+          @metadata_purgers.dup
         end
       end
 
@@ -129,6 +163,7 @@ module Ai
         throttle_holds_deleted: 0,
         throttle_buckets_deleted: 0,
         feature_content_purged: 0,
+        feature_metadata_purged: 0,
         audit_events_deleted: 0,
         finalized_claims_deleted: 0,
         unsettled_claims_scrubbed: 0
@@ -140,6 +175,7 @@ module Ai
       counts[:throttle_buckets_deleted] = deleted_buckets
 
       counts[:feature_content_purged] = purge_registered_feature_content!(now: now, batch_size: batch_size)
+      counts[:feature_metadata_purged] = purge_registered_feature_metadata!(now: now, batch_size: batch_size)
       counts[:audit_events_deleted] = delete_expired_audit_events!(now: now, batch_size: batch_size)
       counts[:finalized_claims_deleted] = delete_expired_finalized_claims!(now: now, batch_size: batch_size)
       counts[:unsettled_claims_scrubbed] = scrub_expired_unsettled_claims!(now: now, batch_size: batch_size)
@@ -150,6 +186,7 @@ module Ai
           counts[:throttle_holds_deleted] +
           counts[:throttle_buckets_deleted] +
           counts[:feature_content_purged] +
+          counts[:feature_metadata_purged] +
           counts[:audit_events_deleted] +
           counts[:finalized_claims_deleted] +
           counts[:unsettled_claims_scrubbed]
@@ -167,54 +204,20 @@ module Ai
       after_id = 0
 
       loop do
-        batch_count = 0
-        last_id = after_id
+        claims = AiDispatchClaim.stale_active(now: now)
+          .where("id > ?", after_id)
+          .order(:id)
+          .limit(batch_size)
+          .to_a
+        break if claims.empty?
 
-        AiDispatchClaim.transaction do
-          claims = AiDispatchClaim.stale_active(now: now)
-            .where("id > ?", after_id)
-            .order(:id)
-            .limit(batch_size)
-            .lock("FOR UPDATE SKIP LOCKED")
-            .to_a
-          break if claims.empty?
-
-          claims.each do |claim|
-            previous_status = claim.status
-            # Preserve full reserved_microdollars in ai_spend_ledgers.held_microdollars.
-            claim.update!(
-              status: "ambiguous_hold",
-              dedupe_key: nil,
-              updated_at: now
-            )
-
-            AiAuditEvent.create!(
-              school_id: claim.school_id,
-              feature_key: claim.feature_key,
-              event_type: "stale_claim_swept",
-              actor_user_id: nil,
-              subject_user_id: claim.subject_user_id,
-              cohort_id: claim.cohort_id,
-              payload_meta: {
-                "claim_id" => claim.id,
-                "claim_token" => claim.claim_token,
-                "billing_month" => claim.billing_month,
-                "previous_status" => previous_status,
-                "reserved_microdollars" => claim.reserved_microdollars
-              },
-              expires_at: now + AiAuditEvent::DEFAULT_RETENTION,
-              created_at: now
-            )
-
-            swept += 1
-            batch_count += 1
-            last_id = claim.id
-          end
+        claims.each do |claim|
+          swept += 1 if Ai::SpendLedger.sweep_expired_claim!(claim, now: now, reason: "retention_purge")
         end
 
-        break if batch_count < batch_size
+        break if claims.size < batch_size
 
-        after_id = last_id
+        after_id = claims.last.id
       end
 
       swept
@@ -323,6 +326,24 @@ module Ai
         entry = purgers.fetch(feature_key)
         result = self.class.invoke_callable(
           entry.purger,
+          feature_key: feature_key,
+          now: now,
+          batch_size: batch_size
+        )
+        purged_total += extract_purged_count(result)
+      end
+
+      purged_total
+    end
+
+    def purge_registered_feature_metadata!(now:, batch_size:)
+      purged_total = 0
+      purgers = self.class.registered_metadata_purgers
+
+      purgers.keys.sort.each do |feature_key|
+        purger = purgers.fetch(feature_key)
+        result = self.class.invoke_callable(
+          purger,
           feature_key: feature_key,
           now: now,
           batch_size: batch_size

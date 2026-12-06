@@ -10,6 +10,13 @@ class AiAuditEvent < ApplicationRecord
     exclusion_cleared
     operator_purge
     config_updated
+    readiness_set
+    readiness_cleared
+    ladder_reset
+    conversation_read
+    review_marked
+    worrying_alert_sent
+    test_cohort_set
   ].freeze
   DEFAULT_RETENTION = 12.months
 
