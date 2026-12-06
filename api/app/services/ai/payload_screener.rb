@@ -1,3 +1,5 @@
+require "strscan"
+
 module Ai
   # Feature-neutral deterministic payload screener.
   # Redacts URLs, credentials/secrets, emails, raw IDs, handles, and safe
@@ -32,7 +34,15 @@ module Ai
 
     COMPLETE_PEM_REGEX = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/
     UNCLOSED_PEM_SECRET_HEADER_REGEX = /-----BEGIN [A-Z0-9 ]*(?:PRIVATE|SECRET|RSA|DSA|EC|OPENSSH|PGP)[^-\r\n]*-----/
-    PRIVATE_JWK_REGEX = /"kty"\s*:\s*"(?:RSA|EC|OKP)"[\s\S]{0,4000}"d"\s*:\s*"[A-Za-z0-9_\-]{12,}"/
+    JWK_KTY_REGEX = /"kty"\s*:\s*"(?:RSA|EC|OKP)"/i
+    JWK_PRIVATE_FIELD_REGEX = /"(?:d|p|q|dp|dq|qi)"\s*:\s*"[A-Za-z0-9_-]{10,}"/i
+    JWK_KTY_VALUE_REGEX = /\A(?:RSA|EC|OKP)\z/i
+    JWK_PRIVATE_KEY_NAME_REGEX = /\A(?:d|p|q|dp|dq|qi)\z/i
+    JWK_PRIVATE_VALUE_REGEX = /\A[A-Za-z0-9_-]{10,}\z/
+    JSON_STRING_REGEX = /"(?:[^"\\\r\n]++|\\[^\r\n])*+"/
+    PRIVATE_JWK_MAX_DEPTH = 64
+
+    SECRET_KEY_NAMES = "password|passwd|pwd|token|secret|api_key|apikey|access_token|refresh_token|client_secret|auth_token"
 
     SECRET_REGEXES = [
       COMPLETE_PEM_REGEX,
@@ -43,7 +53,7 @@ module Ai
       /\bAKIA[0-9A-Z]{16}\b/,
       /\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b/,
       /\bBearer\s+[A-Za-z0-9\-._~+\/]+=*/i,
-      /\b(?:password|passwd|pwd|token|secret|api_key|apikey|access_token|refresh_token|client_secret|auth_token)\s*[:=]\s*(?:"[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|[^\s,;'"`]{4,200})/i
+      /(?:"(?:#{SECRET_KEY_NAMES})"|'(?:#{SECRET_KEY_NAMES})'|\b(?:#{SECRET_KEY_NAMES}))\s*[:=]\s*(?:"[^"\r\n]{1,200}"|'[^'\r\n]{1,200}'|[^\s,;'"`]{4,200})/i
     ].freeze
 
     SCHEME_URL_REGEX = %r{\b(?:https?|ftp)://[^\s<>()\[\]"'`]+}i
@@ -173,13 +183,83 @@ module Ai
 
       # Remove complete PEM blocks before checking for truncated/unclosed PEM private key headers.
       without_complete_pem = utf8.gsub(COMPLETE_PEM_REGEX, "")
-      if without_complete_pem.match?(UNCLOSED_PEM_SECRET_HEADER_REGEX) || utf8.match?(PRIVATE_JWK_REGEX)
+      if without_complete_pem.match?(UNCLOSED_PEM_SECRET_HEADER_REGEX) || contains_private_jwk?(utf8)
         reasons << "unredactable_secret_structure"
       end
 
       reasons
     rescue Encoding::UndefinedConversionError, Encoding::InvalidByteSequenceError
       [ "invalid_utf8_encoding" ]
+    end
+
+    def contains_private_jwk?(text)
+      return false unless text.match?(JWK_KTY_REGEX) && text.match?(JWK_PRIVATE_FIELD_REGEX)
+
+      scanner = StringScanner.new(text)
+      stack = []
+
+      until scanner.eos?
+        if stack.empty?
+          break unless scanner.skip_until(/\{/)
+          return true if stack.length >= PRIVATE_JWK_MAX_DEPTH
+
+          stack << { has_kty: false, has_priv: false, last_key: nil, expect_value_for: nil }
+          next
+        end
+
+        scanner.skip(/\s+/)
+        break if scanner.eos?
+
+        top = stack.last
+        case scanner.peek(1)
+        when "{"
+          scanner.getch
+          return true if stack.length >= PRIVATE_JWK_MAX_DEPTH
+
+          top[:last_key] = nil
+          top[:expect_value_for] = nil
+          stack << { has_kty: false, has_priv: false, last_key: nil, expect_value_for: nil }
+        when "}"
+          scanner.getch
+          stack.pop
+          stack.last[:expect_value_for] = nil if stack.any?
+        when ":"
+          scanner.getch
+          if top[:last_key]
+            top[:expect_value_for] = top[:last_key]
+            top[:last_key] = nil
+          end
+        when ","
+          scanner.getch
+          top[:last_key] = nil
+          top[:expect_value_for] = nil
+        when '"'
+          matched = scanner.scan(JSON_STRING_REGEX)
+          # Fail closed when a string is unclosed on its line or malformed
+          # (e.g., odd quotes in code/prose or backslash before newline), since
+          # the pre-filter already proved both kty and private JWK fields exist.
+          return true unless matched
+
+          val = matched[1..-2]
+          if (key = top[:expect_value_for])
+            if key.casecmp?("kty") && val.match?(JWK_KTY_VALUE_REGEX)
+              top[:has_kty] = true
+            elsif key.match?(JWK_PRIVATE_KEY_NAME_REGEX) && val.match?(JWK_PRIVATE_VALUE_REGEX)
+              top[:has_priv] = true
+            end
+            top[:expect_value_for] = nil
+            return true if top[:has_kty] && top[:has_priv]
+          else
+            top[:last_key] = val
+          end
+        else
+          scanner.skip(/[^"{}:,\s]+/) || scanner.getch
+          top[:last_key] = nil
+          top[:expect_value_for] = nil
+        end
+      end
+
+      stack.any?
     end
 
     def redact_segment(segment_id, text)
@@ -313,14 +393,18 @@ module Ai
       accepted = []
       ordered.each do |span|
         if accepted.empty? || span[:start] >= accepted.last[:end]
-          accepted << span
-        elsif CATEGORY_PRIORITY.fetch(span[:category]) < CATEGORY_PRIORITY.fetch(accepted.last[:category]) &&
-              span[:end] > accepted.last[:end]
-          # Extend coverage if a higher-priority secret spans past a lower-priority overlap.
+          accepted << span.dup
+        else
+          prev = accepted.last
+          merged_category = if CATEGORY_PRIORITY.fetch(span[:category]) < CATEGORY_PRIORITY.fetch(prev[:category])
+            span[:category]
+          else
+            prev[:category]
+          end
           accepted[-1] = {
-            category: span[:category],
-            start: accepted.last[:start],
-            end: span[:end]
+            category: merged_category,
+            start: prev[:start],
+            end: [ prev[:end], span[:end] ].max
           }
         end
       end
