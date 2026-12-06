@@ -9,6 +9,14 @@ module CohortEmails
       (@learners ||= learners_by_user_id)[user_id]
     end
 
+    def awaiting_invitation?(user_id)
+      member = @memberships[user_id]
+      return false unless member&.student? && member.pending? && eligible_user?(user_id)
+
+      sent_at = member.current_invitation_sent_at
+      !sent_at || sent_at <= @now - User::INVITE_LINK_LIFETIME
+    end
+
     def for_entry(entry, learners, template:)
       rules = entry.fetch("rules")
       return [] unless rules.dig("audience", "students")

@@ -23,7 +23,7 @@ module CohortEmails
 
     def cutoff_at = @window.school_cutoff(@cutoff)
 
-    def timing(user:, learner:, joined_at:, epoch_approved_at:, catch_up:, pending: false)
+    def timing(user:, learner:, joined_at:, approved_at:, catch_up:, pending: false)
       cutoff = cutoff_at
       return if cutoff && [ @now, joined_at ].compact.max >= cutoff
 
@@ -33,7 +33,7 @@ module CohortEmails
       if target
         nominal = @window.plan(target:, cutoff: @cutoff, zone:)
         nominal_tick = nominal[:next_eligible_at]
-        ordinary = nominal_tick && nominal_tick >= epoch_approved_at && (!joined_at || joined_at < nominal_tick)
+        ordinary = nominal_tick && nominal_tick >= approved_at && (!joined_at || joined_at < nominal_tick)
         return unless ordinary || (catch_up && target_for_catch_up?)
 
         result = ordinary ? nominal : @window.plan(target:, cutoff: @cutoff, zone:, from: [ @now, joined_at ].compact.max)

@@ -33,9 +33,12 @@ module CohortEmails
         return { backlog_remaining: false, continuation: nil } unless school && Gate.new(school, setting).enabled?
 
         @activation = setting.cohort_email_activation_version
-        fixed_continuation = initial_pass(continuation.to_h.with_indifferent_access)
-        trigger_pass
-        { backlog_remaining: @backlog, continuation: fixed_continuation }
+        cursor = continuation.to_h.with_indifferent_access
+        fixed_continuation = initial_pass(cursor)
+        trigger_continuation = trigger_pass(cursor.fetch(:triggers, {}))
+        next_cursor = fixed_continuation || {}
+        next_cursor[:triggers] = trigger_continuation if trigger_continuation
+        { backlog_remaining: @backlog, continuation: next_cursor.presence }
       end
 
       private
@@ -102,7 +105,7 @@ module CohortEmails
         complete = page.size < ENROLLMENTS
         locked(cohort_id, revision_id:, user_ids: page.map(&:last)) do |cohort, revision, audience, users|
           rows = batch.order(:id).lock("FOR NO KEY UPDATE").to_a
-          epoch = epoch_approval_at(revision)
+          approvals = approval_times(revision, rows.map(&:message_snapshot))
           learners = page.filter_map do |enrollment_id, user_id|
             recipient = audience.learner(user_id)
             recipient if recipient&.enrollment&.id == enrollment_id
@@ -113,7 +116,8 @@ module CohortEmails
             next if row.schedule_revision_id != revision.id || row.resolved_separately?
 
             eligible = learners.select { |recipient| recipient.enrollment.id > row.initial_fanout_last_enrollment_id }
-            plan_learners(row, cohort, audience, users, eligible, epoch, captures:)
+            approved_at = approvals[approval_sequence(revision, row.message_snapshot)]
+            plan_learners(row, cohort, audience, users, eligible, approved_at, captures:) if approved_at
             row.update!(initial_fanout_last_enrollment_id: [ row.initial_fanout_last_enrollment_id, page.last&.first ].compact.max,
               initial_fanout_completed_at: complete ? @now : nil)
           end
@@ -131,8 +135,8 @@ module CohortEmails
           next unless row && row.schedule_revision_id == revision.id && !row.resolved_separately?
 
           policy = EnrollmentPolicy.new(row.message_snapshot, cohort:, now: @now)
-          epoch = epoch_approval_at(revision)
-          timing = policy.timing(user: nil, learner: false, joined_at: nil, epoch_approved_at: epoch, catch_up: false)
+          approved_at = approval_times(revision, [ row.message_snapshot ])[approval_sequence(revision, row.message_snapshot)]
+          timing = policy.timing(user: nil, learner: false, joined_at: nil, approved_at:, catch_up: false) if approved_at
           insert_deliveries(row, audience.staff(ids).map { |id| [ users.fetch(id), timing ] }) if timing
           if timing && ids.size == ENROLLMENTS
             @backlog = true
@@ -142,27 +146,33 @@ module CohortEmails
         end
       end
 
-      def trigger_pass
-        seen = []
+      def trigger_pass(cursor)
+        after = cursor.values_at(:capture_seq, :id)
+        revisit = cursor[:revisit] == true
         TRIGGER_PAGES.times do
-          if exhausted?
-            @backlog ||= pending.where.not(id: seen).exists?
-            break
-          end
+          break if exhausted?
 
-          page = pending.where.not(id: seen).order(:capture_seq, :id).limit(TRIGGERS).to_a
+          page = triggers_after(after).order(:capture_seq, :id).limit(TRIGGERS).to_a
           page.each do |trigger|
-            if exhausted?
-              @backlog = true
-              return
-            end
+            break if exhausted?
 
-            seen << trigger.id
-            plan_trigger(trigger)
+            revisit = true if plan_trigger(trigger)
+            after = [ trigger.capture_seq, trigger.id ]
           end
-          return if page.size < TRIGGERS
+          break if page.size < TRIGGERS
         end
-        @backlog ||= pending.where.not(id: seen).exists?
+
+        @backlog = true if revisit
+        return unless triggers_after(after).exists?
+
+        @backlog = true
+        { capture_seq: after.first, id: after.last, revisit: }
+      end
+
+      def triggers_after(after)
+        return pending unless after.all?
+
+        pending.where("(capture_seq, id) > (?, ?)", *after)
       end
 
       def plan_trigger(candidate)
@@ -172,42 +182,78 @@ module CohortEmails
           next unless trigger && trigger.capture_seq >= revision.epoch_first_approval_seq
 
           learner = audience.learner(trigger.recipient_user_id)
+          next if !learner && audience.awaiting_invitation?(trigger.recipient_user_id)
+
+          user = users[trigger.recipient_user_id]
           entries = PlanningEntries.new(cohort, revision, now: @now)
-          cursor = trigger.planned_through_entry_key if trigger.planned_revision == revision.revision
           applicable = learner ? entries.for_trigger(trigger) : []
+          if learner&.pending
+            # A sent invitation can qualify for dated mail now and for a welcome
+            # after acceptance. Existing deliveries are the pending pass's progress.
+            effects = pending_effects(applicable, entries, trigger, cohort, revision, audience, learner, user)
+            write_trigger_page(scope, trigger, entries, effects.first(ENTRIES), user) if effects.any?
+            next effects.size > ENTRIES
+          end
+
+          cursor = trigger.planned_through_entry_key if trigger.planned_revision == revision.revision
           applicable = applicable.drop_while { |entry| entry.fetch("sequence_entry_key") <= cursor } if cursor
           page = applicable.first(ENTRIES)
-          existing = entries.lock_existing(page, trigger:, mode: "FOR SHARE")
-          epoch = epoch_approval_at(revision)
-          effects = page.filter_map do |entry|
-            next unless audience.for_entry(entry, [ learner ], template: templates(page)[entry.fetch("template_version_id")]).any?
-
-            user = users.fetch(trigger.recipient_user_id)
-            timing = EnrollmentPolicy.new(entry, cohort:, now: @now).timing(user:, learner: true, joined_at: trigger.occurred_at,
-              epoch_approved_at: epoch, catch_up: true, pending: learner.pending)
-            next unless timing
-
-            row = entries.occurrence_for(entry, existing, trigger:)
-            [ row, user, timing ] if entries.live?(row)
-          end
-          locked_trigger = scope.lock("FOR NO KEY UPDATE").find_by(id: trigger.id)
-          raise ActiveRecord::Rollback unless locked_trigger
-
-          unless locked_trigger.attributes.slice("planned_revision", "planned_through_entry_key") ==
-            trigger.attributes.slice("planned_revision", "planned_through_entry_key")
-            @backlog = true
-            raise ActiveRecord::Rollback
-          end
-
-          effects.each { |row, user, timing| insert_deliveries(row, [ [ user, timing ] ]) }
+          effects = trigger_effects(page, trigger, cohort, revision, audience, learner, user)
           more = applicable.size > ENTRIES
-          locked_trigger.update!(planned: !more, planned_revision: revision.revision,
-            planned_through_entry_key: more ? page.last.fetch("sequence_entry_key") : nil)
-          @backlog = true if more
+          write_trigger_page(scope, trigger, entries, effects, user) do |locked_trigger|
+            locked_trigger.update!(planned: !more, planned_revision: revision.revision,
+              planned_through_entry_key: more ? page.last.fetch("sequence_entry_key") : nil)
+          end
+          more
         end
       end
 
-      def plan_learners(row, cohort, audience, users, learners, epoch, captures:)
+      def pending_effects(applicable, entries, trigger, cohort, revision, audience, learner, user)
+        fixed = applicable.select { |entry| entry["target_date"] }
+        return [] if fixed.empty?
+
+        missing = entries.without_delivery(fixed, user.id, recipient_keys(user))
+        trigger_effects(missing, trigger, cohort, revision, audience, learner, user, limit: ENTRIES + 1)
+      end
+
+      def trigger_effects(entries, trigger, cohort, revision, audience, learner, user, limit: ENTRIES)
+        approvals = approval_times(revision, entries)
+        versions = templates(entries)
+        entries.lazy.filter_map do |entry|
+          next unless audience.for_entry(entry, [ learner ], template: versions[entry.fetch("template_version_id")]).any?
+
+          sequence = approval_sequence(revision, entry)
+          approved_at = approvals[sequence]
+          next unless approved_at
+
+          timing = EnrollmentPolicy.new(entry, cohort:, now: @now).timing(user:, learner: true, joined_at: trigger.occurred_at,
+            approved_at:, catch_up: trigger.capture_seq >= sequence, pending: learner.pending)
+          [ entry, timing ] if timing
+        end.first(limit)
+      end
+
+      def write_trigger_page(scope, trigger, entries, effects, user)
+        page = effects.map(&:first)
+        existing = entries.lock_existing(page, trigger:, mode: "FOR SHARE")
+        deliveries = effects.filter_map do |entry, timing|
+          row = entries.occurrence_for(entry, existing, trigger:)
+          [ row, timing ] if entries.live?(row)
+        end
+
+        locked = scope.lock("FOR NO KEY UPDATE").find_by(id: trigger.id)
+        raise ActiveRecord::Rollback unless locked
+
+        progress = %w[planned_revision planned_through_entry_key]
+        unless locked.attributes.slice(*progress) == trigger.attributes.slice(*progress)
+          @backlog = true
+          raise ActiveRecord::Rollback
+        end
+
+        deliveries.each { |row, timing| insert_deliveries(row, [ [ user, timing ] ]) }
+        yield locked if block_given?
+      end
+
+      def plan_learners(row, cohort, audience, users, learners, approved_at, captures:)
         entry = row.message_snapshot
         selected = audience.for_entry(entry, learners, template: templates([ entry ]).fetch(row.template_version_id))
         policy = EnrollmentPolicy.new(entry, cohort:, now: @now)
@@ -215,19 +261,23 @@ module CohortEmails
           enrollment = recipient.enrollment
           user = users.fetch(enrollment.user_id)
           joined = captures[user.id] || enrollment.enrolled_at
-          timing = policy.timing(user:, learner: true, joined_at: joined, epoch_approved_at: epoch,
+          timing = policy.timing(user:, learner: true, joined_at: joined, approved_at:,
             catch_up: false, pending: recipient.pending)
           [ user, timing ] if timing
         end
         insert_deliveries(row, deliveries)
       end
 
+      def recipient_keys(user)
+        @key_ring ||= RecipientKey.from_env
+        @key_ring.all_for(school_id: @school_id, user_id: user.id)
+      end
+
       def insert_deliveries(occurrence, deliveries)
         return if deliveries.empty?
 
-        @key_ring ||= RecipientKey.from_env
         identity = { school_id: @school_id, occurrence_id: occurrence.id }
-        keys = deliveries.to_h { |user, _| [ user.id, @key_ring.all_for(school_id: @school_id, user_id: user.id) ] }
+        keys = deliveries.to_h { |user, _| [ user.id, recipient_keys(user) ] }
         scope = CohortEmailRecipientDelivery.where(identity)
         existing = scope.where(recipient_key: keys.values.flatten).or(scope.where(recipient_user_id: keys.keys))
           .pluck(:recipient_key, :recipient_user_id)
@@ -276,11 +326,19 @@ module CohortEmails
         @templates
       end
 
-      def epoch_approval_at(revision)
-        return revision.approved_at if revision.approval_seq == revision.epoch_first_approval_seq
+      def approval_sequence(revision, entry)
+        entry.fetch("first_approved_seq") { revision.epoch_first_approval_seq }
+      end
 
-        CohortEmailScheduleRevision.find_by!(school_id: @school_id, cohort_id: revision.cohort_id,
-          approval_seq: revision.epoch_first_approval_seq).approved_at
+      def approval_times(revision, entries)
+        sequences = entries.map { |entry| approval_sequence(revision, entry) }.uniq - [ revision.approval_seq ]
+        times = if sequences.empty?
+          {}
+        else
+          CohortEmailScheduleRevision.where(school_id: @school_id, cohort_id: revision.cohort_id,
+            activation_version: @activation, approval_seq: sequences).pluck(:approval_seq, :approved_at).to_h
+        end
+        times.merge(revision.approval_seq => revision.approved_at)
       end
 
       def exhausted?(seconds = MAX_SECONDS) = @monotonic.call - @started >= seconds || (@remaining && @remaining.call <= 0)
@@ -292,7 +350,12 @@ module CohortEmails
       end
 
       def pending
+        waiting = SchoolMembership.student.pending.where(
+          "school_memberships.school_id = cohort_email_trigger_events.school_id AND " \
+            "school_memberships.user_id = cohort_email_trigger_events.recipient_user_id"
+        ).where("invitation_sent_at IS NULL OR invitation_sent_at < updated_at OR invitation_sent_at <= ?", @now - User::INVITE_LINK_LIFETIME)
         CohortEmailTriggerEvent.pending.where(school_id: @school_id, kind: "first_enrollment")
+          .where("NOT EXISTS (?)", waiting.select(1))
           .where("EXISTS (?)", revisions.where("cohort_email_schedule_revisions.cohort_id = cohort_email_trigger_events.cohort_id")
             .where("cohort_email_trigger_events.capture_seq >= cohort_email_schedule_revisions.epoch_first_approval_seq").select(1))
       end

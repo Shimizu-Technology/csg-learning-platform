@@ -1,4 +1,5 @@
 require "test_helper"
+require "active_support/testing/constant_stubbing"
 require_relative "../../support/row_lock_race_helpers"
 
 module CohortEmails
@@ -6,6 +7,7 @@ module CohortEmails
     self.use_transactional_tests = false
     include NonTransactionalTestCleanup
     include RowLockRaceHelpers
+    include ActiveSupport::Testing::ConstantStubbing
 
     setup do
       @threads, @users = [], []
@@ -191,6 +193,108 @@ module CohortEmails
       assert deliveries.joins(:occurrence).exists?(recipient_user_id: before.id, cohort_email_occurrences: { sequence_entry_key: "too-far" })
     end
 
+    test "newly approved past dates catch up only for enrollments after that entry's approval" do
+      day = @now.to_date
+      first = approve([])
+      historic = learner
+      enroll(historic, at: @now - 2.days)
+      staff = learner
+      SchoolMembership.find_by!(school: @school, user: staff).update!(role: :admin)
+      before = learner
+      capture_locks(before) { |cohort, user| record(enroll(user), cohort, user) }
+
+      skip = fixed_entry("new-skip", date: day - 1, cutoff: day + 1, policy: "skip")
+      late = fixed_entry("new-catch-up", date: day - 1, cutoff: day + 1)
+      [ skip, late ].each { |entry| entry.fetch(:rules).fetch("audience")["staff"] = true }
+      approve([ skip, late ], previous: first, approved_at: @now)
+
+      after = learner
+      capture_locks(after) { |cohort, user| record(enroll(user), cohort, user) }
+      run_planner
+      assert_equal [ [ after.id, "new-catch-up" ] ],
+        deliveries.joins(:occurrence).pluck(:recipient_user_id, "cohort_email_occurrences.sequence_entry_key")
+    end
+
+    test "a staged invitation does not consume dated catch-up or the welcome before eligibility changes" do
+      day = @now.to_date
+      approve([ event_entry, fixed_entry("before-start", date: day - 1, cutoff: day + 1, pending: true) ])
+      waiting = learner(state: :pending)
+      member = SchoolMembership.find_by!(school: @school, user: waiting)
+      trigger = capture_locks(waiting) { |cohort, user| record(enroll(user), cohort, user) }
+
+      refute run_planner.fetch(:backlog_remaining)
+      refute trigger.reload.planned?
+      assert_empty deliveries
+
+      member.update_columns(updated_at: @now, invitation_sent_at: @now)
+      refute run_planner.fetch(:backlog_remaining)
+      assert_equal "before-start", deliveries.sole.occurrence.sequence_entry_key
+      refute trigger.reload.planned?
+      refute run_planner.fetch(:backlog_remaining)
+      assert_equal 1, deliveries.count
+
+      waiting.update!(clerk_id: "accepted-#{waiting.id}")
+      member.update_columns(state: "active")
+      run_planner
+      assert trigger.reload.planned?
+      assert_equal %w[before-start welcome],
+        deliveries.joins(:occurrence).pluck("cohort_email_occurrences.sequence_entry_key").sort
+    end
+
+    test "sent and staged invitations do not exhaust the trigger page ahead of new eligible enrollments" do
+      approve([ event_entry ])
+      staged, sent = Array.new(2) { learner(state: :pending) }
+      SchoolMembership.find_by!(school: @school, user: sent).update_columns(updated_at: @now, invitation_sent_at: @now)
+      active = learner
+      staged_trigger, sent_trigger, live_trigger = [ staged, sent, active ].map do |account|
+        capture_locks(account) { |cohort, user| record(enroll(user), cohort, user) }
+      end
+
+      stub_const(Planner, :TRIGGERS, 1) do
+        stub_const(Planner, :TRIGGER_PAGES, 1) do
+          first = run_planner
+          assert first.fetch(:backlog_remaining)
+          assert_equal sent_trigger.id, first.fetch(:continuation).fetch(:triggers).fetch(:id)
+          assert_empty deliveries
+
+          second = run_planner(continuation: first.fetch(:continuation))
+          refute second.fetch(:backlog_remaining)
+          assert_nil second.fetch(:continuation)
+        end
+      end
+
+      assert_equal active.id, deliveries.sole.recipient_user_id
+      refute staged_trigger.reload.planned?
+      refute sent_trigger.reload.planned?
+      assert live_trigger.reload.planned?
+    end
+
+    test "sent pending catch-up resumes after a full page and leaves active-only work available" do
+      day = @now.to_date
+      entries = 21.times.map { |index| fixed_entry("pre-start-#{index}", date: day - 1, cutoff: day + 1, pending: true) }
+      approve([ *entries, event_entry ])
+      account = learner(state: :pending)
+      member = SchoolMembership.find_by!(school: @school, user: account)
+      member.update_columns(updated_at: @now, invitation_sent_at: @now)
+      trigger = capture_locks(account) { |cohort, user| record(enroll(user), cohort, user) }
+
+      assert run_planner.fetch(:backlog_remaining)
+      assert_equal 20, deliveries.count
+      refute trigger.reload.planned?
+      ids = deliveries.ids
+      refute run_planner.fetch(:backlog_remaining)
+      assert_equal 21, deliveries.count
+      assert_empty ids - deliveries.ids
+      refute trigger.reload.planned?
+
+      account.update!(clerk_id: "accepted-#{account.id}")
+      member.update_columns(state: "active")
+      2.times { run_planner }
+      assert trigger.reload.planned?
+      assert_equal 22, deliveries.count
+      assert_equal 1, deliveries.joins(:occurrence).where(cohort_email_occurrences: { sequence_entry_key: "welcome" }).count
+    end
+
     test "an interrupted trigger page leaves neither occurrence effects nor an acknowledgment" do
       approve([ event_entry ])
       account = learner
@@ -289,19 +393,23 @@ module CohortEmails
       TriggerRecorder.record_first_enrollment!(enrollment:, cohort:, user:, key_ring: ring, clock: -> { @now })
     end
 
-    def run_planner
-      Planner.new(clock: -> { @now }, key_ring: @ring, monotonic: -> { 0 }).call(school_id: @school.id)
+    def run_planner(continuation: nil)
+      Planner.new(clock: -> { @now }, key_ring: @ring, monotonic: -> { 0 }).call(school_id: @school.id, continuation:)
     end
 
-    def approve(entries, previous: nil)
+    def approve(entries, previous: nil, approved_at: @now - 3.days)
       @cohort.with_lock("FOR NO KEY UPDATE") do
         prior = CohortEmailScheduleRevision.active.find_by(cohort: @cohort)
         prior&.update!(superseded_at: @now)
         sequence = OrderSequence.next_value
-        entries = entries.map { |entry| entry.merge(first_approved_seq: previous&.epoch_first_approval_seq || sequence) }
+        through = previous&.schedule_snapshot&.fetch("entries")&.index_by { |entry| entry.fetch("sequence_entry_key") } || {}
+        entries = entries.map do |entry|
+          first_approved_seq = through.dig(entry.fetch(:sequence_entry_key), "first_approved_seq") || sequence
+          entry.merge(first_approved_seq:)
+        end
         revision = CohortEmailScheduleRevision.create!(school: @school, cohort: @cohort, revision: (prior&.revision || 0) + 1,
           activation_version: @setting.cohort_email_activation_version, approval_seq: sequence,
-          epoch_first_approval_seq: previous&.epoch_first_approval_seq || sequence, approved_at: @now - 3.days,
+          epoch_first_approval_seq: previous&.epoch_first_approval_seq || sequence, approved_at:,
           draft_fingerprint: "synthetic", schedule_snapshot: { entries: })
         ScheduleReconciler.new(revision, actor: nil).call if previous
         revision

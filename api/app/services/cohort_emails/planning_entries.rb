@@ -35,6 +35,16 @@ module CohortEmails
       end
     end
 
+    def without_delivery(entries, user_id, keys)
+      rows = existing(entries).index_by { |row| [ row.template_key, row.occurrence_key ] }
+      deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: rows.values.map(&:id))
+      delivered = deliveries.where(recipient_user_id: user_id).or(deliveries.where(recipient_key: keys)).pluck(:occurrence_id).to_set
+      entries.reject do |entry|
+        row = rows[identity(entry).values_at(:template_key, :occurrence_key)]
+        row && (!live?(row) || delivered.include?(row.id))
+      end
+    end
+
     def lock_existing(entries, trigger: nil, mode:)
       existing(entries, trigger:).order(:id).lock(mode).index_by { |row| [ row.template_key, row.occurrence_key ] }
     end
