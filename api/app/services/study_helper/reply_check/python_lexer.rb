@@ -12,6 +12,11 @@ module StudyHelper
     # a sentence with an apostrophe or a "#1" isn't code. Either way, #raw
     # splits a string literal into its quotes and words, so print("hi") gives
     # the same raw tokens in a sentence as in a code block.
+    #
+    # An en or em dash is a minus in code and a :dash in prose, where it
+    # ends a run of code ("total = price — that's why"). In prose an
+    # escaped quote or backslash (\' \" \\) is one token, so it never opens
+    # or closes a string.
     module PythonLexer
       Token = Data.define(:type, :text, :start, :finish)
 
@@ -55,6 +60,8 @@ module StudyHelper
       NAME = /[[:alpha:]_][[:alnum:]_]*/
       OPERATOR = Regexp.union(OPERATORS)
       COMMENT = /#([^\n]*)/
+      DASH = /[\u2013\u2014]/
+      ESCAPED = /\\[\\"']/
       FLAT_SKIPPED = [ "#", "\\", ";" ].to_set.freeze
       SPELLED = 3
 
@@ -71,6 +78,8 @@ module StudyHelper
           type, value =
             if mode == :code && scanner.scan(COMMENT) then [ :comment, scanner[1] ]
             elsif mode == :code && (value = scanner.scan(STRING)) then [ :string, value ]
+            elsif mode == :prose && (value = scanner.scan(ESCAPED)) then [ :other, value ]
+            elsif (value = scanner.scan(DASH)) then mode == :code ? [ :op, "-" ] : [ :dash, value ]
             elsif (value = scanner.scan(NAME)) then [ name_type(value), value ]
             elsif (value = scanner.scan(NUMBER)) then [ :number, value ]
             elsif (value = scanner.scan(OPERATOR)) then [ :op, value ]
@@ -98,12 +107,18 @@ module StudyHelper
       end
 
       # The flat tokens rules 2 to 4 compare: prose-mode tokens without "#"
-      # (Markdown or a comment marker), a backslash (a line continuation) or
-      # ";" (a statement break, like a new line), none of which is content. A string
-      # literal reads as its quotes and words and a comment as its words, so
-      # the same code gives the same tokens in a sentence as in a code block.
+      # (Markdown or a comment marker), a backslash or an escape (a line
+      # continuation, or an escaped quote inside a string) or ";" (a
+      # statement break, like a new line), none of which is content. A dash
+      # reads as a minus. A string literal reads as its quotes and words and
+      # a comment as its words, so the same code gives the same tokens in a
+      # sentence as in a code block.
       def flat(text)
-        tokens(text, mode: :prose).reject { |token| FLAT_SKIPPED.include?(token.text) }
+        tokens(text, mode: :prose).filter_map do |token|
+          next if FLAT_SKIPPED.include?(token.text) || token.text.start_with?("\\")
+
+          token.type == :dash ? token.with(type: :op, text: "-") : token
+        end
       end
 
       def words(text)

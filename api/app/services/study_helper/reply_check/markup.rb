@@ -18,33 +18,33 @@ module StudyHelper
       # Splits a paragraph into [:text, string] and [:code, string] pieces.
       def inline_pieces(text)
         pieces = []
-        buffer = +""
-        ticks = tick_runs(text)
         position = 0
-        while (match = START.match(text, position))
-          buffer << text[position...match.begin(0)]
-          position = read_span(text, match, ticks, pieces, buffer)
+        code_ranges(text).each do |range|
+          pieces << [ :text, text[position...range.begin] ] if range.begin > position
+          ticks = text[range][START].size
+          pieces << [ :code, span_content(text[(range.begin + ticks)...(range.end - ticks)]) ]
+          position = range.end
         end
-        buffer << text[position..].to_s
-        flush(pieces, buffer)
+        pieces << [ :text, text[position..] ] if position < text.size
         pieces
       end
 
-      # Reads the code span that opens at match and returns where reading
-      # continues. A backtick run with no closing run of the same length is
+      # The character ranges of the paragraph's code spans, backticks
+      # included. A backtick run with no closing run of the same length is
       # text.
-      def read_span(text, match, ticks, pieces, buffer)
-        start = match.begin(0)
-        marker = match[0]
-        close = next_run(ticks, marker.size, start + marker.size)
-        unless close
-          buffer << marker
-          return start + marker.size
-        end
+      def code_ranges(text)
+        ranges = []
+        ticks = tick_runs(text)
+        position = 0
+        while (match = START.match(text, position))
+          start = match.begin(0)
+          position = start + match[0].size
+          next unless (close = next_run(ticks, match[0].size, position))
 
-        flush(pieces, buffer)
-        pieces << [ :code, span_content(text[(start + marker.size)...close]) ]
-        close + marker.size
+          position = close + match[0].size
+          ranges << (start...position)
+        end
+        ranges
       end
 
       # The text with emphasis-shaped pairs read as their inner text, for the
@@ -57,13 +57,6 @@ module StudyHelper
           text = stripped
         end
         text
-      end
-
-      def flush(pieces, buffer)
-        return if buffer.empty?
-
-        pieces << [ :text, buffer.dup ]
-        buffer.clear
       end
 
       # A span's content keeps its line breaks, so its size in lines can be

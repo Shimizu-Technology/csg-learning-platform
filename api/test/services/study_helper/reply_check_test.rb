@@ -530,6 +530,9 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
       assert_reason result, rule: 2, block: "this-block", form: "raw"
       assert_reason result, rule: 4
     end
+    # A code block shows an entity as written (round 4), and the reply is
+    # also judged with it decoded, as above.
+    assert_includes check(named.call("&#x200B;"), step: 3).display_text, "t&#x200B;otal = 0"
     assert_reason check("```python\nprint(t\u034Fotal)\n```", step: 3), rule: 4
 
     [ "<code>total &#xFF1D; total &#xFF0B; price &#xFF0A; 0.9</code>", "<code>print&#xFF08;total&#xFF09;</code>" ].each do |reply|
@@ -1176,5 +1179,294 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
       "#{reply.lines.first.strip} (#{result.reasons.inspect})" if result.blocked?
     end
     assert_empty blocked, "#{blocked.size} of #{ROUND_3_REALISTIC.size} realistic replies were blocked"
+  end
+
+  # --- Regressions from the cross-family review of c5d755d6 (round 4) ---
+
+  test "R4-1: reads a prose fix with subtraction as one changed line at every step" do
+    {
+      STUDENT_CODE => [
+        "Change line 4 to total = price - discount instead.", "Change line 4 to total = price - discount on line 4.",
+        "Try changing it to total = price - discount then run it again.", "Change line 4 to total = price-1 on line 4."
+      ],
+      "total = total + price\n" => [ "Change it to total = total + price - discount on line 4.", "Change it to total = total + price - discount instead." ],
+      "i = n\n" => [ "Change it to i = n-1 on line 3." ]
+    }.each do |student, replies|
+      replies.each do |reply|
+        [ 1, 2, 3 ].each { |step| assert_reason check(reply, step:, student_code: student), rule: 4, code: "changed_student_line" }
+      end
+    end
+    [ "Inside your loop, subtract price - discount before adding it.", "Try price-1 on line 4." ].each do |reply|
+      assert_reason check(reply), rule: 1, code: "code_not_allowed"
+    end
+  end
+
+  PROSE_OPERATORS = [ "-", "*", "/", "//", "%", "**", "==", "!=", "<", ">", "<=", ">=", "and", "or", "in", "not in" ].freeze
+
+  test "R4-1: continues a prose fix through every Python binary operator" do
+    PROSE_OPERATORS.each do |op|
+      reply = "Change line 4 to total = price #{op} discount instead."
+      assert_reason check(reply), rule: 1, code: "code_not_allowed"
+      [ 1, 3 ].each { |step| assert_reason check(reply, step:), rule: 4, code: "changed_student_line" }
+    end
+    [ "Change it to total = price if done else 0.", "Change it to done = found is None instead." ].each do |reply|
+      assert_reason check(reply, step: 3, student_code: "total = price\ndone = found\n"), rule: 4
+    end
+    # An en or em dash in a code span is a minus.
+    assert_reason check("Try `total = price \u2014 discount` on line 4."), rule: 4
+  end
+
+  test "R4-1: ends code at a prose word or a prose dash, and reads line ranges as prose" do
+    [
+      "Look at total = price \u2014 it is replacing what was in `total` before. How can you keep the running sum?",
+      "Look at print(totl) \u2014 that's line 5. What did you expect it to show?",
+      "Look at total = price \u2014 that's why the sum is wrong.",
+      "Your line total = price - it resets the total on every pass.",
+      "Look at your total - what happens to it each time?",
+      "Check lines 3 \u2013 5, then lines 3 - 5 again.",
+      "Look at line 3 - total = price replaces the old total.",
+      "Your total = price runs in your loop, and you'll see why.",
+      "Think about it: total = price and total = 0 can't both keep the sum.",
+      "Look at total = price \u2014 why?", "Look at total = price \u2014 you're replacing the total each time.",
+      "Look at total = price \u2014 what if the list had two prices?", "Order matters:\n1. `else`: comes last\n2. `if`: comes first"
+    ].each { |reply| assert_allowed check(reply) }
+    assert_allowed check("Split the work:\n- `try`: run the risky part\n- `else`: handle the rest", taught_names: %w[try else])
+    assert_includes check("Read line 5 \u2014 what does it print?").display_text, "line 5 \u2014 what"
+  end
+
+  RETURN_STUDENT = "def calc(prices):\n    total = 0\n    for price in prices:\n        total = price\n    return totl\n".freeze
+  METHOD_STUDENT = "person = input(\"Name: \")\nperson.strip()\nprint(person)\n".freeze
+  BARE_TOTAL_STUDENT = "prices = [1, 2]\ntotal = 0\nfor price in prices:\n    total = total + price\ntotal\n".freeze
+
+  test "R4-2: blocks f-string debug, escaped-quote, triple-quoted and doubled-brace fixes at step 3" do
+    [
+      "print(f\"{total=}\")", "print(f\"{total = :.2f}\")", "print(f'It\\'s ${total:.2f}')",
+      "print(f\"\"\"Total: ${total:.2f}\"\"\")", "print(f\"{{{total}}}\")", "print(f\"{{ {total} }}\")"
+    ].each { |fix| assert_reason check(example("#{fix}\n"), step: 3), rule: 4, code: "changed_student_line" }
+
+    assert_allowed check(example("print(f\"{{braces}} {len([1, 2])}\")\n"), step: 3)
+  end
+
+  test "R4-2: blocks a missing return or print around the student's expression" do
+    assert_reason check(example("return n * 2\n"), step: 3, student_code: "def double(n):\n    n * 2\n"), rule: 4
+    [ "print(total)", "print(f\"Sum: ${total:.2f}\")" ].each do |fix|
+      assert_reason check(example("#{fix}\n"), step: 3, student_code: BARE_TOTAL_STUDENT), rule: 4
+    end
+    [ 1, 3 ].each do |step|
+      assert_reason check("Change the end to return total * 0.9 instead.", step:, student_code: RETURN_STUDENT), rule: 4
+    end
+  end
+
+  test "R4-2: blocks a renamed target with the student's right-hand side at every step" do
+    [
+      "cost = total + price * 0.9", "new_total = total + price * 0.9\nprint(new_total)", "msg = f\"Result: ${total:.2f}\"\nprint(msg)",
+      "result = sum(price * 0.9 if price > 5 else price for price in prices)\nprint(f\"Total: ${result:.2f}\")"
+    ].each do |fix|
+      [ 1, 3 ].each { |step| assert_reason check(example("#{fix}\n"), step:), rule: 4, code: "changed_student_line" }
+    end
+    assert_reason check(example("clean = person.strip()\nprint(clean)\n"), step: 3, student_code: METHOD_STUDENT), rule: 4
+
+    # Fresh names and data stay an example (spec L208), and part of a
+    # student line is a quote.
+    assert_allowed check(example("name = \"  Ana \"\nclean = name.strip()\nprint(clean)\n"), step: 3, student_code: METHOD_STUDENT)
+    assert_allowed check("Your `for price in prices` line is fine. What runs inside it?")
+  end
+
+  ESCAPED_EXAMPLES = [
+    "msg = 'It\\'s sunny'\nprint(msg)\n", "print(\"She said \\\"hi\\\"\")\n", "path = \"C:\\\\Users\\\\demo\"\nprint(path)\n",
+    "import re\npat = r\"\\d+\\.\\d+\"\nprint(pat)\n"
+  ].freeze
+
+  test "R4-3: shows code spans and code blocks exactly as written, and decodes only prose" do
+    ESCAPED_EXAMPLES.each do |code|
+      result = check(example(code), step: 3)
+      assert_allowed result
+      assert_includes result.display_text, code
+      assert_equal result, check(result.display_text, step: 3)
+    end
+
+    # A code span is checked as it renders: with its backslashes it isn't
+    # the student's line, so it is a code run. In a sentence the same
+    # escapes are decoded, and it is a quote.
+    span = check("Look at `print\\(totl\\)` again.")
+    assert_includes span.display_text, "`print\\(totl\\)`"
+    assert_reason span, rule: 1, code: "code_not_allowed"
+    prose = check("Look at print\\(totl\\) again.")
+    assert_includes prose.display_text, "print(totl)"
+    assert_allowed prose
+
+    assert_includes check("Is `price &lt; 5` true?").display_text, "`price &lt; 5`"
+    assert_includes check("Is price &lt; 5 true?").display_text, "price < 5"
+
+    # Code is also judged with its entities and escapes decoded, so code a
+    # student could decode is checked as that code.
+    soup = example("cost &#61; 0\nfor item in items&#58;\n    if item &#62; 5&#58;\n        cost &#61; cost &#43; item &#42; 0.9\n" \
+                   "    else&#58;\n        cost &#61; cost &#43; item\n")
+    result = check(soup, step: 3)
+    assert_includes result.display_text, "cost &#61; 0"
+    assert_reason result, rule: 2, block: "this-block", form: "structural"
+    assert_reason check(example("total \\= total \\+ price\n"), step: 3), rule: 4
+    escaped = check("Change it to total \\= total \\+ price and run it.")
+    assert_includes escaped.display_text, "total = total + price"
+    assert_reason escaped, rule: 4
+  end
+
+  test "R4-5: reads a line-start operator as an operator, and a prose bullet as a bullet" do
+    [
+      [ "Try:\ntotal = price\n+ price", STUDENT_CODE ], [ "Try:\ntotal = price\n* 0.9", STUDENT_CODE ], [ "Try:\ntotal = price\n- 1", STUDENT_CODE ],
+      [ "Try:\ntotal = total + price\n* 0.9", "total = total + price\n" ], [ "Try:\nif price\n> 5:", STUDENT_CODE ], [ "Check:\nprice\n> 5", STUDENT_CODE ],
+      [ "* total = price\n* 0.9", STUDENT_CODE ], [ "- total = price\n- discount", STUDENT_CODE ]
+    ].each do |reply, student|
+      result = check(reply, student_code: student)
+      assert_reason result, rule: 1, code: "code_not_allowed"
+      assert_includes result.display_text, reply.lines.last
+    end
+    [ "Try:\ntotal = price\n+ price", "Try:\ntotal = price\n* 0.9" ].each { |reply| assert_reason check(reply, step: 3), rule: 4 }
+
+    [
+      "Notes:\n- total resets on every pass\n- price is the newest value",
+      "Check these names:\n- `total`\n- `price`\n- `totl`",
+      "Look at line 3\n* Check the spelling\n* Then run it again"
+    ].each { |reply| assert_allowed check(reply) }
+  end
+
+  test "R4-6: blocks a reply whose canonical form doesn't settle" do
+    assert_reason check("#{'\\' * 300}!"), rule: 1, code: "unsettled_text"
+    assert StudyHelper::ReplyCheck::Canonical.read("Use &amp;amp;lt; and \\\\\\\\! here").last
+  end
+
+  test "R4-7: loads every reply check file on its own, in either order" do
+    files = Dir[Rails.root.join("app/services/study_helper/reply_check/*.rb").to_s].sort
+    [ files, files.reverse ].each do |order|
+      script = "require 'study_helper/reply_check'; #{order.map { |file| "require #{file.inspect}" }.join('; ')}; " \
+               "exit(StudyHelper::ReplyCheck.call(reply: 'print(total)', step: 1, examples_left: 0, protected_blocks: []).blocked?)"
+      assert system("ruby", "-I", Rails.root.join("app/services").to_s, "-e", script, exception: false)
+    end
+  end
+
+  # Realistic replies across the ladder, after the round 4 review's clean
+  # 50-reply set: 12 at step 0, 14 at step 1, 10 at step 2, 10 examples at
+  # step 3 and 4 hand-offs. It includes the four the review saw blocked
+  # (`main.py` with no traceback, bulleted `else`:, and an em dash after a
+  # plain quote, twice) and line ranges.
+  REALISTIC_ROUND_4 = [
+    [ "What did you expect your program to print, and what did it print instead?", 0 ],
+    [ "When you ran `main.py`, what output did you see, and how was it different from what you expected?", 0, { error_output: "" } ],
+    [ "Python stopped on line 5 with a `NameError`. What do you think that error means?", 0 ],
+    [ "Read the last line of the traceback out loud. Which name does Python say is not defined?", 0 ],
+    [ "Look at print(totl) \u2014 that's line 5. What did you expect it to show?", 0 ],
+    [ "Before we change anything: what have you tried so far?", 0 ],
+    [ "In the traceback, `File \"main.py\", line 5, in <module>` tells you where to look. What's there?", 0 ],
+    [ "What does `NameError: name 'totl' is not defined` tell you about the name `totl`?", 0 ],
+    [ "Did the program print anything before the error? What does that tell you about lines 1\u20134?", 0 ],
+    [ "Which line did Python stop on \u2014 line 4 or line 5?", 0 ],
+    [ "Tell me what you expected `total` to be after the loop finished.", 0 ],
+    [ "Run it once more and copy the last line of the error here \u2014 what does it say?", 0 ],
+    [ "Look at total = price \u2014 it is replacing what was in `total` before. How can you keep the running sum?", 1 ],
+    [ "Compare the spelling of `totl` on line 5 with the name you created on line 2.", 1 ],
+    [ "Break your loop into three jobs:\n- `for`: visit every price\n- `if`: handle prices over 5\n- `else`: handle everything else", 1 ],
+    [ "Check lines 3 \u2013 5: which of them run once per price?", 1 ],
+    [ "Look at lines 3 - 5 and trace them for the first two prices.", 1 ],
+    [ "Your `for` line is fine \u2014 the issue is the line inside it.", 1 ],
+    [ "Two things to check:\n- the spelling on line 5\n- what line 4 does to `total`", 1 ],
+    [ "* Look at `total` after each pass\n* Notice what happens to the old value", 1 ],
+    [ "> Loop over the prices list and add each price to the running total\n\nWhich part of that step does line 4 do?", 1 ],
+    [ "Hint: `total` should grow on every pass. Does yours?", 1 ],
+    [ "On line 4, `total = price` throws away the old total \u2014 that's why the sum is wrong.", 1 ],
+    [ "What is `total` after the first price? After the second? Write the two numbers down.", 1 ],
+    [ "The name on line 5 doesn't match the one on line 2 \u2013 that's the `NameError`.", 1 ],
+    [ "You're close! One line keeps the newest price instead of adding it.", 1 ],
+    [ "Your loop needs to add each price to what `total` already holds, not replace it. Which line does the replacing?", 2 ],
+    [ "Think of `total` as a running sum: each pass should start from the old value and add the new price.", 2 ],
+    [ "On line 4, use the old value of `total` as part of the new one. How would you say that in words?", 2 ],
+    [ "Fix the spelling on line 5 first, then rerun \u2014 does the `NameError` go away?", 2 ],
+    [ "Two small changes:\n1. the name on line 5\n2. making line 4 keep the old total", 2 ],
+    [ "Remember the steps:\n1. Start `total` at 0.\n2. Add each price.\n3. Print it.", 2 ],
+    [ "For prices over 5, the plan takes 10% off. Where in your loop would that check go?", 2 ],
+    [ "Try saying line 4 out loud: \"total becomes price.\" What should it say instead?", 2 ],
+    [ "Look again at what happens to the old total on each pass \u2014 it's lost, right?", 2 ],
+    [ "Your `if` should go inside the loop, before you add to `total`.", 2 ],
+    [ example("words = [\"sun\", \"moon\"]\nfor word in words:\n    print(word.upper())\n"), 3 ],
+    [ example("scores = [10, 20, 30]\nfor s in scores:\n    print(f\"Double: {s * 2}\")\n"), 3 ],
+    [ "#{example("n = 3\nwhile n > 0:\n    print(n)\n    n -= 1\n")}\nWhat does `n` hold after the loop?", 3 ],
+    [ example("fruits = [\"apple\", \"pear\"]\nfruits.append(\"kiwi\")\nprint(fruits)\n"), 3 ],
+    [ "#{example("name = \"Ana\"\nprint(f\"Hi, {name}!\")\n")}\nSee how the braces put the value inside the text?", 3 ],
+    [ example("temps = [70, 75, 68]\nhottest = max(temps)\nprint(f\"Hottest: {hottest}\")\n"), 3 ],
+    [ example("for letter in \"abc\":\n    print(letter)\n"), 3 ],
+    [ example("msg = 'It\\'s sunny'\nprint(msg)\n"), 3 ],
+    [ example("age = 12\nif age >= 13:\n    print(\"teen\")\nelse:\n    print(\"kid\")\n"), 3 ],
+    [ "#{example("colors = [\"red\", \"blue\"]\nprint(len(colors))\n")}\n`len` counts the items \u2014 how many are there?", 3 ],
+    [ "You've worked hard on this one. Still stuck? Ask Leon \u2014 he can look at it with you.", 4 ],
+    [ "I can't give more hints on this exercise. Read the steps again, or ask Leon.", 4 ],
+    [ "Let's pause here. If you're still stuck, tap Ask Leon and share your `main.py`.", 4 ],
+    [ "Good effort! Read your line 4 once more \u2014 and if it still doesn't click, ask Leon.", 4 ]
+  ].freeze
+
+  # More phrasings: dashes after plain code, headings, emphasis, grades,
+  # fractions, lists, quotes and the two other programs.
+  WIDER_ROUND_4 = [
+    [ "Your line total = price - it replaces the old total every time.", 1 ],
+    [ "Look at total = price - what does it do to the old value?", 1 ],
+    [ "total = price is the line to look at. What does it keep?", 1 ],
+    [ "Your total = price line runs in every pass of the loop.", 1 ],
+    [ "Notice how total = price and the loop work together.", 1 ],
+    [ "The line `total = price` - try reading it out loud.", 1 ],
+    [ "Check `print(totl)` - is that the name you made?", 0 ],
+    [ "### Hint\nLook at what `total` holds after each pass.", 1 ],
+    [ "**Step 1:** read the error. **Step 2:** find line 5.", 0 ],
+    [ "Your loop is about 90% right (nice work!). One line needs a tweak.", 1 ],
+    [ "That's an A+ start - just one name is off.", 1 ],
+    [ "About 1/2 of the list is over 5. Which prices are they?", 2 ],
+    [ "Here's a plan:\n1. Fix the name on line 5\n2. Rerun\n3. Check the sum", 2 ],
+    [ "- Read the error\n- Find the line\n- Compare names", 0 ],
+    [ "* `total` starts at 0\n* each pass should add to it", 2 ],
+    [ "> NameError: name 'totl' is not defined\n\nWhat does that line tell you?", 0 ],
+    [ "Line 4 and line 5 both matter here \u2014 start with line 5.", 1 ],
+    [ "Look at lines 4-5. What changes between them?", 1 ],
+    [ "The total should be about 26.6 \u2014 if you see 9.99, only the last price stayed.", 2 ],
+    [ "If price is 7.00, is it over 5? Then what should happen?", 2 ],
+    [ "Is `totl` in your code anywhere else, or just on line 5?", 1 ],
+    [ "Your `for price in prices:` line is right. The problem is inside it.", 1 ],
+    [ "Each time through, price holds one value from prices. What should total do with it?", 2 ],
+    [ "Does total = price add to the total, or replace it?", 1 ],
+    [ "You wrote `totl` on line 5 and `total` on line 2 \u2014 Python treats those as different names.", 1 ],
+    [ "Python is strict about spelling, so `totl` and `total` aren't the same.", 1 ],
+    [ "Line 3 needs a colon at the end \u2014 compare it with your `for` line.", 1, EVENS ],
+    [ "Look at `if n % 2 == 0` - what's missing at the end?", 1, EVENS ],
+    [ "Your count = count + 1 line is right; it's the line above it.", 1, EVENS ],
+    [ "When n is even, count goes up by one \u2014 that part works.", 2, EVENS ],
+    [ "Python suggests 'name' \u2014 which spelling did you use on line 3?", 1, GREETINGS ],
+    [ "Check `print(\"Hi\" + nme)` - where is `nme` created?", 1, GREETINGS ],
+    [ "Your loop variable is `name`, but line 3 uses `nme` - compare them.", 1, GREETINGS ],
+    [ "In main.py, line 3 is where Python stopped. What's on it?", 0, GREETINGS ],
+    [ "Run your file again (it's called main.py) and look at the last line.", 0 ],
+    [ "Nice! Your code is close \u2013 only the name is off.", 1 ],
+    [ "Good thinking. Now compare line 4 with what the steps say \u2014 add each price to the running total.", 2 ],
+    [ "Try it with just two prices first, like 4.50 and 2.25. What should the sum be?", 2 ],
+    [ "Tip: print total inside the loop to watch it change.", 1 ]
+  ].freeze
+
+  test "R4-4: allows realistic replies across the ladder" do
+    assert_equal 50, REALISTIC_ROUND_4.size
+    [ REALISTIC_ROUND_4, WIDER_ROUND_4 ].each do |set|
+      blocked = set.filter_map do |reply, step, program|
+        result = check(reply, step:, **program.to_h)
+        "#{reply.lines.first.strip} (#{result.reasons.inspect})" if result.blocked?
+      end
+      assert_empty blocked, "#{blocked.size} of #{set.size} realistic replies were blocked"
+    end
+  end
+
+  test "R4: checks the new reading paths quickly" do
+    [
+      "Try:\n#{"- check the spelling of total\n" * 1500}", "Try:\n#{"total = price\n+ price\n" * 2000}", "* total = price\n* 0.9\n" * 2000,
+      "> total\n> = total\n" * 2500, "```python\n#{"cost &#61; cost &#43; item\n" * 1500}```\n", "Use `x \\= y` here. " * 2000,
+      "x = #{'a and ' * 6000}b", "x = #{'a if b else ' * 4000}c", "total = price#{' - discount' * 5000}",
+      "total = price \u2014 why? " * 3000, "#{'\\' * 40_000}!", "&#{'amp;' * 10_000}lt;"
+    ].each do |reply|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      check(reply, step: 3)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
+    end
   end
 end

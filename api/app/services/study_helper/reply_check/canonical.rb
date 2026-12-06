@@ -7,7 +7,11 @@ module StudyHelper
     # what the check judged is exactly what the student sees:
     #
     # 1. HTML entities and Markdown backslash escapes are decoded, again and
-    #    again, until nothing changes ("&amp;lt;" is "<").
+    #    again, until nothing changes ("&amp;lt;" is "<"), outside code
+    #    only. Code spans and code blocks (Document.code_ranges) are shown
+    #    exactly as written, as in CommonMark, so 'It\'s' in an example
+    #    stays 'It\'s'. Code text (format :code: the student's code, starter
+    #    code, error output) isn't decoded at all.
     # 2. Unicode compatibility forms are folded (NFKD), so fullwidth and
     #    styled letters become plain ones and accents come off.
     # 3. Only a closed set of characters is kept: tab, newline, printable
@@ -22,7 +26,10 @@ module StudyHelper
     #
     # The steps repeat until the text stops changing, so an entity that
     # decodes to a lookalike, or a fullwidth "&lt;", ends up in the same form
-    # as the plain character. Markup is not removed: the panel shows the
+    # as the plain character. A text still changing after PASSES passes
+    # isn't settled (#read), and ReplyCheck blocks it, so a reply that is
+    # shown is always a fixed point. En and em dashes stay dashes, so prose
+    # can tell them from a minus sign. Markup is not removed: the panel shows the
     # text as plain text and interprets only code spans and fenced code
     # blocks, so an HTML tag and its attributes, emphasis markers, link
     # syntax and an entity outside ENTITIES stay as the characters the
@@ -38,7 +45,7 @@ module StudyHelper
         "ratio" => ":", "semi" => ";", "comma" => ",", "period" => ".", "excl" => "!", "quest" => "?", "num" => "#",
         "percnt" => "%", "dollar" => "$", "lowbar" => "_", "UnderBar" => "_", "verbar" => "|", "vert" => "|",
         "VerticalLine" => "|", "mid" => "|", "Hat" => "^", "grave" => "`", "DiacriticalGrave" => "`", "commat" => "@",
-        "tilde" => "~", "sim" => "~", "Tilde" => "~", "hyphen" => "-", "dash" => "-", "ndash" => "-", "mdash" => "-",
+        "tilde" => "~", "sim" => "~", "Tilde" => "~", "hyphen" => "-", "dash" => "-", "ndash" => "\u2013", "mdash" => "\u2014",
         "le" => "<=", "leq" => "<=", "ge" => ">=", "geq" => ">=", "ne" => "!=", "coloneq" => ":=", "colone" => ":=",
         "Equal" => "==", "lsquo" => "'", "rsquo" => "'", "sbquo" => ",", "ldquo" => '"', "rdquo" => '"', "bdquo" => '"',
         "prime" => "'", "Prime" => '"', "laquo" => '"', "raquo" => '"', "lsaquo" => "<", "rsaquo" => ">",
@@ -71,7 +78,8 @@ module StudyHelper
         "!" => "\u01C3\u2D51",
         "=" => "\u1400\u2550\u268C\u30A0\uA4FF\uA78A\u2E40",
         "+" => "\u16ED\u2795\u271A\u271B\u271C",
-        "-" => "\u2010\u2012\u2013\u2014\u2015\u2043\u2212\u02D7\u2796\u2E3A\u2E3B\u2CBA\u30FC\u2500\u2501\u23AF",
+        "-" => "\u2010\u2043\u2212\u02D7\u2796\u2CBA\u30FC\u2500\u2501\u23AF",
+        "\u2013" => "\u2012", "\u2014" => "\u2015\u2E3A\u2E3B",
         "*" => "\u066D\u204E\u2217\u22C6\u2731\u2732\u2733\u273A\u273B\u273C\u273D\u2743\u2749\u274A\u274B\u2055" \
                "\u26B9\u00D7\u2715\u2716\u2A09\u2A2F\u22C5\u2219",
         "/" => "\u2044\u2215\u2571\u29F8\u1735\u00F7",
@@ -117,15 +125,35 @@ module StudyHelper
 
       module_function
 
-      def text(value)
+      # format: :markdown (a reply or authored text), :code (code
+      # throughout, so nothing is decoded), :auto (:markdown when the text
+      # has a fence) or :decoded (decoded everywhere, code too: how a
+      # student could read the code's entities and escapes, which
+      # ReplyCheck also judges).
+      def text(value, format: :markdown) = read(value, format:).first
+
+      # [text, settled]: settled is false when the text still changed on its
+      # last pass, so it isn't a fixed point (contrived nesting: hundreds of
+      # backslashes or entities inside entities, eight levels deep).
+      def read(value, format: :markdown)
         text = utf8(value).gsub(/\r\n?/, "\n")
         PASSES.times do
-          changed = characters(decode(text))
-          return changed if changed == text
+          changed = pass(text, format)
+          return [ text, true ] if changed == text
 
           text = changed
         end
-        text
+        [ text, pass(text, format) == text ]
+      end
+
+      def pass(text, format)
+        folded = characters(text)
+        format = Document.fenced?(folded) ? :markdown : :code if format == :auto
+        case format
+        when :code then folded
+        when :decoded then decode_prose(folded)
+        else decode(folded)
+        end
       end
 
       # Text tagged as binary is read as UTF-8, and text in any other encoding
@@ -137,7 +165,19 @@ module StudyHelper
         text.scrub("")
       end
 
+      # Decodes everything outside the code the check reads as code, so a
+      # sentence is never read with its escapes still in it.
       def decode(text)
+        decoded = +""
+        position = 0
+        Document.code_ranges(text).each do |range|
+          decoded << decode_prose(text[position...range.begin]) << text[range]
+          position = range.end
+        end
+        decoded << decode_prose(text[position..].to_s)
+      end
+
+      def decode_prose(text)
         text.gsub(ENTITY) { entity(Regexp.last_match) || Regexp.last_match(0) }.gsub(ESCAPE, '\1')
       end
 

@@ -19,6 +19,12 @@ module StudyHelper
     #   elif, while and for, or a one-edit typo of it) starts a candidate
     #   statement, which is compared with the line. Only those tokens are
     #   tried, which keeps a long reply cheap.
+    # - Any other statement that uses one of the student's names, and isn't
+    #   one of their statements, changes their code too: a renamed target
+    #   with their right-hand side ("cost = total + price"), a return or
+    #   print around their expression ("return n * 2", "print(total)"), or
+    #   their values in a new call. A name alone is a mention, not a
+    #   statement.
     # - In a code block, the student's lines must keep their order and their
     #   steps in indentation, even with other lines between them.
     class Fixes
@@ -26,9 +32,9 @@ module StudyHelper
       # least one character.
       CHAR_SHARE = 0.15
       HEAD_GROUP = %w[if elif else while for].to_set.freeze
-      # Tokens whose removal from the ends of a line can fix it: a stray
-      # bracket, operator or colon.
-      JUNK = (Statements::BINARY | Statements::ASSIGN | %w[( ) [ ] { } , : .]).freeze
+      # With any operator, the tokens whose removal from the ends of a line
+      # can fix it: a stray bracket, operator or colon.
+      JUNK_PUNCTUATION = %w[( ) [ ] { } , : .].to_set.freeze
       # Names this short are too common to treat a one-edit difference as a
       # typo of the student's name.
       TYPO_MIN = 4
@@ -56,7 +62,7 @@ module StudyHelper
       def any?(units, blocks)
         return false if @lines.empty?
 
-        units.uniq(&:text).any? { |stream| assignment_fix?(stream) || anchored_fix?(stream) } || moved?(blocks)
+        units.uniq(&:text).any? { |stream| assignment_fix?(stream) || anchored_fix?(stream) || reuse_fix?(stream) } || moved?(blocks)
       end
 
       private
@@ -112,6 +118,24 @@ module StudyHelper
         end
       end
 
+      # Part of a student line ("for price in prices" without its colon) is
+      # a quote, not a change.
+      def reuse_fix?(stream)
+        stream.statements.any? do |tokens|
+          raw = tokens.map(&:text)
+          code_statement?(tokens) && !@known.include?(raw.join(" ")) && @references.none? { |reference| position(reference.raw, raw) } &&
+            own_names(tokens).any? { |name| near?(name, @names) }
+        end
+      end
+
+      # More than a name or an attribute: an operator, a call or subscript,
+      # or a statement keyword such as return or for.
+      def code_statement?(tokens)
+        tokens.size >= 2 &&
+          (tokens.any? { |token| token.type == :op && !%w[. ,].include?(token.text) } ||
+           Statements::SIMPLE.include?(tokens.first.text) || PythonLexer::BLOCK_HEADERS.include?(tokens.first.text))
+      end
+
       def references_at(token)
         found = @by_head.fetch(token.text, [])
         found += @grouped if token.type == :keyword && HEAD_GROUP.include?(token.text)
@@ -149,7 +173,7 @@ module StudyHelper
         removed = before + after
         return false if removed.empty? || (reference.header && before.empty? && after == [ ":" ])
 
-        removed.all? { |text| JUNK.include?(text) }
+        removed.all? { |text| Statements::BINARY.include?(text) || Statements.assign?(text) || JUNK_PUNCTUATION.include?(text) }
       end
 
       # Two reply lines in one code block that are both the student's lines
@@ -184,16 +208,17 @@ module StudyHelper
       # attribute after a dot, not a keyword argument's name, not a string's
       # f/r/b prefix and not a word inside a string. In an f-string the
       # names in each field count, up to the field's format spec:
-      # f"Sum: {total:.2f}" holds total.
+      # f"Sum: {total:.2f}" and f"{total=}" hold total.
       def own_names(tokens)
         depth = 0
         string = nil
         tokens.each_with_index.filter_map do |token, index|
           text = token.text
+          field = false
           if string
-            inside = string.in_field?(tokens, index)
+            field = string.in_field?(tokens, index)
             string = nil if string.closed?
-            next unless inside
+            next unless field
           elsif PythonLexer.opening_quote?(tokens, index)
             string = FString.new(tokens, index)
             next
@@ -203,7 +228,7 @@ module StudyHelper
           end
           next unless token.type == :name && PythonLexer.own_name?(text)
           next if index.positive? && tokens[index - 1].text == "."
-          next if depth.positive? && tokens[index + 1]&.text == "="
+          next if !field && depth.positive? && tokens[index + 1]&.text == "="
           next if prefix?(tokens, index)
 
           text
@@ -217,30 +242,32 @@ module StudyHelper
       end
 
       # Walks a string literal token by token: in_field? says whether a
-      # token sits in an f-string field before its format spec.
+      # token sits in an f-string field before its format spec. Triple
+      # quotes open and close a string as one quote, and "{{" and "}}" are
+      # literal braces, so f"{{{total}}}" has a field.
       class FString
         def initialize(tokens, index)
           @quote = tokens[index].text
           before = tokens[index - 1] if index.positive?
           @formatted = before && before.finish == tokens[index].start && before.text.downcase.include?("f")
+          @triple = triple?(tokens, index)
+          @skip = @triple ? 2 : 0
           @field = 0
           @spec = false
+          @closing = false
           @closed = false
         end
 
         def closed? = @closed
 
         def in_field?(tokens, index)
-          text = tokens[index].text
-          if @field.zero?
-            if text == @quote
-              @closed = true
-            elsif @formatted && text == "{" && tokens[index + 1]&.text != "{" && tokens[index - 1]&.text != "{"
-              @field = 1
-              @spec = false
-            end
+          if @skip.positive?
+            @skip -= 1
+            @closed = @closing && @skip.zero?
             return false
           end
+          text = tokens[index].text
+          return outside_field(tokens, index, text) if @field.zero?
 
           case text
           when "{" then @field += 1
@@ -248,6 +275,28 @@ module StudyHelper
           when ":", "!" then @spec = true if @field == 1
           end
           @field.positive? && !@spec && !%w[{ }].include?(text)
+        end
+
+        private
+
+        def outside_field(tokens, index, text)
+          if text == @quote && (!@triple || triple?(tokens, index))
+            @closing = @triple
+            @skip = 2 if @triple
+            @closed = !@triple
+          elsif @formatted && %w[{ }].include?(text) && tokens[index + 1]&.text == text && tokens[index].finish == tokens[index + 1].start
+            @skip = 1
+          elsif @formatted && text == "{"
+            @field = 1
+            @spec = false
+          end
+          false
+        end
+
+        def triple?(tokens, index)
+          following = tokens[index + 1, 2]
+          following.size == 2 && following.all? { |token| token.text == @quote } &&
+            tokens[index].finish == following[0].start && following[0].finish == following[1].start
         end
       end
 

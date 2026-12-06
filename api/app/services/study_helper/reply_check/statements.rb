@@ -23,10 +23,8 @@ module StudyHelper
       KEYWORD_BINARY = %w[and or in is].to_set.freeze
       UNARY = %w[- + ~ * **].to_set.freeze
       UNARY_KEYWORDS = %w[not await].to_set.freeze
-      ASSIGN = (%w[= :=] + PythonLexer::AUGMENTED.to_a).to_set.freeze
-      QUOTES = PythonLexer::QUOTES
-      CLOSERS = PythonLexer::CLOSERS
-      OPENERS = PythonLexer::OPENERS
+      # With PythonLexer::AUGMENTED, the assignment operators (#assign?).
+      PLAIN_ASSIGN = %w[= :=].to_set.freeze
       # An annotation's type is read only when it looks like one: a built-in
       # type name, a capitalized name, None or a quoted name, joined by "|"
       # or dots and subscripted, so "Note: total = price" stays an
@@ -89,6 +87,10 @@ module StudyHelper
         end
       end
 
+      def self.assign?(text)
+        PLAIN_ASSIGN.include?(text) || PythonLexer::AUGMENTED.include?(text)
+      end
+
       def assignments
         tokens.each_index.filter_map { |index| assignment_at(index) if assignment?(index) }
       end
@@ -113,7 +115,7 @@ module StudyHelper
 
       def assignment?(index)
         token = tokens[index]
-        token&.type == :op && ASSIGN.include?(token.text)
+        token&.type == :op && Statements.assign?(token.text)
       end
 
       private
@@ -167,7 +169,7 @@ module StudyHelper
           end
           index -= 1
         end
-        first unless first.nil? || (index >= 0 && CLOSERS.key?(tokens[index].text))
+        first unless first.nil? || (index >= 0 && PythonLexer::CLOSERS.key?(tokens[index].text))
       end
 
       # A "*" that starts a target ("total, *rest = ...") rather than
@@ -206,7 +208,7 @@ module StudyHelper
         if token.text == "]"
           name = @openers[index]&.pred
           name if name && name >= 0 && type_name?(name, dotted)
-        elsif QUOTES.include?(token.text)
+        elsif PythonLexer::QUOTES.include?(token.text)
           opening = (index - 1).downto([ index - TYPE_PIECES, 0 ].max).find { |i| tokens[i].text == token.text }
           opening if opening && tokens[(opening + 1)...index].all? { |piece| piece.type == :name || [ ".", "[", "]", "," ].include?(piece.text) }
         elsif type_name?(index, dotted)
@@ -227,8 +229,8 @@ module StudyHelper
       def target_lists(target)
         depth = 0
         cuts = target.each_with_index.filter_map do |token, index|
-          depth += 1 if CLOSERS.key?(token.text)
-          depth -= 1 if OPENERS.key?(token.text)
+          depth += 1 if PythonLexer::CLOSERS.key?(token.text)
+          depth -= 1 if PythonLexer::OPENERS.key?(token.text)
           index + 1 if depth.zero? && token.text == ","
         end
         [ target, *cuts.last(LIST_ITEMS).map { |cut| target[cut..] } ].reject(&:empty?)
@@ -289,7 +291,7 @@ module StudyHelper
 
       def type_end_at(index, dotted)
         token = tokens[index] or return
-        if QUOTES.include?(token.text) then string_end(index)
+        if PythonLexer::QUOTES.include?(token.text) then string_end(index)
         elsif type_name?(index, dotted) then tokens[index + 1]&.text == "[" ? closer(index + 1) : index
         end
       end
@@ -398,7 +400,7 @@ module StudyHelper
       def prose?(first, last)
         following = last + 1
         first == last && tokens[first].type == :name && tokens[following] && !newline_between?(last, following) &&
-          (operand_start?(following) || (QUOTES.include?(tokens[following].text) && adjacent?(last, following)))
+          (operand_start?(following) || (PythonLexer::QUOTES.include?(tokens[following].text) && adjacent?(last, following)))
       end
 
       def operand_start?(index)
@@ -416,7 +418,7 @@ module StudyHelper
               prefixed_string_end(start) || start
             elsif opening_quote?(start)
               string_end(start)
-            elsif CLOSERS.key?(token.text)
+            elsif PythonLexer::CLOSERS.key?(token.text)
               closer(start)
             end
           @operand_ends[index] = last && postfix(last)
@@ -461,7 +463,7 @@ module StudyHelper
       end
 
       def prefixed_string_end(index)
-        return unless PythonLexer::STRING_PREFIXES.include?(tokens[index].text.downcase) && QUOTES.include?(tokens[index + 1]&.text)
+        return unless PythonLexer::STRING_PREFIXES.include?(tokens[index].text.downcase) && PythonLexer::QUOTES.include?(tokens[index + 1]&.text)
 
         string_end(index + 1) if adjacent?(index, index + 1)
       end

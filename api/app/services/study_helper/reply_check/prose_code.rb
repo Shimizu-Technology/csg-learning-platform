@@ -5,21 +5,32 @@ module StudyHelper
     # inside of a string literal. Line breaks are spaces here, so a
     # statement split across lines is still one run.
     #
-    # Prose tokens are read as chains of operands joined by operators. A
-    # chain is code when it has a call, subscript or bracketed literal, or an
-    # operator that prose doesn't use the same way. Quotes don't hide what's
-    # between them. A hyphen makes a chain code only when spaced like
-    # arithmetic before a number ("x - 1"), and a slash when spaced ("a / b")
-    # or between a name and a number or one of the student's names
-    # ("price/2", "total/count"), so "2-3 hints", "and/or", "input/output",
-    # "1/2", "line 3 - what happens" and "the loop - it runs" stay prose, and
-    # so do "50% of", "2+ more" and "A+ work". A chain is cut where prose
-    # punctuation like that sits, so "total = price - what happens" is the
-    # code "total = price" and a sentence. Statement headers count too: "for
-    # x in xs:", "if not done:", "else:". A header that is one keyword and a
-    # colon, or "if" with a single word ("else:", "if done:"), counts only at
-    # the start of a line or right after code, so "here's what to try:" and
-    # "if so:" stay prose.
+    # Prose tokens are read as chains of operands joined by operators,
+    # "and", "or", "in", "not in", "is", "is not", and "if" and "else" in a
+    # conditional expression. A chain is code when it has a call, subscript
+    # or bracketed literal, or an operator that prose doesn't use the same
+    # way. Quotes don't hide what's between them. A
+    # hyphen makes a chain code when spaced like arithmetic before a number
+    # ("x - 1"), written between a letter and a number ("n-1"), or next to a
+    # call or one of the student's names ("price - discount"), and a slash
+    # when spaced ("a / b") or between a name and a number or one of the
+    # student's names ("price/2", "total/count"), so "2-3 hints", "and/or",
+    # "input/output", "1/2", "lines 3 - 5" and "the loop - it runs" stay
+    # prose, and so do "50% of", "2+ more" and "A+ work".
+    #
+    # Once a chain holds code, every operator after it continues the code,
+    # so "total = price - discount instead" and "done = done and found" are
+    # whole changed lines. Only a prose word after the operator ends it
+    # ("total = price - it resets", "x = y and you'll see"), and so does an
+    # en or em dash, which is never a minus in prose. A return, yield,
+    # raise, del or assert before code is part of it.
+    #
+    # Statement headers count too: "for x in xs:", "if not done:", "else:".
+    # A header that is one keyword and a colon, or "if" with a single word
+    # ("else:", "if done:"), counts only at the start of a line or right
+    # after code, so "here's what to try:" and "if so:" stay prose, and a
+    # bare keyword header only with nothing or code after it, so a bullet's
+    # "else: handle the rest" stays prose.
     class ProseCode
       Item = Data.define(:kind, :first, :last, :code)
 
@@ -33,7 +44,7 @@ module StudyHelper
       # "* 0.9". "<" and ">" do only before a number, so "<module>" stays.
       LEADING_CODE = %w[+ *].to_set.freeze
       UNARY = %w[- + ~ not].to_set.freeze
-      QUOTES = PythonLexer::QUOTES
+      KEYWORD_OPERATORS = %w[and or in is if else].to_set.freeze
       POSTFIX_OPENERS = [ "(", "[" ].freeze
       POSTFIX_CLOSERS = [ ")", "]" ].freeze
       LITERAL_OPENERS = [ "[", "{" ].freeze
@@ -45,6 +56,34 @@ module StudyHelper
       # "line(s)" and "box(es)" are plurals, not calls.
       PLURALS = %w[s es].to_set.freeze
       QUOTE_REACH = 40
+      LINE_WORDS = %w[line lines Line Lines].to_set.freeze
+      # Words that start a sentence or a clause, not an operand, so an
+      # operator before one ends the code: "total = price - it resets",
+      # "price in your loop". One of the student's names never counts.
+      PROSE_WORDS = %w[
+        a an the this that these those it its they them their there here what when where which who whom whose why how
+        you your yours we our us he she his her him me my so then but because since though although unless until also
+        just only even still again too very now first next finally otherwise instead maybe probably always never often
+        usually really actually basically see notice check look try think remember compare run ask watch read every each
+        any some all both either neither none nothing something everything anything more less most least of on at by to
+        into onto without about after before between through over under around like than line lines step steps loop
+        error code python right wrong correct okay ok yes no do does did doing are was were be been being has have had
+        will would can could should may might must let lets make makes get gets give gives keep keeps add adds change
+        changes replace replaces reset resets overwrite overwrites stay stays become becomes mean means happen happens
+        work works print prints show shows one two three four five six seven eight nine ten
+      ].to_set.freeze
+
+      # Whether the name at index starts a sentence or clause: a prose word,
+      # a capitalized word ("Then", "Check") or the start of a contraction
+      # ("that's"), and not one of the student's names.
+      def self.prose_word?(tokens, index, names)
+        token = tokens[index]
+        return false unless token&.type == :name && !names&.include?(token.text)
+
+        following = tokens[index + 1]
+        PROSE_WORDS.include?(token.text.downcase) || token.text.match?(/\A[A-Z][a-z]/) ||
+          (following&.text == "'" && following.start == token.finish && tokens[index + 2]&.type == :name)
+      end
 
       # Returns [first, last] token index pairs, one for each code run.
       # names: the student's own names, which make "total/count" code.
@@ -64,7 +103,8 @@ module StudyHelper
       end
 
       def spans
-        merge(chains.flat_map { |chain| chain_spans(chain) } + condition_headers + for_headers + bare_headers)
+        code = chains.flat_map { |chain| chain_spans(chain) } + condition_headers + for_headers
+        merge(code + bare_headers(code.to_set(&:first)))
       end
 
       private
@@ -72,10 +112,10 @@ module StudyHelper
       attr_reader :tokens
 
       # The parts of a chain between operators that prose uses the same way,
-      # each a run when it holds code. A spaced hyphen or slash that isn't
-      # code on its own still continues code when only punctuation or a
-      # keyword follows its operand ("total = price - discount."), so a
-      # changed line isn't cut short.
+      # each a run when it holds code. An operator that isn't code on its
+      # own still continues code already in the part, unless a prose word
+      # follows it, so a changed line isn't cut short. A return, yield,
+      # raise, del or assert just before a run joins it.
       def chain_spans(chain)
         parts = [ [] ]
         chain.each_with_index do |item, i|
@@ -85,15 +125,41 @@ module StudyHelper
             parts.last << item
           end
         end
-        parts.filter_map { |part| [ part.first.first, part.last.last ] if part.any?(&:code) }
+        parts.filter_map do |part|
+          next unless part.any?(&:code)
+
+          first = part.first.first
+          first -= 1 if Statements::SIMPLE.include?(keyword_at(first - 1))
+          [ first, part.last.last ]
+        end
       end
 
+      # "is" continues code only before True, False, None, a number or one
+      # of the student's names ("done = found is None"), since "x = 5 is the
+      # answer" is a sentence, and "if" only with an "else" after it ("total
+      # = price if done else 0"). An operand that is assigned to starts a
+      # statement of its own ("total = price and total = 0").
       def continues?(chain, index, part)
         right = chain[index + 1]
-        return false unless DASHES.include?(tokens[chain[index].first].text) && right && part.any?(&:code)
+        return false unless right && part.any?(&:code)
+        return false if Statements.assign?(tokens[right.last + 1]&.text.to_s)
 
-        following = tokens[right.last + 1]
-        following.nil? || !%i[name number].include?(following.type)
+        case tokens[chain[index].first].text
+        when "is"
+          right.first == right.last && (tokens[right.first].type == :number || PythonLexer::LITERAL_KEYWORDS.include?(tokens[right.first].text) || own_name?(right))
+        when "if"
+          !prose_operand?(right) && chain[(index + 2)..].any? { |item| item.kind == :op && keyword_at(item.first) == "else" }
+        else
+          !prose_operand?(right)
+        end
+      end
+
+      def prose_operand?(item)
+        item.first == item.last && ProseCode.prose_word?(tokens, item.first, @names)
+      end
+
+      def own_name?(item)
+        item.first == item.last && @names.include?(tokens[item.first].text)
       end
 
       # if, elif and while with a condition and a colon. A one-word
@@ -156,9 +222,13 @@ module StudyHelper
         end
       end
 
-      def bare_headers
+      def bare_headers(code_starts)
         tokens.each_index.filter_map do |i|
-          [ i, i + 1 ] if PythonLexer::BARE_HEADERS.include?(keyword_at(i)) && colon_after?(i) && (line_start?(i) || after_code?(i))
+          next unless PythonLexer::BARE_HEADERS.include?(keyword_at(i)) && colon_after?(i) && (line_start?(i) || after_code?(i))
+
+          body = i + 2
+          [ i, i + 1 ] if tokens[body].nil? || line_start?(body) || code_starts.include?(body) || Statements::SIMPLE.include?(keyword_at(body)) ||
+                          Statements::WORDS.include?(keyword_at(body))
         end
       end
 
@@ -179,6 +249,9 @@ module StudyHelper
           if (last = operand_end(index, after_operator: found.last&.kind == :op))
             found << Item.new(kind: :operand, first: index, last:, code: code_operand?(index, last))
             index = last + 1
+          elsif (last = keyword_operator_end(index))
+            found << Item.new(kind: :op, first: index, last:, code: false)
+            index = last + 1
           else
             kind = tokens[index].type == :op && OPERATORS.include?(tokens[index].text) ? :op : :other
             found << Item.new(kind:, first: index, last: index, code: false)
@@ -186,6 +259,16 @@ module StudyHelper
           end
         end
         found
+      end
+
+      # "and", "or", "in", "is", "is not", "not in", "if" and "else".
+      def keyword_operator_end(index)
+        word = keyword_at(index)
+        if KEYWORD_OPERATORS.include?(word)
+          word == "is" && keyword_at(index + 1) == "not" ? index + 1 : index
+        elsif word == "not" && keyword_at(index + 1) == "in"
+          index + 1
+        end
       end
 
       # Splits the items into operand (op operand)* chains, then marks the
@@ -221,6 +304,7 @@ module StudyHelper
       def code_operator?(index, left_item, right_item)
         text = tokens[index].text
         right = right_item.first
+        return false if tokens[index].type == :keyword
         return true if ALWAYS_CODE.include?(text)
         return LEADING_CODE.include?(text) || (%w[< >].include?(text) && tokens[right].type == :number) if left_item.nil?
 
@@ -232,7 +316,26 @@ module StudyHelper
         return spaced_left || tokens[left].type != :number if text == "%"
         return (spaced_left && spaced_right) || division?(left_item, right_item) if text == "/"
 
-        spaced_left && spaced_right && tokens[right].type == :number
+        subtraction?(left_item, right_item, spaced_left && spaced_right)
+      end
+
+      # A hyphen subtracts when spaced like arithmetic before a number ("x -
+      # 1"), written between a letter and a number ("n-1"), or next to a
+      # call or one of the student's names ("price - discount"). After a
+      # line number ("lines 3 - 5", "line 3 - total = price") or before a
+      # prose word ("total - it resets") it is a dash.
+      def subtraction?(left_item, right_item, spaced)
+        return false if line_number?(left_item) || prose_operand?(right_item)
+        return true if spaced && tokens[right_item.first].type == :number
+
+        pair = [ tokens[left_item.last], tokens[right_item.first] ]
+        return true if !spaced && pair.map(&:type).sort == %i[name number] && pair.any? { |token| token.type == :name && token.text.size == 1 }
+
+        [ left_item, right_item ].any? { |item| item.code || own_name?(item) }
+      end
+
+      def line_number?(item)
+        item.first == item.last && tokens[item.first].type == :number && item.first.positive? && LINE_WORDS.include?(tokens[item.first - 1].text)
       end
 
       def count_or_grade?(index)
@@ -258,7 +361,7 @@ module StudyHelper
         last =
           if %i[name number].include?(token.type) || PythonLexer::LITERAL_KEYWORDS.include?(token.text)
             index
-          elsif QUOTES.include?(token.text) && (after_operator || !apostrophe?(index))
+          elsif PythonLexer::QUOTES.include?(token.text) && (after_operator || !apostrophe?(index))
             quote_end(index, after_operator)
           elsif LITERAL_OPENERS.include?(token.text) || (token.text == "(" && (after_operator || group_called?(index)))
             matching(index)

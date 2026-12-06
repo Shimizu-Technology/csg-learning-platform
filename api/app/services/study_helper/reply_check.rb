@@ -7,12 +7,18 @@ module StudyHelper
   # result carries VERSION so each stored reply records which rules judged it.
   #
   # Every input is first put in one canonical form (Canonical): entities and
-  # escapes decoded, Unicode folded, invisible characters deleted and
-  # lookalikes mapped to ASCII. Nothing after that sees the raw reply, and
-  # the canonical reply is what the student is shown (Result#display_text):
-  # the panel renders it as plain text and interprets only code spans and
-  # fenced code blocks, so markup is checked as the characters the student
-  # sees. A Document reads the canonical reply as the panel shows it: as one
+  # escapes decoded outside code, Unicode folded, invisible characters
+  # deleted and lookalikes mapped to ASCII. Nothing after that sees the raw
+  # reply, and the canonical reply is what the student is shown
+  # (Result#display_text): the panel renders it as plain text and
+  # interprets only code spans and fenced code blocks, which it shows
+  # exactly as written, so markup is checked as the characters the student
+  # sees. Because code is shown as written, the reply is judged a second
+  # time with its code's entities and escapes decoded too, when that
+  # changes it, so code a student could decode (`cost &#61; 0`) is checked
+  # as that code. A reply whose canonical form doesn't settle is blocked
+  # (rule 1, "unsettled_text"), so a shown reply is always its own
+  # canonical form. A Document reads the canonical reply as the panel shows it: as one
   # flat token stream (Stream), as the code runs rule 1 judges, and as its
   # pieces of code (code blocks, code spans and code written plainly). Rule
   # 2 reads the whole stream, so line breaks, formatting and where prose
@@ -29,7 +35,8 @@ module StudyHelper
   #    example; and, at EXAMPLE_STEP with examples left, one example of up
   #    to EXAMPLE_LINES lines written one statement per line, in the course
   #    language, with its strings and comments. Any other code run blocks
-  #    the reply, and so does a code block in another language.
+  #    the reply, and so does a code block in another language. A file
+  #    name (`main.py`) is a label, not code.
   # 2. Protected overlap. A run of RAW_RUN raw or STRUCTURAL_RUN structural
   #    tokens anywhere in the reply that matches protected text blocks the
   #    reply, and so does a shorter protected snippet that appears whole.
@@ -39,7 +46,9 @@ module StudyHelper
   #    protected block's distinctive statements, on either form.
   # 4. No fixes. A changed version of a line from the student's code, in
   #    any piece of code in the reply, blocks it, down to a one-character
-  #    change (Fixes).
+  #    change, and so does a statement built on the student's names: their
+  #    right-hand side under a new name, or their expression inside a
+  #    return or print (Fixes).
   #
   # Protected text is the staff solution and every Stuck? box of each
   # protected block, including the Stuck? boxes students can open. Exempt text
@@ -47,7 +56,7 @@ module StudyHelper
   # visible text with the Stuck? boxes removed. Code a student types into a
   # chat message is not exempt, so it isn't an input here.
   class ReplyCheck
-    VERSION = "2".freeze
+    VERSION = "3".freeze
 
     RAW_RUN = 12
     STRUCTURAL_RUN = 16
@@ -92,14 +101,14 @@ module StudyHelper
 
     def initialize(reply:, step:, examples_left:, protected_blocks:, student_code: "", error_output: "",
                    starter_code: "", visible_text: "", taught_names: [], shown_lines: {})
-      @display_text = Canonical.text(reply)
+      @display_text, @settled = Canonical.read(reply)
       @step = step
       @examples_left = examples_left.to_i
       @protected = Array(protected_blocks).map { |block| protected_sources(block) }
       @student = Document.parse(student_code, format: :code)
-      @reply = Document.read(@display_text, **student_names)
       @error = Document.parse(error_output, format: :code)
       @static_exempt = [ Document.parse(starter_code, format: :code), Document.parse(visible_text) ]
+      @decoded = Canonical.text(@display_text, format: :decoded)
       @exempt = [ @student, *@static_exempt ]
       @taught_names = Array(taught_names).map { |name| Canonical.text(name) }
       shown_lines ||= {}
@@ -108,11 +117,9 @@ module StudyHelper
 
     def call
       reasons = []
-      example_used = check_code_runs(reasons)
-      check_overlap(reasons)
-      shown = shown_line_digests
-      shares = check_cumulative(shown, reasons)
-      check_fixes(reasons)
+      reasons << { rule: 1, code: "unsettled_text" } unless @settled
+      example_used, shown, shares = judge(@display_text, reasons)
+      judge(@decoded, reasons) unless @decoded == @display_text
       Result.new(
         allowed: reasons.empty?, reasons: reasons.uniq, version: VERSION, example_used: reasons.empty? && example_used,
         shown_lines: shown.transform_values(&:to_a), shares:, display_text: @display_text
@@ -122,6 +129,18 @@ module StudyHelper
     private
 
     attr_reader :reply
+
+    # Rules 1 to 4 on one reading of the reply. Returns whether the example
+    # was used, the shown lines and the shares.
+    def judge(text, reasons)
+      @reply = Document.read(text, **student_names)
+      example_used = check_code_runs(reasons)
+      check_overlap(reasons)
+      shown = shown_line_digests
+      shares = check_cumulative(shown, reasons)
+      check_fixes(reasons)
+      [ example_used, shown, shares ]
+    end
 
     # Rule 1. Returns whether the step-3 example was used. A quote's
     # strings, and the example's strings and comments, are part of it, not

@@ -30,9 +30,15 @@ module StudyHelper
     # whether a fence names a language other than the course's.
     #
     # Inline code without an operator, bracket, call or assignment (`0`,
-    # `for loop`, `"Total:"`), and a signed number or percentage (`-1`,
-    # `+1`, `90%`), is a label, not a code run: it is read with the
-    # sentence around it, a number label as one number.
+    # `for loop`, `"Total:"`), a file name (`main.py`), and a signed number
+    # or percentage (`-1`, `+1`, `90%`), is a label, not a code run: it is
+    # read with the sentence around it, a number label as one number.
+    #
+    # A sentence is read with every character the panel shows. A "-", "*",
+    # "+" or ">" at the start of a line is an operator when it can continue
+    # code from the line above ("total = price" then "+ price"), and a
+    # bullet otherwise (#prose_lines). Headings, numbered items and task
+    # boxes are never operators, so their markers are skipped.
     #
     # Format :code reads the whole text as one code block (a staff solution,
     # starter code or the student's code, with no Markdown fences). Format
@@ -54,10 +60,15 @@ module StudyHelper
       QUOTE_MARKERS = /\A(?:[ \t]{0,3}>[ \t]?)+/
       INDENTED = /\A(?: {4,}|\t)/
       LIST_ITEM = /\A\s*(?:[-*+]|\d+[.)])\s+/
-      LINE_PREFIX = /\A\s{0,3}\#{1,6}\s+|\A\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/
+      # Line markers that are never operators: a heading, a numbered item
+      # and a task box.
+      LINE_PREFIX = /\A\s{0,3}\#{1,6}\s+|\A\s*\d+[.)]\s+(?:\[[ xX]\]\s+)?/
+      # Bullet and quote markers, which can be operators too (#prose_lines).
+      BULLET = /\A[ \t]{0,3}(?:[-*+][ \t]+|(?:>[ \t]?)+)/
       THEMATIC_BREAK = /\A\s*([-*_=])(?:\s*\1){2,}\s*\z/
       TABLE_ROW = /\A\s*\|/
       LABEL = /\A[-+]?\d[\d_.]*%?\z/
+      FILE_NAME = /\A[[:alpha:]_][\w-]*\.(?:py|txt|csv|json|md)\z/
       # Stands in for a code span while its sentence is searched, so the
       # span's own code isn't read twice and never joins the words around
       # it.
@@ -67,7 +78,7 @@ module StudyHelper
       attr_reader :runs, :mentions, :blocks, :stream, :units
 
       def self.parse(text, format: :markdown)
-        read(Canonical.text(text), format:)
+        read(Canonical.text(text, format:), format:)
       end
 
       # text is already canonical. names and functions: the student's own
@@ -80,6 +91,81 @@ module StudyHelper
 
       def self.fenced?(text)
         text.split("\n").any? { |line| line.sub(QUOTE_MARKERS, "").match?(FENCE) }
+      end
+
+      # The character ranges of a Markdown text that the check reads as
+      # code: code block bodies and code spans, with their backticks.
+      # Canonical decodes everything else, so what is read as a sentence is
+      # always fully decoded and code is shown as written.
+      def self.code_ranges(text)
+        lines = text.split("\n", -1)
+        starts = lines.each_with_object([ 0 ]) { |line, offsets| offsets << offsets.last + line.size + 1 }
+        span = ->(first, last) { starts[first]...(starts[last + 1] - 1) }
+        ranges = []
+        paragraph = nil
+        blocks(lines) do |kind, first, last|
+          if kind == :line
+            paragraph = [ paragraph&.first || first, last ]
+            next
+          end
+          ranges.concat(span_ranges(text, span.call(*paragraph))) if paragraph
+          paragraph = nil
+          first, last = first + 1, last - 1 if kind == :fence
+          ranges << span.call(first, last) if %i[fence indented].include?(kind) && first <= last
+        end
+        ranges.concat(span_ranges(text, span.call(*paragraph))) if paragraph
+        ranges
+      end
+
+      # The code spans of the paragraph at range, as ranges of text.
+      def self.span_ranges(text, range)
+        Markup.code_ranges(text[range]).map { |found| (found.begin + range.begin)...(found.end + range.begin) }
+      end
+
+      # Walks a Markdown text's lines as the check reads them and yields
+      # each piece as kind, first line, last line, quote depth: :fence (the
+      # last line is the closing fence, or lines.size when there is none,
+      # and the fence's match follows), :indented, :break (a blank line or
+      # a rule) and :line (a line of a paragraph).
+      def self.blocks(lines)
+        index = 0
+        list_context = false
+        previous_blank = true
+        while index < lines.size
+          depth = lines[index][QUOTE_MARKERS].to_s.count(">")
+          line = dequote(lines[index], depth)
+          if (fence = line.match(FENCE))
+            finish = closing_fence(lines, index, depth, fence)
+            yield :fence, index, finish, depth, fence
+            index = finish + 1
+            previous_blank = true
+          elsif line.match?(INDENTED) && previous_blank && !list_context
+            finish = index
+            finish += 1 while finish + 1 < lines.size && (dequote(lines[finish + 1], depth).match?(INDENTED) || lines[finish + 1].strip.empty?)
+            yield :indented, index, finish, depth
+            index = finish + 1
+            previous_blank = true
+          else
+            if line.strip.empty? || line.match?(THEMATIC_BREAK)
+              yield :break, index, index, depth
+            else
+              list_context = true if line.match?(LIST_ITEM)
+              list_context = false unless line.match?(LIST_ITEM) || line.match?(/\A\s/)
+              yield :line, index, index, depth
+            end
+            previous_blank = line.strip.empty?
+            index += 1
+          end
+        end
+      end
+
+      def self.dequote(line, depth)
+        depth.zero? ? line : line.sub(/\A(?:[ \t]{0,3}>[ \t]?){0,#{depth}}/, "")
+      end
+
+      def self.closing_fence(lines, index, depth, fence)
+        close = /\A[ \t]*#{Regexp.escape(fence[:fence][0])}{#{fence[:fence].size},}[ \t]*\z/
+        ((index + 1)...lines.size).find { |i| dequote(lines[i], depth).match?(close) } || lines.size
       end
 
       # How many lines a piece of code takes written one statement per
@@ -143,52 +229,26 @@ module StudyHelper
 
       def parse_markdown(text)
         lines = text.split("\n", -1)
-        index = 0
-        list_context = false
-        previous_blank = true
-        while index < lines.size
-          depth = lines[index][QUOTE_MARKERS].to_s.count(">")
-          line = dequote(lines[index], depth)
-          if (fence = line.match(FENCE))
+        Document.blocks(lines) do |kind, first, last, depth, fence|
+          case kind
+          when :fence
             flush_paragraph
-            finish = closing_fence(lines, index, depth, fence)
-            body = lines[(index + 1)...finish].map { |l| dequote(l, depth).sub(/\A[ \t]{0,#{fence[:indent].size}}/, "") }
+            body = lines[(first + 1)...last].map { |line| Document.dequote(line, depth).sub(/\A[ \t]{0,#{fence[:indent].size}}/, "") }
             add_info(fence[:info])
             add_block(body.join("\n"))
-            index = finish + 1
-            previous_blank = true
-          elsif line.match?(INDENTED) && previous_blank && !list_context
+          when :indented
             flush_paragraph
-            finish = index
-            finish += 1 while finish + 1 < lines.size && (dequote(lines[finish + 1], depth).match?(INDENTED) || lines[finish + 1].strip.empty?)
-            add_block(lines[index..finish].map { |l| dequote(l, depth).sub(INDENTED, "") }.join("\n"))
-            index = finish + 1
-            previous_blank = true
-          else
-            if line.strip.empty? || line.match?(THEMATIC_BREAK)
-              flush_paragraph
-              # A rule like "===" is shown, so the stream keeps it; it isn't
-              # searched for code.
-              @flat << lines[index] unless line.strip.empty?
-            else
-              list_context = true if line.match?(LIST_ITEM)
-              list_context = false unless line.match?(LIST_ITEM) || line.match?(/\A\s/)
-              @paragraph << [ line, lines[index] ]
-            end
-            previous_blank = line.strip.empty?
-            index += 1
+            add_block(lines[first..last].map { |line| Document.dequote(line, depth).sub(INDENTED, "") }.join("\n"))
+          when :break
+            flush_paragraph
+            # A rule like "===" is shown, so the stream keeps it; it isn't
+            # searched for code.
+            @flat << lines[first] unless Document.dequote(lines[first], depth).strip.empty?
+          when :line
+            @paragraph << lines[first]
           end
         end
         flush_paragraph
-      end
-
-      def dequote(line, depth)
-        depth.zero? ? line : line.sub(/\A(?:[ \t]{0,3}>[ \t]?){0,#{depth}}/, "")
-      end
-
-      def closing_fence(lines, index, depth, fence)
-        close = /\A[ \t]*#{Regexp.escape(fence[:fence][0])}{#{fence[:fence].size},}[ \t]*\z/
-        ((index + 1)...lines.size).find { |i| dequote(lines[i], depth).match?(close) } || lines.size
       end
 
       # A fence's info string is hidden when it names a language, so anything
@@ -202,7 +262,7 @@ module StudyHelper
         @other_language ||= language.match?(LANGUAGE) && !COURSE_LANGUAGES.include?(language)
         return if info.match?(LANGUAGE)
 
-        @paragraph << [ info, info ]
+        @paragraph << info
         flush_paragraph
       end
 
@@ -243,15 +303,14 @@ module StudyHelper
       end
 
       # Reads the paragraph collected so far (lines up to a blank line; list
-      # items and headings are text the panel shows as written): its code
-      # spans, then the code written plainly in it, across its lines. The stream keeps the list
-      # and quote markers at the start of each line, since a "+", "*" or ">"
-      # there may be an operator split onto its own line.
+      # items, quotes and headings are text the panel shows as written): its
+      # code spans, then the code written plainly in it, across its lines.
+      # The stream keeps every marker at the start of each line.
       def flush_paragraph
         return if @paragraph.empty?
 
-        text = @paragraph.map { |line, _| prose_line(line) }.join("\n")
-        source = @paragraph.map { |_, original| original.match?(TABLE_ROW) ? original.tr("|", " ") : original }.join("\n")
+        text = prose_lines(@paragraph).join("\n")
+        source = @paragraph.map { |original| original.match?(TABLE_ROW) ? original.tr("|", " ") : original }.join("\n")
         @paragraph = []
         @flat << Markup.inline_pieces(source).map { |_, piece| piece.tr("\n", " ") }.join(" ")
         scan = +""
@@ -273,9 +332,57 @@ module StudyHelper
         add_inner(scan, :prose, nil, 0, numbers)
       end
 
-      def prose_line(line)
-        line = line.sub(LINE_PREFIX, "")
-        line.match?(TABLE_ROW) ? line.tr("|", " ") : line
+      # The paragraph's lines as the code search reads them. A "-", "*", "+"
+      # or ">" marker is shown, so it stays and is read as an operator when
+      # it can continue code: after a line ending in an operand, before
+      # something that isn't prose, and outside a list or after a list item
+      # with code in it ("* total = price" then "* 0.9"). Otherwise it is a
+      # bullet and is skipped, so a token per bullet still reads as one
+      # line of code ("- print", "- (", "- total", "- )").
+      def prose_lines(lines)
+        list = nil
+        previous = nil
+        lines.map do |original|
+          line = original.match?(TABLE_ROW) ? original.tr("|", " ") : original.sub(LINE_PREFIX, "")
+          marker = line[BULLET]
+          key = marker&.strip&.[](0)
+          if marker && bullet?(previous, line[marker.size..], list == key)
+            list = key
+            line = line[marker.size..]
+          else
+            list = nil
+          end
+          previous = original
+          line
+        end
+      end
+
+      def bullet?(previous, item, in_list)
+        return true if previous.nil? || prose_item?(item)
+        return true unless ends_with_operand?(previous)
+
+        in_list && !operator_outside_spans?(previous.sub(BULLET, ""))
+      end
+
+      # An item that starts like a sentence: a prose word ("check the
+      # spelling", "Then run it"), or a keyword used as a label ("`else`:
+      # handle the rest", "if you want").
+      def prose_item?(item)
+        tokens = PythonLexer.tokens(item.delete("`"), mode: :prose)
+        return false if tokens.empty?
+        return ProseCode.prose_word?(tokens, 0, @names) unless tokens.first.type == :keyword
+
+        tokens[1]&.text == ":" || ProseCode.prose_word?(tokens, 1, @names)
+      end
+
+      def ends_with_operand?(line)
+        last = PythonLexer.tokens(line, mode: :prose).last
+        last && (%i[name number].include?(last.type) || [ ")", "]", "}", '"', "'", "`" ].include?(last.text))
+      end
+
+      def operator_outside_spans?(line)
+        text = Markup.inline_pieces(line).filter_map { |kind, piece| piece if kind == :text }.join(" ")
+        PythonLexer.tokens(text, mode: :prose).any? { |token| token.type == :op && ProseCode::OPERATORS.include?(token.text) }
       end
 
       # Reads a code span: a single name is a mention (:mention), a number
@@ -292,7 +399,7 @@ module StudyHelper
           return :mention
         end
         return :number if code.map(&:text).join.match?(LABEL)
-        return :label if code.none? { |token| token.type == :op }
+        return :label if code.none? { |token| token.type == :op } || text.strip.match?(FILE_NAME)
 
         parent = add_run(:inline, [ Line.new(tokens: code, indent: 0, source: text) ], nil, Document.size(content))
         tokens.filter_map { |token| inner_text(token) }.each { |kind, inner| add_inner(inner, kind, parent, 1) }
