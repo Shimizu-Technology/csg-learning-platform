@@ -103,6 +103,11 @@ class User < ApplicationRecord
   has_many :cleared_ai_learner_exclusions, class_name: "AiLearnerExclusion", foreign_key: :cleared_by_user_id, dependent: :nullify
   has_many :acted_ai_audit_events, class_name: "AiAuditEvent", foreign_key: :actor_user_id, dependent: :nullify
   has_many :subject_ai_audit_events, class_name: "AiAuditEvent", foreign_key: :subject_user_id, dependent: :nullify
+  has_many :updated_ai_grading_exercise_configs, class_name: "AiGradingExerciseConfig", foreign_key: :updated_by_user_id, dependent: :nullify
+  has_many :learner_ai_grading_suggestions, class_name: "AiGradingSuggestion", foreign_key: :learner_user_id
+  has_many :requested_ai_grading_suggestions, class_name: "AiGradingSuggestion", foreign_key: :requested_by_user_id
+  has_many :learner_ai_grading_decision_events, class_name: "AiGradingDecisionEvent", foreign_key: :learner_user_id
+  has_many :acted_ai_grading_decision_events, class_name: "AiGradingDecisionEvent", foreign_key: :actor_user_id
 
   validates :clerk_id, presence: true, uniqueness: true
   validates :email, presence: true, uniqueness: { case_sensitive: false }
@@ -185,6 +190,7 @@ class User < ApplicationRecord
   after_create :create_legacy_csg_membership, unless: :skip_legacy_csg_membership_on_create
   after_update :sync_legacy_csg_membership, if: -> { saved_change_to_role? || saved_change_to_archived_at? || saved_change_to_clerk_id? }
   before_destroy -> { preserve_accepted_admin(destroying: true) }, prepend: true
+  before_destroy :purge_ai_grading_for_deleted_user
   # Open cable connections keep the user they authorized with; drop them so the
   # client reconnects under the new role or archive state.
   after_commit :reset_cable_connections, on: %i[update destroy], if: -> { destroyed? || saved_change_to_role? || saved_change_to_archived_at? }
@@ -248,6 +254,11 @@ class User < ApplicationRecord
     ai_feature_approvals.approved_by_user_id
     ai_feature_approvals.revoked_by_user_id
     ai_feature_budgets.updated_by_user_id
+    ai_grading_decision_events.actor_user_id
+    ai_grading_decision_events.learner_user_id
+    ai_grading_exercise_configs.updated_by_user_id
+    ai_grading_suggestions.learner_user_id
+    ai_grading_suggestions.requested_by_user_id
     ai_learner_exclusions.cleared_by_user_id
     ai_learner_exclusions.set_by_user_id
     ai_learner_exclusions.user_id
@@ -430,6 +441,10 @@ class User < ApplicationRecord
 
   def reset_cable_connections
     CableConnectionReset.call(self)
+  end
+
+  def purge_ai_grading_for_deleted_user
+    Ai::Grading::Purger.cleanup_for_deleted_user!(id)
   end
 
   def preserve_accepted_admin(destroying: false)

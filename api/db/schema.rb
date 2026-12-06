@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_020000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -166,6 +166,98 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
     t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_feature_budgets_feature_key"
     t.check_constraint "monthly_limit_microdollars >= 0", name: "chk_ai_feature_budgets_monthly_limit_non_negative"
     t.check_constraint "warning_threshold_bps >= 0 AND warning_threshold_bps <= 10000", name: "chk_ai_feature_budgets_warning_threshold_bps"
+  end
+
+  create_table "ai_grading_decision_events", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id"
+    t.bigint "submission_id"
+    t.bigint "learner_user_id"
+    t.bigint "actor_user_id"
+    t.bigint "ai_grading_suggestion_id"
+    t.integer "attempt_number", null: false
+    t.string "grade_disposition", limit: 24, null: false
+    t.string "feedback_disposition", limit: 24, null: false
+    t.jsonb "metadata", default: {}, null: false
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["actor_user_id"], name: "idx_ai_grading_decision_events_actor", where: "(actor_user_id IS NOT NULL)"
+    t.index ["ai_grading_suggestion_id"], name: "idx_ai_grading_decision_events_suggestion", where: "(ai_grading_suggestion_id IS NOT NULL)"
+    t.index ["cohort_id"], name: "idx_ai_grading_decision_events_cohort", where: "(cohort_id IS NOT NULL)"
+    t.index ["metadata_expires_at"], name: "idx_ai_grading_decision_events_metadata_expires_at"
+    t.index ["school_id", "learner_user_id"], name: "idx_ai_grading_decision_events_school_learner"
+    t.index ["school_id", "submission_id"], name: "idx_ai_grading_decision_events_school_submission"
+    t.check_constraint "attempt_number >= 1", name: "chk_ai_grading_decision_events_attempt_number"
+    t.check_constraint "feedback_disposition::text = ANY (ARRAY['adopted'::character varying, 'edited'::character varying, 'overridden'::character varying, 'dismissed'::character varying, 'unused'::character varying]::text[])", name: "chk_ai_grading_decision_events_feedback_disposition"
+    t.check_constraint "grade_disposition::text = ANY (ARRAY['adopted'::character varying, 'edited'::character varying, 'overridden'::character varying, 'dismissed'::character varying, 'unused'::character varying]::text[])", name: "chk_ai_grading_decision_events_grade_disposition"
+    t.check_constraint "jsonb_typeof(metadata) = 'object'::text", name: "chk_ai_grading_decision_events_metadata_object"
+  end
+
+  create_table "ai_grading_exercise_configs", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "pilot_cohort_id"
+    t.jsonb "approved_exercise_ids", default: [], null: false
+    t.jsonb "criterion_overrides", default: {}, null: false
+    t.integer "config_version", default: 1, null: false
+    t.string "gate_decision_ref", limit: 160
+    t.bigint "updated_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["pilot_cohort_id"], name: "idx_ai_grading_exercise_configs_pilot_cohort", where: "(pilot_cohort_id IS NOT NULL)"
+    t.index ["school_id"], name: "idx_ai_grading_exercise_configs_school", unique: true
+    t.index ["updated_by_user_id"], name: "idx_ai_grading_exercise_configs_updated_by", where: "(updated_by_user_id IS NOT NULL)"
+    t.check_constraint "config_version >= 1", name: "chk_ai_grading_exercise_configs_version"
+    t.check_constraint "jsonb_typeof(approved_exercise_ids) = 'array'::text", name: "chk_ai_grading_exercise_configs_approved_ids_array"
+    t.check_constraint "jsonb_typeof(criterion_overrides) = 'object'::text", name: "chk_ai_grading_exercise_configs_overrides_object"
+  end
+
+  create_table "ai_grading_suggestions", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id"
+    t.bigint "submission_id"
+    t.bigint "learner_user_id"
+    t.bigint "requested_by_user_id"
+    t.bigint "ai_dispatch_claim_id"
+    t.integer "attempt_number", default: 1, null: false
+    t.string "status", limit: 32, null: false
+    t.string "safe_reason", limit: 120
+    t.string "input_fingerprint", limit: 128, null: false
+    t.integer "exercise_config_version", default: 1, null: false
+    t.string "model", limit: 80
+    t.string "prompt_version", limit: 64
+    t.string "teaching_guide_version", limit: 64
+    t.string "price_schedule_version", limit: 64
+    t.string "provider_request_id", limit: 128
+    t.jsonb "evidence_segments", default: [], null: false
+    t.text "attested_excerpt"
+    t.datetime "attested_excerpt_confirmed_at"
+    t.jsonb "validated_claims", default: [], null: false
+    t.jsonb "criterion_ratings", default: [], null: false
+    t.string "recommended_grade", limit: 16
+    t.text "draft_feedback"
+    t.jsonb "validation_outcome", default: {}, null: false
+    t.datetime "content_expires_at", null: false
+    t.datetime "content_purged_at"
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "suppressed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dispatch_claim_id"], name: "idx_ai_grading_suggestions_dispatch_claim"
+    t.index ["content_expires_at"], name: "idx_ai_grading_suggestions_content_expires_at"
+    t.index ["metadata_expires_at"], name: "idx_ai_grading_suggestions_metadata_expires_at"
+    t.index ["requested_by_user_id"], name: "idx_ai_grading_suggestions_requested_by", where: "(requested_by_user_id IS NOT NULL)"
+    t.index ["school_id", "cohort_id"], name: "idx_ai_grading_suggestions_school_cohort"
+    t.index ["school_id", "learner_user_id"], name: "idx_ai_grading_suggestions_school_learner"
+    t.index ["school_id", "submission_id", "attempt_number"], name: "idx_ai_grading_suggestions_school_submission_attempt"
+    t.index ["submission_id"], name: "idx_ai_grading_suggestions_submission", where: "(submission_id IS NOT NULL)"
+    t.check_constraint "attempt_number >= 1", name: "chk_ai_grading_suggestions_attempt_number"
+    t.check_constraint "char_length(status::text) > 0", name: "chk_ai_grading_suggestions_status_present"
+    t.check_constraint "exercise_config_version >= 1", name: "chk_ai_grading_suggestions_config_version"
+    t.check_constraint "jsonb_typeof(criterion_ratings) = 'array'::text", name: "chk_ai_grading_suggestions_criterion_ratings_array"
+    t.check_constraint "jsonb_typeof(evidence_segments) = 'array'::text", name: "chk_ai_grading_suggestions_evidence_segments_array"
+    t.check_constraint "jsonb_typeof(validated_claims) = 'array'::text", name: "chk_ai_grading_suggestions_validated_claims_array"
+    t.check_constraint "jsonb_typeof(validation_outcome) = 'object'::text", name: "chk_ai_grading_suggestions_validation_outcome_object"
   end
 
   create_table "ai_learner_exclusions", force: :cascade do |t|
@@ -2883,6 +2975,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
   add_foreign_key "ai_feature_approvals", "users", column: "revoked_by_user_id", name: "fk_ai_feature_approvals_revoked_by", on_delete: :nullify
   add_foreign_key "ai_feature_budgets", "schools", name: "fk_ai_feature_budgets_school"
   add_foreign_key "ai_feature_budgets", "users", column: "updated_by_user_id", name: "fk_ai_feature_budgets_updated_by", on_delete: :nullify
+  add_foreign_key "ai_grading_decision_events", "ai_grading_suggestions", name: "fk_ai_grading_decision_events_suggestion", on_delete: :nullify
+  add_foreign_key "ai_grading_decision_events", "cohorts", name: "fk_ai_grading_decision_events_cohort", on_delete: :nullify
+  add_foreign_key "ai_grading_decision_events", "schools", name: "fk_ai_grading_decision_events_school"
+  add_foreign_key "ai_grading_decision_events", "submissions", name: "fk_ai_grading_decision_events_submission", on_delete: :nullify
+  add_foreign_key "ai_grading_decision_events", "users", column: "actor_user_id", name: "fk_ai_grading_decision_events_actor", on_delete: :nullify
+  add_foreign_key "ai_grading_decision_events", "users", column: "learner_user_id", name: "fk_ai_grading_decision_events_learner", on_delete: :nullify
+  add_foreign_key "ai_grading_exercise_configs", "cohorts", column: "pilot_cohort_id", name: "fk_ai_grading_exercise_configs_pilot_cohort", on_delete: :nullify
+  add_foreign_key "ai_grading_exercise_configs", "schools", name: "fk_ai_grading_exercise_configs_school"
+  add_foreign_key "ai_grading_exercise_configs", "users", column: "updated_by_user_id", name: "fk_ai_grading_exercise_configs_updated_by", on_delete: :nullify
+  add_foreign_key "ai_grading_suggestions", "ai_dispatch_claims", name: "fk_ai_grading_suggestions_dispatch_claim", on_delete: :nullify
+  add_foreign_key "ai_grading_suggestions", "cohorts", name: "fk_ai_grading_suggestions_cohort", on_delete: :nullify
+  add_foreign_key "ai_grading_suggestions", "schools", name: "fk_ai_grading_suggestions_school"
+  add_foreign_key "ai_grading_suggestions", "submissions", name: "fk_ai_grading_suggestions_submission", on_delete: :nullify
+  add_foreign_key "ai_grading_suggestions", "users", column: "learner_user_id", name: "fk_ai_grading_suggestions_learner", on_delete: :nullify
+  add_foreign_key "ai_grading_suggestions", "users", column: "requested_by_user_id", name: "fk_ai_grading_suggestions_requested_by", on_delete: :nullify
   add_foreign_key "ai_learner_exclusions", "schools", name: "fk_ai_learner_exclusions_school"
   add_foreign_key "ai_learner_exclusions", "users", column: "cleared_by_user_id", name: "fk_ai_learner_exclusions_cleared_by", on_delete: :nullify
   add_foreign_key "ai_learner_exclusions", "users", column: "set_by_user_id", name: "fk_ai_learner_exclusions_set_by", on_delete: :nullify

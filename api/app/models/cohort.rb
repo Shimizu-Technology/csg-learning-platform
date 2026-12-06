@@ -13,6 +13,9 @@ class Cohort < ApplicationRecord
   has_many :feature_switch_changes, dependent: :nullify
   has_many :ai_dispatch_claims, dependent: :nullify
   has_many :ai_audit_events, dependent: :nullify
+  has_many :ai_grading_exercise_configs, foreign_key: :pilot_cohort_id
+  has_many :ai_grading_suggestions
+  has_many :ai_grading_decision_events
   CSG_ALUMNI_GITHUB_ORGANIZATION = "Code-School-of-Guam-Alumni".freeze
   # A staff save that named one of this cohort's modules (or lessons) refused
   # because "Make a copy for this cohort" moved the cohort to its own copy
@@ -85,6 +88,7 @@ class Cohort < ApplicationRecord
   # staff audit rows, kept after the cohort goes: the delete detaches them
   # instead of being blocked by their cohort reference.
   before_destroy :detach_content_audit_events
+  before_destroy :purge_ai_grading_for_deleted_cohort
   # Locks the cohort before its enrollments and files go, FOR NO KEY UPDATE:
   # - it conflicts with FOR SHARE, so a class-file import (CohortFileImport,
   #   which holds the cohort FOR SHARE while it inserts) either finishes
@@ -733,5 +737,9 @@ class Cohort < ApplicationRecord
 
   def detach_content_audit_events
     ActivityEvent.where(cohort_id: id, event_type: ActivityEvent::CONTENT_TYPES).update_all(cohort_id: nil)
+  end
+
+  def purge_ai_grading_for_deleted_cohort
+    Ai::Grading::Purger.cleanup_for_deleted_cohort!(id)
   end
 end
