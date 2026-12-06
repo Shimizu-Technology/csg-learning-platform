@@ -2,21 +2,20 @@ require "set"
 
 module StudyHelper
   class ReplyCheck
-    # A whole text as one flat token stream: the reply, a piece of protected
-    # text or exempt text, with markup gone and line breaks no more than
-    # spaces (Document builds the text). Rules 2, 3 and 4 read it whole, so
+    # A text as one flat token stream, with line breaks no more than spaces:
+    # a whole reply, piece of protected text or exempt text for rule 2, or
+    # one piece of code for rules 3 and 4 (Document builds both). Code span
+    # and fence markers are gone and everything else reads as written, so
     # where code sits, how it is formatted and how it is split across lines
     # can't hide it.
     class Stream
       attr_reader :text, :tokens
 
-      # Letters spelled out with spaces between them read as the word they
-      # spell: "p r i n t" is print.
-      SPELLED = 3
+      UNWRAP_PASSES = 4
 
       def initialize(text)
         @text = text
-        @tokens = join_spelled(PythonLexer.flat(text))
+        @tokens = unwrap(PythonLexer.join_spelled(PythonLexer.flat(text)))
       end
 
       def raw = @raw ||= tokens.map(&:text)
@@ -30,37 +29,57 @@ module StudyHelper
 
       private
 
-      def join_spelled(tokens)
-        tokens.slice_when { |left, right| !(letter?(left) && letter?(right) && right.start - left.finish == 1) }.flat_map do |run|
-          next run if run.size < SPELLED || !letter?(run.first)
+      # Parentheses around a single name or number, other than a call's,
+      # are dropped: "(print) (total)" reads as print (total), and
+      # "print((total))" as print(total).
+      def unwrap(tokens)
+        UNWRAP_PASSES.times do
+          dropped = Set.new
+          tokens.each_cons(3).with_index do |(open, inner, close), index|
+            next unless open.text == "(" && close.text == ")" && %i[name number keyword].include?(inner.type)
+            next if index.positive? && called?(tokens[index - 1])
 
-          word = run.map(&:text).join
-          [ run.first.with(type: PythonLexer.name_type(word), text: word, finish: run.last.finish) ]
+            dropped << index << (index + 2) unless dropped.include?(index)
+          end
+          return tokens if dropped.empty?
+
+          tokens = tokens.reject.with_index { |_, index| dropped.include?(index) }
         end
+        tokens
       end
 
-      def letter?(token)
-        token.text.size == 1 && token.text.match?(/[[:alnum:]_]/)
+      # A parenthesis after a name or a closing bracket is a call's.
+      def called?(token)
+        token.type == :name || [ ")", "]" ].include?(token.text)
       end
     end
 
     # The structural form compares code with names and literal values
     # ignored: a name becomes ID (a built-in keeps its spelling, since
     # renaming it would break the program), a number or True/False/None
-    # becomes LIT, grouping parentheses go, and a run of IDs becomes one, so
-    # the words of a string, or prose between code tokens, don't change the
-    # form.
+    # becomes LIT, every comparison becomes CMP, grouping parentheses go,
+    # and a run of IDs becomes one, so the words of a string, or prose
+    # between code tokens, don't change the form. A literal written before
+    # a name in a sum or product moves after it ("0.9 * item" is "item *
+    # 0.9"), and an operation that changes nothing ("+ 0", "and True") is
+    # dropped, so a flipped condition or reordered operands still match.
     module Structural
       # Tokens that only code uses. A structural n-gram is compared only
       # when it has at least two of these (a built-in call counts too), so
       # two sentences with the same shape never match.
-      SIGNAL = %w[= == != < > <= >= + - * / // % ** [ ] { } @ & | ^ ~ << >> :=].to_set.freeze
+      SIGNAL = %w[= CMP + - * / // % ** [ ] { } @ & | ^ ~ << >> :=].to_set.freeze
       CALL_BEFORE = [ "ID", ")", "]" ].to_set.freeze
+      COMPARISONS = %w[== != < > <= >=].to_set.freeze
+      COMMUTATIVE = %w[+ *].to_set.freeze
+      # Operators that bind tighter than the one being moved past, so "a /
+      # 2 * b" keeps its order.
+      TIGHTER = [ "*", "/", "//", "%", "**", "@", ".", "(", "[" ].to_set.freeze
+      IDENTITIES = { "+" => %w[0 0.0], "-" => %w[0 0.0], "*" => %w[1 1.0], "/" => %w[1 1.0], "and" => %w[True], "or" => %w[False] }.freeze
 
       module_function
 
       def form(tokens)
-        collapse(ungroup(tokens.map { |token| symbol(token) }))
+        collapse(ungroup(commute(without_identities(tokens).map { |token| symbol(token) })))
       end
 
       def symbol(token)
@@ -68,8 +87,40 @@ module StudyHelper
         when :name then PythonLexer::BUILTINS.include?(token.text) ? token.text : "ID"
         when :number then "LIT"
         when :keyword then PythonLexer::LITERAL_KEYWORDS.include?(token.text) ? "LIT" : token.text
-        else token.text
+        else COMPARISONS.include?(token.text) ? "CMP" : token.text
         end
+      end
+
+      # Drops "+ 0", "* 1", "and True" and the like where nothing tighter
+      # follows.
+      def without_identities(tokens)
+        dropped = Set.new
+        tokens.each_cons(2).with_index do |(op, value), index|
+          next unless IDENTITIES.fetch(op.text, []).include?(value.text) && index.positive? && !dropped.include?(index - 1)
+          next if TIGHTER.include?(tokens[index + 2]&.text)
+
+          dropped << index << (index + 1)
+        end
+        dropped.empty? ? tokens : tokens.reject.with_index { |_, index| dropped.include?(index) }
+      end
+
+      # LIT + ID and LIT * ID become ID + LIT and ID * LIT when nothing
+      # tighter sits on either side.
+      def commute(symbols)
+        symbols = symbols.dup
+        index = 0
+        while index + 2 < symbols.size
+          literal, op, name = symbols[index, 3]
+          if literal == "LIT" && COMMUTATIVE.include?(op) && name == "ID" &&
+             !(index.positive? && TIGHTER.include?(symbols[index - 1])) && !TIGHTER.include?(symbols[index + 3])
+            symbols[index] = "ID"
+            symbols[index + 2] = "LIT"
+            index += 3
+          else
+            index += 1
+          end
+        end
+        symbols
       end
 
       def signals(symbols)

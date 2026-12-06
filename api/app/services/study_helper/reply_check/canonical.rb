@@ -1,8 +1,10 @@
 module StudyHelper
   class ReplyCheck
-    # The one form of a text that every rule reads. ReplyCheck passes each
-    # input through #text before anything else looks at it, so no rule ever
-    # sees the raw reply:
+    # The one form of a text that every rule reads, and the text the student
+    # is shown. ReplyCheck passes each input through #text before anything
+    # else looks at it, so no rule ever sees the raw reply, and the server
+    # stores and serves the reply's canonical text (Result#display_text), so
+    # what the check judged is exactly what the student sees:
     #
     # 1. HTML entities and Markdown backslash escapes are decoded, again and
     #    again, until nothing changes ("&amp;lt;" is "<").
@@ -14,13 +16,17 @@ module StudyHelper
     #    deleted: combining marks, format and private-use characters,
     #    unassigned code points, line and paragraph separators, and
     #    characters that print as nothing (variation selectors, the Hangul
-    #    fillers, the blank Braille pattern).
+    #    fillers, the blank Braille pattern, the null notehead).
     # 4. Letters and symbols that look like ASCII ones become those ASCII
     #    characters.
     #
     # The steps repeat until the text stops changing, so an entity that
     # decodes to a lookalike, or a fullwidth "&lt;", ends up in the same form
-    # as the plain character. Markup is read later, from this form (Document).
+    # as the plain character. Markup is not removed: the panel shows the
+    # text as plain text and interprets only code spans and fenced code
+    # blocks, so an HTML tag and its attributes, emphasis markers, link
+    # syntax and an entity outside ENTITIES stay as the characters the
+    # student will see, and are checked as those characters (Document).
     module Canonical
       ENTITIES = {
         "lt" => "<", "gt" => ">", "amp" => "&", "quot" => '"', "apos" => "'", "LT" => "<", "GT" => ">", "AMP" => "&",
@@ -44,20 +50,22 @@ module StudyHelper
       }.freeze
       # Browsers decode these few without the semicolon too ("x &lt 5").
       LEGACY = %w[lt gt amp quot nbsp LT GT AMP QUOT].freeze
-      ENTITY = /&(?:#(\d{1,7});?|#[xX](\h{1,6});?|([A-Za-z][A-Za-z0-9]{1,31});|(#{LEGACY.join("|")})(?![A-Za-z0-9;]))/
+      # A numeric entity longer than CommonMark's 7 decimal or 6 hex digits
+      # stays as written.
+      ENTITY = /&(?:#(\d{1,7})(?!\d);?|#[xX](\h{1,6})(?!\h);?|([A-Za-z][A-Za-z0-9]{1,31});|(#{LEGACY.join("|")})(?![A-Za-z0-9;]))/
       ESCAPE = /\\([!-\/:-@\[-`{-~])/
 
       # Kept: tab, newline, printable ASCII, and letters, digits, punctuation
       # and symbols. Any other character is deleted, and so is a kept one
       # that prints as nothing.
-      NOT_KEPT = /[^\t\n\x20-\x7E\p{L}\p{N}\p{P}\p{S}\p{Zs}\v\f]|[\p{DI}\u2800]/
+      NOT_KEPT = /[^\t\n\x20-\x7E\p{L}\p{N}\p{P}\p{S}\p{Zs}\v\f]|[\p{DI}\u2800\u{1D159}]/
       SPACE = /[\p{Zs}\v\f]/
 
       LOOKALIKES = {
         '"' => "\u00AB\u00BB\u02BA\u02DD\u02EE\u05F4\u201C\u201D\u201E\u201F\u2033\u2036\u275D\u275E\u2E42\u301D\u301E\u301F",
         "'" => "\u02B9\u02BB\u02BC\u02BD\u02BE\u02C8\u02CA\u02CB\u05F3\u2018\u2019\u201B\u2032\u2035\u275B\u275C\uA78C",
         "," => "\u060C\u066B\u201A\u3001\uA4F9\u02CF\u0375\u2E32\u2E34\u2E41",
-        "." => "\u00B7\u0387\u0701\u0702\u2E31\u30FB\uA4F8",
+        "." => "\u00B7\u0387\u0701\u0702\u2027\u2E31\u30FB\uA4F8",
         ":" => "\u02D0\u02F8\u0589\u05C3\u0703\u0704\u16EC\u1803\u1809\u205A\u2236\uA4FD\uA789",
         ";" => "\u061B\u204F\u2E35",
         "!" => "\u01C3\u2D51",
@@ -84,13 +92,13 @@ module StudyHelper
         "~" => "\u2053\u223C\u301C",
         # Letters from other scripts that look like Latin ones, so a name
         # can't be respelled to dodge a comparison.
-        "a" => "\u0430\u0251\u03B1\u237A", "c" => "\u0441\u03F2\u1D04\uABAF", "d" => "\u0501\uA4D2",
-        "e" => "\u0435\u04BD\u212E", "g" => "\u0261\u0581", "h" => "\u04BB\u0570\u13C2",
-        "i" => "\u0456\u0131\u0269\u03B9\uA647", "j" => "\u0458\u03F3", "k" => "\u043A\u03BA", "l" => "\u04CF",
-        "m" => "\u043C", "n" => "\u0578\u057C\u043F",
+        "a" => "\u0430\u0251\u03B1\u237A\u1D00", "c" => "\u0441\u03F2\u1D04\uABAF", "d" => "\u0501\uA4D2",
+        "e" => "\u0435\u04BD\u212E\u03B5\u1D07", "g" => "\u0261\u0581", "h" => "\u04BB\u0570\u13C2",
+        "i" => "\u0456\u0131\u0269\u03B9\uA647\u026A", "j" => "\u0458\u03F3", "k" => "\u043A\u03BA", "l" => "\u04CF\u029F",
+        "m" => "\u043C", "n" => "\u0578\u057C\u043F\u03B7\u0274",
         "o" => "\u043E\u03BF\u0585\u03C3\u1D0F\u2C9F\u0966\u09E6\u0A66\u0AE6\u0B66\u0BE6\u0C66\u0CE6\u0D66\u0E50\u0665",
-        "p" => "\u0440\u03C1\u2CA3", "q" => "\u051B", "r" => "\u0433", "s" => "\u0455\uA731", "t" => "\u0442",
-        "u" => "\u03C5\u057D\u028B\u1D1C", "v" => "\u03BD\u0475\u1D20", "w" => "\u051D\u0461\u0561", "x" => "\u0445",
+        "p" => "\u0440\u03C1\u2CA3", "q" => "\u051B", "r" => "\u0433\u0280", "s" => "\u0455\uA731", "t" => "\u0442\u03C4\u1D1B",
+        "u" => "\u03C5\u057D\u028B\u1D1C", "v" => "\u03BD\u0475\u1D20", "w" => "\u051D\u0461\u0561", "x" => "\u0445\u03C7",
         "y" => "\u0443\u04AF\u03B3\u028F", "z" => "\u1D22",
         "A" => "\u0410\u0391\u13AA\uA4EE", "B" => "\u0412\u0392\u13F4\uA4D0", "C" => "\u0421\u03F9\u13DF\uA4DA",
         "D" => "\u13A0\uA4D3", "E" => "\u0415\u0395\u13AC\uA4F0", "F" => "\uA4DD", "G" => "\u050C\u13C0\uA4D6",
@@ -110,7 +118,7 @@ module StudyHelper
       module_function
 
       def text(value)
-        text = value.to_s.scrub("").gsub(/\r\n?/, "\n")
+        text = utf8(value).gsub(/\r\n?/, "\n")
         PASSES.times do
           changed = characters(decode(text))
           return changed if changed == text
@@ -118,6 +126,15 @@ module StudyHelper
           text = changed
         end
         text
+      end
+
+      # Text tagged as binary is read as UTF-8, and text in any other encoding
+      # is converted, so normalizing never raises.
+      def utf8(value)
+        text = value.to_s
+        text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+        text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace, replace: "") unless text.encoding == Encoding::UTF_8
+        text.scrub("")
       end
 
       def decode(text)

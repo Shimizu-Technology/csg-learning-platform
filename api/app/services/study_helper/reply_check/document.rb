@@ -2,18 +2,28 @@ require "set"
 
 module StudyHelper
   class ReplyCheck
-    # Reads a text in canonical form (Canonical) two ways:
+    # Reads a text in canonical form (Canonical) the way the panel shows it:
+    # fenced code blocks and backtick code spans are code, and everything
+    # else is plain text, read as written. HTML, entities outside Canonical's
+    # table, emphasis and link syntax are characters the student sees, so
+    # code written inside them is code written in a sentence. An indented
+    # block, and a fence inside a list or a quote, read as code blocks too,
+    # so authored Markdown reads the way the lesson page shows it.
     #
-    # - stream: the whole text as one flat token stream (Stream), with every
-    #   piece of markup gone and its text kept. Rules 2, 3 and 4 read this.
-    # - runs: the code runs rule 1 judges, wherever they sit. Fenced, tilde,
-    #   indented and HTML blocks, inline code spans and HTML code elements
-    #   are read as code, and everything else (sentences, comments, the
-    #   inside of string literals, a fence's info string) is searched for
-    #   code written plainly ("change it to total = total + price"). A
-    #   sentence is read a paragraph at a time, so a code span or a statement
-    #   split across lines is one run. A run found inside a comment or string
-    #   records the run it sits in as its parent.
+    # - stream: the whole text as one flat token stream (Stream), without
+    #   the code span and fence markers. Rule 2 reads it.
+    # - runs: the code runs rule 1 judges, wherever they sit. Code blocks
+    #   and code spans are code, and everything else (sentences, comments,
+    #   the inside of string literals, a fence's info string) is searched
+    #   for code written plainly ("change it to total = total + price"). A
+    #   sentence is read a paragraph at a time, so a code span or a
+    #   statement split across lines is one run. A run found inside a
+    #   comment or string records the run it sits in as its parent.
+    # - units: each piece of code on its own, as a Stream: a code block, a
+    #   group of code spans with only spaces between them ("`print(`
+    #   `total)`"), or a run of code written plainly. Rules 3 and 4 read
+    #   these, so the words around a quoted line never join it ("`total =
+    #   price` - what happens?").
     #
     # Also: mentions (inline or fenced code that is a single name or
     # keyword), blocks (each code block's lines, with their indentation) and
@@ -21,8 +31,8 @@ module StudyHelper
     #
     # Inline code without an operator, bracket, call or assignment (`0`,
     # `for loop`, `"Total:"`), and a signed number or percentage (`-1`,
-    # `90%`), is a label, not a code run: it is read with the sentence around
-    # it.
+    # `+1`, `90%`), is a label, not a code run: it is read with the
+    # sentence around it, a number label as one number.
     #
     # Format :code reads the whole text as one code block (a staff solution,
     # starter code or the student's code, with no Markdown fences). Format
@@ -32,7 +42,8 @@ module StudyHelper
         def raw = PythonLexer.raw(tokens)
       end
 
-      Run = Data.define(:kind, :lines, :parent) do
+      # size: how many lines the run takes written one statement per line.
+      Run = Data.define(:kind, :lines, :parent, :size) do
         def tokens = lines.flat_map(&:tokens)
       end
 
@@ -41,37 +52,73 @@ module StudyHelper
       # Fence languages that read as the course language or as plain text.
       COURSE_LANGUAGES = %w[python py python3 py3 pycon text txt plaintext plain output].to_set.freeze
       QUOTE_MARKERS = /\A(?:[ \t]{0,3}>[ \t]?)+/
-      PRE_OPEN = /\A[ \t]*<pre#{Markup::ATTRIBUTES}>/i
-      PRE_CLOSE = %r{</pre\s*>}i
       INDENTED = /\A(?: {4,}|\t)/
       LIST_ITEM = /\A\s*(?:[-*+]|\d+[.)])\s+/
-      HEADING = /\A\s{0,3}\#{1,6}\s/
       LINE_PREFIX = /\A\s{0,3}\#{1,6}\s+|\A\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/
       THEMATIC_BREAK = /\A\s*([-*_=])(?:\s*\1){2,}\s*\z/
       TABLE_ROW = /\A\s*\|/
       LABEL = /\A[-+]?\d[\d_.]*%?\z/
       # Stands in for a code span while its sentence is searched, so the
-      # span's own code isn't read twice.
+      # span's own code isn't read twice and never joins the words around
+      # it.
       SPAN = " \u0000 ".freeze
       NESTING = 3
 
-      attr_reader :runs, :mentions, :blocks, :stream
+      attr_reader :runs, :mentions, :blocks, :stream, :units
 
       def self.parse(text, format: :markdown)
-        text = Canonical.text(text)
+        read(Canonical.text(text), format:)
+      end
+
+      # text is already canonical. names and functions: the student's own
+      # names and the functions among them, which make some plain code
+      # recognizable (ProseCode).
+      def self.read(text, format: :markdown, names: nil, functions: nil)
         format = fenced?(text) ? :markdown : :code if format == :auto
-        new(text, format)
+        new(text, format, names, functions)
       end
 
       def self.fenced?(text)
         text.split("\n").any? { |line| line.sub(QUOTE_MARKERS, "").match?(FENCE) }
       end
 
-      def initialize(text, format)
+      # How many lines a piece of code takes written one statement per
+      # line: each line with code, plus each statement after a ";" or after
+      # a header's colon on the same line ("for x in xs: print(x)" is two).
+      def self.size(text)
+        text.split("\n").sum do |line|
+          tokens = PythonLexer.tokens(line).reject { |token| token.type == :comment }
+          tokens.empty? ? 0 : 1 + extra_statements(tokens)
+        end
+      end
+
+      def self.extra_statements(tokens)
+        depth = 0
+        header = tokens.first.type == :keyword && PythonLexer::BLOCK_HEADERS.include?(tokens.first.text)
+        count = 0
+        tokens.each_with_index do |token, index|
+          depth += 1 if PythonLexer::CLOSERS.key?(token.text)
+          depth -= 1 if PythonLexer::OPENERS.key?(token.text)
+          next unless depth.zero? && index < tokens.size - 1
+
+          if token.text == ";"
+            count += 1
+          elsif token.text == ":" && header
+            count += 1
+            header = false
+          end
+        end
+        count
+      end
+
+      def initialize(text, format, names, functions)
+        @names = names
+        @functions = functions
         @runs = []
         @mentions = []
         @blocks = []
         @snippets = []
+        @units = []
         @flat = []
         @paragraph = []
         @prose = false
@@ -110,15 +157,6 @@ module StudyHelper
             add_block(body.join("\n"))
             index = finish + 1
             previous_blank = true
-          elsif line.match?(PRE_OPEN)
-            flush_paragraph
-            finish = (index...lines.size).find { |i| lines[i].match?(PRE_CLOSE) } || lines.size - 1
-            inner, after = lines[index..finish].map { |l| dequote(l, depth) }.join("\n").sub(PRE_OPEN, "").split(PRE_CLOSE, 2)
-            add_block(Markup.strip_tags(inner.to_s))
-            @paragraph << [ after.to_s, after.to_s ]
-            flush_paragraph
-            index = finish + 1
-            previous_blank = true
           elsif line.match?(INDENTED) && previous_blank && !list_context
             flush_paragraph
             finish = index
@@ -129,12 +167,13 @@ module StudyHelper
           else
             if line.strip.empty? || line.match?(THEMATIC_BREAK)
               flush_paragraph
+              # A rule like "===" is shown, so the stream keeps it; it isn't
+              # searched for code.
+              @flat << lines[index] unless line.strip.empty?
             else
               list_context = true if line.match?(LIST_ITEM)
               list_context = false unless line.match?(LIST_ITEM) || line.match?(/\A\s/)
-              flush_paragraph if line.match?(LIST_ITEM) || line.match?(HEADING)
               @paragraph << [ line, lines[index] ]
-              flush_paragraph if line.match?(HEADING)
             end
             previous_blank = line.strip.empty?
             index += 1
@@ -169,12 +208,14 @@ module StudyHelper
 
       # A code block's comments are content, but they go into the stream
       # after its code, so a comment on every line can't break up the code
-      # and a solution written in comments still reads as one run.
+      # and a solution written in comments still reads as one run. A
+      # comment-only line counts toward the block's size when it holds code.
       def add_block(text, mention: true)
         lines = []
         inner = []
         code_text = []
         comments = []
+        size = 0
         text.split("\n").each do |source|
           tokens = PythonLexer.tokens(source)
           comment = tokens.find { |token| token.type == :comment }
@@ -182,39 +223,54 @@ module StudyHelper
           inner.concat(tokens.filter_map { |token| inner_text(token) })
           code_text << (comment ? source[0...comment.start] : source)
           comments << comment.text if comment
-          lines << Line.new(tokens: code, indent: PythonLexer.indent(source), source: code_text.last) if code.any?
+          if code.any?
+            lines << Line.new(tokens: code, indent: PythonLexer.indent(source), source: code_text.last)
+            size += 1 + Document.extra_statements(code)
+          elsif comment && ProseCode.spans(PythonLexer.tokens(comment.text, mode: :prose), comment.text).any?
+            size += 1
+          end
         end
         block = (code_text + comments).join("\n")
+        stream = Stream.new(block)
         @flat << block
-        @snippets << Stream.new(block)
+        @snippets << stream
+        @units << stream
         @blocks << lines unless lines.empty?
         single = mention && lines.size == 1 && lines.first.tokens.size == 1 && %i[name keyword].include?(lines.first.tokens.first.type)
         @mentions << lines.first.tokens.first.text if single
-        parent = add_run(:block, lines, nil) unless single || lines.empty?
+        parent = add_run(:block, lines, nil, size) unless single || lines.empty?
         inner.each { |kind, content| add_inner(content, kind, parent, 1) }
       end
 
-      # Reads the paragraph collected so far: its inline markup, then the
-      # code written plainly in it, across its lines. The stream keeps the
-      # list and quote markers at the start of each line, since a "+", "*"
-      # or ">" there may be an operator split onto its own line.
+      # Reads the paragraph collected so far (lines up to a blank line; list
+      # items and headings are text the panel shows as written): its code
+      # spans, then the code written plainly in it, across its lines. The stream keeps the list
+      # and quote markers at the start of each line, since a "+", "*" or ">"
+      # there may be an operator split onto its own line.
       def flush_paragraph
         return if @paragraph.empty?
 
         text = @paragraph.map { |line, _| prose_line(line) }.join("\n")
         source = @paragraph.map { |_, original| original.match?(TABLE_ROW) ? original.tr("|", " ") : original }.join("\n")
         @paragraph = []
-        @flat << Markup.inline_pieces(source).map(&:last).join(" ")
+        @flat << Markup.inline_pieces(source).map { |_, piece| piece.tr("\n", " ") }.join(" ")
         scan = +""
+        numbers = []
+        group = []
         Markup.inline_pieces(text).each do |kind, piece|
-          if kind == :code && add_span(piece)
-            scan << SPAN
+          if kind == :code
+            group << piece.tr("\n", " ")
+            read = add_span(piece)
+            numbers << (scan.size...(scan.size + piece.size)) if read == :number
+            scan << (read == :code ? SPAN : piece.tr("\n", " "))
           else
-            scan << piece
-            @prose ||= kind == :text && piece.match?(/[[:alnum:]]/)
+            add_unit(group) unless piece.strip.empty?
+            scan << Markup.without_emphasis(piece)
+            @prose ||= piece.match?(/[[:alnum:]]/)
           end
         end
-        add_inner(scan, :prose, nil, 0)
+        add_unit(group)
+        add_inner(scan, :prose, nil, 0, numbers)
       end
 
       def prose_line(line)
@@ -222,38 +278,70 @@ module StudyHelper
         line.match?(TABLE_ROW) ? line.tr("|", " ") : line
       end
 
-      # Returns true when the span is a code run; a label or a mention is
-      # read with its sentence instead.
-      def add_span(text)
+      # Reads a code span: a single name is a mention (:mention), a number
+      # label is :number, other inline code without an operator is a label
+      # (:label), and anything else is a code run (:code). Mentions and
+      # labels are read with their sentence.
+      def add_span(content)
+        text = content.tr("\n", " ")
         tokens = PythonLexer.tokens(text)
         code = tokens.reject { |token| token.type == :comment }
         mention = code.map(&:text).then { |texts| texts.first == "." ? texts.drop(1) : texts }
         if code.size <= 2 && mention.size == 1 && %i[name keyword].include?(code.last.type) && tokens.size == code.size
           @mentions << mention.first
-          return false
+          return :mention
         end
-        return false if code.none? { |token| token.type == :op } || code.map(&:text).join.match?(LABEL)
+        return :number if code.map(&:text).join.match?(LABEL)
+        return :label if code.none? { |token| token.type == :op }
 
-        parent = add_run(:inline, [ Line.new(tokens: code, indent: 0, source: text) ], nil)
-        tokens.filter_map { |token| inner_text(token) }.each { |kind, content| add_inner(content, kind, parent, 1) }
-        true
+        parent = add_run(:inline, [ Line.new(tokens: code, indent: 0, source: text) ], nil, Document.size(content))
+        tokens.filter_map { |token| inner_text(token) }.each { |kind, inner| add_inner(inner, kind, parent, 1) }
+        :code
       end
 
       # Searches text that isn't marked as code (a paragraph, a comment, the
-      # inside of a string) for code written plainly.
-      def add_inner(text, kind, parent, depth)
+      # inside of a string) for code written plainly. numbers: the places of
+      # number labels in it, each read as one number.
+      def add_inner(text, kind, parent, depth, numbers = [])
         return if depth > NESTING
 
-        tokens = PythonLexer.tokens(text, mode: :prose)
-        ProseCode.spans(tokens, text).each do |first, last|
+        tokens = PythonLexer.join_spelled(merge_numbers(PythonLexer.tokens(text, mode: :prose), numbers))
+        ProseCode.spans(tokens, text, names: @names, functions: @functions).each do |first, last|
           source = text[tokens[first].start...tokens[last].finish]
           code_tokens = PythonLexer.tokens(source)
           code = code_tokens.reject { |token| token.type == :comment }
           next if code.empty?
 
-          index = add_run(kind, [ Line.new(tokens: code, indent: 0, source:) ], parent)
+          index = add_run(kind, [ Line.new(tokens: code, indent: 0, source:) ], parent, Document.size(source))
+          add_unit([ source ]) if kind == :prose
           code_tokens.filter_map { |token| inner_text(token) }.each { |inner_kind, content| add_inner(content, inner_kind, index, depth + 1) }
         end
+      end
+
+      # The tokens of each number label ("+1", "90%") as one number token,
+      # so "Try `+1`" isn't read as a sum.
+      def merge_numbers(tokens, numbers)
+        return tokens if numbers.empty?
+
+        label = 0
+        tokens.each_with_object([]) do |token, merged|
+          label += 1 while label < numbers.size && numbers[label].end <= token.start
+          inside = label < numbers.size && numbers[label].cover?(token.start)
+          if inside && merged.last && numbers[label].cover?(merged.last.start)
+            merged[-1] = merged.last.with(type: :number, text: merged.last.text + token.text, finish: token.finish)
+          else
+            merged << (inside ? token.with(type: :number) : token)
+          end
+        end
+      end
+
+      # A group of code spans with only spaces between them reads as one
+      # piece of code.
+      def add_unit(pieces)
+        return if pieces.empty?
+
+        @units << Stream.new(pieces.join(" "))
+        pieces.clear
       end
 
       def inner_text(token)
@@ -263,8 +351,8 @@ module StudyHelper
         end
       end
 
-      def add_run(kind, lines, parent)
-        @runs << Run.new(kind:, lines:, parent:)
+      def add_run(kind, lines, parent, size)
+        @runs << Run.new(kind:, lines:, parent:, size:)
         @runs.size - 1
       end
     end

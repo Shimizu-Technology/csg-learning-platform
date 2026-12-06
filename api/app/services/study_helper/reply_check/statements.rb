@@ -3,11 +3,12 @@ require "set"
 module StudyHelper
   class ReplyCheck
     # Reads Python statements out of a flat token stream (Stream), where line
-    # breaks and markup are already gone, so a statement split over lines or
-    # spans reads the same as one written on a single line. The grammar is
-    # forgiving: a word of prose is an expression statement of its own, and
-    # two operands with nothing between them end a statement, which is where
-    # prose and code meet ("change it to total = total + price and run it").
+    # breaks and code span markers are already gone, so a statement split
+    # over lines or spans reads the same as one written on a single line.
+    # The grammar is forgiving: a word of prose is an expression statement
+    # of its own, and two operands with nothing between them end a
+    # statement, which is where prose and code meet ("change it to total =
+    # total + price and run it").
     #
     # Rule 3 lists a text's statements with #segments. Rule 4 (Fixes) reads
     # the statement that starts at a token with #statement_end and finds
@@ -15,8 +16,6 @@ module StudyHelper
     # rewrites x += y as x = x + y, a walrus as =, and drops a type
     # annotation, so each spelling of an assignment compares equal.
     class Statements
-      HEADERS = %w[if elif while].to_set.freeze
-      BARE_HEADERS = %w[else try finally].to_set.freeze
       SIMPLE = %w[return yield raise del assert].to_set.freeze
       WORDS = %w[pass break continue].to_set.freeze
       NAMES = %w[import from global nonlocal].to_set.freeze
@@ -25,13 +24,15 @@ module StudyHelper
       UNARY = %w[- + ~ * **].to_set.freeze
       UNARY_KEYWORDS = %w[not await].to_set.freeze
       ASSIGN = (%w[= :=] + PythonLexer::AUGMENTED.to_a).to_set.freeze
-      QUOTES = %w[" '].to_set.freeze
-      CLOSERS = { "(" => ")", "[" => "]", "{" => "}" }.freeze
-      OPENERS = CLOSERS.invert.freeze
-      STRING_PREFIXES = %w[f r b u fr rf br rb].to_set.freeze
-      # Annotations are read only for built-in type names, so "Note: total =
-      # price" stays an assignment to total.
+      QUOTES = PythonLexer::QUOTES
+      CLOSERS = PythonLexer::CLOSERS
+      OPENERS = PythonLexer::OPENERS
+      # An annotation's type is read only when it looks like one: a built-in
+      # type name, a capitalized name, None or a quoted name, joined by "|"
+      # or dots and subscripted, so "Note: total = price" stays an
+      # assignment to total.
       TYPES = %w[int float str bool list dict set tuple bytes complex object].to_set.freeze
+      TYPE_PIECES = 8
       # Bounds on how far one statement, group or string reaches, so a long
       # reply stays cheap to read.
       LIMIT = 400
@@ -39,15 +40,13 @@ module StudyHelper
       NESTING = 8
       LIST_ITEMS = 32
 
-      Assignment = Data.define(:first, :targets, :candidates)
+      Assignment = Data.define(:first, :targets, :candidates, :value)
 
       attr_reader :tokens
 
       def initialize(tokens, text = nil)
         @tokens = tokens
         @text = text
-        @closers = {}
-        @openers = {}
         @nesting = 0
         @operand_ends = {}
         @expression_ends = {}
@@ -78,9 +77,9 @@ module StudyHelper
         return simple_end(index) unless token.type == :keyword
 
         text = token.text
-        if HEADERS.include?(text) then colon(expression_end(index + 1) || index)
+        if PythonLexer::CONDITION_HEADERS.include?(text) then colon(expression_end(index + 1) || index)
         elsif text == "for" then for_end(index)
-        elsif BARE_HEADERS.include?(text) then colon(index)
+        elsif PythonLexer::BARE_HEADERS.include?(text) then colon(index)
         elsif %w[except with].include?(text) then colon(alias_end(expression_end(index + 1) || index))
         elsif %w[def class].include?(text) then colon(definition_end(index))
         elsif SIMPLE.include?(text) then expression_end(index + 1) || index
@@ -132,7 +131,7 @@ module StudyHelper
         value = value_end ? tokens[(index + 1)..value_end] : []
         target = tokens[first..stop]
         candidates = target_lists(target).map { |list| canonical(list, tokens[index], value) }
-        Assignment.new(first:, targets: target_names(target), candidates:)
+        Assignment.new(first:, targets: target_names(target), candidates:, value:)
       end
 
       def canonical(target, op, value)
@@ -143,9 +142,9 @@ module StudyHelper
       end
 
       # The first token of the assignment target that ends at stop: names
-      # joined by dots and commas, subscripts and parenthesized groups. nil
-      # when the "=" sits inside brackets, as a keyword argument or a default
-      # does.
+      # joined by dots and commas, starred names, subscripts and
+      # parenthesized groups. nil when the "=" sits inside brackets, as a
+      # keyword argument or a default does.
       def target_start(stop)
         index = stop
         first = nil
@@ -159,6 +158,8 @@ module StudyHelper
             first = index = opener
             # A name written against the group owns it: prices[0].
             piece = index.positive? && tokens[index - 1].type == :name && adjacent?(index - 1, index)
+          elsif !piece && token.text == "*" && star?(index)
+            first = index
           elsif !piece && [ ".", "," ].include?(token.text)
             piece = true
           else
@@ -169,17 +170,56 @@ module StudyHelper
         first unless first.nil? || (index >= 0 && CLOSERS.key?(tokens[index].text))
       end
 
+      # A "*" that starts a target ("total, *rest = ...") rather than
+      # multiplying.
+      def star?(index)
+        before = tokens[index - 1] if index.positive?
+        before.nil? || [ ",", "(", "[" ].include?(before.text) || before.type == :keyword
+      end
+
       # The index of the ":" of a type annotation before the "=" at index:
-      # "total: float = 0".
+      # "total: float = 0", "total: float | None = 0", 'total: "float" = 0'.
       def annotation_start(index)
         type_end = index - 1
-        return if type_end.negative?
+        dotted = false
+        TYPE_PIECES.times do
+          return if type_end < 2
 
-        type_start = tokens[type_end].text == "]" ? @openers[type_end]&.pred : type_end
-        return unless type_start && type_start >= 2 && TYPES.include?(tokens[type_start].text)
+          type_start = type_start_at(type_end, dotted) or return
+          before = tokens[type_start - 1]
+          if [ "|", "." ].include?(before.text)
+            dotted = before.text == "."
+            type_end = type_start - 2
+          else
+            return type_start - 1 if before.text == ":" && type_start >= 2 && tokens[type_start - 2].type == :name
 
-        colon = type_start - 1
-        colon if tokens[colon].text == ":" && tokens[colon - 1].type == :name
+            return
+          end
+        end
+        nil
+      end
+
+      # Where the piece of a type that ends at index starts: a subscripted
+      # name, a quoted name or a name. After a dot any name will do.
+      def type_start_at(index, dotted)
+        token = tokens[index]
+        if token.text == "]"
+          name = @openers[index]&.pred
+          name if name && name >= 0 && type_name?(name, dotted)
+        elsif QUOTES.include?(token.text)
+          opening = (index - 1).downto([ index - TYPE_PIECES, 0 ].max).find { |i| tokens[i].text == token.text }
+          opening if opening && tokens[(opening + 1)...index].all? { |piece| piece.type == :name || [ ".", "[", "]", "," ].include?(piece.text) }
+        elsif type_name?(index, dotted)
+          index
+        end
+      end
+
+      def type_name?(index, dotted = false)
+        token = tokens[index]
+        return token.text == "None" if token.type == :keyword
+        return false unless token.type == :name
+
+        dotted || TYPES.include?(token.text) || token.text.match?(/\A[A-Z]/) || tokens[index + 1]&.text == "."
       end
 
       # The target list and each shorter list after one of its commas, so a
@@ -228,11 +268,30 @@ module StudyHelper
         last
       end
 
+      # The last token of a type annotation after the target that ends at
+      # last, when an "=" follows it.
       def annotation_end(last)
-        return unless tokens[last + 1]&.text == ":" && TYPES.include?(tokens[last + 2]&.text)
+        return unless tokens[last + 1]&.text == ":"
 
-        type_end = postfix(last + 2)
-        type_end if tokens[type_end + 1]&.text == "="
+        index = last + 2
+        dotted = false
+        TYPE_PIECES.times do
+          type_end = type_end_at(index, dotted) or return
+          following = tokens[type_end + 1]&.text
+          return type_end if following == "="
+          return unless [ "|", "." ].include?(following)
+
+          dotted = following == "."
+          index = type_end + 2
+        end
+        nil
+      end
+
+      def type_end_at(index, dotted)
+        token = tokens[index] or return
+        if QUOTES.include?(token.text) then string_end(index)
+        elsif type_name?(index, dotted) then tokens[index + 1]&.text == "[" ? closer(index + 1) : index
+        end
       end
 
       def for_end(index)
@@ -402,15 +461,13 @@ module StudyHelper
       end
 
       def prefixed_string_end(index)
-        return unless STRING_PREFIXES.include?(tokens[index].text.downcase) && QUOTES.include?(tokens[index + 1]&.text)
+        return unless PythonLexer::STRING_PREFIXES.include?(tokens[index].text.downcase) && QUOTES.include?(tokens[index + 1]&.text)
 
         string_end(index + 1) if adjacent?(index, index + 1)
       end
 
-      # A quote opens a string unless it is an apostrophe ("it's").
       def opening_quote?(index)
-        QUOTES.include?(tokens[index].text) &&
-          !(index.positive? && %i[name number].include?(tokens[index - 1].type) && adjacent?(index - 1, index))
+        PythonLexer.opening_quote?(tokens, index)
       end
 
       # The matching quote on the same line.
@@ -442,17 +499,8 @@ module StudyHelper
       end
 
       def pair_brackets
-        stacks = Hash.new { |hash, key| hash[key] = [] }
-        tokens.each_with_index do |token, index|
-          next unless token.type == :op
-
-          if CLOSERS.key?(token.text)
-            stacks[token.text] << index
-          elsif (opener = OPENERS[token.text]) && (start = stacks[opener].pop)
-            @closers[start] = index
-            @openers[index] = start
-          end
-        end
+        @closers = PythonLexer.pair_brackets(tokens)
+        @openers = @closers.invert
       end
     end
   end

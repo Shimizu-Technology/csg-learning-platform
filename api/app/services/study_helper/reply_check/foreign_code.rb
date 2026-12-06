@@ -2,8 +2,10 @@ module StudyHelper
   class ReplyCheck
     # Finds code in a language other than the course's (Python in v1): a
     # line that can't be Python because it is written the way JavaScript,
-    # C, Java, Ruby, PHP, Go, Rust or a shell writes it. Rule 1 blocks such
-    # a run at every step, so a step-3 example has to be Python.
+    # C, Java, Ruby, PHP, Go, Rust or a shell writes it. A statement that
+    # starts with "name :=" is Go, since Python allows a bare walrus only
+    # in a condition or inside brackets. Rule 1 blocks such a run at every
+    # step, so a step-3 example has to be Python.
     module ForeignCode
       LINE = %r{
         \A\s*(?:
@@ -19,9 +21,11 @@ module StudyHelper
           | //
           | /\*
           | <\?php
+          | [A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s*:=
         )
       }x
-      ANYWHERE = /&&|\|\||===|!==|\w\+\+|\+\+\w|\)\s*\{|=>|\bdo\s*\||\$\w+\s*=/
+      # Also Go's ":= range" and "} else {", and a Ruby block's "{ |x|".
+      ANYWHERE = /&&|\|\||===|!==|\w\+\+|\+\+\w|\)\s*\{|=>|\bdo\s*\||\$\w+\s*=|:=\s*range\b|\}\s*else\s*\{|\{\s*\|\s*\w+(?:\s*,\s*\w+)*\s*\|/
 
       module_function
 

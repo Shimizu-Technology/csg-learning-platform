@@ -33,6 +33,17 @@ module StudyHelper
 
       AUGMENTED = %w[**= //= >>= <<= += -= *= /= %= &= |= ^= @=].to_set.freeze
 
+      # Statement headers: those that take a condition, those that are one
+      # keyword and a colon, and every header that opens a block.
+      CONDITION_HEADERS = %w[if elif while].to_set.freeze
+      BARE_HEADERS = %w[else try finally].to_set.freeze
+      BLOCK_HEADERS = %w[if elif else while for with def class try except finally].to_set.freeze
+
+      QUOTES = %w[" '].to_set.freeze
+      STRING_PREFIXES = %w[f r b u fr rf br rb].to_set.freeze
+      CLOSERS = { "(" => ")", "[" => "]", "{" => "}" }.freeze
+      OPENERS = CLOSERS.invert.freeze
+
       OPERATORS = %w[
         **= //= >>= <<= -> := ... ** // == != <= >= += -= *= /= %= &= |= ^= @= << >>
         + - * / % @ & | ^ ~ < > ( ) [ ] { } , : ; . = !
@@ -45,6 +56,7 @@ module StudyHelper
       OPERATOR = Regexp.union(OPERATORS)
       COMMENT = /#([^\n]*)/
       FLAT_SKIPPED = [ "#", "\\", ";" ].to_set.freeze
+      SPELLED = 3
 
       module_function
 
@@ -98,6 +110,21 @@ module StudyHelper
         flat(text).map(&:text)
       end
 
+      # Letters spelled out with single spaces between them read as the word
+      # they spell: "p r i n t" is print.
+      def join_spelled(tokens)
+        tokens.slice_when { |left, right| !(letter?(left) && letter?(right) && right.start - left.finish == 1) }.flat_map do |run|
+          next run if run.size < SPELLED || !letter?(run.first)
+
+          word = run.map(&:text).join
+          [ run.first.with(type: name_type(word), text: word, finish: run.last.finish) ]
+        end
+      end
+
+      def letter?(token)
+        token.text.size == 1 && token.text.match?(/[[:alnum:]_]/)
+      end
+
       # A name the student made up: not a keyword or a built-in.
       def own_name?(text)
         text.match?(/\A[[:alpha:]][[:alnum:]_]*\z|\A_[[:alnum:]_]+\z/) && !KEYWORDS.include?(text) && !BUILTINS.include?(text)
@@ -111,6 +138,32 @@ module StudyHelper
         quote = body.start_with?('"""', "'''") ? 3 : 1
         content = body[quote...-quote].to_s
         prefix.match?(/f/i) ? content.tr("{}", "  ") : content
+      end
+
+      # Whether the quote at index opens a string. A quote written against a
+      # word is an apostrophe ("it's"), unless the word is a string prefix
+      # (f"Sum: {total}").
+      def opening_quote?(tokens, index)
+        return false unless QUOTES.include?(tokens[index].text)
+
+        before = tokens[index - 1] if index.positive?
+        return true unless before && %i[name number].include?(before.type) && before.finish == tokens[index].start
+
+        before.type == :name && STRING_PREFIXES.include?(before.text.downcase)
+      end
+
+      # The index of each opening bracket's matching closer.
+      def pair_brackets(tokens)
+        stacks = Hash.new { |hash, key| hash[key] = [] }
+        tokens.each_with_index.with_object({}) do |(token, index), closers|
+          next unless token.type == :op
+
+          if CLOSERS.key?(token.text)
+            stacks[token.text] << index
+          elsif (opener = OPENERS[token.text]) && (start = stacks[opener].pop)
+            closers[start] = index
+          end
+        end
       end
 
       def indent(line)

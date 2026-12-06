@@ -2,28 +2,30 @@ require "set"
 
 module StudyHelper
   class ReplyCheck
-    # Rule 4: finds changed versions of the student's lines anywhere in a
-    # reply. It reads the reply's flat token stream (Stream), so line breaks,
-    # markup and where prose ends and code begins don't matter: a fix is
-    # found by its content, not by finding code first.
+    # Rule 4: finds changed versions of the student's lines in a reply. It
+    # reads each piece of code in the reply on its own (Document#units): a
+    # code block, a group of code spans, or code written plainly in a
+    # sentence. Line breaks and how the code is split don't matter, and the
+    # words around a quoted line never join it, so an unchanged quote stays
+    # unchanged.
     #
     # - An assignment to one of the student's variables that isn't one of
     #   the student's own statements is a changed version, however it is
-    #   written: walrus, chained, augmented, annotated, tuple or
-    #   parenthesized targets.
+    #   written: walrus, chained, augmented, annotated, starred, tuple or
+    #   parenthesized targets. A bare "total =" is part of a quote, not a
+    #   change.
     # - Every token that could start a changed version of a student line
-    #   (the line's first token, a keyword from the same group such as if
-    #   and elif, or a one-edit typo of it) starts a candidate statement,
-    #   which is compared with the line. Only those tokens are tried, which
-    #   keeps a long reply cheap.
+    #   (the line's first token, a keyword from the same group such as if,
+    #   elif, while and for, or a one-edit typo of it) starts a candidate
+    #   statement, which is compared with the line. Only those tokens are
+    #   tried, which keeps a long reply cheap.
     # - In a code block, the student's lines must keep their order and their
     #   steps in indentation, even with other lines between them.
     class Fixes
       # A small edit: at most this share of the line's characters, and at
       # least one character.
       CHAR_SHARE = 0.15
-      HEAD_GROUP = %w[if elif else while].to_set.freeze
-      HEADERS = %w[if elif else while for with def class try except finally].to_set.freeze
+      HEAD_GROUP = %w[if elif else while for].to_set.freeze
       # Tokens whose removal from the ends of a line can fix it: a stray
       # bracket, operator or colon.
       JUNK = (Statements::BINARY | Statements::ASSIGN | %w[( ) [ ] { } , : .]).freeze
@@ -49,11 +51,12 @@ module StudyHelper
         @near = {}
       end
 
-      # blocks: the reply's code blocks, each a list of Document::Line.
-      def any?(stream, blocks)
+      # units: the reply's pieces of code, each a Stream. blocks: its code
+      # blocks, each a list of Document::Line.
+      def any?(units, blocks)
         return false if @lines.empty?
 
-        assignment_fix?(stream) || anchored_fix?(stream) || moved?(blocks)
+        units.uniq(&:text).any? { |stream| assignment_fix?(stream) || anchored_fix?(stream) } || moved?(blocks)
       end
 
       private
@@ -86,7 +89,7 @@ module StudyHelper
 
       def assignment_fix?(stream)
         stream.parser.assignments.any? do |assignment|
-          assignment.targets.any? { |name| near?(name, @assigned) } &&
+          assignment.value.any? && assignment.targets.any? { |name| near?(name, @assigned) } &&
             assignment.candidates.none? { |tokens| @known.include?(tokens.map(&:text).join(" ")) }
         end
       end
@@ -178,34 +181,74 @@ module StudyHelper
       end
 
       # The student's own names in a line: not keywords or built-ins, not an
-      # attribute after a dot, not a keyword argument's name, and not a word
-      # inside a string or a string's f/r/b prefix.
+      # attribute after a dot, not a keyword argument's name, not a string's
+      # f/r/b prefix and not a word inside a string. In an f-string the
+      # names in each field count, up to the field's format spec:
+      # f"Sum: {total:.2f}" holds total.
       def own_names(tokens)
         depth = 0
-        quote = nil
+        string = nil
         tokens.each_with_index.filter_map do |token, index|
           text = token.text
-          if quote
-            quote = nil if text == quote
+          if string
+            inside = string.in_field?(tokens, index)
+            string = nil if string.closed?
+            next unless inside
+          elsif PythonLexer.opening_quote?(tokens, index)
+            string = FString.new(tokens, index)
             next
-          elsif Statements::QUOTES.include?(text) && !apostrophe?(tokens, index)
-            quote = text
-            next
+          else
+            depth += 1 if PythonLexer::CLOSERS.key?(text)
+            depth -= 1 if PythonLexer::OPENERS.key?(text)
           end
-          depth += 1 if Statements::CLOSERS.key?(text)
-          depth -= 1 if Statements::OPENERS.key?(text)
           next unless token.type == :name && PythonLexer.own_name?(text)
           next if index.positive? && tokens[index - 1].text == "."
           next if depth.positive? && tokens[index + 1]&.text == "="
-          next if Statements::STRING_PREFIXES.include?(text.downcase) && Statements::QUOTES.include?(tokens[index + 1]&.text)
+          next if prefix?(tokens, index)
 
           text
         end.uniq
       end
 
-      def apostrophe?(tokens, index)
-        before = tokens[index - 1] if index.positive?
-        before && %i[name number].include?(before.type) && before.finish == tokens[index].start
+      def prefix?(tokens, index)
+        following = tokens[index + 1]
+        following && PythonLexer::STRING_PREFIXES.include?(tokens[index].text.downcase) &&
+          PythonLexer::QUOTES.include?(following.text) && tokens[index].finish == following.start
+      end
+
+      # Walks a string literal token by token: in_field? says whether a
+      # token sits in an f-string field before its format spec.
+      class FString
+        def initialize(tokens, index)
+          @quote = tokens[index].text
+          before = tokens[index - 1] if index.positive?
+          @formatted = before && before.finish == tokens[index].start && before.text.downcase.include?("f")
+          @field = 0
+          @spec = false
+          @closed = false
+        end
+
+        def closed? = @closed
+
+        def in_field?(tokens, index)
+          text = tokens[index].text
+          if @field.zero?
+            if text == @quote
+              @closed = true
+            elsif @formatted && text == "{" && tokens[index + 1]&.text != "{" && tokens[index - 1]&.text != "{"
+              @field = 1
+              @spec = false
+            end
+            return false
+          end
+
+          case text
+          when "{" then @field += 1
+          when "}" then @field -= 1
+          when ":", "!" then @spec = true if @field == 1
+          end
+          @field.positive? && !@spec && !%w[{ }].include?(text)
+        end
       end
 
       # The name, or a one-edit typo of it, is in names.
@@ -227,7 +270,7 @@ module StudyHelper
       end
 
       def header?(tokens)
-        tokens.first.type == :keyword && HEADERS.include?(tokens.first.text)
+        tokens.first.type == :keyword && PythonLexer::BLOCK_HEADERS.include?(tokens.first.text)
       end
 
       def word?(token)

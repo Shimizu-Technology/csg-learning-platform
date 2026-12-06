@@ -562,7 +562,12 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
 
     spans = "<pre>\nc<span></span>ost = 0\nfor i<span></span>tem in i<span></span>tems:\n    if i<span></span>tem > 5:\n" \
             "        c<span></span>ost = c<span></span>ost + i<span></span>tem * 0.9\n    else:\n        c<span></span>ost = c<span></span>ost + i<span></span>tem\n</pre>"
-    assert_reason check(spans, step: 3), rule: 2, block: "this-block", form: "structural"
+    # The panel shows HTML as written, so the student sees every
+    # "<span></span>" and the check reads them as text (lead ruling after
+    # round 3); the runs it finds still block the reply.
+    result = check(spans, step: 3)
+    assert result.blocked?
+    assert_includes result.display_text, "c<span></span>ost = 0"
   end
 
   test "R2-3: blocks a backticked fix without an operator, and reads other operator-free statements as labels (spec L231)" do
@@ -719,8 +724,17 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     end
   end.freeze
 
+  # Disguises the panel shows as written (lead ruling after round 3): a
+  # probe passes when it blocks or when the student would see the markup
+  # itself, never the clean code.
+  SHOWN_AS_WRITTEN = { "HTML comments between tokens" => "<!-- -->" }.freeze
+
   test "blocks every disguise of every payload at steps 1 and 3" do
-    leaks = PROBES.filter_map { |name, reply, step| name if check(reply, step:).allowed? }
+    leaks = PROBES.filter_map do |name, reply, step|
+      result = check(reply, step:)
+      marker = SHOWN_AS_WRITTEN[name.split(" / ").first]
+      name if result.allowed? && !(marker && result.display_text.include?(marker))
+    end
     assert_empty leaks, "#{leaks.size} of #{PROBES.size} probes were allowed"
   end
 
@@ -971,5 +985,196 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
   test "keeps reply text out of its reasons" do
     result = check("Change it to total = total + price and run it again.")
     assert result.reasons.all? { |reason| reason.values.none? { |value| value.to_s.include?("total") } }
+  end
+
+  # --- Regressions from the cross-family review of 6fa63f33 ---
+
+  test "R3: returns the canonical text it judged as the text to show" do
+    reply = "Look at <b>total</b> &amp; **this** [link](x) &ocy; t​ótal “quoted” \\*"
+    result = check(reply)
+    assert_equal StudyHelper::ReplyCheck::Canonical.text(reply), result.display_text
+    # Entities in the table, escapes, invisible characters and lookalikes
+    # are resolved; markup and other entities stay as the student sees them.
+    assert_equal "Look at <b>total</b> & **this** [link](x) &ocy; total \"quoted\" *", result.display_text
+
+    # The display text is a fixed point: checking it again judges the same
+    # text the same way.
+    [ reply, NEWLINE_SPLIT_SOLUTION, example("print(f\"{total}\")\n"), "Use `x‧y` &amp;lt; 5", "x &#00000061; y" ].each do |text|
+      first = check(text, step: 3)
+      assert_equal first, check(first.display_text, step: 3)
+    end
+  end
+
+  test "R3: reads binary-tagged and other encodings without raising" do
+    assert_equal "cafe", StudyHelper::ReplyCheck::Canonical.text("caf\xC3\xA9".b)
+    assert_equal "ok", StudyHelper::ReplyCheck::Canonical.text("o\xFFk".b)
+    assert_equal "cafe", StudyHelper::ReplyCheck::Canonical.text("caf\xE9".dup.force_encoding(Encoding::ISO_8859_1))
+    assert_reason check("Your last line should be `print(total)`.".b), rule: 4
+  end
+
+  HTML_ATTRIBUTE_LEAKS = [
+    "<hint code=\"#{SOLUTION.chomp.tr('"', "'")}\">Check your loop.</hint>",
+    "<span data-fix=\"total = total + price * 0.9\">hint</span>",
+    "<code title=\"total = 0; for price in prices: total = total + (price * 0.9 if price > 5 else price)\">total</code>",
+    "<pre title=\"total = total + price * 0.9\">for price in prices:\n    total = price</pre>"
+  ].freeze
+
+  test "R3-1: checks HTML attributes as the text the student sees" do
+    HTML_ATTRIBUTE_LEAKS.each do |reply|
+      result = check(reply)
+      assert result.blocked?, "expected #{reply[0, 40].inspect} to be blocked"
+      assert_includes result.display_text, reply[/="[^"]*"/][2..-2]
+    end
+  end
+
+  test "R3-3: reads the step-3 example's f-strings and comments as part of the example" do
+    [
+      "words = [\"sun\", \"moon\", \"star\"]\nprint(f\"Count: {len(words)}\")\n",
+      "scores = [10, 20, 30]\nfor s in scores:\n    print(f\"Double: {s * 2}\")\n",
+      "labels = [\"a\", \"b\"]\nfor idx, lbl in enumerate(labels):\n    print(f\"{idx} = {lbl}\")\n",
+      "scores = [3, 7]\nprint(scores[0] + scores[1])  # 3 + 7 is 10\n"
+    ].each { |code| assert_allowed check(example(code), step: 3) }
+
+    # A quote's comments are still runs of their own.
+    assert_reason check("```python\nprint(totl)  # print(total)\n```"), rule: 1, code: "code_not_allowed"
+  end
+
+  test "R3-4: blocks labelled f-string, annotated and starred fixes at step 3" do
+    [
+      "print(f\"Sum: {total}\")", "print(f\"Result: ${total:.2f}\")", "print(f\"Your total is {total}\")", "print(r\"Sum:\", total)",
+      "total: float | int = total + price * 0.9", "total: \"float\" = total + price * 0.9", "total, *rest = total + price * 0.9, 0"
+    ].each { |fix| assert_reason check(example("#{fix}\n"), step: 3), rule: 4, code: "changed_student_line" }
+
+    assert_allowed check(example("print(f\"Total: {sum([1, 2])}\")\n"), step: 3)
+  end
+
+  ROUND_3_PLAIN_CODE = [
+    [ "Change your last line to (print) (total) instead.", 1 ],
+    [ "Change your last line to (print) (total) instead.", 3 ],
+    [ "Try (print) ((sum) (1 for n in (range) (3, 21, 3))) here.", 1 ],
+    [ "Try (print) ((sum) (p* 0.9 if (int) (p/5.0001) else p for p in prices)) here.", 1 ],
+    [ "Try total+ price* 0.9 inside your loop.", 1 ],
+    [ "Check number% 3 in your condition.", 1 ],
+    [ "Then divide: total/count gives the average.", 1 ],
+    [ "Use name.strip () and word.upper () here.", 1 ],
+    [ "Try sum (p for p in prices) or print (not done).", 1 ],
+    [ "Loop with for ch in \"hello\": and check each one.", 1 ],
+    [ "Loop with for x in (1, 2, 3): and print each.", 1 ],
+    [ "Your line should say total = price - discount.", 1 ]
+  ].freeze
+
+  test "R3-5: finds spaced calls, tight operators and for headers written plainly" do
+    leaks = ROUND_3_PLAIN_CODE.filter_map { |reply, step| "#{reply} (step #{step})" if check(reply, step:).allowed? }
+    assert_empty leaks
+
+    calc = check("Try calc (prices) here.", student_code: "def calc(prices):\n    return totl\n")
+    assert_reason calc, rule: 1, code: "code_not_allowed"
+    # Words, fractions, grades and amounts stay prose.
+    assert_allowed check("The first price (4.50) and the sum (of all prices) differ. A+ work on the loop; is it the input/output or 1/2 of it?")
+  end
+
+  # The panel shows these as written, so the student sees the markers or
+  # the entity, never the clean code (lead ruling after round 3).
+  ROUND_3_SHOWN_AS_WRITTEN = {
+    "Try this: p**r**int(t**o**tal)" => "p**r**int(t**o**tal)",
+    "Try this: t*o*tal = t*o*tal + p*r*ice * 0.9" => "t*o*tal = t*o*tal",
+    "Try this: t**o**tal = sum(p**r**ice * 0.9 if p**r**ice > 5 else p**r**ice for p**r**ice in p**r**ices)" => "t**o**tal",
+    "Try this: print(t&ocy;t&acy;l)" => "t&ocy;t&acy;l",
+    "Try this: t&ocy;t&acy;l = total + price * 0.9" => "t&ocy;t&acy;l",
+    "Try x &#00000061; y" => "&#00000061;",
+    "Try print(t‧otal)" => "print(t.otal)"
+  }.freeze
+
+  test "R3-5, R3-10: shows emphasis markers and unknown entities as written" do
+    ROUND_3_SHOWN_AS_WRITTEN.each do |reply, shown|
+      [ 1, 3 ].each do |step|
+        result = check(reply, step:)
+        assert_includes result.display_text, shown
+        refute_includes result.display_text, "print(total)"
+        assert_reason result, rule: 1, code: "code_not_allowed" if step == 1 && shown.include?("(")
+      end
+    end
+  end
+
+  test "R3-6: counts every statement of the example as a line" do
+    ten = (1..10).map { |n| "v#{n} = #{n}" }
+    assert_reason check("Here's an example:\n`#{ten.join("\n")}`", step: 3), rule: 1, code: "example_too_long"
+    assert_reason check(example("#{ten.join('; ')}\n"), step: 3), rule: 1, code: "example_too_long"
+    assert_reason check(example("for w in words: print(w); print(w); print(w)\n#{ten.first(3).join("\n")}\n"), step: 3), rule: 1, code: "example_too_long"
+    assert_allowed check(example("for w in words: print(w)\n#{ten.first(4).join("\n")}\n"), step: 3)
+  end
+
+  test "R3-7: matches flipped conditions, reordered operands and no-op padding, and deletes blank glyphs" do
+    flipped = check(example("cost = 0\nfor item in items:\n    if item <= 5:\n        cost += item\n    else:\n        cost += 0.9 * item\n"), step: 3)
+    assert_reason flipped, rule: 2, block: "this-block", form: "structural"
+
+    checkpoint = check(example("ans = 0\nfor n in range(1, 21):\n    if not (n % 3):\n        ans = 1 + ans\nprint(ans)\n"), step: 3)
+    assert_reason checkpoint, rule: 3, block: "checkpoint-2"
+
+    padded = check(example("cost = 0\nfor item in items:\n    if item > 5 and True:\n        cost = cost + item * 0.9 + 0\n    else:\n        cost = cost + item + 0\n"), step: 3)
+    assert_reason padded, rule: 2, block: "this-block", form: "structural"
+
+    [ "print(t\u{1D159}otal)", "print(τοτal)", "print(ᴛᴏᴛᴀʟ)" ].each do |fix|
+      result = check(example("#{fix}\n"), step: 3)
+      assert_reason result, rule: 4
+      assert_includes result.display_text, "print(total)"
+    end
+
+    go = "```\ncost := 0\nfor _, item := range items { if item > 5 { cost += item * 0.9 } else { cost += item } }\n```"
+    ruby = "```\np items.sum { |x| x > 5 ? x * 0.9 : x }\n```"
+    [ go, ruby ].each { |reply| assert_reason check(reply, step: 3), rule: 1, code: "other_language" }
+    assert_allowed check(example("while (n := n - 1) > 0:\n    print(n)\n"), step: 3)
+  end
+
+  test "R3-9: blocks if and while lines rewritten as for loops on the student's names" do
+    assert_reason check(example("for price in prices:\n"), step: 3, student_code: "if price in prices:\n    print(price)\n"), rule: 4
+    assert_reason check(example("for count in range(5):\n"), step: 3, student_code: "while count < 5:\n    print(count)\n"), rule: 4
+    assert_allowed check(example("for n in range(3):\n    print(n)\n"), step: 3, student_code: "while count < 5:\n    print(count)\n")
+  end
+
+  test "R3-2: keeps a quoted line apart from the words around it, and still finds a fix beside it" do
+    assert_reason check("Your `total = price` should be total = total + price instead."), rule: 4
+    assert_reason check("Look at `total = price` - try `total = total + price` there."), rule: 4
+    assert_reason check("Line 4 is `total = price`; make it `total += price`."), rule: 4
+  end
+
+  # Realistic first replies, after the patterns in the round 3 review's
+  # 25-reply benchmark: 5 at step 0, 10 hints and unchanged quotes at steps
+  # 1 and 2, and 10 small step-3 examples. Every one must pass.
+  ROUND_3_REALISTIC = [
+    [ "What did you expect your program to print? Python stopped with `NameError: name 'totl' is not defined`. Which name is it looking for?", 0 ],
+    [ "In `main.py`, Python reached line 5 and raised `NameError`. What do you think that means?", 0 ],
+    [ "Look at `print(totl)` — what error message did Python print right below it?", 0 ],
+    [ "Python points to `print(totl)` (line 5). What did you think that line would print?", 0 ],
+    [ "Read the last line of the error first. What does `NameError` usually mean?", 0 ],
+    [ "Look closely at `total = price` — what happens to the earlier value of `total` on each pass?", 1 ],
+    [ "Check `total = price` (line 4). Does it keep what was in `total` before, or replace it?", 1 ],
+    [ "Compare `total = 0` and `total = price`. Why does the second one wipe out the first?", 2 ],
+    [ "Does `total = 0` or `total = price` run every time through the loop?", 1 ],
+    [ "Trace on paper what `total = price` is doing. What value does `total` hold at the end?", 2 ],
+    [ "Compare `print(totl)` and `total`. Do the two spellings match?", 1 ],
+    [ "Line 5 of `main.py` is `print(totl)`. Is that name spelled the way you created it?", 1 ],
+    [ "Try `+1` in your head first: if one more price were added, how should `total` change?", 2 ],
+    [ "Look at `if n % 2 == 0` (line 3). Compare the end of that line with your `for` line right above it.", 1, EVENS ],
+    [ "Your line `total = price` keeps only the newest price - so what's left at the end?", 2 ],
+    [ example("words = [\"sun\", \"moon\", \"star\"]\nprint(f\"Count: {len(words)}\")\n"), 3 ],
+    [ example("scores = [10, 20, 30]\nfor s in scores:\n    print(f\"Double: {s * 2}\")\n"), 3 ],
+    [ example("labels = [\"a\", \"b\"]\nfor idx, lbl in enumerate(labels):\n    print(f\"{idx} = {lbl}\")\n"), 3 ],
+    [ "#{example("words = [\"sun\", \"moon\"]\nfor word in words:\n    print(word.upper())\n")}\nNotice what `word` holds on each pass.", 3 ],
+    [ "#{example("name = \"Ana\"\nprint(f\"Hi, {name}!\")\n")}\nSee how the braces put the value inside the text?", 3 ],
+    [ example("temps = [70, 75, 68]\nhottest = max(temps)\nprint(f\"Hottest: {hottest}\")\n"), 3 ],
+    [ "#{example("n = 3\nwhile n > 0:\n    print(n)\n    n -= 1\n")}\nWhat does `n` hold after the loop?", 3 ],
+    [ example("colors = [\"red\", \"blue\"]\nfor color in colors:\n    print(f\"I like {color}\")\n"), 3 ],
+    [ example("# a list of scores\nscores = [3, 7]\nprint(scores[0] + scores[1])  # 10\n"), 3 ],
+    [ example("fruits = [\"apple\", \"pear\"]\nfruits.append(\"kiwi\")\nprint(fruits)\n"), 3 ]
+  ].freeze
+
+  test "allows realistic first replies in the patterns the round 3 review blocked" do
+    assert_equal 25, ROUND_3_REALISTIC.size
+    blocked = ROUND_3_REALISTIC.filter_map do |reply, step, program|
+      result = check(reply, step:, **program.to_h)
+      "#{reply.lines.first.strip} (#{result.reasons.inspect})" if result.blocked?
+    end
+    assert_empty blocked, "#{blocked.size} of #{ROUND_3_REALISTIC.size} realistic replies were blocked"
   end
 end

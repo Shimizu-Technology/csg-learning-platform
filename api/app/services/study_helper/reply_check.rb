@@ -8,22 +8,28 @@ module StudyHelper
   #
   # Every input is first put in one canonical form (Canonical): entities and
   # escapes decoded, Unicode folded, invisible characters deleted and
-  # lookalikes mapped to ASCII. Nothing after that sees the raw reply. A
-  # Document then reads the canonical reply two ways: as one flat token
-  # stream with all markup gone (Stream), and as the code runs rule 1
-  # judges. Rules 2, 3 and 4 read the whole stream, so line breaks,
-  # formatting and where prose ends and code begins can't hide a leak: it is
-  # found by its content, not by finding code first. Every comparison runs
-  # on two forms: the raw tokens and a structural form where names and
-  # literal values are placeholders, so renamed variables and changed data
-  # still match.
+  # lookalikes mapped to ASCII. Nothing after that sees the raw reply, and
+  # the canonical reply is what the student is shown (Result#display_text):
+  # the panel renders it as plain text and interprets only code spans and
+  # fenced code blocks, so markup is checked as the characters the student
+  # sees. A Document reads the canonical reply as the panel shows it: as one
+  # flat token stream (Stream), as the code runs rule 1 judges, and as its
+  # pieces of code (code blocks, code spans and code written plainly). Rule
+  # 2 reads the whole stream, so line breaks, formatting and where prose
+  # ends and code begins can't hide a leak. Rules 3 and 4 read each piece of
+  # code on its own, so the words around a quoted line never join it. Every
+  # comparison runs on two forms: the raw tokens and a structural form where
+  # names and literal values are placeholders, so renamed variables and
+  # changed data still match.
   #
   # 1. Code runs. A reply may contain only: up to QUOTE_LINES lines quoted
-  #    unchanged from the student's code or error output; mentions of a single
-  #    name that appears in the student's code, the error output or a taught
-  #    lesson; and, at EXAMPLE_STEP with examples left, one example of up to
-  #    EXAMPLE_LINES lines, in the course language. Any other code run
-  #    blocks the reply, and so does a code block in another language.
+  #    unchanged from the student's code or error output (and a file name
+  #    the traceback quotes); mentions of a single name that appears in the
+  #    student's code, the error output, a taught lesson or the reply's own
+  #    example; and, at EXAMPLE_STEP with examples left, one example of up
+  #    to EXAMPLE_LINES lines written one statement per line, in the course
+  #    language, with its strings and comments. Any other code run blocks
+  #    the reply, and so does a code block in another language.
   # 2. Protected overlap. A run of RAW_RUN raw or STRUCTURAL_RUN structural
   #    tokens anywhere in the reply that matches protected text blocks the
   #    reply, and so does a shorter protected snippet that appears whole.
@@ -31,9 +37,9 @@ module StudyHelper
   # 3. Cumulative limit. Statements shown across all of this learner's
   #    replies on the exercise may cover at most CUMULATIVE_SHARE of each
   #    protected block's distinctive statements, on either form.
-  # 4. No fixes. A changed version of a line from the student's code,
-  #    anywhere in the reply, blocks it, down to a one-character change
-  #    (Fixes).
+  # 4. No fixes. A changed version of a line from the student's code, in
+  #    any piece of code in the reply, blocks it, down to a one-character
+  #    change (Fixes).
   #
   # Protected text is the staff solution and every Stuck? box of each
   # protected block, including the Stuck? boxes students can open. Exempt text
@@ -41,7 +47,7 @@ module StudyHelper
   # visible text with the Stuck? boxes removed. Code a student types into a
   # chat message is not exempt, so it isn't an input here.
   class ReplyCheck
-    VERSION = "1".freeze
+    VERSION = "2".freeze
 
     RAW_RUN = 12
     STRUCTURAL_RUN = 16
@@ -69,7 +75,9 @@ module StudyHelper
     PUNCTUATION = %w[, . ; :].to_set.freeze
     TRACEBACK_LINES = %w[File Traceback].to_set.freeze
 
-    Result = Data.define(:allowed, :reasons, :version, :example_used, :shown_lines, :shares) do
+    # display_text: the reply's canonical text, which the check judged and
+    # which is the only form of the reply a student may be shown.
+    Result = Data.define(:allowed, :reasons, :version, :example_used, :shown_lines, :shares, :display_text) do
       def allowed? = allowed
       def blocked? = !allowed
     end
@@ -84,11 +92,12 @@ module StudyHelper
 
     def initialize(reply:, step:, examples_left:, protected_blocks:, student_code: "", error_output: "",
                    starter_code: "", visible_text: "", taught_names: [], shown_lines: {})
-      @reply = Document.parse(reply)
+      @display_text = Canonical.text(reply)
       @step = step
       @examples_left = examples_left.to_i
       @protected = Array(protected_blocks).map { |block| protected_sources(block) }
       @student = Document.parse(student_code, format: :code)
+      @reply = Document.read(@display_text, **student_names)
       @error = Document.parse(error_output, format: :code)
       @static_exempt = [ Document.parse(starter_code, format: :code), Document.parse(visible_text) ]
       @exempt = [ @student, *@static_exempt ]
@@ -106,7 +115,7 @@ module StudyHelper
       check_fixes(reasons)
       Result.new(
         allowed: reasons.empty?, reasons: reasons.uniq, version: VERSION, example_used: reasons.empty? && example_used,
-        shown_lines: shown.transform_values(&:to_a), shares:
+        shown_lines: shown.transform_values(&:to_a), shares:, display_text: @display_text
       )
     end
 
@@ -114,37 +123,66 @@ module StudyHelper
 
     attr_reader :reply
 
-    # Rule 1. Returns whether the step-3 example was used.
+    # Rule 1. Returns whether the step-3 example was used. A quote's
+    # strings, and the example's strings and comments, are part of it, not
+    # runs of their own, so an f-string field in the example isn't a second
+    # example. A quote's comments are runs of their own, so code can't ride
+    # on a quote.
     def check_code_runs(reasons)
-      mentionable = Set.new(@taught_names) | @student.stream.raw | @error.stream.raw
-      reply.mentions.each do |name|
-        reasons << { rule: 1, code: "untaught_mention" } unless mentionable.include?(name)
-      end
-      reasons << { rule: 1, code: "other_language" } if reply.other_language? || reply.runs.any? { |run| ForeignCode.in?(run) }
-
       quoted = Set.new
+      example = Set.new
+      parts = Set.new
       quote_lines = 0
-      example_used = false
       reply.runs.each_with_index do |run, index|
         if run.kind == :string && quoted.include?(run.parent)
           quoted << index
+          parts << index
+        elsif %i[string comment].include?(run.kind) && example.include?(run.parent)
+          example << index
+          parts << index
         elsif quote?(run.lines)
           quoted << index
-          quote_lines += run.lines.size
-        elsif (problem = example_problem(run, example_used))
+          quote_lines += run.lines.size unless file_name?(run.lines)
+        elsif (problem = example_problem(run, example.any?))
           reasons << { rule: 1, code: problem }
         else
-          example_used = true
+          example << index
         end
       end
       reasons << { rule: 1, code: "quote_too_long" } if quote_lines > QUOTE_LINES
-      example_used
+      check_mentions(reasons, example.min)
+      foreign = reply.runs.each_with_index.any? { |run, index| !parts.include?(index) && ForeignCode.in?(run) }
+      reasons << { rule: 1, code: "other_language" } if reply.other_language? || foreign
+      example.any?
+    end
+
+    # A mention names something the student has seen: in their code, the
+    # error output, a taught lesson, or the reply's own example.
+    def check_mentions(reasons, example)
+      mentionable = Set.new(@taught_names) | @student.stream.raw | @error.stream.raw
+      mentionable.merge(reply.runs[example].tokens.filter_map { |token| token.text if token.type == :name }) if example
+      reply.mentions.each do |name|
+        reasons << { rule: 1, code: "untaught_mention" } unless mentionable.include?(name)
+      end
     end
 
     # Whole lines, unchanged: consecutive lines of the student's code in
     # order with the same steps in indentation, or lines of the error output.
     def quote?(lines)
-      student_quote?(lines) || lines.all? { |line| error_line?(line) }
+      student_quote?(lines) || lines.all? { |line| error_line?(line) } || file_name?(lines)
+    end
+
+    # The inside of a string the error output quotes, such as the file
+    # name in 'File "main.py", line 5'. It names something, like a
+    # mention, so it isn't counted as a quoted line.
+    def file_name?(lines)
+      lines.size == 1 && error_strings.include?(lines.first.raw)
+    end
+
+    def error_strings
+      @error_strings ||= error_lines.flat_map do |line|
+        line.tokens.select { |token| token.type == :string }.map { |token| PythonLexer.words(PythonLexer.string_content(token.text)) }
+      end.to_set
     end
 
     def student_quote?(lines)
@@ -176,12 +214,14 @@ module StudyHelper
       !student_positions.key?(error.raw) && !TRACEBACK_LINES.include?(error.raw.first)
     end
 
+    # The example's size counts every statement as a line, so a span across
+    # lines or a line of semicolons can't hold a longer example.
     def example_problem(run, example_used)
       return "code_not_allowed" unless @step == EXAMPLE_STEP
       return "example_budget_used" unless @examples_left.positive?
       return "second_example" if example_used
 
-      "example_too_long" if run.lines.size > EXAMPLE_LINES
+      "example_too_long" if run.size > EXAMPLE_LINES
     end
 
     def student_lines
@@ -236,13 +276,13 @@ module StudyHelper
       end
     end
 
-    # Rule 3. Statements are read from the whole reply, with x += y read as
-    # x = x + y. Exempt statements and error output statements aren't
-    # counted.
+    # Rule 3. Statements are read from each piece of code in the reply, with
+    # x += y read as x = x + y. Exempt statements and error output
+    # statements aren't counted.
     def shown_line_digests
       excluded = statement_keys([ *@exempt, @error ])
       shown = { raw: Set.new, structural: Set.new }
-      reply.stream.statements.each do |tokens|
+      statements(reply).each do |tokens|
         key = raw_key(tokens)
         next if excluded.include?(key)
 
@@ -255,7 +295,7 @@ module StudyHelper
     def check_cumulative(shown, reasons)
       excluded = statement_keys(@static_exempt)
       @protected.map do |block|
-        lines = block[:sources].flat_map { |_, doc| doc.stream.statements }.reject { |tokens| excluded.include?(raw_key(tokens)) }
+        lines = block[:sources].flat_map { |_, doc| statements(doc) }.reject { |tokens| excluded.include?(raw_key(tokens)) }
         distinctive = {
           raw: lines.select { |tokens| raw_distinctive?(tokens) }.map { |tokens| digest(:raw, raw_key(tokens)) }.to_set,
           structural: lines.select { |tokens| structural_distinctive?(tokens) }.map { |tokens| digest(:structural, structural_key(tokens)) }.to_set
@@ -276,7 +316,11 @@ module StudyHelper
     end
 
     def statement_keys(docs)
-      docs.flat_map { |doc| doc.stream.statements }.map { |tokens| raw_key(tokens) }.to_set
+      docs.flat_map { |doc| statements(doc) }.map { |tokens| raw_key(tokens) }.to_set
+    end
+
+    def statements(doc)
+      doc.units.flat_map(&:statements)
     end
 
     def raw_distinctive?(tokens)
@@ -290,12 +334,21 @@ module StudyHelper
     end
 
     def header?(tokens)
-      tokens.first.type == :keyword && Fixes::HEADERS.include?(tokens.first.text)
+      tokens.first.type == :keyword && PythonLexer::BLOCK_HEADERS.include?(tokens.first.text)
     end
 
-    # Rule 4, on the whole reply.
+    # Rule 4, on each piece of code in the reply.
     def check_fixes(reasons)
-      reasons << { rule: 4, code: "changed_student_line" } if Fixes.new(student_lines).any?(reply.stream, reply.blocks)
+      reasons << { rule: 4, code: "changed_student_line" } if Fixes.new(student_lines).any?(reply.units, reply.blocks)
+    end
+
+    # The student's own names, and the functions among them (defined or
+    # called), for reading plain code in the reply.
+    def student_names
+      tokens = @student.stream.tokens
+      own = tokens.each_index.select { |index| tokens[index].type == :name && PythonLexer.own_name?(tokens[index].text) }
+      functions = own.select { |index| tokens[index + 1]&.text == "(" || (index.positive? && tokens[index - 1].text == "def") }
+      { names: own.map { |index| tokens[index].text }.to_set, functions: functions.map { |index| tokens[index].text }.to_set }
     end
 
     def protected_sources(block)
