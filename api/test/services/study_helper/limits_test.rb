@@ -94,9 +94,9 @@ class StudyHelper::LimitsTest < ActiveSupport::TestCase
     midnight = Time.utc(2026, 12, 11, 8, 0, 0) # 00:00 on Dec 11 in Los Angeles (UTC-8)
 
     {
-      "just before midnight" => [midnight - 1, "2026-12-11T00:00:00-08:00"],
-      "at midnight" => [midnight, "2026-12-12T00:00:00-08:00"],
-      "just after midnight" => [midnight + 1, "2026-12-12T00:00:00-08:00"]
+      "just before midnight" => [ midnight - 1, "2026-12-11T00:00:00-08:00" ],
+      "at midnight" => [ midnight, "2026-12-12T00:00:00-08:00" ],
+      "just after midnight" => [ midnight + 1, "2026-12-12T00:00:00-08:00" ]
     }.each do |label, (now, expected)|
       held = StudyHelper::Limits.hold_daily!(school: la_school, user: @learner, cohort: la_cohort, hold_ttl: TTL, now: now)
       assert held.ok?, label
