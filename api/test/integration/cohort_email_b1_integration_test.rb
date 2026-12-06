@@ -17,7 +17,11 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     @elapsed = 0
 
     suffix = SecureRandom.hex(4)
-    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    @created_csg_school = false
+    unless School.exists?(id: School::CSG_ID)
+      CsgSchoolBootstrap.new(apply: true).run
+      @created_csg_school = true
+    end
     @school = School.create!(slug: "b1-email-#{suffix}", name: "Synthetic B1 School", time_zone: "America/Chicago")
     @other_school = School.create!(slug: "b1-other-#{suffix}", name: "Synthetic Other School", time_zone: "UTC")
     @schools = [ @school, @other_school ]
@@ -112,6 +116,8 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     ENV_KEYS.each { |key| ENV[key] = @env[key] } if @env
     school_ids = @schools.map(&:id)
     if school_ids.any?
+      cohort_ids = Cohort.where(school_id: school_ids).ids
+      OfficeHour.where(cohort_id: cohort_ids).delete_all if cohort_ids.any?
       [
         CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence,
         CohortEmailTriggerEvent, CohortEmailScheduleRevision, CohortEmailDispatchControl,
@@ -128,7 +134,6 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
         DeliveryCounter.where(key: DeliverySignals.key_for(sid, "email")).delete_all
         SchoolSendHold.where(school_id: sid).delete_all
       end
-      cohort_ids = Cohort.where(school_id: school_ids).ids
       ActivityEvent.where(cohort_id: cohort_ids).delete_all if cohort_ids.any?
       curricula = Curriculum.where(school_id: school_ids).ids
       module_ids = CurriculumModule.where(curriculum_id: curricula).ids
@@ -139,6 +144,11 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
       Cohort.where(school_id: school_ids).delete_all
       Curriculum.where(id: curricula).delete_all if curricula.any?
       School.where(id: school_ids).delete_all
+    end
+    if @created_csg_school
+      SchoolAuditEvent.where(school_id: School::CSG_ID).delete_all
+      SchoolSetting.where(school_id: School::CSG_ID).delete_all
+      School.where(id: School::CSG_ID).delete_all
     end
     delete_test_users(*@users)
   end
@@ -387,8 +397,21 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
       service = LearningSkipDateBatchService.new(context: @context, now: apply_time)
       preview = service.preview(cohort_id: @cohort.id, add: [ { skip_on: "2027-03-15", label: "Atomic Test" } ])
 
-      CohortEmails::EffectiveDateObserver.stub(:call, ->(**) { raise RuntimeError, "simulated observer failure" }) do
-        assert_raises(RuntimeError) do
+      original_call = CohortEmails::EffectiveDateObserver.method(:call)
+      observer_writes_verified = false
+      simulated_error = Class.new(StandardError)
+
+      CohortEmails::EffectiveDateObserver.stub(:call, lambda { |**kwargs|
+        original_call.call(**kwargs)
+        assert_equal "review_required", occ.reload.state
+        assert_equal [ "review_required", "reapproval_required" ], del.reload.values_at(:state, :reason_code)
+        assert CohortEmailAttentionItem.open.exists?(
+          cohort: @cohort, recipient_delivery_id: del.id, reason_code: "reapproval_required"
+        )
+        observer_writes_verified = true
+        raise simulated_error, "simulated post-observer failure"
+      }) do
+        assert_raises(simulated_error) do
           service.apply!(
             cohort_id: @cohort.id,
             add: [ { skip_on: "2027-03-15", label: "Atomic Test" } ],
@@ -398,6 +421,7 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
           )
         end
       end
+      assert observer_writes_verified
     end
 
     assert_empty LearningSkipDate.where(school_id: @school.id)
@@ -536,9 +560,11 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
         assert_includes rendered.fetch(:body), "/lessons/#{@lesson1.id}?cohort_id=#{@cohort.id}"
       end
 
-      result = CurriculumCopyForCohort.new(
-        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
-      ).copy!
+      result = travel_to(setup_time + 1.hour) do
+        CurriculumCopyForCohort.new(
+          cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+        ).copy!
+      end
       refute result.already_copied
 
       @cohort.reload
@@ -634,26 +660,44 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
   end
 
   test "private curriculum copy reopens approved mail when a recipient-visible field like first_lesson_link changes on copy" do
+    # Add a second published lesson on release_day 0 so unpublishing Day 1 Lesson
+    # changes first_lesson_link without moving module_start (2027-03-15) or module_end (2027-03-17).
+    @mod1.lessons.create!(
+      school_id: @school.id, curriculum_id: @curriculum.id, title: "Day 1 Alt Lesson",
+      release_day: 0, position: 1, published: true
+    )
+
     t_link = create_template("link-divergence",
       body: "Start here: {first_lesson_link}",
       trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 0 },
       validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 3 },
       progress_scope: { "kind" => "phase", "phase_key" => "live" })
-    CohortEmailConfiguration.create!(
+    config = CohortEmailConfiguration.create!(
       school: @school, cohort: @cohort,
       phase_bindings: {
         "live" => {
           "label" => "Live",
           "start_anchor" => { "kind" => "module_start", "module_id" => @mod1.id },
+          "end_anchor" => { "kind" => "module_end", "module_id" => @mod1.id },
           "progress_module_ids" => [ @mod1.id ]
         }
       },
       send_window_override: default_window,
       sequence_overrides: sequence_for([ "link_mail", t_link ])
     )
-    revision = approve_schedule!(at: @now - 1.day)
-    occ = materialize_occurrence!(revision, "link_mail", t_link, state: "active", at: @now - 1.day)
+    approval_time = @now - 1.day
+    revision = approve_schedule!(at: approval_time)
+    occ = materialize_occurrence!(revision, "link_mail", t_link, state: "active", at: approval_time)
     del = plan_delivery!(occ, @learner, eligible_at: Time.utc(2027, 3, 15, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 19, 4, 59, 0))
+
+    render_time = Time.utc(2027, 3, 15, 14, 5, 0)
+    learner_context = SchoolContext.resolve(user: @learner, selector: @school.slug)
+    before_recipient = CohortEmails::PreviewRecipients.new(@cohort, context: learner_context, now: render_time).find(@learner.id)
+    before_render = CohortEmails::Preview.new(
+      @cohort, school: @school, context: learner_context, setting: @setting,
+      template_key: t_link.template_key, entry_key: nil, now: render_time, approved_occurrence: occ
+    ).dispatch(recipient: before_recipient, user: @learner)
+    assert_includes before_render.fetch(:body), "/lessons/#{@lesson1.id}?cohort_id=#{@cohort.id}"
 
     cohort_id = @cohort.id
     CurriculumCopyForCohort.stage_hook = lambda do |stage|
@@ -667,9 +711,17 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     ModuleAssignment.where(enrollment_id: Enrollment.where(cohort_id: @cohort.id).select(:id)).delete_all
     Enrollment.where(cohort_id: @cohort.id).delete_all
 
-    CurriculumCopyForCohort.new(
-      cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
-    ).copy!
+    travel_to(approval_time + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
+
+    @cohort.reload
+    post_copy_phases = CohortEmails::ApprovedInputs.new(
+      @cohort, school: @school, setting: @setting, configuration: config.reload, context: @context, now: render_time
+    ).resolve_phases.fetch(:resolved_phases)
+    assert_equal({ start_date: Date.new(2027, 3, 15), end_date: Date.new(2027, 3, 17) }, post_copy_phases.fetch("live"))
 
     assert_equal "review_required", occ.reload.state
     assert_equal "review_required", del.reload.state
@@ -677,6 +729,23 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     assert CohortEmailAttentionItem.open.exists?(
       cohort: @cohort, recipient_delivery_id: del.id, reason_code: "reapproval_required"
     )
+
+    # Confirm the live post-copy render of first_lesson_link actually changed to the copied alt lesson.
+    copied_mod1 = @cohort.curriculum.modules.find_by!(name: "Module One")
+    copied_alt = copied_mod1.lessons.find_by!(title: "Day 1 Alt Lesson")
+    new_enrollment = Enrollment.create!(
+      school_id: @school.id, curriculum_id: @cohort.curriculum_id, cohort: @cohort, user: @learner, status: :active
+    )
+    ModuleAssignment.create!(
+      school_id: @school.id, curriculum_id: @cohort.curriculum_id, enrollment: new_enrollment,
+      curriculum_module: copied_mod1, unlocked: false
+    )
+    after_recipient = CohortEmails::PreviewRecipients.new(@cohort, context: learner_context, now: render_time).find(@learner.id)
+    after_render = CohortEmails::Preview.new(
+      @cohort, school: @school, context: @context, setting: @setting,
+      template_key: nil, entry_key: "link_mail", now: render_time
+    ).call(after_recipient)
+    assert_includes after_render.fetch(:body), "/lessons/#{copied_alt.id}?cohort_id=#{@cohort.id}"
   end
 
   test "private curriculum copy reopens affected unsent mail when a milestone date changes while preserving unaffected mail and sent history" do
@@ -736,9 +805,11 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     ModuleAssignment.where(enrollment_id: Enrollment.where(cohort_id: @cohort.id).select(:id)).delete_all
     Enrollment.where(cohort_id: @cohort.id).delete_all
 
-    CurriculumCopyForCohort.new(
-      cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
-    ).copy!
+    travel_to(setup_time + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
 
     assert_equal "review_required", occ_live.reload.state
     assert_equal [ "review_required", "reapproval_required" ], del_live.reload.values_at(:state, :reason_code)
@@ -797,9 +868,11 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     broken_bindings["live"]["progress_module_ids"] = [ @mod1.id, 999_999 ]
     config.update_columns(phase_bindings: broken_bindings)
 
-    CurriculumCopyForCohort.new(
-      cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
-    ).copy!
+    travel_to(setup_time + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
 
     assert_equal "review_required", occ_live.reload.state
     assert_equal [ "review_required", "reapproval_required" ], del_live.reload.values_at(:state, :reason_code)
@@ -910,15 +983,20 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     occ_broken = materialize_occurrence!(revision, "broken_mail", t_broken, state: "active", at: setup_time)
     occ_attempt = materialize_occurrence!(revision, "attempt_mail", t_attempt, state: "active", at: setup_time)
     del_broken = plan_delivery!(occ_broken, @learner, eligible_at: Time.utc(2027, 3, 22, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 26, 4, 59, 0))
+    pre_copy_approval_digest = Digest::SHA256.hexdigest(
+      JSON.generate([ occ_attempt.activation_version, nil, [ "approved-message", occ_attempt.message_snapshot.fetch("message_digest") ] ])
+    )
     pending_attempt = CohortEmailRecipientDelivery.create!(
       school: @school, occurrence: occ_attempt, recipient_user: @sent_learner,
       recipient_key: SecureRandom.hex(16), state: "held",
       first_attempted_at: setup_time, replay_deadline_at: setup_time + 23.hours,
-      attempt_number: 1, attempt_approval_digest: "prior-attempt-digest",
+      attempt_number: 1, attempt_approval_digest: pre_copy_approval_digest,
       attempt_required_logistics: true, replay_body: '{"synthetic":true}',
       resolved_cutoff_at: Time.utc(2027, 3, 19, 4, 59, 0),
       dispatch_timing: { "first_eligible_utc_at" => setup_time.iso8601 }
     )
+    assert_equal pre_copy_approval_digest,
+      CohortEmails::DeliveryAttempt.new(transport: @transport).send(:approval_digest, occ_attempt, pending_attempt)
     attempt_evidence = pending_attempt.reload.values_at(:first_attempted_at, :attempt_number, :replay_deadline_at, :attempt_approval_digest)
 
     # Point broken phase at an unmapped module ID before copy.
@@ -926,9 +1004,11 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     broken_bindings["broken"]["start_anchor"]["module_id"] = 888_888
     config.update_columns(phase_bindings: broken_bindings)
 
-    CurriculumCopyForCohort.new(
-      cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
-    ).copy!
+    travel_to(setup_time + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
 
     assert_equal "review_required", occ_broken.reload.state
     assert_equal [ "review_required", "reapproval_required" ], del_broken.reload.values_at(:state, :reason_code)
@@ -940,6 +1020,426 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     assert_equal "review_required", occ_attempt.reload.state
     assert_equal [ "failed", "reapproval_required" ], pending_attempt.reload.values_at(:state, :reason_code)
     assert_equal attempt_evidence, pending_attempt.values_at(:first_attempted_at, :attempt_number, :replay_deadline_at, :attempt_approval_digest)
+  end
+
+  test "legacy whole-phase phase-date digests still dispatch and reconcile when unchanged, and fail review when the date changes" do
+    t_dispatch = create_template("legacy-dispatch",
+      body: "Live starts {live_start_date} and ends {phase.live.end_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 3 })
+    t_reconcile = create_template("legacy-reconcile",
+      body: "Reminder: live starts {live_start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 1 },
+      validity: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 4 })
+    t_changed = create_template("legacy-changed",
+      body: "Changed start {live_start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 3 })
+
+    config = CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "live" => {
+          "label" => "Live",
+          "start_anchor" => { "kind" => "module_start", "module_id" => @mod1.id },
+          "end_anchor" => { "kind" => "module_end", "module_id" => @mod1.id }
+        }
+      },
+      field_alias_bindings: { "live_start_date" => "live" },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "legacy_dispatch", t_dispatch ], [ "legacy_reconcile", t_reconcile ], [ "legacy_changed", t_changed ])
+    )
+
+    setup_time = Time.utc(2027, 3, 13, 14, 0, 0)
+    revision = approve_schedule!(at: setup_time)
+    inputs = CohortEmails::ApprovedInputs.new(
+      @cohort, school: @school, setting: @setting, configuration: config.reload, context: @context, now: setup_time
+    )
+
+    # Rewrite revision entries to the pre-#560 whole-phase digest format.
+    templates_by_key = { "legacy_dispatch" => t_dispatch, "legacy_reconcile" => t_reconcile, "legacy_changed" => t_changed }
+    legacy_entries = revision.schedule_snapshot.fetch("entries").map do |entry|
+      tmpl = templates_by_key.fetch(entry.fetch("sequence_entry_key"))
+      rules = entry.fetch("rules")
+      fields = inputs.field_names(tmpl, rules)
+      signers = entry.fetch("signer_inputs").map(&:deep_symbolize_keys)
+      legacy_field_inputs = inputs.field_inputs(tmpl, fields, rules, signers:, legacy_phase_dates: true)
+      legacy_msg = inputs.message_digest_for(tmpl, rules, signers, fields, entry["progress_modules"], legacy_phase_dates: true)
+      refute_equal entry.fetch("message_digest"), legacy_msg
+      legacy_material = CohortEmails::ApprovedInputs.digest(
+        template_version_id: entry["template_version_id"], rules: rules,
+        target_date: entry["target_date"], cutoff_date: entry["cutoff_date"],
+        school_time_zone: entry["school_time_zone"], send_window: entry["send_window"],
+        quiet_window: entry["quiet_window"], cohort_delivery: entry["cohort_delivery"],
+        signer_inputs: entry["signer_inputs"], fields: legacy_field_inputs,
+        progress_modules: entry["progress_modules"], bound_session: entry["bound_session"]
+      )
+      entry.merge("message_digest" => legacy_msg, "material_digest" => legacy_material)
+    end
+    revision.update_columns(schedule_snapshot: revision.schedule_snapshot.merge("entries" => legacy_entries))
+
+    occ_dispatch = materialize_occurrence!(revision.reload, "legacy_dispatch", t_dispatch, state: "active", at: setup_time)
+    del_dispatch = plan_delivery!(occ_dispatch, @learner, eligible_at: Time.utc(2027, 3, 15, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 19, 4, 59, 0))
+
+    occ_reconcile = materialize_occurrence!(revision, "legacy_reconcile", t_reconcile, state: "completed", at: setup_time)
+    attempted_reconcile = CohortEmailRecipientDelivery.create!(
+      school: @school, occurrence: occ_reconcile, recipient_user: @sent_learner,
+      recipient_key: SecureRandom.hex(16), state: "held",
+      first_attempted_at: setup_time, replay_deadline_at: setup_time + 23.hours,
+      attempt_number: 1, attempt_required_logistics: true, replay_body: '{"example":"legacy"}',
+      resolved_cutoff_at: Time.utc(2027, 3, 20, 4, 59, 0),
+      dispatch_timing: { "first_eligible_utc_at" => setup_time.iso8601 }
+    )
+
+    # 1. Unchanged legacy snapshot verifies and dispatches without spurious re-review.
+    dispatch_time = Time.utc(2027, 3, 15, 14, 5, 0)
+    dispatch_inputs = CohortEmails::ApprovedInputs.new(
+      @cohort, school: @school, setting: @setting, configuration: config.reload, context: @context, now: dispatch_time
+    )
+    dispatch_fields = dispatch_inputs.field_names(t_dispatch, occ_dispatch.message_snapshot.fetch("rules"))
+    dispatch_signers = occ_dispatch.message_snapshot.fetch("signer_inputs").map(&:deep_symbolize_keys)
+    assert dispatch_inputs.matches_snapshot?(
+      occ_dispatch.message_snapshot, t_dispatch, dispatch_signers, dispatch_fields, source_kind: occ_dispatch.source_kind
+    )
+    receipts = run_dispatcher(at: dispatch_time)
+    assert_equal 1, receipts.size
+    assert_equal "accepted", del_dispatch.reload.state
+
+    # 2. ScheduleReconciler treats unchanged legacy copy on an attempted delivery as unchanged.
+    attempted_before = attempted_reconcile.reload.attributes
+    @cohort.update!(end_date: Date.new(2027, 5, 5))
+    approve_schedule!(at: setup_time + 1.hour)
+    assert_equal attempted_before, attempted_reconcile.reload.attributes
+
+    # 3. Changed-date control: legacy snapshot MUST fail matches_snapshot? and dispatch review gate when bound date shifts.
+    new_revision = CohortEmailScheduleRevision.active.find_by!(school: @school, cohort: @cohort)
+    changed_entry = legacy_entries.find { |item| item["sequence_entry_key"] == "legacy_changed" }
+    updated_entries = new_revision.schedule_snapshot.fetch("entries").map do |entry|
+      entry["sequence_entry_key"] == "legacy_changed" ? changed_entry : entry
+    end
+    new_revision.update_columns(schedule_snapshot: new_revision.schedule_snapshot.merge("entries" => updated_entries))
+
+    occ_changed = materialize_occurrence!(new_revision.reload, "legacy_changed", t_changed, state: "active", at: setup_time)
+    del_changed = plan_delivery!(occ_changed, @learner, eligible_at: Time.utc(2027, 3, 15, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 19, 4, 59, 0))
+
+    CohortLearningDateAdjustment.create!(
+      school: @school, cohort: @cohort,
+      schedule_item_key: CohortLearningDateAdjustment.module_slot_key(@mod1.id, 0),
+      nominal_value: "2027-03-15", effective_value: "2027-03-16"
+    )
+    shifted_inputs = CohortEmails::ApprovedInputs.new(
+      @cohort.reload, school: @school, setting: @setting, configuration: config.reload, context: @context, now: dispatch_time
+    )
+    changed_fields = shifted_inputs.field_names(t_changed, occ_changed.message_snapshot.fetch("rules"))
+    changed_signers = occ_changed.message_snapshot.fetch("signer_inputs").map(&:deep_symbolize_keys)
+    refute shifted_inputs.matches_snapshot?(
+      occ_changed.message_snapshot, t_changed, changed_signers, changed_fields, source_kind: occ_changed.source_kind
+    )
+
+    @sent_payloads.clear
+    receipts_after = run_dispatcher(at: dispatch_time)
+    assert_empty receipts_after
+    assert_empty @sent_payloads
+    assert_equal [ "review_required", "reapproval_required" ], del_changed.reload.values_at(:state, :reason_code)
+  end
+
+  test "holiday shift holds out-of-horizon unmaterialized fixed mail for review while letting unaffected future mail plan normally" do
+    t_affected = create_template("future-affected",
+      body: "Module 2 starts {phase.second.start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "second", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "second", "offset_days" => 3 })
+    t_unaffected = create_template("future-unaffected",
+      body: "Check-in ten days after {start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 10 },
+      validity: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 13 })
+
+    CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "second" => { "label" => "Second", "start_anchor" => { "kind" => "module_start", "module_id" => @mod2.id } }
+      },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "future_affected", t_affected ], [ "future_unaffected", t_unaffected ])
+    )
+
+    approval_time = Time.utc(2027, 3, 13, 14, 0, 0)
+    revision = approve_schedule!(at: approval_time)
+    assert_empty CohortEmailOccurrence.where(cohort: @cohort), "Both entries start outside the 48h planner horizon"
+
+    # Shift @mod2 module_start (Mar 22 -> Mar 23), >48h out from Mar 13.
+    travel_to(approval_time) do
+      apply_skip_date!(skip_on: "2027-03-22", label: "Week 2 Holiday", now: approval_time)
+    end
+
+    entries_by_key = revision.reload.schedule_snapshot.fetch("entries").index_by { |e| e.fetch("sequence_entry_key") }
+    assert_equal true, entries_by_key.fetch("future_affected")["review_required"]
+    assert_nil entries_by_key.fetch("future_unaffected")["review_required"]
+
+    affected_occ = CohortEmailOccurrence.find_by!(
+      school: @school, cohort: @cohort, template_key: t_affected.template_key, occurrence_key: "entry:future_affected"
+    )
+    assert_equal "review_required", affected_occ.state
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, occurrence_id: affected_occ.id, reason_code: "reapproval_required"
+    )
+    refute CohortEmailOccurrence.exists?(
+      school: @school, cohort: @cohort, template_key: t_unaffected.template_key, occurrence_key: "entry:future_unaffected"
+    )
+
+    # Planner entering future_affected's 48h horizon must NOT materialize deliveries or clear review_required.
+    run_planner(at: Time.utc(2027, 3, 21, 14, 0, 0))
+    assert_equal "review_required", affected_occ.reload.state
+    assert_empty CohortEmailRecipientDelivery.where(occurrence_id: affected_occ.id)
+
+    # Planner entering future_unaffected's 48h horizon plans it normally.
+    run_planner(at: Time.utc(2027, 3, 24, 14, 0, 0))
+    unaffected_occ = CohortEmailOccurrence.find_by!(
+      school: @school, cohort: @cohort, template_key: t_unaffected.template_key, occurrence_key: "entry:future_unaffected"
+    )
+    assert_equal "active", unaffected_occ.state
+    assert CohortEmailRecipientDelivery.exists?(occurrence_id: unaffected_occ.id, recipient_user_id: @learner.id, state: "planned")
+  end
+
+  test "non-equivalent curriculum copy holds unmaterialized stale fixed mail for review while keeping equivalent future mail active" do
+    t_equiv = create_template("copy-future-equiv",
+      body: "Module 1 follow-up for {live_start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 8 },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 11 },
+      progress_scope: { "kind" => "phase", "phase_key" => "live" })
+    t_stale = create_template("copy-future-stale",
+      body: "Module 2 starts {phase.stale.start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "stale", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "stale", "offset_days" => 3 })
+
+    config = CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "live" => {
+          "label" => "Live",
+          "start_anchor" => { "kind" => "module_start", "module_id" => @mod1.id },
+          "progress_module_ids" => [ @mod1.id ]
+        },
+        "stale" => {
+          "label" => "Stale",
+          "start_anchor" => { "kind" => "module_start", "module_id" => @mod2.id }
+        }
+      },
+      field_alias_bindings: { "live_start_date" => "live" },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "future_equiv", t_equiv ], [ "future_stale", t_stale ])
+    )
+
+    setup_time = Time.utc(2027, 3, 13, 14, 0, 0)
+    revision = approve_schedule!(at: setup_time)
+    assert_empty CohortEmailOccurrence.where(cohort: @cohort)
+
+    broken_bindings = config.phase_bindings.deep_dup
+    broken_bindings["stale"]["start_anchor"]["module_id"] = 777_777
+    config.update_columns(phase_bindings: broken_bindings)
+
+    travel_to(setup_time + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
+
+    @cohort.reload
+    copied_mod1 = @cohort.curriculum.modules.find_by!(name: "Module One")
+    entries_by_key = revision.reload.schedule_snapshot.fetch("entries").index_by { |e| e.fetch("sequence_entry_key") }
+    assert_equal true, entries_by_key.fetch("future_stale")["review_required"]
+    assert_nil entries_by_key.fetch("future_equiv")["review_required"]
+    assert_equal [ copied_mod1.id ], entries_by_key.fetch("future_equiv").fetch("progress_modules")
+
+    stale_occ = CohortEmailOccurrence.find_by!(
+      school: @school, cohort: @cohort, template_key: t_stale.template_key, occurrence_key: "entry:future_stale"
+    )
+    assert_equal "review_required", stale_occ.state
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, occurrence_id: stale_occ.id, reason_code: "reapproval_required"
+    )
+
+    # Planner inside both horizons skips stale entry and plans equivalent entry normally.
+    run_planner(at: Time.utc(2027, 3, 22, 14, 0, 0))
+    assert_equal "review_required", stale_occ.reload.state
+    assert_empty CohortEmailRecipientDelivery.where(occurrence_id: stale_occ.id)
+
+    equiv_occ = CohortEmailOccurrence.find_by!(
+      school: @school, cohort: @cohort, template_key: t_equiv.template_key, occurrence_key: "entry:future_equiv"
+    )
+    assert_equal "active", equiv_occ.state
+    assert CohortEmailRecipientDelivery.exists?(occurrence_id: equiv_occ.id, recipient_user_id: @learner.id, state: "planned")
+  end
+
+  test "curriculum copy reopens pre-existing occurrence whose stored target_date disagrees with post-copy resolution while preserving event trigger nil target" do
+    t_fixed = create_template("stale-stored-target",
+      body: "Wrap up on {phase.live.end_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_end", "phase_key" => "live", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "phase_end", "phase_key" => "live", "offset_days" => 3 })
+    t_event = create_template("valid-event-trigger",
+      body: "Welcome! Live starts {live_start_date}.",
+      trigger: { "kind" => "first_enrollment" },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 5 })
+
+    CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "live" => {
+          "label" => "Live",
+          "start_anchor" => { "kind" => "module_start", "module_id" => @mod1.id },
+          "end_anchor" => { "kind" => "module_end", "module_id" => @mod1.id }
+        }
+      },
+      field_alias_bindings: { "live_start_date" => "live" },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "fixed_mail", t_fixed ], [ "event_mail", t_event ])
+    )
+
+    setup_time = Time.utc(2027, 3, 13, 14, 0, 0)
+    revision = approve_schedule!(at: setup_time)
+    occ_fixed = materialize_occurrence!(revision, "fixed_mail", t_fixed, state: "active", at: setup_time)
+    occ_event = materialize_occurrence!(revision, "event_mail", t_event, state: "active", source_kind: "event_trigger", at: setup_time)
+    del_fixed = plan_delivery!(occ_fixed, @learner, eligible_at: Time.utc(2027, 3, 19, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 21, 4, 59, 0))
+
+    # Simulate a pre-#560 approval that stored Friday 2027-03-19 even though published lessons end Wednesday 2027-03-17.
+    stale_snapshot = occ_fixed.message_snapshot.merge("target_date" => "2027-03-19")
+    occ_fixed.update_columns(message_snapshot: stale_snapshot, anchor_date: Date.new(2027, 3, 19))
+    assert_nil occ_event.message_snapshot["target_date"]
+
+    travel_to(setup_time + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
+
+    assert_equal "review_required", occ_fixed.reload.state
+    assert_equal [ "review_required", "reapproval_required" ], del_fixed.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, recipient_delivery_id: del_fixed.id, reason_code: "reapproval_required"
+    )
+    assert_equal "active", occ_event.reload.state
+    assert_empty CohortEmailAttentionItem.open.where(occurrence_id: occ_event.id)
+  end
+
+  test "concurrent office-hour edit during equivalent curriculum copy routes affected mail to review without certifying changed session inputs" do
+    @setting.update!(features: @setting.features.merge("office_hours" => true))
+    office_hour = OfficeHour.create!(
+      school_id: @school.id, cohort: @cohort, created_by: @admin,
+      title: "Weekly Office Hours", event_kind: :office_hours, recurrence: :weekly,
+      starts_at: Time.utc(2027, 3, 16, 15, 0, 0), ends_at: Time.utc(2027, 3, 16, 16, 0, 0),
+      meeting_url: "https://meet.example.test/oh", timezone: "America/Chicago"
+    )
+
+    t_oh = create_template("oh-and-lesson",
+      body: "Office hours: {office_hours}. Start here: {first_lesson_link}",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 3 },
+      progress_scope: { "kind" => "phase", "phase_key" => "live" })
+    t_plain = create_template("plain-lesson",
+      body: "Start here: {first_lesson_link}",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 3 },
+      progress_scope: { "kind" => "phase", "phase_key" => "live" })
+
+    CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "live" => {
+          "label" => "Live",
+          "start_anchor" => { "kind" => "module_start", "module_id" => @mod1.id },
+          "progress_module_ids" => [ @mod1.id ]
+        }
+      },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "oh_mail", t_oh ], [ "plain_mail", t_plain ])
+    )
+
+    setup_time = Time.utc(2027, 3, 13, 14, 0, 0)
+    revision = approve_schedule!(at: setup_time)
+    occ_oh = materialize_occurrence!(revision, "oh_mail", t_oh, state: "active", at: setup_time)
+    occ_plain = materialize_occurrence!(revision, "plain_mail", t_plain, state: "active", at: setup_time)
+    del_oh = plan_delivery!(occ_oh, @learner, eligible_at: Time.utc(2027, 3, 15, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 19, 4, 59, 0))
+    del_plain = plan_delivery!(occ_plain, @learner, eligible_at: Time.utc(2027, 3, 15, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 19, 4, 59, 0))
+    oh_digest_before = occ_oh.message_snapshot.fetch("message_digest")
+
+    CurriculumCopyForCohort.stage_hook = lambda do |stage|
+      next unless stage == :content
+
+      office_hour.update_columns(
+        starts_at: Time.utc(2027, 3, 16, 17, 0, 0),
+        ends_at: Time.utc(2027, 3, 16, 18, 0, 0)
+      )
+    end
+
+    travel_to(setup_time + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
+
+    assert_equal "review_required", occ_oh.reload.state
+    assert_equal oh_digest_before, occ_oh.message_snapshot.fetch("message_digest"),
+      "Copy must not recompute approved digest over unreviewed office-hour edits"
+    assert_equal [ "review_required", "reapproval_required" ], del_oh.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, recipient_delivery_id: del_oh.id, reason_code: "reapproval_required"
+    )
+
+    assert_equal "active", occ_plain.reload.state
+    assert_equal "planned", del_plain.reload.state
+    assert_empty CohortEmailAttentionItem.open.where(occurrence_id: occ_plain.id)
+  end
+
+  test "end-only holiday shift making phase dates contradictory reopens start-only mail in the same transaction" do
+    setup_time = Time.utc(2027, 3, 13, 14, 0, 0)
+    # Add Wednesday holiday so @mod1 module_end shifts from 2027-03-17 to 2027-03-18.
+    travel_to(setup_time) do
+      apply_skip_date!(skip_on: "2027-03-17", label: "Midweek Holiday", now: setup_time)
+    end
+    skip_date = LearningSkipDate.find_by!(school_id: @school.id, skip_on: Date.new(2027, 3, 17))
+
+    t_start_only = create_template("contradictory-start",
+      body: "Live starts {live_start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 1 },
+      validity: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 5 })
+
+    CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort,
+      phase_bindings: {
+        "live" => {
+          "label" => "Live",
+          "start_anchor" => { "kind" => "date", "date" => "2027-03-18" },
+          "end_anchor" => { "kind" => "module_end", "module_id" => @mod1.id }
+        }
+      },
+      field_alias_bindings: { "live_start_date" => "live" },
+      send_window_override: default_window,
+      sequence_overrides: sequence_for([ "start_only", t_start_only ])
+    )
+
+    revision = approve_schedule!(at: setup_time)
+    occ_start = materialize_occurrence!(revision, "start_only", t_start_only, state: "active", at: setup_time)
+    del_start = plan_delivery!(occ_start, @learner, eligible_at: Time.utc(2027, 3, 16, 14, 0, 0), cutoff_at: Time.utc(2027, 3, 21, 4, 59, 0))
+
+    # Remove the Wednesday holiday -> module_end moves back to 2027-03-17 (< start_anchor 2027-03-18),
+    # making phase "live" contradictory even though start_anchor itself did not change.
+    travel_to(setup_time + 1.hour) do
+      service = LearningSkipDateBatchService.new(context: @context, now: setup_time + 1.hour)
+      preview = service.preview(cohort_id: @cohort.id, remove_ids: [ skip_date.id ])
+      service.apply!(
+        cohort_id: @cohort.id,
+        remove_ids: [ skip_date.id ],
+        fingerprint: preview.fetch(:fingerprint),
+        cutoff_date: preview.fetch(:cutoff_date),
+        confirm_shortening: true,
+        actor: @admin
+      )
+    end
+
+    assert_equal "review_required", occ_start.reload.state
+    assert_equal [ "review_required", "reapproval_required" ], del_start.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(
+      cohort: @cohort, recipient_delivery_id: del_start.id, reason_code: "reapproval_required"
+    )
   end
 
   private
@@ -1058,5 +1558,10 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
       sleeper: ->(seconds) { @elapsed += seconds }
     )
     dispatcher.call(school_id: @school.id, run_maintenance: false)
+  end
+
+  def run_planner(at:)
+    key_ring = CohortEmails::RecipientKey.new(JSON.generate(current: "k1", keys: { k1: "a" * 64 }))
+    CohortEmails::Planner.new(clock: -> { at }, key_ring: key_ring).call(school_id: @school.id)
   end
 end

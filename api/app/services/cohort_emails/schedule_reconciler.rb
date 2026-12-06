@@ -255,8 +255,63 @@ module CohortEmails
       return true if digest == entry["message_digest"]
 
       # Older snapshots stored only the base digest. Apply their recorded progress inputs.
-      TimelineBuilder.progress_message_digest(digest, prior.dig("rules", "progress_scope"),
+      return true if TimelineBuilder.progress_message_digest(digest, prior.dig("rules", "progress_scope"),
         prior["progress_modules"]) == entry["message_digest"]
+
+      legacy_phase_date_copy_unchanged?(prior, entry)
+    end
+
+    def legacy_phase_date_copy_unchanged?(prior, entry)
+      return false unless prior["template_version_id"] == entry["template_version_id"] &&
+        prior["rules"] == entry["rules"] &&
+        prior["signer_inputs"] == entry["signer_inputs"] &&
+        prior["progress_modules"] == entry["progress_modules"]
+
+      rules = entry["rules"]
+      return false unless rules.is_a?(Hash) && rules.key?("fields") && rules.key?("variants") && rules.key?("signer_role_key")
+
+      template = template_for(entry["template_version_id"])
+      inputs = approved_inputs
+      return false unless template && inputs
+
+      fields = inputs.field_names(template, rules)
+      return false unless fields.any? { |field| ApprovedInputs.phase_date_field?(field) }
+
+      signers = Array(entry["signer_inputs"]).map { |signer| signer.is_a?(Hash) ? signer.deep_symbolize_keys : signer }
+      return false unless entry["message_digest"] == inputs.message_digest_for(template, rules, signers, fields, entry["progress_modules"])
+
+      legacy_digest = inputs.message_digest_for(template, rules, signers, fields, entry["progress_modules"], legacy_phase_dates: true)
+      digest = prior["message_digest"]
+      digest == legacy_digest ||
+        TimelineBuilder.progress_message_digest(digest, prior.dig("rules", "progress_scope"), prior["progress_modules"]) == legacy_digest
+    end
+
+    def template_for(template_version_id)
+      return unless template_version_id
+
+      @templates_by_id ||= {}
+      return @templates_by_id[template_version_id] if @templates_by_id.key?(template_version_id)
+
+      @templates_by_id[template_version_id] = CohortEmailTemplateVersion.find_by(school_id: @cohort.school_id, id: template_version_id)
+    end
+
+    def approved_inputs
+      return @approved_inputs if defined?(@approved_inputs)
+
+      school = School.find_by(id: @cohort.school_id)
+      setting = SchoolSetting.for_school_id(@cohort.school_id)
+      return @approved_inputs = nil unless school && setting
+
+      configuration = CohortEmailConfiguration.find_by(school_id: @cohort.school_id, cohort_id: @cohort.id)
+      context = SchoolContext.new(
+        user_id: @actor&.id,
+        school_id: school.id,
+        school_slug: school.slug,
+        membership_id: nil,
+        state: "active",
+        role: "admin"
+      )
+      @approved_inputs = ApprovedInputs.new(@cohort, school:, setting:, configuration:, context:, now: @now)
     end
 
     def quarantine(delivery, plan)

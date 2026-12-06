@@ -9,7 +9,7 @@ module CohortEmails
     end
 
     def fixed_work
-      fixed = @entries.select { |entry| fixed?(entry) && in_horizon?(entry) }
+      fixed = @entries.select { |entry| !entry["review_required"] && fixed?(entry) && in_horizon?(entry) }
       rows = existing(fixed).index_by { |row| [ row.template_key, row.occurrence_key ] }
       fixed.filter_map do |entry|
         row = rows[identity(entry).values_at(:template_key, :occurrence_key)]
@@ -22,10 +22,11 @@ module CohortEmails
     end
 
     def for_trigger(trigger)
-      outside = @entries.select { |entry| fixed?(entry) && !in_horizon?(entry) }
+      eligible = @entries.reject { |entry| entry["review_required"] }
+      outside = eligible.select { |entry| fixed?(entry) && !in_horizon?(entry) }
       materialized = existing(outside).where(source_kind: "fixed_schedule", state: LIVE, schedule_revision_id: @revision.id)
         .pluck(:template_key, :occurrence_key).to_set
-      @entries.select do |entry|
+      eligible.select do |entry|
         if fixed?(entry)
           entry_identity = identity(entry)
           in_horizon?(entry) || materialized.include?(entry_identity.values_at(:template_key, :occurrence_key))

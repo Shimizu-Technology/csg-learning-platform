@@ -251,7 +251,7 @@ module CohortEmails
       entry = locks.revision.schedule_snapshot.fetch("entries", []).find do |item|
         item["sequence_entry_key"] == occurrence.sequence_entry_key
       end
-      return false unless entry && entry["template_version_id"] == template.id && entry["template_key"] == occurrence.template_key
+      return false unless entry && !entry["review_required"] && entry["template_version_id"] == template.id && entry["template_key"] == occurrence.template_key
 
       signers = signer_inputs(occurrence)
       role_keys = signers.pluck("role_key")
