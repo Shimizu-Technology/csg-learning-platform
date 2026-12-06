@@ -8,10 +8,12 @@ const select = jest.fn();
 const message = jest.fn();
 const join = jest.fn();
 function show(c = cohort, disabled = false, time = now) { return render(<MeetingCohort cohort={c} now={time} disabled={disabled} onSelect={select} onMessage={message} onJoin={join} />); }
-const fixedWallClock = Date.parse('2026-12-06T12:00:00+10:00');
+const fixedWallClock = Date.parse('2026-12-06T02:00:00Z');
 let dateNowSpy: jest.SpyInstance<number, []> | null = null;
-beforeEach(() => { jest.clearAllMocks(); dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedWallClock); configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' }); jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true); });
-afterEach(() => { dateNowSpy?.mockRestore(); dateNowSpy = null; configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' }); });
+beforeEach(() => { dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedWallClock); });
+afterEach(() => { dateNowSpy?.mockRestore(); dateNowSpy = null; });
+beforeEach(() => { jest.clearAllMocks(); configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' }); jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true); });
+afterEach(() => { configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' }); });
 async function settle() { await act(async () => {}); }
 it('orders weeks and hides past meetings until expanded; completed meetings never join', async () => {
   const screen = show({ ...cohort, bookings: [{ ...booking, week_number: 1, starts_at: '2026-12-05T02:00:00Z', ends_at: '2026-12-05T03:00:00Z' }] });
