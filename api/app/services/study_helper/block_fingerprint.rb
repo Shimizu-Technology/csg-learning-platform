@@ -6,7 +6,9 @@ module StudyHelper
   # The fingerprint of an exercise block's protected text: its staff solution
   # and every Stuck? box in its body. A Stuck? box is a <details> box whose
   # <summary> starts with "Stuck?" (any case, after any tags or Markdown
-  # emphasis), with or without the open attribute. A gate record or block check stores the fingerprint the runner
+  # emphasis), with or without the open attribute. A <details> tag inside a
+  # fenced code block is an example, not a box, and a Stuck? box with no
+  # closing tag runs to the end of the body. A gate record or block check stores the fingerprint the runner
   # tested, and a pass counts only while the block's current fingerprint
   # matches it, so a change to the solution or a Stuck? box needs a rerun and
   # other text edits don't.
@@ -14,10 +16,12 @@ module StudyHelper
   # Bump VERSION with any change to what is read or how it is normalized:
   # stored fingerprints of the old version then stop matching.
   module BlockFingerprint
-    VERSION = 1
+    VERSION = 2
     FORMAT = /\A[0-9a-f]{64}\z/
-    DETAILS_TAG = %r{<(/?)details\b[^>]*>}i
-    SUMMARY = %r{\A\s*<summary\b[^>]*>(.*?)</summary\s*>}im
+    # A quoted attribute value may contain ">".
+    ATTRIBUTES = %q{(?:[^>"']|"[^"]*"|'[^']*')*}
+    DETAILS_TAG = %r{<(/?)details\b#{ATTRIBUTES}>}i
+    SUMMARY = %r{\A\s*<summary\b#{ATTRIBUTES}>(.*?)</summary\s*>}im
     STUCK = /\Astuck\?/i
 
     module_function
@@ -34,8 +38,11 @@ module StudyHelper
       text = body.to_s.gsub("\r\n", "\n")
       open = []
       boxes = []
+      fences = fence_ranges(text)
       text.scan(DETAILS_TAG) do
         match = Regexp.last_match
+        next if fences.any? { |range| range.cover?(match.begin(0)) }
+
         if match[1].empty?
           open << match
         elsif (start = open.pop)
@@ -43,7 +50,22 @@ module StudyHelper
           boxes << [ start.begin(0), normalize(box) ] if stuck_summary?(text[start.end(0)...match.begin(0)])
         end
       end
+      open.each do |start|
+        boxes << [ start.begin(0), normalize(text[start.begin(0)..]) ] if stuck_summary?(text[start.end(0)..])
+      end
       boxes.sort_by(&:first).map(&:last)
+    end
+
+    # The character ranges of the body's fenced code blocks, fences
+    # included, read as the reply check reads them.
+    def fence_ranges(text)
+      lines = text.split("\n", -1)
+      starts = lines.each_with_object([ 0 ]) { |line, offsets| offsets << offsets.last + line.size + 1 }
+      ranges = []
+      ReplyCheck::Document.blocks(lines) do |kind, first, last|
+        ranges << (starts[first]...starts[[ last, lines.size - 1 ].min + 1]) if kind == :fence
+      end
+      ranges
     end
 
     def stuck_summary?(inner)

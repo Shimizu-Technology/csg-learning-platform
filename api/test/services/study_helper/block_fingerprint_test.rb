@@ -40,6 +40,36 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     assert_equal [ "<details><summary>Stuck?</summary>inner</details>" ], StudyHelper::BlockFingerprint.stuck_boxes(body)
   end
 
+  test "a quoted > in a tag's attributes doesn't hide the box" do
+    body = %(<details title="a>b"><summary class='c>d'>Stuck?</summary>old answer</details>)
+    assert_equal [ body ], StudyHelper::BlockFingerprint.stuck_boxes(body)
+  end
+
+  test "a </details> in a fenced example doesn't close the box, and an edit after the fence changes the fingerprint" do
+    body = <<~MARKDOWN
+      <details><summary>Stuck?</summary>
+
+      ```html
+      </details>
+      ```
+
+      Use solution A.
+      </details>
+    MARKDOWN
+    boxes = StudyHelper::BlockFingerprint.stuck_boxes(body)
+    assert_equal 1, boxes.size
+    assert_includes boxes.first, "Use solution A."
+
+    block = ContentBlock.new(solution: "x", body: body)
+    edited = ContentBlock.new(solution: "x", body: body.sub("solution A", "solution B"))
+    refute_equal StudyHelper::BlockFingerprint.for(block), StudyHelper::BlockFingerprint.for(edited)
+  end
+
+  test "a Stuck? box with no closing tag runs to the end of the body" do
+    body = "<details><summary>Stuck?</summary>\n\n```\nnever closed\n</details>\n\nUse solution A."
+    assert_equal [ body ], StudyHelper::BlockFingerprint.stuck_boxes(body)
+  end
+
   test "changes with the solution or a Stuck? box, and not with other text or line endings" do
     base = StudyHelper::BlockFingerprint.for(Block.new("return sum(items)", BODY))
     assert_match StudyHelper::BlockFingerprint::FORMAT, base

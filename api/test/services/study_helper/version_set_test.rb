@@ -5,6 +5,7 @@ class StudyHelper::VersionSetTest < ActiveSupport::TestCase
     set = StudyHelper::VersionSet.current
     assert_equal StudyHelper::VersionSet::KEYS, set.keys
     assert_equal Ai::AnthropicClient::MODEL_ID, set.fetch("model_id")
+    assert_equal StudyHelper::ReplyCheck::VERSION, set.fetch("reply_check_version")
     assert set.values.all? { |value| value.is_a?(String) && value.present? }
     assert_match(/\A[0-9a-f]{64}\z/, StudyHelper::VersionSet.current_digest)
   end

@@ -13,7 +13,7 @@ module StudyHelper
   # - TEACHING_GUIDE_VERSION: the helper's pinned teaching guide. A grading-side
   #   guide edit doesn't change it (foundation F6: a published guide version's
   #   text never changes).
-  # - REPLY_CHECK_VERSION: the reply check's rules (StudyHelper::ReplyCheck::VERSION).
+  # - REPLY_CHECK_VERSION: the reply check's own VERSION, read from it.
   # - HELPER_LOGIC_VERSION: server code that shapes replies without being the
   #   prompt or the check: ladder steps and message classification, the
   #   example budget, payload trimming and context assembly.
@@ -22,7 +22,7 @@ module StudyHelper
     MODEL_ID = Ai::AnthropicClient::MODEL_ID
     PROMPT_VERSION = "1".freeze
     TEACHING_GUIDE_VERSION = "1".freeze
-    REPLY_CHECK_VERSION = "1".freeze
+    REPLY_CHECK_VERSION = StudyHelper::ReplyCheck::VERSION
     HELPER_LOGIC_VERSION = "1".freeze
 
     KEYS = %w[model_id prompt_version teaching_guide_version reply_check_version helper_logic_version].freeze
