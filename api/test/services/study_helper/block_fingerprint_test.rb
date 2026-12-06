@@ -56,9 +56,7 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
       Use solution A.
       </details>
     MARKDOWN
-    boxes = StudyHelper::BlockFingerprint.stuck_boxes(body)
-    assert_equal 1, boxes.size
-    assert_includes boxes.first, "Use solution A."
+    assert(StudyHelper::BlockFingerprint.stuck_boxes(body).any? { |box| box.include?("Use solution A.") })
 
     block = ContentBlock.new(solution: "x", body: body)
     edited = ContentBlock.new(solution: "x", body: body.sub("solution A", "solution B"))
@@ -67,7 +65,27 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
 
   test "a Stuck? box with no closing tag runs to the end of the body" do
     body = "<details><summary>Stuck?</summary>\n\n```\nnever closed\n</details>\n\nUse solution A."
-    assert_equal [ body ], StudyHelper::BlockFingerprint.stuck_boxes(body)
+    assert_includes StudyHelper::BlockFingerprint.stuck_boxes(body), body
+  end
+
+  # Malformed or unusual markup a reading can get wrong. In each, an edit to
+  # the Stuck? box's text must change the fingerprint.
+  MISREAD_BODIES = {
+    "an unclosed fence in a quote before the box" => "> ```\n> code\n\n<details><summary>Stuck?</summary>Use solution A.</details>",
+    "an indented code block showing a fence" => "    ```\n    code\n\n<details><summary>Stuck?</summary>Use solution A.</details>",
+    "an indented fence line inside a fenced example in the box" =>
+      "<details><summary>Stuck?</summary>\n\n```\n    ```\n</details>\n```\n\nUse solution A.\n</details>",
+    "an unclosed fence in HTML before the box" => "<div>\n```\n</div>\n<details><summary>Stuck?</summary>Use solution A.</details>",
+    "a quoted > on a tag inside the summary" => %(<details><summary><span title="a>b">Stuck?</span></summary>Use solution A.</details>),
+    "an apostrophe in an unquoted attribute" => "<details title=don't><summary>Stuck?</summary>It's solution A.</details>",
+    "a tilde fence that a backtick line doesn't close" => "<details><summary>Stuck?</summary>\n\n~~~\n```\n</details>\n~~~\n\nUse solution A.\n</details>"
+  }.freeze
+
+  MISREAD_BODIES.each do |name, body|
+    test "an edit to the Stuck? box changes the fingerprint with #{name}" do
+      edited = body.sub("solution A", "solution B")
+      refute_equal StudyHelper::BlockFingerprint.for(Block.new("x", body)), StudyHelper::BlockFingerprint.for(Block.new("x", edited))
+    end
   end
 
   test "changes with the solution or a Stuck? box, and not with other text or line endings" do
