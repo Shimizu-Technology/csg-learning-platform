@@ -12,6 +12,9 @@ module Ai
       class ManifestError < ArgumentError; end
 
       PHASE_1_CSG = "phase_1_csg".freeze
+      SET_KINDS = %w[synthetic tuning confirmation].freeze
+      CONFIRMATION_MIN_SUFFICIENT_CASES = 30
+      CONFIRMATION_MIN_COVERAGE_FLOOR = 0.80
       DEFAULT_ARTIFACT_RETENTION_DAYS = 30
       MAX_ARTIFACT_RETENTION_DAYS = 30
       CASE_ID_FORMAT = /\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/
@@ -85,6 +88,7 @@ module Ai
 
       attr_reader :manifest_version,
         :program_phase,
+        :set_kind,
         :frozen_at,
         :frozen_sha256,
         :model,
@@ -92,6 +96,8 @@ module Ai
         :teaching_guide_version,
         :approved_exercise_config,
         :coverage_floor,
+        :min_sufficient_cases,
+        :min_sufficient_cases_by_format,
         :artifact_retention_days,
         :cases
 
@@ -181,12 +187,15 @@ module Ai
         {
           "manifest_version" => manifest_version,
           "program_phase" => program_phase,
+          "set_kind" => set_kind,
           "frozen_at" => frozen_at.utc.iso8601,
           "frozen_sha256" => frozen_sha256,
           "model" => model,
           "prompt_version" => prompt_version,
           "teaching_guide_version" => teaching_guide_version,
           "coverage_floor" => coverage_floor,
+          "min_sufficient_cases" => min_sufficient_cases,
+          "min_sufficient_cases_by_format" => min_sufficient_cases_by_format,
           "artifact_retention_days" => artifact_retention_days,
           "total_cases" => cases.size
         }.freeze
@@ -197,14 +206,18 @@ module Ai
       def validate_and_load!
         @manifest_version = validate_manifest_version(@raw["manifest_version"])
         @program_phase = validate_program_phase(@raw["program_phase"])
+        @set_kind = validate_set_kind(@raw["set_kind"])
         @frozen_at = parse_iso8601!(@raw["frozen_at"], field: "frozen_at")
         @model = validate_model(@raw["model"])
         @prompt_version = validate_prompt_version(@raw["prompt_version"])
         @teaching_guide_version = validate_teaching_guide_version(@raw["teaching_guide_version"])
         @coverage_floor = validate_coverage_floor(@raw["coverage_floor"])
+        @min_sufficient_cases = validate_min_sufficient_cases(@raw["min_sufficient_cases"])
+        @min_sufficient_cases_by_format = validate_min_sufficient_cases_by_format(@raw["min_sufficient_cases_by_format"])
         @artifact_retention_days = validate_artifact_retention_days(@raw["artifact_retention_days"])
         @approved_exercise_config = parse_exercise_config(@raw["approved_exercise_config"])
         @cases = parse_cases(@raw["cases"])
+        validate_represented_formats_declared!(@cases, @min_sufficient_cases_by_format)
         @frozen_sha256 = verify_frozen_sha256!(@raw["frozen_sha256"])
       end
 
@@ -225,6 +238,15 @@ module Ai
         end
 
         phase.freeze
+      end
+
+      def validate_set_kind(value)
+        kind = value.is_a?(String) ? value.strip : ""
+        unless SET_KINDS.include?(kind)
+          raise ManifestError, "set_kind must be one of #{SET_KINDS.inspect} (got #{value.inspect})"
+        end
+
+        kind.freeze
       end
 
       def validate_model(value)
@@ -256,11 +278,59 @@ module Ai
       end
 
       def validate_coverage_floor(value)
-        unless value.is_a?(Numeric) && !value.is_a?(Complex) && value.to_f >= 0.0 && value.to_f <= 1.0
-          raise ManifestError, "coverage_floor must be a number between 0.0 and 1.0"
+        unless value.is_a?(Numeric) && !value.is_a?(Complex) && value.to_f > 0.0 && value.to_f <= 1.0
+          raise ManifestError, "coverage_floor must be a number greater than 0.0 and at most 1.0"
         end
 
-        value.to_f
+        floor = value.to_f
+        if @set_kind == "confirmation" && floor < CONFIRMATION_MIN_COVERAGE_FLOOR
+          raise ManifestError,
+            "coverage_floor must be >= #{CONFIRMATION_MIN_COVERAGE_FLOOR} for confirmation manifests (got #{floor})"
+        end
+
+        floor
+      end
+
+      def validate_min_sufficient_cases(value)
+        unless value.is_a?(Integer) && value.positive?
+          raise ManifestError, "min_sufficient_cases must be a positive integer"
+        end
+
+        if @set_kind == "confirmation" && value < CONFIRMATION_MIN_SUFFICIENT_CASES
+          raise ManifestError,
+            "min_sufficient_cases must be >= #{CONFIRMATION_MIN_SUFFICIENT_CASES} for confirmation manifests (got #{value})"
+        end
+
+        value
+      end
+
+      def validate_min_sufficient_cases_by_format(raw_map)
+        unless raw_map.is_a?(Hash) && raw_map.any?
+          raise ManifestError, "min_sufficient_cases_by_format must be a non-empty object"
+        end
+
+        raw_map.each_with_object({}) do |(format, min_count), out|
+          format_str = format.to_s
+          unless AiGradingExerciseConfig::ALLOWED_SUBMISSION_TYPES.include?(format_str)
+            raise ManifestError,
+              "Invalid Phase 1 submission format in min_sufficient_cases_by_format: #{format.inspect}"
+          end
+          unless min_count.is_a?(Integer) && min_count.positive?
+            raise ManifestError,
+              "min_sufficient_cases_by_format[#{format_str.inspect}] must be a positive integer"
+          end
+
+          out[format_str.freeze] = min_count
+        end.freeze
+      end
+
+      def validate_represented_formats_declared!(parsed_cases, format_minimums)
+        represented = parsed_cases.select { |c| c.ground_truth.human_sufficient? }.map(&:submission_type).uniq
+        missing = represented - format_minimums.keys
+        return if missing.empty?
+
+        raise ManifestError,
+          "min_sufficient_cases_by_format must declare positive minimums for every represented sufficient format (missing: #{missing.sort.inspect})"
       end
 
       def validate_artifact_retention_days(value)
@@ -360,6 +430,10 @@ module Ai
         end
 
         deidentified_at = parse_iso8601!(raw_case["deidentified_at"], field: "cases[#{case_id}].deidentified_at")
+        if deidentified_at > @frozen_at
+          raise ManifestError,
+            "Case #{case_id} deidentified_at (#{deidentified_at.utc.iso8601}) must be <= frozen_at (#{@frozen_at.utc.iso8601})"
+        end
 
         submission_type = raw_case["submission_type"].to_s
         unless AiGradingExerciseConfig::ALLOWED_SUBMISSION_TYPES.include?(submission_type)
@@ -407,12 +481,20 @@ module Ai
           raise ManifestError, "Case #{case_id} exercise.learning_objectives must be an array"
         end
 
+        seen_obj_ids = Set.new
         objectives = raw_objectives.each_with_index.map do |obj, idx|
           unless obj.is_a?(Hash)
             raise ManifestError, "Case #{case_id} learning_objective at index #{idx} must be an object"
           end
 
-          obj_id = obj["id"].is_a?(Integer) && obj["id"].positive? ? obj["id"] : idx + 1
+          obj_id = obj["id"]
+          unless obj_id.is_a?(Integer) && obj_id.positive?
+            raise ManifestError, "Case #{case_id} learning_objective at index #{idx} requires an explicit positive integer id"
+          end
+          unless seen_obj_ids.add?(obj_id)
+            raise ManifestError, "Case #{case_id} has duplicate learning_objective id: #{obj_id}"
+          end
+
           LearningObjective.new(
             id: obj_id,
             code: optional_string(obj["code"]) || "",
@@ -552,9 +634,11 @@ module Ai
           raise ManifestError, "#{field} must be an ISO-8601 timestamp string"
         end
 
-        Time.iso8601(value.strip)
-      rescue ArgumentError => e
-        raise ManifestError, "Invalid ISO-8601 timestamp for #{field}: #{e.message}"
+        begin
+          Time.iso8601(value.strip)
+        rescue ArgumentError => e
+          raise ManifestError, "Invalid ISO-8601 timestamp for #{field}: #{e.message}"
+        end
       end
 
       def require_string(value, field:, allow_empty: false)

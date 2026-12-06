@@ -268,7 +268,7 @@ module Ai
       end
 
       def aligned_objectives(block:, lesson:)
-        if !block&.persisted? && !lesson&.persisted? && block.respond_to?(:learning_objectives)
+        if block.is_a?(Ai::Grading::OfflineEvaluationManifest::ContentBlock)
           return Array(block.learning_objectives)
         end
 

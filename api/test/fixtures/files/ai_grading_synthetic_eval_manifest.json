@@ -1,12 +1,18 @@
 {
   "manifest_version": "1.0",
   "program_phase": "phase_1_csg",
+  "set_kind": "synthetic",
   "frozen_at": "2026-12-06T00:00:00Z",
-  "frozen_sha256": "dea73c484bce20bc5dc0f5e8e548995f940ca1f8b2db505139d82f934b7db578",
+  "frozen_sha256": "d3324187f4a9ef8501b9250a0bf73f15e76efd8a457ae32aa57fb87f86723f20",
   "model": "claude-sonnet-5-5",
   "prompt_version": "grading_suggestion_v2",
   "teaching_guide_version": "csg_grading_guide_v1",
   "coverage_floor": 0.75,
+  "min_sufficient_cases": 6,
+  "min_sufficient_cases_by_format": {
+    "text_submission": 4,
+    "repo_url_submission": 2
+  },
   "artifact_retention_days": 30,
   "approved_exercise_config": {
     "approved_exercise_ids": [

@@ -12,11 +12,21 @@ namespace :ai_grading_eval do
       raise ArgumentError, "AI_EVALUATION_MODE=true is required to run ai_grading_eval:run"
     end
 
+    dry_run = ENV["DRY_RUN"].to_s.strip.downcase == "true"
+
     manifest_path = ENV["MANIFEST_PATH"].to_s.strip
     raise ArgumentError, "MANIFEST_PATH is required" if manifest_path.empty?
 
     eval_api_key = ENV["ANTHROPIC_EVAL_API_KEY"].to_s.strip
     raise ArgumentError, "ANTHROPIC_EVAL_API_KEY is required (production ANTHROPIC_API_KEY is never used)" if eval_api_key.empty?
+
+    prod_api_key = ENV["ANTHROPIC_API_KEY"].to_s
+    if !prod_api_key.strip.empty? && (
+      ActiveSupport::SecurityUtils.secure_compare(eval_api_key, prod_api_key) ||
+      ActiveSupport::SecurityUtils.secure_compare(eval_api_key, prod_api_key.strip)
+    )
+      raise ArgumentError, "ANTHROPIC_EVAL_API_KEY must not match production ANTHROPIC_API_KEY"
+    end
 
     raw_allowance = ENV["AI_EVAL_ALLOWANCE_MICRODOLLARS"].to_s.strip
     raise ArgumentError, "AI_EVAL_ALLOWANCE_MICRODOLLARS is required" if raw_allowance.empty?
@@ -30,6 +40,15 @@ namespace :ai_grading_eval do
     approval_ref = ENV["AI_EVAL_APPROVAL_REF"].to_s.strip
     raise ArgumentError, "AI_EVAL_APPROVAL_REF is required" if approval_ref.empty?
 
+    spend_ledger_path = ENV["AI_EVAL_SPEND_LEDGER_PATH"].to_s.strip
+    spend_ledger_path = nil if spend_ledger_path.empty?
+    if !dry_run && spend_ledger_path.nil?
+      raise ArgumentError, "AI_EVAL_SPEND_LEDGER_PATH is required (set DRY_RUN=true for zero-call payload export)"
+    end
+
+    expected_manifest_sha256 = ENV["AI_EVAL_EXPECTED_MANIFEST_SHA256"].to_s.strip
+    expected_manifest_sha256 = nil if expected_manifest_sha256.empty?
+
     artifact_dir = ENV["ARTIFACT_DIR"].to_s.strip
     artifact_dir = nil if artifact_dir.empty?
 
@@ -42,7 +61,10 @@ namespace :ai_grading_eval do
     result = Ai::Grading::OfflineEvaluator.call(
       manifest_path: manifest_path,
       evaluation_config: evaluation_config,
-      artifact_dir: artifact_dir
+      artifact_dir: artifact_dir,
+      spend_ledger_path: spend_ledger_path,
+      expected_manifest_sha256: expected_manifest_sha256,
+      dry_run: dry_run
     )
 
     puts JSON.pretty_generate(
