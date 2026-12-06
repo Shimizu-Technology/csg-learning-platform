@@ -353,15 +353,17 @@ class Enrollment < ApplicationRecord
   def record_first_course_open!
     return record_personal_first_open! if cohort.personal_release?
     return unless cohort.self_paced?
+    return if !active? || (first_opened_at.present? && self_paced_support_weeks.present?)
 
-    with_lock do
-      return unless active?
+    with_first_open_locks do |locked_user, locked_cohort|
+      return unless locked_cohort.self_paced? && active?
 
-      update!(self_paced_support_weeks: cohort.self_paced_support_weeks) if self_paced_support_weeks.nil?
+      update!(self_paced_support_weeks: locked_cohort.self_paced_support_weeks) if self_paced_support_weeks.nil?
       return if first_opened_at.present?
 
       opened_at = Time.current
-      update!(first_opened_at: opened_at, support_expires_at: [ opened_at + (self_paced_support_weeks || cohort.self_paced_support_weeks).weeks, access_expires_at ].compact.min)
+      update!(first_opened_at: opened_at, support_expires_at: [ opened_at + (self_paced_support_weeks || locked_cohort.self_paced_support_weeks).weeks, access_expires_at ].compact.min)
+      record_first_course_open_trigger!(cohort: locked_cohort, user: locked_user, occurred_at: opened_at)
       follow_first_open!
     end
   end
@@ -374,10 +376,12 @@ class Enrollment < ApplicationRecord
   def record_personal_first_open!
     return if first_opened_at.present? || !active?
 
-    with_lock do
+    with_first_open_locks do |locked_user, locked_cohort|
       return if first_opened_at.present? || !active?
 
-      update_columns(first_opened_at: Time.current, updated_at: Time.current)
+      opened_at = Time.current
+      update_columns(first_opened_at: opened_at, updated_at: opened_at)
+      record_first_course_open_trigger!(cohort: locked_cohort, user: locked_user, occurred_at: opened_at)
       follow_first_open!
     end
   end
@@ -478,6 +482,23 @@ class Enrollment < ApplicationRecord
   end
 
   private
+
+  def with_first_open_locks
+    self.class.transaction do
+      locked_user = User.lock("FOR SHARE").find(user_id) # L4
+      locked_cohort = Cohort.lock("FOR SHARE").find(cohort_id) # L6
+      lock!("FOR NO KEY UPDATE") # L6b
+      yield locked_user, locked_cohort
+    end
+  end
+
+  def record_first_course_open_trigger!(cohort:, user:, occurred_at:)
+    return unless CohortEmails::TriggerRecorder.capture_enabled?(cohort.school_id)
+
+    CohortEmails::TriggerRecorder.record_first_course_open!(
+      enrollment: self, cohort:, user:, clock: -> { occurred_at }
+    )
+  end
 
   def starts_on_needs_personal_pace
     return unless will_save_change_to_starts_on? && starts_on.present?

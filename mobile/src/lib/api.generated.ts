@@ -11896,6 +11896,13 @@ export interface components {
                 school_fallback: boolean;
                 /** @enum {unknown} */
                 linked_lesson_access: "open" | "locked" | null;
+                /** @enum {unknown} */
+                trigger_event?: "purchase_fulfillment" | "first_course_open";
+                /** Format: date */
+                trigger_date?: string | null;
+                trigger_zone?: string;
+                /** Format: date */
+                personal_start_date?: string | null;
             };
             /** @description Plain-text sender signature to append at the end. Both values are null when the body ends with a sender sign-off, indicated by {sender_name} or {sender_title} on the last non-blank line. An unavailable detail is also null. */
             signature: {
@@ -19383,9 +19390,10 @@ export interface components {
                 }[];
                 warnings: {
                     /** @enum {string} */
-                    code: "date_shift" | "recipient_before_session" | "recipient_at_or_after_session" | "recipient_before_phase" | "recipient_at_or_after_phase" | "no_eligible_tick";
-                    zone: string;
-                    count: number;
+                    code: "date_shift" | "recipient_before_session" | "recipient_at_or_after_session" | "recipient_before_phase" | "recipient_at_or_after_phase" | "no_eligible_tick" | "first_open_access_help";
+                    message?: string;
+                    zone?: string;
+                    count?: number;
                     /** Format: date */
                     school_date?: string;
                     /** Format: date */

@@ -303,6 +303,28 @@ it('keeps approval feedback for a current revision and clears it when a draft sa
   expect(host.querySelector('[role="status"]')).toBeNull()
 })
 
+it('shows first-open access help warnings without requiring date-shift acknowledgment', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
+    data: {
+      ...baseline,
+      entries: [{
+        ...baseline.entries[0],
+        date: null,
+        trigger: { kind: 'personal_start', event: 'first_course_open', offset_days: 3 },
+        warnings: [{
+          code: 'first_open_access_help',
+          message: 'Learners who never open the course will not receive this check-in from the first course open trigger.',
+        }],
+      }],
+    },
+    error: null,
+  })
+  await mount()
+  expect(host.textContent).toContain('Learners who never open the course will not receive this check-in from the first course open trigger.')
+  expect(host.querySelector('input[type=checkbox]')).toBeNull()
+  expect(button('Approve reviewed schedule')?.disabled).toBe(false)
+})
+
 it('keeps the existing surface for a school with the feature off', async () => {
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({
     data: null, error: 'Cohort email is off or unavailable', errorCode: 'cohort_email_unavailable', status: 403,
