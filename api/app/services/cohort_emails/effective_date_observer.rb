@@ -255,7 +255,7 @@ module CohortEmails
       end
 
       def event_entry?(entry)
-        entry.is_a?(Hash) && entry.dig("rules", "trigger", "kind") == "first_enrollment"
+        entry.is_a?(Hash) && %w[first_enrollment personal_start].include?(entry.dig("rules", "trigger", "kind"))
       end
 
       def resolved_cutoff_at(entry, cohort:, dates:)

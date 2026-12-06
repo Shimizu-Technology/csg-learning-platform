@@ -13,6 +13,13 @@ type Rule = NonNullable<Entry['trigger']>
 type Phase = Timeline['phases'][number]
 
 const fixedDateRules = new Set<Rule['kind']>(['date_offset', 'previous_weekday', 'next_weekday', 'phase_weekday'])
+const reviewableTimingWarningCodes = new Set<Entry['warnings'][number]['code']>([
+  'date_shift',
+  'recipient_before_session',
+  'recipient_at_or_after_session',
+  'recipient_before_phase',
+  'recipient_at_or_after_phase',
+])
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
 const approvalFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -66,9 +73,10 @@ function timeLabel(time: string | undefined, timeZone: string) {
 }
 
 function warningLabel(warning: Entry['warnings'][number], schoolZone: string) {
+  const zone = warning.zone ?? schoolZone
   switch (warning.code) {
     case 'date_shift':
-      return `${warning.count} in ${warning.zone} · ${dateLabel(warning.recipient_date)} locally · ${dateLabel(warning.school_date)} at school`
+      return `${warning.count} in ${zone} · ${dateLabel(warning.recipient_date)} locally · ${dateLabel(warning.school_date)} at school`
     case 'recipient_before_session':
     case 'recipient_at_or_after_session':
     case 'recipient_before_phase':
@@ -76,12 +84,14 @@ function warningLabel(warning: Entry['warnings'][number], schoolZone: string) {
       const phase = warning.code.endsWith('_phase')
       const anchor = phase ? 'phase' : 'session'
       const startAt = phase ? warning.phase_at : warning.session_at
-      const format = (instant: string | undefined, zone: string) => phase && instant ? sendTimeLabel(instant, zone) : timeLabel(instant, zone)
+      const format = (instant: string | undefined, targetZone: string) => phase && instant ? sendTimeLabel(instant, targetZone) : timeLabel(instant, targetZone)
       const timing = warning.code.startsWith('recipient_before_') ? `before the ${anchor} starts` : `at or after the ${anchor} starts`
-      return `${warning.count} in ${warning.zone} · The local send is ${timing}. Recipient send at ${format(warning.recipient_send_at, warning.zone)} local time, school send at ${format(warning.school_send_at, schoolZone)} and ${anchor} start at ${format(startAt, schoolZone)} school time.`
+      return `${warning.count} in ${zone} · The local send is ${timing}. Recipient send at ${format(warning.recipient_send_at, zone)} local time, school send at ${format(warning.school_send_at, schoolZone)} and ${anchor} start at ${format(startAt, schoolZone)} school time.`
     }
     case 'no_eligible_tick':
-      return `No eligible send time in ${warning.zone}${warning.count ? ` for ${warning.count} ${warning.count === 1 ? 'recipient' : 'recipients'}` : ''}.`
+      return `No eligible send time in ${zone}${warning.count ? ` for ${warning.count} ${warning.count === 1 ? 'recipient' : 'recipients'}` : ''}.`
+    case 'first_open_access_help':
+      return warning.message ?? 'Learners who never open the course will not receive this check-in from the first course open trigger.'
   }
 }
 
@@ -192,7 +202,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
 
   if (hidden) return null
   const timingWarnings = timeline?.entries.flatMap(({ warnings }) => warnings) ?? []
-  const timingWarning = timingWarnings.some(({ code }) => code !== 'no_eligible_tick')
+  const timingWarning = timingWarnings.some(({ code }) => reviewableTimingWarningCodes.has(code))
   const hasUnreachableWindow = timingWarnings.some(({ code }) => code === 'no_eligible_tick')
   const approval = timeline?.last_approval
 
@@ -299,7 +309,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
                   </li>)}
                 </ul>
               </details>}
-              {entry.warnings.map((warning) => <p key={`${warning.code}:${warning.zone}`} className="rounded-xl bg-surface-sunken p-3 text-sm text-ink-secondary">
+              {entry.warnings.map((warning, index) => <p key={`${warning.code}:${warning.zone ?? index}`} className="rounded-xl bg-surface-sunken p-3 text-sm text-ink-secondary">
                 {warningLabel(warning, timeline.school_time_zone)}
               </p>)}
               {canEdit && entry.template && entry.newer_template && <>

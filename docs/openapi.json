@@ -12010,6 +12010,20 @@
               },
               "linked_lesson_access": {
                 "enum": ["open", "locked", null]
+              },
+              "trigger_event": {
+                "enum": ["purchase_fulfillment", "first_course_open"]
+              },
+              "trigger_date": {
+                "type": ["string", "null"],
+                "format": "date"
+              },
+              "trigger_zone": {
+                "type": "string"
+              },
+              "personal_start_date": {
+                "type": ["string", "null"],
+                "format": "date"
               }
             }
           },
@@ -44906,8 +44920,12 @@
                           "recipient_at_or_after_session",
                           "recipient_before_phase",
                           "recipient_at_or_after_phase",
-                          "no_eligible_tick"
+                          "no_eligible_tick",
+                          "first_open_access_help"
                         ]
+                      },
+                      "message": {
+                        "type": "string"
                       },
                       "zone": {
                         "type": "string"
@@ -44941,9 +44959,7 @@
                       }
                     },
                     "required": [
-                      "code",
-                      "zone",
-                      "count"
+                      "code"
                     ]
                   }
                 },

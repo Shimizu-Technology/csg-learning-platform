@@ -82,7 +82,7 @@ class CoursePurchaseFulfillment
           sold = purchase.sold_terms
           enrollment = Enrollment.find_or_initialize_by(user: purchase.user, cohort: cohort)
           if context
-            enrollment.school_id = context.school_id
+            enrollment.school_id = context.school_id if enrollment.new_record?
             enrollment.curriculum_id = cohort.curriculum_id
           end
           enrollment.status = :active
@@ -106,6 +106,14 @@ class CoursePurchaseFulfillment
             enrollment.support_expires_at = nil
           end
           enrollment.save!
+          if CohortEmails::TriggerRecorder.capture_enabled?(cohort.school_id)
+            CohortEmails::TriggerRecorder.record_first_enrollment!(
+              enrollment:, cohort:, user: purchase.user, clock: -> { fulfilled_at }
+            )
+            CohortEmails::TriggerRecorder.record_purchase_fulfilled!(
+              enrollment:, cohort:, user: purchase.user, clock: -> { fulfilled_at }
+            )
+          end
           enrollment.assign_cohort_content_defaults!(context: context)
         end
       end
