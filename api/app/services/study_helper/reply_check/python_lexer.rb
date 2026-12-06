@@ -73,8 +73,12 @@ module StudyHelper
       COMMENT = /#([^\n]*)/
       DASH = /[\u2013\u2014]/
       ESCAPED = /\\[\\"']/
-      FLAT_SKIPPED = [ "#", "\\", ";" ].to_set.freeze
+      FLAT_SKIPPED = [ "#", "\\", ";", "`" ].to_set.freeze
       SPELLED = 3
+      # How far a string literal reaches, in tokens: a quoted string on its
+      # line, and a triple-quoted string over lines.
+      QUOTE_REACH = 64
+      TRIPLE_REACH = 400
 
       module_function
 
@@ -119,8 +123,10 @@ module StudyHelper
 
       # The flat tokens rules 2 to 4 compare: prose-mode tokens without "#"
       # (Markdown or a comment marker), a backslash or an escape (a line
-      # continuation, or an escaped quote inside a string) or ";" (a
-      # statement break, like a new line), none of which is content. A dash
+      # continuation, or an escaped quote inside a string), ";" (a
+      # statement break, like a new line) or a backtick (Python has none,
+      # so one inside a code span, as in "`clean = name``.strip()`", is
+      # markup), none of which is content. A dash
       # reads as a minus. A string literal reads as its quotes and words and
       # a comment as its words, so the same code gives the same tokens in a
       # sentence as in a code block.
@@ -234,6 +240,36 @@ module StudyHelper
         return true unless before && %i[name number].include?(before.type) && before.finish == tokens[index].start
 
         before.type == :name && STRING_PREFIXES.include?(before.text.downcase)
+      end
+
+      # The index of the quote that closes the string opening at index: the
+      # same quote again on its line, or the last quote of the closing
+      # triple quote of a triple-quoted string, which may span lines. nil
+      # when there is none. text: what the tokens were read from, for its
+      # line breaks.
+      def string_end(tokens, index, text = nil)
+        quote = tokens[index].text
+        if triple?(tokens, index, quote)
+          ((index + 3)...[ tokens.size, index + TRIPLE_REACH ].min).each { |i| return i + 2 if triple?(tokens, i, quote) }
+          return
+        end
+        ((index + 1)...[ tokens.size, index + QUOTE_REACH ].min).each do |i|
+          return if text && text[tokens[i - 1].finish...tokens[i].start].to_s.include?("\n")
+          return i if tokens[i].text == quote
+        end
+        nil
+      end
+
+      def triple?(tokens, index, quote = tokens[index].text)
+        run = tokens[index, 3]
+        run.size == 3 && run.all? { |token| token.text == quote } && run.each_cons(2).all? { |left, right| left.finish == right.start }
+      end
+
+      # The f, r or b written against the quote at index, which makes it
+      # part of the string.
+      def string_prefix?(tokens, index)
+        before = tokens[index - 1] if index.positive?
+        !before.nil? && before.type == :name && STRING_PREFIXES.include?(before.text.downcase) && before.finish == tokens[index].start
       end
 
       # The index of each opening bracket's matching closer.

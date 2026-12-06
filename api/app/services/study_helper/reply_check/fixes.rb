@@ -428,6 +428,9 @@ module StudyHelper
 
         def closed? = @closed
 
+        # Inside a string written in a field ('{totals["Food"]}').
+        def inner? = !@inner.nil?
+
         def in_field?(tokens, index)
           if @skip.positive?
             @skip -= 1

@@ -48,7 +48,8 @@ module StudyHelper
     # An operator standing alone names the operator, in a span or written
     # plainly ("Use == to compare", "Does `<=` include equal values?"):
     # see #alone?. A method named with empty parentheses and no receiver
-    # (".strip()") names the method.
+    # ("Try .strip()") names the method, and one written after a receiver
+    # is called on it, however it is spaced (#receiver?).
     #
     # Statement headers count too: "for x in xs:", "if not done:", "else:".
     # A header that is one keyword and a colon, or "if" with a single word
@@ -112,10 +113,11 @@ module StudyHelper
 
       # Whether the name at index starts a sentence or clause: a prose word,
       # a capitalized word ("Then", "Check") or the start of a contraction
-      # ("that's"), and not one of the student's names.
+      # ("that's"), and not one of the student's names in any case ("Total"
+      # for total).
       def self.prose_word?(tokens, index, names)
         token = tokens[index]
-        return false unless token&.type == :name && !names&.include?(token.text)
+        return false unless token&.type == :name && !names&.include?(token.text) && !names&.include?(token.text.downcase)
 
         following = tokens[index + 1]
         PROSE_WORDS.include?(token.text.downcase) || token.text.match?(/\A[A-Z][a-z]/) ||
@@ -315,13 +317,15 @@ module StudyHelper
         end
       end
 
+      # A line that starts with a capitalized word after "else:" starts a
+      # sentence ("`else:`" then "This catches the rest").
       def bare_headers(code_starts)
         tokens.each_index.filter_map do |i|
           next unless PythonLexer::BARE_HEADERS.include?(keyword_at(i)) && colon_after?(i) && (line_start?(i) || after_code?(i))
 
           body = i + 2
-          [ i, i + 1 ] if tokens[body].nil? || line_start?(body) || code_starts.include?(body) || Statements::SIMPLE.include?(keyword_at(body)) ||
-                          Statements::WORDS.include?(keyword_at(body))
+          [ i, i + 1 ] if tokens[body].nil? || (line_start?(body) && !tokens[body].text.match?(/\A[A-Z][a-z]/)) || code_starts.include?(body) ||
+                          Statements::SIMPLE.include?(keyword_at(body)) || Statements::WORDS.include?(keyword_at(body))
         end
       end
 
@@ -380,7 +384,8 @@ module StudyHelper
       def mark_operators(chain)
         trailing = []
         trailing.unshift(chain.pop) while chain.last&.kind == :op
-        joining = chain.each_index.select { |i| chain[i].kind == :op && i.positive? && !prose_operand?(chain[i - 1]) && !prose_operand?(chain[i + 1]) }
+        named = chain.any? { |item| item.kind == :op && @span_operators.include?(tokens[item.first].start) }
+        joining = chain.each_index.select { |i| chain[i].kind == :op && i.positive? && joins?(chain, i, named) }
         marked = chain.each_with_index.map do |item, i|
           next item unless item.kind == :op
 
@@ -395,6 +400,22 @@ module StudyHelper
         dangling = trailing.first
         named = dangling && joining.empty? && alone?(dangling, chain.last, nil)
         dangling && !named && ALWAYS_CODE.include?(tokens[dangling.first].text) ? marked + [ dangling.with(code: true) ] : marked
+      end
+
+      # Whether the operator at index joins two operands that aren't prose
+      # words, as code does ("ok = ready and done"). Beside an operator in
+      # backticks (named), "and" or "or" between two plain words pairs
+      # them, as a question does ("is `<=` true or false?", "Does `>=`
+      # include or exclude them?"), and a hyphen or slash that isn't code
+      # there is a dash ("floor-divide"), so neither makes it code.
+      def joins?(chain, index, named)
+        left = chain[index - 1]
+        right = chain[index + 1]
+        return false if prose_operand?(left) || prose_operand?(right)
+        return true unless named
+        return !(%w[and or].include?(keyword_at(chain[index].first)) && plain_word?(left) && plain_word?(right)) if tokens[chain[index].first].type == :keyword
+
+        code_operator?(chain[index].first, left, right)
       end
 
       def code_operator?(index, left_item, right_item)
@@ -427,10 +448,12 @@ module StudyHelper
       # on one side ("Use == to compare", "Does <= include equal values?",
       # "== compares, = assigns", "(==)"), since "a = b" is how code is
       # written in a sentence. "total `+=` price" and "Write += price" are
-      # code.
+      # code, and so is one after a closing bracket ("(total) = new_val")
+      # or in a return ("return a `==` b").
       def alone?(item, left_item, right_item)
         sides = [ left_item, right_item ]
         return false if [ item.first - 1, item.last + 1 ].any? { |near| operator_symbol?(near) } || sides.any? { |side| side && code_side?(side) }
+        return false if @openers.key?(item.first - 1) || (left_item && Statements::SIMPLE.include?(keyword_at(left_item.first - 1)))
 
         @span_operators.include?(tokens[item.first].start) || sides.any? { |side| side.nil? || prose_operand?(side) }
       end
@@ -505,10 +528,11 @@ module StudyHelper
       end
 
       # A quoted operand: after an operator, or before one ('"Total: $" +
-      # total'). A quoted phrase in a sentence stays prose.
+      # total') or a method ('"Kai" .lower()'). A quoted phrase in a
+      # sentence stays prose.
       def quote_end(index, after_operator)
         close = ((index + 1)...[ tokens.size, index + QUOTE_REACH ].min).find { |i| tokens[i].text == tokens[index].text }
-        close if close && (after_operator || OPERATORS.include?(tokens[close + 1]&.text))
+        close if close && (after_operator || OPERATORS.include?(tokens[close + 1]&.text) || attribute_at?(close + 1))
       end
 
       # "(print)(total)" and "(print) (total)": a parenthesized group called
@@ -519,20 +543,37 @@ module StudyHelper
       end
 
       # Extends an operand over calls, subscripts and attributes written
-      # against it: print(total), names[0], names.append(x).
+      # against it: print(total), names[0], names.append(x). An attribute
+      # follows a receiver across a space too (#receiver?).
       def with_postfix(last)
         loop do
           following = last + 1
           if POSTFIX_OPENERS.include?(tokens[following]&.text) && (adjacent?(last, following) || spaced_call?(last, following)) &&
              !plural?(last, following) && (close = matching(following))
             last = close
-          elsif tokens[following]&.text == "." && tokens[following + 1]&.type == :name &&
-                adjacent?(last, following) && adjacent?(following, following + 1)
+          elsif attribute_at?(following) && (adjacent?(last, following) || receiver?(last))
             last = following + 1
           else
             return last
           end
         end
+      end
+
+      # A dot written against a name: ".strip".
+      def attribute_at?(index)
+        tokens[index]&.text == "." && tokens[index + 1]&.type == :name && adjacent?(index, index + 1)
+      end
+
+      # What a method written after it, spaced or not, is called on: a code
+      # span, a closing bracket, a string, one of the student's names or a
+      # name no English word is spelled like ("name .strip()", "`clean =
+      # name` .strip()", 'input("Name: ") .strip()', '"Kai" .lower()',
+      # "user_name .strip()"). After any other word a spaced method is
+      # named, not called ("use .strip()", "Try `.strip()`").
+      def receiver?(last)
+        token = tokens[last]
+        span?(last) || AFTER_CODE.include?(token.text) || PythonLexer::QUOTES.include?(token.text) ||
+          (token.type == :name && (@names.include?(token.text) || token.text.match?(/[_\d]/)))
       end
 
       # A method named with empty parentheses and no receiver (".upper()")
@@ -543,12 +584,12 @@ module StudyHelper
         span?(first) || (LITERAL_OPENERS.include?(tokens[first].text) && last > first + 1) || call_or_subscript?(first, last)
       end
 
-      # A code span before the dot is its receiver, however it is spaced
-      # ("`clean = name`.strip()").
+      # A receiver before the dot has already taken the method
+      # (#with_postfix), and anything else written against the dot makes it
+      # a call.
       def method_name?(first, last)
         last == first + 2 && first.positive? && tokens[first - 1].text == "." && adjacent?(first - 1, first) &&
-          !(first > 1 && (adjacent?(first - 2, first - 1) || span?(first - 2))) && tokens[first + 1].text == "(" && tokens[last].text == ")" &&
-          adjacent?(first, first + 1)
+          !(first > 1 && adjacent?(first - 2, first - 1)) && tokens[first + 1].text == "(" && tokens[last].text == ")" && adjacent?(first, first + 1)
       end
 
       def call_or_subscript?(first, last)

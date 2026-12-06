@@ -44,7 +44,9 @@ module StudyHelper
     # number label as one number. A lone operator, bracket or punctuation
     # mark standing alone in a sentence names it, as a mention names a
     # keyword (the lead ruling after round 8): `==`, `not in`, `)`, `:`,
-    # `if/else`, `.upper()` (#span_kind). A keyword operator is an operator like
+    # `if/else`, `.upper()` (#span_kind). A method after another code span
+    # or an operand is called on it (`` `name` `.strip()` ``, "name
+    # `.strip()`", ProseCode#receiver?). A keyword operator is an operator like
     # any other (PythonLexer.keyword_operator?), so `has_ticket or is_vip`,
     # `not done` and `"adult" if is_adult else "minor"` are code. A return,
     # yield, raise, del or assert with something after it (`return True`)
@@ -307,6 +309,8 @@ module StudyHelper
       # after its code, so a comment on every line can't break up the code
       # and a solution written in comments still reads as one run. A
       # comment-only line counts toward the block's size when it holds code.
+      # Checked whole (#whole_snippets), the block is its code alone, so a
+      # copy without the comments still matches it.
       def add_block(text, mention: true)
         lines = []
         inner = []
@@ -331,7 +335,7 @@ module StudyHelper
         block = (code_text + comments).join("\n")
         stream = Stream.new(block)
         @flat << block
-        @snippets << stream
+        @snippets << (comments.empty? ? stream : Stream.new(code_text.join("\n")))
         @units << stream
         @blocks << lines unless lines.empty?
         single = mention && lines.size == 1 && lines.first.tokens.size == 1 && %i[name keyword].include?(lines.first.tokens.first.type)
@@ -371,10 +375,11 @@ module StudyHelper
         # A lone operator, bracket or punctuation mark beside another code
         # span is code with it, and so is a single keyword operator
         # ("has_ticket `or` `is_vip`"). Otherwise a bracket or punctuation
-        # mark reads as a label. A method written against a code span is
-        # called on it ("`clean = name``.strip()`").
+        # mark reads as a label. A method after a code span is called on it
+        # ("`name` `.strip()`", "`clean = name``.strip()`"); after a word,
+        # ProseCode reads it.
         reads.each_index do |index|
-          reads[index] = :code if reads[index] == :mention && pieces[index].last.start_with?(".") && index.positive? && pieces[index - 1].first == :code
+          reads[index] = :code if reads[index] == :mention && pieces[index].last.strip.start_with?(".") && after_span?(pieces, index)
           operator = reads[index] == :mention && pieces[index].last.strip.match?(PythonLexer::KEYWORD_OPERATOR)
           next unless operator || %i[operator symbol].include?(reads[index])
 
@@ -401,13 +406,15 @@ module StudyHelper
 
       # Whether a code span has another code span beside it, with only
       # spaces between.
-      def beside_span?(pieces, index)
-        [ -1, 1 ].any? do |step|
+      def beside_span?(pieces, index, steps = [ -1, 1 ])
+        steps.any? do |step|
           near = index + step
           near += step if near.between?(0, pieces.size - 1) && pieces[near].first == :text && pieces[near].last.strip.empty?
           near.between?(0, pieces.size - 1) && pieces[near].first == :code
         end
       end
+
+      def after_span?(pieces, index) = beside_span?(pieces, index, [ -1 ])
 
       # The paragraph as the code search reads it: each mention and label
       # span as its text, a number label as one number, each lone operator

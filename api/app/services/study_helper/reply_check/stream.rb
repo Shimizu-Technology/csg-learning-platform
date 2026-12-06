@@ -12,6 +12,9 @@ module StudyHelper
       attr_reader :text, :tokens
 
       UNWRAP_PASSES = 4
+      # A string's inside is read as code of its own (#pieces) when it has
+      # this many tokens: the fewest a whole protected snippet can have.
+      INNER_MIN = 6
 
       def initialize(text)
         @text = text
@@ -20,7 +23,20 @@ module StudyHelper
 
       def raw = @raw ||= tokens.map(&:text)
       def parser = @parser ||= Statements.new(tokens, text)
-      def structural = @structural ||= Structural.form(parser.canonical_stream)
+      def structural = @structural ||= Structural.form(parser.canonical_stream, text)
+
+      # This stream and the inside of each of its string literals long
+      # enough to hold code, as streams of their own. The structural form
+      # reads a string as one placeholder, so rule 2 reads what is written
+      # inside one this way: a solution can't hide in a string.
+      def pieces
+        @pieces ||= [ self, *Structural.contents(tokens, text).filter_map do |first, last, formatted|
+          next if last - first + 1 < INNER_MIN
+
+          inside = text[tokens[first].start...tokens[last].finish]
+          Stream.new(formatted ? inside.tr("{}", "  ") : inside).pieces
+        end.flatten ]
+      end
 
       # Each statement in canonical form (see Statements#canonical_stream).
       def statements
@@ -57,9 +73,10 @@ module StudyHelper
     # The structural form compares code with names and literal values
     # ignored: a name becomes ID (a built-in keeps its spelling, since
     # renaming it would break the program), a number or True/False/None
-    # becomes LIT, every comparison becomes CMP, grouping parentheses go,
-    # and a run of IDs becomes one, so the words of a string, or prose
-    # between code tokens, don't change the form. A literal written before
+    # becomes LIT, a string literal becomes one placeholder whatever its
+    # quotes, prefix and text (#literals), every comparison becomes CMP,
+    # grouping parentheses go, and a run of IDs becomes one, so prose
+    # between code tokens doesn't change the form. A literal written before
     # a name in a sum or product moves after it ("0.9 * item" is "item *
     # 0.9"), and an operation that changes nothing ("+ 0", "and True") is
     # dropped, so a flipped condition or reordered operands still match.
@@ -76,20 +93,102 @@ module StudyHelper
       # 2 * b" keeps its order.
       TIGHTER = [ "*", "/", "//", "%", "**", "@", ".", "(", "[" ].to_set.freeze
       IDENTITIES = { "+" => %w[0 0.0], "-" => %w[0 0.0], "*" => %w[1 1.0], "/" => %w[1 1.0], "and" => %w[True], "or" => %w[False] }.freeze
+      QUOTE = '"'.freeze
+      STRING = "STR".freeze
 
       module_function
 
-      def form(tokens)
-        collapse(ungroup(commute(without_identities(tokens).map { |token| symbol(token) })))
+      # text: what the tokens were read from, so a quote pairs only with
+      # one on its line (PythonLexer.string_end).
+      def form(tokens, text = nil)
+        collapse(ungroup(commute(without_identities(literals(tokens, text)).map { |token| symbol(token) })))
       end
 
+      # Every quote reads as one quote mark, so a quote that pairs with no
+      # other doesn't depend on its style either.
       def symbol(token)
         case token.type
         when :name then PythonLexer::BUILTINS.include?(token.text) ? token.text : "ID"
         when :number then "LIT"
         when :keyword then PythonLexer::LITERAL_KEYWORDS.include?(token.text) ? "LIT" : token.text
-        else COMPARISONS.include?(token.text) ? "CMP" : token.text
+        else
+          if COMPARISONS.include?(token.text) then "CMP"
+          elsif PythonLexer::QUOTES.include?(token.text) then QUOTE
+          else token.text
+          end
         end
+      end
+
+      # Each string literal as one placeholder, '" STR "', whatever its
+      # quotes ('...', "...", triple quotes), prefix and text, so a renamed
+      # copy with other data or the other quote still matches. The
+      # placeholder is as wide as a one-word string was when the form kept
+      # a string's quotes and words, so the run and size thresholds mean
+      # what they did, and an empty string is its two quotes, as it was.
+      # An f-string keeps each field's expression, in braces and read like
+      # any code, after the STR: f"Over by ${total - budget}" reads '" STR {
+      # ID - ID } "'.
+      def literals(tokens, text)
+        read = []
+        position = 0
+        strings(tokens, text).each do |open, close|
+          read.concat(tokens[position...open])
+          read.pop if PythonLexer.string_prefix?(tokens, open)
+          read << tokens[open]
+          read << tokens[open].with(type: :other, text: STRING) if inside(tokens, open, close)
+          read.concat(fields(tokens, open, close, text)) if formatted?(tokens, open)
+          read << tokens[close]
+          position = close + 1
+        end
+        read.concat(tokens[position..])
+      end
+
+      # The [first, last] token indexes of what is inside each string
+      # literal that isn't empty, and whether it is an f-string.
+      def contents(tokens, text)
+        strings(tokens, text).filter_map do |open, close|
+          first, last = inside(tokens, open, close)
+          [ first, last, formatted?(tokens, open) ] if first
+        end
+      end
+
+      # The index of each string literal's opening quote and of its closing
+      # one (the last quote of a triple quote).
+      def strings(tokens, text)
+        found = []
+        index = 0
+        while index < tokens.size
+          close = PythonLexer.opening_quote?(tokens, index) && PythonLexer.string_end(tokens, index, text)
+          found << [ index, close ] if close
+          index = close ? close + 1 : index + 1
+        end
+        found
+      end
+
+      def inside(tokens, open, close)
+        quote = PythonLexer.triple?(tokens, open) ? 3 : 1
+        [ open + quote, close - quote ] if close - quote >= open + quote
+      end
+
+      def formatted?(tokens, index)
+        PythonLexer.string_prefix?(tokens, index) && tokens[index - 1].text.downcase.include?("f")
+      end
+
+      # Each field's expression in the f-string from open to close, in
+      # braces, without its format spec (Fixes::FString finds them), and
+      # with the strings inside it read as placeholders too.
+      def fields(tokens, open, close, text)
+        string = Fixes::FString.new(tokens, open)
+        runs = [ [] ]
+        ((open + 1)...close).each do |index|
+          inner = string.inner?
+          if string.in_field?(tokens, index) || inner || string.inner?
+            runs.last << tokens[index]
+          elsif runs.last.any?
+            runs << []
+          end
+        end
+        runs.reject(&:empty?).flat_map { |run| [ run.first.with(type: :op, text: "{"), *literals(run, text), run.last.with(type: :op, text: "}") ] }
       end
 
       # Drops "+ 0", "* 1", "and True" and the like where nothing tighter
@@ -136,26 +235,12 @@ module StudyHelper
       # elif, return and the rest), keyword operators and colons count too,
       # and code built on them ("def ID ( ID ) : return not ID") has a
       # shape. Prose uses these as words and punctuation, so they never
-      # count there, nor inside a string literal where inside (#in_strings)
-      # marks one. A literal keyword is already LIT.
-      def signals(symbols, keywords: false, inside: nil)
+      # count there, and a string literal's words are already its
+      # placeholder. A literal keyword is already LIT.
+      def signals(symbols, keywords: false)
         symbols.each_with_index.count do |symbol, index|
           SIGNAL.include?(symbol) || (PythonLexer::BUILTINS.include?(symbol) && symbols[index + 1] == "(") ||
-            (keywords && !inside&.[](index) && (symbol == ":" || PythonLexer::KEYWORDS.include?(symbol)))
-        end
-      end
-
-      # Whether each symbol is inside a string literal (its quotes
-      # included): from an opening quote to the same quote again.
-      def in_strings(symbols)
-        quote = nil
-        symbols.map do |symbol|
-          if PythonLexer::QUOTES.include?(symbol) && (quote.nil? || quote == symbol)
-            quote = quote ? nil : symbol
-            true
-          else
-            !quote.nil?
-          end
+            (keywords && (symbol == ":" || PythonLexer::KEYWORDS.include?(symbol)))
         end
       end
 

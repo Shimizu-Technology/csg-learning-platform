@@ -30,10 +30,9 @@ module StudyHelper
       # assignment to total.
       TYPES = %w[int float str bool list dict set tuple bytes complex object].to_set.freeze
       TYPE_PIECES = 8
-      # Bounds on how far one statement, group or string reaches, so a long
+      # Bounds on how far one statement or group reaches, so a long
       # reply stays cheap to read.
       LIMIT = 400
-      QUOTE_REACH = 64
       NESTING = 8
       LIST_ITEMS = 32
 
@@ -493,14 +492,16 @@ module StudyHelper
       end
 
       # Calls, subscripts and attributes after an operand: print(total),
-      # names[0], names.append(x). An attribute is written tight, so the
-      # full stop in "if x == 0. Compare" isn't one.
+      # names[0], names.append(x). An attribute's name is written against
+      # its dot, so the full stop in "if x == 0. Compare" isn't one, and a
+      # space before the dot on the same line is Python's too ("name
+      # .strip()" is "name.strip()").
       def postfix(last)
         loop do
           following = tokens[last + 1]
           if following && [ "(", "[" ].include?(following.text) && (close = closer(last + 1))
             last = close
-          elsif following&.text == "." && tokens[last + 2]&.type == :name && adjacent?(last, last + 1) && adjacent?(last + 1, last + 2)
+          elsif following&.text == "." && tokens[last + 2]&.type == :name && !newline_between?(last, last + 1) && adjacent?(last + 1, last + 2)
             last += 2
           else
             return last
@@ -518,30 +519,7 @@ module StudyHelper
         PythonLexer.opening_quote?(tokens, index)
       end
 
-      # The matching quote on the same line, or the closing triple quote of
-      # a triple-quoted string, which may span lines.
-      def string_end(index)
-        return triple_end(index) if triple?(index)
-
-        quote = tokens[index].text
-        ((index + 1)...[ tokens.size, index + QUOTE_REACH ].min).each do |i|
-          return if newline_between?(i - 1, i)
-          return i if tokens[i].text == quote
-        end
-        nil
-      end
-
-      def triple_end(index)
-        ((index + 3)...[ tokens.size, index + LIMIT ].min).each do |i|
-          return i + 2 if triple?(i, tokens[index].text)
-        end
-        nil
-      end
-
-      def triple?(index, quote = tokens[index].text)
-        tokens[index, 3].size == 3 && tokens[index, 3].all? { |token| token.text == quote } &&
-          adjacent?(index, index + 1) && adjacent?(index + 1, index + 2)
-      end
+      def string_end(index) = PythonLexer.string_end(tokens, index, @text)
 
       def closer(index)
         close = @closers[index]

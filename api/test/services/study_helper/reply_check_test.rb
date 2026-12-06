@@ -2307,4 +2307,164 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
       assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
     end
   end
+
+  # --- Round 9 ---
+
+  # Solutions shaped like the round 9 review's (a status function with
+  # f-strings, a sum by key, an if/elif/else), each with a copy under new
+  # names and new string text.
+  QUOTED_SOLUTIONS = {
+    "status" => [ "def goal_note(score, goal):\n    if score < goal:\n        return f\"Short by {goal - score} points\"\n    if score == goal:\n" \
+                  "        return \"Right on the goal\"\n    return f\"Past the goal by {score - goal}\"\n",
+                  "def stock_note(count, target):\n    if count < target:\n        return f\"Order {target - count} more\"\n    if count == target:\n" \
+                  "        return \"Stock is full\"\n    return f\"Extra {count - target} in stock\"\n" ],
+    "sum by key" => [ "def likes_for_tag(posts, tag):\n    likes = 0\n    for post in posts:\n        if post[\"tag\"] == tag:\n            likes += post[\"likes\"]\n    return likes\n",
+                      "def cost_for_kind(items, kind):\n    cost = 0\n    for item in items:\n        if item[\"kind\"] == kind:\n            cost += item[\"price\"]\n    return cost\n" ],
+    "if elif else" => [ "level = 3\ngoal = 5\nif level < goal:\n    print(\"Keep going\")\nelif level == goal:\n    print(\"Just right\")\nelse:\n    print(\"Too far\")\n",
+                        "if steps < target:\n    print(\"Not yet\")\nelse:\n    print(\"Done\")\n" ]
+  }.freeze
+  QUOTE_STYLES = {
+    "double" => ->(code) { code }, "single" => ->(code) { code.tr("\"", "'") },
+    "triple" => ->(code) { code.gsub(/(?<![\w$])"([^"\n]*)"/) { "\"\"\"#{Regexp.last_match(1)}\"\"\"" } }
+  }.freeze
+
+  test "R9-1: reads a string literal as one placeholder in the structural form, whatever its quotes, prefix or text" do
+    form = ->(text) { StudyHelper::ReplyCheck::Structural.form(StudyHelper::ReplyCheck::Stream.new(text).tokens) }
+    assert_equal form.call("x = \"Under budget\""), form.call("x = 'over the limit!'")
+    assert_equal form.call("x = \"Under budget\""), form.call("x = \"\"\"Under\nbudget\"\"\"")
+    assert_equal form.call("x = f\"Over by ${a - b}\""), form.call("x = f'{a - b} too many'")
+    assert_equal %w[ID = " STR { ID - ID } "], form.call("x = f\"Over by ${a - b}\"")
+    assert_equal %w[ID = " STR { ID [ " STR " ] } "], form.call("x = f\"{d['k']:.2f}\"")
+    assert_equal %w[ID = " "], form.call("x = ''")
+    # The raw form keeps the text as written.
+    refute_equal StudyHelper::ReplyCheck::Stream.new("x = 'a'").raw, StudyHelper::ReplyCheck::Stream.new("x = \"b\"").raw
+  end
+
+  test "R9-1: blocks a renamed solution in either quote style the same way, standalone and inside a longer block" do
+    QUOTED_SOLUTIONS.each do |name, (solution, renamed)|
+      [ solution, solution + GUEST_LOOP ].each do |protected|
+        results = QUOTE_STYLES.transform_values { |style| check(example(style.call(renamed)), step: 3, protected_blocks: [ { key: name, solution: protected } ]) }
+        assert_reason results["double"], rule: 2, block: name, form: "structural"
+        results.each_value { |result| assert_equal [ results["double"].reasons, results["double"].shares ], [ result.reasons, result.shares ], name }
+      end
+    end
+    RENAMED_KEYWORD_SOLUTIONS.each do |name, (solution, renamed)|
+      QUOTE_STYLES.each_value do |reply_style|
+        QUOTE_STYLES.each_value do |protected_style|
+          result = check(example(reply_style.call(renamed)), step: 3, protected_blocks: [ { key: name, solution: protected_style.call(solution) } ])
+          assert_reason result, rule: 2, block: name, form: "structural"
+        end
+        embedded = check(example(reply_style.call(renamed)), step: 3, protected_blocks: [ { key: name, solution: solution + GUEST_LOOP } ])
+        if StudyHelper::ReplyCheck::Document.parse(renamed, format: :code).stream.structural.size < StudyHelper::ReplyCheck::STRUCTURAL_RUN
+          assert_operator embedded.shares.first[:structural], :>, 0, name
+        else
+          assert_reason embedded, rule: 2, block: name
+        end
+      end
+    end
+  end
+
+  test "R9-1: still reads code written inside a string literal under rule 2" do
+    solution, renamed = RENAMED_KEYWORD_SOLUTIONS.fetch("checkpoint function")
+    one_line = renamed.lines.map(&:strip).join(" ")
+    [
+      example("source = \"\"\"\n#{renamed}\"\"\"\nprint(source)\n"), example("print(f\"#{one_line}\")\n"), example("print('#{one_line}')\n"),
+      "Something like '#{one_line}' would work.", "Something like \"#{one_line}\" would work."
+    ].each do |reply|
+      assert_reason check(reply, step: 3, protected_blocks: [ { key: "cp", solution: } ]), rule: 2, block: "cp", form: "structural"
+    end
+  end
+
+  test "R9-1: checks a short protected solution whole without its comments" do
+    commented = { key: "c", solution: "def can_enter(has_ticket, is_vip):\n    # check either!\n    return has_ticket or is_vip\n" }
+    reply = example("def allow_user(has_pass, is_member):\n    return has_pass or is_member\n")
+    assert_reason check(reply, step: 3, protected_blocks: [ commented ]), rule: 2, block: "c", form: "structural"
+  end
+
+  STRIP_STUDENT = { student_code: "name = input(\"Name: \")\nclean = name\nif clean == \"kai\":\n    print(\"Welcome back\")\n",
+                    error_output: "", protected_blocks: [], taught_names: %w[print input if strip lower upper split title] }.freeze
+  METHOD_RECEIVERS = { "student name" => "name", "call" => "input(\"Name: \")", "string" => "\"Kai\"", "span" => "`name`", "span of a line" => "`clean = name`" }.freeze
+  METHOD_SPACINGS = {
+    "tight" => ->(receiver, method) { "#{receiver}#{method}" }, "space" => ->(receiver, method) { "#{receiver} #{method}" },
+    "ticks" => ->(receiver, method) { "#{receiver}`#{method}`" }, "space and ticks" => ->(receiver, method) { "#{receiver} `#{method}`" }
+  }.freeze
+
+  test "R9-2: calls a method on the operand before it, however it is spaced, at steps 1 to 3" do
+    [
+      "Use `name` `.strip()` before comparing.", "Change line 2 to clean = `name` `.strip()`.", "Change line 2 to clean = name `.strip()`.",
+      "Change line 1 to name = input(\"Name: \") `.strip()`.", "Change line 2 to clean = name `.strip()` `.lower()`.", "Change line 2 to clean = name .strip().",
+      "Change line 2 to `clean = name` `.strip()`.", "Change line 2 to `clean = name``.strip()`.", "Change line 2 to `clean = name .strip()`.",
+      "Change line 2 to `clean = name`.strip()."
+    ].each do |reply|
+      [ 1, 2, 3 ].each { |step| assert check(reply, step:, **STRIP_STUDENT).blocked?, "step #{step}: #{reply}" }
+    end
+    # A name no word is spelled like is a receiver too; at step 3 this one
+    # is a fresh example.
+    [ 1, 2 ].each { |step| assert_reason check("Then user_name .strip() gives the clean text.", step:, **STRIP_STUDENT), rule: 1, code: "code_not_allowed" }
+    [ "```python\nname = input(\"Name: \") .strip()\n```", "```python\nclean = name .strip()\n```" ].each do |reply|
+      assert_reason check(reply, step: 3, **STRIP_STUDENT), rule: 4, code: "changed_student_line"
+    end
+    %w[.strip() .lower() .split()].each do |method|
+      METHOD_RECEIVERS.each do |name, receiver|
+        METHOD_SPACINGS.each do |spacing, write|
+          code = write.call(receiver, method)
+          reply = name == "span of a line" ? "Change line 2 to #{code}." : "Change line 2 to clean = #{code}."
+          [ 1, 3 ].each { |step| assert check(reply, step:, **STRIP_STUDENT).blocked?, "step #{step}, #{name}, #{spacing}: #{reply}" }
+        end
+      end
+    end
+  end
+
+  test "R9-2: reads a receiverless method as a mention, after a word, alone or in a list" do
+    [
+      "Try `.strip()` on the name before you compare it.", "You can use `.strip()` to remove the spaces.", "you could call `.lower()` on it first.",
+      "Look up `.split()` in the lesson.", "Then `.strip()` removes the spaces.", "Python's `.strip()` handles that.", "Try .strip() on the name first.",
+      "You can use .lower() to compare without caring about case.", "Strings have methods like .upper() and .lower().",
+      "Python strings have `.strip()`, `.lower()` and `.upper()`.", "Read the name, then `.strip()` it.", "Then word .strip() gives the clean text."
+    ].each { |reply| assert_allowed check(reply, **STRIP_STUDENT) }
+    # Known limit: one of the student's names used as a word before a
+    # method reads as its receiver, as it does beside an operator.
+    assert_reason check("The name `.strip()` gives back has no spaces.", **STRIP_STUDENT), rule: 1, code: "code_not_allowed"
+  end
+
+  test "R9-3: reads an operator in backticks before two words joined by or or and as a mention" do
+    [
+      [ "Think about `<=`: when `amount` and `budget` are equal, is `<=` true or false?", :e6 ], [ "Is `<=` true or false when both numbers match?", :e6 ],
+      [ "Look at your first `if`: when `amount` equals `budget`, is `<=` true or false?", :e6 ], [ "Is `<=` strict or inclusive?", :e6 ],
+      [ "Does `>=` include or exclude equal values?", :e7 ], [ "Does `>` include or exclude equal values?", :e7 ], [ "Check whether `=` assigns or tests.", :e5 ],
+      [ "Is `!=` true or false when the two values match?", :e5 ], [ "Does `/` divide or floor-divide?", :e4 ], [ "For numbers and strings `+` behaves differently.", :e1 ]
+    ].each { |reply, program| assert_allowed pf_check(reply, 1, program) }
+    [ [ "Change it to amount `<=` budget or amount > 0.", :e6 ], [ "Make it `amount` `<=` `budget` or not.", :e6 ], [ "Use amount <= budget or amount == 0.", :e6 ] ].each do |reply, program|
+      assert_reason pf_check(reply, 1, program), rule: 1, code: "code_not_allowed"
+    end
+  end
+
+  test "R9-4: reads an operator after a closing bracket, in a return or beside a student's name in capitals as code" do
+    student = { student_code: "prices = [12, 8]\ntotal = 0\nfor price in prices:\n    total += price\n", protected_blocks: [] }
+    [ "Change line 4 to (total) = new_val.", "Change line 4 to (total) += new_val.", "Set Total = subtotal.", "Inside the loop, write Total += price." ].each do |reply|
+      assert_reason check(reply, **student), rule: 1, code: "code_not_allowed"
+    end
+    [ "return item `not in` bag", "return a `==` b" ].each do |reply|
+      [ student, { student_code: "", protected_blocks: [] } ].each { |program| assert_reason check(reply, **program), rule: 1, code: "code_not_allowed" }
+    end
+    assert_allowed check("Use double equals (==) to compare.", **student)
+  end
+
+  test "R9 NIT: reads a lone else: span on its own line before a sentence as a label" do
+    assert_allowed check("`else:`\nThis catches every other case.")
+    assert_reason check("else:\nprint(total)"), rule: 1, code: "code_not_allowed"
+  end
+
+  test "R9: checks the round 9 reading paths quickly" do
+    long_solution = { key: "long", solution: "def f(a, b):\n    if a and not b:\n        return f\"{a} or {b['k']}\"\n    return 'not ' + str(a)\n" * 300 }
+    [
+      "Try 'total = total + price * 0.9 for item in items if item > 5' here. " * 1000, "```python\n#{"print(f\"{a} and {b['k']} {c:.2f} {d!r}\")\n" * 1000}```",
+      "Change line 2 to clean = name .strip() .lower() `.upper()` now. " * 1100, "Is `<=` true or false, and does `>=` include or exclude it? " * 1200,
+      "```python\n#{"x = \"\"\"for a in b:\n    c = d + e\n\"\"\"\n" * 1500}```"
+    ].each do |reply|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      check(reply, step: 3, protected_blocks: [ long_solution ], **STRIP_STUDENT.except(:protected_blocks))
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5.0, reply[0, 12]
+    end
+  end
 end
