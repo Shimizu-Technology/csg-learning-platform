@@ -15,12 +15,13 @@ import { Messages } from './Messages'
 const fixture = vi.hoisted(() => ({
   responses: {} as Record<string, unknown>,
   staff: true,
+  admin: false,
 }))
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => async () => false }))
 vi.mock('../../contexts/AuthContext', () => ({
   useAuthContext: () => ({ user: fixture.staff
-    ? { id: 1, full_name: 'QA Instructor', email: 'staff@example.com', role: 'instructor', is_staff: true }
-    : { id: 3, full_name: 'Alex Rivera', email: 'alex@example.com', role: 'student', is_staff: false } }),
+    ? { id: 1, full_name: 'QA Instructor', email: 'staff@example.com', role: fixture.admin ? 'admin' : 'instructor', is_staff: true, is_admin: fixture.admin }
+    : { id: 3, full_name: 'Alex Rivera', email: 'alex@example.com', role: 'student', is_staff: false, is_admin: false } }),
 }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }))
 vi.mock('../../lib/realtime', () => ({ subscribeToUserMessages: vi.fn(async () => Object.assign(vi.fn(), { perform: vi.fn() })), isMessageTypingEvent: () => false }))
@@ -46,6 +47,7 @@ let container: HTMLDivElement
 
 beforeEach(() => {
   fixture.staff = true
+  fixture.admin = false
   fixture.responses = {
     getAccessibleCohorts: { cohorts: [program, night].map(({ id, name }) => ({ id, name, status: 'active' })) },
     getWorkspaces: { workspaces: [alumni, program, night] },
@@ -312,5 +314,141 @@ describe('explicit Messages links', () => {
     await open('/messages')
     expect(switcher()?.getAttribute('aria-label')).toBe('Switch cohort or community: All conversations, 1 unread')
     expect(rowFor('Alex Rivera')?.getAttribute('aria-current')).toBe('page')
+  })
+})
+
+describe('New DM and Manage members targeting in All chats vs single workspace', () => {
+  it('asks which workspace first for New DM in All chats and targets the chosen workspace', async () => {
+    const nightStudent = { id: 8, full_name: 'Sam Night', email: 'sam@example.com', role: 'student', is_staff: false, avatar_url: null }
+    const getAvailableDirectUsers = vi.fn((workspaceId: number) => ({
+      users: workspaceId === night.id ? [nightStudent] : [student],
+    }))
+    const createDirectConversation = vi.fn(({ workspace_id }: { workspace_id: number; user_ids: number[] }) => ({
+      direct_conversation: { ...unreadDm, id: 88, workspace_id, workspace_name: 'Night Class', cohort_id: 4, title: 'Sam Night', users: [staffUser, nightStudent], unread_count: 0 },
+    }))
+    fixture.responses.getAvailableDirectUsers = getAvailableDirectUsers
+    fixture.responses.createDirectConversation = createDirectConversation
+
+    await open('/messages')
+    // Active conversation on the right is in QA Program (id 1), not Night Class (id 4).
+    expect(rowFor('Alex Rivera')?.getAttribute('aria-current')).toBe('page')
+    expect(getAvailableDirectUsers).not.toHaveBeenCalled()
+
+    await click(container.querySelector('[aria-label="New direct message"]'))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Choose a cohort or community first.')
+    expect(dialog.querySelector('[aria-label="Choose a cohort or community"]')).not.toBeNull()
+    expect(getAvailableDirectUsers).not.toHaveBeenCalled()
+
+    const nightChoice = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.includes('Night Class'))
+    await click(nightChoice)
+    await tick()
+
+    expect(getAvailableDirectUsers).toHaveBeenCalledWith(night.id)
+    expect(dialog.textContent).toContain('In Night Class')
+    expect(dialog.textContent).toContain('Sam Night')
+    // The chosen option unmounts, so focus moves to Change, which names the workspace.
+    const changeButton = dialog.querySelector('[aria-label="Change cohort or community (currently Night Class)"]')
+    expect(document.activeElement).toBe(changeButton)
+
+    // Change returns to the workspace chooser, with focus on its first option.
+    await click(changeButton)
+    expect(dialog.textContent).toContain('Choose a cohort or community first.')
+    expect(document.activeElement).toBe(dialog.querySelector('[aria-label="Choose a cohort or community"] button'))
+
+    // Choose Night Class again and start the DM.
+    await click(Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.includes('Night Class')))
+    await tick()
+    const checkbox = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await click(checkbox)
+    await click(dialog.querySelector('button[type="submit"]'))
+    await tick()
+
+    expect(createDirectConversation).toHaveBeenCalledWith({ workspace_id: night.id, user_ids: [nightStudent.id] })
+  })
+
+  it('skips the workspace chooser for New DM in single-workspace mode', async () => {
+    fixture.staff = false
+    fixture.responses.getWorkspaces = { workspaces: [program] }
+    fixture.responses.getChannels = { channels: [] }
+    fixture.responses.getAvailableDirectUsers = vi.fn(() => ({ users: [staffUser] }))
+
+    await open('/messages')
+    await click(container.querySelector('[aria-label="New direct message"]'))
+    await tick()
+
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).not.toContain('Choose a cohort or community first.')
+    expect(dialog.textContent).toContain('QA Instructor')
+  })
+
+  it('names a single manageable community for Manage members in All chats and targets it even when viewing a cohort chat', async () => {
+    fixture.admin = true
+    const manageableAlumni = { ...alumni, can_manage: true }
+    const candidate = { id: 9, full_name: 'Jordan Alumni', email: 'jordan@example.com', role: 'student', is_staff: false, is_admin: false, avatar_url: null }
+    const addWorkspaceMembers = vi.fn(() => ({
+      workspace: { ...manageableAlumni, member_count: 5, members: [candidate] },
+    }))
+    fixture.responses.getWorkspaces = { workspaces: [manageableAlumni, { ...program, can_manage: false }, { ...night, can_manage: false }] }
+    fixture.responses.getWorkspace = vi.fn((id: number) => ({
+      workspace: id === manageableAlumni.id
+        ? { ...manageableAlumni, members: [] }
+        : { ...program, can_manage: false, members: [] },
+    }))
+    fixture.responses.getUsers = vi.fn(() => ({ users: [candidate] }))
+    fixture.responses.addWorkspaceMembers = addWorkspaceMembers
+
+    await open('/messages')
+    // Active conversation is Alex Rivera in QA Program (a cohort), not QA Alumni.
+    await click(container.querySelector('[aria-label="Inbox options"]'))
+    const manageItem = Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === 'Manage QA Alumni members')
+    expect(manageItem).not.toBeUndefined()
+
+    await click(manageItem)
+    await tick()
+
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('QA Alumni members')
+    const select = dialog.querySelector<HTMLSelectElement>('select[aria-label="Add a member to QA Alumni"]')!
+    expect(select).not.toBeNull()
+    await act(async () => {
+      select.value = String(candidate.id)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click(dialog.querySelector('button[type="submit"]'))
+    await tick()
+
+    expect(addWorkspaceMembers).toHaveBeenCalledWith(manageableAlumni.id, [candidate.id])
+  })
+
+  it('asks which community to manage when multiple manageable communities exist in All chats', async () => {
+    fixture.admin = true
+    const manageableAlumni = { ...alumni, can_manage: true }
+    const staffLounge = { id: 15, cohort_id: null, name: 'Staff Lounge', workspace_type: 'community', member_count: 2, can_manage: true }
+    fixture.responses.getWorkspaces = { workspaces: [manageableAlumni, staffLounge, { ...program, can_manage: false }] }
+    fixture.responses.getWorkspace = vi.fn((id: number) => ({
+      workspace: id === staffLounge.id
+        ? { ...staffLounge, members: [] }
+        : id === manageableAlumni.id
+          ? { ...manageableAlumni, members: [] }
+          : { ...program, can_manage: false, members: [] },
+    }))
+    fixture.responses.getUsers = vi.fn(() => ({ users: [] }))
+
+    await open('/messages')
+    await click(container.querySelector('[aria-label="Inbox options"]'))
+    const manageItem = Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === 'Manage community members')
+    expect(manageItem).not.toBeUndefined()
+
+    await click(manageItem)
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Choose a community to view or update its members.')
+    expect(dialog.querySelector('[aria-label="Choose a community"]')).not.toBeNull()
+
+    await click(Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent?.includes('Staff Lounge')))
+    await tick()
+
+    expect(dialog.textContent).toContain('Staff Lounge members')
+    expect(document.activeElement).toBe(dialog.querySelector('[aria-label="Change community (currently Staff Lounge)"]'))
   })
 })

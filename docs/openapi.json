@@ -15468,7 +15468,7 @@
               "redo_requested",
               "complete"
             ],
-            "description": "Lesson block evidence from LearnerProgress for the new student experience."
+            "description": "Per-block learner state from LearnerProgress for learner readers."
           },
           "s3_video_duration_seconds": {
             "type": [

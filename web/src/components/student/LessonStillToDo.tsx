@@ -1,7 +1,7 @@
 import { isPlainLeftClick } from '../../lib/links'
 import { ArrowRight, CheckCircle2, Circle, CircleDot, Clock3, RotateCcw } from 'lucide-react'
 import type { MouseEvent } from 'react'
-import { isGradableWorkBlock, LEARNER_STATUS, type LearnerStatus } from '../../lib/learningStatus'
+import { LEARNER_STATUS, type LearnerStatus } from '../../lib/learningStatus'
 import { buttonClasses } from '../ui/Button'
 
 type BlockState = 'not_started' | 'in_progress' | 'submitted' | 'redo_requested' | 'complete'
@@ -12,10 +12,6 @@ export interface LessonStepBlock {
   title?: string | null
   completion_required?: boolean
   learner_state?: BlockState
-  submission_type?: string | null
-  knowledge_check?: unknown
-  submissions?: Array<{ grade?: string | null }>
-  progress?: { status?: string } | null
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -29,35 +25,22 @@ const KIND_LABELS: Record<string, string> = {
 }
 
 const HANDED_IN: BlockState[] = ['submitted', 'complete']
+const READING_OR_VIDEO_TYPES = new Set(['text', 'video', 'recording'])
 
-/**
- * The block's learner state: the server's `learner_state` when present (v2),
- * or the same `LearnerProgress#block_state` rule from the block's latest
- * submission and progress record for legacy payloads (`student_experience_v2` off).
- */
-export function lessonBlockState(block: LessonStepBlock, fallback = false): BlockState | undefined {
-  if (block.learner_state) return block.learner_state
-  if (!fallback) return undefined
-  const latest = isGradableWorkBlock(block) ? block.submissions?.[0] : undefined
-  if (latest) {
-    if (latest.grade === 'R') return 'redo_requested'
-    if (latest.grade === null || latest.grade === undefined) return 'submitted'
-    return 'complete'
-  }
-  if (block.progress?.status === 'completed') return 'complete'
-  if (block.progress?.status === 'in_progress') return 'in_progress'
-  return 'not_started'
+/** Reading and video blocks can still be finished after a week's submission window closes. */
+export function isReadingOrVideoBlock(block: Pick<LessonStepBlock, 'block_type'>): boolean {
+  return READING_OR_VIDEO_TYPES.has(block.block_type)
 }
 
 /**
  * The steps this lesson still needs, in lesson order: the blocks the server
  * counts toward finishing it (`completion_required`) that are not handed in
- * yet by the server's own block state.
+ * yet by the server's own `learner_state`.
  */
-export function lessonStepsLeft<T extends LessonStepBlock>(blocks: T[], { fallback = false } = {}): T[] {
+export function lessonStepsLeft<T extends LessonStepBlock>(blocks: T[]): T[] {
   return blocks.filter((block) => {
     if (!block.completion_required) return false
-    const state = lessonBlockState(block, fallback)
+    const state = block.learner_state
     return Boolean(state && !HANDED_IN.includes(state))
   })
 }
@@ -89,22 +72,25 @@ export function LessonStillToDo({
   status,
   onJump,
   showFinished = false,
+  submissionsClosed = false,
 }: {
   blocks: LessonStepBlock[]
   status: LearnerStatus | undefined
   onJump: (blockId: number) => void
   /** Also say when nothing is left (for layouts without a lesson status badge). */
   showFinished?: boolean
+  /** When true, only unfinished reading and video steps are listed as actionable. */
+  submissionsClosed?: boolean
 }) {
   if (!status) return null
-  const left = lessonStepsLeft(blocks, { fallback: true })
+  const allLeft = lessonStepsLeft(blocks)
   const jump = (blockId: number) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainLeftClick(event)) return
     event.preventDefault()
     onJump(blockId)
   }
 
-  if (left.length === 0) {
+  if (allLeft.length === 0) {
     if (!showFinished || (status !== 'done' && status !== 'awaiting_review')) return null
     const waiting = status === 'awaiting_review'
     return (
@@ -124,6 +110,10 @@ export function LessonStillToDo({
     )
   }
 
+  const left = submissionsClosed ? allLeft.filter(isReadingOrVideoBlock) : allLeft
+  const closedWorkCount = allLeft.length - left.length
+  if (left.length === 0) return null
+
   const next = left[0]
   return (
     <section aria-labelledby="lesson-still-to-do" data-testid="lesson-still-to-do" className="rounded-2xl border border-line bg-surface-raised p-4">
@@ -133,7 +123,7 @@ export function LessonStillToDo({
       </div>
       <ol className="mt-2 divide-y divide-line">
         {left.map((block) => {
-          const blockState = lessonBlockState(block, true)
+          const blockState = block.learner_state
           const label = lessonStepLabel(block)
           const state = stateLabel(blockState)
           return (
@@ -152,6 +142,13 @@ export function LessonStillToDo({
           )
         })}
       </ol>
+      {submissionsClosed && (
+        <p className="mt-2 text-xs text-ink-muted">
+          {closedWorkCount > 0
+            ? 'Submissions are closed for this week, so unfinished exercises and checks can’t be handed in. You can still finish the steps above.'
+            : 'Submissions are closed for this week, but you can still finish these steps.'}
+        </p>
+      )}
       <a href={`#block-${next.id}`} onClick={jump(next.id)} className={buttonClasses({ variant: 'secondary', size: 'sm', className: 'mt-2' })}>
         Go to next step
         <ArrowRight className="h-4 w-4" aria-hidden="true" />

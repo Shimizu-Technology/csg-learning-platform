@@ -1,4 +1,5 @@
 import { CheckCheck, Check, ChevronLeft, ChevronRight, Download, Hash, Inbox, MessageCircle, SmilePlus, Users, X } from 'lucide-react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { MessageAuthorContext } from '../../../components/shared/MessageAuthorContext';
 import { Modal } from '../../../components/shared/Modal';
 import { Avatar } from '../../../components/ui/Avatar';
@@ -32,9 +33,47 @@ type MessagesDialogsProps = {
   mutations: Pick<MessageMutations, 'deleteMessage' | 'copyMessage' | 'copyMessageLink' | 'reportMessage' | 'reportUser' | 'blockMessageAuthor' | 'togglePin' | 'toggleReaction'>
 }
 
+/**
+ * A dialog that swaps between a workspace chooser and the chosen workspace's
+ * form unmounts the button that made the switch, so move focus to the new
+ * view's first control (the chooser's first option, or Change) rather than
+ * leaving it on the page behind the dialog.
+ */
+function useChooserFocus(open: boolean, choosing: boolean, chooser: RefObject<HTMLElement | null>, change: RefObject<HTMLElement | null>) {
+  const shown = useRef<boolean | null>(null)
+  useEffect(() => {
+    if (!open) {
+      shown.current = null
+      return
+    }
+    if (shown.current !== null && shown.current !== choosing) {
+      (choosing ? chooser.current?.querySelector<HTMLElement>('button') : change.current)?.focus()
+    }
+    shown.current = choosing
+  }, [open, choosing, chooser, change])
+}
+
 /** Every dialog the messages page opens: reactions, workspaces and members, channels, delete, message actions, new DM, author context and the image lightbox. */
 export function MessagesDialogs({ toast, sourceRecord, conversation, directory, feed, overlays, lightbox, mutations }: MessagesDialogsProps) {
-  const { isStaff, isAdmin, workspaces, workspaceDetail, availableUsers, selectedWorkspaceId, showingAllWorkspaces, showAllWorkspaces, totalWorkspaceUnreadCount, creatingChannel, creatingWorkspace, showChannelForm, setShowChannelForm, showDmForm, setShowDmForm, showWorkspaceForm, setShowWorkspaceForm, showWorkspaceSwitcher, setShowWorkspaceSwitcher, showWorkspaceMembers, setShowWorkspaceMembers, workspaceError, setWorkspaceError, channelError, setChannelError, dmUserIds, setDmUserIds, recipientsStatus, retryRecipients, memberToAddId, setMemberToAddId, workspaceForm, setWorkspaceForm, channelForm, setChannelForm, selected, selectedDmStudent, selectedWorkspace, canManageChannels, sortedWorkspaceCards, memberCandidates, markWorkspaceRead, selectWorkspace, handleCreateChannel, handleCreateWorkspace, handleAddWorkspaceMember, handleRemoveWorkspaceMember, handleCreateDm } = directory
+  const { isStaff, isAdmin, workspaces, availableUsers, selectedWorkspaceId, showingAllWorkspaces, showAllWorkspaces, totalWorkspaceUnreadCount, creatingChannel, creatingWorkspace, showChannelForm, setShowChannelForm, showDmForm, setShowDmForm, dmWorkspaceId, setDmWorkspaceId, dmWorkspace, showWorkspaceForm, setShowWorkspaceForm, showWorkspaceSwitcher, setShowWorkspaceSwitcher, showWorkspaceMembers, setShowWorkspaceMembers, membersWorkspaceId, setMembersWorkspaceId, activeMembersDetail, membersWorkspaceStatus, retryMembersWorkspace, manageableWorkspaces, workspaceError, setWorkspaceError, channelError, setChannelError, dmUserIds, setDmUserIds, recipientsStatus, retryRecipients, memberToAddId, setMemberToAddId, workspaceForm, setWorkspaceForm, channelForm, setChannelForm, selected, selectedDmStudent, canManageChannels, sortedWorkspaceCards, memberCandidates, markWorkspaceRead, selectWorkspace, handleCreateChannel, handleCreateWorkspace, handleAddWorkspaceMember, handleRemoveWorkspaceMember, handleCreateDm } = directory
+  const needsDmWorkspaceChoice = showingAllWorkspaces && !dmWorkspaceId
+  const needsMembersWorkspaceChoice = showingAllWorkspaces && !membersWorkspaceId
+  const targetMembersWorkspace = workspaces.find((workspace) => workspace.id === membersWorkspaceId) || null
+  const membersModalWorkspaceType = activeMembersDetail?.workspace_type ?? targetMembersWorkspace?.workspace_type
+  const membersModalTitle = needsMembersWorkspaceChoice
+    ? 'Manage community members'
+    : `${activeMembersDetail?.name || targetMembersWorkspace?.name || 'Community'} members`
+  const membersModalSubtitle = needsMembersWorkspaceChoice
+    ? 'Choose a community to view or update its members.'
+    : membersModalWorkspaceType === 'community'
+      ? 'Choose who belongs to this community.'
+      : 'Members follow active enrollment in this cohort.'
+  const dmChooserRef = useRef<HTMLDivElement>(null)
+  const dmChangeRef = useRef<HTMLButtonElement>(null)
+  const membersChooserRef = useRef<HTMLDivElement>(null)
+  const membersChangeRef = useRef<HTMLButtonElement>(null)
+  useChooserFocus(showDmForm, needsDmWorkspaceChoice, dmChooserRef, dmChangeRef)
+  useChooserFocus(showWorkspaceMembers, needsMembersWorkspaceChoice, membersChooserRef, membersChangeRef)
   const { conversationReturnContext, replyToMessage } = feed
   const { setReactionDetails, reactionDetailsMessage, selectedReaction, authorContext, setAuthorContext, mobileActionsMessage, setMobileActionsMessageId, messagePendingDelete, setMessagePendingDelete } = overlays
   const { lightboxAttachments, lightboxIndex, lightboxAttachment, lightboxTouchStartX, showPreviousLightboxImage, showNextLightboxImage, closeLightbox, downloadLightboxAttachment } = lightbox
@@ -261,73 +300,143 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
       </Modal>
     )}
 
-    {workspaceDetail && (
+    {(activeMembersDetail || needsMembersWorkspaceChoice || targetMembersWorkspace) && (
       <Modal
         open={showWorkspaceMembers}
         onClose={() => {
           setShowWorkspaceMembers(false)
           setWorkspaceError('')
         }}
-        title={`${workspaceDetail.name} members`}
-        subtitle={workspaceDetail.workspace_type === 'community'
-          ? 'Choose who belongs to this community.'
-          : 'Members follow active enrollment in this cohort.'}
+        title={membersModalTitle}
+        subtitle={membersModalSubtitle}
         size="lg"
       >
-        <div className="space-y-4">
-          {workspaceError && (
-            <div className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger-ink" role="alert">
-              {workspaceError}
-            </div>
-          )}
-          {isAdmin && workspaceDetail.can_manage && workspaceDetail.workspace_type === 'community' && (
-            <form onSubmit={handleAddWorkspaceMember} className="flex flex-col gap-2 sm:flex-row">
-              <select
-                value={memberToAddId}
-                onChange={(event) => setMemberToAddId(event.target.value)}
-                className="app-control min-w-0 flex-1"
-              >
-                <option value="">Add a member</option>
-                {memberCandidates.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>{candidate.full_name} ({candidate.email || candidate.role})</option>
-                ))}
-              </select>
-              <Button
-                variant="primary"
-                type="submit"
-                disabled={!memberToAddId}
-              >
-                Add member
-              </Button>
-            </form>
-          )}
-          <div className="space-y-2">
-            {workspaceDetail.members.length === 0 ? (
-              <p className="text-sm text-ink-muted">No members listed yet.</p>
-            ) : workspaceDetail.members.map((member) => (
-              <div key={member.id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface-sunken/60 px-4 py-3">
-                <div className="min-w-0">
-                  <WorkspaceMemberIdentity member={member} isStaff={isStaff} />
-                  <p className="truncate text-xs text-ink-muted">
-                    {member.role}
-                    {member.membership_role && ` · ${member.membership_role}`}
-                  </p>
-                </div>
-                {isAdmin && workspaceDetail.can_manage && workspaceDetail.workspace_type === 'community' && member.membership_role !== 'manager' && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="shrink-0"
-                    aria-label={`Remove ${member.full_name}, ${member.email || member.role}`}
-                    onClick={() => handleRemoveWorkspaceMember(member.id)}
+        {needsMembersWorkspaceChoice ? (
+          <div className="space-y-4">
+            <div ref={membersChooserRef} role="group" aria-label="Choose a community" className="space-y-2">
+              {manageableWorkspaces.map((workspace) => (
+                <div key={workspace.id} className="rounded-2xl border border-line bg-surface-raised">
+                  <RowButton
+                    onClick={() => {
+                      setMembersWorkspaceId(workspace.id)
+                      setMemberToAddId('')
+                      setWorkspaceError('')
+                    }}
+                    className="group flex w-full items-center gap-4 rounded-2xl px-4 py-3.5"
                   >
-                    Remove
-                  </Button>
-                )}
-              </div>
-            ))}
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-line text-sm font-semibold text-ink-secondary" aria-hidden="true">
+                      {channelInitials(workspace.name)}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 truncate text-sm font-semibold text-ink">{workspace.name}</span>
+                        <Badge tone="neutral">Community</Badge>
+                      </span>
+                      <span className="mt-1 inline-flex items-center gap-1 text-xs tabular-nums text-ink-muted">
+                        <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                        {workspace.member_count} {workspace.member_count === 1 ? 'member' : 'members'}
+                      </span>
+                    </span>
+                  </RowButton>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end pt-2">
+              <Button variant="secondary" onClick={() => setShowWorkspaceMembers(false)}>
+                Cancel
+              </Button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="space-y-4">
+            {showingAllWorkspaces && manageableWorkspaces.length > 1 && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-sm">
+                <span className="min-w-0 truncate text-ink-secondary">
+                  Community: <span className="font-semibold text-ink">{activeMembersDetail?.name || targetMembersWorkspace?.name}</span>
+                </span>
+                <Button
+                  ref={membersChangeRef}
+                  variant="quiet"
+                  size="sm"
+                  aria-label={`Change community (currently ${activeMembersDetail?.name || targetMembersWorkspace?.name || ''})`}
+                  onClick={() => {
+                    setMembersWorkspaceId(null)
+                    setMemberToAddId('')
+                    setWorkspaceError('')
+                  }}
+                >
+                  Change
+                </Button>
+              </div>
+            )}
+            {workspaceError && (
+              <div className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger-ink" role="alert">
+                {workspaceError}
+              </div>
+            )}
+            {!activeMembersDetail ? (
+              membersWorkspaceStatus === 'error' ? (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink">
+                  <span>Couldn’t load members for this community. Check your connection and try again.</span>
+                  <Button variant="secondary" size="sm" onClick={retryMembersWorkspace}>Try again</Button>
+                </div>
+              ) : (
+                <p role="status" className="py-6 text-center text-sm text-ink-muted">Loading members…</p>
+              )
+            ) : (
+              <>
+                {isAdmin && activeMembersDetail.can_manage && activeMembersDetail.workspace_type === 'community' && (
+                  <form onSubmit={handleAddWorkspaceMember} className="flex flex-col gap-2 sm:flex-row">
+                    <select
+                      aria-label={`Add a member to ${activeMembersDetail.name}`}
+                      value={memberToAddId}
+                      onChange={(event) => setMemberToAddId(event.target.value)}
+                      className="app-control min-w-0 flex-1"
+                    >
+                      <option value="">Add a member</option>
+                      {memberCandidates.map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>{candidate.full_name} ({candidate.email || candidate.role})</option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="primary"
+                      type="submit"
+                      disabled={!memberToAddId}
+                    >
+                      Add member
+                    </Button>
+                  </form>
+                )}
+                <div className="space-y-2">
+                  {activeMembersDetail.members.length === 0 ? (
+                    <p className="text-sm text-ink-muted">No members listed yet.</p>
+                  ) : activeMembersDetail.members.map((member) => (
+                    <div key={member.id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface-sunken/60 px-4 py-3">
+                      <div className="min-w-0">
+                        <WorkspaceMemberIdentity member={member} isStaff={isStaff} />
+                        <p className="truncate text-xs text-ink-muted">
+                          {member.role}
+                          {member.membership_role && ` · ${member.membership_role}`}
+                        </p>
+                      </div>
+                      {isAdmin && activeMembersDetail.can_manage && activeMembersDetail.workspace_type === 'community' && member.membership_role !== 'manager' && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="shrink-0"
+                          aria-label={`Remove ${member.full_name}, ${member.email || member.role}`}
+                          onClick={() => handleRemoveWorkspaceMember(member.id)}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </Modal>
     )}
 
@@ -451,36 +560,95 @@ export function MessagesDialogs({ toast, sourceRecord, conversation, directory, 
       open={showDmForm}
       onClose={() => setShowDmForm(false)}
       title="New direct message"
-      subtitle="Pick one person, or several for a group message."
+      subtitle={needsDmWorkspaceChoice
+        ? 'Choose a cohort or community first.'
+        : showingAllWorkspaces && dmWorkspace
+          ? `Pick one person, or several for a group message, in ${dmWorkspace.name}.`
+          : 'Pick one person, or several for a group message.'}
       size="md"
     >
-      <form onSubmit={handleCreateDm} className="space-y-4">
-        {recipientsStatus === 'error' ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink">
-            <span>Couldn’t load the people you can message. Check your connection and try again.</span>
-            <Button variant="secondary" size="sm" onClick={retryRecipients}>Try again</Button>
+      {needsDmWorkspaceChoice ? (
+        <div className="space-y-4">
+          <div ref={dmChooserRef} role="group" aria-label="Choose a cohort or community" className="space-y-2">
+            {sortedWorkspaceCards.map(({ workspace }) => (
+              <div key={workspace.id} className="rounded-2xl border border-line bg-surface-raised">
+                <RowButton
+                  onClick={() => setDmWorkspaceId(workspace.id)}
+                  className="group flex w-full items-center gap-4 rounded-2xl px-4 py-3.5"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-line text-sm font-semibold text-ink-secondary" aria-hidden="true">
+                    {channelInitials(workspace.name)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-0 truncate text-sm font-semibold text-ink">{workspace.name}</span>
+                      <Badge tone={workspace.workspace_type === 'community' ? 'neutral' : 'info'}>
+                        {workspace.workspace_type === 'community' ? 'Community' : 'Cohort'}
+                      </Badge>
+                    </span>
+                    <span className="mt-1 inline-flex items-center gap-1 text-xs tabular-nums text-ink-muted">
+                      <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                      {workspace.member_count} {workspace.member_count === 1 ? 'member' : 'members'}
+                    </span>
+                  </span>
+                </RowButton>
+              </div>
+            ))}
           </div>
-        ) : recipientsStatus === 'ready' ? (
-          <DirectMessagePicker people={availableUsers} workspace={selectedWorkspace?.name} selectedIds={dmUserIds} onChange={setDmUserIds} />
-        ) : (
-          <p role="status" className="py-6 text-center text-sm text-ink-muted">Loading people…</p>
-        )}
-        <div className="flex justify-end gap-2 pt-2">
-          <Button
-            variant="secondary"
-            onClick={() => setShowDmForm(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={!selectedWorkspaceId || recipientsStatus !== 'ready' || dmUserIds.length === 0}
-          >
-            {dmUserIds.length > 1 ? `Start group message (${dmUserIds.length})` : 'Start direct message'}
-          </Button>
+          <div className="flex justify-end pt-2">
+            <Button variant="secondary" onClick={() => setShowDmForm(false)}>
+              Cancel
+            </Button>
+          </div>
         </div>
-      </form>
+      ) : (
+        <form onSubmit={handleCreateDm} className="space-y-4">
+          {showingAllWorkspaces && dmWorkspace && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-sunken px-3 py-2 text-sm">
+              <span className="min-w-0 truncate text-ink-secondary">
+                In <span className="font-semibold text-ink">{dmWorkspace.name}</span>
+              </span>
+              <Button
+                ref={dmChangeRef}
+                variant="quiet"
+                size="sm"
+                aria-label={`Change cohort or community (currently ${dmWorkspace.name})`}
+                onClick={() => {
+                  setDmWorkspaceId(null)
+                  setDmUserIds([])
+                }}
+              >
+                Change
+              </Button>
+            </div>
+          )}
+          {recipientsStatus === 'error' ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger-ink">
+              <span>Couldn’t load the people you can message. Check your connection and try again.</span>
+              <Button variant="secondary" size="sm" onClick={retryRecipients}>Try again</Button>
+            </div>
+          ) : recipientsStatus === 'ready' ? (
+            <DirectMessagePicker people={availableUsers} workspace={dmWorkspace?.name} selectedIds={dmUserIds} onChange={setDmUserIds} />
+          ) : (
+            <p role="status" className="py-6 text-center text-sm text-ink-muted">Loading people…</p>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="secondary"
+              onClick={() => setShowDmForm(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={!dmWorkspaceId || recipientsStatus !== 'ready' || dmUserIds.length === 0}
+            >
+              {dmUserIds.length > 1 ? `Start group message (${dmUserIds.length})` : 'Start direct message'}
+            </Button>
+          </div>
+        </form>
+      )}
     </Modal>
 
     {authorContext && <MessageAuthorContext author={authorContext} staff={isStaff} workspaceReturnContext={conversationReturnContext} cohortId={selected?.cohort_id || undefined} source={authorContext.id === selectedDmStudent?.id ? sourceRecord || undefined : undefined} onClose={() => setAuthorContext(null)} />}

@@ -105,7 +105,7 @@ class LessonNavigationTest < ActionDispatch::IntegrationTest
     refute_includes show(@two).dig("learning_navigation", "manual_block_ids"), block.id
   end
 
-  test "manual exercises use the progress completion definition and off has no new payload" do
+  test "manual exercises use the progress completion definition and off keeps learner_state without v2 navigation" do
     block = @two.content_blocks.sole
     block.update!(block_type: :exercise, submission_type: :manual_complete)
     assert_equal [ block.id ], show(@two).dig("learning_navigation", "manual_block_ids")
@@ -115,7 +115,43 @@ class LessonNavigationTest < ActionDispatch::IntegrationTest
     payload = show(@two)
     refute payload.key?("learning_navigation")
     refute payload.key?("outline")
-    refute payload["content_blocks"].sole.key?("learner_state")
+    assert_equal "complete", payload["content_blocks"].sole["learner_state"]
+  end
+
+  test "lesson payload exposes server learner_state for all block states with v2 off and no extra queries per block" do
+    @cohort.update!(settings: { "features" => { "student_experience_v2" => false } })
+    not_started = @two.content_blocks.sole
+    in_progress = @two.content_blocks.create!(block_type: :video, position: 1, title: "Watch")
+    submitted = @two.content_blocks.create!(block_type: :exercise, position: 2, title: "Submit", submission_type: :text_submission)
+    redo_block = @two.content_blocks.create!(block_type: :exercise, position: 3, title: "Redo", submission_type: :text_submission)
+    complete = @two.content_blocks.create!(block_type: :exercise, position: 4, title: "Done", submission_type: :text_submission)
+
+    Progress.create!(user: @student, enrollment: @enrollment, content_block: in_progress, status: :in_progress)
+    Submission.create!(user: @student, enrollment: @enrollment, content_block: submitted, text: "waiting")
+    Submission.create!(user: @student, enrollment: @enrollment, content_block: redo_block, text: "retry", grade: "R", feedback: "Fix", graded_at: Time.current)
+    Submission.create!(user: @student, enrollment: @enrollment, content_block: complete, text: "passed", grade: "A", graded_at: Time.current)
+
+    payload = show(@two)
+    states = payload.fetch("content_blocks").to_h { |block| [ block["id"], block["learner_state"] ] }
+    assert_equal({
+      not_started.id => "not_started",
+      in_progress.id => "in_progress",
+      submitted.id => "submitted",
+      redo_block.id => "redo_requested",
+      complete.id => "complete"
+    }, states)
+
+    before = count_queries { show(@two) }
+    5.times { |index| @two.content_blocks.create!(block_type: :text, position: index + 10, body: "Extra #{index}") }
+    after = count_queries { show(@two) }
+    assert_equal before, after, "queries grew per block #{before} → #{after}"
+
+    staff = User.create!(clerk_id: "nav_staff_state", email: "nav_staff_state@example.com", first_name: "Sam", last_name: "Staff", role: :instructor)
+    get "/api/v1/lessons/#{@two.id}", headers: { "Authorization" => "Bearer test_token_#{staff.id}" }
+    assert_response :success
+    response.parsed_body.dig("lesson", "content_blocks").each do |block|
+      refute block.key?("learner_state"), "staff lesson payload should not include learner_state"
+    end
   end
 
   test "locked, closed and paused content never becomes an actionable continuation" do

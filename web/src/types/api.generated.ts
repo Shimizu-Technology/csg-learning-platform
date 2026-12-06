@@ -12370,7 +12370,7 @@ export interface components {
             /** @description Present for staff readers. */
             s3_video_uploaded_by?: string | null;
             /**
-             * @description Lesson block evidence from LearnerProgress for the new student experience.
+             * @description Per-block learner state from LearnerProgress for learner readers.
              * @enum {string}
              */
             learner_state?: "not_started" | "in_progress" | "submitted" | "redo_requested" | "complete";

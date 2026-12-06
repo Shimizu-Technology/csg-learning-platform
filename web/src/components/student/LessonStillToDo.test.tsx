@@ -79,16 +79,27 @@ it.each([
   } finally { await page.close() }
 })
 
-it('falls back to submission and progress state when legacy payloads omit learner_state', () => {
-  const legacyBlocks: LessonStepBlock[] = [
-    { id: 1, block_type: 'exercise', title: 'Done exercise', completion_required: true, submission_type: 'text_submission', submissions: [{ grade: 'A' }] },
-    { id: 2, block_type: 'exercise', title: 'Waiting exercise', completion_required: true, submission_type: 'text_submission', submissions: [{ grade: null }] },
-    { id: 3, block_type: 'exercise', title: 'Redo exercise', completion_required: true, submission_type: 'text_submission', submissions: [{ grade: 'R' }] },
-    { id: 4, block_type: 'exercise', title: 'Reflect', completion_required: true, submission_type: 'manual_complete', progress: { status: 'in_progress' } },
-    { id: 5, block_type: 'text', title: 'Read', completion_required: true, progress: { status: 'completed' } },
-    { id: 6, block_type: 'video', title: 'Watch', completion_required: true },
-  ]
-  expect(lessonStepsLeft(legacyBlocks, { fallback: true }).map((block) => block.id)).toEqual([3, 4, 6])
+it('shows only unfinished reading and video when submissions are closed, and omits un-submittable work', async () => {
+  const openReading: LessonStepBlock = { id: 10, block_type: 'text', title: 'Read notes', completion_required: true, learner_state: 'not_started' }
+  const openVideo: LessonStepBlock = { id: 11, block_type: 'video', title: 'Watch walkthrough', completion_required: true, learner_state: 'in_progress' }
+  const page = await render(
+    <LessonStillToDo blocks={[openReading, openVideo, second, redo]} status="closed" onJump={vi.fn()} submissionsClosed />,
+  )
+  try {
+    const panel = page.host.querySelector('[data-testid="lesson-still-to-do"]')!
+    expect(panel.textContent).toContain('2 steps left')
+    expect([...panel.querySelectorAll('li a')].map((row) => row.textContent)).toEqual(['Reading: Read notes', 'Video: Watch walkthroughIn progress'])
+    expect(panel.textContent).toContain('Submissions are closed for this week')
+    expect(panel.textContent).not.toContain('Sort seedlings')
+    expect(panel.textContent).not.toContain('Water schedule')
+  } finally { await page.close() }
+
+  const onlyExercises = await render(
+    <LessonStillToDo blocks={[second, redo]} status="closed" onJump={vi.fn()} submissionsClosed />,
+  )
+  try {
+    expect(onlyExercises.host.textContent).toBe('')
+  } finally { await onlyExercises.close() }
 })
 
 it('leaves the finished message to layouts that ask for it, and shows nothing without a lesson status', async () => {

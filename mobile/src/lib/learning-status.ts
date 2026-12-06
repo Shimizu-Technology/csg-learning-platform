@@ -149,6 +149,12 @@ export function lessonLearnerProgress(blocks: LessonContentBlock[], requiresGith
   let awaitingReview = 0;
   let redo = 0;
   for (const block of steps) {
+    if (block.learner_state) {
+      if (block.learner_state === 'redo_requested') redo += 1;
+      else if (block.learner_state === 'submitted') awaitingReview += 1;
+      else if (block.learner_state === 'complete') done += 1;
+      continue;
+    }
     const review = blockReviewStatus(block, latestOf(block.submissions));
     if (review === 'redo_requested') redo += 1;
     else if (review === 'awaiting_review') awaitingReview += 1;
