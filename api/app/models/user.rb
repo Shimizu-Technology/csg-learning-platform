@@ -103,6 +103,8 @@ class User < ApplicationRecord
   has_many :cleared_ai_learner_exclusions, class_name: "AiLearnerExclusion", foreign_key: :cleared_by_user_id, dependent: :nullify
   has_many :acted_ai_audit_events, class_name: "AiAuditEvent", foreign_key: :actor_user_id, dependent: :nullify
   has_many :subject_ai_audit_events, class_name: "AiAuditEvent", foreign_key: :subject_user_id, dependent: :nullify
+  has_many :study_helper_readinesses, class_name: "StudyHelperReadiness", dependent: :delete_all
+  has_many :set_study_helper_readinesses, class_name: "StudyHelperReadiness", foreign_key: :set_by_user_id, dependent: :nullify
 
   validates :clerk_id, presence: true, uniqueness: true
   validates :email, presence: true, uniqueness: { case_sensitive: false }
@@ -262,6 +264,8 @@ class User < ApplicationRecord
     notifications.user_id
     observer_acknowledgements.user_id
     push_subscriptions.user_id
+    study_helper_readiness.set_by_user_id
+    study_helper_readiness.user_id
     user_blocks.blocked_user_id
     user_blocks.blocker_id
     workspace_memberships.user_id

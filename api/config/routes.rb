@@ -49,6 +49,11 @@ Rails.application.routes.draw do
         resource :usage_summary, only: [ :show ], controller: :usage_summary
       end
 
+      namespace :study_helper do
+        put "readiness/:user_id", to: "readiness#update", as: :readiness
+        delete "readiness/:user_id", to: "readiness#destroy"
+      end
+
       namespace :public do
         resources :ai_disclosures, only: [ :index ]
       end
