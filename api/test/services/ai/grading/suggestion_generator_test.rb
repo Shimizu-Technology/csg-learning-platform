@@ -140,6 +140,36 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
+  def digest_for(submission, attested_excerpt: nil)
+    Ai::Grading::EvidenceBuilder.call(
+      submission: submission,
+      config: @config,
+      criteria: @rubric.rubric_criteria.ordered.to_a,
+      attested_excerpt: attested_excerpt
+    ).screened_payload_digest
+  end
+
+  def call_generator(submission:, client:, attested_excerpt: nil, attested_excerpt_confirmed: false,
+                     screened_payload_reviewed: true, screened_payload_digest: :auto, **kwargs)
+    resolved_digest = if screened_payload_digest == :auto
+      digest_for(submission, attested_excerpt: attested_excerpt)
+    else
+      screened_payload_digest
+    end
+
+    Ai::Grading::SuggestionGenerator.call(
+      school_context: @instructor_ctx,
+      actor: @instructor,
+      submission: submission,
+      attested_excerpt: attested_excerpt,
+      attested_excerpt_confirmed: attested_excerpt_confirmed,
+      screened_payload_reviewed: screened_payload_reviewed,
+      screened_payload_digest: resolved_digest,
+      client: client,
+      **kwargs
+    )
+  end
+
   def ok_provider_response(content_text: nil)
     content_text ||= JSON.generate(
       criterion_ratings: [
@@ -212,9 +242,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
         text: "GET retrieves resources without side effects. POST creates new resources (#{label})."
       )
 
-      result = Ai::Grading::SuggestionGenerator.call(
-        school_context: @instructor_ctx,
-        actor: @instructor,
+      result = call_generator(
         submission: sub,
         client: client,
         pre_transport_hook: ->(_claim) { revoke_proc.call }
@@ -240,9 +268,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
   test "post-transmission barrier revoking access settles usage and suppresses suggestion with cleared content" do
     client = FakeClient.new { ok_provider_response }
 
-    result = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    result = call_generator(
       submission: @submission,
       client: client,
       post_transmission_hook: ->(_claim) {
@@ -292,9 +318,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
       )
     end
 
-    result = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    result = call_generator(
       submission: @submission,
       client: client
     )
@@ -316,9 +340,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     token = Ai::ProcessSlot.try_acquire(feature_key: "study_helper")
     client = FakeClient.new { ok_provider_response }
 
-    result = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    result = call_generator(
       submission: @submission,
       client: client
     )
@@ -335,9 +357,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
   test "double-click coalesces both completed fresh suggestions and active in-flight claims with 0 extra calls" do
     client = FakeClient.new { ok_provider_response }
 
-    first = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    first = call_generator(
       submission: @submission,
       client: client
     )
@@ -345,9 +365,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     assert_equal false, first.coalesced?
     assert_equal 1, client.calls.size
 
-    second = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    second = call_generator(
       submission: @submission,
       client: client
     )
@@ -377,9 +395,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     )
     assert in_flight.ok?
 
-    coalesced_in_flight = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    coalesced_in_flight = call_generator(
       submission: sub2,
       client: client
     )
@@ -409,9 +425,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     end
 
     3.times do
-      res = Ai::Grading::SuggestionGenerator.call(
-        school_context: @instructor_ctx,
-        actor: @instructor,
+      res = call_generator(
         submission: @submission,
         client: timeout_client
       )
@@ -419,9 +433,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     end
     assert_equal 3, timeout_client.calls.size
 
-    fourth = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    fourth = call_generator(
       submission: @submission,
       client: timeout_client
     )
@@ -439,9 +451,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
       text: "GET fetches data. POST submits new data for actor minute test."
     )
     2.times do
-      res = Ai::Grading::SuggestionGenerator.call(
-        school_context: @instructor_ctx,
-        actor: @instructor,
+      res = call_generator(
         submission: sub_b,
         client: timeout_client
       )
@@ -449,9 +459,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     end
     assert_equal 5, timeout_client.calls.size
 
-    sixth = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    sixth = call_generator(
       submission: sub_b,
       client: timeout_client
     )
@@ -466,9 +474,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     client = FakeClient.new { ok_provider_response }
 
     now = Time.utc(2026, 12, 6, 10, 0, 0)
-    result = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    result = call_generator(
       submission: @submission,
       client: client,
       now: now
@@ -485,9 +491,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
   test "input-bound overflow and missing pricing stop with 0 calls and 0 reservations" do
     client = FakeClient.new { ok_provider_response }
 
-    missing_pricing = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    missing_pricing = call_generator(
       submission: @submission,
       client: client,
       price_schedule_version: "nonexistent_schedule_v99"
@@ -505,9 +509,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
       text: "å" * 10_000 # > 8,000 conservative upper-bound tokens
     )
 
-    overflow_res = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    overflow_res = call_generator(
       submission: oversized,
       client: client
     )
@@ -519,9 +521,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
 
   test "validation failure still settles provider usage once and definitive unbilled 4xx releases hold" do
     invalid_json_client = FakeClient.new { ok_provider_response(content_text: "not valid json at all") }
-    val_res = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    val_res = call_generator(
       submission: @submission,
       client: invalid_json_client
     )
@@ -553,9 +553,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
       )
     end
 
-    fail_res = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    fail_res = call_generator(
       submission: sub_4xx,
       client: refusal_client
     )
@@ -576,9 +574,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
       repo_url: "https://github.com/example/bare",
       notes: ""
     )
-    bare_res = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    bare_res = call_generator(
       submission: bare_link,
       client: client
     )
@@ -595,9 +591,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
       repo_url: "https://github.com/example/mixed",
       notes: "I built the endpoints and tested them locally."
     )
-    mixed_res = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    mixed_res = call_generator(
       submission: mixed_notes,
       client: client
     )
@@ -606,9 +600,7 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     assert_equal 0, client.calls.size
     assert_equal 0, AiDispatchClaim.count
 
-    unconfirmed_res = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    unconfirmed_res = call_generator(
       submission: mixed_notes,
       attested_excerpt: "def index; render json: []; end",
       attested_excerpt_confirmed: false,
@@ -626,10 +618,9 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
       submission_type: :text_submission,
       text: "Here is my key:\n-----BEGIN PRIVATE KEY-----\ntruncated_unclosed_pem"
     )
-    blocked_res = Ai::Grading::SuggestionGenerator.call(
-      school_context: @instructor_ctx,
-      actor: @instructor,
+    blocked_res = call_generator(
       submission: blocked_sub,
+      screened_payload_digest: "unused",
       client: client
     )
     assert_equal "unavailable", blocked_res.status
@@ -637,5 +628,261 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
     assert_includes blocked_res.block_reasons, "unredactable_secret_structure"
     assert_equal 0, client.calls.size
     assert_equal 0, AiDispatchClaim.count
+  end
+
+  test "S8 missing or mismatched screened_payload_digest stops with 0 calls, 0 reservations, and 0 throttle hits" do
+    client = FakeClient.new { ok_provider_response }
+
+    missing_review = call_generator(
+      submission: @submission,
+      client: client,
+      screened_payload_reviewed: false,
+      screened_payload_digest: digest_for(@submission)
+    )
+    assert_equal "ineligible", missing_review.status
+    assert_equal "screened_payload_review_required", missing_review.safe_reason
+    assert_equal 0, client.calls.size
+    assert_equal 0, AiDispatchClaim.count
+    assert_equal 0, AiThrottleBucket.count
+
+    missing_digest = call_generator(
+      submission: @submission,
+      client: client,
+      screened_payload_reviewed: true,
+      screened_payload_digest: nil
+    )
+    assert_equal "ineligible", missing_digest.status
+    assert_equal "screened_payload_review_required", missing_digest.safe_reason
+    assert_equal 0, client.calls.size
+    assert_equal 0, AiDispatchClaim.count
+    assert_equal 0, AiThrottleBucket.count
+
+    stale_digest = call_generator(
+      submission: @submission,
+      client: client,
+      screened_payload_reviewed: true,
+      screened_payload_digest: "0" * 64
+    )
+    assert_equal "ineligible", stale_digest.status
+    assert_equal "screened_payload_changed", stale_digest.safe_reason
+    assert_equal 0, client.calls.size
+    assert_equal 0, AiDispatchClaim.count
+    assert_equal 0, AiThrottleBucket.count
+  end
+
+  test "S1 three budget-denied or pre-transport-revoked attempts release throttle holds and do NOT burn 3-per-attempt quota" do
+    client = FakeClient.new { ok_provider_response }
+
+    # 3 budget-denied attempts on the same submission must leave attempt_dispatch committed=0, held=0.
+    @budget.update!(monthly_limit_microdollars: 1_000)
+    3.times do
+      res = call_generator(submission: @submission, client: client)
+      assert_equal "unavailable", res.status
+      assert_equal "budget_exceeded", res.safe_reason
+    end
+    assert_equal 0, client.calls.size
+
+    attempt_bucket = AiThrottleBucket.find_by!(
+      school_id: @csg.id,
+      feature_key: "grading",
+      scope_type: "attempt_dispatch",
+      scope_key: "submission:#{@submission.id}:attempt:#{@submission.num_submissions}"
+    )
+    assert_equal 0, attempt_bucket.committed_count
+    assert_equal 0, attempt_bucket.held_count
+
+    # Restore budget, then run 3 pre-transport-revoked attempts -> still 0 burned!
+    @budget.update!(monthly_limit_microdollars: 25_000_000)
+    3.times do
+      res = call_generator(
+        submission: @submission,
+        client: client,
+        pre_transport_hook: ->(_claim) { @approval.update!(status: "revoked", revoked_at: Time.current) }
+      )
+      assert_equal "unavailable", res.status
+      assert_equal "unapproved", res.safe_reason
+      @approval.update!(status: "active", revoked_at: nil)
+    end
+    assert_equal 0, client.calls.size
+    attempt_bucket.reload
+    assert_equal 0, attempt_bucket.committed_count
+    assert_equal 0, attempt_bucket.held_count
+
+    # Now a real dispatch succeeds on the same attempt!
+    success = call_generator(submission: @submission, client: client)
+    assert_equal "ready", success.status
+    assert_equal 1, client.calls.size
+    attempt_bucket.reload
+    assert_equal 1, attempt_bucket.committed_count
+    assert_equal 0, attempt_bucket.held_count
+  end
+
+  test "S2 preflight exception releases spend reservation and throttle holds with 0 calls" do
+    [
+      [ Ai::EvaluationInProductionError.new("no eval"), "evaluation_mode_forbidden" ],
+      [ ArgumentError.new("bad arg"), "preflight_invalid_request" ],
+      [ Ai::PricingUnavailableError.new("no price"), "pricing_unavailable" ]
+    ].each_with_index do |(error, expected_reason), idx|
+      sub = Submission.create!(
+        user: @learner,
+        enrollment: @enrollment,
+        content_block: @text_block,
+        submission_type: :text_submission,
+        text: "GET retrieves data safely. POST creates resources (preflight #{idx})."
+      )
+      raising_client = Object.new
+      raising_client.define_singleton_method(:preflight_check) { |**_kwargs| raise error }
+      raising_client.define_singleton_method(:create_message) { |**_kwargs| flunk("provider must not be called") }
+
+      result = call_generator(submission: sub, client: raising_client)
+      assert_equal "unavailable", result.status
+      assert_equal expected_reason, result.safe_reason
+      assert_equal "released_unsent", result.claim.reload.status
+
+      ledger = AiSpendLedger.find_by!(school_id: @csg.id, feature_key: "grading", billing_month: result.claim.billing_month)
+      assert_equal 0, ledger.held_microdollars
+      AiThrottleBucket.where(school_id: @csg.id, feature_key: "grading").each do |bucket|
+        assert_equal 0, bucket.committed_count, "Expected 0 committed on #{bucket.scope_type}"
+        assert_equal 0, bucket.held_count, "Expected 0 held on #{bucket.scope_type}"
+      end
+    end
+  end
+
+  test "S2 suggestion create failure after authorize_transport releases unbilled dispatch and throttle holds with 0 calls" do
+    client = FakeClient.new { ok_provider_response }
+    original_create = AiGradingSuggestion.method(:create!)
+
+    AiGradingSuggestion.define_singleton_method(:create!) { |*_args, **_kwargs| raise ActiveRecord::StatementInvalid, "simulated db failure" }
+    begin
+      result = call_generator(submission: @submission, client: client)
+    ensure
+      AiGradingSuggestion.define_singleton_method(:create!, original_create)
+    end
+
+    assert_equal "unavailable", result.status
+    assert_equal "suggestion_create_failed", result.safe_reason
+    assert_equal 0, client.calls.size
+    assert_equal "released_unsent", result.claim.reload.status
+
+    ledger = AiSpendLedger.find_by!(school_id: @csg.id, feature_key: "grading", billing_month: result.claim.billing_month)
+    assert_equal 0, ledger.held_microdollars
+    AiThrottleBucket.where(school_id: @csg.id, feature_key: "grading").each do |bucket|
+      assert_equal 0, bucket.committed_count
+      assert_equal 0, bucket.held_count
+    end
+  end
+
+  test "S2 create_message pre-network preflight error is treated as non-ambiguous unsent release instead of ambiguous_hold" do
+    # Client without preflight_check whose create_message raises ArgumentError before network send.
+    client_without_preflight = Object.new
+    client_without_preflight.define_singleton_method(:create_message) do |**_kwargs|
+      raise ArgumentError, "Pinned model mismatch"
+    end
+
+    result = call_generator(submission: @submission, client: client_without_preflight)
+    assert_equal "failed", result.status
+    assert_equal "provider_preflight_invalid_request", result.safe_reason
+    assert_equal "released_unsent", result.claim.reload.status
+
+    ledger = AiSpendLedger.find_by!(school_id: @csg.id, feature_key: "grading", billing_month: result.claim.billing_month)
+    assert_equal 0, ledger.held_microdollars
+  end
+
+  test "S3 denied settle! triggers mark_ambiguous_hold! and marks suggestion interrupted with content withheld" do
+    client = FakeClient.new { ok_provider_response }
+    original_settle = Ai::SpendLedger.method(:settle!)
+
+    Ai::SpendLedger.define_singleton_method(:settle!) do |claim: nil, **_kwargs|
+      Ai::SpendLedger::Result.new(
+        ok: false,
+        status: :pricing_unavailable,
+        claim: claim,
+        claims: [],
+        ledger: nil,
+        resets_at: nil
+      )
+    end
+    begin
+      result = call_generator(submission: @submission, client: client)
+    ensure
+      Ai::SpendLedger.define_singleton_method(:settle!, original_settle)
+    end
+
+    assert_equal 1, client.calls.size
+    assert_equal "interrupted", result.status
+    assert_equal "settlement_pricing_unavailable", result.safe_reason
+
+    claim = result.claim.reload
+    assert_equal "ambiguous_hold", claim.status
+    ledger = AiSpendLedger.find_by!(school_id: @csg.id, feature_key: "grading", billing_month: claim.billing_month)
+    assert_equal claim.reserved_microdollars, ledger.held_microdollars
+    assert_equal 0, ledger.settled_microdollars
+
+    persisted = result.suggestion.reload
+    assert_equal "interrupted", persisted.status
+    assert_nil persisted.recommended_grade
+    assert_nil persisted.draft_feedback
+    assert_empty persisted.criterion_ratings
+    assert_empty persisted.validated_claims
+    assert_empty persisted.evidence_segments
+    assert_equal "pricing_unavailable", persisted.validation_outcome["settlement_denied_reason"]
+  end
+
+  test "S9 final update locks suggestion row and does not overwrite non-pending status" do
+    client = FakeClient.new { ok_provider_response }
+
+    result = call_generator(
+      submission: @submission,
+      client: client,
+      post_transmission_hook: ->(claim) {
+        AiGradingSuggestion.find_by!(ai_dispatch_claim_id: claim.id).update!(status: "dismissed")
+      }
+    )
+
+    assert_equal 1, client.calls.size
+    assert_equal "dismissed", result.status
+    persisted = result.suggestion.reload
+    assert_equal "dismissed", persisted.status
+    assert_nil persisted.recommended_grade
+    assert_nil persisted.draft_feedback
+  end
+
+  test "N4 pre-transport freshness revocation on criterion title/order or exercise config change aborts with 0 calls and releases holds" do
+    scenarios = {
+      criterion_title_changed: -> { @crit_one.update!(title: "Accuracy Updated") },
+      criterion_order_changed: -> {
+        @crit_one.update!(position: 1)
+        @crit_two.update!(position: 0)
+      },
+      exercise_config_changed: -> { @config.update!(config_version: @config.config_version + 1) }
+    }
+
+    scenarios.each do |label, mutate_proc|
+      client = FakeClient.new { ok_provider_response }
+      sub = Submission.create!(
+        user: @learner,
+        enrollment: @enrollment,
+        content_block: @text_block,
+        submission_type: :text_submission,
+        text: "GET retrieves resources without side effects. POST creates resources (#{label})."
+      )
+
+      result = call_generator(
+        submission: sub,
+        client: client,
+        pre_transport_hook: ->(_claim) { mutate_proc.call }
+      )
+
+      assert_equal "unavailable", result.status, "Expected unavailable for #{label}"
+      assert_equal "stale_input", result.safe_reason, "Expected stale_input for #{label}"
+      assert_equal 0, client.calls.size, "Expected 0 provider calls for #{label}"
+      assert_equal "released_unsent", result.claim.reload.status, "Expected released_unsent for #{label}"
+      ledger = AiSpendLedger.find_by!(school_id: @csg.id, feature_key: "grading", billing_month: result.claim.billing_month)
+      assert_equal 0, ledger.held_microdollars, "Expected 0 held microdollars for #{label}"
+      AiThrottleBucket.where(school_id: @csg.id, feature_key: "grading").each do |bucket|
+        assert_equal 0, bucket.committed_count, "Expected 0 committed throttle for #{label} (#{bucket.scope_type})"
+        assert_equal 0, bucket.held_count, "Expected 0 held throttle for #{label} (#{bucket.scope_type})"
+      end
+    end
   end
 end

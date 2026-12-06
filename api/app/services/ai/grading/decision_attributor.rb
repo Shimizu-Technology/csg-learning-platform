@@ -19,6 +19,7 @@ module Ai
       class InvalidAttributionError < StandardError; end
 
       ADOPTION_DISPOSITIONS = %w[adopted edited].freeze
+      CREDITABLE_STATUSES = %w[ready insufficient_evidence].freeze
 
       class << self
         def parse_params!(raw)
@@ -117,12 +118,19 @@ module Ai
           return handle_stale_attribution!(scope: scope, suggestion: suggestion)
         end
 
-        if @attribution[:grade_disposition] == "adopted" && suggestion.recommended_grade.blank?
-          return rejected("no_recommended_grade")
-        end
-
         fresh_adoption_credited = ADOPTION_DISPOSITIONS.include?(@attribution[:grade_disposition]) ||
           ADOPTION_DISPOSITIONS.include?(@attribution[:feedback_disposition])
+
+        if fresh_adoption_credited && !CREDITABLE_STATUSES.include?(suggestion.status)
+          return rejected("suggestion_not_creditable")
+        end
+
+        grade_mismatch_reason = verify_grade_disposition(suggestion)
+        return rejected(grade_mismatch_reason) if grade_mismatch_reason
+
+        if ADOPTION_DISPOSITIONS.include?(@attribution[:feedback_disposition]) && suggestion.draft_feedback.blank?
+          return rejected("no_draft_feedback")
+        end
 
         event = AiGradingDecisionEvent.create!(
           school_id: scope.school.id,
@@ -209,6 +217,21 @@ module Ai
           stale: true,
           fresh_adoption_credited: false
         }
+      end
+
+      def verify_grade_disposition(suggestion)
+        case @attribution[:grade_disposition]
+        when "adopted"
+          return "no_recommended_grade" if suggestion.recommended_grade.blank?
+          return "grade_disposition_mismatch" if @grade != suggestion.recommended_grade
+        when "overridden"
+          return "no_recommended_grade" if suggestion.recommended_grade.blank?
+          return "grade_disposition_mismatch" if @grade == suggestion.recommended_grade
+        when "edited"
+          return "no_recommended_grade" if suggestion.recommended_grade.blank?
+        end
+
+        nil
       end
 
       def coerce_stale_disposition(disposition)

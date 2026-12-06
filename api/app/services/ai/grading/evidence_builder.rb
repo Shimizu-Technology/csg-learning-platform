@@ -1,3 +1,6 @@
+require "digest"
+require "json"
+
 module Ai
   module Grading
     # Builds immutable, labeled evidence segments and screened instructional
@@ -22,7 +25,8 @@ module Ai
         :redaction_summary,
         :block_reasons,
         :preview_payload,
-        :persisted_evidence_segments
+        :persisted_evidence_segments,
+        :screened_payload_digest
       ) do
         def ok? = status == :ok
         def blocked? = status == :blocked
@@ -99,10 +103,16 @@ module Ai
           evidence_redactions: evidence_screen.redactions,
           instructional_redactions: instructional_screen.redactions
         )
+        screened_payload_digest = compute_screened_payload_digest(
+          submission_type: submission_type,
+          evidence_segments: built_evidence,
+          instructional_context: instructional_context
+        )
 
         preview_payload = build_preview_payload(
           evidence_segments: built_evidence,
           redaction_summary: redaction_summary,
+          screened_payload_digest: screened_payload_digest,
           blocked: false,
           block_reasons: []
         )
@@ -127,7 +137,8 @@ module Ai
           redaction_summary: redaction_summary,
           block_reasons: [].freeze,
           preview_payload: preview_payload,
-          persisted_evidence_segments: persisted_segments
+          persisted_evidence_segments: persisted_segments,
+          screened_payload_digest: screened_payload_digest
         )
       end
 
@@ -302,10 +313,51 @@ module Ai
         }.freeze
       end
 
-      def build_preview_payload(evidence_segments:, redaction_summary:, blocked:, block_reasons:)
+      def compute_screened_payload_digest(submission_type:, evidence_segments:, instructional_context:)
+        canonical = {
+          "version" => 1,
+          "submission_type" => submission_type.to_s,
+          "evidence_segments" => evidence_segments.map do |seg|
+            {
+              "id" => seg[:id].to_s,
+              "label" => seg[:label].to_s,
+              "screened_text" => seg[:redacted_text].to_s
+            }
+          end,
+          "instructional_context" => {
+            "exercise_title" => instructional_context[:exercise_title].to_s,
+            "exercise_instructions" => instructional_context[:exercise_instructions].to_s,
+            "lesson_title" => instructional_context[:lesson_title].to_s,
+            "lesson_objectives" => Array(instructional_context[:lesson_objectives]).map do |obj|
+              {
+                "id" => obj[:id],
+                "code" => obj[:code].to_s,
+                "title" => obj[:title].to_s,
+                "description" => obj[:description].to_s,
+                "success_criteria" => obj[:success_criteria].to_s
+              }
+            end,
+            "rubric_title" => instructional_context[:rubric_title].to_s,
+            "rubric_description" => instructional_context[:rubric_description].to_s,
+            "criteria" => Array(instructional_context[:criteria]).map do |crit|
+              {
+                "id" => crit[:id],
+                "position" => crit[:position],
+                "title" => crit[:title].to_s,
+                "description" => crit[:description].to_s,
+                "evidence_kind" => crit[:evidence_kind].to_s
+              }
+            end
+          }
+        }
+        Digest::SHA256.hexdigest(JSON.generate(canonical)).freeze
+      end
+
+      def build_preview_payload(evidence_segments:, redaction_summary:, screened_payload_digest:, blocked:, block_reasons:)
         {
           "blocked" => blocked,
           "block_reasons" => block_reasons,
+          "screened_payload_digest" => screened_payload_digest,
           "segments" => evidence_segments.map do |seg|
             {
               "id" => seg[:id],
@@ -339,10 +391,12 @@ module Ai
           preview_payload: build_preview_payload(
             evidence_segments: [],
             redaction_summary: empty_summary,
+            screened_payload_digest: nil,
             blocked: true,
             block_reasons: block_reasons
           ),
-          persisted_evidence_segments: []
+          persisted_evidence_segments: [],
+          screened_payload_digest: nil
         )
       end
     end

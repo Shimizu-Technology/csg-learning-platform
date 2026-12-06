@@ -158,7 +158,7 @@ module Ai
         verified_ratings = []
         verified_ratings_by_id = {}
         validated_claims = []
-        seen_criterion_ids = Set.new
+        duplicate_criterion_ids = detect_duplicate_criterion_ids(parsed["criterion_ratings"])
 
         parsed["criterion_ratings"].each do |raw_entry|
           unless raw_entry.is_a?(Hash)
@@ -173,11 +173,10 @@ module Ai
             next
           end
 
-          if seen_criterion_ids.include?(criterion.id)
+          if duplicate_criterion_ids.include?(criterion.id)
             record_dropped_rating("duplicate_criterion_id")
             next
           end
-          seen_criterion_ids << criterion.id
 
           rating = raw_entry["rating"]
           unless rating.is_a?(String) && ALLOWED_RATINGS.include?(rating)
@@ -192,19 +191,19 @@ module Ai
           end
 
           evidence_kind = @config ? @config.evidence_kind_for(criterion.id) : AiGradingExerciseConfig::DEFAULT_EVIDENCE_KIND
-          criterion_claims = validate_claims(raw_claims: raw_claims, criterion_id: criterion.id)
+          require_excerpt = requires_attested_excerpt?(evidence_kind: evidence_kind)
+          criterion_claims = validate_claims(
+            raw_claims: raw_claims,
+            criterion_id: criterion.id,
+            require_attested_excerpt: require_excerpt
+          )
 
           if criterion_claims.empty?
-            record_dropped_rating("no_verified_claims")
+            record_dropped_rating(require_excerpt ? "external_artifact_requires_attested_excerpt" : "no_verified_claims")
             next
           end
 
           criterion_quotes = criterion_claims.flat_map { |claim| claim["quotes"] }
-          if external_artifact_missing_excerpt?(evidence_kind: evidence_kind, quotes: criterion_quotes)
-            @dropped_claim_count += criterion_claims.size
-            record_dropped_rating("external_artifact_requires_attested_excerpt")
-            next
-          end
 
           verified_ratings_by_id[criterion.id] = rating
           validated_claims.concat(criterion_claims)
@@ -213,7 +212,6 @@ module Ai
             "criterion_title" => criterion.title.to_s,
             "rating" => rating,
             "evidence_kind" => evidence_kind,
-            "rationale" => sanitize_text(raw_entry["rationale"]),
             "quotes" => criterion_quotes
           }
         end
@@ -261,7 +259,18 @@ module Ai
 
       private
 
-      def validate_claims(raw_claims:, criterion_id:)
+      def detect_duplicate_criterion_ids(raw_entries)
+        counts = Hash.new(0)
+        raw_entries.each do |raw_entry|
+          next unless raw_entry.is_a?(Hash)
+
+          cid = parse_positive_integer(raw_entry["criterion_id"])
+          counts[cid] += 1 if cid && @criteria_by_id.key?(cid)
+        end
+        counts.select { |_id, count| count > 1 }.keys.to_set
+      end
+
+      def validate_claims(raw_claims:, criterion_id:, require_attested_excerpt: false)
         verified = []
 
         raw_claims.each do |raw_claim|
@@ -286,6 +295,20 @@ module Ai
           if verified_quotes.empty?
             record_dropped_claim("unverified_claim")
             next
+          end
+
+          if require_attested_excerpt
+            excerpt_quotes, non_excerpt_quotes = verified_quotes.partition { |quote| quote["segment_id"] == "attested_excerpt" }
+            if non_excerpt_quotes.any?
+              @some_evidence_unverified = true
+              @dropped_quote_count += non_excerpt_quotes.size
+              @rejection_reasons << "external_artifact_requires_attested_excerpt"
+            end
+            if excerpt_quotes.empty?
+              record_dropped_claim("external_artifact_requires_attested_excerpt")
+              next
+            end
+            verified_quotes = excerpt_quotes
           end
 
           verified << {
@@ -323,6 +346,7 @@ module Ai
             next
           end
 
+          crit_id = nil
           if raw_item.key?("criterion_id") && !raw_item["criterion_id"].nil?
             crit_id = parse_positive_integer(raw_item["criterion_id"])
             unless crit_id && verified_ratings_by_id.key?(crit_id)
@@ -348,6 +372,11 @@ module Ai
 
           if evidence_kind && external_artifact_missing_excerpt?(evidence_kind: evidence_kind, quotes: verified_quotes)
             record_dropped_feedback("external_artifact_requires_attested_excerpt")
+            next
+          end
+
+          if @link_submission && crit_id.nil? && verified_quotes.none? { |quote| quote["segment_id"] == "attested_excerpt" }
+            record_dropped_feedback("link_feedback_requires_criterion_or_excerpt")
             next
           end
 
@@ -512,9 +541,12 @@ module Ai
         positions
       end
 
+      def requires_attested_excerpt?(evidence_kind:)
+        @link_submission && evidence_kind == "external_artifact"
+      end
+
       def external_artifact_missing_excerpt?(evidence_kind:, quotes:)
-        return false unless @link_submission
-        return false unless evidence_kind == "external_artifact"
+        return false unless requires_attested_excerpt?(evidence_kind: evidence_kind)
 
         quotes.none? { |quote| quote["segment_id"] == "attested_excerpt" }
       end

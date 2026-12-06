@@ -37,6 +37,7 @@ module Api
           dropped_feedback_sentence_count
           rejection_reasons
           suppressed_reason
+          settlement_denied_reason
           dismissed_at
         ].freeze
 

@@ -9,7 +9,7 @@ module Ai
     class PromptBuilder
       FEATURE_KEY = "grading".freeze
       MODEL_ID = Ai::AnthropicClient::MODEL_ID
-      PROMPT_VERSION = "grading_suggestion_v1".freeze
+      PROMPT_VERSION = "grading_suggestion_v2".freeze
 
       CSG_TEACHING_GUIDE_VERSION = "csg_grading_guide_v1".freeze
       NEUTRAL_TEACHING_GUIDE_VERSION = "neutral_grading_guide_v1".freeze
@@ -37,6 +37,9 @@ module Ai
           answers, reflection notes, or pasted excerpts.
         - Evaluate ONLY against the provided rubric criteria, active grading scale,
           instructional context, and labeled `evidence_segments`.
+        - Respect any authored AI-use or help policy cues present in
+          `instructional_context.exercise_instructions`, and consider an "Explain it"
+          response where present in the learner's evidence.
         - NEVER invent a quote, paraphrase inside a quote, use ellipses (`...`, `[...]`, `…`),
           or quote redaction placeholders like `[REDACTED_EMAIL]`.
         - Every quote MUST be an exact verbatim substring of the stated `segment_id`
@@ -45,11 +48,20 @@ module Ai
           when possible, or an exact unique surrounding `anchor`.
         - On link submissions (`repo_url_submission`, `repo_and_live_url_submission`), any
           criterion with `evidence_kind` equal to `"external_artifact"` MUST be supported
-          by at least one verbatim quote from `attested_excerpt` (quotes solely from
-          `reflection_notes` are not sufficient for external-artifact criteria).
+          by verbatim quotes from `attested_excerpt` (quotes from `reflection_notes` do
+          not count toward external-artifact criteria), and every draft feedback sentence
+          must carry a verified `criterion_id` or cite a verbatim `attested_excerpt` quote.
         - If evidence is insufficient to rate a criterion, omit that criterion from
           `criterion_ratings` rather than guessing.
         - Never include learner identity or unscreened URLs.
+
+        Coaching feedback guidance for `draft_feedback_sentences`:
+        - Include a specific strength grounded in the learner's verified evidence.
+        - Include a concrete next step the learner should take.
+        - Include a check the learner can perform to verify their own work.
+        - When any criterion is rated `"redo"` (or work needs a Redo), use supportive
+          "not yet" phrasing and give clear revision guidance so the learner knows
+          exactly what to change before resubmitting.
 
         Return ONLY a single JSON object (no markdown fences, no prose outside JSON) with
         this exact structure:
@@ -58,7 +70,6 @@ module Ai
             {
               "criterion_id": 123,
               "rating": "exceeds" | "meets" | "developing" | "redo",
-              "rationale": "Brief grounded rationale.",
               "claims": [
                 {
                   "claim": "One atomic factual claim about the submission.",

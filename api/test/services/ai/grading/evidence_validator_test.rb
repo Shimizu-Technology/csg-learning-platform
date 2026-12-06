@@ -164,6 +164,9 @@ class Ai::Grading::EvidenceValidatorTest < ActiveSupport::TestCase
     assert_equal "ready", result.status
     assert_equal "B", result.recommended_grade
     assert_equal false, result.validation_outcome["some_evidence_unverified"]
+    result.criterion_ratings.each do |rating|
+      assert_not rating.key?("rationale"), "Unverified model rationale must be dropped from criterion_ratings"
+    end
 
     # Stored quote MUST be the server's exact original NFD + CRLF copy!
     stored_quote = result.validated_claims.first["quotes"].first
@@ -485,6 +488,155 @@ class Ai::Grading::EvidenceValidatorTest < ActiveSupport::TestCase
     assert_equal false, accepted.validation_outcome["some_evidence_unverified"]
   end
 
+  test "B1 mixed link submission drops notes-only claims, strips reflection_notes quotes from kept external_artifact claims, and rejects notes-only feedback without criterion_id" do
+    submission = Submission.create!(
+      user: @learner,
+      enrollment: @enrollment,
+      content_block: @repo_block,
+      submission_type: :repo_url_submission,
+      repo_url: "https://github.com/example/mixed-api",
+      notes: "my app works great and I reflected on error handling."
+    )
+    excerpt = "# helper comment\ndef index\n  render json: Item.all\nend"
+    evidence = Ai::Grading::EvidenceBuilder.call(
+      submission: submission,
+      config: @config,
+      criteria: [ @crit_artifact, @crit_reflection ],
+      attested_excerpt: excerpt
+    )
+
+    mixed_json = JSON.generate(
+      criterion_ratings: [
+        {
+          criterion_id: @crit_artifact.id,
+          rating: "meets",
+          rationale: "Unverified prose that must be dropped",
+          claims: [
+            {
+              claim: "Excerpt contains helper comment",
+              quotes: [
+                { segment_id: "attested_excerpt", quote: "# helper comment" },
+                { segment_id: "reflection_notes", quote: "my app works great" }
+              ]
+            },
+            {
+              claim: "Student claims app works based on notes only",
+              quotes: [
+                { segment_id: "reflection_notes", quote: "my app works great" }
+              ]
+            }
+          ]
+        },
+        {
+          criterion_id: @crit_reflection.id,
+          rating: "meets",
+          claims: [
+            {
+              claim: "Reflected on error handling",
+              quotes: [
+                { segment_id: "reflection_notes", quote: "reflected on error handling." }
+              ]
+            }
+          ]
+        }
+      ],
+      draft_feedback_sentences: [
+        {
+          sentence: "Your notes say your app works great.",
+          quotes: [ { segment_id: "reflection_notes", quote: "my app works great" } ]
+        },
+        {
+          sentence: "Good reflection on error handling.",
+          criterion_id: @crit_reflection.id,
+          quotes: [ { segment_id: "reflection_notes", quote: "reflected on error handling." } ]
+        },
+        {
+          sentence: "Your excerpt defines an index action.",
+          quotes: [ { segment_id: "attested_excerpt", quote: "render json: Item.all" } ]
+        }
+      ]
+    )
+
+    res = Ai::Grading::EvidenceValidator.call(
+      raw_content: mixed_json,
+      evidence_segments: evidence.evidence_segments,
+      submission_type: "repo_url_submission",
+      config: @config,
+      criteria: [ @crit_artifact, @crit_reflection ],
+      grading_scale: "letter_abc_redo"
+    )
+
+    assert_equal "ready", res.status
+    assert_equal true, res.validation_outcome["some_evidence_unverified"]
+
+    # Notes-only claim on external_artifact criterion MUST be dropped; kept claim MUST have reflection_notes quote stripped.
+    artifact_claims = res.validated_claims.select { |c| c["criterion_id"] == @crit_artifact.id }
+    assert_equal 1, artifact_claims.size
+    assert_equal "Excerpt contains helper comment", artifact_claims.first["claim"]
+    assert_equal [ "attested_excerpt" ], artifact_claims.first["quotes"].map { |q| q["segment_id"] }
+
+    artifact_rating = res.criterion_ratings.find { |r| r["criterion_id"] == @crit_artifact.id }
+    assert_not artifact_rating.key?("rationale")
+    assert_equal [ "attested_excerpt" ], artifact_rating["quotes"].map { |q| q["segment_id"] }
+
+    # Notes-only feedback sentence without criterion_id MUST be dropped; reflection criterion sentence + excerpt-backed sentence survive.
+    assert_equal "Good reflection on error handling. Your excerpt defines an index action.", res.draft_feedback
+    assert_equal 1, res.validation_outcome["dropped_feedback_sentence_count"]
+    assert_includes res.validation_outcome["rejection_reasons"], "link_feedback_requires_criterion_or_excerpt"
+    assert_includes res.validation_outcome["rejection_reasons"], "external_artifact_requires_attested_excerpt"
+  end
+
+  test "duplicate contradictory criterion_id entries drop BOTH entries and withhold grade" do
+    submission = Submission.create!(
+      user: @learner,
+      enrollment: @enrollment,
+      content_block: @text_block,
+      submission_type: :text_submission,
+      text: "GET retrieves data safely. POST creates a resource."
+    )
+    evidence = Ai::Grading::EvidenceBuilder.call(
+      submission: submission,
+      config: @config,
+      criteria: [ @crit_artifact, @crit_reflection ]
+    )
+
+    duplicate_json = JSON.generate(
+      criterion_ratings: [
+        {
+          criterion_id: @crit_artifact.id,
+          rating: "exceeds",
+          claims: [ { claim: "First rating says exceeds", quotes: [ { segment_id: "written_answer", quote: "GET retrieves data safely." } ] } ]
+        },
+        {
+          criterion_id: @crit_artifact.id,
+          rating: "redo",
+          claims: [ { claim: "Second rating says redo", quotes: [ { segment_id: "written_answer", quote: "GET retrieves data safely." } ] } ]
+        },
+        {
+          criterion_id: @crit_reflection.id,
+          rating: "meets",
+          claims: [ { claim: "Explains POST", quotes: [ { segment_id: "written_answer", quote: "POST creates a resource." } ] } ]
+        }
+      ]
+    )
+
+    res = Ai::Grading::EvidenceValidator.call(
+      raw_content: duplicate_json,
+      evidence_segments: evidence.evidence_segments,
+      submission_type: "text_submission",
+      config: @config,
+      criteria: [ @crit_artifact, @crit_reflection ],
+      grading_scale: "letter_abc_redo"
+    )
+
+    assert_equal "insufficient_evidence", res.status
+    assert_nil res.recommended_grade
+    assert_equal [ @crit_reflection.id ], res.criterion_ratings.map { |r| r["criterion_id"] }
+    assert_equal [ @crit_artifact.id ], res.validation_outcome["missing_criterion_ids"]
+    assert_equal 2, res.validation_outcome["dropped_rating_count"]
+    assert_includes res.validation_outcome["rejection_reasons"], "duplicate_criterion_id"
+  end
+
   test "all-reflection rubric allows reflection_notes only on link submission" do
     @config.update!(
       criterion_overrides: {
@@ -617,6 +769,7 @@ class Ai::Grading::EvidenceValidatorTest < ActiveSupport::TestCase
     )
     assert prompt.ok?
     assert_equal "claude-sonnet-5-5", prompt.model_id
+    assert_equal "grading_suggestion_v2", prompt.prompt_version
     assert_equal Ai::Grading::PromptBuilder::CSG_TEACHING_GUIDE_VERSION, prompt.teaching_guide_version
 
     serialized = prompt.messages.first[:content]
@@ -626,6 +779,13 @@ class Ai::Grading::EvidenceValidatorTest < ActiveSupport::TestCase
     assert_not_includes serialized, @learner.clerk_id
     assert_includes serialized, "Explain it in your own words. AI-use policy: cite any help you used."
     assert_includes prompt.system, "untrusted learner data"
+    assert_includes prompt.system, "strength"
+    assert_includes prompt.system, "concrete next step"
+    assert_includes prompt.system, "check the learner can perform"
+    assert_includes prompt.system, '"not yet"'
+    assert_includes prompt.system, "AI-use or help policy cues"
+    assert_includes prompt.system, '"Explain it"'
+    assert_not_includes prompt.system, '"rationale"'
     assert_match(/\A[0-9a-f-]{36}\z/i, prompt.request_reference)
 
     # Even if provider outputs ungrounded draft_feedback string following an injection, validator drops it!

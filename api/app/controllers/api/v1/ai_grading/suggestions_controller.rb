@@ -2,6 +2,7 @@ module Api
   module V1
     module AiGrading
       class SuggestionsController < ApplicationController
+        DISMISSABLE_STATUSES = %w[ready insufficient_evidence validation_failed].freeze
         SCOPE_FORBIDDEN_REASONS = %w[
           inactive_school_context
           observer_not_allowed
@@ -100,6 +101,7 @@ module Api
               eligible_for_provider: false,
               submission_type: eligibility.submission_type,
               requires_excerpt_attestation: false,
+              screened_payload_digest: nil,
               preview: evidence.preview_payload
             }
           end
@@ -121,6 +123,7 @@ module Api
             eligible_for_provider: true,
             submission_type: eligibility.submission_type,
             requires_excerpt_attestation: requires_attestation,
+            screened_payload_digest: evidence.screened_payload_digest,
             preview: evidence.preview_payload
           }
         end
@@ -129,13 +132,17 @@ module Api
         def create
           attested_excerpt = extract_attested_excerpt
           attested_excerpt_confirmed = parse_strict_boolean(params[:attested_excerpt_confirmed])
+          screened_payload_reviewed = parse_strict_boolean(params[:screened_payload_reviewed])
+          screened_payload_digest = scalar_param(:screened_payload_digest)
 
           result = Ai::Grading::SuggestionGenerator.call(
             school_context: current_school_context,
             actor: current_user,
             submission: @submission,
             attested_excerpt: attested_excerpt,
-            attested_excerpt_confirmed: attested_excerpt_confirmed
+            attested_excerpt_confirmed: attested_excerpt_confirmed,
+            screened_payload_reviewed: screened_payload_reviewed,
+            screened_payload_digest: screened_payload_digest
           )
 
           render_generator_result(result)
@@ -155,25 +162,53 @@ module Api
             }, status: :forbidden
           end
 
-          now = Time.current
           suggestion = find_dismiss_target(school_id: scope.school.id)
           return render json: { error: "Suggestion not found" }, status: :not_found unless suggestion
 
-          if suggestion.suppressed? || suggestion.content_purged? || suggestion.content_expired?(now: now)
-            return render json: { error: "Suggestion can no longer be dismissed" }, status: :unprocessable_entity
-          end
-
-          stale_reasons = compute_stale_reasons(suggestion: suggestion, config: scope.config)
-          stale = stale_reasons.any?
-          previous_status = suggestion.status
-
-          decision_event = AiGradingSuggestion.transaction do
+          outcome = AiGradingSuggestion.transaction do
             suggestion.lock!
+            now = Time.current
+
+            if suggestion.suppressed? || suggestion.content_purged? || suggestion.content_expired?(now: now)
+              next { kind: :unprocessable, error: "Suggestion can no longer be dismissed", code: "suggestion_not_dismissable" }
+            end
+
+            if suggestion.status == "pending"
+              next { kind: :conflict, error: "Suggestion is still generating and cannot be dismissed yet", code: "suggestion_pending" }
+            end
+
+            stale_reasons = compute_stale_reasons(suggestion: suggestion, config: scope.config)
+            stale = stale_reasons.any?
+
+            if suggestion.dismissed?
+              existing_event = AiGradingDecisionEvent
+                .where(
+                  school_id: scope.school.id,
+                  ai_grading_suggestion_id: suggestion.id,
+                  grade_disposition: "dismissed",
+                  feedback_disposition: "dismissed"
+                )
+                .order(created_at: :desc, id: :desc)
+                .first
+              next {
+                kind: :ok,
+                suggestion: suggestion,
+                decision_event: existing_event,
+                stale: stale,
+                stale_reasons: stale_reasons
+              }
+            end
+
+            unless DISMISSABLE_STATUSES.include?(suggestion.status)
+              next { kind: :unprocessable, error: "Suggestion cannot be dismissed in its current state", code: "suggestion_not_dismissable" }
+            end
+
+            previous_status = suggestion.status
             updated_outcome = suggestion.validation_outcome.is_a?(Hash) ? suggestion.validation_outcome.dup : {}
             updated_outcome["dismissed_at"] = now.iso8601
             suggestion.update!(status: "dismissed", validation_outcome: updated_outcome)
 
-            AiGradingDecisionEvent.create!(
+            decision_event = AiGradingDecisionEvent.create!(
               school_id: scope.school.id,
               cohort_id: scope.cohort.id,
               submission_id: @submission.id,
@@ -196,19 +231,31 @@ module Api
               },
               metadata_expires_at: now + AiGradingDecisionEvent::DEFAULT_METADATA_RETENTION
             )
+
+            {
+              kind: :ok,
+              suggestion: suggestion,
+              decision_event: decision_event,
+              stale: stale,
+              stale_reasons: stale_reasons
+            }
           end
 
-          render json: {
-            suggestion: serialize_suggestion(suggestion, stale: stale, stale_reasons: stale_reasons),
-            decision_event: {
-              id: decision_event.id,
-              ai_grading_suggestion_id: decision_event.ai_grading_suggestion_id,
-              attempt_number: decision_event.attempt_number,
-              grade_disposition: decision_event.grade_disposition,
-              feedback_disposition: decision_event.feedback_disposition,
-              created_at: decision_event.created_at.iso8601
+          case outcome[:kind]
+          when :conflict
+            render json: { error: outcome[:error], code: outcome[:code] }, status: :conflict
+          when :unprocessable
+            render json: { error: outcome[:error], code: outcome[:code] }, status: :unprocessable_entity
+          else
+            render json: {
+              suggestion: serialize_suggestion(
+                outcome[:suggestion],
+                stale: outcome[:stale],
+                stale_reasons: outcome[:stale_reasons]
+              ),
+              decision_event: serialize_decision_event(outcome[:decision_event])
             }
-          }
+          end
         end
 
         private
@@ -328,15 +375,36 @@ module Api
             body[:reasons] = result.block_reasons if result.block_reasons.present?
             render json: body, status: :unprocessable_entity
           elsif %w[rate_limited budget_exceeded rollover_budget_exceeded].include?(result.safe_reason)
-            retry_after = result.resets_at ? [ (result.resets_at - Time.current).ceil, 1 ].max : 60
+            local_resets_at = result.resets_at
+            retry_after = local_resets_at ? [ (local_resets_at - Time.current).ceil, 1 ].max : 60
             response.headers["Retry-After"] = retry_after.to_s
             response.headers["X-AI-Grading-Reason"] = result.safe_reason.to_s
-            response.headers["X-AI-Grading-Reset-At"] = result.resets_at.iso8601 if result.resets_at
+            response.headers["X-AI-Grading-Reset-At"] = local_resets_at.iso8601 if local_resets_at
             response.headers["X-AI-Grading-Throttle-Scope"] = result.throttle_scope.to_s if result.throttle_scope.present?
-            render json: { error: "AI grading limit reached; try again later", retry_after: retry_after }, status: :too_many_requests
+            body = {
+              error: "AI grading limit reached; try again later",
+              code: result.safe_reason.to_s,
+              retry_after: retry_after
+            }
+            body[:resets_at] = local_resets_at.iso8601 if local_resets_at
+            body[:throttle_scope] = result.throttle_scope.to_s if result.throttle_scope.present?
+            render json: body, status: :too_many_requests
           else
             render json: success_generator_payload(result), status: :service_unavailable
           end
+        end
+
+        def serialize_decision_event(decision_event)
+          return nil unless decision_event
+
+          {
+            id: decision_event.id,
+            ai_grading_suggestion_id: decision_event.ai_grading_suggestion_id,
+            attempt_number: decision_event.attempt_number,
+            grade_disposition: decision_event.grade_disposition,
+            feedback_disposition: decision_event.feedback_disposition,
+            created_at: decision_event.created_at.iso8601
+          }
         end
 
         def serialize_suggestion(suggestion, stale:, stale_reasons:)

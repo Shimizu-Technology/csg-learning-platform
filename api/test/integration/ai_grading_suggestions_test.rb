@@ -240,14 +240,56 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
       assert_not_includes seg["screened_text"], "Juan Benavente"
       assert_not_includes seg["screened_text"], "juan.benavente@example.test"
       assert_not_includes response.body, "SUPER_SECRET_SOLUTION_TEXT"
+
+      digest = data["screened_payload_digest"]
+      assert_match(/\A[0-9a-f]{64}\z/, digest)
+      assert_equal digest, data.dig("preview", "screened_payload_digest")
+
+      # Repeat preview is deterministic.
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion/preview", headers: @headers, as: :json
+      assert_response :ok
+      assert_equal digest, response.parsed_body["screened_payload_digest"]
+    end
+  end
+
+  test "S8 create rejects missing or mismatched screened_payload_digest with 422 and 0 provider calls" do
+    as_user(@instructor, school: @csg) do
+      # Missing review & digest -> 422 screened_payload_review_required
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion", headers: @headers, as: :json
+      assert_response :unprocessable_entity
+      assert_equal "screened_payload_review_required", response.parsed_body["code"]
+      assert_equal 0, @stub_client.call_count
+
+      # Reviewed true but missing digest -> 422 screened_payload_review_required
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers,
+        params: { screened_payload_reviewed: true },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "screened_payload_review_required", response.parsed_body["code"]
+      assert_equal 0, @stub_client.call_count
+
+      # Stale/mismatched digest -> 422 screened_payload_changed
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers,
+        params: { screened_payload_reviewed: true, screened_payload_digest: "f" * 64 },
+        as: :json
+      assert_response :unprocessable_entity
+      assert_equal "screened_payload_changed", response.parsed_body["code"]
+      assert_equal 0, @stub_client.call_count
     end
   end
 
   test "create generates suggestion with zero notifications, show reloads with 0 calls, detects staleness, and hides expired/suppressed/excluded" do
     as_user(@instructor, school: @csg) do
+      digest = fetch_preview_digest(@submission)
+
       assert_no_difference -> { SubmissionGradeNotificationIntent.count } do
         assert_no_enqueued_jobs(only: SubmissionNotificationJob) do
-          post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion", headers: @headers, as: :json
+          post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+            headers: @headers,
+            params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+            as: :json
         end
       end
       assert_response :ok
@@ -255,6 +297,9 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
       assert_equal "ready", created["status"]
       assert_equal "B", created.dig("suggestion", "recommended_grade")
       assert_equal "Strong explanation of GET and POST.", created.dig("suggestion", "draft_feedback")
+      created.dig("suggestion", "criterion_ratings").each do |rating|
+        assert_not rating.key?("rationale"), "API criterion_ratings must not expose unverified rationale"
+      end
       assert_equal 1, @stub_client.call_count
       assert_nil @submission.reload.grade
 
@@ -264,6 +309,9 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
       shown = response.parsed_body["suggestion"]
       assert_equal created.dig("suggestion", "id"), shown["id"]
       assert_equal false, shown["stale"]
+      shown["criterion_ratings"].each do |rating|
+        assert_not rating.key?("rationale")
+      end
       assert_equal 1, @stub_client.call_count
 
       # Changing grading scale surfaces stale: true on GET show (0 provider calls).
@@ -307,12 +355,40 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "dismiss marks suggestion dismissed and records minimized decision event" do
+  test "dismiss marks suggestion dismissed, is idempotent on repeat, and rejects pending/failed suggestions" do
     as_user(@instructor, school: @csg) do
-      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion", headers: @headers, as: :json
+      digest = fetch_preview_digest(@submission)
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers,
+        params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+        as: :json
       assert_response :ok
       suggestion_id = response.parsed_body.dig("suggestion", "id")
 
+      # Pending suggestion -> 409 Conflict, 0 events created.
+      suggestion = AiGradingSuggestion.find(suggestion_id)
+      suggestion.update!(status: "pending")
+      assert_no_difference -> { AiGradingDecisionEvent.count } do
+        post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion/dismiss",
+          headers: @headers,
+          params: { suggestion_id: suggestion_id },
+          as: :json
+      end
+      assert_response :conflict
+      assert_equal "suggestion_pending", response.parsed_body["code"]
+
+      # Failed suggestion -> 422 Unprocessable Entity, 0 events created.
+      suggestion.update!(status: "failed")
+      assert_no_difference -> { AiGradingDecisionEvent.count } do
+        post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion/dismiss",
+          headers: @headers,
+          params: { suggestion_id: suggestion_id },
+          as: :json
+      end
+      assert_response :unprocessable_entity
+
+      # Ready suggestion -> 200 OK, 1 decision event created.
+      suggestion.update!(status: "ready")
       assert_difference -> { AiGradingDecisionEvent.count }, 1 do
         post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion/dismiss",
           headers: @headers,
@@ -321,6 +397,7 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
       end
       assert_response :ok
       assert_equal "dismissed", response.parsed_body.dig("suggestion", "status")
+      first_event_id = response.parsed_body.dig("decision_event", "id")
 
       event = AiGradingDecisionEvent.order(:id).last
       assert_equal "dismissed", event.grade_disposition
@@ -328,12 +405,27 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
       assert_equal suggestion_id, event.ai_grading_suggestion_id
       assert_not_includes event.metadata.to_json, "Juan Benavente"
       assert_not_includes event.metadata.to_json, "GET reads resources"
+
+      # Repeat dismiss on already-dismissed suggestion -> idempotent 200 with existing event, 0 duplicates!
+      assert_no_difference -> { AiGradingDecisionEvent.count } do
+        post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion/dismiss",
+          headers: @headers,
+          params: { suggestion_id: suggestion_id },
+          as: :json
+      end
+      assert_response :ok
+      assert_equal "dismissed", response.parsed_body.dig("suggestion", "status")
+      assert_equal first_event_id, response.parsed_body.dig("decision_event", "id")
     end
   end
 
   test "SubmissionsController#grade keeps non-attributed grading intact, records separate grade/feedback attribution atomically, and rejects stale/expired/blocked adoption without dropping manual grades" do
     as_user(@instructor, school: @csg) do
-      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion", headers: @headers, as: :json
+      digest = fetch_preview_digest(@submission)
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers,
+        params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+        as: :json
       assert_response :ok
       suggestion = AiGradingSuggestion.find(response.parsed_body.dig("suggestion", "id"))
 
@@ -518,7 +610,11 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
 
   test "minimized staff grading audit endpoint returns non-PII metadata only and enforces school boundary and admin auth" do
     as_user(@instructor, school: @csg) do
-      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion", headers: @headers, as: :json
+      digest = fetch_preview_digest(@submission)
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers,
+        params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+        as: :json
       assert_response :ok
       suggestion_id = response.parsed_body.dig("suggestion", "id")
 
@@ -643,19 +739,31 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
     Ai::Grading::SuggestionGenerator.client_factory = -> { repo_stub }
 
     as_user(@instructor, school: @csg) do
+      preview_digest = fetch_preview_digest(repo_submission, attested_excerpt: excerpt)
+
       # Unconfirmed excerpt -> 422, 0 calls.
       post "/api/v1/submissions/#{repo_submission.id}/ai_grading_suggestion",
         headers: @headers,
-        params: { attested_excerpt: excerpt, attested_excerpt_confirmed: false },
+        params: {
+          attested_excerpt: excerpt,
+          attested_excerpt_confirmed: false,
+          screened_payload_reviewed: true,
+          screened_payload_digest: preview_digest
+        },
         as: :json
       assert_response :unprocessable_entity
       assert_equal "excerpt_attestation_required", response.parsed_body["code"]
       assert_equal 0, repo_stub.call_count
 
-      # Confirmed excerpt -> 200 ready with grade B, 1 call.
+      # Confirmed excerpt + matching digest -> 200 ready with grade B, 1 call.
       post "/api/v1/submissions/#{repo_submission.id}/ai_grading_suggestion",
         headers: @headers,
-        params: { attested_excerpt: excerpt, attested_excerpt_confirmed: true },
+        params: {
+          attested_excerpt: excerpt,
+          attested_excerpt_confirmed: true,
+          screened_payload_reviewed: true,
+          screened_payload_digest: preview_digest
+        },
         as: :json
       assert_response :ok
       assert_equal "ready", response.parsed_body["status"]
@@ -664,7 +772,225 @@ class AiGradingSuggestionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "B2 filter_parameters includes attested_excerpt and ai_grading_attribution and filters their values" do
+    filter_params = Rails.application.config.filter_parameters
+    assert filter_params.any? { |entry| entry == :attested_excerpt || (entry.is_a?(Regexp) && entry.match?("attested_excerpt")) },
+      "Expected Rails.application.config.filter_parameters to include :attested_excerpt"
+    assert filter_params.any? { |entry| entry == :ai_grading_attribution || (entry.is_a?(Regexp) && entry.match?("ai_grading_attribution")) },
+      "Expected Rails.application.config.filter_parameters to include :ai_grading_attribution"
+
+    parameter_filter = ActiveSupport::ParameterFilter.new(filter_params)
+    filtered = parameter_filter.filter(
+      "attested_excerpt" => "def secret_student_code; end",
+      "ai_grading_attribution" => { "suggestion_id" => 42, "grade_disposition" => "adopted" },
+      "screened_payload_reviewed" => true
+    )
+    assert_equal "[FILTERED]", filtered["attested_excerpt"]
+    assert_equal "[FILTERED]", filtered["ai_grading_attribution"]
+    assert_equal true, filtered["screened_payload_reviewed"]
+  end
+
+  test "S4 DecisionAttributor server-verifies grade_disposition, feedback_disposition, and creditable statuses without dropping manual grades" do
+    as_user(@instructor, school: @csg) do
+      digest = fetch_preview_digest(@submission)
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers,
+        params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+        as: :json
+      assert_response :ok
+      suggestion = AiGradingSuggestion.find(response.parsed_body.dig("suggestion", "id"))
+      assert_equal "B", suggestion.recommended_grade
+
+      # 1. grade_disposition: "adopted" when saved_grade != recommended_grade -> rejected!
+      assert_no_difference -> { AiGradingDecisionEvent.count } do
+        patch "/api/v1/submissions/#{@submission.id}/grade",
+          headers: @headers,
+          params: grade_payload(grade: "A", suggestion_id: suggestion.id, grade_disposition: "adopted", feedback_disposition: "unused"),
+          as: :json
+      end
+      assert_response :ok
+      assert_equal "A", @submission.reload.grade
+      assert_equal "rejected", response.headers["X-AI-Grading-Attribution"]
+      assert_equal "grade_disposition_mismatch", response.headers["X-AI-Grading-Attribution-Reason"]
+
+      # 2. grade_disposition: "overridden" when saved_grade == recommended_grade -> rejected!
+      assert_no_difference -> { AiGradingDecisionEvent.count } do
+        patch "/api/v1/submissions/#{@submission.id}/grade",
+          headers: @headers,
+          params: grade_payload(grade: "B", suggestion_id: suggestion.id, grade_disposition: "overridden", feedback_disposition: "unused"),
+          as: :json
+      end
+      assert_response :ok
+      assert_equal "rejected", response.headers["X-AI-Grading-Attribution"]
+      assert_equal "grade_disposition_mismatch", response.headers["X-AI-Grading-Attribution-Reason"]
+
+      # 3. Valid grade_disposition: "overridden" when saved_grade != recommended_grade -> recorded!
+      assert_difference -> { AiGradingDecisionEvent.count }, 1 do
+        patch "/api/v1/submissions/#{@submission.id}/grade",
+          headers: @headers,
+          params: grade_payload(grade: "A", suggestion_id: suggestion.id, grade_disposition: "overridden", feedback_disposition: "unused"),
+          as: :json
+      end
+      assert_response :ok
+      assert_equal "recorded", response.headers["X-AI-Grading-Attribution"]
+
+      # 4. feedback_disposition in %w[adopted edited] when draft_feedback is blank -> rejected!
+      suggestion.update!(draft_feedback: nil)
+      %w[adopted edited].each do |disp|
+        assert_no_difference -> { AiGradingDecisionEvent.count } do
+          patch "/api/v1/submissions/#{@submission.id}/grade",
+            headers: @headers,
+            params: grade_payload(grade: "B", suggestion_id: suggestion.id, grade_disposition: "adopted", feedback_disposition: disp),
+            as: :json
+        end
+        assert_response :ok
+        assert_equal "rejected", response.headers["X-AI-Grading-Attribution"]
+        assert_equal "no_draft_feedback", response.headers["X-AI-Grading-Attribution-Reason"]
+      end
+      suggestion.update!(draft_feedback: "Strong explanation of GET and POST.")
+
+      # 5. grade_disposition: "overridden" when recommended_grade is blank (insufficient_evidence) -> rejected!
+      suggestion.update!(status: "insufficient_evidence", recommended_grade: nil)
+      assert_no_difference -> { AiGradingDecisionEvent.count } do
+        patch "/api/v1/submissions/#{@submission.id}/grade",
+          headers: @headers,
+          params: grade_payload(grade: "B", suggestion_id: suggestion.id, grade_disposition: "overridden", feedback_disposition: "unused"),
+          as: :json
+      end
+      assert_response :ok
+      assert_equal "rejected", response.headers["X-AI-Grading-Attribution"]
+      assert_equal "no_recommended_grade", response.headers["X-AI-Grading-Attribution-Reason"]
+
+      # 5b. insufficient_evidence WITH draft_feedback present + grade_disposition: "unused" + feedback_disposition: "edited" -> recorded!
+      assert_difference -> { AiGradingDecisionEvent.count }, 1 do
+        patch "/api/v1/submissions/#{@submission.id}/grade",
+          headers: @headers,
+          params: grade_payload(grade: "B", suggestion_id: suggestion.id, grade_disposition: "unused", feedback_disposition: "edited"),
+          as: :json
+      end
+      assert_response :ok
+      assert_equal "recorded", response.headers["X-AI-Grading-Attribution"]
+
+      # 6. Crediting adopted/edited on non-creditable statuses (failed, interrupted, pending, dismissed) -> rejected!
+      suggestion.update!(recommended_grade: "B", draft_feedback: "Strong explanation of GET and POST.")
+      %w[failed interrupted pending dismissed].each do |non_creditable_status|
+        suggestion.update!(status: non_creditable_status)
+        assert_no_difference -> { AiGradingDecisionEvent.count } do
+          patch "/api/v1/submissions/#{@submission.id}/grade",
+            headers: @headers,
+            params: grade_payload(grade: "B", suggestion_id: suggestion.id, grade_disposition: "adopted", feedback_disposition: "edited"),
+            as: :json
+        end
+        assert_response :ok
+        assert_equal "rejected", response.headers["X-AI-Grading-Attribution"], "Expected rejected for status #{non_creditable_status}"
+        assert_equal "suggestion_not_creditable", response.headers["X-AI-Grading-Attribution-Reason"]
+      end
+    end
+  end
+
+  test "S5 429 JSON response includes code, school-local resets_at, and throttle_scope and CORS exposes AI grading headers" do
+    as_user(@instructor, school: @csg) do
+      digest = fetch_preview_digest(@submission)
+
+      # Budget exceeded -> 429 JSON body includes code and school-local resets_at.
+      @budget.update!(monthly_limit_microdollars: 1_000)
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers.merge("Origin" => "http://localhost:5173"),
+        params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+        as: :json
+      assert_response :too_many_requests
+      body = response.parsed_body
+      assert_equal "budget_exceeded", body["code"]
+      assert body["resets_at"].present?
+      assert_equal response.headers["X-AI-Grading-Reset-At"], body["resets_at"]
+      assert_equal "budget_exceeded", response.headers["X-AI-Grading-Reason"]
+      assert body["retry_after"].to_i >= 1
+
+      exposed = response.headers["Access-Control-Expose-Headers"].to_s
+      %w[
+        X-AI-Grading-Reason
+        X-AI-Grading-Reset-At
+        X-AI-Grading-Throttle-Scope
+        X-AI-Grading-Attribution
+        X-AI-Grading-Attribution-Reason
+      ].each do |header_name|
+        assert_includes exposed, header_name
+      end
+
+      # Rate limited (attempt_dispatch) -> 429 JSON body includes code, resets_at, and throttle_scope.
+      @budget.update!(monthly_limit_microdollars: 25_000_000)
+      timeout_stub = StubClient.new do
+        Ai::AnthropicClient::Response.new(
+          status: :error,
+          error_code: :timeout,
+          http_status: nil,
+          provider_request_id: nil,
+          model_id: Ai::AnthropicClient::MODEL_ID,
+          content_text: nil,
+          usage: nil,
+          ambiguous: true,
+          estimated_input_tokens: 400,
+          serialized_bytesize: 1200,
+          prompt_version: Ai::Grading::PromptBuilder::PROMPT_VERSION,
+          teaching_guide_version: Ai::Grading::PromptBuilder::CSG_TEACHING_GUIDE_VERSION
+        )
+      end
+      Ai::Grading::SuggestionGenerator.client_factory = -> { timeout_stub }
+
+      3.times do
+        post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+          headers: @headers,
+          params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+          as: :json
+        assert_response :service_unavailable
+      end
+
+      post "/api/v1/submissions/#{@submission.id}/ai_grading_suggestion",
+        headers: @headers,
+        params: { screened_payload_reviewed: true, screened_payload_digest: digest },
+        as: :json
+      assert_response :too_many_requests
+      rl_body = response.parsed_body
+      assert_equal "rate_limited", rl_body["code"]
+      assert_equal "attempt_dispatch", rl_body["throttle_scope"]
+      assert rl_body["resets_at"].present?
+      assert_equal "attempt_dispatch", response.headers["X-AI-Grading-Throttle-Scope"]
+    end
+  end
+
   private
+
+  def fetch_preview_digest(submission, attested_excerpt: nil)
+    payload = attested_excerpt ? { attested_excerpt: attested_excerpt } : {}
+    post "/api/v1/submissions/#{submission.id}/ai_grading_suggestion/preview",
+      headers: @headers,
+      params: payload,
+      as: :json
+    assert_response :ok
+    response.parsed_body.fetch("screened_payload_digest")
+  end
+
+  def grade_payload(grade:, suggestion_id:, grade_disposition:, feedback_disposition:)
+    ratings = case grade
+    when "A" then [ "exceeds", "exceeds" ]
+    when "B" then [ "exceeds", "meets" ]
+    else [ "meets", "developing" ]
+    end
+    {
+      grade: grade,
+      feedback: "Instructor feedback for grade #{grade}.",
+      base_submission_updated_at: @submission.reload.updated_at.iso8601(6),
+      criterion_results: [
+        { rubric_criterion_id: @crit_one.id, rating: ratings[0], feedback: "Note 1" },
+        { rubric_criterion_id: @crit_two.id, rating: ratings[1], feedback: "Note 2" }
+      ],
+      ai_grading_attribution: {
+        suggestion_id: suggestion_id,
+        grade_disposition: grade_disposition,
+        feedback_disposition: feedback_disposition
+      }
+    }
+  end
 
   def as_user(user, school:, &block)
     original = ClerkAuth.method(:verify)
