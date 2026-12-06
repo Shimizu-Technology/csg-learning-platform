@@ -53,16 +53,35 @@ export function AiFeatureDisclosureSection({ disclosures: providedDisclosures, h
   }, [providedDisclosures, query.ready, query.authenticated, query.schoolSlug, query.hostname])
 
   const disclosures = providedDisclosures ?? fetchedDisclosures
+
+  useEffect(() => {
+    if (disclosures.length === 0 || typeof window === 'undefined') return
+    const hash = window.location.hash.replace(/^#/, '')
+    if (!hash) return
+    const matchesSection = hash === 'ai-feature-disclosures'
+    const matchesFeature = disclosures.some((disclosure) => `ai-disclosure-${disclosure.feature_key}` === hash)
+    if (!matchesSection && !matchesFeature) return
+    const target = document.getElementById(hash)
+    if (!target || typeof target.scrollIntoView !== 'function') return
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+  }, [disclosures])
+
   if (disclosures.length === 0) return null
 
   return (
-    <section aria-labelledby="ai-feature-disclosures-heading">
+    <section
+      id="ai-feature-disclosures"
+      aria-labelledby="ai-feature-disclosures-heading"
+      className="scroll-mt-24"
+    >
       <h2 id="ai-feature-disclosures-heading">AI-assisted features</h2>
       <div className="not-prose mt-4 space-y-4">
         {disclosures.map((disclosure) => (
           <div
             key={`${disclosure.school_slug}:${disclosure.feature_key}`}
-            className="rounded-md border border-brand-line bg-surface-raised p-5 text-sm leading-6 text-ink"
+            id={`ai-disclosure-${disclosure.feature_key}`}
+            className="scroll-mt-24 rounded-md border border-brand-line bg-surface-raised p-5 text-sm leading-6 text-ink"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-base font-bold tracking-tight text-ink">

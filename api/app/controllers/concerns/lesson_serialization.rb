@@ -58,6 +58,14 @@ module LessonSerialization
 
     feature_cohort = active_enrollment&.cohort || (student_preview ? preview_cohort : nil)
     feature_school = context ? FeatureSwitches.for_setting(current_school_setting) : nil
+    if feature_cohort && context
+      school = School.find_by(id: context.school_id)
+      json[:ai_grading_notice_active] = Ai::LearnerNotices.grading_notice_active?(
+        school: school,
+        cohort: feature_cohort,
+        school_features: feature_school
+      )
+    end
     json[:requires_submission] = lesson.effective_requires_submission(requires_github: requires_github, feature_cohort: feature_cohort)
     json[:submission_type] = lesson.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
 

@@ -51,6 +51,8 @@ export interface ContentBlockRendererProps {
   submissionsLocked?: boolean
   submissionsCloseAt?: string | null
   submissionWeekNumber?: number
+  /** Derived server flag: true only when the learner's school+cohort have active approved AI grading assistance. */
+  aiGradingNoticeActive?: boolean
   analyticsContext?: { moduleId: number; lessonId: number }
   /** The lesson this block renders in; Hafa Code starter links return here. */
   lessonReturn?: LessonReturn
