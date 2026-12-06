@@ -92,6 +92,17 @@ class User < ApplicationRecord
   has_many :owned_recovery_plans, class_name: "RecoveryPlan", foreign_key: :owner_id, dependent: :restrict_with_exception
   has_many :created_recovery_plans, class_name: "RecoveryPlan", foreign_key: :created_by_id, dependent: :restrict_with_exception
   has_many :recovery_plan_check_ins, foreign_key: :author_id, dependent: :restrict_with_exception
+  has_many :approved_ai_feature_approvals, class_name: "AiFeatureApproval", foreign_key: :approved_by_user_id, dependent: :nullify
+  has_many :revoked_ai_feature_approvals, class_name: "AiFeatureApproval", foreign_key: :revoked_by_user_id, dependent: :nullify
+  has_many :updated_ai_feature_budgets, class_name: "AiFeatureBudget", foreign_key: :updated_by_user_id, dependent: :nullify
+  has_many :requested_ai_dispatch_claims, class_name: "AiDispatchClaim", foreign_key: :requester_user_id, dependent: :nullify
+  has_many :subject_ai_dispatch_claims, class_name: "AiDispatchClaim", foreign_key: :subject_user_id, dependent: :nullify
+  has_many :reconciled_ai_dispatch_claims, class_name: "AiDispatchClaim", foreign_key: :reconciled_by_user_id, dependent: :nullify
+  has_many :ai_learner_exclusions, dependent: :delete_all
+  has_many :set_ai_learner_exclusions, class_name: "AiLearnerExclusion", foreign_key: :set_by_user_id, dependent: :nullify
+  has_many :cleared_ai_learner_exclusions, class_name: "AiLearnerExclusion", foreign_key: :cleared_by_user_id, dependent: :nullify
+  has_many :acted_ai_audit_events, class_name: "AiAuditEvent", foreign_key: :actor_user_id, dependent: :nullify
+  has_many :subject_ai_audit_events, class_name: "AiAuditEvent", foreign_key: :subject_user_id, dependent: :nullify
 
   validates :clerk_id, presence: true, uniqueness: true
   validates :email, presence: true, uniqueness: { case_sensitive: false }
@@ -229,6 +240,17 @@ class User < ApplicationRecord
   # owned, graded...) and make a pending invite archive instead of delete.
   HARD_DELETE_DISPOSABLE_REFERENCES = %w[
     agent_posting_tokens.user_id
+    ai_audit_events.actor_user_id
+    ai_audit_events.subject_user_id
+    ai_dispatch_claims.reconciled_by_user_id
+    ai_dispatch_claims.requester_user_id
+    ai_dispatch_claims.subject_user_id
+    ai_feature_approvals.approved_by_user_id
+    ai_feature_approvals.revoked_by_user_id
+    ai_feature_budgets.updated_by_user_id
+    ai_learner_exclusions.cleared_by_user_id
+    ai_learner_exclusions.set_by_user_id
+    ai_learner_exclusions.user_id
     auth_sessions.user_id
     cable_token_nonces.user_id
     channel_read_states.user_id

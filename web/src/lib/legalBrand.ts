@@ -44,3 +44,52 @@ export function publishedPolicyUrl(url?: string | null, origin = globalThis.loca
     return undefined
   }
 }
+
+const AI_FEATURE_LABELS: Record<string, string> = {
+  grading: 'AI grading assistant',
+  study_helper: 'AI study helper',
+}
+
+export function aiFeatureLabel(featureKey: string): string {
+  return AI_FEATURE_LABELS[featureKey] ?? 'AI-assisted feature'
+}
+
+export function formatDisclosureDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim())
+  if (!match) return isoDate
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const utcDate = new Date(Date.UTC(year, month - 1, day))
+  if (Number.isNaN(utcDate.getTime())) return isoDate
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(utcDate)
+}
+
+export function aiDisclosureQueryForViewer(
+  viewer: LegalViewer,
+  hostname = typeof window !== 'undefined' ? window.location.hostname : '',
+): { ready: boolean; authenticated: boolean; schoolSlug: string | null; hostname: string | null } {
+  if (viewer.isLoading) {
+    return { ready: false, authenticated: false, schoolSlug: null, hostname: null }
+  }
+  if (viewer.isSignedIn && viewer.user) {
+    return {
+      ready: true,
+      authenticated: true,
+      schoolSlug: viewer.schoolSlug ?? null,
+      hostname: null,
+    }
+  }
+  const normalizedHost = hostname.trim().toLowerCase()
+  return {
+    ready: true,
+    authenticated: false,
+    schoolSlug: null,
+    hostname: normalizedHost || null,
+  }
+}

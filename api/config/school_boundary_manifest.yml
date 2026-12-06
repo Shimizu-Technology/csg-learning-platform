@@ -97,6 +97,192 @@ api/v1/agent_posting_tokens#revoke:
   tests:
     - test/integration/school_communications_boundary_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_foundation/approvals#create:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + school-scoped AiFeatureApproval and AiAuditEvent"
+  routes:
+    - "POST /api/v1/ai_foundation/approvals(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_foundation/approvals#index:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiFeatureApproval)"
+  routes:
+    - "GET /api/v1/ai_foundation/approvals(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_foundation/approvals#revoke:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + locked school-scoped AiFeatureApproval revoke and switch disable"
+  routes:
+    - "POST /api/v1/ai_foundation/approvals/:id/revoke(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "revoke: current_school_context.scope(AiFeatureApproval).lock(\"FOR UPDATE\").find(params[:id])"
+      guard: "Locks the approval strictly inside current_school_context.scope(AiFeatureApproval) after verifying active school admin or platform owner access."
+api/v1/ai_foundation/audit_events#index:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiAuditEvent) minimized metadata"
+  routes:
+    - "GET /api/v1/ai_foundation/audit_events(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_foundation/budgets#index:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + current_school_context.scope(AiFeatureBudget)"
+  routes:
+    - "GET /api/v1/ai_foundation/budgets(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_foundation/budgets#update:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + locked school-scoped AiFeatureBudget upsert and audit"
+  routes:
+    - "PUT /api/v1/ai_foundation/budgets/:feature_key(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "update: current_school_context.scope(AiFeatureBudget).lock(\"FOR UPDATE\").find_by(feature_key: feature_key)"
+      guard: "Locks the budget strictly inside current_school_context.scope(AiFeatureBudget) after verifying PlatformOwner access and validating feature_key."
+api/v1/ai_foundation/exclusions#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + active school admin or can_teach_cohort? assigned instructor + school-scoped learner membership/enrollment check"
+  routes:
+    - "POST /api/v1/ai_foundation/exclusions(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "create: current_school_context.scope(AiLearnerExclusion).lock(\"FOR UPDATE\")\n              .find_by(feature_key: feature_key, user_id: target_user_id)"
+      guard: "Scopes exclusion lookup to current_school_context after verifying target learner membership/enrollment and school admin or can_teach_cohort? instructor permission."
+    - lookup: "resolve_optional_cohort_for_learner: current_school_context.cohorts.find(cohort_id)"
+      guard: "Resolves optional cohort_id strictly inside current_school_context.cohorts and verifies the learner is enrolled in it."
+    - lookup: "target_belongs_to_school?: current_school_context.memberships.where(user_id: target_user_id, state: %w[active pending])"
+      guard: "Verifies target learner holds an active or pending membership in the selected school."
+    - lookup: "instructor_can_teach_learner?: Enrollment.for_school(context: current_school_context)\n            .where(user_id: target_user_id)"
+      guard: "Checks enrolled cohorts strictly inside current_school_context via Enrollment.for_school before verifying can_teach_cohort?."
+    - lookup: "instructor_can_teach_learner?: current_school_context.cohorts.where(id: learner_cohort_ids)"
+      guard: "Loads only cohorts in current_school_context matching the learner's school-scoped enrollments before checking can_teach_cohort?."
+api/v1/ai_foundation/exclusions#destroy:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + current_school_context.scope(AiLearnerExclusion) + active school admin or can_teach_cohort? assigned instructor"
+  routes:
+    - "DELETE /api/v1/ai_foundation/exclusions/:id(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "destroy: current_school_context.scope(AiLearnerExclusion).find(params[:id])"
+      guard: "Finds the exclusion strictly inside current_school_context.scope(AiLearnerExclusion) before verifying school admin or can_teach_cohort? instructor access."
+    - lookup: "instructor_can_teach_learner?: Enrollment.for_school(context: current_school_context)\n            .where(user_id: target_user_id)"
+      guard: "Checks enrolled cohorts strictly inside current_school_context via Enrollment.for_school before verifying can_teach_cohort?."
+    - lookup: "instructor_can_teach_learner?: current_school_context.cohorts.where(id: learner_cohort_ids)"
+      guard: "Loads only cohorts in current_school_context matching the learner's school-scoped enrollments before checking can_teach_cohort?."
+api/v1/ai_foundation/exclusions#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + active school admin or assigned instructor filtered to learners in assigned cohorts"
+  routes:
+    - "GET /api/v1/ai_foundation/exclusions(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "index: scope.where(user_id: target_user_id)"
+      guard: "Filters optional user_id strictly inside current_school_context.scope(AiLearnerExclusion) and instructor_visible_learner_ids."
+api/v1/ai_foundation/operator_purges#create:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + Ai::OperatorPurger scoped to current_school_context.school_id"
+  routes:
+    - "POST /api/v1/ai_foundation/operator_purges(.:format)"
+  tests:
+    - test/integration/ai_foundation_operator_purge_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/ai_foundation/reconciliations#create:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + current_school_context.scope(AiDispatchClaim) + Ai::SpendLedger.reconcile!"
+  routes:
+    - "POST /api/v1/ai_foundation/reconciliations(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "find_scoped_claim: scope.find(claim_id)"
+      guard: "Finds claim_id strictly inside current_school_context.scope(AiDispatchClaim) after verifying PlatformOwner access."
+api/v1/ai_foundation/usage_summary#show:
+  observer: deny
+  scope: school_scoped
+  school_path: membership
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_school_admin_or_platform_owner! + school-scoped approvals, budgets, ledgers, and ambiguous hold counts"
+  routes:
+    - "GET /api/v1/ai_foundation/usage_summary(.:format)"
+  tests:
+    - test/integration/ai_foundation_api_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/announcements#create:
   observer: deny
   scope: school_scoped
@@ -3866,6 +4052,16 @@ api/v1/progress#update:
       guard: "Checks ContentRedirect strictly within current_school_context and the learner's active school_enrollments."
     - lookup: "scoped_recheck_content_block_write!: current_school_context.scope(ContentRedirect).where(\n      cohort_id: enrollment.cohort_id,\n      record_type: \"ContentBlock\",\n      old_id: content_block.id\n    )"
       guard: "Checks only the selected school's redirects for the locked enrollment after a lesson or assignment denial, and treats a redirect with a replacement block as a stale write."
+api/v1/public/ai_disclosures#index:
+  observer: deny
+  scope: public
+  school_path: membership
+  policy: "Public rate-limited read-only endpoint: optional verified Clerk session resolves active school context strictly via SchoolContext.resolve; signed-out visitors resolve CSG only on known CSG hosts and return [] on neutral/non-CSG hosts (arbitrary school_id params ignored)"
+  routes:
+    - "GET /api/v1/public/ai_disclosures(.:format)"
+  tests:
+    - test/integration/public_ai_disclosures_test.rb
+  reviewed_lookups: []
 api/v1/push_subscriptions#configuration:
   observer: deny
   scope: platform_global

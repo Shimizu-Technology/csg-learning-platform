@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_080000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -49,6 +49,192 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_080000) do
     t.index ["token_digest"], name: "index_agent_posting_tokens_on_token_digest", unique: true
     t.index ["user_id"], name: "index_agent_posting_tokens_on_user_id"
     t.check_constraint "scope::text = 'messages:write'::text", name: "agent_posting_tokens_scope_valid"
+  end
+
+  create_table "ai_audit_events", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.string "event_type", limit: 48, null: false
+    t.bigint "actor_user_id"
+    t.bigint "subject_user_id"
+    t.bigint "cohort_id"
+    t.jsonb "payload_meta", default: {}, null: false
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.index ["actor_user_id"], name: "idx_ai_audit_events_actor", where: "(actor_user_id IS NOT NULL)"
+    t.index ["cohort_id"], name: "idx_ai_audit_events_cohort", where: "(cohort_id IS NOT NULL)"
+    t.index ["expires_at"], name: "idx_ai_audit_events_expires_at"
+    t.index ["school_id", "feature_key", "created_at", "id"], name: "idx_ai_audit_events_school_feature_created"
+    t.index ["school_id", "feature_key", "event_type", "created_at"], name: "idx_ai_audit_events_school_feature_type"
+    t.index ["subject_user_id"], name: "idx_ai_audit_events_subject", where: "(subject_user_id IS NOT NULL)"
+    t.check_constraint "event_type::text = ANY (ARRAY['approval_recorded'::character varying, 'approval_revoked'::character varying, 'budget_updated'::character varying, 'budget_warning_emitted'::character varying, 'reconciliation_applied'::character varying, 'stale_claim_swept'::character varying, 'unbilled_dispatch_released'::character varying, 'cost_overrun'::character varying, 'exclusion_set'::character varying, 'exclusion_cleared'::character varying, 'operator_purge'::character varying, 'config_updated'::character varying, 'readiness_set'::character varying, 'readiness_cleared'::character varying, 'ladder_reset'::character varying, 'conversation_read'::character varying, 'review_marked'::character varying, 'worrying_alert_sent'::character varying, 'test_cohort_set'::character varying]::text[])", name: "chk_ai_audit_events_event_type"
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_audit_events_feature_key"
+  end
+
+  create_table "ai_dispatch_claims", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.uuid "turn_envelope_id", null: false
+    t.integer "allocation_index", limit: 2, default: 1, null: false
+    t.uuid "claim_token", null: false
+    t.string "billing_month", limit: 7, null: false
+    t.string "status", limit: 24, default: "reserved", null: false
+    t.bigint "requester_user_id"
+    t.bigint "subject_user_id"
+    t.bigint "cohort_id"
+    t.string "dedupe_key", limit: 255
+    t.datetime "dedupe_expires_at"
+    t.string "fingerprint", limit: 128
+    t.string "model_id", limit: 80, null: false
+    t.string "prompt_version", limit: 64, null: false
+    t.string "teaching_guide_version", limit: 64
+    t.string "price_schedule_version", limit: 64, null: false
+    t.bigint "reserved_microdollars", null: false
+    t.bigint "settled_microdollars"
+    t.integer "input_tokens"
+    t.integer "cache_write_tokens"
+    t.integer "cache_read_tokens"
+    t.integer "output_tokens"
+    t.string "provider_request_id", limit: 128
+    t.datetime "transmitted_at"
+    t.datetime "settled_at"
+    t.bigint "reconciled_by_user_id"
+    t.datetime "reconciled_at"
+    t.text "reconciliation_note"
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["claim_token"], name: "idx_ai_dispatch_claims_claim_token", unique: true
+    t.index ["cohort_id"], name: "idx_ai_dispatch_claims_cohort", where: "(cohort_id IS NOT NULL)"
+    t.index ["dedupe_expires_at"], name: "idx_ai_dispatch_claims_stale_sweep", where: "(((status)::text = ANY ((ARRAY['reserved'::character varying, 'dispatched'::character varying])::text[])) AND (dedupe_expires_at IS NOT NULL))"
+    t.index ["metadata_expires_at"], name: "idx_ai_dispatch_claims_metadata_expiry"
+    t.index ["reconciled_by_user_id"], name: "idx_ai_dispatch_claims_reconciled_by", where: "(reconciled_by_user_id IS NOT NULL)"
+    t.index ["requester_user_id"], name: "idx_ai_dispatch_claims_requester", where: "(requester_user_id IS NOT NULL)"
+    t.index ["school_id", "feature_key", "billing_month", "status"], name: "idx_ai_dispatch_claims_school_feature_month_status"
+    t.index ["school_id", "feature_key", "dedupe_key"], name: "idx_ai_dispatch_claims_active_dedupe", unique: true, where: "(((status)::text = ANY ((ARRAY['reserved'::character varying, 'dispatched'::character varying])::text[])) AND (dedupe_key IS NOT NULL))"
+    t.index ["subject_user_id"], name: "idx_ai_dispatch_claims_subject", where: "(subject_user_id IS NOT NULL)"
+    t.index ["turn_envelope_id", "allocation_index"], name: "idx_ai_dispatch_claims_envelope_allocation", unique: true
+    t.check_constraint "allocation_index = ANY (ARRAY[1, 2])", name: "chk_ai_dispatch_claims_allocation_index"
+    t.check_constraint "billing_month::text ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'::text", name: "chk_ai_dispatch_claims_billing_month"
+    t.check_constraint "cache_read_tokens IS NULL OR cache_read_tokens >= 0", name: "chk_ai_dispatch_claims_cache_read_tokens"
+    t.check_constraint "cache_write_tokens IS NULL OR cache_write_tokens >= 0", name: "chk_ai_dispatch_claims_cache_write_tokens"
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_dispatch_claims_feature_key"
+    t.check_constraint "input_tokens IS NULL OR input_tokens >= 0", name: "chk_ai_dispatch_claims_input_tokens"
+    t.check_constraint "output_tokens IS NULL OR output_tokens >= 0", name: "chk_ai_dispatch_claims_output_tokens"
+    t.check_constraint "reserved_microdollars >= 0", name: "chk_ai_dispatch_claims_reserved_non_negative"
+    t.check_constraint "settled_microdollars IS NULL OR settled_microdollars >= 0", name: "chk_ai_dispatch_claims_settled_non_negative"
+    t.check_constraint "status::text = ANY (ARRAY['reserved'::character varying, 'dispatched'::character varying, 'settled'::character varying, 'released_unsent'::character varying, 'ambiguous_hold'::character varying, 'reconciled'::character varying]::text[])", name: "chk_ai_dispatch_claims_status"
+  end
+
+  create_table "ai_feature_approvals", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.string "status", limit: 16, default: "active", null: false
+    t.string "approval_reference", limit: 160, null: false
+    t.text "permitted_use", null: false
+    t.string "policy_version", limit: 64, null: false
+    t.date "effective_on", null: false
+    t.datetime "provider_terms_verified_at"
+    t.text "disclosure_summary", null: false
+    t.bigint "approved_by_user_id"
+    t.bigint "revoked_by_user_id"
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["approved_by_user_id"], name: "idx_ai_feature_approvals_approved_by", where: "(approved_by_user_id IS NOT NULL)"
+    t.index ["revoked_by_user_id"], name: "idx_ai_feature_approvals_revoked_by", where: "(revoked_by_user_id IS NOT NULL)"
+    t.index ["school_id", "feature_key", "created_at"], name: "idx_ai_feature_approvals_history"
+    t.index ["school_id", "feature_key"], name: "idx_ai_feature_approvals_one_active", unique: true, where: "((status)::text = 'active'::text)"
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_feature_approvals_feature_key"
+    t.check_constraint "status::text = 'active'::text AND revoked_at IS NULL OR status::text = 'revoked'::text AND revoked_at IS NOT NULL", name: "chk_ai_feature_approvals_revoked_at"
+    t.check_constraint "status::text = ANY (ARRAY['active'::character varying, 'revoked'::character varying]::text[])", name: "chk_ai_feature_approvals_status"
+  end
+
+  create_table "ai_feature_budgets", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.bigint "monthly_limit_microdollars", null: false
+    t.integer "warning_threshold_bps", default: 8000, null: false
+    t.boolean "dispatch_paused", default: false, null: false
+    t.datetime "dispatch_paused_at"
+    t.string "dispatch_pause_reason"
+    t.bigint "updated_by_user_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "feature_key"], name: "idx_ai_feature_budgets_school_feature", unique: true
+    t.index ["updated_by_user_id"], name: "idx_ai_feature_budgets_updated_by", where: "(updated_by_user_id IS NOT NULL)"
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_feature_budgets_feature_key"
+    t.check_constraint "monthly_limit_microdollars >= 0", name: "chk_ai_feature_budgets_monthly_limit_non_negative"
+    t.check_constraint "warning_threshold_bps >= 0 AND warning_threshold_bps <= 10000", name: "chk_ai_feature_budgets_warning_threshold_bps"
+  end
+
+  create_table "ai_learner_exclusions", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.bigint "user_id", null: false
+    t.boolean "active", default: true, null: false
+    t.bigint "set_by_user_id"
+    t.bigint "cleared_by_user_id"
+    t.datetime "set_at", null: false
+    t.datetime "cleared_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["cleared_by_user_id"], name: "idx_ai_learner_exclusions_cleared_by", where: "(cleared_by_user_id IS NOT NULL)"
+    t.index ["school_id", "feature_key", "user_id"], name: "idx_ai_learner_exclusions_school_feature_user", unique: true
+    t.index ["set_by_user_id"], name: "idx_ai_learner_exclusions_set_by", where: "(set_by_user_id IS NOT NULL)"
+    t.index ["user_id"], name: "idx_ai_learner_exclusions_user_id"
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_learner_exclusions_feature_key"
+  end
+
+  create_table "ai_spend_ledgers", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.string "billing_month", limit: 7, null: false
+    t.bigint "settled_microdollars", default: 0, null: false
+    t.bigint "held_microdollars", default: 0, null: false
+    t.datetime "warning_emitted_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["school_id", "feature_key", "billing_month"], name: "idx_ai_spend_ledgers_school_feature_month", unique: true
+    t.check_constraint "billing_month::text ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'::text", name: "chk_ai_spend_ledgers_billing_month"
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_spend_ledgers_feature_key"
+    t.check_constraint "held_microdollars >= 0", name: "chk_ai_spend_ledgers_held_non_negative"
+    t.check_constraint "settled_microdollars >= 0", name: "chk_ai_spend_ledgers_settled_non_negative"
+  end
+
+  create_table "ai_throttle_buckets", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.string "scope_type", limit: 32, null: false
+    t.string "scope_key", limit: 160, null: false
+    t.string "window_key", limit: 64, null: false
+    t.integer "committed_count", default: 0, null: false
+    t.integer "held_count", default: 0, null: false
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["expires_at"], name: "idx_ai_throttle_buckets_expires_at"
+    t.index ["school_id", "feature_key", "scope_type", "scope_key", "window_key"], name: "idx_ai_throttle_buckets_identity", unique: true
+    t.check_constraint "committed_count >= 0", name: "chk_ai_throttle_buckets_committed_non_negative"
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_throttle_buckets_feature_key"
+    t.check_constraint "held_count >= 0", name: "chk_ai_throttle_buckets_held_non_negative"
+    t.check_constraint "scope_type::text = ANY (ARRAY['actor_minute'::character varying, 'actor_day'::character varying, 'school_minute'::character varying, 'attempt_dispatch'::character varying, 'actor_daily_quota'::character varying]::text[])", name: "chk_ai_throttle_buckets_scope_type"
+  end
+
+  create_table "ai_throttle_holds", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.string "feature_key", limit: 32, null: false
+    t.bigint "bucket_id", null: false
+    t.uuid "hold_token", null: false
+    t.string "status", limit: 16, default: "held", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["bucket_id", "status", "expires_at"], name: "idx_ai_throttle_holds_bucket_status_expiry"
+    t.index ["expires_at"], name: "idx_ai_throttle_holds_active_expiry", where: "((status)::text = 'held'::text)"
+    t.index ["hold_token"], name: "idx_ai_throttle_holds_hold_token", unique: true
+    t.check_constraint "feature_key::text = ANY (ARRAY['grading'::character varying, 'study_helper'::character varying]::text[])", name: "chk_ai_throttle_holds_feature_key"
+    t.check_constraint "status::text = ANY (ARRAY['held'::character varying, 'committed'::character varying, 'released'::character varying]::text[])", name: "chk_ai_throttle_holds_status"
   end
 
   create_table "announcements", force: :cascade do |t|
@@ -2683,6 +2869,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_080000) do
   add_foreign_key "agent_posting_tokens", "school_memberships", column: ["school_id", "user_id"], primary_key: ["school_id", "user_id"], name: "fk_agent_posting_tokens_user_membership", validate: false
   add_foreign_key "agent_posting_tokens", "schools", name: "fk_agent_posting_tokens_school", validate: false
   add_foreign_key "agent_posting_tokens", "users"
+  add_foreign_key "ai_audit_events", "cohorts", name: "fk_ai_audit_events_cohort", on_delete: :nullify
+  add_foreign_key "ai_audit_events", "schools", name: "fk_ai_audit_events_school"
+  add_foreign_key "ai_audit_events", "users", column: "actor_user_id", name: "fk_ai_audit_events_actor", on_delete: :nullify
+  add_foreign_key "ai_audit_events", "users", column: "subject_user_id", name: "fk_ai_audit_events_subject", on_delete: :nullify
+  add_foreign_key "ai_dispatch_claims", "cohorts", name: "fk_ai_dispatch_claims_cohort", on_delete: :nullify
+  add_foreign_key "ai_dispatch_claims", "schools", name: "fk_ai_dispatch_claims_school"
+  add_foreign_key "ai_dispatch_claims", "users", column: "reconciled_by_user_id", name: "fk_ai_dispatch_claims_reconciled_by", on_delete: :nullify
+  add_foreign_key "ai_dispatch_claims", "users", column: "requester_user_id", name: "fk_ai_dispatch_claims_requester", on_delete: :nullify
+  add_foreign_key "ai_dispatch_claims", "users", column: "subject_user_id", name: "fk_ai_dispatch_claims_subject", on_delete: :nullify
+  add_foreign_key "ai_feature_approvals", "schools", name: "fk_ai_feature_approvals_school"
+  add_foreign_key "ai_feature_approvals", "users", column: "approved_by_user_id", name: "fk_ai_feature_approvals_approved_by", on_delete: :nullify
+  add_foreign_key "ai_feature_approvals", "users", column: "revoked_by_user_id", name: "fk_ai_feature_approvals_revoked_by", on_delete: :nullify
+  add_foreign_key "ai_feature_budgets", "schools", name: "fk_ai_feature_budgets_school"
+  add_foreign_key "ai_feature_budgets", "users", column: "updated_by_user_id", name: "fk_ai_feature_budgets_updated_by", on_delete: :nullify
+  add_foreign_key "ai_learner_exclusions", "schools", name: "fk_ai_learner_exclusions_school"
+  add_foreign_key "ai_learner_exclusions", "users", column: "cleared_by_user_id", name: "fk_ai_learner_exclusions_cleared_by", on_delete: :nullify
+  add_foreign_key "ai_learner_exclusions", "users", column: "set_by_user_id", name: "fk_ai_learner_exclusions_set_by", on_delete: :nullify
+  add_foreign_key "ai_learner_exclusions", "users", name: "fk_ai_learner_exclusions_user", on_delete: :cascade
+  add_foreign_key "ai_spend_ledgers", "schools", name: "fk_ai_spend_ledgers_school"
+  add_foreign_key "ai_throttle_buckets", "schools", name: "fk_ai_throttle_buckets_school"
+  add_foreign_key "ai_throttle_holds", "ai_throttle_buckets", column: "bucket_id", name: "fk_ai_throttle_holds_bucket", on_delete: :cascade
+  add_foreign_key "ai_throttle_holds", "schools", name: "fk_ai_throttle_holds_school"
   add_foreign_key "announcements", "cohorts"
   add_foreign_key "announcements", "school_memberships", column: ["school_id", "author_id"], primary_key: ["school_id", "user_id"], name: "fk_announcements_author_membership", validate: false
   add_foreign_key "announcements", "schools", name: "fk_announcements_school", validate: false

@@ -1,6 +1,9 @@
 module Api
   module V1
     class FeatureSettingsController < ApplicationController
+      class RolloutRestricted < StandardError; end
+      private_constant :RolloutRestricted
+
       self.school_access = :required
 
       before_action :authenticate_user!
@@ -46,7 +49,7 @@ module Api
         if !context && features.key?("class_templates")
           raise ArgumentError, "Class templates can only be configured for an active school"
         end
-        if owner_enable_restricted?(features, context) && !PlatformOwner.granted_to?(current_user)
+        if owner_enable_restricted?(features, context, current_school_features: scoped_school_features) && !PlatformOwner.granted_to?(current_user)
           return render_forbidden("Not available for schools yet.", code: "feature_rollout_restricted")
         end
         FeatureSwitches.validate!(features)
@@ -64,21 +67,31 @@ module Api
           raise ArgumentError, "Attendance settings must be scalar values"
         end
         AttendanceSettings.validate!(attendance)
+        ai_switch_requested = features.keys.intersect?(Ai::Features::SWITCH_KEYS.values)
         result = SchoolSetting.transaction do
-          School.lock("FOR NO KEY UPDATE").find(context.school_id) if context && !cohort && cohort_email_requested
+          School.lock("FOR NO KEY UPDATE").find(context.school_id) if context && !cohort && (cohort_email_requested || ai_switch_requested)
           record = cohort || SchoolSetting.find_or_create_for_context!(context)
           record.with_lock(cohort_email_requested ? "FOR NO KEY UPDATE" : "FOR UPDATE") do
             school = cohort ? settings_for_payload : record
             before = payload(school)
+            if !cohort && owner_enable_restricted?(features, context, current_school_features: before[:features]) &&
+                !PlatformOwner.granted_to?(current_user)
+              raise RolloutRestricted
+            end
             if cohort && features["voice_dictation"] == true && !before[:defaults]["voice_dictation"]
               raise ArgumentError, "Turn on voice dictation for the school before enabling it for a class."
+            end
+            if cohort
+              validate_ai_cohort_opt_in!(features, before: before, context: context)
+            else
+              validate_ai_school_enable!(features, before: before, context: context)
             end
             record.review_response_time = params[:review_response_time].presence if params.key?(:review_response_time)
             if cohort
               settings = cohort.settings.to_h.merge(attendance)
               if params.key?(:features)
                 previous = settings["features"].to_h
-                retained = current_school_context&.instructor? ? previous : previous.slice("voice_dictation")
+                retained = current_school_context&.instructor? ? previous : previous.slice("voice_dictation", *Ai::Features::SWITCH_KEYS.values)
                 settings["features"] = retained.merge(features).compact
               end
               cohort.update!(settings: settings)
@@ -108,6 +121,10 @@ module Api
           end
         end
         render json: result
+      rescue RolloutRestricted
+        render_forbidden("Not available for schools yet.", code: "feature_rollout_restricted")
+      rescue Ai::CohortOptInGate::RejectedError => e
+        render json: { error: e.message, reasons: e.reasons, blocks: e.blocks }, status: :unprocessable_entity
       rescue ArgumentError, ActiveRecord::RecordInvalid => e
         render json: { error: e.message }, status: :unprocessable_entity
       end
@@ -131,10 +148,46 @@ module Api
         require_admin!
       end
 
-      def owner_enable_restricted?(features, context)
-        keys = FeatureSwitches::OWNER_ENABLE_ONLY
-        keys -= [ "voice_dictation" ] if cohort || context&.school_id == School::CSG_ID
-        keys.any? { |key| features[key] == true }
+      def owner_enable_restricted?(features, context, current_school_features: scoped_school_features)
+        ai_keys = Ai::Features::SWITCH_KEYS.values
+        non_ai_keys = FeatureSwitches::OWNER_ENABLE_ONLY - ai_keys
+        non_ai_keys -= [ "voice_dictation" ] if cohort || context&.school_id == School::CSG_ID
+        return true if non_ai_keys.any? { |key| features[key] == true }
+        return false if cohort
+
+        ai_keys.any? { |key| features[key] == true && current_school_features[key] != true }
+      end
+
+      def validate_ai_school_enable!(features, before:, context:)
+        Ai::Features::SWITCH_KEYS.each do |feature_key, switch_key|
+          next unless features[switch_key] == true && before[:features][switch_key] != true
+
+          unless context
+            raise ArgumentError, "AI features require an active school context."
+          end
+          unless AiFeatureApproval.for_school_feature(context.school_id, feature_key).active.exists?
+            raise ArgumentError, "An active approval for #{feature_key} is required before enabling #{switch_key} for this school."
+          end
+        end
+      end
+
+      def validate_ai_cohort_opt_in!(features, before:, context:)
+        Ai::Features::SWITCH_KEYS.each do |feature_key, switch_key|
+          next unless features[switch_key] == true && before[:overrides][switch_key] != true
+
+          unless context
+            raise ArgumentError, "AI features require an active school context."
+          end
+          unless before[:defaults][switch_key] == true
+            raise ArgumentError, "Turn on #{switch_key} for the school before opting a cohort in."
+          end
+          Ai::CohortOptInGate.validate!(
+            feature_key: feature_key,
+            cohort: cohort,
+            school_id: context.school_id,
+            actor: current_user
+          )
+        end
       end
 
       def audit_scope(context)

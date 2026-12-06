@@ -11359,6 +11359,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/ai_disclosures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List school-scoped public AI feature disclosures for the privacy notice */
+        get: operations["listPublicAiDisclosures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -13617,6 +13634,12 @@ export interface components {
              * @description Optional ISO-8601 timestamp when scheduled maintenance is expected to end.
              */
             ends_at?: string | null;
+            /** @description Included when a cohort opt-in precondition rejects an update. */
+            reasons?: string[];
+            /** @description Included when a cohort opt-in precondition returns structured blocking items. */
+            blocks?: {
+                [key: string]: unknown;
+            }[];
         };
         ApiValidationError: {
             errors: string[];
@@ -19141,6 +19164,20 @@ export interface components {
             reconciled_prior_outcome?: boolean;
             acknowledge_duplicate_risk?: boolean;
         };
+        AiPublicDisclosure: {
+            /** @enum {string} */
+            feature_key: "grading" | "study_helper";
+            /** @enum {string} */
+            status: "active" | "retired";
+            policy_version: string;
+            /** Format: date */
+            effective_on: string;
+            disclosure_summary: string;
+            school_slug: string;
+        };
+        AiPublicDisclosuresResponse: {
+            disclosures: components["schemas"]["AiPublicDisclosure"][];
+        };
     };
     responses: {
         /** @description ApiError */
@@ -20689,6 +20726,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OptionalExtrasResponse"];
+                };
+            };
+        };
+    };
+    listPublicAiDisclosures: {
+        parameters: {
+            query?: {
+                /** @description Optional known public hostname when calling the API directly without an Origin header. */
+                host?: string;
+            };
+            header?: {
+                /** @description Optional school selector for authenticated multi-school callers. */
+                "X-School-Slug"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description School-scoped AI feature disclosures (empty array when none are approved or retained) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiPublicDisclosuresResponse"];
                 };
             };
         };

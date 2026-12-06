@@ -125,7 +125,11 @@ import type {
   LearningSkipDatesIndexResponse,
   LearningSkipDatesPreviewResponse,
   LearningSkipDatesApplyResponse,
+  AiPublicDisclosure,
+  AiPublicDisclosuresResponse,
 } from '../types/api';
+
+export type { AiPublicDisclosure, AiPublicDisclosuresResponse };
 
 export interface GradingQueueParams {
   cohort_id?: number | null
@@ -901,6 +905,24 @@ export const api = {
     fetchApi<{ url: string }>('/api/v1/course_checkouts', { method: 'POST', body: JSON.stringify({ cohort_id: cohortId }) }),
   getMaintenanceStatus: () =>
     fetchApi<components['schemas']['MaintenanceStatusResponse']>('/api/v1/maintenance', { cache: 'no-store' }, false),
+  getPublicAiDisclosures: (options?: {
+    authenticated?: boolean;
+    schoolSlug?: string | null;
+    hostname?: string | null;
+    signal?: AbortSignal;
+  }) => {
+    const authenticated = Boolean(options?.authenticated);
+    const hostname = options?.hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '');
+    const qs = !authenticated && hostname ? `?host=${encodeURIComponent(hostname)}` : '';
+    return fetchApi<AiPublicDisclosuresResponse>(
+      `/api/v1/public/ai_disclosures${qs}`,
+      { cache: 'no-store', signal: options?.signal },
+      authenticated,
+      REQUEST_TIMEOUT_MS,
+      false,
+      authenticated ? (options?.schoolSlug ?? apiSchoolSlug) : null,
+    );
+  },
   createSession: ({ forceTokenRefresh = false, schoolSlug = apiSchoolSlug, schoolInvite, signal }: { forceTokenRefresh?: boolean; schoolSlug?: string | null; schoolInvite?: string; signal?: AbortSignal } = {}) =>
     fetchApi<SessionResponse>('/api/v1/sessions', { method: 'POST', signal, headers: schoolInvite ? { 'X-School-Invite': schoolInvite } : undefined }, true, REQUEST_TIMEOUT_MS, forceTokenRefresh, schoolSlug, true),
   getSession: ({ forceTokenRefresh = false, schoolSlug = apiSchoolSlug, signal }: { forceTokenRefresh?: boolean; schoolSlug?: string | null; signal?: AbortSignal } = {}) =>

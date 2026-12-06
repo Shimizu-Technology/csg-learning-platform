@@ -57,7 +57,11 @@ module Api
       end
 
       def visible_notifications
-        base = SchoolContext.enabled? ? current_school_context.scope(current_user.notifications) : current_user.notifications
+        base = if SchoolContext.enabled? && !PlatformOwner.granted_to?(current_user)
+          current_school_context.scope(current_user.notifications)
+        else
+          current_user.notifications
+        end
         base.visible_to(current_user, context: current_school_context)
       end
 

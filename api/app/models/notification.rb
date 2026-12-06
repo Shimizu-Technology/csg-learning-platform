@@ -22,8 +22,8 @@ class Notification < ApplicationRecord
   }
 
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
-  # Delivery alerts and send holds (W5-SIGNALS) are system notices for admins.
-  ADMIN_ONLY_NOTIFIABLES = %w[SchoolDeliveryAlert CohortEmailAttentionItem].freeze
+  # Delivery alerts, send holds (W5-SIGNALS), and AI budget warnings are system notices for admins.
+  ADMIN_ONLY_NOTIFIABLES = %w[SchoolDeliveryAlert CohortEmailAttentionItem AiSpendLedger].freeze
 
   belongs_to :school, optional: true
   belongs_to :user
@@ -164,8 +164,12 @@ class Notification < ApplicationRecord
               Enrollment.statuses.fetch("paused")).arel.exists)
         scope.where.not(notifiable_type: "CohortFile").or(scope.where(notifiable_type: "CohortFile").where(readable_file.arel.exists))
       end
-      next scope.where.not(notifiable_type: "Intervention")
+      scope = scope.where.not(notifiable_type: "Intervention")
         .or(scope.where(notifiable_type: "Intervention", notifiable_id: owned_case_ids))
+      if PlatformOwner.granted_to?(user)
+        scope = scope.or(where(school_id: nil, user_id: user.id, notifiable_type: "AiSpendLedger"))
+      end
+      next scope
     end
 
     visible_message_ids = Message.where(channel_id: Channel.visible_for(user).select(:id))
