@@ -3,6 +3,7 @@ export { BLOCK_LABELS } from './blockLabels'
 import { rewriteDraftVideoMarkers } from '../../../lib/lessonVideoMarkdown'
 import type { ContentBlockSummary, LessonBlockEditorInput, LessonBlockInput, LessonDetail } from '../../../types/api'
 import { parseSectionTimestamp, readVideoSectionDrafts, sectionDuration, sectionPayload, videoSectionErrors, type VideoSectionDraft } from '../../../lib/videoSectionDraft'
+import { normalizeStudyHelperSetting, type StudyHelperSetting } from './studyHelperSetting'
 
 /*
  * The block lesson editor's draft: every block in order, plus the lesson
@@ -49,6 +50,8 @@ export interface BlockDraft {
   /** The block's own submission type; null falls back to the lesson's legacy rule. */
   submission_type: string | null
   submission_config: Record<string, unknown>
+  /** Exercise and code challenge blocks only; defaults to not_set. */
+  study_helper_setting: StudyHelperSetting
   rubric_id: number | null
   video_segments: VideoSectionDraft[]
   /** Carried into duplicates (language, imported ids). Existing blocks keep theirs on the server. */
@@ -109,6 +112,7 @@ export function blockFromServer(block: ContentBlockSummary, key = savedKey(block
     s3_video_duration_seconds: block.s3_video_duration_seconds ?? null,
     submission_type: block.submission_type_explicit || null,
     submission_config: (block.submission_config || {}) as Record<string, unknown>,
+    study_helper_setting: normalizeStudyHelperSetting(block.study_helper_setting),
     rubric_id: block.rubric?.id ?? null,
     video_segments: readVideoSectionDrafts(block.metadata?.video_segments),
     metadata: carriedMetadata(block.metadata),
@@ -155,6 +159,7 @@ export function newBlock(type: BlockType): BlockDraft {
     s3_video_size: null,
     submission_type: type === 'exercise' || type === 'code_challenge' ? 'manual_complete' : null,
     submission_config: {},
+    study_helper_setting: 'not_set',
     rubric_id: null,
     video_segments: [],
     metadata: {},
@@ -279,6 +284,9 @@ export function draftPayload(
       video_url: nullable(block.video_url.trim()),
       submission_type: block.submission_type as LessonBlockInput['submission_type'],
       submission_config: block.submission_config,
+      ...(block.block_type === 'exercise' || block.block_type === 'code_challenge'
+        ? { study_helper_setting: block.study_helper_setting }
+        : {}),
       rubric_id: block.rubric_id,
       knowledge_check: block.block_type === 'checkpoint' && block.check ? {
         prompt: block.check.prompt.trim(),
@@ -357,10 +365,11 @@ export function applySavedIds(draft: LessonDraft, sent: LessonDraft, saved: Less
 export function rekeyNewBlocks(draft: LessonDraft): LessonDraft {
   const keys = new Map<string, string>()
   const blocks = draft.blocks.map((block) => {
-    if (block.id !== null) return block
+    const normalized = { ...block, study_helper_setting: normalizeStudyHelperSetting(block.study_helper_setting) }
+    if (normalized.id !== null) return normalized
     const key = newKey()
-    keys.set(block.key, key)
-    return { ...block, key }
+    keys.set(normalized.key, key)
+    return { ...normalized, key }
   })
   return {
     ...draft,

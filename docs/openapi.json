@@ -15431,6 +15431,15 @@
             ],
             "description": "Included for staff module show."
           },
+          "study_helper_setting": {
+            "type": "string",
+            "enum": [
+              "not_set",
+              "hints_on",
+              "no_ai_help"
+            ],
+            "description": "Present for staff readers on exercise and code_challenge blocks. Controls whether the AI study helper may appear on the block."
+          },
           "progress": {
             "type": "object",
             "properties": {
@@ -22835,6 +22844,19 @@
             "type": "object",
             "additionalProperties": {},
             "description": "New blocks only (duplicates)."
+          },
+          "study_helper_setting": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "not_set",
+              "hints_on",
+              "no_ai_help",
+              null
+            ],
+            "description": "Exercise and code_challenge blocks only. Defaults to `not_set`."
           },
           "rubric_id": {
             "type": [
@@ -38019,6 +38041,13 @@
             "items": {
               "$ref": "#/components/schemas/CoursePackageCohort"
             }
+          },
+          "skipped_study_helper_changes": {
+            "type": "array",
+            "description": "Exercise blocks whose declared study_helper setting would be skipped on import because an import never moves a block away from no_ai_help or from hints_on back to not_set.",
+            "items": {
+              "$ref": "#/components/schemas/CoursePackageSkippedStudyHelperChange"
+            }
           }
         },
         "required": [
@@ -38033,10 +38062,53 @@
           "status",
           "assigned",
           "curriculum",
-          "cohorts"
+          "cohorts",
+          "skipped_study_helper_changes"
         ],
         "additionalProperties": false,
         "description": "What importing a course package would do. Writes nothing."
+      },
+      "CoursePackageSkippedStudyHelperChange": {
+        "type": "object",
+        "properties": {
+          "lesson_key": {
+            "type": "string"
+          },
+          "lesson_title": {
+            "type": "string"
+          },
+          "block_key": {
+            "type": "string"
+          },
+          "block_title": {
+            "type": "string"
+          },
+          "current": {
+            "type": "string",
+            "enum": [
+              "not_set",
+              "hints_on",
+              "no_ai_help"
+            ]
+          },
+          "requested": {
+            "type": "string",
+            "enum": [
+              "not_set",
+              "hints_on",
+              "no_ai_help"
+            ]
+          }
+        },
+        "required": [
+          "lesson_key",
+          "lesson_title",
+          "block_key",
+          "block_title",
+          "current",
+          "requested"
+        ],
+        "additionalProperties": false
       },
       "CoursePackagePreviewResponse": {
         "type": "object",

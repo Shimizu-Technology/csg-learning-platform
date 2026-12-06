@@ -402,7 +402,7 @@ module Api
           :requires_submission,
           :base_updated_at,
           video: [ :id, :title, :video_url, :confirm_watch_reset, :s3_video_key, :s3_video_content_type, :s3_video_size, { video_segments: [ :label, :start_seconds, :end_seconds, :required ] } ],
-          exercise: [ :id, :title, :body, :solution, :filename, :submission_type, :rubric_id, { submission_config: {} } ],
+          exercise: [ :id, :title, :body, :solution, :filename, :submission_type, :study_helper_setting, :rubric_id, { submission_config: {} } ],
           retrieval_check: [ :enabled, :content_block_id, :title, :prompt, :correct_option, :explanation, :learning_objective_id, { options: [] } ],
           alignments: [ :learning_objective_id, :content_block_id ]
         )

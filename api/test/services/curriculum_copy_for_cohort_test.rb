@@ -43,6 +43,30 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert_equal config, copied.submission_config
   end
 
+  test "copy keeps each exercise block's study_helper_setting without emitting block setting audit events" do
+    School.csg || School.create!(id: School::CSG_ID, slug: "csg", name: School::CSG_NAME, time_zone: "Pacific/Guam")
+    exercise = @f.blocks.fetch(:exercise)
+    exercise.update!(study_helper_setting: :hints_on)
+    challenge = exercise.lesson.content_blocks.create!(
+      block_type: :code_challenge,
+      position: 10,
+      title: "Protected challenge",
+      study_helper_setting: :no_ai_help
+    )
+    SchoolAuditEvent.where(action: "study_helper.block_setting_changed").delete_all
+
+    copy!(@f.instructor)
+
+    copied_blocks = ContentBlock.joins(lesson: :curriculum_module)
+      .where(modules: { curriculum_id: @f.cohort.reload.curriculum_id })
+      .index_by(&:title)
+    assert_not_equal exercise.id, copied_blocks.fetch("Build it").id
+    assert_equal "hints_on", copied_blocks.fetch("Build it").study_helper_setting
+    assert_not_equal challenge.id, copied_blocks.fetch("Protected challenge").id
+    assert_equal "no_ai_help", copied_blocks.fetch("Protected challenge").study_helper_setting
+    assert_empty SchoolAuditEvent.where(action: "study_helper.block_setting_changed")
+  end
+
   test "copy remaps learner extension targets and revision history" do
     enrollment = @f.cohort.enrollments.find_by!(user: @f.learner)
     content = AssignedLearningContent.new(enrollment)
