@@ -16,6 +16,7 @@ class Cohort < ApplicationRecord
   has_many :ai_grading_exercise_configs, foreign_key: :pilot_cohort_id
   has_many :ai_grading_suggestions
   has_many :ai_grading_decision_events
+  has_one :study_helper_test_cohort, dependent: :delete
   CSG_ALUMNI_GITHUB_ORGANIZATION = "Code-School-of-Guam-Alumni".freeze
   # A staff save that named one of this cohort's modules (or lessons) refused
   # because "Make a copy for this cohort" moved the cohort to its own copy

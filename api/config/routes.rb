@@ -51,6 +51,11 @@ Rails.application.routes.draw do
         resources :grading_audit_events, only: [ :index ], controller: :grading_audit_events
       end
 
+      namespace :study_helper do
+        resources :test_cohorts, only: [ :index ]
+        put "test_cohorts/:cohort_id", to: "test_cohorts#update", as: :test_cohort
+      end
+
       namespace :public do
         resources :ai_disclosures, only: [ :index ]
       end
