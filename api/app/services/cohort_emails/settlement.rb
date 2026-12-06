@@ -4,25 +4,28 @@ module CohortEmails
     REJECTIONS = [ 400, 401, 403, 422 ].freeze
     CUTOFF_STATES = %w[planned held review_required retryable_uncertain].freeze
 
-    def initialize(clock: -> { Time.current })
-      @clock = clock
+    def initialize(clock: -> { Time.current }, live_clock: clock)
+      @clock, @live_clock = clock, live_clock
     end
 
-    def call(attempt, response)
+    def call(attempt, response, drain_acceptance: true)
       Transport.require_committed_transaction!
       provider_id, outcome = classify(response)
       address = json_object(attempt.replay_body)["to"] if provider_id
-      accepted = with_delivery(attempt) do |delivery, user, membership, cohort|
-        if provider_id
-          accept(delivery, attempt, provider_id, address)
-        elsif !delivery.scrubbed? && delivery.state == "authorized" &&
-            attempt.attempt_token.present? && delivery.attempt_token == attempt.attempt_token &&
-            delivery.attempt_number == attempt.attempt_number
-          settle_failure(delivery, outcome, response, user, membership, cohort)
+      accepted = if provider_id
+        accept_fast(attempt, provider_id, address)
+      else
+        with_delivery(attempt) do |delivery, user, membership, cohort|
+          if !delivery.scrubbed? && delivery.state == "authorized" &&
+              attempt.attempt_token.present? && delivery.attempt_token == attempt.attempt_token &&
+              delivery.attempt_number == attempt.attempt_number
+            settle_failure(delivery, outcome, response, user, membership, cohort)
+          end
           false
         end
       end
-      SchoolMailAcceptanceRecorder.drain_one!(provider_id) if accepted
+      SchoolMailAcceptanceRecorder.drain_one!(provider_id) if accepted && drain_acceptance
+      accepted ? provider_id : nil
     end
 
     def expire(candidate)
@@ -31,10 +34,11 @@ module CohortEmails
         next if delivery.scrubbed?
 
         now = @clock.call
-        replay_elapsed = delivery.replay_body && delivery.replay_deadline_at <= now
+        live_now = @live_clock.call
+        replay_elapsed = delivery.replay_body && delivery.replay_deadline_at <= live_now
         cutoff_elapsed = delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= now
         expired_authorization = delivery.state == "authorized" &&
-          delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at <= now
+          delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at <= live_now
         next unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
@@ -112,34 +116,110 @@ module CohortEmails
       {}
     end
 
-    def accept(delivery, attempt, provider_id, address)
-      return unless attempt.attempt_number.positive? && attempt.attempt_token.present?
+    def accept_fast(attempt, provider_id, address)
+      return false unless attempt.attempt_number.positive? && attempt.attempt_token.present? &&
+        address.is_a?(String) && address.present?
 
-      if delivery.scrubbed?
-        delivery.update_columns(state: "accepted") if delivery.state == "uncertain"
-        return
+      cohort_id = if attempt.association(:occurrence).loaded? && attempt.occurrence
+        attempt.occurrence.cohort_id
+      else
+        CohortEmailOccurrence.where(id: attempt.occurrence_id, school_id: attempt.school_id).pick(:cohort_id)
       end
-      return if delivery.state == "accepted" || delivery.attempt_number < attempt.attempt_number
-      return if delivery.attempt_number == attempt.attempt_number && delivery.attempt_token.present? &&
-        delivery.attempt_token != attempt.attempt_token
+      return false unless cohort_id
 
-      return unless address.is_a?(String) && address.present?
-
-      now = @clock.call
-      # A trusted receipt can reconcile an older attempt after reclaim or expiry.
-      delivery.update!(closed_attributes(now).merge(state: "accepted", reason_code: nil, provider_id:))
-      SchoolMailAcceptanceRecorder.enqueue_in_transaction!(school_id: delivery.school_id,
-        recipient_digest: SchoolMailDelivery.recipient_digest(address), provider_id:)
-      resolve_attention(delivery, now, "cleared_automatically")
-      true
+      CohortEmailRecipientDelivery.uncached do
+        CohortEmailRecipientDelivery.transaction do
+          now = @clock.call
+          binds = {
+            recipient_user_id: attempt.recipient_user_id,
+            cohort_id: cohort_id,
+            school_id: attempt.school_id,
+            id: attempt.id,
+            occurrence_id: attempt.occurrence_id,
+            provider_id: provider_id,
+            now: now,
+            attempt_number: attempt.attempt_number,
+            attempt_token: attempt.attempt_token
+          }
+          sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, binds ])
+            WITH l4 AS MATERIALIZED (
+              SELECT id FROM users WHERE id = :recipient_user_id FOR SHARE
+            ),
+            l6 AS MATERIALIZED (
+              SELECT id FROM cohorts
+              WHERE id = :cohort_id AND school_id = :school_id
+                AND (SELECT COUNT(*) FROM l4) >= 0
+              FOR SHARE
+            ),
+            locked AS MATERIALIZED (
+              SELECT d.id, d.school_id, d.occurrence_id, d.state, d.scrubbed,
+                     d.recipient_user_id, d.attempt_number, d.attempt_token
+              FROM cohort_email_recipient_deliveries d
+              WHERE d.id = :id AND d.school_id = :school_id AND d.occurrence_id = :occurrence_id
+                AND EXISTS (SELECT 1 FROM l6)
+              FOR NO KEY UPDATE OF d
+            ),
+            scrubbed_accept AS (
+              UPDATE cohort_email_recipient_deliveries d
+              SET state = 'accepted'
+              FROM locked
+              WHERE d.id = locked.id AND locked.scrubbed AND locked.state = 'uncertain'
+              RETURNING d.id
+            ),
+            normal_accept AS (
+              UPDATE cohort_email_recipient_deliveries d
+              SET state = 'accepted',
+                  reason_code = NULL,
+                  provider_id = :provider_id,
+                  replay_body = NULL,
+                  settled_at = :now,
+                  next_eligible_at = NULL,
+                  queue_lease_token = NULL,
+                  queue_lease_expires_at = NULL,
+                  attempt_token = NULL,
+                  attempt_lease_expires_at = NULL,
+                  updated_at = :now
+              FROM locked
+              WHERE d.id = locked.id
+                AND NOT locked.scrubbed
+                AND locked.recipient_user_id IS NOT DISTINCT FROM :recipient_user_id
+                AND locked.state <> 'accepted'
+                AND locked.attempt_number >= :attempt_number
+                AND (locked.attempt_number > :attempt_number OR locked.attempt_token IS NULL OR locked.attempt_token = :attempt_token)
+              RETURNING d.id
+            ),
+            resolved_attention AS (
+              UPDATE cohort_email_attention_items a
+              SET resolved_at = :now, resolution_code = 'cleared_automatically', updated_at = :now
+              FROM normal_accept na
+              WHERE a.school_id = :school_id
+                AND a.cohort_id = :cohort_id
+                AND a.recipient_delivery_id = na.id
+                AND a.resolved_at IS NULL
+              RETURNING a.id
+            )
+            SELECT EXISTS (SELECT 1 FROM normal_accept) AS accepted,
+                   (SELECT COUNT(*) FROM scrubbed_accept) AS scrubbed_count,
+                   (SELECT COUNT(*) FROM resolved_attention) AS resolved_count
+          SQL
+          row = CohortEmailRecipientDelivery.connection.exec_query(sql, "CohortEmailSettlement Accept").rows.first
+          accepted = ActiveModel::Type::Boolean.new.cast(row&.first)
+          if accepted
+            SchoolMailAcceptanceRecorder.enqueue_in_transaction!(school_id: attempt.school_id,
+              recipient_digest: SchoolMailDelivery.recipient_digest(address), provider_id:)
+          end
+          accepted
+        end
+      end
     end
 
     def settle_failure(delivery, outcome, response, user, membership, cohort)
       now = @clock.call
+      live_now = @live_clock.call
       # The current attempt can still prove zero bytes after its lease expires.
       unless outcome == :not_started
         delivery.ever_ambiguous ||= outcome.in?(%i[ambiguous payload_mismatch]) ||
-          delivery.attempt_lease_expires_at.nil? || now >= delivery.attempt_lease_expires_at
+          delivery.attempt_lease_expires_at.nil? || live_now >= delivery.attempt_lease_expires_at
       end
       return terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true) if excluded?(user)
 
@@ -158,7 +238,7 @@ module CohortEmails
           state, reason = invalidated_failure(delivery, now)
           terminal(delivery, now, state, reason)
         else
-          retry_or_close(delivery, now, outcome, response, cohort.quiet_window)
+          retry_or_close(delivery, now, live_now, outcome, response, cohort.quiet_window)
         end
       end
     end
@@ -171,14 +251,15 @@ module CohortEmails
       [ "failed", delivery.reason_code ]
     end
 
-    def retry_or_close(delivery, now, outcome, response, quiet_window)
+    def retry_or_close(delivery, now, live_now, outcome, response, quiet_window)
       from = now
       unless outcome == :not_started
         from += BACKOFF.fetch([ delivery.attempt_number - 1, BACKOFF.size - 1 ].min)
         from = [ from, retry_after(response.headers, now) ].compact.max if response.is_a?(Transport::Response)
       end
 
-      deadline = [ delivery.replay_deadline_at, delivery.resolved_cutoff_at ].compact.min
+      replay_limit = delivery.replay_deadline_at ? now + (delivery.replay_deadline_at - live_now) : nil
+      deadline = [ replay_limit, delivery.resolved_cutoff_at ].compact.min
       tick = WindowCalculator.next_eligible_tick(delivery, from:, quiet_window:, deadline:) if deadline && from < deadline
       if tick && tick < deadline
         delivery.update!(state: delivery.ever_ambiguous? ? "retryable_uncertain" : "planned",
@@ -186,7 +267,7 @@ module CohortEmails
           queue_lease_token: nil, queue_lease_expires_at: nil)
       else
         state = outcome == :not_started ? "expired" : "failed"
-        reason = if now >= delivery.replay_deadline_at
+        reason = if delivery.replay_deadline_at && live_now >= delivery.replay_deadline_at
           "replay_deadline_expired"
         elsif delivery.resolved_cutoff_at && now >= delivery.resolved_cutoff_at
           "cutoff_expired_after_attempt"

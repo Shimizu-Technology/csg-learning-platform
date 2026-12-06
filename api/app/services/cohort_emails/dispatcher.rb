@@ -6,42 +6,83 @@ module CohortEmails
     PACE_SECONDS = 0.6
     ROLE = SignerResolver::SCHOOL_ROLE
 
-    def initialize(transport:, clock: -> { Time.current },
+    def initialize(transport:, clock: -> { Time.current }, live_clock: clock,
       monotonic: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, sleeper: Kernel.method(:sleep))
-      @attempt = DeliveryAttempt.new(transport:, clock:)
-      @settlement = Settlement.new(clock:)
-      @maintenance = MaintenancePass.new(clock:, monotonic:)
-      @clock, @monotonic, @sleeper = clock, monotonic, sleeper
+      @attempt = DeliveryAttempt.new(transport:, clock:, live_clock:)
+      @settlement = Settlement.new(clock:, live_clock:)
+      @maintenance = MaintenancePass.new(clock:, live_clock:, monotonic:)
+      @clock, @live_clock, @monotonic, @sleeper = clock, live_clock, monotonic, sleeper
     end
 
     # Settle each response before notifying observers or starting another attempt.
-    def call(school_id:, handled_ids: Set.new)
+    def call(school_id:, handled_ids: Set.new, remaining: nil, run_maintenance: true, stats: nil)
       token = SecureRandom.uuid
-      selector = DueWorkSelector.new(school_id:, clock: @clock)
-      deadline = @monotonic.call + PASS_SECONDS
-      @maintenance.call(school_id:, remaining: -> { deadline - @monotonic.call })
+      selector = DueWorkSelector.new(school_id:, clock: @clock, live_clock: @live_clock)
+      budget = remaining ? [ PASS_SECONDS, [ remaining.call, 0.0 ].max ].min : PASS_SECONDS
+      deadline = @monotonic.call + budget
+      @maintenance.call(school_id:, remaining: -> { deadline - @monotonic.call }) if run_maintenance
+      return [] if @monotonic.call >= deadline
+
       candidates = selector.claim(token:, handled_ids:)
-      ActiveRecord::Associations::Preloader.new(records: candidates, associations: :occurrence).call
+      if candidates.empty?
+        stats&.merge!(claimed: 0, processed: 0, sends: 0, sent: 0, failed: 0, settled: 0, stopped_early: false, batch_full: false)
+        return []
+      end
+
+      ActiveRecord::Associations::Preloader.new(records: candidates, associations: { occurrence: :template_version }).call
+      @preloaded_templates = candidates.each_with_object({}) do |candidate, map|
+        version = candidate.occurrence&.template_version
+        map[version.id] = version if version
+      end
 
       assignments = prefetch_signers(candidates, school_id)
       receipts = []
+      accepted_provider_ids = []
+      processed = 0
+      handled_in_pass = 0
+      stopped_early = false
       candidates.each_with_index do |candidate, index|
-        break if @monotonic.call + (index.zero? ? 0 : PACE_SECONDS) >= deadline
+        if @monotonic.call + (index.zero? ? 0 : PACE_SECONDS) >= deadline
+          stopped_early = true
+          break
+        end
 
         @sleeper.call(PACE_SECONDS) unless index.zero?
-        break if @monotonic.call >= deadline
+        if @monotonic.call >= deadline
+          stopped_early = true
+          break
+        end
 
-        on_handled = -> { handled_ids.add(candidate.id) }
+        processed += 1
+        on_handled = -> { handled_ids.add(candidate.id); handled_in_pass += 1 }
         receipt = dispatch(candidate, token, deadline, assignments, on_handled:)
         next unless receipt
 
-        @settlement.call(receipt.attempt, receipt.response)
+        accepted_id = @settlement.call(receipt.attempt, receipt.response, drain_acceptance: false)
+        accepted_provider_ids << accepted_id if accepted_id
         receipts << receipt
         yield receipt if block_given?
       end
+      drain_acceptances(accepted_provider_ids)
+      drained = true
+      stats&.merge!(
+        claimed: candidates.size,
+        processed: processed,
+        sends: receipts.size,
+        sent: accepted_provider_ids.size,
+        failed: receipts.size - accepted_provider_ids.size,
+        settled: receipts.size,
+        stopped_early: stopped_early,
+        batch_full: candidates.size >= DueWorkSelector::LIMIT
+      )
       receipts
     ensure
-      selector&.release(token:) if candidates
+      @preloaded_templates = nil
+      begin
+        drain_acceptances(accepted_provider_ids) if !drained && accepted_provider_ids&.any?
+      ensure
+        selector&.release(token:) if candidates&.any? && (stopped_early || handled_in_pass < candidates.size)
+      end
     end
 
     private
@@ -108,21 +149,28 @@ module CohortEmails
 
     def prepare(delivery, locks, approved_signers)
       occurrence = locks.occurrence
-      return unless occurrence.source_kind == "fixed_schedule" && occurrence.schedule_revision_id
+      return unless occurrence.source_kind.in?(DueWorkSelector::SCHEDULED_SOURCE_KINDS) && occurrence.schedule_revision_id
 
       now = @clock.call
       user = locks.users.find { |record| record.id == delivery.recipient_user_id }
       membership = locks.memberships.find { |record| record.user_id == delivery.recipient_user_id }
       return exclude(delivery, now) unless user && !user.archived? && SchoolSetting.valid_cohort_email_address?(user.email) && membership
 
+      membership.association(:school).target = locks.school
       context = SchoolContext.from_membership(membership)
-      learner = PreviewRecipients.new(locks.cohort, context:, now:).find(user.id) if membership.student?
+      snapshot = occurrence.message_snapshot
+      if @preloaded_templates && occurrence.template_version_id && @preloaded_templates.key?(occurrence.template_version_id)
+        occurrence.association(:template_version).target = @preloaded_templates[occurrence.template_version_id]
+      end
+      template = occurrence.template_version
+      rules = snapshot["rules"]
+      replay = delivery.first_attempted_at.present?
+      learner = if membership.student?
+        resolve_learner(delivery, locks, user, membership, context, now, template:, rules:, replay:)
+      end
       staff = !membership.student? && SignerResolver.staff_for(locks.cohort).exists?(id: user.id)
       return exclude(delivery, now) unless learner || staff
 
-      snapshot = occurrence.message_snapshot
-      template = occurrence.template_version
-      rules = snapshot["rules"]
       unless rules.is_a?(Hash) && TemplateRules.new(rules).errors.empty? && template
         return review(delivery, now, "missing_required_field")
       end
@@ -144,8 +192,8 @@ module CohortEmails
         return review(delivery, now, "signer_needs_reassignment")
       end
 
-      replay = delivery.first_attempted_at.present?
-      unless approved_binding?(locks, snapshot, template) && (replay || inputs.matches_snapshot?(snapshot, template, current_signers, fields))
+      unless approved_binding?(locks, snapshot, template) &&
+          (replay || inputs.matches_snapshot?(snapshot, template, current_signers, fields, source_kind: occurrence.source_kind))
         return review(delivery, now, "reapproval_required")
       end
 
@@ -211,21 +259,108 @@ module CohortEmails
         html: "<div>#{body}</div>#{signature_html}#{footer}")
     end
 
-    def admit(delivery, locks, now)
-      reason = nil
-      CohortEmailRecipientDelivery.transaction(requires_new: true) do
-        budget = SendBudget.consume(delivery.school_id, :email, by: 1, now:, charge_on: :commit)
-        if budget.allowed?
-          # A hold can land after the budget read. Drop the registered charge
-          # before committing the hold outcome in the enclosing authorization.
-          reason = active_hold_reason(delivery.school_id)
-          raise ActiveRecord::Rollback if reason
-        else
-          reason = budget.hold&.reason || "budget_exceeded"
-        end
-      end
-      return true unless reason
+    def resolve_learner(delivery, locks, user, membership, context, now, template:, rules:, replay:)
+      if delivery.has_attribute?(:active_enrollment_id) && !needs_full_enrollment?(template, rules, replay:)
+        enrollment_id = delivery[:active_enrollment_id]
+        return nil unless enrollment_id
 
+        eligible_membership = membership.active? || (
+          membership.pending? &&
+          membership.invitation_sent_at.present? &&
+          membership.invitation_sent_at >= membership.updated_at &&
+          membership.invitation_sent_at > now - User::INVITE_LINK_LIFETIME
+        )
+        return nil unless eligible_membership
+
+        enrollment = Enrollment.new(
+          id: enrollment_id, school_id: locks.school.id, cohort_id: locks.cohort.id,
+          curriculum_id: locks.cohort.curriculum_id, user_id: user.id, status: :active
+        )
+        enrollment.association(:user).target = user
+        return PreviewRecipients::Recipient.new(enrollment:, pending: membership.pending? || user.invite_pending?)
+      end
+
+      PreviewRecipients.new(locks.cohort, context:, now:).find(user.id)
+    end
+
+    def needs_full_enrollment?(template, rules, replay:)
+      return false unless rules.is_a?(Hash) && template
+      return true if !replay && rules.dig("audience", "progress_filter").present?
+      return true if !replay && rules.fetch("variants", []).any? { |variant| variant["enabled"] }
+
+      texts = [ template.subject, template.body ]
+      texts.any? { |text| (text.scan(TemplateValidator::MERGE_FIELD).flatten & MergeFieldCatalog::PROGRESS_FIELDS.keys).any? }
+    end
+
+    def drain_acceptances(provider_ids)
+      return if provider_ids.empty?
+
+      if provider_ids.size == 1
+        SchoolMailAcceptanceRecorder.drain_one!(provider_ids.first)
+      else
+        drain_acceptances_batch(provider_ids)
+      end
+    rescue ActiveRecord::ActiveRecordError => error
+      Rails.logger.warn("[SchoolMailAcceptance] tracking_deferred error_class=#{error.class.name}")
+    end
+
+    def drain_acceptances_batch(provider_ids)
+      pending = PendingSchoolMailAcceptance.where(provider_id: provider_ids).to_a
+      return if pending.empty?
+
+      PendingSchoolMailAcceptance.transaction do
+        scope = CohortEmailRecipientDelivery.where(
+          provider_id: pending.map(&:provider_id), state: "accepted", scrubbed: false, school_mail_delivery_id: nil
+        ).where.not(recipient_user_id: nil)
+        candidates = scope.joins(:occurrence).pluck(:id, "occurrence.cohort_id")
+        Cohort.where(id: candidates.map(&:last)).order(:id).lock("FOR SHARE").load if candidates.any? # L6
+        deliveries = scope.where(id: candidates.map(&:first)).order(:id).lock("FOR NO KEY UPDATE").to_a # L11
+        SchoolMailDelivery.insert_all(
+          pending.sort_by(&:provider_id).map { |row| row.slice(:school_id, :provider_id, :recipient_digest) },
+          unique_by: :provider_id
+        )
+        if deliveries.any?
+          tracked = SchoolMailDelivery.where(provider_id: deliveries.map(&:provider_id)).index_by(&:provider_id)
+          intents = pending.index_by(&:provider_id)
+          pairs = deliveries.filter_map do |delivery|
+            mail = tracked[delivery.provider_id]
+            intent = intents.fetch(delivery.provider_id)
+            next unless mail && mail.school_id == delivery.school_id && intent.school_id == delivery.school_id &&
+              mail.recipient_digest == intent.recipient_digest
+
+            [ delivery.id, mail.id ]
+          end
+          if pairs.any?
+            placeholders = Array.new(pairs.size, "(?::bigint, ?::bigint)").join(", ")
+            now = Time.current
+            sql = ApplicationRecord.sanitize_sql_array([
+              "UPDATE cohort_email_recipient_deliveries AS d SET school_mail_delivery_id = v.mail_id, updated_at = ? " \
+              "FROM (VALUES #{placeholders}) AS v(id, mail_id) WHERE d.id = v.id",
+              now, *pairs.flatten
+            ])
+            CohortEmailRecipientDelivery.connection.exec_update(sql, "CohortEmailRecipientDelivery BulkTrack")
+          end
+        end
+        PendingSchoolMailAcceptance.where(id: pending.map(&:id)).delete_all
+      end
+    end
+
+    def admit(delivery, locks, now)
+      budget = SendBudget.consume(delivery.school_id, :email, by: 1, now:, charge_on: :commit)
+      if budget.allowed?
+        # A hold can land after the budget read. Returning a proc asks DeliveryAttempt
+        # to roll back its savepoint (dropping the charge) before recording the hold outcome.
+        reason = active_hold_reason(delivery.school_id)
+        return -> { apply_admission_denial(delivery, locks, now, reason) } if reason
+
+        return true
+      end
+
+      apply_admission_denial(delivery, locks, now, budget.hold&.reason || "budget_exceeded")
+      false
+    end
+
+    def apply_admission_denial(delivery, locks, now, reason)
       unless required?(delivery)
         return close(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", reason)
       end

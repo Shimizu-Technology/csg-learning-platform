@@ -1,5 +1,6 @@
 class ScheduledTick
   LOCK_KEY = 4_853_480_000_000_001
+  QA_NOW_OFFSET_FORMAT = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\z/i
   Task = Data.define(:name, :daily_hour, :call, :hold_lock) do
     def initialize(name:, daily_hour:, call:, hold_lock: true)
       super(name: name, daily_hour: daily_hour, call: call, hold_lock: hold_lock)
@@ -23,10 +24,38 @@ class ScheduledTick
     raise ArgumentError, "SCHEDULED_TICK_DRY_RUN must be empty (real run), 1, true or yes"
   end
 
+  def self.resolve_qa_clock(environment = ENV, production: Rails.env.production?)
+    qa_now_raw = environment["SCHEDULED_TICK_QA_NOW"].to_s.strip
+    qa_enabled_raw = environment["ENABLE_QA_SCHEDULED_CLOCK"].to_s.strip
+
+    if production
+      if qa_now_raw.present? || qa_enabled_raw.present?
+        raise ArgumentError, "SCHEDULED_TICK_QA_NOW and ENABLE_QA_SCHEDULED_CLOCK are forbidden in production"
+      end
+
+      return nil
+    end
+
+    return nil if qa_now_raw.empty?
+    raise ArgumentError, "SCHEDULED_TICK_QA_NOW requires ENABLE_QA_SCHEDULED_CLOCK=1" unless qa_enabled_raw == "1"
+    unless qa_now_raw.match?(QA_NOW_OFFSET_FORMAT)
+      raise ArgumentError, "SCHEDULED_TICK_QA_NOW must be ISO-8601 with an explicit timezone offset"
+    end
+
+    Time.iso8601(qa_now_raw).utc
+  end
+
   SCHOOL_TASKS = %w[intervention_follow_ups daily_unlocks learner_nudges].freeze
 
   DAILY_UNLOCK_TASK = Task.new(name: "daily_unlocks", daily_hour: daily_unlock_hour,
     call: ->(now, last_date, metrics, school) { DailyUnlockNotifications.new.call(now: now, last_date: last_date, metrics: metrics, school_id: school&.id) })
+
+  COHORT_EMAILS_TASK = Task.new(
+    name: "cohort_emails",
+    daily_hour: nil,
+    hold_lock: false,
+    call: ->(now, _last_date, metrics) { CohortEmails::TickRunner.new(clock: -> { now }, live_clock: -> { Time.current }).call(metrics: metrics) }
+  )
 
   TASKS = [
     # Hourly: scheduled updates go out at the first tick at or after their time (U-3.6).
@@ -84,11 +113,15 @@ class ScheduledTick
       call: ->(now, _last_date, metrics) { GithubIssueDeliveryDrain.new(max_duration: GithubIssueDeliveryDrain::DEFAULT_MAX_DURATION).call(now: now, metrics: metrics) }
     ),
     Task.new(name: "db_backup_freshness", daily_hour: nil,
-      call: ->(now, _last_date, metrics) { DbBackupFreshness.new.call(now: now, metrics: metrics) })
+      call: ->(now, _last_date, metrics) { DbBackupFreshness.new.call(now: now, metrics: metrics) }),
+    # Hourly: bounded round-robin cohort email maintenance, planning, dispatch,
+    # and attention notifications. Runs last and outside the global advisory lock
+    # so slow HTTP or a school backlog never blocks existing scheduled tasks.
+    COHORT_EMAILS_TASK
   ].freeze
 
-  def initialize(now: Time.current, dry_run: self.class.dry_run, tasks: TASKS, logger: Rails.logger)
-    @now, @dry_run, @tasks, @logger = now, dry_run, tasks, logger
+  def initialize(now: Time.current, dry_run: self.class.dry_run, tasks: TASKS, logger: Rails.logger, live_clock: -> { Time.current })
+    @now, @dry_run, @tasks, @logger, @live_clock = now, dry_run, tasks, logger, live_clock
   end
 
   def call
@@ -156,6 +189,11 @@ class ScheduledTick
     started = monotonic
     metrics = { claimed: 0, sent: 0, failed: 0 }
     name = ScheduledTaskRun.task_key(task.name, school_id: school&.id)
+    if task.name == "cohort_emails" && CohortEmails::TickRunner.disabled?
+      CohortEmails::TickRunner.new(clock: -> { @now }, live_clock: @live_clock, logger: @logger).call(metrics: metrics)
+      return { name: name, status: "disabled", **metrics, duration_ms: ((monotonic - started) * 1000).round }
+    end
+
     state = ScheduledTaskRun.find_by(name: name)
     school_now = @now.in_time_zone(school&.time_zone || Rails.application.config.x.school.time_zone)
     due = if task.daily_hour
@@ -170,13 +208,17 @@ class ScheduledTick
       due ||= released.any?
       unlock_options = { held: held, released: released, only_deferred: !daily_due && released.any? }
     end
-    status = due ? (@dry_run ? "would_run" : "run") : "skipped"
     metrics.merge!(preview(task, state, school, unlock_options || {})) if @dry_run
     if due && !@dry_run
       if unlock_options
         DailyUnlockNotifications.new.call(now: @now, last_date: state&.last_school_date, metrics: metrics,
           school_id: school.id, **unlock_options)
         metrics[:deferred_cohorts] = held if held.any?
+      elsif task.equal?(COHORT_EMAILS_TASK)
+        CohortEmails::TickRunner.new(clock: -> { @now }, live_clock: @live_clock, logger: @logger).call(
+          metrics: metrics,
+          continuations: state&.last_result&.fetch("planner_continuations", nil)
+        )
       else
         # Existing two-argument extension callables remain supported.
         arguments = [ @now, state&.last_school_date, metrics, school ]
@@ -184,8 +226,10 @@ class ScheduledTick
         task.call.call(*arguments.take(argument_count))
       end
     end
+    partial = metrics[:backlog_remaining] == true
+    status = due ? (@dry_run ? "would_run" : (partial ? "partial" : "run")) : "skipped"
     result = { name: name, status: status, **metrics, duration_ms: ((monotonic - started) * 1000).round }
-    record_result(name, state, result, school_date: daily_due ? school_now.to_date : state&.last_school_date, succeeded: due) unless @dry_run || !due
+    record_result(name, state, result, school_date: daily_due ? school_now.to_date : state&.last_school_date, succeeded: due && !partial) unless @dry_run || !due
     result
   rescue StandardError, NotImplementedError => error
     deferred = (held || {}).merge(previous || {})
@@ -220,18 +264,30 @@ class ScheduledTick
     when "github_webhook_retention" then GithubWebhookDelivery.prune_preview(now: @now)
     when "github_reconciliation" then GithubReconciliationService.preview(@now)
     when "github_issue_deliveries" then GithubIssueDeliveryDrain.preview(@now)
+    when "cohort_emails" then CohortEmails::TickRunner.preview(now: @now, live_clock: @live_clock)
     else {}
     end
   end
 
   def record_result(name, state, result, school_date:, succeeded:)
-    if state.nil? && SchoolContext.enabled? && name.start_with?("intervention_follow_ups")
-      state = ScheduledTaskRun.create_or_find_by!(name: name)
+    state ||= ScheduledTaskRun.create_or_find_by!(name: name)
+    updates = [
+      "last_attempted_at = ?",
+      "last_result = ?::jsonb",
+      "updated_at = ?"
+    ]
+    binds = [ @now, result.to_json, Time.current ]
+    if succeeded
+      updates << "last_succeeded_at = GREATEST(COALESCE(last_succeeded_at, ?), ?)"
+      binds.push(@now, @now)
+      if school_date
+        updates << "last_school_date = GREATEST(COALESCE(last_school_date, ?), ?)"
+        binds.push(school_date, school_date)
+      end
     end
-    state ||= ScheduledTaskRun.new(name: name)
-    attributes = { last_attempted_at: @now, last_result: result }
-    attributes.merge!(last_succeeded_at: @now, last_school_date: school_date) if succeeded
-    state.update!(attributes)
+    ScheduledTaskRun.where(id: state.id).update_all(
+      ApplicationRecord.sanitize_sql_array([ updates.join(", "), *binds ])
+    )
   end
 
   def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)

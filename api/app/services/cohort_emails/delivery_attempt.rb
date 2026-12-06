@@ -7,9 +7,9 @@ module CohortEmails
     Authorization = Data.define(:school, :setting, :users, :memberships, :cohort, :control,
       :configuration, :role_assignments, :revision, :occurrence)
 
-    def initialize(transport:, clock: -> { Time.current })
-      @transport, @clock = transport, clock
-      @settlement = Settlement.new(clock:)
+    def initialize(transport:, clock: -> { Time.current }, live_clock: clock)
+      @transport, @clock, @live_clock = transport, clock, live_clock
+      @settlement = Settlement.new(clock:, live_clock:)
     end
 
     # Prefetch every referenced people-role assignment before calling. A changed assignment
@@ -52,26 +52,27 @@ module CohortEmails
         CohortEmailRecipientDelivery.transaction do |transaction|
           locks = lock_authorization(candidate, signer_ids:, approved_signer_ids:)
           occurrence = CohortEmailOccurrence.lock("FOR SHARE").find(candidate.occurrence_id) # L10
-          delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE").find(candidate.id) # L11
+          now = @clock.call
+          delivery = lock_delivery(candidate.id, locks:, now:) # L11
 
           occurrence.association(:cohort).target = locks.cohort
           delivery.association(:occurrence).target = occurrence
           locks = locks.with(occurrence:)
-          now = @clock.call
+          live_now = @live_clock.call
           next if delivery.scrubbed? || !CLAIMABLE.include?(delivery.state)
           # A stale candidate must never authorize for a recipient we did not prelock.
           next if delivery.recipient_user_id && delivery.recipient_user_id != candidate.recipient_user_id
           next unless signer_ids == signer_ids.keys.index_with { |key| locks.role_assignments[key]&.staff_user_id }
           if queue_token
-            next unless delivery.queue_lease_token == queue_token && delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > now
+            next unless delivery.queue_lease_token == queue_token && delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > live_now
           else
-            next if delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > now
+            next if delivery.queue_lease_expires_at && delivery.queue_lease_expires_at > live_now
           end
-          next if delivery.state == "authorized" && delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at > now
+          next if delivery.state == "authorized" && delivery.attempt_lease_expires_at && delivery.attempt_lease_expires_at > live_now
 
           next unless pass_time?(remaining)
 
-          result = authorize_locked(delivery, locks, now, body:, authorize:, admit:, remaining:)
+          result = authorize_locked(delivery, locks, now, live_now, body:, authorize:, admit:, remaining:)
           if on_handled && queue_token && delivery.queue_lease_token.nil?
             transaction.after_commit(&on_handled)
           end
@@ -80,7 +81,7 @@ module CohortEmails
       end
     end
 
-    def authorize_locked(delivery, locks, now, body:, authorize:, admit:, remaining:)
+    def authorize_locked(delivery, locks, now, live_now, body:, authorize:, admit:, remaining:)
       occurrence = locks.occurrence
       reclaim = delivery.state == "authorized"
       delivery.ever_ambiguous = true if reclaim || delivery.state == "retryable_uncertain"
@@ -103,7 +104,7 @@ module CohortEmails
         return
       end
 
-      if (reason = elapsed_deadline(delivery, now))
+      if (reason = elapsed_deadline(delivery, now, live_now))
         finish(delivery, now, reason)
         return
       end
@@ -116,7 +117,7 @@ module CohortEmails
         return
       end
       quiet_window = locks.cohort.quiet_window
-      return unless window_open?(delivery, now, quiet_window)
+      return unless window_open?(delivery, now, live_now, quiet_window)
 
       replay = delivery.first_attempted_at || delivery.attempt_number.positive? ||
         delivery.ever_ambiguous? || delivery.replay_body.present?
@@ -138,7 +139,8 @@ module CohortEmails
       raise ArgumentError, "A replay must keep its authorized variant" if replay && delivery.variant_key != variant
 
       now = @clock.call
-      if (reason = elapsed_deadline(delivery, now))
+      live_now = @live_clock.call
+      if (reason = elapsed_deadline(delivery, now, live_now))
         finish(delivery, now, reason)
         return
       end
@@ -146,20 +148,28 @@ module CohortEmails
         settle_excluded(delivery, now)
         return
       end
-      return unless window_open?(delivery, now, quiet_window)
+      return unless window_open?(delivery, now, live_now, quiet_window)
 
       raise ActiveRecord::Rollback unless pass_time?(remaining)
 
       if admit
         # A successful budget read registers a charge on this savepoint.
-        # Discard it if time advances past a gate during admission.
+        # Discard it if a hold lands or time advances past a gate during admission.
         admitted = nil
+        deferred_denied = nil
         CohortEmailRecipientDelivery.transaction(requires_new: true) do
-          admitted = admit.call(delivery, locks, now)
+          outcome = admit.call(delivery, locks, now)
+          if outcome.is_a?(Proc)
+            deferred_denied = outcome
+            raise ActiveRecord::Rollback
+          end
+
+          admitted = outcome
           now = @clock.call
+          live_now = @live_clock.call
           raise ActiveRecord::Rollback unless pass_time?(remaining)
 
-          if admitted && (elapsed_deadline(delivery, now) ||
+          if admitted && (elapsed_deadline(delivery, now, live_now) ||
             pending_past_start?(delivery, locks, now) ||
             !WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:))
             raise ActiveRecord::Rollback
@@ -167,8 +177,12 @@ module CohortEmails
         end
         raise ActiveRecord::Rollback unless pass_time?(remaining)
 
+        if deferred_denied
+          deferred_denied.call
+          return
+        end
         return unless admitted
-        if (reason = elapsed_deadline(delivery, now))
+        if (reason = elapsed_deadline(delivery, now, live_now))
           finish(delivery, now, reason)
           return
         end
@@ -176,7 +190,7 @@ module CohortEmails
           settle_excluded(delivery, now)
           return
         end
-        return unless window_open?(delivery, now, quiet_window)
+        return unless window_open?(delivery, now, live_now, quiet_window)
       end
 
       unless replay
@@ -186,10 +200,10 @@ module CohortEmails
 
       raise ActiveRecord::Rollback unless pass_time?(remaining)
 
-      deadline = delivery.replay_deadline_at || now + 23.hours
+      deadline = delivery.replay_deadline_at || live_now + 23.hours
       delivery.update!(state: "authorized", reason_code: nil, attempt_token: SecureRandom.uuid,
-        attempt_number: delivery.attempt_number + 1, first_attempted_at: delivery.first_attempted_at || now,
-        replay_body: request, replay_deadline_at: deadline, attempt_lease_expires_at: [ now + 2.minutes, deadline ].min,
+        attempt_number: delivery.attempt_number + 1, first_attempted_at: delivery.first_attempted_at || live_now,
+        replay_body: request, replay_deadline_at: deadline, attempt_lease_expires_at: [ live_now + 2.minutes, deadline ].min,
         attempt_approval_digest: approval_digest, attempt_required_logistics: required,
         queue_lease_token: nil, queue_lease_expires_at: nil)
       raise ActiveRecord::Rollback unless pass_time?(remaining)
@@ -235,10 +249,34 @@ module CohortEmails
       delivery.update!(queue_lease_token: nil, queue_lease_expires_at: nil) if delivery.queue_lease_token
     end
 
-    def window_open?(delivery, now, quiet_window)
+    def lock_delivery(id, locks:, now:)
+      excluded_statuses = DataDeletionRequest.statuses.values_at("pending", "processing", "completed")
+      active_status = Enrollment.statuses.fetch("active")
+      select_sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, excluded_statuses, locks.school.id, locks.cohort.id, locks.cohort.curriculum_id, active_status, now ])
+        "cohort_email_recipient_deliveries".*,
+        EXISTS (
+          SELECT 1 FROM data_deletion_requests ddr
+          WHERE ddr.status IN (?)
+            AND ddr.user_id = cohort_email_recipient_deliveries.recipient_user_id
+        ) AS recipient_excluded,
+        (
+          SELECT e.id FROM enrollments e
+          WHERE e.school_id = ?
+            AND e.cohort_id = ?
+            AND e.curriculum_id = ?
+            AND e.user_id = cohort_email_recipient_deliveries.recipient_user_id
+            AND e.status = ?
+            AND (e.access_expires_at IS NULL OR e.access_expires_at > ?)
+          LIMIT 1
+        ) AS active_enrollment_id
+      SQL
+      CohortEmailRecipientDelivery.select(Arel.sql(select_sql)).lock("FOR NO KEY UPDATE").find(id)
+    end
+
+    def window_open?(delivery, now, live_now, quiet_window)
       return true if WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:)
 
-      if (next_tick = next_tick_before_deadlines(delivery, now, quiet_window))
+      if (next_tick = next_tick_before_deadlines(delivery, now, live_now, quiet_window))
         delivery.update!(next_eligible_at: next_tick, queue_lease_token: nil, queue_lease_expires_at: nil)
       else
         finish(delivery, now, "no_eligible_tick")
@@ -246,12 +284,13 @@ module CohortEmails
       false
     end
 
-    def next_tick_before_deadlines(delivery, from, quiet_window)
-      WindowCalculator.next_eligible_tick(delivery, from:, quiet_window:, deadline: delivery.replay_deadline_at)
+    def next_tick_before_deadlines(delivery, from, live_now, quiet_window)
+      replay_limit = delivery.replay_deadline_at ? from + (delivery.replay_deadline_at - live_now) : nil
+      WindowCalculator.next_eligible_tick(delivery, from:, quiet_window:, deadline: replay_limit)
     end
 
-    def elapsed_deadline(delivery, now)
-      return "replay_deadline_expired" if delivery.replay_deadline_at && now >= delivery.replay_deadline_at
+    def elapsed_deadline(delivery, now, live_now = now)
+      return "replay_deadline_expired" if delivery.replay_deadline_at && live_now >= delivery.replay_deadline_at
       return unless delivery.resolved_cutoff_at && now >= delivery.resolved_cutoff_at
 
       delivery.first_attempted_at ? "cutoff_expired_after_attempt" : "cutoff_expired"
@@ -338,7 +377,11 @@ module CohortEmails
     end
 
     def excluded?(delivery)
-      DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id)
+      if delivery.has_attribute?(:recipient_excluded)
+        ActiveModel::Type::Boolean.new.cast(delivery[:recipient_excluded])
+      else
+        DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id)
+      end
     end
 
     def pending_past_start?(delivery, locks, now)
