@@ -13,7 +13,7 @@ class CohortEmailEnrollmentCaptureTest < ActionDispatch::IntegrationTest
     @threads = []
     @prefix = "email-enrollment-#{SecureRandom.hex(4)}"
     @env = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", KEY_ENV)
-    @created_csg = School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: School::CSG_TIME_ZONE) unless School.csg
+    @created_csg = School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: "UTC") unless School.csg
     @schools = %w[east west].map { |side| School.create!(slug: "#{@prefix}-#{side}", name: side.capitalize, time_zone: "UTC") }
     ENV["ACTIVE_SCHOOL_SLUGS"] = @schools.map(&:slug).join(",")
     ENV[KEY_ENV] = { current: "test", keys: { test: "ab" * 32 } }.to_json

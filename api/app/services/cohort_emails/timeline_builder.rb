@@ -166,9 +166,12 @@ module CohortEmails
       end
       estimate, learners = @audience.estimate(rules, pending_allowed:)
       recipient_local = rules.fetch("recipient_local_send_window") && rules.dig("audience", "students")
+      identity = [ key, template.template_key ]
+      learners = @window_review.before_start_audience(target, cutoff, learners, identity:, recipient_local:)
+      estimate[:pending_students] = learners.count(&:pending)
       session = bound_session(trigger["phase_key"])
       send_projections, warnings = @window_review.projections(target, cutoff, learners, staff_count: estimate.fetch(:staff),
-        identity: [ key, template.template_key ], recipient_local:, session_at: session&.starts_at,
+        identity:, recipient_local:, session_at: session&.starts_at,
         phase_start: @phases.dig(trigger["phase_key"], :start_date))
       inputs = {
         template_version_id: template.id, rules: rules, target_date: target, cutoff_date: cutoff,

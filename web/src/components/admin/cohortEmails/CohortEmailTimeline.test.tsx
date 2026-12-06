@@ -111,6 +111,18 @@ it('shows when a dated email skips late enrollments', async () => {
   expect(host.textContent).toContain('Skip if enrollment is at or after the scheduled send')
 })
 
+it('shows the school start limit alongside the dated cutoff for pending learners', async () => {
+  const entry = baseline.entries[0]
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ error: null, data: {
+    ...baseline, entries: [{ ...entry, template: { ...entry.template!,
+      audience_rule: { students: true, staff: false, include_pending_students: true } } }],
+  } })
+  await mount()
+  expect(host.textContent).toContain('Catch up before the cutoff')
+  expect(host.textContent).toContain('End of Mar 25, 2027 on the school calendar')
+  expect(host.textContent).toContain('Pending learners can receive this email only before Mar 15, 2027.')
+})
+
 it('shows instructor estimates without adoption or approval actions', async () => {
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: baseline, error: null })
   await mount(false)

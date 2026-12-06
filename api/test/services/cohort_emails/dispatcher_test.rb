@@ -988,9 +988,9 @@ module CohortEmails
 
       pending_delivery, pending_member = plan(pre_start, 2)
       pending_member.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
-      # Saved cutoff is after cohort start and send window is open across UTC midnight (e.g. Guam daytime).
+      # Saved cutoff is after cohort start and send window is open across UTC midnight in the learner's zone.
       pending_delivery.update!(resolved_cutoff_at: Time.utc(2027, 3, 18, 0),
-        dispatch_timing: { "send_zone" => "Pacific/Guam", "local_target_date" => "2027-03-16",
+        dispatch_timing: { "send_zone" => "Australia/Brisbane", "local_target_date" => "2027-03-16",
           "first_eligible_utc_at" => @now.iso8601,
           "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
 
@@ -1020,7 +1020,7 @@ module CohortEmails
       pending_delivery, pending_member = plan(pre_start, 2)
       pending_member.update_columns(state: "pending", updated_at: @now - 1.minute, invitation_sent_at: @now)
       pending_delivery.update!(resolved_cutoff_at: Time.utc(2027, 3, 18, 0),
-        dispatch_timing: { "send_zone" => "Pacific/Guam", "local_target_date" => "2027-03-16",
+        dispatch_timing: { "send_zone" => "Australia/Brisbane", "local_target_date" => "2027-03-16",
           "first_eligible_utc_at" => @now.iso8601,
           "window_rule" => { "start_minute" => 540, "end_minute" => 720, "weekdays" => TemplateRules::WEEKDAYS } })
 

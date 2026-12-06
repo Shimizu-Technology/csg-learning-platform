@@ -74,6 +74,27 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     refute review.fetch("can_approve")
   end
 
+  test "pending learners are projected only when the first tick is before cohort start" do
+    travel_to Time.utc(2027, 3, 10, 12) do
+      pending = person("Pending learner", :student)
+      member = SchoolMembership.find_by!(school: @school, user: pending)
+      member.update!(state: :pending)
+      member.update_columns(invitation_sent_at: Time.current)
+      Enrollment.create!(cohort: @cohort, user: pending, status: :active)
+      audience = { "students" => true, "staff" => false, "include_pending_students" => true }
+      add_entry("prework", version(key: "prework", rules: { "audience" => audience,
+        "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => -3 } }))
+
+      { "monday" => 0, "friday" => 1 }.each do |weekday, pending_count|
+        @configuration.update!(send_window_override: { "weekdays" => [ weekday ], "start_minute" => 540, "end_minute" => 600 })
+        prework = read.fetch("entries").find { |entry| entry.fetch("key") == "prework" }
+        assert_equal "2027-03-12", prework.fetch("date")
+        assert_equal pending_count, prework.dig("audience", "pending_students")
+        assert_equal 1 + pending_count, prework.fetch("send_projections").sole.fetch("count")
+      end
+    end
+  end
+
   test "rereview batches saved timing across entries and roster size" do
     travel_to Time.utc(2027, 3, 10, 12) do
       add_entry("reminder", version(key: "reminder"))
