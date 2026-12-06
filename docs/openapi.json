@@ -15091,6 +15091,10 @@
           },
           "published": {
             "type": "boolean"
+          },
+          "ai_grading_notice_active": {
+            "type": "boolean",
+            "description": "Present for school-scoped learner lesson payloads. True only when the school has an active AI grading disclosure approval and both the school and cohort have AI grading assistance enabled. Derived notice flag; never exposes raw server-only feature switches."
           }
         },
         "required": [

@@ -37,6 +37,14 @@ module Ai
         end
       end
 
+      # Returns true when an active, non-revoked approval with non-blank
+      # disclosure summary exists for `(school, feature_key)`.
+      def active_disclosure_for?(school:, feature_key:)
+        return false unless school&.persisted? && Ai::Features.valid?(feature_key)
+
+        active_approval_for(school: school, feature_key: feature_key).present?
+      end
+
       # Resolves the signed-out CSG school strictly from trusted host signals.
       # Never accepts arbitrary school_id/school_slug parameters.
       #
@@ -174,14 +182,17 @@ module Ai
         nil
       end
 
-      def disclosure_for_feature(school:, feature_key:, now:)
+      def active_approval_for(school:, feature_key:)
         active = AiFeatureApproval.for_school_feature(school.id, feature_key)
           .active
           .order(created_at: :desc, id: :desc)
           .first
-        if active && active.disclosure_summary.to_s.strip.present?
-          return serialize_disclosure(approval: active, school: school, status: "active")
-        end
+        active if active && active.disclosure_summary.to_s.strip.present?
+      end
+
+      def disclosure_for_feature(school:, feature_key:, now:)
+        active = active_approval_for(school: school, feature_key: feature_key)
+        return serialize_disclosure(approval: active, school: school, status: "active") if active
 
         revoked = AiFeatureApproval.for_school_feature(school.id, feature_key)
           .revoked

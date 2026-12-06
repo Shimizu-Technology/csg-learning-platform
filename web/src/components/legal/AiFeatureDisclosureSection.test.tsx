@@ -123,7 +123,7 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
     expect(container.innerHTML).toBe('')
   })
 
-  it('renders active and retired disclosures cleanly with labels, dates, policy version, and retention note', async () => {
+  it('renders active and retired disclosures cleanly with stable anchor ids, labels, dates, policy version, and retention note', async () => {
     await act(async () => {
       root.render(
         <AiFeatureDisclosureSection
@@ -131,6 +131,11 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
         />,
       )
     })
+
+    const section = container.querySelector('section#ai-feature-disclosures')
+    expect(section).not.toBeNull()
+    expect(container.querySelector('#ai-disclosure-grading')).not.toBeNull()
+    expect(container.querySelector('#ai-disclosure-study_helper')).not.toBeNull()
 
     expect(container.textContent).toContain('AI-assisted features')
     expect(container.textContent).toContain('AI grading assistant')
@@ -142,6 +147,29 @@ describe('AiFeatureDisclosureSection and Legal /privacy integration', () => {
     expect(container.textContent).toContain('Effective December 1, 2026')
     expect(container.textContent).toContain(retiredStudyHelperDisclosure.disclosure_summary)
     expect(container.textContent).toContain('This feature is retired for this school.')
+  })
+
+  it('scrolls to #ai-feature-disclosures when disclosures load asynchronously', async () => {
+    window.history.replaceState(null, '', '/privacy#ai-feature-disclosures')
+    const scrollIntoView = vi.fn()
+    vi.spyOn(api, 'getPublicAiDisclosures').mockResolvedValue({
+      data: { disclosures: [csgGradingDisclosure] },
+      error: null,
+    })
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+
+    try {
+      await act(async () => {
+        root.render(<AiFeatureDisclosureSection hostname="learn.codeschoolofguam.com" />)
+      })
+
+      expect(container.querySelector('#ai-feature-disclosures')).not.toBeNull()
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('scopes signed-in CSG session on neutral host to authenticated CSG request', async () => {
