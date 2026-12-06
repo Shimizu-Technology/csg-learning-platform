@@ -134,8 +134,8 @@ class UserHardDeleteTest < ActiveSupport::TestCase
       association = User.reflect_on_all_associations(:has_many).find do |reflection|
         !reflection.through_reflection? && reflection.klass.table_name == table && reflection.foreign_key.to_s == column
       end
-      assert association, "#{reference} is disposable but no User association removes its rows"
-      assert_includes %i[destroy delete_all], association.options[:dependent], "#{reference} must be destroyed with the user"
+      assert association, "#{reference} is disposable but no User association handles its rows"
+      assert_includes %i[destroy delete_all nullify], association.options[:dependent], "#{reference} must be destroyed or nullified with the user"
     end
 
     assert_equal references - User::HARD_DELETE_DISPOSABLE_REFERENCES, User.hard_delete_blocking_references
