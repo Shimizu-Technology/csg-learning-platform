@@ -36,6 +36,7 @@ module CohortEmails
         end
         DataDeletionRequest.where(user_id: @users.map(&:id)).delete_all
         delete_test_users(*@users)
+        @extra_cohort&.destroy!
         @cohort&.destroy!
         @curriculum&.destroy!
         @school.destroy!
@@ -269,6 +270,90 @@ module CohortEmails
       assert live_trigger.reload.planned?
     end
 
+    test "both scans complete when the trigger scan needs more passes than the cohort scan" do
+      approve([ event_entry ])
+      @extra_cohort = Cohort.create!(school_id: @school.id, curriculum: @curriculum, name: "Second cohort", start_date: @cohort.start_date)
+      approve([], cohort: @extra_cohort)
+      active_trigger = capture_for(learner)
+      pending = Array.new(2) do
+        account = learner(state: :pending)
+        member = SchoolMembership.find_by!(school: @school, user: account)
+        member.update_columns(updated_at: @now, invitation_sent_at: @now)
+        capture_for(account)
+      end
+
+      stub_const(Planner, :COHORTS, 1) do
+        stub_const(Planner, :TRIGGERS, 1) do
+          stub_const(Planner, :TRIGGER_PAGES, 1) do
+            first = run_planner
+            second = run_planner(continuation: first.fetch(:continuation).deep_stringify_keys)
+            third = run_planner(continuation: second.fetch(:continuation).deep_stringify_keys)
+            assert first.fetch(:backlog_remaining)
+            assert second.fetch(:backlog_remaining)
+            refute third.fetch(:backlog_remaining)
+            assert_nil third.fetch(:continuation)
+          end
+        end
+      end
+
+      assert active_trigger.reload.planned?
+      pending.each { |trigger| refute trigger.reload.planned? }
+      assert_equal 1, deliveries.count
+    end
+
+    test "contention before a page boundary requests another sweep after later triggers finish" do
+      approve([ event_entry ])
+      blocked, later = Array.new(2) { capture_for(learner) }
+      interrupt_insert = lambda do |*, payload|
+        if payload[:sql].start_with?('INSERT INTO "cohort_email_occurrences"')
+          raise PlanningEntries::ConcurrentMaterialization
+        end
+      end
+
+      stub_const(Planner, :TRIGGERS, 1) do
+        stub_const(Planner, :TRIGGER_PAGES, 1) do
+          first = ActiveSupport::Notifications.subscribed(interrupt_insert, "sql.active_record") { run_planner }
+          assert first.fetch(:backlog_remaining)
+          refute blocked.reload.planned?
+          assert_empty occurrences
+          assert_empty deliveries
+
+          second = run_planner(continuation: first.fetch(:continuation))
+          assert later.reload.planned?
+          assert second.fetch(:backlog_remaining)
+          assert_nil second.fetch(:continuation)
+
+          third = run_planner
+          refute third.fetch(:backlog_remaining)
+          assert blocked.reload.planned?
+          assert_equal 2, deliveries.count
+        end
+      end
+    end
+
+    test "a continuation from an old activation cannot skip newly approved fixed work" do
+      approve([ event_entry ])
+      accounts = Array.new(2) { learner }
+      accounts.each { |account| capture_for(account) }
+
+      stub_const(Planner, :TRIGGERS, 1) do
+        stub_const(Planner, :TRIGGER_PAGES, 1) do
+          first = run_planner
+          assert first.fetch(:continuation).fetch(:fixed).fetch(:done)
+
+          @setting.update!(cohort_email_activation_version: @setting.cohort_email_activation_version + 1)
+          day = @now.to_date
+          approve([ fixed_entry("fresh-date", date: day + 1, cutoff: day + 2) ], approved_at: @now)
+
+          result = run_planner(continuation: first.fetch(:continuation).deep_stringify_keys)
+          refute result.fetch(:backlog_remaining)
+          assert_nil result.fetch(:continuation)
+          planned = deliveries.joins(:occurrence).where(cohort_email_occurrences: { sequence_entry_key: "fresh-date" })
+          assert_equal accounts.map(&:id).sort, planned.pluck(:recipient_user_id).sort
+        end
+      end
+    end
+
     test "sent pending catch-up resumes after a full page and leaves active-only work available" do
       day = @now.to_date
       entries = 21.times.map { |index| fixed_entry("pre-start-#{index}", date: day - 1, cutoff: day + 1, pending: true) }
@@ -385,6 +470,10 @@ module CohortEmails
       end
     end
 
+    def capture_for(account)
+      capture_locks(account) { |cohort, user| record(enroll(user), cohort, user) }
+    end
+
     def enroll(user, at: @now)
       Enrollment.create!(school_id: @school.id, user:, cohort: @cohort, status: :active, enrolled_at: at)
     end
@@ -397,9 +486,9 @@ module CohortEmails
       Planner.new(clock: -> { @now }, key_ring: @ring, monotonic: -> { 0 }).call(school_id: @school.id, continuation:)
     end
 
-    def approve(entries, previous: nil, approved_at: @now - 3.days)
-      @cohort.with_lock("FOR NO KEY UPDATE") do
-        prior = CohortEmailScheduleRevision.active.find_by(cohort: @cohort)
+    def approve(entries, previous: nil, approved_at: @now - 3.days, cohort: @cohort)
+      cohort.with_lock("FOR NO KEY UPDATE") do
+        prior = CohortEmailScheduleRevision.active.find_by(cohort:)
         prior&.update!(superseded_at: @now)
         sequence = OrderSequence.next_value
         through = previous&.schedule_snapshot&.fetch("entries")&.index_by { |entry| entry.fetch("sequence_entry_key") } || {}
@@ -407,7 +496,7 @@ module CohortEmails
           first_approved_seq = through.dig(entry.fetch(:sequence_entry_key), "first_approved_seq") || sequence
           entry.merge(first_approved_seq:)
         end
-        revision = CohortEmailScheduleRevision.create!(school: @school, cohort: @cohort, revision: (prior&.revision || 0) + 1,
+        revision = CohortEmailScheduleRevision.create!(school: @school, cohort:, revision: (prior&.revision || 0) + 1,
           activation_version: @setting.cohort_email_activation_version, approval_seq: sequence,
           epoch_first_approval_seq: previous&.epoch_first_approval_seq || sequence, approved_at:,
           draft_fingerprint: "synthetic", schedule_snapshot: { entries: })

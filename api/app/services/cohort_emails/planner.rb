@@ -21,10 +21,12 @@ module CohortEmails
     end
 
     class Pass
+      class RetryPlanning < StandardError; end
+      private_constant :RetryPlanning
+
       def initialize(school_id:, now:, monotonic:, key_ring:, remaining:)
         @school_id, @now, @monotonic, @key_ring, @remaining = school_id, now, monotonic, key_ring, remaining
         @started = @monotonic.call
-        @backlog = false
       end
 
       def call(continuation)
@@ -34,11 +36,17 @@ module CohortEmails
 
         @activation = setting.cohort_email_activation_version
         cursor = continuation.to_h.with_indifferent_access
-        fixed_continuation = initial_pass(cursor)
-        trigger_continuation = trigger_pass(cursor.fetch(:triggers, {}))
-        next_cursor = fixed_continuation || {}
-        next_cursor[:triggers] = trigger_continuation if trigger_continuation
-        { backlog_remaining: @backlog, continuation: next_cursor.presence }
+        cursor = {} unless cursor[:activation_version] == @activation
+        fixed = cursor[:fixed].to_h.with_indifferent_access
+        triggers = cursor[:triggers].to_h.with_indifferent_access
+        fixed = initial_pass(fixed) unless fixed[:done]
+        triggers = trigger_pass(triggers) unless triggers[:done]
+
+        # Finish one sweep of both scans before restarting either. A retry
+        # can request a fresh sweep without reopening the completed scan here.
+        complete = fixed[:done] && triggers[:done]
+        next_cursor = { activation_version: @activation, fixed:, triggers: } unless complete
+        { backlog_remaining: !complete || fixed[:revisit] || triggers[:revisit], continuation: next_cursor }
       end
 
       private
@@ -48,51 +56,38 @@ module CohortEmails
         revisit = continuation[:revisit] == true
         candidates = revisions.where(cohort_id: (cursor + 1)..).order(:cohort_id)
         candidates.limit(COHORTS).pluck(:cohort_id, :id).each do |cohort_id, revision_id|
-          if exhausted?(MAX_SECONDS / 2.0)
-            revisit ||= @backlog
-            @backlog = true
-            return { cohort_id: cursor, revisit: }
-          end
+          break if exhausted?(MAX_SECONDS / 2.0)
 
-          plan_fixed(cohort_id, revision_id)
+          revisit = true if work_remains? { plan_fixed(cohort_id, revision_id) }
           cursor = cohort_id
         end
-        revisit ||= @backlog
-        unless candidates.where(cohort_id: (cursor + 1)..).exists?
-          @backlog ||= revisit
-          return
-        end
-
-        @backlog = true
-        { cohort_id: cursor, revisit: }
+        done = !candidates.where(cohort_id: (cursor + 1)..).exists?
+        { cohort_id: cursor, done:, revisit: }
       end
 
       def plan_fixed(cohort_id, revision_id)
-        occurrence_ids = locked(cohort_id, revision_id:) do |cohort, revision|
+        occurrence_ids, revisit = locked(cohort_id, revision_id:) do |cohort, revision|
           entries = PlanningEntries.new(cohort, revision, now: @now)
           work = entries.fixed_work
-          @backlog = true if work.size > ENTRIES
           page = work.first(ENTRIES)
           existing = entries.lock_existing(page, mode: "FOR SHARE")
-          page.filter_map { |entry| entries.occurrence_for(entry, existing)&.id }
+          ids = page.filter_map { |entry| entries.occurrence_for(entry, existing)&.id }
+          [ ids, work.size > ENTRIES ]
         end
-        return if occurrence_ids.blank?
+        return revisit if occurrence_ids.blank?
 
         ENROLLMENT_PAGES.times do
-          if exhausted?(MAX_SECONDS / 2.0)
-            @backlog = true
-            return
-          end
+          return true if exhausted?(MAX_SECONDS / 2.0)
+
           break unless fanout_learners(cohort_id, revision_id, occurrence_ids)
         end
-        @backlog = true if student_work(occurrences(cohort_id, occurrence_ids)).exists?
+        revisit ||= student_work(occurrences(cohort_id, occurrence_ids)).exists?
         staff_work(occurrences(cohort_id, occurrence_ids)).order(:id).each do |row|
-          if exhausted?(MAX_SECONDS / 2.0)
-            @backlog = true
-            break
-          end
-          fanout_staff(row, revision_id)
+          return true if exhausted?(MAX_SECONDS / 2.0)
+
+          revisit = true if fanout_staff(row, revision_id)
         end
+        revisit
       end
 
       def fanout_learners(cohort_id, revision_id, occurrence_ids)
@@ -138,11 +133,10 @@ module CohortEmails
           approved_at = approval_times(revision, [ row.message_snapshot ])[approval_sequence(revision, row.message_snapshot)]
           timing = policy.timing(user: nil, learner: false, joined_at: nil, approved_at:, catch_up: false) if approved_at
           insert_deliveries(row, audience.staff(ids).map { |id| [ users.fetch(id), timing ] }) if timing
-          if timing && ids.size == ENROLLMENTS
-            @backlog = true
-          else
-            row.update!(staff_fanout_completed_at: @now)
-          end
+          next true if timing && ids.size == ENROLLMENTS
+
+          row.update!(staff_fanout_completed_at: @now)
+          false
         end
       end
 
@@ -156,17 +150,19 @@ module CohortEmails
           page.each do |trigger|
             break if exhausted?
 
-            revisit = true if plan_trigger(trigger)
+            revisit = true if work_remains? { plan_trigger(trigger) }
             after = [ trigger.capture_seq, trigger.id ]
           end
           break if page.size < TRIGGERS
         end
 
-        @backlog = true if revisit
-        return unless triggers_after(after).exists?
+        { capture_seq: after.first, id: after.last, done: !triggers_after(after).exists?, revisit: }
+      end
 
-        @backlog = true
-        { capture_seq: after.first, id: after.last, revisit: }
+      def work_remains?
+        yield
+      rescue RetryPlanning, PlanningEntries::ConcurrentMaterialization
+        true
       end
 
       def triggers_after(after)
@@ -244,10 +240,7 @@ module CohortEmails
         raise ActiveRecord::Rollback unless locked
 
         progress = %w[planned_revision planned_through_entry_key]
-        unless locked.attributes.slice(*progress) == trigger.attributes.slice(*progress)
-          @backlog = true
-          raise ActiveRecord::Rollback
-        end
+        raise RetryPlanning unless locked.attributes.slice(*progress) == trigger.attributes.slice(*progress)
 
         deliveries.each { |row, timing| insert_deliveries(row, [ [ user, timing ] ]) }
         yield locked if block_given?
@@ -306,17 +299,11 @@ module CohortEmails
           scope = revisions.where(cohort_id: cohort_id)
           scope = scope.where(id: revision_id) if revision_id
           revision = scope.lock("FOR SHARE").first
-          if revision
-            audience = PlanningAudience.new(cohort, users:, memberships: members, now: @now)
-            yield cohort, revision, audience, users
-          else
-            @backlog = true
-            nil
-          end
+          raise RetryPlanning unless revision
+
+          audience = PlanningAudience.new(cohort, users:, memberships: members, now: @now)
+          yield cohort, revision, audience, users
         end
-      rescue PlanningEntries::ConcurrentMaterialization
-        @backlog = true
-        nil
       end
 
       def templates(entries)
