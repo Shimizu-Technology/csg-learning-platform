@@ -8,6 +8,7 @@ class CoursePackageImporter
   IDENTIFIER = /\A[a-z0-9][a-z0-9-]{0,79}\z/
   TEXT_LIMIT = 100_000
   MEDIA_BLOCK_TYPES = %w[video recording].freeze
+  EXERCISE_BLOCK_TYPES = %w[exercise code_challenge].freeze
   ALLOWED_VIDEO_BLOCK_KEYS = %w[video_segments].freeze
   VIDEO_SEGMENT_KEYS = %w[label start_seconds end_seconds required].freeze
   VIDEO_SEGMENT_METADATA_KEYS = %w[
@@ -40,7 +41,8 @@ class CoursePackageImporter
       blocks: @package.fetch("modules").sum { |mod| mod.fetch("lessons").sum { |lesson| lesson.fetch("blocks").size } },
       existing_curriculum_id: existing&.id, unchanged: unchanged,
       status: existing&.status || "draft", assigned: existing ? existing_cohorts(existing).exists? : false,
-      **where_used(existing)
+      **where_used(existing),
+      skipped_study_helper_changes: existing && !unchanged ? skipped_study_helper_changes(existing) : []
     }
   end
 
@@ -163,6 +165,9 @@ class CoursePackageImporter
             "course_package_key" => @package.fetch("key")
           )
           record.assign_attributes(block_type: block.fetch("block_type"), position: block_position, title: block["title"], body: block["body"], solution: block["solution"], filename: block["filename"], submission_type: block.fetch("submission_type", "manual_complete"), metadata: metadata)
+          if block.key?("study_helper") && study_helper_setting_update_for(record, block["study_helper"]) == :apply
+            record.study_helper_setting = block["study_helper"]
+          end
           if block.key?("video_segments")
             normalized_segments = normalize_package_video_segments(block["video_segments"])
             if normalized_segments.empty?
@@ -425,6 +430,7 @@ class CoursePackageImporter
           text!(block["title"], 160)
           text!(block["filename"], 160)
           validate_rubric!(block["rubric"]) if block.key?("rubric")
+          validate_study_helper!(block["study_helper"], block_type: block["block_type"], lesson_key: lesson["key"], block_key: block["key"]) if block.key?("study_helper")
           fail_with("Media must be attached through the normal upload flow") if block.keys.any? { |key| key.match?(/video|s3|media_url/i) && !ALLOWED_VIDEO_BLOCK_KEYS.include?(key) }
           validate_video_segments!(block["video_segments"], block_type: block["block_type"], lesson_key: lesson["key"], block_key: block["key"]) if block.key?("video_segments")
           if MEDIA_BLOCK_TYPES.include?(block["block_type"]) && media_reference_in_body?(block["body"])
@@ -461,6 +467,44 @@ class CoursePackageImporter
 
   def media_reference_in_body?(body)
     CoursePackageMediaValidation.media_reference?(body)
+  end
+
+  def validate_study_helper!(setting, block_type:, lesson_key:, block_key:)
+    context = "lesson '#{lesson_key}' block '#{block_key}'"
+    unless EXERCISE_BLOCK_TYPES.include?(block_type)
+      fail_with("Study helper setting is only allowed on exercise or code_challenge blocks (#{context})")
+    end
+    unless setting.is_a?(String) && ContentBlock.study_helper_settings.key?(setting)
+      fail_with("Study helper setting must be one of #{ContentBlock.study_helper_settings.keys.join(', ')} (#{context})")
+    end
+  end
+
+  def study_helper_setting_update_for(record, requested)
+    current = record.study_helper_setting || "not_set"
+    return :unchanged if requested == current
+    return :apply if current == "not_set" || requested == "no_ai_help"
+
+    :skip
+  end
+
+  def skipped_study_helper_changes(curriculum)
+    skipped = []
+    each_existing_block_revision(curriculum) do |lesson_data, block_data, record|
+      next unless block_data.key?("study_helper")
+
+      requested = block_data["study_helper"]
+      next unless study_helper_setting_update_for(record, requested) == :skip
+
+      skipped << {
+        lesson_key: lesson_data.fetch("key"),
+        lesson_title: lesson_data.fetch("title"),
+        block_key: block_data.fetch("key"),
+        block_title: block_data["title"].presence || record.title.presence || block_data.fetch("key"),
+        current: record.study_helper_setting,
+        requested: requested
+      }
+    end
+    skipped
   end
 
   def validate_video_segments!(segments, block_type:, lesson_key:, block_key:)

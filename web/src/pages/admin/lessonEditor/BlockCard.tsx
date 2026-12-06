@@ -19,6 +19,7 @@ import type { BlockLearnerActivity } from '../../../types/api'
 import { BLOCK_ICONS } from './AddBlockMenu'
 import { BLOCK_LABELS, emptyCheck, type BlockDraft, type CheckDraft } from './blockDraft'
 import { REVIEWED_SUBMISSION_TYPES, submissionTypeHint } from './submissionTypes'
+import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperSettingHint, studyHelperSettingLabel } from './studyHelperSetting'
 import type { ShowUnderGroup } from './showUnder'
 import { LiveUrlToggle, SubmissionTypeSelect } from './SubmissionTypeField'
 
@@ -165,6 +166,11 @@ export function BlockCard({
         <span className="hidden items-center gap-1.5 sm:flex">
           {block.id === null && <Badge tone="warning">New</Badge>}
           {badge && <Badge tone={reviewed ? 'brand' : 'neutral'}>{badge}</Badge>}
+          {isExercise && block.study_helper_setting !== 'not_set' && (
+            <Badge tone={block.study_helper_setting === 'hints_on' ? 'success' : 'warning'}>
+              {studyHelperSettingLabel(block.study_helper_setting)}
+            </Badge>
+          )}
           {workSummary && <Badge tone="info">{workSummary}</Badge>}
         </span>
         {!readOnly && (
@@ -391,6 +397,28 @@ export function BlockCard({
             </div>
           )
         })()}
+
+        {isExercise && (
+          <div className="rounded-xl border border-line bg-surface-sunken/50 px-3 py-2.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <label htmlFor={`${id}-study-helper`} className="text-sm font-semibold text-ink-secondary">
+                AI study helper
+              </label>
+              <select
+                id={`${id}-study-helper`}
+                value={block.study_helper_setting}
+                disabled={readOnly}
+                onChange={(event) => onChange({ study_helper_setting: normalizeStudyHelperSetting(event.target.value) })}
+                className="app-control w-full sm:w-64"
+              >
+                {STUDY_HELPER_SETTING_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <p className="mt-1 text-xs text-ink-muted">{studyHelperSettingHint(block.study_helper_setting)}</p>
+          </div>
+        )}
 
         {isExercise && !readOnly && (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3 py-2">

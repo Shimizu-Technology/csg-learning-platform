@@ -8,7 +8,7 @@ import { ImportCoursePackageModal } from './ImportCoursePackageModal'
 
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_staff: true, is_admin: true } }) }))
 
-const preview = { key: 'python', revision: 'v1', title: 'Python', modules: 1, lessons: 26, blocks: 36, existing_curriculum_id: null, unchanged: false, status: 'draft', assigned: false, curriculum: null, cohorts: [] }
+const preview = { key: 'python', revision: 'v1', title: 'Python', modules: 1, lessons: 26, blocks: 36, existing_curriculum_id: null, unchanged: false, status: 'draft', assigned: false, curriculum: null, cohorts: [], skipped_study_helper_changes: [] }
 
 describe('course package import', () => {
   let container: HTMLDivElement
@@ -90,5 +90,31 @@ describe('course package import', () => {
     expect(where.textContent).toContain('Used by 2 cohorts, 1 on sale')
     expect(Array.from(where.querySelectorAll('a')).map((link) => link.getAttribute('href'))).toEqual(['/admin/curricula/12?return_to=%2F', '/admin/cohorts/4', '/admin/cohorts/9'])
     expect(where.textContent).toContain('On sale')
+  })
+  it('lists skipped AI study helper changes in the preview', async () => {
+    vi.mocked(api.previewCoursePackage).mockResolvedValueOnce({
+      data: {
+        preview: {
+          ...preview,
+          existing_curriculum_id: 12,
+          skipped_study_helper_changes: [
+            {
+              lesson_key: 'project',
+              lesson_title: 'Expense-summary project',
+              block_key: 'main',
+              block_title: 'Project exercise',
+              current: 'no_ai_help',
+              requested: 'hints_on',
+            },
+          ],
+        },
+      },
+      error: null,
+      status: 200,
+    })
+    await load('{}')
+    const notice = container.querySelector('[data-skipped-study-helper]')!
+    expect(notice.textContent).toContain('Expense-summary project · Project exercise')
+    expect(notice.textContent).toContain('stays No AI help (package requested Hints on)')
   })
 })

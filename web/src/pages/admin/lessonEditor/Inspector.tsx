@@ -16,6 +16,7 @@ import type { BlockLearnerActivity, LearningObjective, LessonEditorContext, Rubr
 import { hasLearnerWork, learnerWorkSummary } from './BlockCard'
 import { BLOCK_LABELS, blockTitle, type BlockDraft, type LessonDraft } from './blockDraft'
 import { submissionTypeHint } from './submissionTypes'
+import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperSettingHint } from './studyHelperSetting'
 import { LiveUrlToggle, SubmissionTypeSelect } from './SubmissionTypeField'
 import { ExerciseCheckPolicyEditor, hasCheckPolicyEdits, type CheckPolicyEditors } from './ExerciseCheckPolicyEditor'
 
@@ -322,6 +323,23 @@ function BlockSettings({ block, onBlock, activity, context, objectives, rubrics,
                 <p className="text-sm text-warning-ink">Choose a reviewed submission type so an instructor can grade this final project.</p>
               )}
             </div>}
+          </>
+        )}
+        {isExercise && (
+          <>
+            <label className="text-sm font-semibold text-ink-secondary" htmlFor={`${id}-study-helper`}>AI study helper</label>
+            <select
+              id={`${id}-study-helper`}
+              value={block.study_helper_setting}
+              disabled={readOnly}
+              className="app-control -mt-1.5 block w-full min-w-0"
+              onChange={(event) => onBlock({ study_helper_setting: normalizeStudyHelperSetting(event.target.value) })}
+            >
+              {STUDY_HELPER_SETTING_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+            <p className="-mt-1 text-xs leading-5 text-ink-muted">{studyHelperSettingHint(block.study_helper_setting)}</p>
           </>
         )}
         {isExercise && (

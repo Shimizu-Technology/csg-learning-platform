@@ -1282,4 +1282,51 @@ describe('maintenance mode save and publish guards', () => {
     await settle()
     expect(save).toHaveBeenCalledTimes(1)
   })
+
+  it('shows AI study helper setting on exercise and code_challenge blocks defaulting to Not set, never on checkpoints, and saves changes', async () => {
+    await mount()
+    const allCards = cards()
+    // Cards: 0 text, 1 video, 2 exercise, 3 code_challenge, 4 checkpoint, 5 recording
+    const cardSelect = (index: number) => allCards[index].querySelector<HTMLSelectElement>('select[id$="-study-helper"]')
+
+    expect(cardSelect(0)).toBeNull()
+    expect(cardSelect(1)).toBeNull()
+    expect(cardSelect(2)?.value).toBe('not_set')
+    expect(cardSelect(3)?.value).toBe('not_set')
+    expect(cardSelect(4)).toBeNull()
+    expect(cardSelect(5)).toBeNull()
+
+    // Inspector shows it for exercise & code_challenge, never for checkpoint
+    const aside = container.querySelector('aside[aria-label="Settings"]')!
+    await act(async () => allCards[4].dispatchEvent(new Event('pointerdown', { bubbles: true })))
+    await click(button('Checkpoint block', aside))
+    expect(aside.textContent).not.toContain('AI study helper')
+
+    await act(async () => allCards[2].dispatchEvent(new Event('pointerdown', { bubbles: true })))
+    await click(button('Exercise block', aside))
+    expect(aside.textContent).toContain('AI study helper')
+
+    // Change exercise to Hints on and code_challenge to No AI help
+    const exerciseSelect = cardSelect(2)!
+    const challengeSelect = cardSelect(3)!
+    await act(async () => {
+      exerciseSelect.value = 'hints_on'
+      exerciseSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      challengeSelect.value = 'no_ai_help'
+      challengeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+
+    expect(allCards[2].textContent).toContain('Hints on')
+    expect(allCards[3].textContent).toContain('No AI help')
+
+    await click(button('Save'))
+    expect(save).toHaveBeenCalledTimes(1)
+    const savedBlocks = (save.mock.calls.at(-1)![1] as { blocks: Array<{ id?: number; study_helper_setting?: string }> }).blocks
+    expect(savedBlocks.find((item) => item.id === 3)?.study_helper_setting).toBe('hints_on')
+    expect(savedBlocks.find((item) => item.id === 4)?.study_helper_setting).toBe('no_ai_help')
+    expect(savedBlocks.find((item) => item.id === 5)).not.toHaveProperty('study_helper_setting')
+  })
 })

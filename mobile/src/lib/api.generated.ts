@@ -12370,6 +12370,11 @@ export interface components {
             knowledge_check: null | components["schemas"]["KnowledgeCheck"];
             /** @description Included for staff module show. */
             solution?: null | string;
+            /**
+             * @description Present for staff readers on exercise and code_challenge blocks. Controls whether the AI study helper may appear on the block.
+             * @enum {string}
+             */
+            study_helper_setting?: "not_set" | "hints_on" | "no_ai_help";
             /** @description Present for students with saved progress. */
             progress?: {
                 status: string;
@@ -13982,6 +13987,11 @@ export interface components {
             metadata?: {
                 [key: string]: unknown;
             };
+            /**
+             * @description Exercise and code_challenge blocks only. Defaults to `not_set`.
+             * @enum {string|null}
+             */
+            study_helper_setting?: "not_set" | "hints_on" | "no_ai_help" | null;
             rubric_id?: number | null;
             s3_video_key?: string | null;
             s3_video_content_type?: string | null;
@@ -17316,6 +17326,18 @@ export interface components {
             curriculum: components["schemas"]["CoursePackageCurriculum"] | null;
             /** @description Cohorts using that curriculum, earliest first; empty for a new package. */
             cohorts: components["schemas"]["CoursePackageCohort"][];
+            /** @description Exercise blocks whose declared study_helper setting would be skipped on import because an import never moves a block away from no_ai_help or from hints_on back to not_set. */
+            skipped_study_helper_changes: components["schemas"]["CoursePackageSkippedStudyHelperChange"][];
+        };
+        CoursePackageSkippedStudyHelperChange: {
+            lesson_key: string;
+            lesson_title: string;
+            block_key: string;
+            block_title: string;
+            /** @enum {string} */
+            current: "not_set" | "hints_on" | "no_ai_help";
+            /** @enum {string} */
+            requested: "not_set" | "hints_on" | "no_ai_help";
         };
         CoursePackagePreviewResponse: {
             preview: components["schemas"]["CoursePackagePreview"];

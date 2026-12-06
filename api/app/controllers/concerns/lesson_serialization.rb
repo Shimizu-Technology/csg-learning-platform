@@ -114,8 +114,11 @@ module LessonSerialization
           block[:s3_video_duration_seconds] = cb.s3_video_duration_seconds
         end
 
-        # Include solution only for staff in the current school
-        block[:solution] = cb.solution if staff_viewer
+        # Include solution and study helper setting only for staff in the current school
+        if staff_viewer
+          block[:solution] = cb.solution
+          block[:study_helper_setting] = cb.study_helper_setting if cb.exercise_like?
+        end
 
         sections = LessonVideoSections.new(cb)
         sources = sections.sources
