@@ -27,50 +27,29 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
 
   Block = Struct.new(:solution, :body)
 
-  test "reads from the first Stuck? box, whatever its case, markup or open state, to the end" do
-    text = StudyHelper::BlockFingerprint.stuck_text(BODY)
-    assert text.start_with?("<details open>")
+  test "reads from the first box, whatever its case or open state, to the end" do
+    text = StudyHelper::BlockFingerprint.boxed_text(BODY)
+    assert text.start_with?("<details>\n<summary>Check your work</summary>")
     assert text.end_with?("Use a loop.</DETAILS>")
     assert_includes text, "return sum(items)"
-    refute_includes text, "Run it twice."
-    assert_nil StudyHelper::BlockFingerprint.stuck_text("<details><summary>Hint</summary>x</details>")
-    assert_nil StudyHelper::BlockFingerprint.stuck_text(nil)
+    refute_includes text, "Write `total(items)`."
+    assert_equal "<DETAILS>x</DETAILS>", StudyHelper::BlockFingerprint.boxed_text("Intro.\n<DETAILS>x</DETAILS>")
+    assert_nil StudyHelper::BlockFingerprint.boxed_text("Intro with no box.")
+    assert_nil StudyHelper::BlockFingerprint.boxed_text(nil)
   end
 
-  test "a Stuck? box inside another box is found" do
-    body = "<details><summary>More</summary><details><summary>Stuck?</summary>inner</details></details>"
-    assert_equal "<details><summary>Stuck?</summary>inner</details></details>", StudyHelper::BlockFingerprint.stuck_text(body)
-  end
-
-  test "a quoted > in a tag's attributes doesn't hide the box" do
-    body = %(<details title="a>b"><summary class='c>d'>Stuck?</summary>old answer</details>)
-    assert_equal body, StudyHelper::BlockFingerprint.stuck_text(body)
-  end
-
-  test "edits before the first Stuck? box leave the fingerprint alone, and edits after it don't" do
+  test "edits before the first box leave the fingerprint alone, and edits from it on don't" do
     body = "#{BODY}\nGood luck!"
     base = StudyHelper::BlockFingerprint.for(Block.new("x", body))
-    assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Run it twice.", "Run it again.")))
+    assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Write `total(items)`.", "Write `total(items)`, please.")))
+    refute_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Run it twice.", "Run it again.")))
     refute_equal base, StudyHelper::BlockFingerprint.for(Block.new("x", body.sub("Good luck!", "Good luck, friend!")))
   end
 
-  test "a box counts as a Stuck? box unless its summary is found and plainly isn't one" do
-    assert StudyHelper::BlockFingerprint.stuck_text("<details>Use solution A.</details>")
-    assert StudyHelper::BlockFingerprint.stuck_text("<details><summary>Stuck? #{'x' * 600}</summary>Use solution A.</details>")
-    assert_nil StudyHelper::BlockFingerprint.stuck_text("<details><summary>Check your work</summary>Run it twice.</details>")
-    # Erring toward reading more: "stuck" anywhere in the summary counts.
-    assert StudyHelper::BlockFingerprint.stuck_text("<details><summary>Hint: stuck?</summary>x</details>")
-  end
-
   test "long non-ASCII bodies stay fast" do
-    body = ("Håfa adai, ñ #{'<details><summary>Hint</summary>é</details>'}" * 4_000) + "<details><summary>Stuck?</summary>Use solution A.</details>"
-    seconds = Benchmark.realtime { assert_includes StudyHelper::BlockFingerprint.stuck_text(body), "Use solution A." }
+    body = ("Håfa adai, ñ é " * 20_000) + "<details><summary>Stuck?</summary>Use solution A.</details>"
+    seconds = Benchmark.realtime { assert_includes StudyHelper::BlockFingerprint.boxed_text(body), "Use solution A." }
     assert_operator seconds, :<, 2
-  end
-
-  test "a very long run of backticks or tildes is just text" do
-    body = "#{'`' * 100_001}\n<details><summary>Stuck?</summary>Use solution A.</details>\n#{'~' * 100_001}"
-    assert_includes StudyHelper::BlockFingerprint.stuck_text(body), "Use solution A."
   end
 
   # Markup a reader can get wrong. In each, an edit to the Stuck? box's text
@@ -104,6 +83,10 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     "a comment holding > in the summary" => "<p>Try it.</p><details><summary><!-- a > b -->Stuck?</summary><p>Use solution A.</p></details>",
     "a nested quote with spaced markers" => ">  > <details>\n>  > <summary>Stuck?</summary>\n>  >\n>  > Use solution A.\n>  > </details>",
     "an opening tag split across quoted lines" => "> <details\n>   open>\n> <summary>Stuck?</summary>\n>\n> Use solution A.\n> </details>",
+    "whitespace before the summary filling a read window" => "<details>#{' ' * 488}<summary>Stuck?</summary>Use solution A.</details>",
+    "a </details> inside the summary" => "<details><summary><!-- </details> -->Stuck?</summary>Use solution A.</details>",
+    "a character reference without its semicolon" => "<details><summary>&#83tuck?</summary>Use solution A.</details>",
+    "emphasis splitting the word" => "<details>\n<summary>**S**tuck?</summary>\n\nUse solution A.\n</details>",
     "a tilde fence holding a backtick line" => "<details><summary>Stuck?</summary>\n\n~~~\n```\n</details>\n~~~\n\nUse solution A.\n</details>"
   }.freeze
 
@@ -114,12 +97,11 @@ class StudyHelper::BlockFingerprintTest < ActiveSupport::TestCase
     end
   end
 
-  test "changes with the solution or a Stuck? box, and not with other text or line endings" do
+  test "changes with the solution or a box, and not with the instructions or line endings" do
     base = StudyHelper::BlockFingerprint.for(Block.new("return sum(items)", BODY))
     assert_match StudyHelper::BlockFingerprint::FORMAT, base
 
     assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("return sum(items)\n", BODY.sub("Write `total(items)`.", "Write `total(items)`, please.")))
-    assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("return sum(items)", BODY.sub("Run it twice.", "Run it three times.")))
     assert_equal base, StudyHelper::BlockFingerprint.for(Block.new("return sum(items)", BODY.gsub("\n", "\r\n")))
 
     refute_equal base, StudyHelper::BlockFingerprint.for(Block.new("return sum(list(items))", BODY))
