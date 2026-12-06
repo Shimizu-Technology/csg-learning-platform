@@ -82,7 +82,7 @@ export function StudyHelperReadinessControl({
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={readiness ? 'info' : 'neutral'} multiline className="max-w-full sm:whitespace-nowrap">Study helper: {readinessLabel(readiness)}</Badge>
         {!editing && (
-          <Button variant="quiet" size="sm" onClick={open} aria-label={`Change study helper readiness for ${name}`}>
+          <Button variant="secondary" size="sm" onClick={open} aria-label={`Change study helper readiness for ${name}`}>
             {readiness ? 'Change' : 'Set readiness'}
           </Button>
         )}

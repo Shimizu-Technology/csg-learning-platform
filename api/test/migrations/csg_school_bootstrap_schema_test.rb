@@ -46,6 +46,7 @@ require Rails.root.join("db/migrate/20261205060000_create_cohort_email_recipient
 require Rails.root.join("db/migrate/20261205070000_create_cohort_email_attention_items").to_s
 require Rails.root.join("db/migrate/20261206010000_create_ai_foundation_tables").to_s
 require Rails.root.join("db/migrate/20261206020000_create_study_helper_test_cohorts").to_s
+require Rails.root.join("db/migrate/20261206030000_create_study_helper_readiness").to_s
 require Rails.root.join("db/migrate/20261207011500_create_ai_grading_tables").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
@@ -107,6 +108,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   def roll_back_school_ownership
     [
       CreateAiGradingTables,
+      CreateStudyHelperReadiness,
       CreateStudyHelperTestCohorts,
       CreateAiFoundationTables,
       CreateCohortEmailAttentionItems,
