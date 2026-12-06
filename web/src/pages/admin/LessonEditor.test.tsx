@@ -1330,3 +1330,45 @@ describe('maintenance mode save and publish guards', () => {
     expect(savedBlocks.find((item) => item.id === 5)).not.toHaveProperty('study_helper_setting')
   })
 })
+
+describe('course final project mark', () => {
+  const markedResponse = () => response({ content_blocks: blocks.map((block) => block.id === 4 ? { ...block, study_helper_final_project: true } : block) } as Partial<LessonBlockEditorResponse['lesson']>)
+
+  it('shows the mark to staff but only the platform owner can change it', async () => {
+    vi.mocked(api.getLessonBlockEditor).mockImplementation(async () => ({ data: markedResponse(), error: null }))
+    await mount()
+    expect(cards()[3].textContent).toContain('Final project')
+    expect(container.querySelector('[data-final-project-mark]')).toBeNull()
+  })
+
+  it('saves the owner mark on its own, moves it between blocks, and never puts it in the lesson save', async () => {
+    session.user = { ...session.user, is_platform_owner: true } as typeof session.user
+    vi.mocked(api.getLessonBlockEditor).mockImplementation(async () => ({ data: markedResponse(), error: null }))
+    const mark = vi.spyOn(api, 'setStudyHelperFinalProject').mockResolvedValue({
+      data: { content_block: { id: 3, study_helper_final_project: true }, cleared_block_ids: [4] }, error: null, status: 200,
+    })
+    await mount()
+
+    const checkbox = (index: number) => cards()[index].querySelector<HTMLInputElement>('[data-final-project-mark] input[type="checkbox"]')
+    expect(checkbox(0)).toBeNull()
+    expect(checkbox(4)).toBeNull()
+    expect(checkbox(2)?.checked).toBe(false)
+    expect(checkbox(3)?.checked).toBe(true)
+
+    await click(checkbox(2))
+    expect(mark).toHaveBeenCalledWith(3, true)
+    expect(checkbox(2)?.checked).toBe(true)
+    expect(checkbox(3)?.checked).toBe(false)
+    expect(cards()[2].textContent).toContain('Final project')
+    expect(button('Save')?.disabled).toBe(true)
+
+    const title = container.querySelector<HTMLInputElement>('input[value="Make decisions"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Make decisions again')
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(button('Save'))
+    const savedBlocks = (save.mock.calls.at(-1)![1] as { blocks: Array<Record<string, unknown>> }).blocks
+    expect(savedBlocks.every((item) => !('study_helper_final_project' in item))).toBe(true)
+  })
+})

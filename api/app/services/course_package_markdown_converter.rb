@@ -70,13 +70,13 @@ class CoursePackageMarkdownConverter
   MODULE_KEYS = %w[key title description total_days schedule_days module_type].freeze
   LESSON_KEYS = %w[
     key title lesson_type release_day required blocks
-    block_key block_type block_title filename submission_type study_helper rubric solution solution_file video_segments
+    block_key block_type block_title filename submission_type study_helper study_helper_final_project rubric solution solution_file video_segments
   ].freeze
   SINGLE_BLOCK_SHORTCUT_KEYS = %w[
-    block_key block_type block_title filename submission_type study_helper rubric solution solution_file video_segments
+    block_key block_type block_title filename submission_type study_helper study_helper_final_project rubric solution solution_file video_segments
   ].freeze
   BLOCK_KEYS = %w[
-    key block_type type title body solution solution_file filename submission_type study_helper rubric video_segments
+    key block_type type title body solution solution_file filename submission_type study_helper study_helper_final_project rubric video_segments
   ].freeze
   RUBRIC_KEYS = %w[title description criteria].freeze
   CRITERION_KEYS = %w[title description].freeze
@@ -474,6 +474,7 @@ class CoursePackageMarkdownConverter
     attrs["filename"] = frontmatter["filename"] if frontmatter.key?("filename")
     attrs["submission_type"] = frontmatter["submission_type"] if frontmatter.key?("submission_type")
     attrs["study_helper"] = frontmatter["study_helper"] if frontmatter.key?("study_helper")
+    attrs["study_helper_final_project"] = frontmatter["study_helper_final_project"] if frontmatter.key?("study_helper_final_project")
     attrs["rubric"] = frontmatter["rubric"] if frontmatter.key?("rubric")
     attrs["solution"] = frontmatter["solution"] if frontmatter.key?("solution")
     attrs["solution_file"] = frontmatter["solution_file"] if frontmatter.key?("solution_file")
@@ -639,6 +640,16 @@ class CoursePackageMarkdownConverter
       end
       validate_enum!(attrs["study_helper"], STUDY_HELPER_SETTINGS, "study_helper", path: path, line: line)
     end
+    # Set-only, like the JSON key: a package can mark its final project but
+    # never clear the mark. "true" comes from key=value block markers.
+    if attrs.key?("study_helper_final_project")
+      unless EXERCISE_BLOCK_TYPES.include?(block_type)
+        fail_at!("study_helper_final_project is only allowed on exercise or code_challenge blocks", path: path, line: line)
+      end
+      unless [ true, "true" ].include?(attrs["study_helper_final_project"])
+        fail_at!("study_helper_final_project can only be true", path: path, line: line)
+      end
+    end
 
     if attrs.key?("body") && !inline_body.nil? && !inline_body.strip.empty?
       fail_at!("Block '#{key}' cannot specify both frontmatter 'body' and Markdown body content", path: path, line: line)
@@ -688,6 +699,7 @@ class CoursePackageMarkdownConverter
     result["filename"] = filename unless filename.nil?
     result["submission_type"] = submission_type
     result["study_helper"] = study_helper unless study_helper.nil?
+    result["study_helper_final_project"] = true if attrs.key?("study_helper_final_project")
     result["rubric"] = rubric unless rubric.nil?
     result["video_segments"] = video_segments unless video_segments.nil?
     result
