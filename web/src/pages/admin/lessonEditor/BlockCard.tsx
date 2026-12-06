@@ -74,12 +74,14 @@ interface BlockCardProps {
   /** Platform owner only: set this block to No AI help and save the lesson. */
   onSetNoAiHelp?: () => void
   setNoAiHelpDisabled?: boolean
+  /** The lesson has unsaved edits. */
+  lessonDirty?: boolean
 }
 
 export function BlockCard({
   block, lessonVideos = [], showUnder, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
-  finalProject = false, onFinalProjectMarked, onSetNoAiHelp, setNoAiHelpDisabled,
+  finalProject = false, onFinalProjectMarked, onSetNoAiHelp, setNoAiHelpDisabled, lessonDirty,
 }: BlockCardProps) {
   const id = useId()
   const bodyEditor = useRef<MarkdownEditorHandle | null>(null)
@@ -446,8 +448,9 @@ export function BlockCard({
             marked={finalProject}
             onMarked={onFinalProjectMarked}
             studyHelperSetting={block.study_helper_setting}
-            onSetNoAiHelp={readOnly ? undefined : onSetNoAiHelp}
+            onSetNoAiHelp={readOnly || !isExercise ? undefined : onSetNoAiHelp}
             setNoAiHelpDisabled={setNoAiHelpDisabled}
+            lessonDirty={lessonDirty}
           />
         )}
 

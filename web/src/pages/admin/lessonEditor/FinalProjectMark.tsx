@@ -16,13 +16,15 @@ const SAVED_VISIBLE_MS = 4000
  * changes the block's setting in the lesson draft and saves the lesson, the
  * same as picking it in the select and pressing Save.
  */
-export function FinalProjectMark({ blockId, marked, onMarked, studyHelperSetting, onSetNoAiHelp, setNoAiHelpDisabled = false }: {
+export function FinalProjectMark({ blockId, marked, onMarked, studyHelperSetting, onSetNoAiHelp, setNoAiHelpDisabled = false, lessonDirty = false }: {
   blockId: number | null
   marked: boolean
   onMarked: (result: { id: number; marked: boolean; clearedIds: number[] }) => void
   studyHelperSetting?: StudyHelperSetting
   onSetNoAiHelp?: () => void
   setNoAiHelpDisabled?: boolean
+  /** The lesson has unsaved edits, which the one-click save would also save. */
+  lessonDirty?: boolean
 }) {
   const id = useId()
   const [saving, setSaving] = useState(false)
@@ -79,9 +81,12 @@ export function FinalProjectMark({ blockId, marked, onMarked, studyHelperSetting
       </div>
       <p className="mt-1 text-xs text-ink-muted">{hint}</p>
       {marked && onSetNoAiHelp && (
-        <Button variant="secondary" size="sm" className="mt-2" onClick={onSetNoAiHelp} disabled={noAiHelp || setNoAiHelpDisabled}>
-          Set to No AI help
-        </Button>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Button variant="secondary" size="sm" onClick={onSetNoAiHelp} disabled={noAiHelp || setNoAiHelpDisabled || saving}>
+            Set to No AI help and save
+          </Button>
+          {lessonDirty && !noAiHelp && <p className="text-xs text-ink-muted">This also saves your other unsaved changes in this lesson.</p>}
+        </div>
       )}
       {error && <p role="alert" className="mt-1 text-xs text-danger-ink">{error}</p>}
     </div>

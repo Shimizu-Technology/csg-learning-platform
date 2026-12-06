@@ -1006,7 +1006,8 @@ function BlockLessonEditor({
                       updateBlock(block.key, { study_helper_setting: 'no_ai_help' })
                       void save()
                     } : undefined}
-                    setNoAiHelpDisabled={saving || publishing || status === 'conflict' || writesPaused}
+                    setNoAiHelpDisabled={saving || publishing || status === 'conflict' || problems.size > 0 || writesPaused}
+                    lessonDirty={dirty}
                   />
                   <AddBlockMenu
                     label={index === blocks.length - 1 ? 'Add block at the end' : `Add block after block ${index + 1}`}

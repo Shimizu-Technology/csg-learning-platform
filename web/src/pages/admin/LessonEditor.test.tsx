@@ -1390,7 +1390,7 @@ describe('course final project mark', () => {
     expect(cards()[0].querySelector('div.sm\\:hidden')).toBeNull()
     expect(badges(2, '5 submissions').every((item) => item.closest('.hidden'))).toBe(true)
     // Staff who aren't the platform owner get no one-click button.
-    expect(button('Set to No AI help')).toBeUndefined()
+    expect(button('Set to No AI help and save')).toBeUndefined()
   })
 
   it('confirms an owner mark with an inline Saved, and keeps the alert when saving fails', async () => {
@@ -1421,7 +1421,7 @@ describe('course final project mark', () => {
       error: null,
     }))
     await mount()
-    const setButton = (index: number) => button('Set to No AI help', cards()[index])
+    const setButton = (index: number) => button('Set to No AI help and save', cards()[index])
     expect(setButton(2)).toBeUndefined()
     expect(cards()[3].textContent).toContain('Set it to No AI help.')
     expect(setButton(3)?.disabled).toBe(false)
@@ -1435,5 +1435,97 @@ describe('course final project mark', () => {
     expect(setButton(3)?.disabled).toBe(true)
     expect(cards()[3].textContent).toContain('It is set to No AI help.')
     expect(button('Save')?.disabled).toBe(true)
+  })
+  const markedOwner = () => {
+    session.user = { ...session.user, is_platform_owner: true } as typeof session.user
+    vi.mocked(api.getLessonBlockEditor).mockImplementation(async () => ({
+      data: response({ content_blocks: blocks.map((block) => block.id === 4 ? { ...block, study_helper_final_project: true } : block.id === 3 ? { ...block, study_helper_final_project: false, study_helper_setting: 'hints_on' } : block) } as Partial<LessonBlockEditorResponse['lesson']>),
+      error: null,
+    }))
+  }
+  const savesNote = 'This also saves your other unsaved changes in this lesson.'
+
+  it('labels the one-click button as a save and warns only when other edits are unsaved', async () => {
+    markedOwner()
+    await mount()
+    expect(button('Set to No AI help and save', cards()[3])).toBeTruthy()
+    expect(button('Set to No AI help', cards()[3])).toBeUndefined()
+    expect(cards()[3].textContent).not.toContain(savesNote)
+
+    await type(cards()[2].querySelector('input')!, 'Edited')
+    expect(cards()[3].textContent).toContain(savesNote)
+    expect(button('Set to No AI help and save', cards()[3])?.disabled).toBe(false)
+
+    await click(button('Save'))
+    expect(cards()[3].textContent).not.toContain(savesNote)
+  })
+
+  it('removes the inline Saved about four seconds after the mark saves', async () => {
+    session.user = { ...session.user, is_platform_owner: true } as typeof session.user
+    vi.spyOn(api, 'setStudyHelperFinalProject').mockResolvedValue({
+      data: { content_block: { id: 3, study_helper_final_project: true }, cleared_block_ids: [] }, error: null, status: 200,
+    })
+    await mount()
+    const markEl = cards()[2].querySelector<HTMLElement>('[data-final-project-mark]')!
+    const status = () => markEl.querySelector<HTMLElement>('[aria-live="polite"]')!.textContent
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => markEl.querySelector('input')!.click())
+      expect(status()).toContain('Saved')
+      await act(async () => { vi.advanceTimersByTime(3900) })
+      expect(status()).toContain('Saved')
+      await act(async () => { vi.advanceTimersByTime(200) })
+      expect(status()).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  const oneClick = () => button('Set to No AI help and save', cards()[3])
+
+  it('disables the one-click button after a save conflict', async () => {
+    markedOwner()
+    save.mockResolvedValueOnce({ data: null, error: 'Someone else saved this lesson.', status: 409, errorCode: 'stale_editor' })
+    await mount()
+    await type(cards()[2].querySelector('input')!, 'Mine')
+    await click(button('Save'))
+    expect(container.textContent).toContain('Not saved: newer version')
+    expect(oneClick()?.disabled).toBe(true)
+  })
+
+  it('disables the one-click button while the lesson saves', async () => {
+    markedOwner()
+    let release!: () => void
+    save.mockImplementation(async () => {
+      await new Promise<void>((resolve) => { release = resolve })
+      return { data: response(), error: null }
+    })
+    await mount()
+    await click(oneClick())
+    expect(oneClick()?.disabled).toBe(true)
+    await act(async () => { release() })
+    await settle()
+  })
+
+  it('disables the one-click button while the checkbox saves', async () => {
+    markedOwner()
+    let finishMark!: () => void
+    vi.spyOn(api, 'setStudyHelperFinalProject').mockImplementation(() => new Promise((resolve) => {
+      finishMark = () => resolve({ data: { content_block: { id: 4, study_helper_final_project: true }, cleared_block_ids: [] }, error: null, status: 200 })
+    }))
+    await mount()
+    expect(oneClick()?.disabled).toBe(false)
+    await act(async () => cards()[3].querySelector<HTMLInputElement>('[data-final-project-mark] input')!.click())
+    expect(oneClick()?.disabled).toBe(true)
+    await act(async () => { finishMark() })
+    await settle()
+    expect(oneClick()?.disabled).toBe(false)
+  })
+
+  it('disables the one-click button while writes are paused', async () => {
+    markedOwner()
+    setMaintenanceState({ active: true, message: "We're doing scheduled maintenance.", endsAt: null, retryAfter: 300 })
+    await mount()
+    expect(oneClick()?.disabled).toBe(true)
   })
 })
