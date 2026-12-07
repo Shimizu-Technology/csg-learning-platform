@@ -61,6 +61,24 @@ export function ReplyText({ text }: { text: string }) {
   )
 }
 
+// The draft after an edit, held to the limit in code points (the unit the
+// counter and the server use; the native maxLength counts UTF-16 units). An
+// edit that adds text keeps only what fits of the text it added, so a paste
+// in the middle is cut at its own end, and a key pressed at the limit is
+// ignored.
+export function clampToLimit(next: string, previous: string, max: number) {
+  const after = Array.from(next)
+  if (after.length <= max) return next
+  const before = Array.from(previous)
+  let start = 0
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1
+  let end = 0
+  while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1
+  const room = max - start - end
+  if (room < 0) return after.slice(0, max).join('')
+  return [...after.slice(0, start), ...after.slice(start, after.length - end).slice(0, room), ...after.slice(after.length - end)].join('')
+}
+
 function MessageBubble({ message }: { message: Message }) {
   const mine = message.role === 'student'
   return (
@@ -90,11 +108,17 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const boxRef = useRef<HTMLTextAreaElement>(null)
+  // Counts panel reads and the answers that supersede them. A read that
+  // finishes after a newer read, an acceptance or a send is stale and is
+  // dropped, so it can't put back an older disclosure or thread.
+  const readSeq = useRef(0)
   const headingId = `hint-helper-${blockId}`
 
   const load = useCallback(async () => {
+    const seq = ++readSeq.current
     setLoadError(false)
     const result = await api.getStudyHelperPanel(cohortId, blockId)
+    if (seq !== readSeq.current) return
     if (result.status === 403) return onUnavailable()
     if (!result.data) return setLoadError(true)
     if (!result.data.available) return onUnavailable()
@@ -109,12 +133,18 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     setAccepting(true)
     setAcceptFailed(false)
     const result = await api.acceptStudyHelperDisclosure(panel.disclosure.version)
-    setAccepting(false)
-    if (result.data) return setPanel({ ...panel, disclosure: result.data.disclosure })
+    const disclosureAnswer = result.data?.disclosure
+    if (disclosureAnswer) {
+      readSeq.current += 1
+      setAccepting(false)
+      return setPanel((current) => current && { ...current, disclosure: disclosureAnswer })
+    }
     // The answer may have been saved before the response was lost: reread the
-    // panel, and say so if the notice still needs accepting.
+    // panel, and say so if the notice still needs accepting. Accepting stays
+    // off until the reread lands, so no later acceptance can be overwritten.
     setAcceptFailed(true)
-    void load()
+    await load()
+    setAccepting(false)
   }
 
   const send = async (event: FormEvent) => {
@@ -134,6 +164,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     if (!data) return setNotice(result.status === 422 ? result.error : failedNotice(helpAt))
 
     const status = data.turn.status
+    readSeq.current += 1
     if (status === 'completed' && data.thread) {
       setThread(data.thread)
       setDraft('')
@@ -207,9 +238,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
           ref={boxRef}
           id={`hint-helper-message-${blockId}`}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => setDraft((current) => clampToLimit(event.target.value, current, panel.message_max))}
           onFocus={keepBoxInView}
-          maxLength={panel.message_max}
           rows={3}
           disabled={sending}
           placeholder="What are you stuck on? Say what you tried and what happened."

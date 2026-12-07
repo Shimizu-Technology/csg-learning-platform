@@ -115,9 +115,13 @@ class ContentBlock < ApplicationRecord
   # Lock order: every path that locks more than one block does it in
   # ascending id order, learners and authors alike, so two transactions can
   # never each hold a block the other is waiting for.
-  def self.lock_for_learner_write!(id)
+  #
+  # strength: "FOR SHARE" also holds off ordinary block edits until the
+  # transaction ends, for a write that must act on the block's current text
+  # (the study helper's serve check).
+  def self.lock_for_learner_write!(id, strength: "FOR KEY SHARE")
     return if id.nil?
-    return if where(id: id).lock("FOR KEY SHARE").pick(:id)
+    return if where(id: id).lock(strength).pick(:id)
 
     raise ActiveRecord::RecordNotFound.new("Couldn't find content block #{id}", name, "id", id)
   end

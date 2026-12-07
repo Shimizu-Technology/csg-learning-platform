@@ -8,7 +8,7 @@ module StudyHelper
   # through TurnRecorder. Every path after the turn row leaves through
   # TurnFinisher, which ends the turn and releases what it holds. The payload
   # and the reply check read one copy of the block (BlockSnapshot), whose
-  # fingerprint the turn keeps; dispatch and serve refuse once the block has
+  # digest the turn keeps; dispatch and serve refuse once the block has
   # changed from it.
   #
   # Nothing here logs the student's message, the payload or the provider's
@@ -107,7 +107,7 @@ module StudyHelper
         inserted = StudyHelperTurn.insert_all(
           [ {
             envelope_id: SecureRandom.uuid, school_id: @context.school_id, user_id: @user.id, cohort_id: @cohort.id,
-            client_request_id: @client_request_id, request_digest: request_digest, block_fingerprint: snapshot.fingerprint,
+            client_request_id: @client_request_id, request_digest: request_digest, block_fingerprint: snapshot.digest,
             status: "received",
             deadline_at: @now + TurnEnvelope.turn_seconds, metadata_expires_at: @now + StudyHelperTurn::METADATA_RETENTION,
             created_at: @now, updated_at: @now
@@ -116,10 +116,20 @@ module StudyHelper
         )
         turn_id = inserted.rows.first&.first
       end
-      expired_ids.each { |_id, envelope_id| TurnEnvelope.release_reserved_claims!(envelope_id) }
+      expired_ids.each { |_id, envelope_id| release_expired_claims(envelope_id) }
       return [ StudyHelperTurn.find(turn_id), true ] if turn_id
 
       [ StudyHelperTurn.find_by!(school_id: @context.school_id, user_id: @user.id, client_request_id: @client_request_id), false ]
+    end
+
+    # A failed release must not stop the admitted turn from running. The
+    # claims it leaves reserved are released unsent by the ledger's stale sweep
+    # once they pass their expiry (RetentionPurger step 1), so nothing is lost.
+    # Logs the envelope id and the error class only, never message text.
+    def release_expired_claims(envelope_id)
+      TurnEnvelope.release_reserved_claims!(envelope_id)
+    rescue StandardError => e
+      Rails.logger.warn("study_helper.release_expired_claims_failed envelope_id=#{envelope_id} error=#{e.class.name}")
     end
 
     # Read once, when the turn row is made.
@@ -177,7 +187,7 @@ module StudyHelper
         full_names: [ [ @user.first_name, @user.last_name ].compact.join(" ") ].reject(&:blank?),
         emails: [ @user.email ].compact.map(&:to_s).reject(&:blank?),
         handles: [ @user.try(:handle), @user.try(:github_username), @user.try(:github_verified_login) ].compact.map(&:to_s).reject(&:blank?).uniq,
-        raw_ids: [ @user.clerk_id ].compact.map(&:to_s).reject(&:blank?)
+        raw_ids: ([ @user.clerk_id ] + @user.clerk_identities.pluck(:clerk_user_id)).compact.map(&:to_s).reject(&:blank?).uniq
       }
     end
 
@@ -211,7 +221,7 @@ module StudyHelper
     end
 
     # The dispatch freshness check: the turn is live and the block still has
-    # the snapshot's fingerprint.
+    # the snapshot's digest.
     def fresh_for_dispatch?(turn)
       return false unless turn.reload.live?
 

@@ -1,10 +1,11 @@
 module StudyHelper
   # The only code that writes study helper threads and messages. Every write
   # takes the cohort-copy lock protocol in one order: cohort (FOR SHARE), the
-  # block (FOR KEY SHARE, as every learner write does), the turn, then the
-  # thread. A cohort copy either committed first, and the block is resolved
-  # through the cohort's content redirect, or waits for this commit and then
-  # moves the new rows with the cohort's other threads.
+  # block (FOR KEY SHARE, as every learner write does; FOR SHARE for the serve
+  # commit, which also holds off block edits), the turn, then the thread. A
+  # cohort copy either committed first, and the block is resolved through the
+  # cohort's content redirect, or waits for this commit and then moves the new
+  # rows with the cohort's other threads.
   module TurnRecorder
     Committed = Data.define(:status, :reason)
 
@@ -13,15 +14,24 @@ module StudyHelper
     # The success boundary: the student message and the reply the learner
     # sees, saved only while the turn is live, the helper is still available
     # for the learner on this block (the serve check) and the block still has
-    # the turn's snapshot fingerprint. The deadline is read after the lock
-    # waits, so a wait that crosses it can't save a late reply.
+    # the turn's snapshot digest. The block is locked FOR SHARE for the whole
+    # transaction, so no edit commits between the serve check and the digest
+    # check, and the digest is read again after the serve check, from the row
+    # the check authorized. The deadline is read after the lock waits and the
+    # serve check, and once more just before the learner-visible writes, so a
+    # wait or a slow check that crosses it can't save a late reply. A block
+    # deleted meanwhile is an unavailable outcome.
     def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:)
       result = nil
       StudyHelperThread.transaction do
-        cohort, block = lock_cohort_and_block!(subject)
+        begin
+          cohort, block = lock_cohort_and_block!(subject, strength: "FOR SHARE")
+        rescue ActiveRecord::RecordNotFound
+          result = Committed.new(status: :unavailable, reason: Availability::BLOCK_NOT_IN_COURSE)
+          raise ActiveRecord::Rollback
+        end
         locked = StudyHelperTurn.lock.find(turn.id)
-        now = Time.current
-        unless locked.live?(now)
+        unless locked.live?(Time.current)
           result = Committed.new(status: :late, reason: nil)
           raise ActiveRecord::Rollback
         end
@@ -32,12 +42,18 @@ module StudyHelper
           result = Committed.new(status: :unavailable, reason: e.reason)
           raise ActiveRecord::Rollback
         end
-        unless BlockSnapshot.matches?(block, locked.block_fingerprint)
+        unless BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: block.id) }, locked.block_fingerprint)
           result = Committed.new(status: :unavailable, reason: Availability::BLOCK_CHANGED)
           raise ActiveRecord::Rollback
         end
 
-        thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: now)
+        thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: Time.current)
+        now = Time.current
+        unless locked.live?(now)
+          result = Committed.new(status: :late, reason: nil)
+          raise ActiveRecord::Rollback
+        end
+
         StudyHelperMessage.create_quietly!([
           message_row(thread, locked, role: "student", kind: "student", visibility: "student", body: student_message, redactions: redactions, now: now),
           message_row(thread, locked, role: "assistant", kind: "reply", visibility: "student", body: reply, check_outcome: check_outcome, now: now)
@@ -84,13 +100,13 @@ module StudyHelper
       end
     end
 
-    def lock_cohort_and_block!(subject)
+    def lock_cohort_and_block!(subject, strength: "FOR KEY SHARE")
       cohort = Cohort.lock("FOR SHARE").find(subject.cohort.id)
       block_id = subject.block.id
       unless ContentBlock.where(id: block_id, curriculum_id: cohort.curriculum_id).exists?
         block_id = MovedContent.id_for(subject.user, "ContentBlock", block_id, cohort_id: cohort.id, context: subject.context)
       end
-      ContentBlock.lock_for_learner_write!(block_id)
+      ContentBlock.lock_for_learner_write!(block_id, strength: strength)
       [ cohort, ContentBlock.uncached { ContentBlock.find(block_id) } ]
     end
 

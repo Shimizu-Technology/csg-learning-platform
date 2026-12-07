@@ -92,7 +92,8 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
 
     turn = StudyHelperTurn.sole
     assert_equal [ "completed", thread.id ], [ turn.status, turn.thread_id ]
-    assert_equal StudyHelper::BlockFingerprint.for(@block), turn.block_fingerprint
+    assert_equal StudyHelper::BlockSnapshot.read(@block).digest, turn.block_fingerprint, "the turn keeps its snapshot's digest"
+    refute_equal StudyHelper::BlockFingerprint.for(@block), turn.block_fingerprint
     assert_equal turn.id, reply.turn_id
     claims = StudyHelper::TurnEnvelope.claims_for(turn.envelope_id)
     assert_equal %w[settled released_unsent], claims.map(&:status), "one call settled; the unused corrective allocation is released"
@@ -254,12 +255,12 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     accept_disclosure!
     original = ContentBlock.method(:lock_for_learner_write!)
     waited = false
-    wait_past_deadline = lambda do |id|
+    wait_past_deadline = lambda do |id, **options|
       unless waited
         travel_to(StudyHelperTurn.find_by!(status: "in_progress").deadline_at + 1.second)
         waited = true
       end
-      original.call(id)
+      original.call(id, **options)
     end
     body = ContentBlock.stub(:lock_for_learner_write!, wait_past_deadline) { send_turn("Why is my total wrong?") }
 
@@ -268,6 +269,175 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal [ %w[student staff_only], %w[discarded_late staff_only] ], StudyHelperMessage.order(:id).map { |message| message.values_at(:kind, :visibility) }
   ensure
     travel_back
+  end
+
+  # Edits that BlockFingerprint ignores (everything before the first box) but
+  # the payload and the reply check read.
+  VISIBLE_EDITS = {
+    "visible instructions" => ->(block) { block.update!(body: block.body.sub("Add up", "Multiply")) },
+    "title" => ->(block) { block.update!(title: "Sum a list, again") },
+    "starter code" => ->(block) { block.update!(submission_config: { "runner" => { "starter_code" => "def total_of(items):\n    pass" } }) }
+  }.freeze
+
+  test "an edit to the visible text, title or starter code between the request and the provider call ends the turn before any call" do
+    accept_disclosure!
+    VISIBLE_EDITS.each do |field, edit|
+      @client.requests.clear
+      edited = false
+      hook = lambda do
+        edit.call(@block.reload) unless edited
+        edited = true
+      end
+      @client.define_singleton_method(:preflight_check) do |**args|
+        hook.call
+        super(**args)
+      end
+      body = send_turn("Why is my total wrong? (#{field})")
+
+      assert_equal "unavailable", body.dig("turn", "status"), field
+      assert_equal "block_changed", StudyHelperTurn.order(:id).last.error_code, field
+      assert_empty @client.requests, field
+      @client.singleton_class.send(:remove_method, :preflight_check)
+      @block.reload.update!(body: "Add up `items` into `total`.\n\n<details><summary>Stuck? One way to write it</summary>Start total at zero, then add each item.</details>",
+        title: "Sum a list", submission_config: {})
+    end
+    assert_equal 0, StudyHelperMessage.count
+  end
+
+  test "an edit to the visible text, title or starter code while the provider answers suppresses the reply and keeps it for staff" do
+    accept_disclosure!
+    VISIBLE_EDITS.each do |field, edit|
+      script(lambda do |_args|
+        edit.call(@block.reload)
+        REPLY
+      end)
+      body = send_turn("Why is my total wrong? (#{field})")
+
+      turn = StudyHelperTurn.order(:id).last
+      assert_equal [ "unavailable", "block_changed" ], [ turn.status, turn.error_code ], field
+      assert_equal "unavailable", body.dig("turn", "status"), field
+      assert_nil body.fetch("thread"), field
+      assert_equal [ %w[student staff_only], %w[suppressed staff_only] ], turn.messages.order(:id).map { |message| message.values_at(:kind, :visibility) }, field
+      assert_equal 1, @client.requests.size, "#{field}: the one call was made before the edit"
+      @client.requests.clear
+      @block.reload.update!(body: "Add up `items` into `total`.\n\n<details><summary>Stuck? One way to write it</summary>Start total at zero, then add each item.</details>",
+        title: "Sum a list", submission_config: {})
+    end
+  end
+
+  test "a block edited and checked again after the serve lock's first read still suppresses the reply" do
+    accept_disclosure!
+    original = StudyHelper::Availability.method(:require!)
+    edited = false
+    edit_then_check = lambda do |**args|
+      if args[:point] == :serve && !edited
+        edited = true
+        edit_protected_text!
+      end
+      original.call(**args)
+    end
+    body = StudyHelper::Availability.stub(:require!, edit_then_check) { send_turn("Why is my total wrong?") }
+
+    assert_equal "unavailable", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    assert_equal "block_changed", StudyHelperTurn.sole.error_code
+    assert_equal [ %w[student staff_only], %w[suppressed staff_only] ], StudyHelperMessage.order(:id).map { |message| message.values_at(:kind, :visibility) }
+  end
+
+  test "the serve commit holds the block FOR SHARE, which conflicts with a block edit, before it checks availability" do
+    accept_disclosure!
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      statements << payload[:sql] if payload[:sql].match?(/\A\s*(SELECT|UPDATE)/) && payload[:sql].include?("content_blocks")
+    end
+    original = StudyHelper::Availability.method(:require!)
+    locked_before_check = nil
+    check = lambda do |**args|
+      locked_before_check = statements.any? { |sql| sql.include?("FOR SHARE") } if args[:point] == :serve
+      original.call(**args)
+    end
+    body = StudyHelper::Availability.stub(:require!, check) { send_turn("Why is my total wrong?") }
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+
+    assert_equal "completed", body.dig("turn", "status")
+    assert locked_before_check, "the block is locked FOR SHARE before the serve check"
+  end
+
+  test "a commit whose serve checks and thread lock cross the deadline keeps the reply for staff only" do
+    accept_disclosure!
+    original = StudyHelper::TurnRecorder.method(:lock_or_create_thread!)
+    crossed = false
+    slow_thread_lock = lambda do |*args, **options|
+      unless crossed
+        travel_to(StudyHelperTurn.find_by!(status: "in_progress").deadline_at + 1.second)
+        crossed = true
+      end
+      original.call(*args, **options)
+    end
+    body = StudyHelper::TurnRecorder.stub(:lock_or_create_thread!, slow_thread_lock) { send_turn("Why is my total wrong?") }
+
+    assert_equal "discarded_late", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    assert_equal [ %w[student staff_only], %w[discarded_late staff_only] ], StudyHelperMessage.order(:id).map { |message| message.values_at(:kind, :visibility) }
+    assert_equal 0, StudyHelperMessage.learner_visible.count
+    refute StudyHelperThread.sole.learner_visible
+  ensure
+    travel_back
+  end
+
+  test "a block deleted while the provider answers ends the turn as unavailable instead of a 404" do
+    accept_disclosure!
+    script(lambda do |_args|
+      @block.reload.destroy!
+      REPLY
+    end)
+    body = send_turn("Why is my total wrong?")
+
+    assert_equal "unavailable", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    turn = StudyHelperTurn.sole
+    assert_equal [ "unavailable", "block_not_in_course" ], [ turn.status, turn.error_code ]
+    assert_equal 0, StudyHelperMessage.count
+    assert_equal %w[settled released_unsent], StudyHelper::TurnEnvelope.claims_for(turn.envelope_id).map(&:status)
+  end
+
+  test "a failed claim release at admission can't stop the admitted turn, and the log holds only identifiers" do
+    accept_disclosure!
+    stuck = StudyHelperTurn.create!(
+      envelope_id: SecureRandom.uuid, school: @school, user: @learner, cohort: @cohort, client_request_id: "stuck-#{SecureRandom.hex(3)}",
+      request_digest: "a" * 64, block_fingerprint: "b" * 64, status: "in_progress", deadline_at: 1.minute.ago,
+      metadata_expires_at: 1.year.from_now
+    )
+    original = StudyHelper::TurnEnvelope.method(:release_reserved_claims!)
+    failing = lambda do |envelope_id, **options|
+      raise ActiveRecord::LockWaitTimeout, "secret-message-text" if envelope_id == stuck.envelope_id
+
+      original.call(envelope_id, **options)
+    end
+    output = capture_logs do
+      StudyHelper::TurnEnvelope.stub(:release_reserved_claims!, failing) do
+        body = send_turn("Why is my total wrong?")
+        assert_equal "completed", body.dig("turn", "status")
+      end
+    end
+
+    assert_equal "interrupted", stuck.reload.status
+    assert_includes output, "study_helper.release_expired_claims_failed envelope_id=#{stuck.envelope_id} error=ActiveRecord::LockWaitTimeout"
+    refute_includes output, "secret-message-text"
+    assert_equal 1, @client.requests.size
+  end
+
+  test "a screen redacts the learner's linked Clerk subjects as well as the legacy one" do
+    subject = "user_prod_#{SecureRandom.hex(6)}"
+    ClerkIdentity.create!(user: @learner, clerk_user_id: subject, issuer: "https://clerk.production.invalid")
+    accept_disclosure!
+    body = send_turn("My id is #{subject} and #{@learner.clerk_id}. Why is my total wrong?")
+
+    assert_equal "completed", body.dig("turn", "status")
+    sent = @client.requests.sole[:messages].sole[:content]
+    refute_includes sent, subject
+    refute_includes sent, @learner.clerk_id
+    assert_equal 2, StudyHelperMessage.find_by!(kind: "student").redactions.size
   end
 
   test "a provider timeout shows no reply, keeps the money held, and the lesson still loads" do
@@ -371,7 +541,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
 
   test "a malformed thread id is refused instead of starting a new thread" do
     accept_disclosure!
-    [ "abc", "0", "-3", "1.5" ].each do |thread_id|
+    [ "abc", "0", "-3", "1.5", false, 0, -3, 1.5, "", [ 1 ] ].each do |thread_id|
       as_learner do
         post "/api/v1/study_helper/turns", params: turn_params("Why?").merge(thread_id: thread_id), headers: @headers, as: :json
       end
@@ -380,6 +550,13 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     end
     assert_equal 0, StudyHelperTurn.count
     assert_empty @client.requests
+
+    [ nil, :omitted ].each do |thread_id|
+      params = turn_params("Why?", client_request_id: SecureRandom.uuid)
+      params[:thread_id] = nil if thread_id.nil?
+      as_learner { post "/api/v1/study_helper/turns", params: params, headers: @headers, as: :json }
+      assert_response :success, "a null or omitted thread_id starts a new thread"
+    end
   end
 
   test "another learner's thread can't be named, and the panel shows only the learner's own" do

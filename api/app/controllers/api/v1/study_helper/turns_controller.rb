@@ -31,8 +31,10 @@ module Api
           block = panel_block
           return render_unavailable unless cohort && block
 
+          # Omitting the key or sending null starts a new thread; any other
+          # value must be a positive integer (false, "" and 0 are refused).
           thread_id = parse_positive_integer(params[:thread_id])
-          return render_refusal("invalid_request", :unprocessable_entity) if params[:thread_id].present? && thread_id.nil?
+          return render_refusal("invalid_request", :unprocessable_entity) if !params[:thread_id].nil? && thread_id.nil?
 
           result = ::StudyHelper::TurnService.call(
             user: current_user, context: current_school_context, cohort: cohort, block: block,

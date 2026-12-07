@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ReplyText, StudyHelperPanel, type HelpPlacement } from './StudyHelperPanel'
+import { ReplyText, StudyHelperPanel, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn() }))
 vi.mock('../../lib/api', () => ({
@@ -90,6 +90,78 @@ it('says so when accepting the notice fails, and clears it on the next try', asy
   await act(async () => button().click())
   expect(host.querySelector('[role="alert"]')).toBeNull()
   expect(host.querySelector('textarea')).not.toBeNull()
+})
+
+it('keeps acceptance off until the recovery read lands, so a late read can never replace a newer acceptance', async () => {
+  await renderPanel({})
+  const button = () => [...host.querySelectorAll('button')].find((node) => /I understand|Saving/.test(node.textContent ?? ''))!
+  let recovered: (value: unknown) => void = () => {}
+  mocks.getPanel.mockReturnValueOnce(new Promise((resolve) => { recovered = resolve }))
+  mocks.accept.mockResolvedValueOnce({ data: null, error: 'Network error', status: 0 })
+  await act(async () => button().click())
+
+  expect(button().disabled).toBe(true)
+  expect(mocks.accept).toHaveBeenCalledTimes(1)
+  await act(async () => button().click())
+  expect(mocks.accept).toHaveBeenCalledTimes(1)
+
+  await act(async () => recovered({ data: { available: true, disclosure, message_max: 1500, thread: null }, error: null, status: 200 }))
+  expect(button().disabled).toBe(false)
+  mocks.accept.mockResolvedValueOnce({ data: { disclosure: { ...disclosure, acknowledged: true } }, error: null })
+  await act(async () => button().click())
+  expect(host.querySelector('textarea')).not.toBeNull()
+})
+
+it('drops a panel read that finishes after a newer send, so it can not clear the thread', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  let lateRead: (value: unknown) => void = () => {}
+  mocks.getPanel.mockReturnValueOnce(new Promise((resolve) => { lateRead = resolve }))
+  mocks.send.mockResolvedValueOnce({ data: null, error: 'Read the notice', errorCode: 'disclosure_required', status: 409 })
+  await type('First?')
+  await submit()
+  expect(mocks.getPanel).toHaveBeenCalledTimes(2)
+
+  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'x', status: 'completed' }, screen_found: [], thread: { id: 5, messages: [student, reply] } }, error: null, status: 200 })
+  await type('Second?')
+  await submit()
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+
+  await act(async () => lateRead({ data: { available: true, disclosure, message_max: 1500, thread: null }, error: null, status: 200 }))
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+  expect(host.querySelector('[data-study-helper-disclosure]')).toBeNull()
+})
+
+it('counts the message limit in characters, not UTF-16 units, when typing and when pasting', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const box = () => host.querySelector('textarea')!
+  expect(box().hasAttribute('maxlength')).toBe(false)
+
+  // 1,499 letters and one emoji are 1,500 characters but 1,501 UTF-16 units: allowed.
+  await type(`${'a'.repeat(1499)}\u{1F600}`)
+  expect(Array.from(box().value)).toHaveLength(1500)
+  expect(host.textContent).toContain('1,500/1,500')
+  expect(box().value).toBe(`${'a'.repeat(1499)}\u{1F600}`)
+
+  // One more character is refused, and it is never cut in half.
+  await type(`${'a'.repeat(1499)}\u{1F600}b`)
+  expect(box().value).toBe(`${'a'.repeat(1499)}\u{1F600}`)
+
+  // A paste that doesn't fit keeps only what does, without splitting an emoji.
+  await type('')
+  await type(`${'a'.repeat(1499)}\u{1F600}\u{1F600}\u{1F600}`)
+  expect(box().value).toBe(`${'a'.repeat(1499)}\u{1F600}`)
+
+  mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'completed' }, screen_found: [], thread: { id: 5, messages: [student, reply] } }, error: null, status: 200 })
+  await submit()
+  expect(mocks.send.mock.calls[0][0].message).toBe(`${'a'.repeat(1499)}\u{1F600}`)
+})
+
+it('cuts an overlong paste in the middle at the end of the pasted text', () => {
+  const max = 10
+  expect(clampToLimit('abcXXXXXXdef', 'abcdef', max)).toBe('abcXXXXdef')
+  expect(clampToLimit('abcdefghij', 'abcdefghi', max)).toBe('abcdefghij')
+  expect(clampToLimit('abcdefghijk', 'abcdefghij', max)).toBe('abcdefghij')
+  expect(clampToLimit('abc\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}', '', max)).toBe('abc\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}')
 })
 
 it('shows Thinking… while a message is sent, then the whole reply in the conversation', async () => {
