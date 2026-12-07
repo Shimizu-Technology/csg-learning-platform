@@ -2859,6 +2859,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
     t.bigint "thread_id"
     t.string "client_request_id", limit: 64, null: false
     t.string "request_digest", limit: 64, null: false
+    t.string "block_fingerprint", limit: 64, null: false
     t.string "status", limit: 32, null: false
     t.string "error_code", limit: 64
     t.datetime "deadline_at", null: false
@@ -2875,6 +2876,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
     t.index ["thread_id"], name: "idx_study_helper_turns_thread", where: "(thread_id IS NOT NULL)"
     t.index ["user_id"], name: "idx_study_helper_turns_user"
     t.check_constraint "(status::text = ANY (ARRAY['received'::character varying, 'in_progress'::character varying]::text[])) = (completed_at IS NULL)", name: "chk_study_helper_turns_completed_at"
+    t.check_constraint "block_fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_turns_block_fingerprint"
     t.check_constraint "length(btrim(client_request_id::text)) > 0", name: "chk_study_helper_turns_client_request_id"
     t.check_constraint "request_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_turns_request_digest"
     t.check_constraint "status::text = ANY (ARRAY['received'::character varying, 'in_progress'::character varying, 'completed'::character varying, 'worrying'::character varying, 'screen_blocked'::character varying, 'too_long'::character varying, 'burst_limited'::character varying, 'another_in_flight'::character varying, 'limit_reached'::character varying, 'busy'::character varying, 'budget_stop'::character varying, 'unavailable'::character varying, 'provider_failed'::character varying, 'interrupted'::character varying, 'discarded_late'::character varying]::text[])", name: "chk_study_helper_turns_status"

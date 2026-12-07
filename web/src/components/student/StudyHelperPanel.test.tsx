@@ -62,6 +62,36 @@ it('shows the disclosure until the learner accepts it, then the message box with
   expect(host.textContent).toContain('AI helper: hints, not answers.')
 })
 
+it('keeps the message box in view without smooth scrolling under reduced motion', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  try {
+    const original = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    act(() => host.querySelector('textarea')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })))
+    act(() => { vi.advanceTimersByTime(300) })
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: 'center', behavior: 'auto' })
+    window.matchMedia = original
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('says so when accepting the notice fails, and clears it on the next try', async () => {
+  await renderPanel({})
+  mocks.accept.mockResolvedValueOnce({ data: null, error: 'Network error', status: 0 })
+  const button = () => [...host.querySelectorAll('button')].find((node) => node.textContent === 'I understand, use the hint helper')!
+  await act(async () => button().click())
+  expect(mocks.getPanel).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('[data-study-helper-disclosure]')).not.toBeNull()
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Your answer wasn't saved. Try again.")
+
+  mocks.accept.mockResolvedValueOnce({ data: { disclosure: { ...disclosure, acknowledged: true } }, error: null })
+  await act(async () => button().click())
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(host.querySelector('textarea')).not.toBeNull()
+})
+
 it('shows Thinking… while a message is sent, then the whole reply in the conversation', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
   let answer: (value: unknown) => void = () => {}

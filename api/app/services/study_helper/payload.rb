@@ -1,7 +1,7 @@
 module StudyHelper
   # The provider request for one turn. This first version sends the helper's
-  # rules, the exercise's visible text (Stuck? boxes removed) and the
-  # student's screened message. The full context (course, lesson goals,
+  # rules, the exercise's text before its first collapsed box (ExerciseText)
+  # and the student's screened message. The full context (course, lesson goals,
   # learner state, the thread, code and run output, protected material) and
   # trimming come later, under a new PROMPT_VERSION.
   module Payload
@@ -15,18 +15,18 @@ module StudyHelper
 
     module_function
 
-    def request(block:, message:)
+    # snapshot: the turn's BlockSnapshot.
+    def request(snapshot:, message:)
       {
         system: RULES,
-        messages: [ { role: "user", content: user_content(block, message) } ],
+        messages: [ { role: "user", content: user_content(snapshot, message) } ],
         prompt_version: VersionSet::PROMPT_VERSION,
         teaching_guide_version: VersionSet::TEACHING_GUIDE_VERSION
       }
     end
 
-    def user_content(block, message)
-      title = block.display_title(fallback: "Exercise")
-      "<exercise title=\"#{title.delete('"')}\">\n#{ExerciseText.visible(block.body)}\n</exercise>\n\n" \
+    def user_content(snapshot, message)
+      "<exercise title=\"#{snapshot.title.delete('"')}\">\n#{snapshot.visible_text}\n</exercise>\n\n" \
         "<student_message>\n#{message}\n</student_message>"
     end
   end

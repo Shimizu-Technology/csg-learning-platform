@@ -3,6 +3,8 @@
 # found by turn, never stored on it. A turn starts `received`, becomes `in_progress` once it
 # may spend, and ends in exactly one terminal status (design note 5.5). Only
 # `completed` showed the learner a reply.
+# block_fingerprint is the BlockFingerprint of the block copy its payload and
+# reply check read (StudyHelper::BlockSnapshot).
 class StudyHelperTurn < ApplicationRecord
   METADATA_RETENTION = 12.months
   ACTIVE_STATUSES = %w[received in_progress].freeze

@@ -32,9 +32,18 @@ module StudyHelper
     # The body from its first <details> opening tag to the end, as written,
     # or nil when it has none.
     def boxed_text(body)
+      boxed = split(body).last
+      normalize(boxed) if boxed
+    end
+
+    # The body cut at its first <details> opening tag, found on bytes: the
+    # text before the tag and the text from it to the end (nil when there is
+    # no box). ExerciseText cuts here too, so the provider and the
+    # fingerprint agree on what is protected.
+    def split(body)
       text = body.to_s.gsub("\r\n", "\n")
       first = text.b.index(OPENING_TAG)
-      normalize(text.byteslice(first..)) if first
+      first ? [ text.byteslice(0, first), text.byteslice(first..) ] : [ text, nil ]
     end
 
     def normalize(text)

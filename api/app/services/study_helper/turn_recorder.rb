@@ -11,13 +11,16 @@ module StudyHelper
     module_function
 
     # The success boundary: the student message and the reply the learner
-    # sees, saved only while the turn is live and the helper is still
-    # available for the learner on this block (the serve check).
-    def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, now: Time.current)
+    # sees, saved only while the turn is live, the helper is still available
+    # for the learner on this block (the serve check) and the block still has
+    # the turn's snapshot fingerprint. The deadline is read after the lock
+    # waits, so a wait that crosses it can't save a late reply.
+    def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:)
       result = nil
       StudyHelperThread.transaction do
         cohort, block = lock_cohort_and_block!(subject)
         locked = StudyHelperTurn.lock.find(turn.id)
+        now = Time.current
         unless locked.live?(now)
           result = Committed.new(status: :late, reason: nil)
           raise ActiveRecord::Rollback
@@ -27,6 +30,10 @@ module StudyHelper
           Availability::Subject.new(user: subject.user, context: subject.context, cohort: cohort, block: block).require!(point: :serve)
         rescue Availability::Unavailable => e
           result = Committed.new(status: :unavailable, reason: e.reason)
+          raise ActiveRecord::Rollback
+        end
+        unless BlockSnapshot.matches?(block, locked.block_fingerprint)
+          result = Committed.new(status: :unavailable, reason: Availability::BLOCK_CHANGED)
           raise ActiveRecord::Rollback
         end
 
@@ -84,7 +91,7 @@ module StudyHelper
         block_id = MovedContent.id_for(subject.user, "ContentBlock", block_id, cohort_id: cohort.id, context: subject.context)
       end
       ContentBlock.lock_for_learner_write!(block_id)
-      [ cohort, ContentBlock.find(block_id) ]
+      [ cohort, ContentBlock.uncached { ContentBlock.find(block_id) } ]
     end
 
     # The thread the request named, when it is still the learner's on this

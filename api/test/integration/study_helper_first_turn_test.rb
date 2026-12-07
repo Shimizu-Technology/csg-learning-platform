@@ -1,5 +1,6 @@
 require "test_helper"
 require_relative "../support/study_helper_scripted_client"
+require "minitest/mock"
 
 # The first hint turn through the helper API: the disclosure, one send and
 # its checked reply saved in a thread, the payload screen, provider failures,
@@ -91,6 +92,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
 
     turn = StudyHelperTurn.sole
     assert_equal [ "completed", thread.id ], [ turn.status, turn.thread_id ]
+    assert_equal StudyHelper::BlockFingerprint.for(@block), turn.block_fingerprint
     assert_equal turn.id, reply.turn_id
     claims = StudyHelper::TurnEnvelope.claims_for(turn.envelope_id)
     assert_equal %w[settled released_unsent], claims.map(&:status), "one call settled; the unused corrective allocation is released"
@@ -193,6 +195,79 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
       refute turn.thread.learner_visible
     end
     assert_nil get_panel.fetch("thread"), "the learner never sees a staff-only thread"
+  end
+
+  test "nothing from the first collapsed box on reaches the provider, however the box is written" do
+    accept_disclosure!
+    {
+      "nested" => "<details><summary>Stuck?</summary>Outer.<details><summary>More</summary>SECRET_NESTED</details>SECRET_AFTER</details>",
+      "unclosed" => "<details><summary>Stuck? One way</summary>SECRET_UNCLOSED and the rest of the page",
+      "formatted summary" => "<details><summary><strong>Stuck?</strong> One way</summary>SECRET_STRONG</details>",
+      "entity before the summary text" => "<details><summary>&nbsp;Stuck? One way</summary>SECRET_NBSP</details>",
+      "inside a quote" => "> <details><summary>Stuck?</summary>\n> SECRET_QUOTE\n> </details>"
+    }.each do |form, box|
+      @block.update!(body: "Add up `items` into `total`.\n\n#{box}\n\nThen print SECRET_TAIL.")
+      pass_block_check!
+      send_turn("Hint please (#{form})")
+
+      sent = @client.requests.last[:messages].sole[:content]
+      assert_includes sent, "Add up `items` into `total`.", form
+      assert_no_match(/SECRET|<details|Stuck\?/i, sent, "#{form}: no box text, and nothing after a box, is sent")
+    end
+  end
+
+  test "a block edited between the request and the provider call ends the turn before any call" do
+    accept_disclosure!
+    edited = false
+    edit = lambda do
+      edit_protected_text! unless edited
+      edited = true
+    end
+    @client.define_singleton_method(:preflight_check) do |**args|
+      edit.call
+      super(**args)
+    end
+    body = send_turn("Why is my total wrong?")
+
+    assert_equal "unavailable", body.dig("turn", "status")
+    assert_equal "block_changed", StudyHelperTurn.sole.error_code
+    assert_empty @client.requests
+    assert_equal 0, StudyHelperMessage.count
+    assert_equal %w[released_unsent released_unsent], StudyHelper::TurnEnvelope.claims_for(StudyHelperTurn.sole.envelope_id).map(&:status)
+  end
+
+  test "a block edited while the provider answers suppresses the reply and keeps it for staff" do
+    accept_disclosure!
+    script(lambda do |_args|
+      edit_protected_text!
+      REPLY
+    end)
+    body = send_turn("Why is my total wrong?")
+
+    assert_equal "unavailable", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    assert_equal "block_changed", StudyHelperTurn.sole.error_code
+    assert_equal [ %w[student staff_only], %w[suppressed staff_only] ], StudyHelperMessage.order(:id).map { |message| message.values_at(:kind, :visibility) }
+  end
+
+  test "a commit whose lock wait crosses the deadline keeps the reply for staff only" do
+    accept_disclosure!
+    original = ContentBlock.method(:lock_for_learner_write!)
+    waited = false
+    wait_past_deadline = lambda do |id|
+      unless waited
+        travel_to(StudyHelperTurn.find_by!(status: "in_progress").deadline_at + 1.second)
+        waited = true
+      end
+      original.call(id)
+    end
+    body = ContentBlock.stub(:lock_for_learner_write!, wait_past_deadline) { send_turn("Why is my total wrong?") }
+
+    assert_equal "discarded_late", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    assert_equal [ %w[student staff_only], %w[discarded_late staff_only] ], StudyHelperMessage.order(:id).map { |message| message.values_at(:kind, :visibility) }
+  ensure
+    travel_back
   end
 
   test "a provider timeout shows no reply, keeps the money held, and the lesson still loads" do
@@ -351,6 +426,20 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
       client_request_id: SecureRandom.uuid, message: "Are you there?", now: stuck.deadline_at + 1.second
     )
     assert_equal "interrupted", stuck.reload.status
+  end
+
+  # Changes the block's protected text and records a passing block check for
+  # the new version, so only the turn's own snapshot check can tell.
+  def edit_protected_text!
+    @block.reload.update!(solution: "#{@block.solution}\n# edited")
+    pass_block_check!
+  end
+
+  def pass_block_check!
+    version_set = StudyHelper::VersionSet.current
+    StudyHelperBlockCheck.create!(school_id: @school.id, curriculum_id: @curriculum.id, content_block: @block.reload, kind: "block_check",
+      version_set_digest: StudyHelper::VersionSet.digest(version_set), fingerprint: StudyHelper::BlockFingerprint.for(@block),
+      fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, recorded_at: Time.current)
   end
 
   def script(reply)

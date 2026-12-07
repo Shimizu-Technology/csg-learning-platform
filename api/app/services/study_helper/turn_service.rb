@@ -6,7 +6,10 @@ module StudyHelper
   # turn row, the payload screen, one turn at a time, the process slot, the
   # spend envelope, one provider call and the reply check, then commits
   # through TurnRecorder. Every path after the turn row leaves through
-  # TurnFinisher, which ends the turn and releases what it holds.
+  # TurnFinisher, which ends the turn and releases what it holds. The payload
+  # and the reply check read one copy of the block (BlockSnapshot), whose
+  # fingerprint the turn keeps; dispatch and serve refuse once the block has
+  # changed from it.
   #
   # Nothing here logs the student's message, the payload or the provider's
   # reply: logs carry ids, statuses and codes only.
@@ -104,7 +107,8 @@ module StudyHelper
         inserted = StudyHelperTurn.insert_all(
           [ {
             envelope_id: SecureRandom.uuid, school_id: @context.school_id, user_id: @user.id, cohort_id: @cohort.id,
-            client_request_id: @client_request_id, request_digest: request_digest, status: "received",
+            client_request_id: @client_request_id, request_digest: request_digest, block_fingerprint: snapshot.fingerprint,
+            status: "received",
             deadline_at: @now + TurnEnvelope.turn_seconds, metadata_expires_at: @now + StudyHelperTurn::METADATA_RETENTION,
             created_at: @now, updated_at: @now
           } ],
@@ -116,6 +120,11 @@ module StudyHelper
       return [ StudyHelperTurn.find(turn_id), true ] if turn_id
 
       [ StudyHelperTurn.find_by!(school_id: @context.school_id, user_id: @user.id, client_request_id: @client_request_id), false ]
+    end
+
+    # Read once, when the turn row is made.
+    def snapshot
+      @snapshot ||= BlockSnapshot.read(@block)
     end
 
     def request_digest
@@ -194,11 +203,20 @@ module StudyHelper
       end
 
       call = ProviderCall.run(
-        claim: reservation.claims.first, school: school, request: Payload.request(block: @block, message: outcome.student_message),
-        availability: @subject, freshness_check: -> { turn.reload.live? }, school_context: @context,
+        claim: reservation.claims.first, school: school, request: Payload.request(snapshot: snapshot, message: outcome.student_message),
+        availability: @subject, freshness_check: -> { fresh_for_dispatch?(turn) }, school_context: @context,
         client: self.class.client_factory.call
       )
       read_reply(turn, call, outcome)
+    end
+
+    # The dispatch freshness check: the turn is live and the block still has
+    # the snapshot's fingerprint.
+    def fresh_for_dispatch?(turn)
+      return false unless turn.reload.live?
+
+      @block_changed = !BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: @block.id) }, turn.block_fingerprint)
+      !@block_changed
     end
 
     def read_reply(turn, call, outcome)
@@ -208,6 +226,8 @@ module StudyHelper
       when :preflight_refused
         outcome.end_as(call.error_code == :input_bound_exceeded ? "too_long" : "unavailable", error_code: call.error_code)
       when :authorization_refused
+        return outcome.end_as("unavailable", error_code: Availability::BLOCK_CHANGED) if @block_changed
+
         outcome.end_as(call.error_code == :rollover_budget_exceeded ? "budget_stop" : "unavailable", error_code: call.error_code)
       else
         outcome.end_as("provider_failed", error_code: call.error_code || call.status)
@@ -218,11 +238,9 @@ module StudyHelper
     # reply is malformed. A blocked reply is kept for staff and the turn
     # ends without a reply; the corrective call and fallback come later.
     def check_reply(turn, text, outcome)
-      visible_text = ExerciseText.visible(@block.body)
       result = ReplyCheck.call(
-        reply: text.to_s, step: 0, examples_left: 0, protected_blocks: [ protected_block ],
-        starter_code: @block.submission_config.to_h.dig("runner", "starter_code").to_s,
-        visible_text: visible_text, taught_names: ExerciseText.code_names(visible_text)
+        reply: text.to_s, step: 0, examples_left: 0, protected_blocks: [ protected_block ], starter_code: snapshot.starter_code,
+        visible_text: snapshot.visible_text, taught_names: snapshot.taught_names
       )
       outcome.check_outcome = {
         "allowed" => result.allowed?, "version" => result.version,
@@ -240,7 +258,8 @@ module StudyHelper
     end
 
     # Saves the reply the learner sees. A turn past its deadline, or one whose
-    # helper closed while the provider answered, keeps the reply for staff.
+    # helper closed or block changed while the provider answered, keeps the
+    # reply for staff.
     def commit(turn, outcome, reply)
       committed = TurnRecorder.commit!(
         turn: turn, subject: @subject, thread_id: @thread_id, student_message: outcome.student_message,
@@ -257,8 +276,10 @@ module StudyHelper
       end
     end
 
+    # The reply check's stuck_boxes are everything from the first <details>
+    # box on, as one text (ExerciseText).
     def protected_block
-      { key: "block_#{@block.id}", solution: @block.solution.to_s, stuck_boxes: ExerciseText.stuck_boxes(@block.body) }
+      { key: "block_#{snapshot.id}", solution: snapshot.solution, stuck_boxes: snapshot.protected_text }
     end
 
     def school

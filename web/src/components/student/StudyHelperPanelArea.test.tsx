@@ -16,7 +16,11 @@ async function render(node: ReactNode) {
   document.body.append(host)
   const root = createRoot(host)
   await act(async () => root.render(node))
-  return { host, close: async () => { await act(async () => root.unmount()); host.remove() } }
+  return {
+    host,
+    rerender: async (next: ReactNode) => { await act(async () => root.render(next)) },
+    close: async () => { await act(async () => root.unmount()); host.remove() },
+  }
 }
 
 async function unavailableText(body: string) {
@@ -67,6 +71,15 @@ it('switches to the unavailable note when the server closes the helper after the
   const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" />)
   expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
   expect(view.host.textContent).toBe(unavailable + pointer)
+  await view.close()
+})
+
+it('a lesson refresh that drops the helper hides the area, even after the panel closed itself', async () => {
+  getPanel.mockResolvedValueOnce({ data: null, error: 'unavailable', status: 403 })
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" />)
+  expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
+  await view.rerender(<StudyHelperPanelArea block={{ ...withStuck }} cohortId={3} savedData={false} helpAt="top" />)
+  expect(view.host.innerHTML).toBe('')
   await view.close()
 })
 

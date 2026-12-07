@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { AlertCircle, Loader2, RotateCw, Send } from 'lucide-react'
 import { api } from '../../lib/api'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
+import { prefersReducedMotion } from '../../lib/motion'
+import { CodeBlock } from '../shared/CodeBlock'
 import { Button } from '../ui/Button'
 import type { components } from '../../types/api.generated'
 
@@ -34,16 +36,15 @@ function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
 
 // A reply is plain text. Only fenced code blocks and backtick code spans are
 // read, and code is shown exactly as written: no HTML, entities, emphasis or
-// links, so the learner sees the characters the reply check judged.
+// links, so the learner sees the characters the reply check judged. Fenced
+// blocks use the shared code view, which renders code as text.
 export function ReplyText({ text }: { text: string }) {
   const parts = text.split(/(```[^\n`]*\n[\s\S]*?```)/g)
   return (
     <div className="min-w-0 space-y-2">
       {parts.map((part, index) => {
-        const fenced = part.match(/^```[^\n`]*\n([\s\S]*?)```$/)
-        if (fenced) {
-          return <pre key={index} className="whitespace-pre-wrap break-words rounded-xl bg-surface-sunken p-3 font-mono text-sm text-ink [overflow-wrap:anywhere]"><code>{fenced[1].replace(/\n$/, '')}</code></pre>
-        }
+        const fenced = part.match(/^```([^\n`]*)\n([\s\S]*?)```$/)
+        if (fenced) return <CodeBlock key={index} code={fenced[2]} language={fenced[1]} surface="message" size="compact" className="my-0" />
         const prose = part.replace(/^\n+|\n+$/g, '')
         if (!prose.trim()) return null
         return (
@@ -86,6 +87,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [accepting, setAccepting] = useState(false)
+  const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const headingId = `hint-helper-${blockId}`
@@ -105,10 +107,14 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const accept = async () => {
     if (!panel) return
     setAccepting(true)
+    setAcceptFailed(false)
     const result = await api.acceptStudyHelperDisclosure(panel.disclosure.version)
     setAccepting(false)
-    if (result.data) setPanel({ ...panel, disclosure: result.data.disclosure })
-    else void load()
+    if (result.data) return setPanel({ ...panel, disclosure: result.data.disclosure })
+    // The answer may have been saved before the response was lost: reread the
+    // panel, and say so if the notice still needs accepting.
+    setAcceptFailed(true)
+    void load()
   }
 
   const send = async (event: FormEvent) => {
@@ -143,7 +149,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   // On a phone the keyboard covers the bottom of the screen: keep the box in
   // view once it opens.
   const keepBoxInView = () => {
-    window.setTimeout(() => boxRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300)
+    window.setTimeout(() => boxRef.current?.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
   }
 
   if (loadError) {
@@ -163,6 +169,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
       <PanelFrame headingId={headingId}>
         <p className="text-sm font-medium text-ink">Before you start</p>
         <p data-study-helper-disclosure className="mt-2 break-words text-sm leading-6 text-ink-secondary">{panel.disclosure.text}</p>
+        {acceptFailed && (
+          <p role="alert" className="mt-3 flex gap-2 rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-ink">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">Your answer wasn't saved. Try again.</span>
+          </p>
+        )}
         <Button className="mt-3 w-full sm:w-auto" onClick={() => void accept()} disabled={accepting}>
           {accepting ? 'Saving…' : 'I understand, use the hint helper'}
         </Button>

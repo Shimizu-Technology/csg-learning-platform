@@ -27,7 +27,9 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, class
   // panel read answers unavailable); the panel then shows the closed state.
   const [closed, setClosed] = useState(false)
   const close = useCallback(() => setClosed(true), [])
-  const state = savedData ? undefined : closed ? 'unavailable' : block.study_helper_panel
+  // No server state (a saved copy, or a refresh that dropped the helper)
+  // shows nothing, even after the panel closed itself.
+  const state = savedData || !block.study_helper_panel ? undefined : closed ? 'unavailable' : block.study_helper_panel
   if (!state) return null
 
   if (state === 'available' && cohortId) {

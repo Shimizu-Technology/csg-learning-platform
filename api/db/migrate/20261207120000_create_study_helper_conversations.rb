@@ -68,6 +68,7 @@ class CreateStudyHelperConversations < ActiveRecord::Migration[8.1]
       t.bigint :thread_id
       t.string :client_request_id, limit: 64, null: false
       t.string :request_digest, limit: 64, null: false
+      t.string :block_fingerprint, limit: 64, null: false
       t.string :status, limit: 32, null: false
       t.string :error_code, limit: 64
       t.datetime :deadline_at, null: false
@@ -78,6 +79,7 @@ class CreateStudyHelperConversations < ActiveRecord::Migration[8.1]
 
       t.check_constraint "status IN (#{quoted(TURN_STATUSES)})", name: "chk_study_helper_turns_status"
       t.check_constraint "request_digest ~ #{DIGEST_FORMAT}", name: "chk_study_helper_turns_request_digest"
+      t.check_constraint "block_fingerprint ~ #{DIGEST_FORMAT}", name: "chk_study_helper_turns_block_fingerprint"
       t.check_constraint "length(btrim(client_request_id)) > 0", name: "chk_study_helper_turns_client_request_id"
       t.check_constraint "(status IN ('received', 'in_progress')) = (completed_at IS NULL)", name: "chk_study_helper_turns_completed_at"
 
