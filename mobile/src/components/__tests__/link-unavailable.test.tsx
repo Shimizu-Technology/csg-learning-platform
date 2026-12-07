@@ -50,3 +50,11 @@ it('still hands off non-catalog paths on iOS', () => {
   setOs('ios');
   expect(canHandoff('/admin/cohorts/4/settings', { is_staff: true, is_admin: false })).toBe(true);
 });
+
+it.each(['/admin/cohorts/4/settings#handoff=z.CANARY', '/admin/cohorts/4/settings#HANDOFF=z.CANARY', '/hint-handoff?lesson=1&block=2#handoff=z.CANARY', '/admin/cohorts/4/settings?x=handoff=z.CANARY'])('never posts Hafa Code hand-off data to the web hand-off: %s', (path) => {
+  mockPath = path; mockRole = 'admin'; mockHandoff.mockClear();
+  expect(canHandoff(path, { is_staff: true, is_admin: true })).toBe(false);
+  const screen = render(<LinkUnavailable />);
+  expect(screen.queryByLabelText('Open on the web')).toBeNull();
+  expect(mockHandoff).not.toHaveBeenCalled();
+});

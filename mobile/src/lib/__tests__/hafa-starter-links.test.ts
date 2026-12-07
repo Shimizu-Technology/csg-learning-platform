@@ -24,4 +24,60 @@ describe('Hafa Code starter links', () => {
     expect(withLessonReturn('https://docs.python.org', { url: webLessonUrl(2) })).toBe('https://docs.python.org');
     expect(webLessonUrl(5, null)).toBe('https://learn.codeschoolofguam.com/lessons/5');
   });
+
+  it('returns to the block and adds the helper flag only when the server allows it', () => {
+    const available = new URLSearchParams(withLessonReturn(STARTER, { url: webLessonUrl(130, 2, 9), label: 'E1', helper: true }).split('#')[1]);
+    expect(available.get('return')).toBe('https://learn.codeschoolofguam.com/lessons/130?cohort_id=2#block-9');
+    expect(available.get('helper')).toBe('1');
+    const unavailable = new URLSearchParams(withLessonReturn(STARTER, { url: webLessonUrl(130, 2, 9), label: 'E1', helper: false }).split('#')[1]);
+    expect(unavailable.get('return')).toBe('https://learn.codeschoolofguam.com/lessons/130?cohort_id=2#block-9');
+    expect(unavailable.has('helper')).toBe(false);
+    expect(webLessonUrl(130, null, 0)).toBe('https://learn.codeschoolofguam.com/lessons/130');
+  });
+
+  describe('authored returns', () => {
+    const authored = (returnUrl: string, extra = '') => `${STARTER}&return=${encodeURIComponent(returnUrl)}${extra}`;
+    const lessonReturn = (helper: boolean) => ({ url: webLessonUrl(130, 2, 9), label: 'E1', helper });
+    const hashOf = (url: string) => new URLSearchParams(url.split('#')[1]);
+
+    it('point a return to the same lesson at this block, keeping its cohort and the project payload', () => {
+      const url = withLessonReturn(authored('https://learn.codeschoolofguam.com/lessons/130?cohort_id=5'), lessonReturn(true));
+      expect(url.startsWith(`${STARTER}&return=`)).toBe(true);
+      expect(hashOf(url).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/130?cohort_id=5#block-9');
+      expect(hashOf(url).get('helper')).toBe('1');
+      expect(hashOf(url).get('project')).toBe('z.abc-_');
+    });
+
+    it('add the lesson cohort when the authored return has no valid one', () => {
+      for (const returnUrl of ['https://learn.codeschoolofguam.com/lessons/130', 'https://learn.codeschoolofguam.com/lessons/130?cohort_id=abc#intro']) {
+        expect(hashOf(withLessonReturn(authored(returnUrl), lessonReturn(false))).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/130?cohort_id=2#block-9');
+      }
+    });
+
+    it('drop an authored helper flag when the server does not allow the helper', () => {
+      const url = withLessonReturn(authored('https://learn.codeschoolofguam.com/lessons/130', '&helper=1'), lessonReturn(false));
+      expect(hashOf(url).has('helper')).toBe(false);
+      expect(hashOf(url).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/130?cohort_id=2#block-9');
+    });
+
+    it('rewrite a return carried in the query in place', () => {
+      const link = `https://code.shimizu-technology.com/?lang=python&return=${encodeURIComponent('https://learn.codeschoolofguam.com/lessons/130')}#project=z.abc-_`;
+      const url = new URL(withLessonReturn(link, lessonReturn(true)));
+      expect(url.searchParams.get('return')).toBe('https://learn.codeschoolofguam.com/lessons/130?cohort_id=2#block-9');
+      expect(url.searchParams.get('helper')).toBe('1');
+      expect(url.hash).toBe('#project=z.abc-_');
+    });
+
+    it.each([
+      'https://learn.codeschoolofguam.com/lessons/131',
+      'https://learn.codeschoolofguam.com/lessons/130/edit',
+      'https://deploy-preview-12--csg-learn.netlify.app/lessons/130',
+      'https://user@learn.codeschoolofguam.com/lessons/130',
+      'http://learn.codeschoolofguam.com/lessons/130',
+      'not a url',
+    ])('leave any other authored return alone with no flag: %s', (returnUrl) => {
+      const link = authored(returnUrl);
+      expect(withLessonReturn(link, lessonReturn(true))).toBe(link);
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import { isAllowedNotificationPath, mobileNotificationPath } from '../notification-path';
+import { isAllowedNotificationPath, mobileNotificationPath, webFallbackPath } from '../notification-path';
 
 describe('isAllowedNotificationPath', () => {
   it('allows only the mobile notification destinations', () => {
@@ -97,4 +97,15 @@ it('keeps unsupported pages explicit and preserves the web destination', () => {
 it('opens the native Profile from the learner archive notification', () => {
   expect(mobileNotificationPath(null, undefined, '/profile#download-my-work')).toBe('/profile');
   expect(isAllowedNotificationPath('/profile')).toBe(true);
+});
+
+describe('webFallbackPath', () => {
+  it.each(['/admin/cohorts/1/settings#handoff=z.CANARY', '/admin/cohorts/1/settings#HANDOFF=z.CANARY', '/hint-handoff?lesson=1&block=2#handoff=z.CANARY'])('never carries a hand-off marker: %s', (path) => {
+    expect(webFallbackPath(path)).toBe('/link-unavailable');
+    expect(isAllowedNotificationPath(`/link-unavailable?path=${encodeURIComponent(path)}`)).toBe(false);
+  });
+
+  it('keeps other web paths for Open on the web', () => {
+    expect(webFallbackPath('/admin/cohorts/1/settings')).toBe('/link-unavailable?path=%2Fadmin%2Fcohorts%2F1%2Fsettings');
+  });
 });
