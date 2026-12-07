@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ReplyText, StudyHelperPanel, TURN_POLL_MS, TURN_RECOVERY_MS, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
+import { PASTE_MAX, ReplyText, StudyHelperPanel, TURN_POLL_MS, TURN_RECOVERY_MS, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn() }))
 vi.mock('../../lib/api', () => ({
@@ -49,8 +49,7 @@ async function renderPanel(panel: object, helpAt: HelpPlacement = 'top') {
   await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt={helpAt} onUnavailable={onUnavailable} />))
 }
 
-async function type(text: string) {
-  const box = host.querySelector('textarea')!
+async function type(text: string, box: HTMLTextAreaElement = host.querySelector('textarea')!) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
   await act(async () => {
     setter.call(box, text)
@@ -495,4 +494,70 @@ it('a reply whose fence label names an inherited Object property renders as plai
   expect(blocks).toHaveLength(4)
   expect(blocks.map((block) => block.getAttribute('data-language'))).toEqual([null, null, null, null])
   expect(blocks.map((block) => block.querySelector('pre code')?.textContent)).toEqual(['print(1)', 'print(1)', 'print(1)', 'print(1)'])
+})
+
+const pasteBox = () => host.querySelector<HTMLTextAreaElement>('#hint-helper-code-7')
+const buttonNamed = (name: string) => [...host.querySelectorAll('button')].find((button) => button.textContent === name)
+
+it('has a paste field for code or an error, sent with the message as the student\'s code and kept to change and send again', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  expect(pasteBox()).toBeNull()
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  expect(pasteBox()).not.toBeNull()
+  expect(host.querySelector('label[for="hint-helper-code-7"]')?.textContent).toBe('Your code or error')
+  expect(buttonNamed('Add code or an error')).toBeUndefined()
+
+  const code = 'total = 0\nfor item in items:\n    total + item\nprint(total)'
+  mocks.send.mockImplementation(async (request: { client_request_id: string }) => completed(request.client_request_id))
+  await type('Why does it print 0?')
+  await type(code, pasteBox()!)
+  expect(host.textContent).toContain(`${code.length}/8,000`)
+  await submit()
+
+  expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({
+    message: 'Why does it print 0?',
+    code: { source: 'paste', files: [{ path: 'pasted', content: code }], run: null },
+  }))
+  expect(host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!.value).toBe('')
+  expect(pasteBox()!.value).toBe(code)
+})
+
+it('sends no code when the paste field is blank, and Remove clears and closes it', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  mocks.send.mockImplementation(async (request: { client_request_id: string }) => completed(request.client_request_id))
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  await type('   \n', pasteBox()!)
+  await type('Where do I start?')
+  await submit()
+  expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('code')
+
+  await type('print(total)', pasteBox()!)
+  await act(async () => buttonNamed('Remove')!.click())
+  expect(pasteBox()).toBeNull()
+  await type('And now?')
+  await submit()
+  expect(mocks.send.mock.calls[1][0]).not.toHaveProperty('code')
+})
+
+it('holds a paste to the code bound in characters', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  await type('x'.repeat(PASTE_MAX + 50), pasteBox()!)
+  expect(Array.from(pasteBox()!.value)).toHaveLength(PASTE_MAX)
+  expect(host.textContent).toContain('8,000/8,000')
+})
+
+it('names the message or code when the screen blocks a send with pasted code, and says when it is too long', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'x', status: 'screen_blocked' }, screen_found: ['a private key or secret'], thread: null }, error: null, status: 200 })
+  await type('Why?')
+  await type('-----BEGIN RSA PRIVATE KEY-----', pasteBox()!)
+  await submit()
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Your message wasn't sent. It looks like your message or code includes a private key or secret. Remove that part and send it again.")
+  expect(pasteBox()!.value).toBe('-----BEGIN RSA PRIVATE KEY-----')
+
+  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'y', status: 'too_long' }, screen_found: [], thread: null }, error: null, status: 200 })
+  await submit()
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("That's too long for the helper. Shorten your message or the code you attached.")
 })

@@ -2,17 +2,18 @@ require "digest"
 
 module StudyHelper
   # One learner send, from the request to the reply the learner sees (design
-  # note 5.2). This first version runs: availability, the disclosure, the
-  # turn row, the payload screen, one turn at a time, the process slot, the
-  # spend envelope, one provider call and the reply check, then commits
-  # through TurnRecorder. Every path after the turn row leaves through
-  # TurnFinisher, which ends the turn and releases what it holds. The payload
-  # and the reply check read one copy of the block (BlockSnapshot), whose
-  # digest the turn keeps; dispatch and serve refuse once the block has
-  # changed from it.
+  # note 5.2). This version runs: availability, the disclosure, the turn row,
+  # the payload screen (authored content, then the student's message and
+  # code), the fit check, one turn at a time, the process slot, the spend
+  # envelope, one provider call and the reply check, then commits through
+  # TurnRecorder. Every path after the turn row leaves through TurnFinisher,
+  # which ends the turn and releases what it holds. The payload and the reply
+  # check read one copy of the exercise and learner (BlockSnapshot), whose
+  # digest the turn keeps; dispatch and serve refuse once a fresh read
+  # differs from it.
   #
-  # Nothing here logs the student's message, the payload or the provider's
-  # reply: logs carry ids, statuses and codes only.
+  # Nothing here logs the student's message or code, the payload or the
+  # provider's reply: logs carry ids, statuses and codes only.
   class TurnService
     MESSAGE_MAX = 1_500
     FEATURE_KEY = TurnEnvelope::FEATURE_KEY
@@ -48,13 +49,15 @@ module StudyHelper
       end
     end
 
-    def initialize(user:, context:, cohort:, block:, client_request_id:, message:, thread_id: nil, now: Time.current)
+    # code: the request's code field as sent (StudentCode), or nil.
+    def initialize(user:, context:, cohort:, block:, client_request_id:, message:, code: nil, thread_id: nil, now: Time.current)
       @user = user
       @context = context
       @cohort = cohort
       @block = block
       @client_request_id = client_request_id.to_s
       @message = message.to_s
+      @raw_code = code
       @thread_id = thread_id
       @now = now
       @subject = Availability::Subject.new(user: user, context: context, cohort: cohort, block: block)
@@ -67,6 +70,9 @@ module StudyHelper
     def call
       return refuse("invalid_request", :unprocessable_entity) unless valid_request?
       return refuse("message_too_long", :unprocessable_entity) if @message.length > MESSAGE_MAX
+
+      @code, code_refusal = StudentCode.parse(@raw_code)
+      return refuse(code_refusal, :unprocessable_entity) if code_refusal
 
       @subject.require!(point: :request)
       return refuse("disclosure_required", :conflict) unless disclosed?
@@ -165,12 +171,12 @@ module StudyHelper
 
     # Read once, when the turn row is made.
     def snapshot
-      @snapshot ||= BlockSnapshot.read(@block)
+      @snapshot ||= BlockSnapshot.read(@block, learner: @subject)
     end
 
     def request_digest
       @request_digest ||= Digest::SHA256.hexdigest(
-        JSON.generate([ @cohort.id, @block.id, @thread_id.presence || "new_thread", @message ])
+        JSON.generate([ @cohort.id, @block.id, @thread_id.presence || "new_thread", @message, @code&.request_digest ])
       )
     end
 
@@ -190,25 +196,73 @@ module StudyHelper
     end
 
     def drive(turn, outcome)
-      screen = screen_message
-      # Every reason is kept on the turn, comma-separated. One message segment
-      # gives at most two (control characters and a secret), well inside the
-      # column.
+      # Authored content the screen can't send closes the panel on the block
+      # (Availability checks it on the request); this catches an edit since.
+      screened, authored = AuthoredScreen.screen_fields(authored_fields, identifier_context: identifier_context)
+      return outcome.end_as("unavailable", error_code: Availability::AUTHORED_CONTENT_BLOCKED) if screened.blocked?
+
+      screen = screen_student
+      # Every reason is kept on the turn, comma-separated. There are four
+      # reasons in all, well inside the column.
       return outcome.end_as("screen_blocked", error_code: screen.block_reasons.uniq.join(",")) if screen.blocked?
 
-      outcome.student_message = screen.segments.first[:redacted_text]
-      outcome.redactions = screen.redactions.map { |entry| entry.slice(:category, :start, :end).transform_keys(&:to_s) }
+      redacted = screen.segments.to_h { |segment| [ segment[:id], segment[:redacted_text] ] }
+      message_redactions, code_redactions = screen.redactions.partition { |entry| entry[:segment_id] == "student_message" }
+      outcome.student_message = redacted.fetch("student_message")
+      outcome.redactions = message_redactions.map { |entry| entry.slice(:category, :start, :end).transform_keys(&:to_s) }
+      outcome.code_card = @code&.card(redacted, code_redactions.map { |entry| entry.slice(:segment_id, :category, :start, :end).transform_keys(&:to_s) })
+      # The fit check: a turn that can't fit, even without its history and run
+      # output, makes no call and isn't counted.
+      @built = build_payload(turn, outcome, authored)
+      return outcome.end_as("too_long", error_code: "input_bound_exceeded") unless @built.fits?
       return outcome.end_as("another_in_flight") unless start_in_flight!(turn)
 
       slot = Ai::ProcessSlot.with_slot(feature_key: FEATURE_KEY) { respond(turn, outcome) }
       outcome.end_as("busy") if slot.busy?
     end
 
-    def screen_message
+    def screen_student
       Ai::PayloadScreener.screen(
-        segments: [ { id: "student_message", label: "Student message", text: @message } ],
+        segments: [ { id: "student_message", label: "Student message", text: @message }, *@code&.segments ],
         identifier_context: identifier_context
       )
+    end
+
+    # What the payload sends of the snapshot, all authored text.
+    def authored_fields
+      snapshot.to_h.slice(:title, :visible_text, :protected_text, :solution, :lesson_title, :lesson_goals, :course_name, :course_lessons)
+    end
+
+    def build_payload(turn, outcome, authored)
+      history, earlier_card = thread_history
+      card = outcome.code_card
+      code = if card
+        { card: card, attached: true, changed: earlier_card.nil? || earlier_card["digest"] != card["digest"] }
+      elsif earlier_card
+        { card: earlier_card, attached: false, changed: false }
+      end
+      Payload.build(
+        authored: authored, learner_state: snapshot.learner_state, reference: turn.envelope_id,
+        message: outcome.student_message, history: history, code: code
+      )
+    end
+
+    # The named thread's turns the learner saw, oldest first, as [student
+    # message, helper reply], and the latest code the learner sent in it.
+    # Content past its expiry is left out.
+    def thread_history
+      return [ [], nil ] if @thread_id.blank?
+
+      now = Time.current
+      messages = StudyHelperMessage.learner_visible.where(school_id: @context.school_id, thread_id: @thread_id)
+        .where("content_expires_at > ?", now).order(:id).to_a
+      pairs = messages.group_by(&:turn_id).values.filter_map do |turn_messages|
+        student = turn_messages.find { |message| message.role == "student" }
+        helper = turn_messages.find { |message| message.role == "assistant" }
+        [ student.body, helper.body ] if student&.body && helper&.body
+      end
+      card = messages.reverse.find { |message| message.role == "student" && message.code_card.present? }&.code_card
+      [ pairs, card ]
     end
 
     def identifier_context
@@ -237,7 +291,7 @@ module StudyHelper
       end
 
       call = ProviderCall.run(
-        claim: reservation.claims.first, school: school, request: Payload.request(snapshot: snapshot, message: outcome.student_message),
+        claim: reservation.claims.first, school: school, request: @built.request,
         availability: @subject, freshness_check: -> { fresh_for_dispatch?(turn) }, school_context: @context,
         client: self.class.client_factory.call
       )
@@ -269,7 +323,7 @@ module StudyHelper
     def fresh_for_dispatch?(turn)
       return false unless turn.reload.live?
 
-      @block_changed = !BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: @block.id) }, turn.block_fingerprint)
+      @block_changed = !BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: @block.id) }, turn.block_fingerprint, learner: @subject)
       !@block_changed
     end
 
@@ -317,7 +371,7 @@ module StudyHelper
     def commit(turn, outcome, reply)
       committed = TurnRecorder.commit!(
         turn: turn, subject: @subject, thread_id: @thread_id, student_message: outcome.student_message,
-        redactions: outcome.redactions, reply: reply, check_outcome: outcome.check_outcome
+        redactions: outcome.redactions, code_card: outcome.code_card, reply: reply, check_outcome: outcome.check_outcome
       )
       case committed.status
       when :completed then outcome.complete!

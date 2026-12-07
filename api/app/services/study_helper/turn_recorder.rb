@@ -29,7 +29,7 @@ module StudyHelper
     # serve check, and once more just before the learner-visible writes, so a
     # wait or a slow check that crosses it can't save a late reply. A block
     # deleted meanwhile is an unavailable outcome.
-    def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:)
+    def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, code_card: nil)
       result = nil
       StudyHelperThread.transaction do
         lock_school!(subject)
@@ -50,13 +50,14 @@ module StudyHelper
           raise ActiveRecord::Rollback
         end
 
+        serving = Availability::Subject.new(user: subject.user, context: subject.context, cohort: cohort, block: block)
         begin
-          Availability::Subject.new(user: subject.user, context: subject.context, cohort: cohort, block: block).require!(point: :serve)
+          serving.require!(point: :serve)
         rescue Availability::Unavailable => e
           result = Committed.new(status: :unavailable, reason: e.reason)
           raise ActiveRecord::Rollback
         end
-        unless BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: block.id) }, locked.block_fingerprint)
+        unless BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: block.id) }, locked.block_fingerprint, learner: serving)
           result = Committed.new(status: :unavailable, reason: Availability::BLOCK_CHANGED)
           raise ActiveRecord::Rollback
         end
@@ -69,7 +70,8 @@ module StudyHelper
         end
 
         StudyHelperMessage.create_quietly!([
-          message_row(thread, locked, role: "student", kind: "student", visibility: "student", body: student_message, redactions: redactions, now: now),
+          message_row(thread, locked, role: "student", kind: "student", visibility: "student", body: student_message, redactions: redactions,
+            code_card: code_card, now: now),
           message_row(thread, locked, role: "assistant", kind: "reply", visibility: "student", body: reply, check_outcome: check_outcome, now: now)
         ])
         thread.update!(
@@ -92,7 +94,7 @@ module StudyHelper
     # becomes discarded_late: past its deadline with a model reply (design
     # note 5.6). Once the turn has messages, a second call does nothing.
     def record_staff_only!(turn:, subject:, thread_id:, student_message:, redactions:, kind:, body:, check_outcome:,
-                           status:, error_code:, now: Time.current)
+                           status:, error_code:, code_card: nil, now: Time.current)
       StudyHelperThread.transaction do
         lock_school!(subject)
         cohort, block = lock_cohort_and_block!(subject)
@@ -101,7 +103,8 @@ module StudyHelper
 
         thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: false, now: now)
         StudyHelperMessage.create_quietly!([
-          message_row(thread, locked, role: "student", kind: "student", visibility: "staff_only", body: student_message, redactions: redactions, now: now),
+          message_row(thread, locked, role: "student", kind: "student", visibility: "staff_only", body: student_message, redactions: redactions,
+            code_card: code_card, now: now),
           message_row(thread, locked, role: "assistant", kind: kind, visibility: "staff_only", body: body, check_outcome: check_outcome, now: now)
         ])
         thread.update!(last_message_at: now, metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION)
@@ -146,10 +149,11 @@ module StudyHelper
       )
     end
 
-    def message_row(thread, turn, role:, kind:, visibility:, body:, now:, redactions: [], check_outcome: {})
+    # code_card: the student's screened code, on the student's message only.
+    def message_row(thread, turn, role:, kind:, visibility:, body:, now:, redactions: [], check_outcome: {}, code_card: nil)
       {
         school_id: thread.school_id, thread_id: thread.id, turn_id: turn.id, role: role, kind: kind, visibility: visibility,
-        body: body, redactions: redactions, check_outcome: check_outcome, ladder_step: 0,
+        body: body, code_card: code_card, redactions: redactions, check_outcome: check_outcome, ladder_step: 0,
         content_expires_at: now + StudyHelperMessage::CONTENT_RETENTION, created_at: now,
         **VersionSet.current.transform_keys(&:to_sym)
       }

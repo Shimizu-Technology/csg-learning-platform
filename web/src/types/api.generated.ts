@@ -8580,7 +8580,7 @@ export interface paths {
                         "application/json": components["schemas"]["StudyHelperTurnRefusal"];
                     };
                 };
-                /** @description Missing or too-long message, or an invalid request id */
+                /** @description Missing or too-long message, code that is malformed or over its bounds (code_too_long), or an invalid request id */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -18358,6 +18358,30 @@ export interface components {
             message: string;
             /** @description Continue this conversation. Omit to start a new one. */
             thread_id?: number;
+            /** @description The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. The latest code in a conversation goes to the model once, never again while it's unchanged. */
+            code?: components["schemas"]["StudyHelperTurnCode"] | null;
+        };
+        /** @description Code the learner sends with a message. Lengths count characters (code points). At most 8,000 characters of code in all; over that the send is refused with code_too_long. */
+        StudyHelperTurnCode: {
+            /**
+             * @description paste: one file whose path is "pasted", with no run. handoff: the project's files from Hafa Code.
+             * @enum {string}
+             */
+            source: "paste" | "handoff";
+            files: components["schemas"]["StudyHelperTurnCodeFile"][];
+            /** @description The last run's output, or null when the code hasn't run. */
+            run: components["schemas"]["StudyHelperTurnCodeRun"] | null;
+        };
+        StudyHelperTurnCodeFile: {
+            path: string;
+            content: string;
+        };
+        StudyHelperTurnCodeRun: {
+            at: string | null;
+            /** @enum {string} */
+            status: "ok" | "error";
+            /** @description The end of the run's output. */
+            output: string;
         };
         StudyHelperTurnResponse: {
             turn: {

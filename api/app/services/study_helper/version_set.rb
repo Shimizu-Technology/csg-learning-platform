@@ -20,10 +20,10 @@ module StudyHelper
   # The model is the shared client's pinned model.
   module VersionSet
     MODEL_ID = Ai::AnthropicClient::MODEL_ID
-    PROMPT_VERSION = "1".freeze
+    PROMPT_VERSION = "2".freeze
     TEACHING_GUIDE_VERSION = "1".freeze
     REPLY_CHECK_VERSION = StudyHelper::ReplyCheck::VERSION
-    HELPER_LOGIC_VERSION = "1".freeze
+    HELPER_LOGIC_VERSION = "2".freeze
 
     KEYS = %w[model_id prompt_version teaching_guide_version reply_check_version helper_logic_version].freeze
     MAX_VALUE_LENGTH = 64

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { AlertCircle, Loader2, RotateCw, Send } from 'lucide-react'
+import { AlertCircle, Code2, Loader2, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
@@ -15,6 +15,9 @@ type TurnRequest = components['schemas']['StudyHelperTurnRequest']
 type TurnStatus = TurnResponse['turn']['status']
 
 const ACTIVE_STATUSES: TurnStatus[] = ['received', 'in_progress']
+// The most code a paste may hold, in characters (code points), the server's
+// bound for attached code.
+export const PASTE_MAX = 8_000
 // While a turn's answer is missing, its status is read back this often, for
 // up to the server's turn deadline (65 seconds) plus 30 seconds from the send.
 export const TURN_POLL_MS = 2_000
@@ -87,7 +90,7 @@ function failedNotice(helpAt: HelpPlacement) {
 function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
   const notices: Partial<Record<TurnStatus, string>> = {
     busy: 'The helper is busy with another student. Try again in a few seconds.',
-    too_long: 'That message is too long for the helper. Shorten it and send it again.',
+    too_long: "That's too long for the helper. Shorten your message or the code you attached.",
     another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
     budget_stop: `The hint helper is taking a break. Try again later, or use ${ASK_FOR_HELP[helpAt]}.`,
   }
@@ -196,6 +199,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
   const [draft, setDraft] = useState('')
+  // Code or an error the learner pastes. It stays after a send, so they can
+  // change it and ask again; the server sends unchanged code to the model
+  // only once.
+  const [pasted, setPasted] = useState('')
+  const [pasteOpen, setPasteOpen] = useState(false)
   const [sending, setSending] = useState(false)
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
@@ -204,6 +212,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   // object each time, so it applies even when the cut text equals the draft.
   const [caret, setCaret] = useState<{ at: number } | null>(null)
   const boxRef = useRef<HTMLTextAreaElement | null>(null)
+  const pasteRef = useRef<HTMLTextAreaElement | null>(null)
   // The text the next edit replaces: the selection just before it.
   const replacedRef = useRef<Replaced | null>(null)
   const detachBox = useRef<(() => void) | null>(null)
@@ -214,8 +223,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   // Set from the first Send press until its turn is answered, before any
   // re-render, so a double click sends once.
   const turnBusy = useRef(false)
+  // Whether the send being answered carried code, for its notice.
+  const sentCode = useRef(false)
   const mounted = useRef(true)
   const headingId = `hint-helper-${blockId}`
+  const pasteId = `hint-helper-code-${blockId}`
   const turnKey = pendingKey(cohortId, blockId)
 
   useEffect(() => {
@@ -261,7 +273,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     } else if (status === 'unavailable') {
       onUnavailable()
     } else if (status === 'screen_blocked') {
-      setNotice(`Your message wasn't sent. It looks like it includes ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
+      const where = sentCode.current ? 'your message or code includes' : 'it includes'
+      setNotice(`Your message wasn't sent. It looks like ${where} ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
     } else {
       setNotice(turnNotice(status, helpAt))
     }
@@ -358,9 +371,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     setNotice(null)
     const pending = { id: createClientMessageId(), at: Date.now() }
     writePendingTurn(turnKey, pending)
+    const code = pasted.trim() ? pasted : ''
+    sentCode.current = Boolean(code)
     const request: TurnRequest = {
       cohort_id: cohortId, content_block_id: blockId, client_request_id: pending.id, message,
       ...(thread ? { thread_id: thread.id } : {}),
+      ...(code ? { code: { source: 'paste', files: [{ path: 'pasted', content: code }], run: null } } : {}),
     }
     try {
       const result = await api.sendStudyHelperMessage(request)
@@ -372,8 +388,18 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
 
   // On a phone the keyboard covers the bottom of the screen: keep the box in
   // view once it opens.
-  const keepBoxInView = () => {
-    window.setTimeout(() => boxRef.current?.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
+  const keepInView = (box: HTMLTextAreaElement) => {
+    window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
+  }
+
+  const openPaste = () => {
+    setPasteOpen(true)
+    window.setTimeout(() => pasteRef.current?.focus(), 0)
+  }
+
+  const removePaste = () => {
+    setPasted('')
+    setPasteOpen(false)
   }
 
   if (loadError) {
@@ -438,15 +464,49 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
             setCaret(edit.caret === null ? null : { at: edit.caret })
             setDraft(edit.text)
           }}
-          onFocus={keepBoxInView}
+          onFocus={(event) => keepInView(event.currentTarget)}
           rows={3}
           disabled={sending}
           placeholder="What are you stuck on? Say what you tried and what happened."
           className="app-control mt-2 w-full scroll-mb-24 leading-6"
         />
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
-          <Button type="submit" disabled={sending || !draft.trim()}><Send className="h-4 w-4" aria-hidden="true" />Send</Button>
+        <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
+        {pasteOpen || pasted ? (
+          <div className="mt-3">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={pasteId} className="text-sm font-medium text-ink">Your code or error</label>
+              <Button variant="quiet" size="sm" onClick={removePaste} disabled={sending} className="shrink-0">
+                <X className="h-4 w-4" aria-hidden="true" />Remove
+              </Button>
+            </div>
+            <textarea
+              ref={pasteRef}
+              id={pasteId}
+              value={pasted}
+              onChange={(event) => setPasted(clampToLimit(event.target.value, pasted, PASTE_MAX))}
+              onFocus={(event) => keepInView(event.currentTarget)}
+              rows={6}
+              disabled={sending}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              aria-describedby={`${pasteId}-note`}
+              placeholder="Paste your code or the error message here."
+              className="app-control mt-2 w-full scroll-mb-24 font-mono text-sm leading-6"
+            />
+            <div id={`${pasteId}-note`} className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-ink-muted">
+              <p>Sent with your message.</p>
+              <p className="tabular-nums">{messageCharacterCount(pasted).toLocaleString()}/{PASTE_MAX.toLocaleString()}</p>
+            </div>
+          </div>
+        ) : null}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {!pasteOpen && !pasted && (
+            <Button variant="secondary" onClick={openPaste} disabled={sending}>
+              <Code2 className="h-4 w-4" aria-hidden="true" />Add code or an error
+            </Button>
+          )}
+          <Button type="submit" className="ml-auto" disabled={sending || !draft.trim()}><Send className="h-4 w-4" aria-hidden="true" />Send</Button>
         </div>
         <p className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
       </form>

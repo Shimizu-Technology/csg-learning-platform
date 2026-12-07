@@ -96,7 +96,7 @@ class StudyHelperAvailabilityTest < ActionDispatch::IntegrationTest
   end
 
   test "a changed version set closes the helper until the course and the block are rechecked under it" do
-    changed = StudyHelper::VersionSet.current.merge("helper_logic_version" => "2")
+    changed = StudyHelper::VersionSet.current.merge("helper_logic_version" => "#{StudyHelper::VersionSet::HELPER_LOGIC_VERSION}-changed")
     StudyHelper::VersionSet.stub(:current, changed.freeze) do
       assert_reason CourseReadiness::NO_GATE_RECORD
 
@@ -371,7 +371,16 @@ class StudyHelperAvailabilityTest < ActionDispatch::IntegrationTest
       [ "answer changed since its check", A::BLOCK_CHANGED, -> { @block.update!(solution: "return sum(items or [])"); nil } ],
       [ "no passing block check", A::NO_BLOCK_CHECK, -> { @check.destroy!; nil } ],
       [ "protected block without a solution", CourseProtection::MISSING_SOLUTION, -> { @no_ai.update!(solution: ""); nil } ],
-      [ "final project off No AI help", CourseProtection::FINAL_PROJECT, -> { @project.update!(study_helper_setting: :not_set); nil } ]
+      [ "final project off No AI help", CourseProtection::FINAL_PROJECT, -> { @project.update!(study_helper_setting: :not_set); nil } ],
+      [ "exercise content the payload screen blocks", A::AUTHORED_CONTENT_BLOCKED, lambda do
+        @block.update!(solution: "#{@block.solution}\n-----BEGIN RSA PRIVATE KEY-----")
+        block_check!(@block.reload)
+        nil
+      end ],
+      [ "course content the payload screen blocks", A::AUTHORED_CONTENT_BLOCKED, lambda do
+        LearningObjective.create!(curriculum: @curriculum, code: "SCREEN.1", title: "Goal", success_criteria: "Met").update_column(:title, "Goal\u0007")
+        nil
+      end ]
     ]
   end
 

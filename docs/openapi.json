@@ -8523,7 +8523,7 @@
             }
           },
           "422": {
-            "description": "Missing or too-long message, or an invalid request id"
+            "description": "Missing or too-long message, code that is malformed or over its bounds (code_too_long), or an invalid request id"
           }
         }
       }
@@ -39879,7 +39879,18 @@
           "thread_id": {
             "type": "integer",
             "description": "Continue this conversation. Omit to start a new one."
-          }
+          },
+            "code": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StudyHelperTurnCode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. The latest code in a conversation goes to the model once, never again while it's unchanged."
+            }
         },
         "required": [
           "cohort_id",
@@ -39889,6 +39900,98 @@
         ],
         "additionalProperties": false
       },
+        "StudyHelperTurnCode": {
+          "type": "object",
+          "description": "Code the learner sends with a message. Lengths count characters (code points). At most 8,000 characters of code in all; over that the send is refused with code_too_long.",
+          "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "paste",
+                "handoff"
+              ],
+              "description": "paste: one file whose path is \"pasted\", with no run. handoff: the project's files from Hafa Code."
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/components/schemas/StudyHelperTurnCodeFile"
+              }
+            },
+            "run": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StudyHelperTurnCodeRun"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last run's output, or null when the code hasn't run."
+            }
+          },
+          "required": [
+            "source",
+            "files",
+            "run"
+          ],
+          "additionalProperties": false
+        },
+        "StudyHelperTurnCodeFile": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "content": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "additionalProperties": false
+        },
+        "StudyHelperTurnCodeRun": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "error"
+              ]
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 3000,
+              "description": "The end of the run's output."
+            }
+          },
+          "required": [
+            "at",
+            "status",
+            "output"
+          ],
+          "additionalProperties": false
+        },
       "StudyHelperTurnResponse": {
         "type": "object",
         "properties": {

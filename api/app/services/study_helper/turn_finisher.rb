@@ -47,7 +47,7 @@ module StudyHelper
     def keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
       TurnRecorder.record_staff_only!(
         turn: turn, subject: subject, thread_id: thread_id, student_message: outcome.student_message,
-        redactions: outcome.redactions, kind: outcome.staff_only_kind, body: outcome.staff_only_body,
+        redactions: outcome.redactions, code_card: outcome.code_card, kind: outcome.staff_only_kind, body: outcome.staff_only_body,
         check_outcome: outcome.check_outcome, status: status, error_code: error_code, now: now
       )
     rescue ActiveRecord::RecordNotFound

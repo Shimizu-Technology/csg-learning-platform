@@ -20,6 +20,7 @@ module Api
         REFUSALS = {
           "invalid_request" => "Send a message to the hint helper.",
           "message_too_long" => "That message is too long. Keep it under #{::StudyHelper::TurnService::MESSAGE_MAX} characters.",
+          "code_too_long" => "That code is too long for the helper. Keep it under #{::StudyHelper::StudentCode::CODE_MAX} characters.",
           "disclosure_required" => "Read and accept the hint helper notice first.",
           "thread_not_found" => "That conversation isn't available.",
           "turn_conflict" => "That message was already sent with different text. Send it again.",
@@ -28,7 +29,8 @@ module Api
         }.freeze
 
         # POST /api/v1/study_helper/turns
-        # { cohort_id, content_block_id, client_request_id, message, thread_id? }
+        # { cohort_id, content_block_id, client_request_id, message, thread_id?,
+        #   code?: { source: "paste" | "handoff", files: [{ path, content }], run: { at, status, output } | null } }
         def create
           cohort = panel_cohort
           block = panel_block
@@ -42,7 +44,7 @@ module Api
           result = ::StudyHelper::TurnService.call(
             user: current_user, context: current_school_context, cohort: cohort, block: block,
             client_request_id: params[:client_request_id], message: params[:message].is_a?(String) ? params[:message] : nil,
-            thread_id: thread_id
+            code: request.request_parameters["code"], thread_id: thread_id
           )
           return render_refusal(result.error, result.http_status) if result.error
 

@@ -92,7 +92,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
 
     turn = StudyHelperTurn.sole
     assert_equal [ "completed", thread.id ], [ turn.status, turn.thread_id ]
-    assert_equal StudyHelper::BlockSnapshot.read(@block).digest, turn.block_fingerprint, "the turn keeps its snapshot's digest"
+    assert_equal StudyHelper::BlockSnapshot.read(@block, learner: learner_subject).digest, turn.block_fingerprint, "the turn keeps its snapshot's digest"
     refute_equal StudyHelper::BlockFingerprint.for(@block), turn.block_fingerprint
     assert_equal turn.id, reply.turn_id
     claims = StudyHelper::TurnEnvelope.claims_for(turn.envelope_id)
@@ -100,10 +100,11 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
 
     assert_equal 1, @client.requests.size
     sent = @client.requests.sole[:messages].sole[:content]
-    assert_includes sent, "Add up `items` into `total`."
+    exercise = sent[%r{<exercise .*?</exercise>}m]
+    assert_includes exercise, "Add up `items` into `total`."
     assert_includes sent, "My total comes out as None. Why?"
-    refute_includes sent, "Start total at zero", "a Stuck? box is never sent as visible text"
-    refute_includes sent, "total = total + item", "the staff solution isn't in this payload"
+    refute_includes exercise, "Start total at zero", "a Stuck? box is never sent as visible text"
+    assert_includes sent[%r{<protected>.*?</protected>}m], "total = total + item", "the staff solution is sent only as protected material"
     refute_includes sent, @learner.email
 
     # The learner reads it back from the panel (owner read).
@@ -198,7 +199,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_nil get_panel.fetch("thread"), "the learner never sees a staff-only thread"
   end
 
-  test "nothing from the first collapsed box on reaches the provider, however the box is written" do
+  test "nothing from the first collapsed box on reaches the provider as visible text, however the box is written" do
     accept_disclosure!
     {
       "nested" => "<details><summary>Stuck?</summary>Outer.<details><summary>More</summary>SECRET_NESTED</details>SECRET_AFTER</details>",
@@ -215,8 +216,10 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
       assert_equal "completed", body.dig("turn", "status"), form
       assert_equal calls_before + 1, @client.requests.size, "#{form}: exactly one provider call of its own"
       sent = @client.requests.last[:messages].sole[:content]
-      assert_includes sent, "Add up `items` into `total`.", form
-      assert_no_match(/SECRET|<details|Stuck\?/i, sent, "#{form}: no box text, and nothing after a box, is sent")
+      outside = sent.sub(%r{<protected>.*?</protected>}m, "")
+      assert_includes outside, "Add up `items` into `total`.", form
+      assert_no_match(/SECRET|<details|Stuck\?/i, outside, "#{form}: no box text, and nothing after a box, is sent outside the protected section")
+      assert_includes sent[%r{<stuck_boxes>.*?</stuck_boxes>}m], "SECRET", "#{form}: it is the protected text"
     end
   end
 
@@ -458,7 +461,8 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
 
     copied = ContentBlock.where(curriculum_id: @cohort.reload.curriculum_id).sole
     assert_not_equal original_block_id, copied.id, "the cohort now reads a copied block"
-    assert_equal StudyHelper::BlockSnapshot.read(@block).digest, StudyHelper::BlockSnapshot.read(copied).digest, "with the same content digest"
+    assert_equal StudyHelper::BlockSnapshot.read(@block, learner: learner_subject).digest, StudyHelper::BlockSnapshot.read(copied, learner: learner_subject).digest,
+      "with the same content digest"
     assert_equal "completed", body.dig("turn", "status"), StudyHelperTurn.sole.error_code
     assert_equal [ REPLY ], body.dig("thread", "messages").map { |message| message["body"] }.last(1)
     assert_equal copied.id, StudyHelperThread.sole.content_block_id
@@ -937,6 +941,10 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     StudyHelperBlockCheck.create!(school_id: @school.id, curriculum_id: @curriculum.id, content_block: @block, kind: "block_check",
       version_set_digest: StudyHelper::VersionSet.digest(version_set), fingerprint: StudyHelper::BlockFingerprint.for(@block),
       fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, recorded_at: Time.current)
+  end
+
+  def learner_subject
+    StudyHelper::Availability::Subject.new(user: @learner, context: SchoolContext.from_membership(@membership), cohort: @cohort.reload, block: @block)
   end
 
   def as_learner(&) = as_user(@learner, &)
