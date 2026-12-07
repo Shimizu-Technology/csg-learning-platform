@@ -83,6 +83,13 @@ export default function LessonScreen() {
   // When the last successful api.lesson call for each key started. Saved copies and cache
   // writes made before it resolves are older or unmarked, so they can't turn on the hint helper.
   const [serverFetchStarts, setServerFetchStarts] = useState<Record<string, number>>({});
+  // Lesson-to-lesson navigation reuses this screen: a revisited lesson waits for its own
+  // focus refetch instead of trusting the mark from the earlier visit.
+  const [visitKey, setVisitKey] = useState(validationKey);
+  if (visitKey !== validationKey) {
+    setVisitKey(validationKey);
+    setServerFetchStarts({});
+  }
   const query = useQuery({
     queryKey: learningKeys.lesson(userId, id, cohortId),
     queryFn: async ({ signal }) => {

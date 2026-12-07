@@ -8,6 +8,7 @@ let mockConnected = true;
 let mockFocused = true;
 let mockAlumni = false;
 let mockV2 = false;
+let mockLessonId = '138';
 const mockUpdateProgress = jest.fn();
 const mockLesson = jest.fn();
 const mockSubmit = jest.fn();
@@ -18,7 +19,7 @@ jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual(
 jest.mock('expo-network', () => ({ useNetworkState: () => ({ isConnected: mockConnected, isInternetReachable: mockConnected }) }));
 jest.mock('expo-router', () => ({
   usePathname: () => '/',
-  useLocalSearchParams: () => ({ id: '138', cohort_id: '2' }),
+  useLocalSearchParams: () => ({ id: mockLessonId, cohort_id: '2' }),
   useRouter: () => ({ canGoBack: () => false, back: jest.fn(), replace: mockReplace }),
   useFocusEffect: (callback: () => void) => jest.requireActual('react').useEffect(() => {
     if (mockFocused) callback();
@@ -50,7 +51,7 @@ const savedLesson = { id: 138, cohort_id: 2, module_id: 2, title: 'Connectivity 
   { ...base, id: 4, block_type: 'video', title: 'Watch', has_s3_video: true },
 ] };
 let client: QueryClient;
-beforeEach(() => { mockConnected = true; mockFocused = true; mockAlumni = false; mockV2 = false; jest.clearAllMocks(); mockLesson.mockResolvedValue({ lesson: savedLesson }); client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000, gcTime: Infinity }, mutations: { retry: false } } }); });
+beforeEach(() => { mockLessonId = '138'; mockConnected = true; mockFocused = true; mockAlumni = false; mockV2 = false; jest.clearAllMocks(); mockLesson.mockResolvedValue({ lesson: savedLesson }); client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000, gcTime: Infinity }, mutations: { retry: false } } }); });
 afterEach(() => { cleanup(); client.clear(); });
 
 function lessonWithDeadline(time: string) {
@@ -306,6 +307,30 @@ describe('the Get a hint flag on Hafa Code starter links', () => {
     expect(openedHash(screen).has('helper')).toBe(false);
 
     await act(async () => { resolveLesson(starterLesson('available')); });
+    await waitFor(() => expect(openedHash(screen).get('helper')).toBe('1'));
+  });
+
+  it('waits for the focus refetch again when the same screen revisits a lesson', async () => {
+    mockLesson.mockImplementation((lessonId: number) => Promise.resolve({ lesson: { ...starterLesson('available').lesson, id: lessonId } }));
+    const tree = () => <QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>;
+    const screen = render(tree());
+    await waitFor(() => expect(openedHash(screen).get('helper')).toBe('1'));
+
+    // Next lesson and back, as router.replace does on this mounted screen.
+    mockLessonId = '139';
+    screen.rerender(tree());
+    await waitFor(() => expect(openedHash(screen).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/139?cohort_id=2#block-9'));
+    await waitFor(() => expect(openedHash(screen).get('helper')).toBe('1'));
+
+    let resolveRevisit!: (value: unknown) => void;
+    mockLesson.mockImplementationOnce(() => new Promise(resolve => { resolveRevisit = resolve; }));
+    mockLessonId = '138';
+    screen.rerender(tree());
+    await waitFor(() => expect(mockLesson).toHaveBeenCalledTimes(3));
+    expect(openedHash(screen).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/138?cohort_id=2#block-9');
+    expect(openedHash(screen).has('helper')).toBe(false);
+
+    await act(async () => { resolveRevisit(starterLesson('available')); });
     await waitFor(() => expect(openedHash(screen).get('helper')).toBe('1'));
   });
 
