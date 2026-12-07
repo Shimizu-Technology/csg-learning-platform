@@ -646,6 +646,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
   def accept_disclosure!
     as_learner { post "/api/v1/study_helper/disclosure_acks", params: { version: StudyHelper::Disclosure::VERSION }, headers: @headers, as: :json }
     assert_response :success
+    OpenapiContract.validate_request!(request)
   end
 
   def send_turn(message, thread_id: nil, client_request_id: SecureRandom.uuid, expect: :success)
@@ -654,6 +655,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
         headers: @headers, as: :json
     end
     assert_response expect
+    OpenapiContract.validate_request!(request)
     response.parsed_body
   end
 
