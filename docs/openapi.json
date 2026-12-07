@@ -40325,11 +40325,23 @@
                   "discarded_late"
                 ],
                 "description": "completed: the reply is in thread. Any other status shows no reply and doesn't count."
+              },
+              "deadline_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "The server's deadline for the turn: an admitted turn ends by it, with or without a reply."
+              },
+              "deadline_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Milliseconds left until deadline_at when the turn was read (0 once it has passed). A client measures it on its own clock, from when the response arrived, so recovery doesn't depend on the device clock agreeing with the server's."
               }
             },
             "required": [
               "client_request_id",
-              "status"
+              "status",
+              "deadline_at",
+              "deadline_ms"
             ],
             "additionalProperties": false
           },

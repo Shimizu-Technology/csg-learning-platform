@@ -48,7 +48,7 @@ module Api
           )
           return render_refusal(result.error, result.http_status) if result.error
 
-          render json: turn_json(result.turn, result.screen_found)
+          render json: turn_json(result.turn, result.screen_found, result.observed_at)
         end
 
         # GET /api/v1/study_helper/turns/:client_request_id
@@ -72,10 +72,16 @@ module Api
           render json: { error: REFUSALS.fetch(code), code: code }, status: status
         end
 
-        def turn_json(turn, screen_found, now = Time.current)
+        # deadline_at is the server's deadline for the turn; deadline_ms is the
+        # time left until it when the turn was read, which a client measures
+        # on its own clock.
+        def turn_json(turn, screen_found, now)
           thread = turn.status == "completed" ? ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id) : nil
           {
-            turn: { client_request_id: turn.client_request_id, status: turn.learner_status(now) },
+            turn: {
+              client_request_id: turn.client_request_id, status: turn.learner_status(now),
+              deadline_at: turn.deadline_at.iso8601(3), deadline_ms: [ ((turn.deadline_at - now) * 1000).ceil, 0 ].max
+            },
             screen_found: screen_found,
             thread: thread_json(thread)
           }

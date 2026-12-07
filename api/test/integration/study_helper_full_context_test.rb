@@ -361,6 +361,21 @@ class StudyHelperFullContextTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "the digest check reads the learner's state past the request's query cache" do
+    subject = StudyHelper::Availability::Subject.new(user: @learner, context: SchoolContext.from_membership(@membership), cohort: @cohort, block: @block)
+    ActiveRecord::Base.cache do
+      snapshot = StudyHelper::BlockSnapshot.read(@block, learner: subject)
+      # Another request saves the learner's progress; this connection's query
+      # cache isn't told.
+      ActiveRecord::Base.connection.raw_connection.exec_params(
+        "INSERT INTO progresses (enrollment_id, user_id, content_block_id, school_id, curriculum_id, status, created_at, updated_at) " \
+        "VALUES ($1, $2, $3, $4, $5, 1, now(), now())", [ @enrollment.id, @learner.id, @block.id, @school.id, @curriculum.id ]
+      )
+
+      refute StudyHelper::BlockSnapshot.matches?(@block.id, snapshot.digest, learner: subject)
+    end
+  end
+
   test "pasted code stays out of the logs, also when SQL values are written inline" do
     secret_phrase = "heron-kettle-#{SecureRandom.hex(4)}"
     output = capture_logs do

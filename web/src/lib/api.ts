@@ -382,7 +382,12 @@ async function fetchApi<T>(
       receivedResponse = true;
 
       if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
+        // A body that isn't JSON reads as empty; a canceled or timed-out read
+        // goes to the handler below, as a 2xx body's does.
+        const errorBody = await response.json().catch((error: unknown) => {
+          if (isAbortError(error)) throw error;
+          return {};
+        });
         const maintenance = isMaintenanceErrorBody(errorBody, response.status);
         const header = response.headers?.get?.('Retry-After');
         const retryAfterHeader = Number(header);
@@ -644,6 +649,10 @@ function networkErrorMessage(err: unknown) {
   }
 
   return err instanceof Error ? err.message : 'Network error';
+}
+
+function isAbortError(error: unknown) {
+  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
 }
 
 function isTokenNetworkFailure(error: unknown) {

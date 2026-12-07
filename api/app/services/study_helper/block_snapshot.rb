@@ -48,9 +48,16 @@ module StudyHelper
       Digest::SHA256.hexdigest(JSON.generate({ "version" => BlockSnapshot::DIGEST_VERSION }.merge(fields.transform_keys(&:to_s))))
     end
 
-    # Whether a block (read fresh by the caller) still has this copy's digest
-    # for the learner. A missing block never does.
-    def self.matches?(block, digest, learner:) = block.present? && from_block(block, learner: learner).digest == digest
+    # Whether the block, read fresh, still has this copy's digest for the
+    # learner. The block and the learner's progress are both read past the
+    # query cache, so a read earlier in the request can't stand in for them.
+    # A missing block never does.
+    def self.matches?(block_id, digest, learner:)
+      ActiveRecord::Base.uncached do
+        block = ContentBlock.find_by(id: block_id)
+        block.present? && from_block(block, learner: learner).digest == digest
+      end
+    end
 
     def taught_names = ExerciseText.code_names(visible_text)
   end

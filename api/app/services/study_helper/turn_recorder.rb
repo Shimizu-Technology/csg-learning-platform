@@ -66,7 +66,7 @@ module StudyHelper
           result = Committed.new(status: :unavailable, reason: e.reason)
           raise ActiveRecord::Rollback
         end
-        unless BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: block.id) }, locked.block_fingerprint, learner: serving)
+        unless BlockSnapshot.matches?(block.id, locked.block_fingerprint, learner: serving)
           result = Committed.new(status: :unavailable, reason: Availability::BLOCK_CHANGED)
           raise ActiveRecord::Rollback
         end
@@ -155,14 +155,18 @@ module StudyHelper
     # thread of theirs on the block goes back to step 0, the counter's
     # examples to 0, and ladder_reset_at to now, so a turn already in flight
     # still shows its reply but leaves the reset alone (commit!). Errors read
-    # and the code shown are kept. Audited as ladder_reset in the same
-    # transaction. Returns the counter.
+    # and the code shown are kept. A cohort copy that committed after the
+    # caller chose the block moved its threads and counter, so the block is
+    # resolved through the cohort's content redirect under the cohort lock,
+    # as the staff member sees it in that cohort.
+    # Audited as ladder_reset in the same transaction. Returns the counter.
     def reset_ladder!(context:, cohort:, user:, block:, actor:, now: Time.current)
       StudyHelperThread.transaction do
         School.lock("FOR SHARE").find(context.school_id)
         cohort = Cohort.lock("FOR SHARE").find(cohort.id)
-        ContentBlock.lock_for_learner_write!(block.id)
-        block = ContentBlock.uncached { ContentBlock.find(block.id) }
+        block_id = current_block_id(actor, context, cohort, block.id)
+        ContentBlock.lock_for_learner_write!(block_id)
+        block = ContentBlock.uncached { ContentBlock.find(block_id) }
         threads = StudyHelperThread.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: user.id, content_block_id: block.id)
         thread_ids = threads.order(:id).lock.pluck(:id)
         StudyHelperThread.where(id: thread_ids).update_all(ladder_step: Ladder::ASK, updated_at: now) if thread_ids.any?
@@ -220,12 +224,17 @@ module StudyHelper
 
     def lock_cohort_and_block!(subject, strength: "FOR KEY SHARE")
       cohort = Cohort.lock("FOR SHARE").find(subject.cohort.id)
-      block_id = subject.block.id
-      unless ContentBlock.where(id: block_id, curriculum_id: cohort.curriculum_id).exists?
-        block_id = MovedContent.id_for(subject.user, "ContentBlock", block_id, cohort_id: cohort.id, context: subject.context)
-      end
+      block_id = current_block_id(subject.user, subject.context, cohort, subject.block.id)
       ContentBlock.lock_for_learner_write!(block_id, strength: strength)
       [ cohort, ContentBlock.uncached { ContentBlock.find(block_id) } ]
+    end
+
+    # The block's id in the locked cohort's curriculum: unchanged unless a
+    # cohort copy moved it. viewer: the user the context is for.
+    def current_block_id(viewer, context, cohort, block_id)
+      return block_id if ContentBlock.where(id: block_id, curriculum_id: cohort.curriculum_id).exists?
+
+      MovedContent.id_for(viewer, "ContentBlock", block_id, cohort_id: cohort.id, context: context)
     end
 
     # The thread the request named, when it is still the learner's on this

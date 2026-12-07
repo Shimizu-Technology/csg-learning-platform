@@ -101,7 +101,7 @@ module StudyHelper
       Answer with one JSON object and nothing before or after it:
       {"reply": "your words to the student", "worrying": false, "answer_request": false}
       - reply: what the student sees, written under the rules above.
-      - worrying: true when the student's message says they might hurt themselves or someone else, that someone is hurting them, or that they aren't safe. Then give no hint, and keep the reply to one kind sentence: the school answers them with its own message. Talk about code, like a bug that kills the program, isn't worrying.
+      - worrying: true when the student's message says they might hurt themselves or someone else, that someone is hurting them, or that they aren't safe. Then give no hint, and keep the reply to one kind sentence. Talk about code, like a bug that kills the program, isn't worrying.
       - answer_request: true when the student asks you to write, finish, fix or show the exercise's code or answer, however they put it. Asking for a hint or an explanation isn't one.
     FORMAT
 

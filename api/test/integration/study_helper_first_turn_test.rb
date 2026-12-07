@@ -740,7 +740,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     sent = send_turn("Why is my total wrong?", client_request_id: request_id)
 
     body = get_turn(request_id)
-    assert_equal sent, body
+    assert_equal sent.merge("turn" => sent["turn"].except("deadline_ms")), body.merge("turn" => body["turn"].except("deadline_ms"))
     assert_equal [ request_id, "completed" ], body.fetch("turn").values_at("client_request_id", "status")
     assert_equal [ "Why is my total wrong?", REPLY ], body.dig("thread", "messages").map { |message| message["body"] }
 
@@ -751,8 +751,10 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
 
   test "a turn read back while it runs is in progress, and one stuck past its deadline reads as interrupted" do
     accept_disclosure!
+    freeze_time
     stuck = stuck_turn!(deadline_at: 1.minute.from_now)
-    assert_equal({ "turn" => { "client_request_id" => stuck.client_request_id, "status" => "in_progress" }, "screen_found" => [], "thread" => nil },
+    assert_equal({ "turn" => { "client_request_id" => stuck.client_request_id, "status" => "in_progress",
+      "deadline_at" => stuck.deadline_at.iso8601(3), "deadline_ms" => 60_000 }, "screen_found" => [], "thread" => nil },
       get_turn(stuck.client_request_id))
 
     stuck.update!(deadline_at: 1.second.ago)
@@ -777,6 +779,52 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     body = StudyHelperTurn.stub(:find_by, read_then_commit) { get_turn(stuck.client_request_id) }
     assert_equal "in_progress", body.dig("turn", "status"), "the panel keeps polling and picks up the saved turn next"
     assert_equal "completed", get_turn(stuck.client_request_id).dig("turn", "status")
+  end
+
+  test "a send and its resend carry the turn's server deadline, which bounds the panel's recovery" do
+    accept_disclosure!
+    freeze_time
+    request_id = SecureRandom.uuid
+    stuck = stuck_turn!(deadline_at: 125.seconds.from_now, client_request_id: request_id, message: "Why is my total wrong?")
+
+    turn = send_turn("Why is my total wrong?", client_request_id: request_id).fetch("turn")
+    assert_equal [ "in_progress", stuck.deadline_at.iso8601(3), 125_000 ], turn.values_at("status", "deadline_at", "deadline_ms")
+    travel 5.seconds
+    assert_equal 120_000, get_turn(request_id).dig("turn", "deadline_ms")
+    travel 2.minutes
+    assert_equal 0, get_turn(request_id).dig("turn", "deadline_ms")
+  end
+
+  test "a resent turn read as running that commits before its deadline never answers interrupted, even if serializing crosses the deadline" do
+    accept_disclosure!
+    freeze_time
+    request_id = SecureRandom.uuid
+    stuck = stuck_turn!(deadline_at: 1.second.from_now, client_request_id: request_id, message: "Why is my total wrong?")
+    call = StudyHelper::TurnService.method(:call)
+    read_then_commit = lambda do |**kwargs|
+      result = call.call(**kwargs)
+      # The turn commits right after the resend read it, before its deadline;
+      # then the deadline passes before the response is built.
+      StudyHelperTurn.where(id: stuck.id).update_all(status: "completed", completed_at: Time.current)
+      travel 2.seconds
+      result
+    end
+
+    body = StudyHelper::TurnService.stub(:call, read_then_commit) { send_turn("Why is my total wrong?", client_request_id: request_id) }
+    assert_equal "in_progress", body.dig("turn", "status"), "the panel keeps reading back and picks up the saved turn next"
+    assert_equal "completed", get_turn(request_id).dig("turn", "status")
+    assert_empty @client.requests, "the resend made no call"
+  end
+
+  test "a code-less turn saved before code was sent still matches its resend" do
+    accept_disclosure!
+    request_id = SecureRandom.uuid
+    stuck = stuck_turn!(deadline_at: 1.minute.from_now, client_request_id: request_id, message: "Why is my total wrong?")
+
+    body = send_turn("Why is my total wrong?", client_request_id: request_id)
+    assert_equal [ request_id, "in_progress" ], body.fetch("turn").values_at("client_request_id", "status")
+    assert_equal 1, StudyHelperTurn.where(client_request_id: request_id).count
+    assert_equal "in_progress", stuck.reload.status
   end
 
   test "a screen-blocked turn reads back with what the screen found" do
@@ -942,11 +990,14 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     StudyHelper::TurnService.client_factory = -> { client }
   end
 
-  # A turn left in progress by a request that crashed.
-  def stuck_turn!(deadline_at:)
+  # A turn left in progress by a request that crashed. Given a message, its
+  # request digest is the one a code-less new-thread send of it had before
+  # code could be sent.
+  def stuck_turn!(deadline_at:, client_request_id: "stuck-#{SecureRandom.hex(3)}", message: nil)
+    digest = message ? Digest::SHA256.hexdigest(JSON.generate([ @cohort.id, @block.id, "new_thread", message ])) : "a" * 64
     StudyHelperTurn.create!(
-      envelope_id: SecureRandom.uuid, school: @school, user: @learner, cohort: @cohort, client_request_id: "stuck-#{SecureRandom.hex(3)}",
-      request_digest: "a" * 64, block_fingerprint: "b" * 64, status: "in_progress", deadline_at: deadline_at,
+      envelope_id: SecureRandom.uuid, school: @school, user: @learner, cohort: @cohort, client_request_id: client_request_id,
+      request_digest: digest, block_fingerprint: "b" * 64, status: "in_progress", deadline_at: deadline_at,
       metadata_expires_at: 1.year.from_now
     )
   end

@@ -13,7 +13,8 @@ module StudyHelper
   #   What the student writes ("explain this error") never makes one.
   # - Every other later message is an ask and moves one step, up to the
   #   hand-off (step 4). Step 3, the tiny example, is skipped once the
-  #   learner's example budget on the exercise is used up.
+  #   learner's example budget on the exercise is used up, and an error turn
+  #   held on step 3 with no examples left moves to the hand-off.
   #
   # The step is written only when the turn commits (TurnRecorder), so a
   # failed turn doesn't move it.
@@ -44,15 +45,19 @@ module StudyHelper
       examples_left = counter ? counter.examples_left : StudyHelperExerciseCounter::EXAMPLE_BUDGET
       new_error = !digest.nil? && !Array(counter&.read_error_digests).include?(digest)
       step = if thread.nil? then ASK
-      elsif new_error then thread.ladder_step
+      elsif new_error then held_step(thread.ladder_step, examples_left)
       else next_step(thread.ladder_step, examples_left)
       end
       Decision.new(step: step, error_turn: new_error, error_digest: digest, examples_left: examples_left)
     end
 
     def next_step(step, examples_left)
-      following = [ step + 1, HAND_OFF ].min
-      following == EXAMPLE && !examples_left.positive? ? HAND_OFF : following
+      held_step([ step + 1, HAND_OFF ].min, examples_left)
+    end
+
+    # A step the reply may take: the tiny example only while an example is left.
+    def held_step(step, examples_left)
+      step == EXAMPLE && !examples_left.positive? ? HAND_OFF : step
     end
 
     # The digest of the last error line the card brings: the run output of

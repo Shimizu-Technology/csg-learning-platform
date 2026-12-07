@@ -172,6 +172,16 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     assert_equal 4, told_step(@client.requests.last), "the model is told the hand-off, not the example"
   end
 
+  test "an error turn held on step 3 with no examples left moves to the hand-off" do
+    script_by_step { |_step| "Think about what each pass of the loop adds to the running total." }
+    thread_id = start_thread
+    assert_equal [ 1, 2, 3 ], 3.times.map { ask(thread_id: thread_id) }
+    StudyHelperExerciseCounter.sole.update!(examples_used: 2)
+
+    assert_equal 4, ask("I got an error now", thread_id: thread_id, code: paste(NAME_ERROR))
+    assert StudyHelperMessage.where(role: "student").order(:id).last.error_turn, "still read as an error turn"
+  end
+
   test "earlier threads are listed and reread by their owner only" do
     first = start_thread
     ask(thread_id: first)
@@ -252,6 +262,23 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
 
     script_by_step
     assert_equal 1, ask(thread_id: thread_id)
+  end
+
+  test "a reset for a block a cohort copy has since moved resets the copied block's threads and counter" do
+    thread_id = start_thread
+    2.times { ask(thread_id: thread_id) }
+    StudyHelperExerciseCounter.sole.update!(examples_used: 1)
+    chosen = Cohort.find(@cohort.id)
+    context = SchoolContext.from_membership(@admin_membership)
+    CurriculumCopyForCohort.new(cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: context).copy!
+    copied = ContentBlock.where(curriculum_id: @cohort.reload.curriculum_id).sole
+    assert_equal copied.id, StudyHelperThread.sole.content_block_id, "the copy moved the thread"
+
+    counter = StudyHelper::TurnRecorder.reset_ladder!(context: context, cohort: chosen, user: @learner, block: @block, actor: @admin)
+
+    assert_equal [ copied.id, 0 ], [ counter.content_block_id, counter.examples_used ]
+    assert_equal 0, StudyHelperThread.sole.ladder_step
+    assert_equal [ counter.id ], StudyHelperExerciseCounter.pluck(:id), "no counter is made on the original block"
   end
 
   test "who can see and reset a learner's ladders" do

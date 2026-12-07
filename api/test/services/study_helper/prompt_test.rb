@@ -65,6 +65,20 @@ class StudyHelper::PromptTest < ActiveSupport::TestCase
       assert result.allowed?, "#{exchange.step}: #{result.reasons.inspect}"
       assert_equal step == StudyHelper::Ladder::EXAMPLE, result.example_used, exchange.step
     end
+
+    # The fixture's Stuck? box is compared too: a reply repeating it is blocked.
+    stuck = StudyHelper::ReplyCheck.call(
+      reply: "Split the text into a list of words with split, then count how many words the list holds with len.",
+      step: StudyHelper::Ladder::SMALL_HINT, examples_left: StudyHelperExerciseCounter::EXAMPLE_BUDGET, protected_blocks: [ word_count_block ],
+      student_code: "", error_output: ""
+    )
+    assert stuck.reasons.any? { |reason| reason[:source] == "stuck_box" }, stuck.reasons.inspect
+  end
+
+  test "the worrying rule asks for one kind sentence and promises no school follow-up, which this release doesn't send" do
+    rule = PROMPT::REPLY_FORMAT.lines.find { |line| line.start_with?("- worrying:") }
+    assert_includes rule, "keep the reply to one kind sentence."
+    refute_match(/school|its own message|follow.?up/i, rule)
   end
 
   test "the rules and worked replies keep the reply check's house style" do
@@ -113,7 +127,10 @@ class StudyHelper::PromptTest < ActiveSupport::TestCase
     StudyHelper::Payload.build(authored: authored, learner_state: "in_progress", reference: "ref", message: "Help?").request
   end
 
+  # A made-up word count exercise, with its staff solution and the text of
+  # its Stuck? box as TurnService#protected_block passes them.
   def word_count_block
-    { key: "word-count", solution: "def word_count(text):\n    words = text.split()\n    return len(words)\n", stuck_boxes: "" }
+    { key: "word-count", solution: "def word_count(text):\n    words = text.split()\n    return len(words)\n",
+      stuck_boxes: "Stuck? Split the text into a list of words with split, then count how many words the list holds with len." }
   end
 end

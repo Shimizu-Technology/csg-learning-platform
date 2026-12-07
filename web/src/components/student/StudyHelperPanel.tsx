@@ -20,24 +20,41 @@ const ACTIVE_STATUSES: TurnStatus[] = ['received', 'in_progress']
 // The most code a paste may hold, in characters (code points), the server's
 // bound for attached code.
 export const PASTE_MAX = 8_000
-// While a turn's answer is missing, its status is read back this often, for
-// up to the server's turn deadline (65 seconds) plus 30 seconds from the send.
+// While a turn's answer is missing, its status is read back this often. A
+// turn the server has found is read until its server deadline, measured from
+// the answer that gave it (deadline_ms), plus TURN_SETTLE_MS; a turn the
+// server hasn't found yet, until TURN_RECOVERY_MS from the send.
 export const TURN_POLL_MS = 2_000
 export const TURN_RECOVERY_MS = 95_000
+export const TURN_SETTLE_MS = 10_000
+// The most a server deadline can hold recovery open.
+export const TURN_DEADLINE_MAX_MS = 600_000
 
 // The send still waiting for its answer, kept for this tab so a reload
-// mid-turn can pick it up. Storage may be unavailable; the panel works
-// without it.
-type PendingTurn = { id: string; at: number }
+// mid-turn can pick it up. until: when recovery ends, once the server gave
+// the turn's deadline. Storage may be unavailable; the panel works without it.
+type PendingTurn = { id: string; at: number; until?: number }
 
 function pendingKey(cohortId: number, blockId: number) {
   return `csg-study-helper-turn:${cohortId}:${blockId}`
 }
 
+function recoveryEnds(pending: PendingTurn) {
+  return pending.until ?? pending.at + TURN_RECOVERY_MS
+}
+
+// The pending send with the deadline from a turn's answer.
+function withDeadline(pending: PendingTurn, data: TurnResponse): PendingTurn {
+  if (typeof data.turn.deadline_ms !== 'number') return pending
+  const left = Math.min(Math.max(data.turn.deadline_ms, 0), TURN_DEADLINE_MAX_MS)
+  return { ...pending, until: Date.now() + left + TURN_SETTLE_MS }
+}
+
 function readPendingTurn(key: string): PendingTurn | null {
   try {
     const stored = JSON.parse(sessionStorage.getItem(key) || 'null') as PendingTurn | null
-    if (stored && typeof stored.id === 'string' && typeof stored.at === 'number' && Date.now() - stored.at < TURN_RECOVERY_MS) return stored
+    if (stored && typeof stored.id === 'string' && typeof stored.at === 'number' && (stored.until === undefined || typeof stored.until === 'number') &&
+        Date.now() < recoveryEnds(stored)) return stored
     sessionStorage.removeItem(key)
   } catch {
     // Unreadable or blocked storage: nothing to recover.
@@ -60,7 +77,7 @@ const wait = (ms: number) => new Promise((resolve) => { window.setTimeout(resolv
 // request still out when the window closes is canceled, and the answer is
 // null, however long the request's own timeout and retries would have run.
 async function withinRecovery<T>(pending: PendingTurn, run: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
-  const left = pending.at + TURN_RECOVERY_MS - Date.now()
+  const left = recoveryEnds(pending) - Date.now()
   if (left <= 0) return null
   const controller = new AbortController()
   let timer: number | undefined
@@ -228,6 +245,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
+  // The conversation shown, for a readback that brings another one back.
+  const threadRef = useRef<Thread | null>(null)
   // The learner's other conversations on this exercise, newest first, and
   // the ones opened to reread (loaded on first open).
   const [earlier, setEarlier] = useState<ThreadSummary[]>([])
@@ -269,6 +288,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
+  useEffect(() => { threadRef.current = thread }, [thread])
 
   const load = useCallback(async () => {
     const seq = ++readSeq.current
@@ -304,7 +324,17 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     const status = data.turn.status
     readSeq.current += 1
     if (status === 'completed' && data.thread) {
-      setThread(data.thread)
+      // A readback can bring back a conversation listed under Earlier
+      // questions (another tab went on to a newer one): it leaves the list,
+      // and the one it replaces joins it.
+      const next = data.thread
+      const current = threadRef.current
+      setEarlier((list) => {
+        const rest = list.filter((item) => item.id !== next.id)
+        if (!current || current.id === next.id || !current.messages.length) return rest
+        return [summarize(current), ...rest.filter((item) => item.id !== current.id)]
+      })
+      setThread(next)
       setDraft('')
     } else if (status === 'unavailable') {
       onUnavailable()
@@ -334,12 +364,23 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     return 'done'
   }, [helpAt, load, onUnavailable, showTurn])
 
-  // Reads the turn back until it ends, within the recovery window. A turn the
-  // server never received is sent once more under the same id (it can't
-  // become a second turn). After a reload there is no message to resend, and
-  // the send may still be waiting to be admitted, so a missing turn is read
-  // again until the window closes.
-  const followTurn = useCallback(async (pending: PendingTurn, resend?: TurnRequest) => {
+  // Keeps the turn's server deadline, here and for a reload, once an answer
+  // says the turn is still running.
+  const track = useCallback((pending: PendingTurn, data: TurnResponse | null) => {
+    if (!data || !ACTIVE_STATUSES.includes(data.turn.status)) return pending
+    const next = withDeadline(pending, data)
+    if (mounted.current) writePendingTurn(turnKey, next)
+    return next
+  }, [turnKey])
+
+  // Reads the turn back until it ends, within the recovery window: the
+  // turn's server deadline once an answer gave it, the fallback window from
+  // the send until then. A turn the server never received is sent once more
+  // under the same id (it can't become a second turn). The send may still be
+  // waiting to be admitted, so a missing turn is read again until the window
+  // closes.
+  const followTurn = useCallback(async (start: PendingTurn, resend?: TurnRequest) => {
+    let pending = start
     let again = resend
     while (mounted.current) {
       const result = await withinRecovery(pending, (signal) => api.getStudyHelperTurn(pending.id, signal))
@@ -347,6 +388,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
       if (!result) return setNotice(failedNotice(helpAt))
       if (result.status === 403) return onUnavailable()
       if (result.data && !ACTIVE_STATUSES.includes(result.data.turn.status)) return showTurn(result.data)
+      pending = track(pending, result.data)
       if (result.status === 404 && again) {
         const request = again
         again = undefined
@@ -354,12 +396,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
         if (!mounted.current) return
         if (!sent) return setNotice(failedNotice(helpAt))
         if (settleSend(sent) === 'done') return
+        pending = track(pending, sent.data)
         continue
       }
-      if (result.status === 404 && resend) return setNotice(failedNotice(helpAt))
-      await wait(Math.min(TURN_POLL_MS, pending.at + TURN_RECOVERY_MS - Date.now()))
+      await wait(Math.min(TURN_POLL_MS, recoveryEnds(pending) - Date.now()))
     }
-  }, [helpAt, onUnavailable, settleSend, showTurn])
+  }, [helpAt, onUnavailable, settleSend, showTurn, track])
 
   const endTurn = useCallback(() => {
     if (!mounted.current) return
@@ -416,7 +458,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     }
     try {
       const result = await api.sendStudyHelperMessage(request)
-      if (mounted.current && settleSend(result) === 'follow') await followTurn(pending, request)
+      if (mounted.current && settleSend(result) === 'follow') await followTurn(track(pending, result.data), request)
     } finally {
       endTurn()
     }

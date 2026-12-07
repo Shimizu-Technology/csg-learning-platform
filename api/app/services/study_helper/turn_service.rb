@@ -28,7 +28,8 @@ module StudyHelper
 
     # error: a refusal before a turn exists (code, HTTP status). turn: the
     # turn the request made or found. screen_found: labels for a screen block.
-    Result = Data.define(:error, :http_status, :turn, :screen_found)
+    # observed_at: the time the turn was read, which its status is judged at.
+    Result = Data.define(:error, :http_status, :turn, :screen_found, :observed_at)
 
     class << self
       attr_writer :client_factory
@@ -107,17 +108,22 @@ module StudyHelper
       ConversationAccess.owner_scope(@user, @context).exists?(id: @thread_id, cohort_id: @cohort.id, content_block_id: @block.id)
     end
 
-    def refuse(code, http_status) = Result.new(error: code, http_status: http_status, turn: nil, screen_found: [])
+    def refuse(code, http_status) = Result.new(error: code, http_status: http_status, turn: nil, screen_found: [], observed_at: nil)
 
     # An operator purge deleted the turn after admission: the same answer as a
     # purge while the turn ran, never a bare 404.
     def turn_gone = refuse("unavailable", :forbidden)
 
     # A resent request for a screen-blocked turn names the same kinds as the
-    # first answer did.
+    # first answer did. The turn is read as a readback reads it
+    # (TurnsController#show): its status is judged at a time taken before the
+    # read, and a turn past its deadline waits for a commit still saving it.
     def finished(turn)
-      turn.reload
-      Result.new(error: nil, http_status: :ok, turn: turn, screen_found: self.class.screen_found(turn))
+      now = Time.current
+      turn = turn.reload.settled_for_read(now)
+      return turn_gone unless turn
+
+      Result.new(error: nil, http_status: :ok, turn: turn, screen_found: self.class.screen_found(turn), observed_at: now)
     rescue ActiveRecord::RecordNotFound
       turn_gone
     end
@@ -174,9 +180,11 @@ module StudyHelper
       @snapshot ||= BlockSnapshot.read(@block, learner: @subject)
     end
 
+    # A code-less request keeps the digest it had before code was sent, so a
+    # turn saved then still matches its resend.
     def request_digest
       @request_digest ||= Digest::SHA256.hexdigest(
-        JSON.generate([ @cohort.id, @block.id, @thread_id.presence || "new_thread", @message, @code&.request_digest ])
+        JSON.generate([ @cohort.id, @block.id, @thread_id.presence || "new_thread", @message, *@code&.request_digest ])
       )
     end
 
@@ -341,7 +349,7 @@ module StudyHelper
     def fresh_for_dispatch?(turn)
       return false unless turn.reload.live?
 
-      @block_changed = !BlockSnapshot.matches?(ContentBlock.uncached { ContentBlock.find_by(id: @block.id) }, turn.block_fingerprint, learner: @subject)
+      @block_changed = !BlockSnapshot.matches?(@block.id, turn.block_fingerprint, learner: @subject)
       !@block_changed
     end
 

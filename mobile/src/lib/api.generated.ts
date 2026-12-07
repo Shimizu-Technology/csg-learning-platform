@@ -18609,6 +18609,13 @@ export interface components {
                  * @enum {string}
                  */
                 status: "received" | "in_progress" | "completed" | "worrying" | "screen_blocked" | "too_long" | "burst_limited" | "another_in_flight" | "limit_reached" | "busy" | "budget_stop" | "unavailable" | "provider_failed" | "interrupted" | "discarded_late";
+                /**
+                 * Format: date-time
+                 * @description The server's deadline for the turn: an admitted turn ends by it, with or without a reply.
+                 */
+                deadline_at: string;
+                /** @description Milliseconds left until deadline_at when the turn was read (0 once it has passed). A client measures it on its own clock, from when the response arrived, so recovery doesn't depend on the device clock agreeing with the server's. */
+                deadline_ms: number;
             };
             /** @description For screen_blocked: what the screen found, named without quoting it. */
             screen_found: string[];
