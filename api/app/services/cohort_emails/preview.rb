@@ -13,6 +13,7 @@ module CohortEmails
     def initialize(cohort, school:, context:, setting:, template_key:, entry_key:, now: Time.current,
       approved_occurrence: nil, approved_inputs: nil, approved_signers: nil)
       @cohort, @school, @context, @now = cohort, school, context, now
+      @approved_occurrence = approved_occurrence
       @inputs = approved_inputs || ApprovedInputs.new(cohort, school:, setting:, now:, context:,
         configuration: context.scope(CohortEmailConfiguration).find_by(cohort:))
       @configuration, @resolver, @bindings, @phases = @inputs.configuration, @inputs.resolver, @inputs.bindings, @inputs.phase_validator
@@ -40,7 +41,7 @@ module CohortEmails
       return unless audience_includes?(recipient)
 
       @recipient = recipient
-      @dispatch_user = nil
+      @dispatch_user = @dispatch_timing = @personal_start_context = nil
       @projection = @progress_counts = nil
       return if audience_filter && !progress.matches?(audience_filter, projection)
 
@@ -57,11 +58,11 @@ module CohortEmails
 
     # Dispatch uses the approved copy and the recipient's projection at
     # authorization time, without the preview's projected lesson availability.
-    def dispatch(recipient:, user:, variant_key: nil, replay: false)
+    def dispatch(recipient:, user:, variant_key: nil, replay: false, dispatch_timing: nil)
       return if recipient ? !audience_includes?(recipient) : !@rules.dig("audience", "staff")
 
-      @recipient, @dispatch_user = recipient, user
-      @projection = @progress_counts = nil
+      @recipient, @dispatch_user, @dispatch_timing = recipient, user, dispatch_timing
+      @personal_start_context = @projection = @progress_counts = nil
       return if !replay && audience_filter && !progress.matches?(audience_filter, projection)
 
       variant = replay ? enabled_variants.find { |item| item["key"] == variant_key } : selected_variant
@@ -77,7 +78,7 @@ module CohortEmails
     # Test mail renders the base copy with a fictional learner and checks
     # resource links against the template's configured audiences.
     def synthetic
-      @recipient = @dispatch_user = nil
+      @recipient = @dispatch_user = @dispatch_timing = @personal_start_context = nil
       @scheduled_preview = false
       audience = @rules.fetch("audience")
       audiences = {
@@ -259,8 +260,54 @@ module CohortEmails
       return @cohort.start_date || LearningCalendar.today(at: @now, school_id: @school.id) unless @recipient
 
       enrollment = @recipient.enrollment
-      enrollment.personal_start_on(@cohort) ||
-        enrollment.first_opened_at&.in_time_zone(LearningCalendar.time_zone(school_id: @school.id))&.to_date
+      enrollment.personal_start_on(@cohort) || personal_start_event_date
+    end
+
+    def personal_start_event_date
+      context = personal_start_context
+      return unless context
+
+      occurred_at = context[:occurred_at]
+      occurred_at ||= @recipient.enrollment.first_opened_at if !@approved_occurrence && @rules.dig("trigger", "event") == "first_course_open"
+      return unless occurred_at
+
+      context[:zone].to_local(occurred_at).to_date
+    end
+
+    def personal_start_context(calculator: nil, zone: nil, frozen: nil)
+      return @personal_start_context if @personal_start_context
+      return unless @recipient && @rules.dig("trigger", "kind") == "personal_start"
+
+      user = @recipient.enrollment.user
+      recipient_local = @rules.fetch("recipient_local_send_window")
+      calculator ||= begin
+        school_zone = @snapshot&.fetch("school_time_zone", nil) || @inputs.school_zone
+        window = @snapshot&.fetch("send_window", nil) || @configuration.send_window_override.presence || @resolver.default_for("send_window_override")
+        WindowCalculator.new(school_zone:, window:, quiet_window: @cohort.quiet_window)
+      end
+      frozen_timing = @dispatch_timing || frozen&.dispatch_timing
+      trigger_zone = if frozen_timing&.fetch("send_zone", nil).present?
+        begin
+          TZInfo::Timezone.get(frozen_timing.fetch("send_zone"))
+        rescue TZInfo::InvalidTimezoneIdentifier
+          nil
+        end
+      end
+      trigger_zone ||= zone || calculator.zone_for(user.time_zone, recipient_local)
+
+      occurred_at = if @approved_occurrence
+        @approved_occurrence.scheduled_at if @approved_occurrence.source_kind == "event_trigger"
+      else
+        kind = PlanningEntries.trigger_event_kind({ "rules" => @rules })
+        recorded = if kind && CohortEmailTriggerEvent.table_exists?
+          @context.scope(CohortEmailTriggerEvent)
+            .where(cohort_id: @cohort.id, kind:, recipient_user_id: user.id, scrubbed: false)
+            .pick(:occurred_at)
+        end
+        recorded || (frozen&.occurrence&.source_kind == "event_trigger" ? frozen.occurrence.scheduled_at : nil)
+      end
+
+      @personal_start_context = { occurred_at:, zone: trigger_zone }
     end
 
     def format_date(date) = date&.strftime("%B %-d, %Y")
@@ -336,24 +383,41 @@ module CohortEmails
       @phase_result ||= @inputs.resolve_phases
       dates = TimelineDates.new(@cohort, @phase_result.fetch(:resolved_phases))
       target, cutoff = [ trigger, @rules.fetch("validity") ].map { |rule| dates.resolve(rule) }
-      plan = calculator.plan(target:, cutoff:, zone:) if target && !frozen
+      personal = personal_start_context(calculator:, zone:, frozen:)
+      plan = if personal
+        occurred_at = personal[:occurred_at]
+        calculator.plan(target: nil, cutoff:, zone: personal[:zone], event_at: occurred_at,
+          offset_days: trigger.fetch("offset_days", 0)) if occurred_at && !frozen
+      elsif target && !frozen
+        calculator.plan(target:, cutoff:, zone:)
+      end
       timing = frozen ? frozen.dispatch_timing : plan&.fetch(:dispatch_timing)
       send_at, send_zone, target_date = timing&.values_at("first_eligible_utc_at", "send_zone", "local_target_date")
       status = if frozen
         "frozen"
-      elsif target
+      elsif target || plan
         "projected"
       elsif TimelineDates::FIXED.include?(trigger["kind"])
         "unresolved_date"
       else
         "awaiting_event"
       end
-      {
+      result = {
         send_at: send_at, send_zone: send_zone || zone.identifier, school_zone: timing&.fetch("school_zone", school_zone) || school_zone,
         target_date: target_date, cutoff_at: frozen ? frozen.resolved_cutoff_at : plan&.fetch(:resolved_cutoff_at),
         status:,
         school_fallback: frozen ? timing["school_fallback"] == true : recipient_local && !profile_zone
       }
+      if personal
+        occurred_at, trigger_zone = personal.values_at(:occurred_at, :zone)
+        result.merge!(
+          trigger_event: trigger.fetch("event"),
+          trigger_date: occurred_at ? trigger_zone.to_local(occurred_at).to_date.iso8601 : nil,
+          trigger_zone: trigger_zone.identifier,
+          personal_start_date: @recipient.enrollment.personal_start_on(@cohort)&.iso8601
+        )
+      end
+      result
     end
 
     def planned_delivery(user_id)

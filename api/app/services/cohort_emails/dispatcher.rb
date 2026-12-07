@@ -214,7 +214,8 @@ module CohortEmails
 
       preview = Preview.new(locks.cohort, school: locks.school, context:, setting: locks.setting,
         template_key: nil, entry_key: nil, now:, approved_occurrence: occurrence, approved_inputs: inputs, approved_signers: signers)
-      copy = preview.dispatch(recipient: learner, user:, variant_key: delivery.variant_key, replay:)
+      copy = preview.dispatch(recipient: learner, user:, variant_key: delivery.variant_key, replay:,
+        dispatch_timing: delivery.dispatch_timing)
       return exclude(delivery, now) unless copy
       return exclude(delivery, now, reason: "optional_opt_out") if copy[:category] == "optional" && !membership.effective_optional_cohort_email_enabled?(user)
 
@@ -311,6 +312,7 @@ module CohortEmails
 
       texts = [ template.subject, template.body ]
       enrollment_fields = MergeFieldCatalog::PROGRESS_FIELDS.keys + [ "first_lesson_link" ]
+      enrollment_fields += [ "start_date" ] if rules.dig("trigger", "kind") == "personal_start"
       texts.any? { |text| (text.scan(TemplateValidator::MERGE_FIELD).flatten & enrollment_fields).any? }
     end
 

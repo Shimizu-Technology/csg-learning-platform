@@ -85,11 +85,11 @@ module CohortEmails
 
       targets_not_started = audience["progress_filter"] == "not_started" ||
         variants.any? { |variant| variant["progress_filter"] == "not_started" }
-      return [] unless targets_not_started
+      return [] unless targets_not_started || @fields.include?("sign_in_link")
 
       [ {
         path: "rules.trigger.event", code: "first_open_access_help",
-        message: "Learners who never open the course will not receive this check-in from the first course open trigger."
+        message: "Learners who never open the course will not receive this email from the first course open trigger."
       } ]
     end
 

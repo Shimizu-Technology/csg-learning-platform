@@ -56,8 +56,10 @@ module CohortEmails
         AND cohort_email_occurrences.message_snapshot #>> '{rules,category}' = 'required_logistics'
         AND #{PENDING_REVISIT_SQL}
       SQL
+      PLANNER_TRIGGER_KINDS = %w[first_enrollment purchase_fulfilled first_course_open].freeze
       private_constant :FIXED_BUDGET, :REVISIT_BUDGET, :AUDIT_LOOKBACK, :ACTIVATED_MEMBERSHIP_SQL,
-        :ACTIVE_REVISIT_SQL, :OCCURRENCE_ACTIVE_REVISIT_SQL, :PENDING_REVISIT_SQL, :OCCURRENCE_PENDING_REVISIT_SQL
+        :ACTIVE_REVISIT_SQL, :OCCURRENCE_ACTIVE_REVISIT_SQL, :PENDING_REVISIT_SQL, :OCCURRENCE_PENDING_REVISIT_SQL,
+        :PLANNER_TRIGGER_KINDS
 
       def initialize(school_id:, now:, monotonic:, key_ring:, remaining:, school: nil, setting: nil)
         @school_id, @now, @monotonic, @key_ring, @remaining = school_id, now, monotonic, key_ring, remaining
@@ -639,7 +641,7 @@ module CohortEmails
           "school_memberships.school_id = cohort_email_trigger_events.school_id AND " \
             "school_memberships.user_id = cohort_email_trigger_events.recipient_user_id"
         ).where("invitation_sent_at IS NULL OR invitation_sent_at < updated_at OR invitation_sent_at <= ?", @now - User::INVITE_LINK_LIFETIME)
-        CohortEmailTriggerEvent.pending.where(school_id: @school_id, kind: "first_enrollment")
+        CohortEmailTriggerEvent.pending.where(school_id: @school_id, kind: PLANNER_TRIGGER_KINDS)
           .where("NOT EXISTS (?)", waiting.select(1))
           .where("EXISTS (?)", revisions.where("cohort_email_schedule_revisions.cohort_id = cohort_email_trigger_events.cohort_id")
             .where("cohort_email_trigger_events.capture_seq >= cohort_email_schedule_revisions.epoch_first_approval_seq").select(1))

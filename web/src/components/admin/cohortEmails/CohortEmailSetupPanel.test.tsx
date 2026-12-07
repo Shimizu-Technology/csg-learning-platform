@@ -379,6 +379,49 @@ it('previews the selected saved email for an eligible learner and displays escap
   const unresolvedPreview = host.querySelector('[aria-live="polite"]')?.textContent
   expect(unresolvedPreview).toContain('The send date is unresolved.')
   expect(unresolvedPreview).not.toContain('after the triggering event')
+
+  preview.mockResolvedValue({
+    data: {
+      subject: 'Hello Ada', body: 'Start: March 20, 2027', footer: '<p>This is essential class information.</p>',
+      signature: { name: null, title: null },
+      timing: {
+        status: 'projected', send_at: '2027-03-15T16:00:00Z', send_zone: 'America/Los_Angeles',
+        school_zone: 'America/Chicago', school_fallback: false, target_date: '2027-03-13',
+        cutoff_at: '2027-03-16T07:00:00Z', linked_lesson_access: null,
+        trigger_event: 'purchase_fulfillment', trigger_date: '2027-03-10',
+        trigger_zone: 'America/Los_Angeles', personal_start_date: '2027-03-20',
+      },
+    },
+    error: null,
+  })
+  await act(async () => button('Preview for learner').click())
+  const personalPreview = host.querySelector('[aria-live="polite"]')?.textContent
+  expect(personalPreview).toContain('Purchase fulfillment trigger · America/Los_Angeles')
+  expect(personalPreview).toContain('In-app personal start · America/Chicago')
+  expect(personalPreview).toContain('Mar 10, 2027')
+  expect(personalPreview).toContain('Mar 20, 2027')
+
+  preview.mockResolvedValue({
+    data: {
+      subject: 'Hello Ada', body: 'Start: March 20, 2027', footer: '<p>This is essential class information.</p>',
+      signature: { name: null, title: null },
+      timing: {
+        status: 'awaiting_event', send_at: null, send_zone: 'America/Los_Angeles',
+        school_zone: 'America/Chicago', school_fallback: false, target_date: null,
+        cutoff_at: null, linked_lesson_access: null,
+        trigger_event: 'first_course_open', trigger_date: null,
+        trigger_zone: 'America/Los_Angeles', personal_start_date: '2027-03-20',
+      },
+    },
+    error: null,
+  })
+  await act(async () => button('Preview for learner').click())
+  const awaitingPersonal = host.querySelector('[aria-live="polite"]')?.textContent
+  expect(awaitingPersonal).toContain('Awaiting personal start event')
+  expect(awaitingPersonal).toContain('First course open trigger · America/Los_Angeles')
+  expect(awaitingPersonal).toContain('Awaiting first course open')
+  expect(awaitingPersonal).toContain('In-app personal start · America/Chicago')
+  expect(awaitingPersonal).toContain('Mar 20, 2027')
 })
 
 it('sends the selected template without choosing a learner and refreshes a refused quota', async () => {
