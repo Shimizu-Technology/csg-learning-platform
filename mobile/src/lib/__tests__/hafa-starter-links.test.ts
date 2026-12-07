@@ -1,7 +1,8 @@
 import { URL as NodeURL, URLSearchParams as NodeURLSearchParams } from 'node:url';
 import { URL as PolyfillURL, URLSearchParams as PolyfillURLSearchParams } from 'react-native-url-polyfill';
 import { URL as ExpoURL, URLSearchParams as ExpoURLSearchParams } from 'whatwg-url-minimum';
-import { isHafaStarterLink, webLessonUrl, withLessonReturn } from '../hafa-starter-links';
+import { HAFA_CODE_ORIGIN, isHafaStarterLink, starterTarget, webLessonUrl, withLessonReturn, withoutHelperParams, type LessonReturn } from '../hafa-starter-links';
+import { safeExternalUrl } from '../learning';
 
 const STARTER = 'https://code.shimizu-technology.com/?lang=python#project=z.abc-_&starter=csg-python-pilot:e1';
 
@@ -232,6 +233,147 @@ describe('Hafa Code starter links', () => {
       const cohort4 = 'https://learn.codeschoolofguam.com/lessons/130?cohort_id=4#block-9';
       expect(allReturns(reversed)).toEqual([cohort4, cohort4, cohort4]);
       expect(sent(reversed).hash.getAll('helper')).toEqual(['1']);
+    });
+
+    describe('a host the app parser leaves as written but the browser rewrites', () => {
+      // What the browser sheet gets when authored content opens a link (authored-content's
+      // openLink): starterTarget, then openExternalPage's safeExternalUrl, both with this parser.
+      const opened = (href: string, lessonReturn?: LessonReturn | null) => {
+        const target = starterTarget(href, lessonReturn);
+        return safeExternalUrl(target.href, { keepHelper: target.keepHelper });
+      };
+      const helpers = (href: string) => [...sent(href).hash.getAll('helper'), ...sent(href).query.getAll('helper')];
+      // Gemini's forms: Safari maps each to https://code.shimizu-technology.com (UTS #46).
+      const HOSTS = [
+        'Code.Shimizu-Technology.Com',
+        'CODE.SHIMIZU-TECHNOLOGY.COM',
+        '%43ode.shimizu-technology.com',
+        '%63%6f%64%65.shimizu-technology.com',
+        '\uff43\uff4f\uff44\uff45.shimizu-technology.com',
+        'code\u3002shimizu-technology\u3002com',
+        'code\uff0eshimizu-technology\uff0ecom',
+        'code\u00ad.shimizu-technology.com',
+        'code\u200b.shimizu-technology.com',
+        'co\u200bde.shimizu-technology.com',
+      ];
+
+      it.each(HOSTS)('sends no flag beside a foreign return or when the helper is off: %s', (host) => {
+        expect(new NodeURL(`https://${host}/`).origin).toBe(HAFA_CODE_ORIGIN);
+        for (const authored of [
+          `https://${host}/#project=z.abc&return=${FOREIGN}&helper=1`,
+          `https://${host}/?helper=1#project=z.abc&return=${FOREIGN}`,
+          `https://${host}/#?helper=1&project=z.abc&return=${FOREIGN}`,
+          `https://${host}/#project=z.abc&return=${SAME}&helper=1`,
+          `https://${host}/#project=z.abc&helper=1`,
+        ]) {
+          for (const lessonReturn of [AVAILABLE, LESSON, null, undefined]) {
+            const href = opened(authored, lessonReturn);
+            // A parser that rejects the host opens nothing, which sends no flag either.
+            if (href === null) continue;
+            const context = { authored, lessonReturn, href };
+            const sentHelpers = helpers(href);
+            if (sentHelpers.length > 0) {
+              // Only a link Learn rebuilt for an allowed block, on the canonical origin.
+              expect({ ...context, helpers: sentHelpers, returns: allReturns(href), origin: href.slice(0, HAFA_CODE_ORIGIN.length) })
+                .toEqual({ ...context, helpers: ['1'], returns: allReturns(href).map(() => TARGET), origin: HAFA_CODE_ORIGIN });
+              expect(lessonReturn?.helper).toBe(true);
+              expect(authored).not.toContain(FOREIGN);
+            }
+          }
+        }
+      });
+
+      it('recognises a mixed-case Hafa Code host and rebuilds it on the canonical origin', () => {
+        const href = opened(`https://Code.Shimizu-Technology.Com/?lang=python#project=z.abc&return=${FOREIGN}&helper=1`, AVAILABLE);
+        expect(href).not.toBeNull();
+        expect(helpers(href!)).toEqual([]);
+        const flagged = starterTarget('https://Code.Shimizu-Technology.Com/?lang=python#project=z.abc-_&starter=x', AVAILABLE);
+        expect(flagged).toEqual({ href: `${STARTER.split('#')[0]}#project=z.abc-_&starter=x&return=${encodeURIComponent(TARGET)}&returnLabel=E1&helper=1`, keepHelper: true });
+      });
+
+      it('points a mixed-case Learn return to this lesson at the block', () => {
+        for (const learn of ['https://Learn.CodeSchoolOfGuam.com/lessons/130', 'https://LEARN.CODESCHOOLOFGUAM.COM/lessons/130?cohort_id=2']) {
+          const href = withLessonReturn(`${STARTER}&return=${encodeURIComponent(learn)}`, AVAILABLE);
+          expect(sent(href).hash.getAll('return')).toEqual([TARGET]);
+          expect(sent(href).hash.getAll('helper')).toEqual(['1']);
+        }
+        for (const learn of ['https://%4cearn.codeschoolofguam.com/lessons/130', 'https://\uff4cearn.codeschoolofguam.com/lessons/130', 'https://Learn.CodeSchoolOfGuam.com:8443/lessons/130']) {
+          const authored = `${STARTER}&return=${encodeURIComponent(learn)}&helper=1`;
+          const href = opened(authored, AVAILABLE)!;
+          // Node maps these hosts as the browser does and points them at the block; the
+          // polyfills cannot, so the return stays as written and the flag goes.
+          if (helpers(href).length) expect(allReturns(href)).toEqual([TARGET]);
+          else expect(allReturns(href)).toEqual([learn]);
+          expect(helpers(href).length === 0 || !learn.includes(':8443')).toBe(true);
+        }
+      });
+
+      it('strips the flag from any link Learn did not build, whatever its host or scheme', () => {
+        for (const authored of [
+          `http://code.shimizu-technology.com/#project=z.abc&return=${FOREIGN}&helper=1`,
+          `https://user@code.shimizu-technology.com/#project=z.abc&return=${FOREIGN}&helper=1`,
+          `https://code.shimizu-technology.com.evil.example/#project=z.abc&helper=1`,
+          `https://code.shimizu-technology.com:443/#project=z.abc&return=${FOREIGN}&helper=1`,
+          'https://docs.python.org/3/?helper=1#helper=1',
+          'https://example.com/#?helper=1&??helper=1&hel\tper=1&%68elper=1&hel%00per=1',
+        ]) {
+          for (const lessonReturn of [AVAILABLE, LESSON, null]) {
+            const href = opened(authored, lessonReturn);
+            expect(href).not.toBeNull();
+            expect(helpers(href!)).toEqual([]);
+            expect(href).not.toMatch(/helper/i);
+          }
+        }
+      });
+
+      it('opens a link without a helper exactly as before', () => {
+        for (const link of [
+          `https://Code.Shimizu-Technology.Com/#project=z.abc&return=${FOREIGN}`,
+          'https://docs.python.org/3/?q=helpers#x',
+          `${STARTER}&return=${PREVIEW}`,
+          'https://example.com/a?b=1&&c#?d&&',
+          'http://example.com/#hel per=1',
+        ]) {
+          expect(withoutHelperParams(link)).toBe(link);
+          expect(opened(link, null)).toBe(new URL(link).toString());
+        }
+      });
+
+      it('only ever sends a helper in a link Learn built for an allowed block', () => {
+        const hosts = ['code.shimizu-technology.com', ...HOSTS, 'example.com', 'user@code.shimizu-technology.com', 'code.shimizu-technology.com.evil.example'];
+        const tokens = [
+          'helper=1', '?helper=1', 'hel\tper=1', '%68elper=1', '%3Fhelper=1', 'hel%00per=1', 'helper',
+          `return=${FOREIGN}`, `?return=${FOREIGN}`, `return=${SAME}`, `return=${encodeURIComponent('https://Learn.CodeSchoolOfGuam.com/lessons/130')}`,
+          'project=z.abc-_', 'starter=x', '', '?', '=',
+        ];
+        let seed = 0x0758;
+        const next = () => {
+          seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+          return seed;
+        };
+        const pick = (count: number) => Array.from({ length: count }, () => tokens[next() % tokens.length]).join('&');
+        const links: string[] = [];
+        for (let i = 0; i < 600; i += 1) {
+          const host = hosts[next() % hosts.length];
+          const query = pick(next() % 3);
+          links.push(`${next() % 5 ? 'https' : 'http'}://${host}/${query ? `?${query}` : ''}#${['', '?', '??'][next() % 3]}${pick(1 + (next() % 4))}`);
+        }
+        for (const authored of links) {
+          for (const lessonReturn of [AVAILABLE, LESSON, null, undefined]) {
+            const href = opened(authored, lessonReturn);
+            if (href === null) continue;
+            const built = starterTarget(authored, lessonReturn);
+            const context = { authored, lessonReturn, href };
+            const keys = [...sent(href).hash.keys(), ...sent(href).query.keys()].map((key) => key.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\?+/, ''));
+            if (href.includes('helper') || keys.includes('helper')) {
+              expect({ ...context, built: built.href, keepHelper: built.keepHelper, helper: lessonReturn?.helper })
+                .toEqual({ ...context, built: href, keepHelper: true, helper: true });
+              expect(helpers(href)).toEqual(['1']);
+              expect(allReturns(href).every((value) => value === TARGET)).toBe(true);
+            }
+          }
+        }
+      });
     });
 
     describe('a `?` that Hafa Code drops from the start of the hash', () => {

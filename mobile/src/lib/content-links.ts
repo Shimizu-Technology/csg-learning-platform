@@ -10,7 +10,8 @@ export function navigateContentHref(href: string) {
   else router.push(href as Href);
 }
 
-export async function openContentLink(value: string) {
+/** `keepHelper`: `value` is a starter link Learn flagged (starterTarget); see openExternalPage. */
+export async function openContentLink(value: string, options?: { keepHelper?: boolean }) {
   if (/^mailto:[^\s@]+@[^\s@]+$/i.test(value)) { await Linking.openURL(value); return; }
   const href = nativeContentHref(value);
   if (href) { navigateContentHref(href); return; }
@@ -19,5 +20,5 @@ export async function openContentLink(value: string) {
     await openExternalPage(`${brand.appUrl}${value}`);
     return;
   }
-  await openExternalPage(value);
+  await openExternalPage(value, options);
 }

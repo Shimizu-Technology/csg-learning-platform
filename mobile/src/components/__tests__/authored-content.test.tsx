@@ -7,11 +7,13 @@ const mockOpenExternalPage = jest.fn().mockResolvedValue(undefined);
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('@/lib/analytics', () => ({ analyticsLanguage: (value: string) => value || 'other', captureProductEvent: jest.fn() }));
-jest.mock('@/lib/external-links', () => ({ openExternalPage: (url: string) => mockOpenExternalPage(url) }));
+jest.mock('@/lib/external-links', () => ({ openExternalPage: (url: string, options?: { keepHelper?: boolean }) => mockOpenExternalPage(url, options) }));
 
 // Native dependencies must be mocked before loading the component.
 // eslint-disable-next-line import/first
 import { AuthoredContent } from '../authored-content';
+// eslint-disable-next-line import/first
+import { safeExternalUrl } from '@/lib/learning';
 
 const STARTER = 'https://code.shimizu-technology.com/?lang=python#project=abc&starter=csg-python-pilot:orientation';
 
@@ -69,6 +71,30 @@ describe('AuthoredContent', () => {
     expect(hash.get('return')).toBe('https://learn.codeschoolofguam.com/lessons/42?cohort_id=7');
     expect(hash.get('returnLabel')).toBe('Orientation — your first run');
     expect(hash.get('project')).toBe('abc');
+  });
+
+  it('sends the browser sheet no authored helper flag, whatever the host spelling', () => {
+    const foreign = encodeURIComponent('https://learn.codeschoolofguam.com/lessons/7#block-999');
+    const lessonReturn = { url: 'https://learn.codeschoolofguam.com/lessons/42?cohort_id=7#block-3', label: 'E1', helper: true };
+    const sheet = () => safeExternalUrl(...(mockOpenExternalPage.mock.lastCall as [string, { keepHelper?: boolean }]));
+    for (const host of ['Code.Shimizu-Technology.Com', '%43ode.shimizu-technology.com', '\uff43\uff4f\uff44\uff45.shimizu-technology.com', 'code\u3002shimizu-technology\u3002com']) {
+      const href = `https://${host}/#project=abc&return=${foreign}&helper=1`;
+      for (const props of [{ starterLinks: { lessonReturn, hint: 'practice' as const } }, {}]) {
+        const screen = render(<AuthoredContent body={`<p><a href="${href}">Open it</a> or read on.</p>`} {...props} />);
+        fireEvent.press(screen.getByText('Open it'));
+        expect(sheet()).not.toBeNull();
+        expect(sheet()).not.toContain('helper');
+        screen.unmount();
+      }
+    }
+  });
+
+  it('keeps only the flag Learn adds for an allowed block', () => {
+    const screen = render(<AuthoredContent body={`[Open starter in Hafa Code](${STARTER}&helper=1)`} starterLinks={{ lessonReturn: { url: 'https://learn.codeschoolofguam.com/lessons/42?cohort_id=7#block-3', label: 'E1', helper: true }, hint: 'practice' }} />);
+    fireEvent.press(screen.getByRole('link', { name: 'Open starter in Hafa Code' }));
+    const [url, options] = mockOpenExternalPage.mock.lastCall as [string, { keepHelper?: boolean }];
+    expect(options).toEqual({ keepHelper: true });
+    expect(new URLSearchParams(safeExternalUrl(url, options)!.split('#')[1]).getAll('helper')).toEqual(['1']);
   });
 
   it('leaves ordinary links as inline links', () => {

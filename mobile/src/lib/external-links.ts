@@ -6,8 +6,9 @@ import { safeExternalUrl } from './learning';
 import { ApiError, type CsgApi } from './api';
 import { brand } from './brand';
 
-export async function openExternalPage(value: string | null | undefined) {
-  const url = safeExternalUrl(value);
+/** `keepHelper`: the link is a starter link Learn flagged (starterTarget). Every other link loses its `helper`. */
+export async function openExternalPage(value: string | null | undefined, options?: { keepHelper?: boolean }) {
+  const url = safeExternalUrl(value, options);
   if (!url) throw new Error('This link is not a valid web address.');
   await WebBrowser.openBrowserAsync(url, {
     presentationStyle: WebBrowser.WebBrowserPresentationStyle.PAGE_SHEET,

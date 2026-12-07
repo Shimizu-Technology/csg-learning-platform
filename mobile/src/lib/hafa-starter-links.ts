@@ -19,6 +19,19 @@ export interface LessonReturn {
   helper?: boolean;
 }
 
+/**
+ * A parsed URL's origin with the host in lowercase, or null when it has credentials
+ * or a host the browser could still rewrite. React Native's URL polyfills skip the
+ * browser's IDNA mapping, so they can leave a host mixed-case, percent-encoded or
+ * non-ASCII (fullwidth letters, ideographic full stops, soft hyphens) that Safari
+ * turns into another host. Those hosts are never ours here, so a link with one gets
+ * no flag.
+ */
+function plainOrigin(url: URL) {
+  if (url.username || url.password || !/^[\x21-\x7e]+$/.test(url.hostname) || url.hostname.includes('%')) return null;
+  return `${url.protocol}//${url.hostname.toLowerCase()}${url.port ? `:${url.port}` : ''}`;
+}
+
 function parseHafaUrl(href: string): URL | null {
   let url: URL;
   try {
@@ -26,8 +39,7 @@ function parseHafaUrl(href: string): URL | null {
   } catch {
     return null;
   }
-  if (url.protocol !== 'https:' || url.origin !== HAFA_CODE_ORIGIN || url.username || url.password) return null;
-  return url;
+  return url.protocol === 'https:' && plainOrigin(url) === HAFA_CODE_ORIGIN ? url : null;
 }
 
 function linkParams(url: URL) {
@@ -70,11 +82,11 @@ function sameLessonReturn(authored: string | null, lessonReturn: URL): string | 
   } catch {
     return null;
   }
-  const learnOrigin = new URL(LEARN_WEB_ORIGIN).origin;
-  if (url.origin !== learnOrigin || lessonReturn.origin !== learnOrigin || url.username || url.password) return null;
+  const learnOrigin = plainOrigin(new URL(LEARN_WEB_ORIGIN));
+  if (!learnOrigin || plainOrigin(url) !== learnOrigin || plainOrigin(lessonReturn) !== learnOrigin) return null;
   if (!/^\/lessons\/[1-9]\d*$/.test(url.pathname) || url.pathname !== lessonReturn.pathname) return null;
   const cohorts = url.searchParams.getAll('cohort_id');
-  const target = new URL(lessonReturn.href);
+  const target = new URL(`${LEARN_WEB_ORIGIN}${lessonReturn.pathname}${lessonReturn.search}${lessonReturn.hash}`);
   if (cohorts.length === 1 && /^[1-9]\d{0,9}$/.test(cohorts[0])) target.search = `?cohort_id=${cohorts[0]}`;
   return target.href;
 }
@@ -119,17 +131,24 @@ function replaceReturn(params: string, returnUrl: string, helper: boolean) {
   return parts.join('&');
 }
 
+/** A link to open and whether it carries the `helper=1` Learn placed, which the browser exit must keep. */
+export interface StarterTarget {
+  href: string;
+  keepHelper: boolean;
+}
+
 /**
  * The link with `helper=1` when asked for, as long as Hafa Code, reading that exact
  * link, finds one `helper` and no `return` but Learn's. Otherwise the link without it.
  */
-function withCheckedFlag(link: (helper: boolean) => string, helper: boolean, returnUrl: string) {
+function withCheckedFlag(link: (helper: boolean) => string, helper: boolean, returnUrl: string): StarterTarget {
   const flagged = link(helper);
-  if (!helper) return flagged;
+  if (!helper) return { href: flagged, keepHelper: false };
   const { hash, query } = hafaParams(flagged);
   const returns = [...hash.getAll('return'), ...query.getAll('return')];
   const helpers = [...hash.getAll('helper'), ...query.getAll('helper')];
-  return helpers.length === 1 && returns.length > 0 && returns.every((value) => value === returnUrl) ? flagged : link(false);
+  const checked = helpers.length === 1 && returns.length > 0 && returns.every((value) => value === returnUrl);
+  return checked ? { href: flagged, keepHelper: true } : { href: link(false), keepHelper: false };
 }
 
 /**
@@ -141,9 +160,19 @@ function withCheckedFlag(link: (helper: boolean) => string, helper: boolean, ret
  * link exactly as written when it is not a Hafa starter link or nothing changes.
  */
 export function withLessonReturn(href: string, lessonReturn: LessonReturn | null | undefined): string {
-  if (!isHafaStarterLink(href)) return href;
+  return starterTarget(href, lessonReturn).href;
+}
+
+/**
+ * What a link in authored content opens: a starter link through withLessonReturn,
+ * keeping the flag only when Learn placed it itself. Every other link, whatever its
+ * host, has its `helper` parameters removed when it leaves the app (withoutHelperParams).
+ */
+export function starterTarget(href: string, lessonReturn: LessonReturn | null | undefined): StarterTarget {
+  const plain = { href, keepHelper: false };
+  if (!isHafaStarterLink(href)) return plain;
   const url = parseHafaUrl(href);
-  if (!url) return href;
+  if (!url) return plain;
 
   // Build from the parsed URL, which has already dropped the tabs and newlines the
   // browser ignores, so the output holds exactly the parameters read here. Edit
@@ -156,9 +185,9 @@ export function withLessonReturn(href: string, lessonReturn: LessonReturn | null
   const build = (nextSearch: string, nextHash: string) => {
     const finalSearch = literalKeys(nextSearch);
     const finalHash = literalKeys(nextHash);
-    return `${url.origin}${url.pathname}${finalSearch ? `?${finalSearch}` : ''}${finalHash ? `#${finalHash}` : ''}`;
+    return `${HAFA_CODE_ORIGIN}${url.pathname}${finalSearch ? `?${finalSearch}` : ''}${finalHash ? `#${finalHash}` : ''}`;
   };
-  const withoutHelper = hash.has('helper') || query.has('helper') ? build(search, existing) : href;
+  const withoutHelper = { href: hash.has('helper') || query.has('helper') ? build(search, existing) : href, keepHelper: false };
   if (!lessonReturn) return withoutHelper;
 
   let returnUrl: URL;
@@ -189,6 +218,35 @@ export function withLessonReturn(href: string, lessonReturn: LessonReturn | null
     if (flag) extra.set('helper', '1');
     return build(search, [existing, extra.toString()].filter(Boolean).join('&'));
   }, helper, returnUrl.href);
+}
+
+/** A parameter Hafa Code could read as `helper`, even behind a leading `?` or with control characters in the key. */
+function isHelperPart(part: string) {
+  const name = paramKey(part);
+  return name !== undefined && name.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\?+/, '') === 'helper';
+}
+
+/**
+ * The link without any `helper` parameter in its query or hash, for every link the
+ * app opens outside itself except a starter link Learn flagged (starterTarget). It
+ * reads the raw text the way the browser and Hafa Code would, without trusting the
+ * app's URL parser or the host: the browser drops tabs and newlines and the leading
+ * and trailing control characters, and Hafa Code drops one leading `?` from the hash.
+ * Returns the link exactly as written when it has no `helper`.
+ */
+export function withoutHelperParams(href: string): string {
+  const link = href.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
+  const hashAt = link.indexOf('#');
+  const beforeHash = hashAt < 0 ? link : link.slice(0, hashAt);
+  const queryAt = beforeHash.indexOf('?');
+  const base = queryAt < 0 ? beforeHash : beforeHash.slice(0, queryAt);
+  const query = queryAt < 0 ? '' : beforeHash.slice(queryAt + 1);
+  const hash = hashAt < 0 ? '' : link.slice(hashAt + 1).replace(/^\?/, '');
+  if (!query.split('&').some(isHelperPart) && !hash.split('&').some(isHelperPart)) return href;
+  const kept = (params: string) => literalKeys(params.split('&').filter((part) => !isHelperPart(part)).join('&').replace(/&+$/, ''));
+  const finalSearch = kept(query);
+  const finalHash = kept(hash);
+  return `${base}${finalSearch ? `?${finalSearch}` : ''}${finalHash ? `#${finalHash}` : ''}`;
 }
 
 export const DEFAULT_STARTER_LABEL = 'Open starter in Hafa Code';
