@@ -1,0 +1,67 @@
+module Api
+  module V1
+    module StudyHelper
+      # A learner sends one message to the hint helper and gets the whole
+      # checked reply back in the response (never streamed). Every outcome
+      # after the turn exists answers 200 with the turn's status, so the panel
+      # shows it; refusals before that answer 4xx with a code.
+      class TurnsController < ApplicationController
+        self.school_access = :required
+
+        before_action :authenticate_user!
+        include AuthenticatedRateLimits
+        include AiFoundationBoundary
+        include LearnerPanel
+        before_action :require_active_school_context!
+        before_action :require_learner!
+
+        REFUSALS = {
+          "invalid_request" => "Send a message to the hint helper.",
+          "message_too_long" => "That message is too long. Keep it under #{::StudyHelper::TurnService::MESSAGE_MAX} characters.",
+          "disclosure_required" => "Read and accept the hint helper notice first.",
+          "thread_not_found" => "That conversation isn't available.",
+          "turn_conflict" => "That message was already sent with different text. Send it again.",
+          "unavailable" => "The hint helper isn't available for this exercise."
+        }.freeze
+
+        # POST /api/v1/study_helper/turns
+        # { cohort_id, content_block_id, client_request_id, message, thread_id? }
+        def create
+          cohort = panel_cohort
+          block = panel_block
+          return render_unavailable unless cohort && block
+
+          # Omitting the key or sending null starts a new thread; any other
+          # value must be a positive integer (false, "" and 0 are refused).
+          thread_id = parse_positive_integer(params[:thread_id])
+          return render_refusal("invalid_request", :unprocessable_entity) if !params[:thread_id].nil? && thread_id.nil?
+
+          result = ::StudyHelper::TurnService.call(
+            user: current_user, context: current_school_context, cohort: cohort, block: block,
+            client_request_id: params[:client_request_id], message: params[:message].is_a?(String) ? params[:message] : nil,
+            thread_id: thread_id
+          )
+          return render_refusal(result.error, result.http_status) if result.error
+
+          render json: turn_json(result)
+        end
+
+        private
+
+        def render_refusal(code, status)
+          render json: { error: REFUSALS.fetch(code), code: code }, status: status
+        end
+
+        def turn_json(result)
+          turn = result.turn
+          thread = turn.status == "completed" ? ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id) : nil
+          {
+            turn: { client_request_id: turn.client_request_id, status: turn.status },
+            screen_found: result.screen_found,
+            thread: thread_json(thread)
+          }
+        end
+      end
+    end
+  end
+end

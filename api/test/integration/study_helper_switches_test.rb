@@ -45,6 +45,7 @@ class StudyHelperSwitchesTest < ActionDispatch::IntegrationTest
 
   test "the study helper's cohort opt-in gate is registered at boot" do
     assert Ai::CohortOptInGate.registered?("study_helper")
+    assert Ai::CohortOptInGate.required_gate?("study_helper")
 
     error = assert_raises(Ai::CohortOptInGate::RejectedError) do
       Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @csg.id, actor: @admin)

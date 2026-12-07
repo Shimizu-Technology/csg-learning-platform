@@ -23,6 +23,8 @@ vi.mock('../../components/shared/ContentBlockRenderer', () => ({
 }))
 vi.mock('../../components/shared/RubricPanel', () => ({ RubricPanel: () => null }))
 vi.mock('../../components/student/ContextualHelp', () => ({ ContextualHelp: () => null }))
+// The panel's own behavior is tested in StudyHelperPanel.test.tsx; here it would load the real panel.
+vi.mock('../../components/student/StudyHelperPanelArea', () => ({ StudyHelperPanelArea: () => null }))
 vi.mock('../../components/shared/LearningObjectivesPanel', () => ({ LearningObjectivesPanel: () => null }))
 import { LessonView } from './LessonView'
 

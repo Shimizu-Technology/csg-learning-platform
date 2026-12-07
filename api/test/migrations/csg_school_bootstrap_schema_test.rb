@@ -49,6 +49,7 @@ require Rails.root.join("db/migrate/20261206020000_create_study_helper_test_coho
 require Rails.root.join("db/migrate/20261206030000_create_study_helper_readiness").to_s
 require Rails.root.join("db/migrate/20261206140000_create_study_helper_gate_records").to_s
 require Rails.root.join("db/migrate/20261207011500_create_ai_grading_tables").to_s
+require Rails.root.join("db/migrate/20261207120000_create_study_helper_conversations").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -108,6 +109,7 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # The incomplete bootstrap schema predates Wave 2 ownership references.
   def roll_back_school_ownership
     [
+      CreateStudyHelperConversations,
       CreateAiGradingTables,
       CreateStudyHelperGateRecords,
       CreateStudyHelperReadiness,

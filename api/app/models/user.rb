@@ -113,6 +113,9 @@ class User < ApplicationRecord
   has_many :set_study_helper_test_cohorts, class_name: "StudyHelperTestCohort", foreign_key: :set_by_user_id, dependent: :nullify
   has_many :study_helper_readinesses, class_name: "StudyHelperReadiness", dependent: :delete_all
   has_many :set_study_helper_readinesses, class_name: "StudyHelperReadiness", foreign_key: :set_by_user_id, dependent: :nullify
+  has_many :study_helper_threads, dependent: :delete_all
+  has_many :study_helper_turns, dependent: :delete_all
+  has_many :study_helper_disclosure_acks, dependent: :delete_all
 
   validates :clerk_id, presence: true, uniqueness: true
   validates :email, presence: true, uniqueness: { case_sensitive: false }
@@ -279,10 +282,13 @@ class User < ApplicationRecord
     observer_acknowledgements.user_id
     push_subscriptions.user_id
     study_helper_block_checks.recorded_by_user_id
+    study_helper_disclosure_acks.user_id
     study_helper_gate_records.recorded_by_user_id
     study_helper_readiness.set_by_user_id
     study_helper_readiness.user_id
     study_helper_test_cohorts.set_by_user_id
+    study_helper_threads.user_id
+    study_helper_turns.user_id
     user_blocks.blocked_user_id
     user_blocks.blocker_id
     workspace_memberships.user_id

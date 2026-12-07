@@ -4855,6 +4855,26 @@ api/v1/study_helper/gate_records#index:
     - *clerk_legacy_subject
     - lookup: "set_curriculum: current_school_context.scope(Curriculum).find(params[:curriculum_id])"
       guard: "Finds the curriculum strictly inside current_school_context.scope(Curriculum) after verifying PlatformOwner access in an active, non-observer school context."
+api/v1/study_helper/disclosure_acks#create:
+  observer: deny
+  scope: school_scoped
+  school_path: user
+  policy: "authorize_school_request! (required) + require_active_school_context! + active school student for the current user + StudyHelperDisclosureAck stamped with the context's school and the current user"
+  routes:
+    - "POST /api/v1/study_helper/disclosure_acks(.:format)"
+  tests:
+    - test/integration/study_helper_first_turn_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/panel#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + active school student + cohort from current_school_context.cohorts + block found by id and the context's school + StudyHelper::Availability + ConversationAccess.owner_scope (own learner-visible threads at this school)"
+  routes:
+    - "GET /api/v1/study_helper/panel(.:format)"
+  tests:
+    - test/integration/study_helper_first_turn_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/study_helper/readiness#destroy:
   observer: deny
   scope: school_scoped
@@ -4901,6 +4921,25 @@ api/v1/study_helper/readiness#update:
       guard: "Finds the named cohort strictly inside current_school_context.cohorts after checking the learner is enrolled in it."
     - lookup: "authorize_target_learner!: current_school_context.cohorts.where(id: enrollments.select(:cohort_id))"
       guard: "Limits candidate cohorts to this school's cohorts holding the learner's enrollments here before can_teach_cohort?."
+api/v1/study_helper/turns#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + active school student + cohort from current_school_context.cohorts + block found by id and the context's school + StudyHelper::Availability at request, dispatch and serve + disclosure accepted + named thread from ConversationAccess.owner_scope + turn, thread and messages stamped with the context's school"
+  routes:
+    - "POST /api/v1/study_helper/turns(.:format)"
+  tests:
+    - test/integration/study_helper_first_turn_test.rb
+  reviewed_lookups:
+    - <<: *clerk_attach_subject
+      occurrences: 2
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "turn_json: ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id)"
+      guard: "Finds the completed turn's thread only among the current learner's own learner-visible threads at this school."
 api/v1/study_helper/test_cohorts#index:
   observer: deny
   scope: school_scoped

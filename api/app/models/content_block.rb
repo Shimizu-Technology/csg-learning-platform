@@ -115,9 +115,13 @@ class ContentBlock < ApplicationRecord
   # Lock order: every path that locks more than one block does it in
   # ascending id order, learners and authors alike, so two transactions can
   # never each hold a block the other is waiting for.
-  def self.lock_for_learner_write!(id)
+  #
+  # strength: "FOR SHARE" also holds off ordinary block edits until the
+  # transaction ends, for a write that must act on the block's current text
+  # (the study helper's serve check).
+  def self.lock_for_learner_write!(id, strength: "FOR KEY SHARE")
     return if id.nil?
-    return if where(id: id).lock("FOR KEY SHARE").pick(:id)
+    return if where(id: id).lock(strength).pick(:id)
 
     raise ActiveRecord::RecordNotFound.new("Couldn't find content block #{id}", name, "id", id)
   end
@@ -219,6 +223,7 @@ class ContentBlock < ApplicationRecord
     parts << ActionController::Base.helpers.pluralize(counts[:submissions], "submission") if counts[:submissions].to_i.positive?
     parts << ActionController::Base.helpers.pluralize(counts[:progress], "student progress record") if counts[:progress].to_i.positive?
     parts << ActionController::Base.helpers.pluralize(counts[:check_attempts], "retrieval-check attempt") if counts[:check_attempts].to_i.positive?
+    parts << ActionController::Base.helpers.pluralize(counts[:helper_conversations], "hint helper conversation") if counts[:helper_conversations].to_i.positive?
     parts.join(", ")
   end
 
@@ -409,7 +414,7 @@ class ContentBlock < ApplicationRecord
 
   def preserve_learner_evidence
     lock_against_learner_writes!
-    counts = self.class.learner_evidence_for([ id ])[id]
+    counts = guarded_learner_evidence
     return unless self.class.learner_evidence?(counts)
 
     errors.add(:base, "#{display_title(fallback: block_type.to_s.humanize)} has learner work (#{self.class.describe_learner_evidence(counts)}), so it can't be deleted")
@@ -418,11 +423,20 @@ class ContentBlock < ApplicationRecord
 
   def type_change_preserves_learner_work
     lock_against_learner_writes!
-    counts = self.class.learner_evidence_for([ id ])[id]
+    counts = guarded_learner_evidence
     return unless self.class.learner_evidence?(counts)
 
     previous = block_type_in_database.to_s.humanize
     errors.add(:block_type, "can't change: #{display_title(fallback: previous)} has learner work (#{self.class.describe_learner_evidence(counts)})")
+  end
+
+  # Learner work plus study helper conversations, which also keep a block
+  # from being deleted or changing type. Called under the block lock that
+  # TurnRecorder's FOR KEY SHARE waits on, so a conversation saved first is
+  # seen and one saved later waits for this change.
+  def guarded_learner_evidence
+    counts = self.class.learner_evidence_for([ id ])[id]
+    counts.merge(helper_conversations: StudyHelperThread.where(school_id: school_id, curriculum_id: curriculum_id, content_block_id: id).count)
   end
 
   def delete_stored_video

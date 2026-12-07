@@ -1,0 +1,54 @@
+module StudyHelper
+  # The one exit path of a turn (design note 5.6). Runs in the ensure around
+  # everything after the turn row, so every refusal, failure and exception
+  # passes through it. Idempotent: each part does nothing once its work is
+  # done.
+  # 1. End the turn with its outcome's status if it isn't terminal yet: a
+  #    turn still in progress past its deadline is discarded_late when it
+  #    kept a reply and interrupted when not, and one ended by an exception
+  #    is interrupted.
+  # 2. Keep any model reply no learner sees for staff (TurnRecorder), with
+  #    the student's message beside it. Turns without a model reply store
+  #    no messages.
+  # 3. Release every claim of the turn's envelope still reserved. Outside any
+  #    transaction, because it locks the school's ledger row.
+  module TurnFinisher
+    module_function
+
+    def finish!(turn, outcome:, subject:, thread_id:, now: Time.current)
+      status, error_code = terminal_status(turn, outcome, now)
+      if outcome.staff_only?
+        keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
+      else
+        end_turn!(turn, status, error_code, now)
+      end
+    ensure
+      TurnEnvelope.release_reserved_claims!(turn.envelope_id)
+    end
+
+    def terminal_status(turn, outcome, now)
+      return [ outcome.status, outcome.error_code ] if outcome.status
+
+      turn.reload
+      return [ "discarded_late", nil ] if outcome.staff_only? && turn.in_progress? && now >= turn.deadline_at
+
+      [ "interrupted", "exception" ]
+    end
+
+    def keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
+      TurnRecorder.record_staff_only!(
+        turn: turn, subject: subject, thread_id: thread_id, student_message: outcome.student_message,
+        redactions: outcome.redactions, kind: outcome.staff_only_kind, body: outcome.staff_only_body,
+        check_outcome: outcome.check_outcome, status: status, error_code: error_code, now: now
+      )
+    rescue ActiveRecord::RecordNotFound
+      # The block or cohort is gone; there is nowhere to keep the reply.
+      end_turn!(turn, status, error_code, now)
+    end
+
+    def end_turn!(turn, status, error_code, now)
+      StudyHelperTurn.where(id: turn.id, status: StudyHelperTurn::ACTIVE_STATUSES)
+        .update_all(status: status, error_code: error_code, completed_at: now, updated_at: now)
+    end
+  end
+end

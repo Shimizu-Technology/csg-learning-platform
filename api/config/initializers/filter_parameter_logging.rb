@@ -6,5 +6,9 @@
 Rails.application.config.filter_parameters += [
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :cvv, :cvc,
   :state, /\Acode\z/, :code_verifier, :audio, :raw_text, :suggested_text, :transcript, :package, :package_base64,
-  :cohort_email_reply_to, :title_override, :attested_excerpt, :ai_grading_attribution
+  :cohort_email_reply_to, :title_override, :attested_excerpt, :ai_grading_attribution,
+  # Study helper learner text and model replies: a turn's message, and a
+  # stored message's body and code card in SQL logs. Every other request's
+  # top-level message and body are filtered with them.
+  /\Amessage\z/, /\Abody\z/, :code_card
 ]

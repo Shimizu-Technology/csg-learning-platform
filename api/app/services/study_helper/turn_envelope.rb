@@ -32,10 +32,10 @@ module StudyHelper
 
     # The ledger turns a missing turn id into a random one, which would make a
     # second envelope for the same turn and leave the claims unfindable by the
-    # turn's exit path. A turn id is the turn row's UUID, nothing else.
+    # turn's exit path. A turn id is the turn row's envelope_id, nothing else.
     def normalize_turn_id!(turn_id)
       unless turn_id.is_a?(String) && Ai::SpendLedger::UUID_FORMAT.match?(turn_id)
-        raise ArgumentError, "turn_id must be the turn's UUID"
+        raise ArgumentError, "turn_id must be the turn's envelope UUID"
       end
 
       turn_id.downcase

@@ -1,0 +1,132 @@
+require "test_helper"
+
+# The study helper's registered Ai::OperatorPurger handler: one learner's
+# helper records at one school, and nothing else.
+class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
+  ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS PLATFORM_OWNER_USER_ID].freeze
+  SECRET = "otter-lantern-purge".freeze
+
+  setup do
+    @original_env = ENV.to_h.slice(*ENV_KEYS)
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    @school = School.create!(slug: "sh-purge-#{SecureRandom.hex(3)}", name: "Purge School", time_zone: "America/Chicago")
+    @other_school = School.create!(slug: "sh-purge-b-#{SecureRandom.hex(3)}", name: "Other Purge School", time_zone: "America/Chicago")
+    @owner = User.create!(clerk_id: "shpurge_owner_#{SecureRandom.hex(3)}", email: "owner-#{SecureRandom.hex(3)}@example.test", role: :admin)
+    @learner = User.create!(clerk_id: "shpurge_a_#{SecureRandom.hex(3)}", email: "a-#{SecureRandom.hex(3)}@example.test", role: :student)
+    @classmate = User.create!(clerk_id: "shpurge_b_#{SecureRandom.hex(3)}", email: "b-#{SecureRandom.hex(3)}@example.test", role: :student)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ @school.slug, @other_school.slug ].join(",")
+    ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
+    @school.school_memberships.create!(user: @owner, role: :admin, state: :active)
+
+    Ai::OperatorPurger.reset_user_content_purgers!
+    StudyHelper::Purger.register!
+    @mine = records_for(@school, @learner)
+    @classmates = records_for(@school, @classmate)
+    @elsewhere = records_for(@other_school, @learner)
+  end
+
+  teardown do
+    Ai::OperatorPurger.reset_user_content_purgers!
+    StudyHelper::Purger.register!
+    ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
+  end
+
+  test "a single-feature request deletes the learner's helper records at that school and no one else's" do
+    result = purge(feature_key: "study_helper")
+
+    assert result.ok?
+    assert_equal [ "study_helper" ], result.feature_keys
+    assert_equal 6, result.counts[:user_content_purged], "three messages (one staff-only), a turn, a thread and an acknowledgement"
+    assert_purged @mine
+    assert_untouched @classmates
+    assert_untouched @elsewhere
+  end
+
+  test "an all-feature request purges the helper's records too" do
+    result = purge
+
+    assert result.ok?
+    assert_includes result.feature_keys, "study_helper"
+    assert_purged @mine
+    assert_untouched @classmates
+    assert_untouched @elsewhere
+  end
+
+  test "a request for another feature leaves the helper's records alone" do
+    purge(feature_key: "grading")
+
+    assert_untouched @mine
+    assert_untouched @classmates
+    assert_untouched @elsewhere
+  end
+
+  test "the operator purge endpoint reaches the helper handler" do
+    original = ClerkAuth.method(:verify)
+    owner = @owner
+    ClerkAuth.define_singleton_method(:verify) { |_token| { "sub" => owner.clerk_id, "email" => owner.email, "iss" => "https://test.clerk.invalid" } }
+    post "/api/v1/ai_foundation/operator_purges", headers: { "Authorization" => "Bearer test_token", "X-School-Slug" => @school.slug },
+      params: { user_id: @learner.id, feature_key: "study_helper" }, as: :json
+    assert_response :success
+    assert_purged @mine
+    assert_untouched @classmates
+    assert_untouched @elsewhere
+  ensure
+    ClerkAuth.define_singleton_method(:verify, original)
+  end
+
+  test "message text stays out of the logs while the helper's rows are purged" do
+    io = StringIO.new
+    original = ActiveRecord::Base.logger
+    ActiveRecord::Base.logger = ActiveSupport::Logger.new(io)
+    ActiveRecord::Base.connection.unprepared_statement { purge(feature_key: "study_helper") }
+    ActiveRecord::Base.logger = original
+
+    refute_includes io.string, SECRET
+  ensure
+    ActiveRecord::Base.logger = original
+  end
+
+  private
+
+  def purge(feature_key: nil)
+    Ai::OperatorPurger.new.call(school: @school, target_user_id: @learner.id, actor: @owner, feature_key: feature_key)
+  end
+
+  def records_for(school, user)
+    curriculum = Curriculum.create!(name: "Purge #{SecureRandom.hex(3)}", school_id: school.id)
+    cohort = Cohort.create!(name: "Cohort #{SecureRandom.hex(3)}", curriculum: curriculum, school_id: school.id, start_date: Date.current, status: :active)
+    mod = CurriculumModule.create!(curriculum: curriculum, name: "Week", position: 0, day_offset: 0, schedule_days: "daily")
+    lesson = Lesson.create!(curriculum_module: mod, title: "Loops", position: 0, release_day: 0)
+    block = lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Sum", body: "Add up items.", solution: "total")
+    now = Time.current
+    thread = StudyHelperThread.create!(school: school, cohort: cohort, user: user, curriculum: curriculum, content_block: block,
+      learner_visible: true, message_count: 3, last_message_at: now, metadata_expires_at: now + 1.year)
+    turn = StudyHelperTurn.create!(
+      envelope_id: SecureRandom.uuid, school: school, user: user, cohort: cohort, thread: thread, client_request_id: SecureRandom.hex(8),
+      request_digest: "a" * 64, block_fingerprint: "b" * 64, status: "completed", deadline_at: now + 1.minute, completed_at: now,
+      metadata_expires_at: now + 1.year
+    )
+    rows = [ [ "student", "student", "student" ], [ "assistant", "reply", "student" ], [ "assistant", "blocked", "staff_only" ] ].map do |role, kind, visibility|
+      { school_id: school.id, thread_id: thread.id, turn_id: turn.id, role: role, kind: kind, visibility: visibility,
+        body: "#{SECRET} #{kind}", content_expires_at: now + 90.days, created_at: now, **StudyHelper::VersionSet.current.transform_keys(&:to_sym) }
+    end
+    StudyHelperMessage.create_quietly!(rows)
+    ack = StudyHelperDisclosureAck.acknowledge!(school_id: school.id, user_id: user.id)
+    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id) }
+  end
+
+  def assert_purged(records)
+    assert_nil StudyHelperThread.find_by(id: records[:thread].id)
+    assert_nil StudyHelperTurn.find_by(id: records[:turn].id)
+    assert_nil StudyHelperDisclosureAck.find_by(id: records[:ack].id)
+    assert_empty StudyHelperMessage.where(id: records[:message_ids])
+  end
+
+  def assert_untouched(records)
+    assert StudyHelperThread.exists?(records[:thread].id)
+    assert StudyHelperTurn.exists?(records[:turn].id)
+    assert StudyHelperDisclosureAck.exists?(records[:ack].id)
+    assert_equal records[:message_ids].sort, StudyHelperMessage.where(id: records[:message_ids]).pluck(:id).sort
+    assert_equal 3, StudyHelperMessage.where(id: records[:message_ids]).where("body LIKE ?", "#{SECRET}%").count, "message content is intact"
+  end
+end

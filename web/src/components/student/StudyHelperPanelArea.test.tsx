@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { StudyHelperPanelArea } from './StudyHelperPanelArea'
+
+const getPanel = vi.hoisted(() => vi.fn().mockResolvedValue({ data: null, error: null, status: 200 }))
+vi.mock('../../lib/api', () => ({ api: { getStudyHelperPanel: getPanel } }))
 
 const withStuck = { id: 7, body: 'Sum the list.\n\n<details><summary>Stuck? One way to write it</summary>Start from zero.</details>\n\n## If you get stuck\n\n1. Rewatch the loop part of the video.' }
 const pointer = 'Try the If you get stuck section in this exercise.'
@@ -13,11 +16,15 @@ async function render(node: ReactNode) {
   document.body.append(host)
   const root = createRoot(host)
   await act(async () => root.render(node))
-  return { host, close: async () => { await act(async () => root.unmount()); host.remove() } }
+  return {
+    host,
+    rerender: async (next: ReactNode) => { await act(async () => root.render(next)) },
+    close: async () => { await act(async () => root.unmount()); host.remove() },
+  }
 }
 
 async function unavailableText(body: string) {
-  const view = await render(<StudyHelperPanelArea block={{ id: 8, body, study_helper_panel: 'unavailable' }} savedData={false} />)
+  const view = await render(<StudyHelperPanelArea block={{ id: 8, body, study_helper_panel: 'unavailable' }} savedData={false} helpAt="top" />)
   expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
   const text = view.host.textContent
   await view.close()
@@ -51,10 +58,28 @@ it('shows only the unavailable note when the exercise has no If you get stuck se
 })
 
 it('shows the panel area only when the server says the block is available', async () => {
-  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} savedData={false} />)
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" />)
   const panel = view.host.querySelector('[data-study-helper-panel="available"]')
   expect(panel?.getAttribute('aria-labelledby')).toBe('hint-helper-7')
-  expect(view.host.textContent).toBe('Hint helper')
+  expect(view.host.querySelector('#hint-helper-7')?.textContent).toBe('Hint helper')
+  expect(getPanel).toHaveBeenCalledWith(3, 7)
+  await view.close()
+})
+
+it('switches to the unavailable note when the server closes the helper after the page loaded', async () => {
+  getPanel.mockResolvedValueOnce({ data: null, error: 'unavailable', status: 403 })
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" />)
+  expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
+  expect(view.host.textContent).toBe(unavailable + pointer)
+  await view.close()
+})
+
+it('a lesson refresh that drops the helper hides the area, even after the panel closed itself', async () => {
+  getPanel.mockResolvedValueOnce({ data: null, error: 'unavailable', status: 403 })
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" />)
+  expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
+  await view.rerender(<StudyHelperPanelArea block={{ ...withStuck }} cohortId={3} savedData={false} helpAt="top" />)
+  expect(view.host.innerHTML).toBe('')
   await view.close()
 })
 
@@ -64,7 +89,7 @@ it('shows nothing when the helper is off for the cohort, or for a saved copy of 
     [{ ...withStuck, study_helper_panel: 'available' as const }, true],
     [{ ...withStuck, study_helper_panel: 'unavailable' as const }, true],
   ] as const) {
-    const view = await render(<StudyHelperPanelArea block={block} savedData={savedData} />)
+    const view = await render(<StudyHelperPanelArea block={block} savedData={savedData} helpAt="top" />)
     expect(view.host.innerHTML).toBe('')
     await view.close()
   }
