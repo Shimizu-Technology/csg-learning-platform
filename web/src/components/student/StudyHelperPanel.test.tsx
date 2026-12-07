@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ReplyText, StudyHelperPanel, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
+import { ReplyText, StudyHelperPanel, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn() }))
 vi.mock('../../lib/api', () => ({
@@ -162,6 +162,35 @@ it('cuts an overlong paste in the middle at the end of the pasted text', () => {
   expect(clampToLimit('abcdefghij', 'abcdefghi', max)).toBe('abcdefghij')
   expect(clampToLimit('abcdefghijk', 'abcdefghij', max)).toBe('abcdefghij')
   expect(clampToLimit('abc\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}', '', max)).toBe('abc\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}')
+})
+
+it('keeps the original text when a paste at the limit repeats the draft prefix', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const box = host.querySelector('textarea')!
+  const original = `h${'e'.repeat(1498)}`
+  await type(original)
+
+  // Select nothing at the start, as the browser reports just before a paste, then paste "hX".
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => {
+    box.setSelectionRange(0, 0)
+    box.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }))
+    setter.call(box, `hX${original}`)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(box.value).toBe(`hh${'e'.repeat(1498)}`)
+  expect(box.value.slice(2)).toBe(original.slice(1))
+  expect(host.textContent).toContain('1,500/1,500')
+})
+
+it('cuts only the pasted text when it overlaps the draft, and replaces a selection', () => {
+  const original = `h${'e'.repeat(1498)}`
+  expect(clampToLimit(`hX${original}`, original, 1500, { start: 0, end: 0 })).toBe(`hh${'e'.repeat(1498)}`)
+  // The replaced "h" frees one slot, so two characters of the pasted "hXYZ" fit.
+  expect(clampToLimit(`hXYZ${original.slice(1)}`, original, 1500, { start: 0, end: 1 })).toBe(`hX${'e'.repeat(1498)}`)
+  expect(clampEdit(`hX${original}`, original, 1500, { start: 0, end: 0 }).caret).toBe(1)
+  // A stale selection that doesn't match the edit falls back to the changed range.
+  expect(clampToLimit('abXcd', 'abcd', 4, { start: 0, end: 0 })).toBe('abcd')
 })
 
 it('shows Thinking… while a message is sent, then the whole reply in the conversation', async () => {

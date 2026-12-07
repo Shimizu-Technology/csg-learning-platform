@@ -6,6 +6,13 @@ module StudyHelper
   # cohort copy either committed first, and the block is resolved through the
   # cohort's content redirect, or waits for this commit and then moves the new
   # rows with the cohort's other threads.
+  #
+  # The school row sits before all of these. Turn admission takes it FOR SHARE
+  # and the operator purge holds it FOR NO KEY UPDATE for its whole transaction
+  # (then locks the learner's turns and threads, in that order). The recorder
+  # never takes it, so it can't wait on the purge ahead of its own locks; if
+  # the purge deleted its turn, the recorder finds no turn row and saves
+  # nothing.
   module TurnRecorder
     Committed = Data.define(:status, :reason)
 
@@ -30,7 +37,12 @@ module StudyHelper
           result = Committed.new(status: :unavailable, reason: Availability::BLOCK_NOT_IN_COURSE)
           raise ActiveRecord::Rollback
         end
-        locked = StudyHelperTurn.lock.find(turn.id)
+        # Gone when an operator purge deleted the learner's records: save nothing.
+        locked = StudyHelperTurn.lock.find_by(id: turn.id)
+        unless locked
+          result = Committed.new(status: :unavailable, reason: "turn_purged")
+          raise ActiveRecord::Rollback
+        end
         unless locked.live?(Time.current)
           result = Committed.new(status: :late, reason: nil)
           raise ActiveRecord::Rollback

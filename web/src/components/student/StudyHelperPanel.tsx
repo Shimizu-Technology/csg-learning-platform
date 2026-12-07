@@ -61,22 +61,42 @@ export function ReplyText({ text }: { text: string }) {
   )
 }
 
-// The draft after an edit, held to the limit in code points (the unit the
-// counter and the server use; the native maxLength counts UTF-16 units). An
-// edit that adds text keeps only what fits of the text it added, so a paste
-// in the middle is cut at its own end, and a key pressed at the limit is
-// ignored.
-export function clampToLimit(next: string, previous: string, max: number) {
-  const after = Array.from(next)
-  if (after.length <= max) return next
+// Where an edit replaced text in the draft before it: UTF-16 offsets, as a
+// textarea's selection reports them.
+type Replaced = { start: number; end: number }
+
+// The range the edit replaced when no selection was recorded: what lies
+// between the draft's common prefix and common suffix with the new text.
+function changedRange(next: string, previous: string): Replaced {
   const before = Array.from(previous)
+  const after = Array.from(next)
   let start = 0
   while (start < before.length && start < after.length && before[start] === after[start]) start += 1
   let end = 0
   while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1
-  const room = max - start - end
-  if (room < 0) return after.slice(0, max).join('')
-  return [...after.slice(0, start), ...after.slice(start, after.length - end).slice(0, room), ...after.slice(after.length - end)].join('')
+  return { start: before.slice(0, start).join('').length, end: previous.length - before.slice(before.length - end).join('').length }
+}
+
+// The draft after an edit, held to the limit in code points (the unit the
+// counter and the server use; the native maxLength counts UTF-16 units). An
+// edit that adds text keeps only what fits of the text it added: the text it
+// replaced is known from the selection recorded just before the edit, so a
+// paste that repeats the draft's own first characters can't be mistaken for
+// them. caret is where the cursor belongs afterwards, null when nothing was cut.
+export function clampEdit(next: string, previous: string, max: number, replaced?: Replaced) {
+  if (Array.from(next).length <= max) return { text: next, caret: null }
+  let range = replaced ?? changedRange(next, previous)
+  const head = () => previous.slice(0, range.start)
+  const tail = () => previous.slice(range.end)
+  if (!next.startsWith(head()) || !next.endsWith(tail()) || next.length < head().length + tail().length) range = changedRange(next, previous)
+  const room = max - Array.from(head()).length - Array.from(tail()).length
+  if (room < 0) return { text: Array.from(next).slice(0, max).join(''), caret: null }
+  const inserted = Array.from(next.slice(head().length, next.length - tail().length)).slice(0, room).join('')
+  return { text: head() + inserted + tail(), caret: head().length + inserted.length }
+}
+
+export function clampToLimit(next: string, previous: string, max: number, replaced?: Replaced) {
+  return clampEdit(next, previous, max, replaced).text
 }
 
 function MessageBubble({ message }: { message: Message }) {
@@ -108,6 +128,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const boxRef = useRef<HTMLTextAreaElement>(null)
+  // The text the next edit replaces (the selection just before it) and where
+  // the cursor goes after an edit that was cut to the limit.
+  const replacedRef = useRef<Replaced | null>(null)
+  const caretRef = useRef<number | null>(null)
   // Counts panel reads and the answers that supersede them. A read that
   // finishes after a newer read, an acceptance or a send is stale and is
   // dropped, so it can't put back an older disclosure or thread.
@@ -127,6 +151,19 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   }, [blockId, cohortId, onUnavailable])
 
   useEffect(() => { void load() }, [load])
+
+  const hasBox = Boolean(panel?.disclosure.acknowledged)
+  useEffect(() => {
+    const box = boxRef.current
+    if (!box) return
+    const remember = () => { replacedRef.current = { start: box.selectionStart, end: box.selectionEnd } }
+    box.addEventListener('beforeinput', remember)
+    return () => box.removeEventListener('beforeinput', remember)
+  }, [hasBox])
+  useEffect(() => {
+    if (caretRef.current !== null) boxRef.current?.setSelectionRange(caretRef.current, caretRef.current)
+    caretRef.current = null
+  }, [draft])
 
   const accept = async () => {
     if (!panel) return
@@ -238,7 +275,13 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
           ref={boxRef}
           id={`hint-helper-message-${blockId}`}
           value={draft}
-          onChange={(event) => setDraft((current) => clampToLimit(event.target.value, current, panel.message_max))}
+          onChange={(event) => {
+            const replaced = replacedRef.current ?? undefined
+            replacedRef.current = null
+            const edit = clampEdit(event.target.value, draft, panel.message_max, replaced)
+            caretRef.current = edit.caret
+            setDraft(edit.text)
+          }}
           onFocus={keepBoxInView}
           rows={3}
           disabled={sending}

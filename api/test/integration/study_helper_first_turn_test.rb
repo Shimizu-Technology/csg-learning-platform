@@ -440,6 +440,66 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal 2, StudyHelperMessage.find_by!(kind: "student").redactions.size
   end
 
+  test "a cohort copy of the curriculum between dispatch and serve doesn't suppress the reply" do
+    accept_disclosure!
+    @owner.update!(role: :admin)
+    @school.school_memberships.create!(user: @owner, role: :admin, state: :active)
+    original_block_id = @block.id
+    Cohort.create!(name: "Other Cohort", curriculum: @curriculum, school_id: @school.id, start_date: Date.current - 7, status: :active)
+    script(lambda do |_args|
+      owner_context = SchoolContext.from_membership(@school.school_memberships.find_by!(user: @owner))
+      CurriculumCopyForCohort.new(cohort: @cohort, user: @owner, source_curriculum_id: @curriculum.id, context: owner_context).copy!
+      REPLY
+    end)
+    body = send_turn("Why is my total wrong?")
+
+    copied = ContentBlock.where(curriculum_id: @cohort.reload.curriculum_id).sole
+    assert_not_equal original_block_id, copied.id, "the cohort now reads a copied block"
+    assert_equal StudyHelper::BlockSnapshot.read(@block).digest, StudyHelper::BlockSnapshot.read(copied).digest, "with the same content digest"
+    assert_equal "completed", body.dig("turn", "status"), StudyHelperTurn.sole.error_code
+    assert_equal [ REPLY ], body.dig("thread", "messages").map { |message| message["body"] }.last(1)
+    assert_equal copied.id, StudyHelperThread.sole.content_block_id
+  end
+
+  test "an operator purge during the provider call deletes the turn and nothing is saved from the reply" do
+    accept_disclosure!
+    script(lambda do |_args|
+      StudyHelper::Purger.purge_user_content(school_id: @school.id, user_id: @learner.id)
+      REPLY
+    end)
+    send_turn("Why is my total wrong?", expect: :forbidden)
+
+    assert_equal "unavailable", response.parsed_body.fetch("code")
+    assert_equal [ 0, 0, 0 ], [ StudyHelperTurn.count, StudyHelperThread.count, StudyHelperMessage.count ]
+  end
+
+  test "an operator purge after a completed send deletes its turn, thread, messages and acknowledgement" do
+    accept_disclosure!
+    send_turn("Why is my total wrong?")
+    assert_equal [ 1, 1, 2 ], [ StudyHelperTurn.count, StudyHelperThread.count, StudyHelperMessage.count ]
+
+    StudyHelper::Purger.purge_user_content(school_id: @school.id, user_id: @learner.id)
+
+    assert_equal [ 0, 0, 0, 0 ], [ StudyHelperTurn.count, StudyHelperThread.count, StudyHelperMessage.count, StudyHelperDisclosureAck.count ]
+  end
+
+  test "admission locks the school row FOR SHARE before inserting the turn, ahead of the recorder's cohort, block and turn locks" do
+    accept_disclosure!
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      sql = payload[:sql]
+      statements << :school_lock if sql.include?('FROM "schools"') && sql.include?("FOR SHARE")
+      statements << :turn_insert if sql.start_with?('INSERT INTO "study_helper_turns"')
+      statements << :cohort_lock if sql.include?('FROM "cohorts"') && sql.include?("FOR SHARE")
+    end
+    send_turn("Why is my total wrong?")
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+
+    assert_equal :school_lock, statements.first
+    assert_operator statements.index(:school_lock), :<, statements.index(:turn_insert)
+    assert_operator statements.index(:turn_insert), :<, statements.index(:cohort_lock), "the recorder's cohort lock comes after admission"
+  end
+
   test "a provider timeout shows no reply, keeps the money held, and the lesson still loads" do
     accept_disclosure!
     script(->(args) { StudyHelperScriptedClient.timeout(args) })

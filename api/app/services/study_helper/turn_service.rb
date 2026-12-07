@@ -101,6 +101,10 @@ module StudyHelper
       expired_ids = []
       turn_id = nil
       StudyHelperTurn.transaction do
+        # Conflicts with the operator purge's FOR NO KEY UPDATE on the school
+        # (Purger), so a send is admitted either before the purge selects the
+        # learner's turns, and is deleted with them, or after it commits.
+        School.lock("FOR SHARE").find(@context.school_id)
         expired_ids = StudyHelperTurn.where(school_id: @context.school_id, user_id: @user.id, status: StudyHelperTurn::ACTIVE_STATUSES)
           .where(deadline_at: ..@now).lock.pluck(:id, :envelope_id)
         StudyHelperTurn.where(id: expired_ids.map(&:first)).update_all(status: "interrupted", completed_at: @now, updated_at: @now) if expired_ids.any?
@@ -151,6 +155,11 @@ module StudyHelper
         TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id)
       end
       finished(turn)
+    rescue ActiveRecord::RecordNotFound
+      # An operator purge deleted the turn while it ran. Nothing was saved.
+      raise if StudyHelperTurn.exists?(id: turn.id)
+
+      refuse("unavailable", :forbidden)
     end
 
     def drive(turn, outcome)

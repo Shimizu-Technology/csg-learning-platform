@@ -5,7 +5,9 @@ module StudyHelper
   # student's text and every reply, staff-only ones too), then the learner's
   # disclosure acknowledgements. Nothing is written back, so no message text
   # reaches a log. The order matches TurnRecorder's (turn, then thread), so a
-  # send in flight can't deadlock with it. Other schools' rows, and other
+  # send in flight can't deadlock with it. Ai::OperatorPurger already holds the
+  # school row FOR NO KEY UPDATE, which turn admission (FOR SHARE) waits on, so
+  # no new turn appears after the purge selects the learner's turns. Other schools' rows, and other
   # learners' at this school, are never touched.
   module Purger
     FEATURE_KEY = TurnEnvelope::FEATURE_KEY
