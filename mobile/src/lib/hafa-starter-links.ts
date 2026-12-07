@@ -79,7 +79,17 @@ function sameLessonReturn(authored: string | null, lessonReturn: URL): string | 
   return target.href;
 }
 
-const paramKey = (part: string) => new URLSearchParams(part).keys().next().value;
+/**
+ * The parameters Hafa Code reads (hafa-code#84): the query through `URL`, the hash
+ * through `URLSearchParams(hash.replace(/^#/, ''))`, which drops one leading `?`.
+ */
+function hafaParams(link: string) {
+  const url = new URL(link);
+  return { hash: new URLSearchParams(url.hash.replace(/^#/, '')), query: url.searchParams };
+}
+
+/** A part's key where it sits, without the leading `?` URLSearchParams drops only from a whole string. */
+const paramKey = (part: string) => new URLSearchParams(`&${part}`).keys().next().value;
 
 /** Drops `&`-separated parameters by name, leaving every other part byte-for-byte as written. */
 function withoutParams(params: string, names: string[]) {
@@ -87,6 +97,14 @@ function withoutParams(params: string, names: string[]) {
     const name = paramKey(part);
     return !part || name === undefined || !names.includes(name);
   }).join('&');
+}
+
+/**
+ * Percent-encodes a leading `?` in each part, so a `?return` or `?helper` key that
+ * ends up first in the hash stays that key instead of losing its `?` to URLSearchParams.
+ */
+function literalKeys(params: string) {
+  return params.split('&').map((part) => part.replace(/^\?/, '%3F')).join('&');
 }
 
 /** Replaces each `return` in a query or hash string, leaving every other part byte-for-byte. */
@@ -99,6 +117,19 @@ function replaceReturn(params: string, returnUrl: string, helper: boolean) {
     return next;
   });
   return parts.join('&');
+}
+
+/**
+ * The link with `helper=1` when asked for, as long as Hafa Code, reading that exact
+ * link, finds one `helper` and no `return` but Learn's. Otherwise the link without it.
+ */
+function withCheckedFlag(link: (helper: boolean) => string, helper: boolean, returnUrl: string) {
+  const flagged = link(helper);
+  if (!helper) return flagged;
+  const { hash, query } = hafaParams(flagged);
+  const returns = [...hash.getAll('return'), ...query.getAll('return')];
+  const helpers = [...hash.getAll('helper'), ...query.getAll('helper')];
+  return helpers.length === 1 && returns.length > 0 && returns.every((value) => value === returnUrl) ? flagged : link(false);
 }
 
 /**
@@ -119,8 +150,14 @@ export function withLessonReturn(href: string, lessonReturn: LessonReturn | null
   // parameter by parameter rather than re-serialize so the project payload stays intact.
   const { hash, query } = linkParams(url);
   const search = withoutParams(url.search.slice(1), ['helper']);
-  const existing = withoutParams(url.hash.slice(1), ['helper']).replace(/&+$/, '');
-  const build = (nextSearch: string, nextHash: string) => `${url.origin}${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${nextHash ? `#${nextHash}` : ''}`;
+  // Hafa Code's URLSearchParams drops one leading `?` from the hash; literalKeys keeps
+  // any other `?` key from taking its place.
+  const existing = withoutParams(url.hash.replace(/^#\??/, ''), ['helper']).replace(/&+$/, '');
+  const build = (nextSearch: string, nextHash: string) => {
+    const finalSearch = literalKeys(nextSearch);
+    const finalHash = literalKeys(nextHash);
+    return `${url.origin}${url.pathname}${finalSearch ? `?${finalSearch}` : ''}${finalHash ? `#${finalHash}` : ''}`;
+  };
   const withoutHelper = hash.has('helper') || query.has('helper') ? build(search, existing) : href;
   if (!lessonReturn) return withoutHelper;
 
@@ -139,16 +176,19 @@ export function withLessonReturn(href: string, lessonReturn: LessonReturn | null
     const returns = authored.map((value) => sameLessonReturn(value, returnUrl));
     const target = returns[0];
     if (!target || !returns.every(Boolean)) return withoutHelper;
-    const nextSearch = query.has('return') ? replaceReturn(search, target, helper && !hash.has('return')) : search;
-    const nextHash = hash.has('return') ? replaceReturn(existing, target, helper) : existing;
-    return build(nextSearch, nextHash);
+    return withCheckedFlag((flag) => build(
+      query.has('return') ? replaceReturn(search, target, flag && !hash.has('return')) : search,
+      hash.has('return') ? replaceReturn(existing, target, flag) : existing,
+    ), helper, target);
   }
 
-  const extra = new URLSearchParams({ return: returnUrl.href });
-  const label = cleanLabel(lessonReturn.label);
-  if (label) extra.set('returnLabel', label);
-  if (helper) extra.set('helper', '1');
-  return build(search, [existing, extra.toString()].filter(Boolean).join('&'));
+  return withCheckedFlag((flag) => {
+    const extra = new URLSearchParams({ return: returnUrl.href });
+    const label = cleanLabel(lessonReturn.label);
+    if (label) extra.set('returnLabel', label);
+    if (flag) extra.set('helper', '1');
+    return build(search, [existing, extra.toString()].filter(Boolean).join('&'));
+  }, helper, returnUrl.href);
 }
 
 export const DEFAULT_STARTER_LABEL = 'Open starter in Hafa Code';

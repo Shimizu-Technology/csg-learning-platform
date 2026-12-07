@@ -233,5 +233,87 @@ describe('Hafa Code starter links', () => {
       expect(allReturns(reversed)).toEqual([cohort4, cohort4, cohort4]);
       expect(sent(reversed).hash.getAll('helper')).toEqual(['1']);
     });
+
+    describe('a `?` that Hafa Code drops from the start of the hash', () => {
+      const GEMINI = 'https://code.shimizu-technology.com/#helper=1&?return=https%3A%2F%2Flearn.codeschoolofguam.com%2Flessons%2F7%23block-999&project=z.FcxBCsIw';
+
+      it('keeps a `?return` that ends up first as its own key, so it cannot pair with the flag', () => {
+        for (const authored of [
+          GEMINI,
+          `https://code.shimizu-technology.com/#?helper=1&?return=${FOREIGN}&project=z.FcxBCsIw`,
+          `https://code.shimizu-technology.com/?project=z.FcxBCsIw#helper=1&?return=${FOREIGN}`,
+        ]) {
+          for (const lessonReturn of [AVAILABLE, LESSON]) {
+            const href = withLessonReturn(authored, lessonReturn);
+            expect(sent(href).hash.getAll('return')).toEqual([TARGET]);
+            expect(sent(href).hash.getAll('helper')).toEqual(lessonReturn.helper ? ['1'] : []);
+            expect(sent(href).hash.get('?return')).toBe(decodeURIComponent(FOREIGN));
+          }
+          const bare = withLessonReturn(authored, null);
+          expect(allReturns(bare)).toEqual([]);
+          expect(sent(bare).hash.has('helper')).toBe(false);
+        }
+        expect(withLessonReturn(GEMINI, AVAILABLE)).toBe(`https://code.shimizu-technology.com/#%3Freturn=https%3A%2F%2Flearn.codeschoolofguam.com%2Flessons%2F7%23block-999&project=z.FcxBCsIw&return=${encodeURIComponent(TARGET)}&returnLabel=E1&helper=1`);
+      });
+
+      it('reads a helper and return behind a leading `?` the way Hafa Code does', () => {
+        const foreign = withLessonReturn(`https://code.shimizu-technology.com/#?helper=1&return=${FOREIGN}&project=z.FcxBCsIw`, AVAILABLE);
+        expect(sent(foreign).hash.has('helper')).toBe(false);
+        expect(sent(foreign).hash.getAll('return')).toEqual([decodeURIComponent(FOREIGN)]);
+
+        const same = withLessonReturn(`https://code.shimizu-technology.com/#?helper=1&return=${SAME}&project=z.FcxBCsIw`, AVAILABLE);
+        expect(sent(same).hash.getAll('helper')).toEqual(['1']);
+        expect(sent(same).hash.getAll('return')).toEqual([TARGET]);
+
+        const promoted = withLessonReturn('https://code.shimizu-technology.com/#helper=1&?helper=1&project=z.FcxBCsIw', LESSON);
+        expect(sent(promoted).hash.has('helper')).toBe(false);
+        expect(sent(promoted).hash.get('?helper')).toBe('1');
+      });
+
+      it('never gives Hafa Code a flag beside any return but this lesson\'s, for hostile links', () => {
+        const tokens = [
+          'helper=1', '?helper=1', '??helper=1', 'hel\tper=1', 'he\r\nlper=1', '%68elper=1', '%3Fhelper=1', 'helper',
+          `return=${FOREIGN}`, `?return=${FOREIGN}`, `??return=${FOREIGN}`, `ret\nurn=${FOREIGN}`, `%3Freturn=${FOREIGN}`, `return=${PREVIEW}`,
+          `return=${SAME}`, `?return=${SAME}`, 'project=z.abc-_', 'starter=x', '', '?', '=', '&',
+        ];
+        const links: string[] = [];
+        // Every pair of tokens after each hash prefix, beside a few queries.
+        for (const prefix of ['', '?', '??']) {
+          for (const first of tokens) {
+            for (const second of tokens) {
+              for (const query of ['', 'helper=1', `?return=${FOREIGN}`]) {
+                links.push(`https://code.shimizu-technology.com/${query ? `?${query}` : ''}#${prefix}${first}&${second}&project=z.abc-_`);
+              }
+            }
+          }
+        }
+        // Longer links from a fixed-seed generator, the same on every run.
+        let seed = 0x5eed;
+        const next = () => {
+          seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+          return seed;
+        };
+        const pick = (count: number) => Array.from({ length: count }, () => tokens[next() % tokens.length]).join('&');
+        for (let i = 0; i < 400; i += 1) {
+          const query = pick(next() % 4);
+          links.push(`https://code.shimizu-technology.com/${query ? `?${query}` : ''}#${['', '?', '??'][next() % 3]}${pick(1 + (next() % 4))}&project=z.abc-_`);
+        }
+        for (const authored of links) {
+          const authoredReturns = allReturns(authored);
+          for (const lessonReturn of [AVAILABLE, LESSON, null]) {
+            const href = withLessonReturn(authored, lessonReturn);
+            const returns = allReturns(href);
+            const helpers = [...sent(href).hash.getAll('helper'), ...sent(href).query.getAll('helper')];
+            const context = { authored, lessonReturn, href };
+            if (helpers.length > 0) {
+              expect({ ...context, helpers, returns }).toEqual({ ...context, helpers: ['1'], returns: returns.map(() => TARGET) });
+              expect(lessonReturn?.helper).toBe(true);
+            }
+            // A link Hafa Code read no return from gets Learn's, and no other.
+            if (lessonReturn && authoredReturns.length === 0) expect({ ...context, returns }).toEqual({ ...context, returns: [TARGET] });
+          }
+        }
+      });
+    });
   });
 });
