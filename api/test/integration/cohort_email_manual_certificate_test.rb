@@ -574,6 +574,48 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Completion now also scrubs the learner's existing cohort email facts and locks their cohort.
+  def test_a2_11_certificate_completion_races_deletion_completion_with_history_in_both_orders
+    %i[completion_first deletion_first].each do |order|
+      learner = person("scrub-#{order}", :student)
+      enrollment = enroll(learner)
+      passing_submission(enrollment)
+      enrolled = CohortEmailTriggerEvent.create!(school: @school, cohort: @cohort, recipient_user: learner, kind: "first_enrollment",
+        recipient_key: CohortEmails::RecipientKey.from_env.current_for(school_id: @school.id, user_id: learner.id),
+        source_key: "k1:#{SecureRandom.hex(32)}", occurred_at: Time.current, capture_seq: 1)
+      request = DataDeletionRequest.create!(user: learner)
+      request.update!(status: :processing)
+      deletion = lambda do
+        DataDeletionRequest.find(request.id).update!(status: :completed, resolved_by: @admin, resolved_at: Time.current,
+          retention_note: "Synthetic deletion completed")
+      end
+      completion = lambda do
+        in_school(learner) do
+          Enrollment.find(enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do |prelocked|
+            CourseCompletion.evaluate!(Enrollment.find(enrollment.id), locked: true, prelocked:)
+          end
+        end
+      end
+
+      worker = nil
+      first, second = order == :completion_first ? [ completion, deletion ] : [ deletion, completion ]
+      ApplicationRecord.transaction do
+        ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '#{DELETION_SHAPED_TIMEOUT}'")
+        first.call
+        worker = in_thread { ApplicationRecord.transaction { second.call } }
+        wait_until_blocked_or_done(worker)
+        assert worker.alive?, "#{order}: the second writer waits on the learner's users row"
+      end
+      Timeout.timeout(20) { worker.value }
+
+      assert_equal 1, enrollment.certificates.count, order
+      assert_equal [ true, nil ], enrolled.reload.values_at(:scrubbed, :recipient_user_id), order
+      assert_empty CohortEmailTriggerEvent.where(school_id: @school.id, recipient_user_id: learner.id), order
+      assert_empty CohortEmailTriggerEvent.where(school_id: @school.id, kind: "certificate_issued",
+        recipient_key: CohortEmails::RecipientKey.from_env.all_for(school_id: @school.id, user_id: learner.id)), order
+    end
+  end
+
   def test_r1_switch_off_concurrent_completions_issue_one_certificate
     @setting.update!(features: { "cohort_emails" => false, "certificates" => true })
     learner = person("double-complete", :student)
