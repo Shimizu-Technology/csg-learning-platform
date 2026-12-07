@@ -230,10 +230,14 @@ module LessonSerialization
   # The study helper panel state for a learner's exercise blocks, keyed by
   # block id: "available" or "unavailable" (StudyHelper::Availability). Only
   # when the helper is on for the cohort; otherwise the page shows no panel
-  # area at all. The reason a block is closed stays on the server.
+  # area at all. The reason a block is closed stays on the server. The switch
+  # check runs first so a learner's lesson costs the same queries whether or
+  # not it has exercises.
   def study_helper_panels_for(blocks, cohort, context)
+    return {} unless StudyHelper::Switches.open?(cohort, fresh: true)
+
     exercises = blocks.select(&:exercise_like?)
-    return {} if exercises.empty? || !StudyHelper::Switches.open?(cohort, fresh: true)
+    return {} if exercises.empty?
 
     StudyHelper::Availability.check_lesson(user: current_user, context: context, cohort: cohort, blocks: exercises)
       .transform_values { |result| result.available? ? "available" : "unavailable" }
