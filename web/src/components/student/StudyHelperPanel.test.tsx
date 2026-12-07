@@ -6,7 +6,6 @@ import { ReplyText, StudyHelperPanel, TURN_POLL_MS, clampEdit, clampToLimit, typ
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn() }))
 vi.mock('../../lib/api', () => ({
-  STUDY_HELPER_TURN_TIMEOUT_MS: 75_000,
   api: { getStudyHelperPanel: mocks.getPanel, acceptStudyHelperDisclosure: mocks.accept, sendStudyHelperMessage: mocks.send, getStudyHelperTurn: mocks.getTurn },
 }))
 const analytics = vi.hoisted(() => ({ capture: vi.fn() }))

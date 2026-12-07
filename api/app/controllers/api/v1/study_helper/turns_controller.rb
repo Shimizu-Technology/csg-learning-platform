@@ -53,9 +53,7 @@ module Api
         # The learner's own turn at this school, read only. Not found when the
         # request never made a turn, or a purge deleted it.
         def show
-          turn = StudyHelperTurn.find_by(
-            school_id: current_school_context.school_id, user_id: current_user.id, client_request_id: params[:client_request_id].to_s
-          )
+          turn = StudyHelperTurn.find_by(school_id: current_school_context.school_id, user_id: current_user.id, client_request_id: params[:client_request_id].to_s)
           return render_refusal("turn_not_found", :not_found) unless turn
 
           render json: turn_json(turn, ::StudyHelper::TurnService.screen_found(turn))

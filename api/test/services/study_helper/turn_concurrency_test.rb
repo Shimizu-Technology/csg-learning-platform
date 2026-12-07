@@ -18,7 +18,7 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     @threads = []
     @original_env = ENV.to_h.slice(*ENV_KEYS)
     @original_factory = StudyHelper::TurnService.client_factory
-    @school = School.create!(slug: "sh-turn-race-#{SecureRandom.hex(3)}", name: "Turn Race School", time_zone: "Pacific/Guam")
+    @school = School.create!(slug: "sh-turn-race-#{SecureRandom.hex(3)}", name: "Turn Race School", time_zone: "America/Chicago")
     ENV["ACTIVE_SCHOOL_SLUGS"] = @school.slug
     @curriculum = Curriculum.create!(name: "Synthetic Race Lab", school_id: @school.id)
     @module = CurriculumModule.create!(curriculum: @curriculum, name: "Week one", position: 0, day_offset: 0, schedule_days: "daily")

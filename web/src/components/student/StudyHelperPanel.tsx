@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AlertCircle, Loader2, RotateCw, Send } from 'lucide-react'
-import { api, STUDY_HELPER_TURN_TIMEOUT_MS, type ApiResponse } from '../../lib/api'
+import { api, type ApiResponse } from '../../lib/api'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
 import { CodeBlock } from '../shared/CodeBlock'
@@ -16,9 +16,9 @@ type TurnStatus = TurnResponse['turn']['status']
 
 const ACTIVE_STATUSES: TurnStatus[] = ['received', 'in_progress']
 // While a turn's answer is missing, its status is read back this often, for
-// up to the server's turn deadline plus 30 seconds from the send.
+// up to the server's turn deadline (65 seconds) plus 30 seconds from the send.
 export const TURN_POLL_MS = 2_000
-export const TURN_RECOVERY_MS = STUDY_HELPER_TURN_TIMEOUT_MS + 20_000
+export const TURN_RECOVERY_MS = 95_000
 
 // The send still waiting for its answer, kept for this tab so a reload
 // mid-turn can pick it up. Storage may be unavailable; the panel works
