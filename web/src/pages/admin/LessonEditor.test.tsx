@@ -1329,6 +1329,42 @@ describe('maintenance mode save and publish guards', () => {
     expect(savedBlocks.find((item) => item.id === 4)?.study_helper_setting).toBe('no_ai_help')
     expect(savedBlocks.find((item) => item.id === 5)).not.toHaveProperty('study_helper_setting')
   })
+
+  it('says when the helper is paused on a saved Hints on block, and hides it once the draft moves off Hints on', async () => {
+    vi.mocked(api.getLessonBlockEditor).mockImplementation(async () => ({
+      data: response({ content_blocks: blocks.map((block) => block.id === 3 ? { ...block, study_helper_setting: 'hints_on', study_helper_check: 'answer_changed' }
+        : block.id === 4 ? { ...block, study_helper_setting: 'hints_on', study_helper_check: 'not_yet_checked' } : block) } as Partial<LessonBlockEditorResponse['lesson']>),
+      error: null,
+    }))
+    await mount()
+    const allCards = cards()
+    const notice = (card: number) => allCards[card].querySelector('[data-study-helper-paused]')?.textContent
+    expect(notice(2)).toBe('Helper paused: answer changed. Rerun needed.')
+    expect(notice(3)).toBe('Helper paused: not yet checked.')
+
+    const aside = container.querySelector('aside[aria-label="Settings"]')!
+    await act(async () => allCards[2].dispatchEvent(new Event('pointerdown', { bubbles: true })))
+    await click(button('Exercise block', aside))
+    expect(aside.querySelector('[data-study-helper-paused]')?.textContent).toBe('Helper paused: answer changed. Rerun needed.')
+
+    const select = allCards[3].querySelector<HTMLSelectElement>('select[id$="-study-helper"]')!
+    await act(async () => {
+      select.value = 'no_ai_help'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(notice(3)).toBeUndefined()
+  })
+
+  it('says nothing when a Hints on block passed its check', async () => {
+    vi.mocked(api.getLessonBlockEditor).mockImplementation(async () => ({
+      data: response({ content_blocks: blocks.map((block) => block.id === 3 ? { ...block, study_helper_setting: 'hints_on', study_helper_check: 'passed' } : block) } as Partial<LessonBlockEditorResponse['lesson']>),
+      error: null,
+    }))
+    await mount()
+    expect(container.querySelector('[data-study-helper-paused]')).toBeNull()
+    expect(cards()[2].textContent).toContain('Hints on')
+  })
 })
 
 describe('course final project mark', () => {

@@ -35,3 +35,13 @@ export function studyHelperSettingLabel(value: string | null | undefined): strin
 export function studyHelperSettingHint(value: StudyHelperSetting): string {
   return STUDY_HELPER_SETTING_OPTIONS.find((option) => option.value === value)?.hint ?? STUDY_HELPER_SETTING_OPTIONS[0].hint
 }
+
+/** Where a saved Hints on block stands against its block checks (server `study_helper_check`). */
+export type StudyHelperCheck = 'passed' | 'not_yet_checked' | 'answer_changed'
+
+/** The editor's line when the helper is paused on a Hints on block, or null when it isn't. */
+export function studyHelperPausedMessage(check: StudyHelperCheck | null | undefined): string | null {
+  if (check === 'answer_changed') return 'Helper paused: answer changed. Rerun needed.'
+  if (check === 'not_yet_checked') return 'Helper paused: not yet checked.'
+  return null
+}

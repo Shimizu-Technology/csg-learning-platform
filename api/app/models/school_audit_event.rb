@@ -14,6 +14,7 @@ class SchoolAuditEvent < ApplicationRecord
     cohort_email.defaults_updated cohort_email.template_saved cohort_email.template_archived cohort_email.config_updated cohort_email.signers_updated
     cohort_email.schedule_approved cohort_email.paused cohort_email.resumed cohort_email.attention_resolved
     study_helper.block_setting_changed study_helper.final_project_marked study_helper.gate_recorded study_helper.gate_removed
+    study_helper.block_check_recorded
   ].freeze
 
   def readonly? = persisted?

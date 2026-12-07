@@ -706,6 +706,7 @@ function BlockLessonEditor({
   if (!server.access.can_edit) return <ReadOnlyLesson lesson={server.lesson} access={server.access} back={back} context={server.context} backup={readOnlyBackup} onCopied={openCopy} />
 
   const lesson = server.lesson
+  const studyHelperChecks = new Map(lesson.content_blocks.map((item) => [item.id, item.study_helper_check] as const))
   const isDraft = lesson.published === false && !lesson.archived_at
   const context = server.context
   const otherCohorts = context.used_in
@@ -728,6 +729,7 @@ function BlockLessonEditor({
       onLesson={(patch) => setDraft((current) => ({ ...current, ...patch }))}
       block={selectedBlock}
       savedGithubSync={lesson.content_blocks.some((item) => item.id === selectedBlock?.id && item.submission_type === 'prework_github_sync')}
+      studyHelperCheck={selectedBlock?.id ? studyHelperChecks.get(selectedBlock.id) : undefined}
       focusCheckPolicy={Boolean(checkPolicyBlockId && selectedBlock?.id === checkPolicyBlockId)}
       onBlock={(patch) => selectedBlock && updateBlock(selectedBlock.key, patch)}
       activity={activity}
@@ -1008,6 +1010,7 @@ function BlockLessonEditor({
                     } : undefined}
                     setNoAiHelpDisabled={saving || publishing || status === 'conflict' || problems.size > 0 || writesPaused}
                     lessonDirty={dirty}
+                    studyHelperCheck={block.id !== null ? studyHelperChecks.get(block.id) : undefined}
                   />
                   <AddBlockMenu
                     label={index === blocks.length - 1 ? 'Add block at the end' : `Add block after block ${index + 1}`}

@@ -19,7 +19,8 @@ import type { BlockLearnerActivity } from '../../../types/api'
 import { BLOCK_ICONS } from './AddBlockMenu'
 import { BLOCK_LABELS, emptyCheck, type BlockDraft, type CheckDraft } from './blockDraft'
 import { REVIEWED_SUBMISSION_TYPES, submissionTypeHint } from './submissionTypes'
-import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperSettingHint, studyHelperSettingLabel } from './studyHelperSetting'
+import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperSettingHint, studyHelperSettingLabel, type StudyHelperCheck } from './studyHelperSetting'
+import { StudyHelperPausedNotice } from './StudyHelperPausedNotice'
 import type { ShowUnderGroup } from './showUnder'
 import { FinalProjectMark } from './FinalProjectMark'
 import { LiveUrlToggle, SubmissionTypeSelect } from './SubmissionTypeField'
@@ -76,12 +77,14 @@ interface BlockCardProps {
   setNoAiHelpDisabled?: boolean
   /** The lesson has unsaved edits. */
   lessonDirty?: boolean
+  /** The saved block's standing against its study helper block checks (Hints on blocks only). */
+  studyHelperCheck?: StudyHelperCheck
 }
 
 export function BlockCard({
   block, lessonVideos = [], showUnder, solutionRevision, index, total, lessonId, activity, selected, problem, readOnly = false, dropIndicator,
   onSelect, onOpenSettings, onSaveBlock, onChange, onAddVideoVersion, onMove, onDuplicate, onDelete, onDragStart, onDragOver, onDrop, onDragEnd, canDuplicate,
-  finalProject = false, onFinalProjectMarked, onSetNoAiHelp, setNoAiHelpDisabled, lessonDirty,
+  finalProject = false, onFinalProjectMarked, onSetNoAiHelp, setNoAiHelpDisabled, lessonDirty, studyHelperCheck,
 }: BlockCardProps) {
   const id = useId()
   const bodyEditor = useRef<MarkdownEditorHandle | null>(null)
@@ -439,6 +442,7 @@ export function BlockCard({
               </select>
             </div>
             <p className="mt-1 text-xs text-ink-muted">{studyHelperSettingHint(block.study_helper_setting)}</p>
+            <StudyHelperPausedNotice setting={block.study_helper_setting} check={studyHelperCheck} className="mt-1.5" />
           </div>
         )}
 

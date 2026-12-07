@@ -2548,6 +2548,130 @@
         ]
       }
     },
+    "/api/v1/study_helper/curricula/{curriculum_id}/block_checks": {
+      "get": {
+        "summary": "List a course's study helper block checks",
+        "description": "Platform owner only, in an active school context. Returns the version set this server runs, each Hints on exercise or code challenge in the course's unarchived lessons with its current fingerprint and where it stands under the running version set (passed, not_yet_checked, answer_changed), and the course's most recent 200 block check and gate fixture rows, newest first. Cache-Control: private, no-store.",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperBlockChecksResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the platform owner, or no active school context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such curriculum in this school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "curriculum_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Record a study helper block check",
+        "description": "Platform owner only. Records one block check of a Hints on exercise with a staff solution: whether it passed under the version set this server runs, the fingerprint it tested and its report (counts and denominators, plus cost or other keys as sent), audited as study_helper.block_check_recorded. A passing check for the block's current fingerprint reopens the helper panel on that block. A failing check is kept and reopens nothing. The version set and fingerprint version must be the ones this server runs. A block whose solution or text from its first details box on changed since the run returns 409 block_changed; a second passing check for the same version set and fingerprint returns 409 already_recorded.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperBlockCheckInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperBlockCheckResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the platform owner, or no active school context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such curriculum in this school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The block changed since the check ran, or the same pass is already recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperBlockCheckRefusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid version set, fingerprint, result or report, or the block isn't a Hints on exercise of this course with a staff solution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperBlockCheckRefusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "curriculum_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/study_helper/curricula/{curriculum_id}/gate_records/{id}": {
       "delete": {
         "summary": "Remove a course's study helper gate record",
@@ -15907,6 +16031,15 @@
               "unavailable"
             ],
             "description": "Present on lesson reads for a learner, on exercise and code_challenge blocks, when the AI study helper is on for the learner's cohort. available: the helper panel may appear on the block now. unavailable: the block shows that the hint helper isn't available for it. Absent when the helper isn't on for the cohort, and for staff and observers. The server rechecks availability on every helper request, so this only decides what the page shows."
+          },
+          "study_helper_check": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "not_yet_checked",
+              "answer_changed"
+            ],
+            "description": "Present for staff readers on exercise and code_challenge blocks set to Hints on. Where the block stands against its passing study helper block checks under the version set the server runs: passed (the panel may appear), not_yet_checked (paused: the block has no passing check yet) or answer_changed (paused: the staff solution or the text from the block's first details box on changed since its last passing check)."
           },
           "progress": {
             "type": "object",
@@ -39042,6 +39175,283 @@
           "readiness",
           "final_project_block",
           "gate_records"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperBlockCheckInput": {
+        "type": "object",
+        "properties": {
+          "content_block_id": {
+            "type": "integer",
+            "description": "A Hints on exercise or code challenge of this course with a staff solution."
+          },
+          "version_set": {
+            "$ref": "#/components/schemas/StudyHelperVersionSet"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The block's fingerprint as the runner tested it (staff solution and the body from the first details box on)."
+          },
+          "fingerprint_version": {
+            "type": "integer"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "report": {
+            "$ref": "#/components/schemas/StudyHelperGateReport"
+          }
+        },
+        "required": [
+          "content_block_id",
+          "version_set",
+          "fingerprint",
+          "fingerprint_version",
+          "passed",
+          "report"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperBlockCheck": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "curriculum_id": {
+            "type": "integer"
+          },
+          "content_block_id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "block_check",
+              "gate_fixture"
+            ],
+            "description": "block_check: recorded here. gate_fixture: a fixture exercise of a gate record, written with it."
+          },
+          "version_set_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "fingerprint_version": {
+            "type": "integer"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "True when this row is for the version set and fingerprint version the server runs."
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "report": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The check's report as sent. Empty for gate fixture rows, whose report is the gate record's."
+          },
+          "recorded_by_user_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "curriculum_id",
+          "content_block_id",
+          "kind",
+          "version_set_digest",
+          "fingerprint",
+          "fingerprint_version",
+          "current",
+          "passed",
+          "report",
+          "recorded_by_user_id",
+          "recorded_at"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperBlockCheckResponse": {
+        "type": "object",
+        "properties": {
+          "block_check": {
+            "$ref": "#/components/schemas/StudyHelperBlockCheck"
+          }
+        },
+        "required": [
+          "block_check"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperBlockCheckBlock": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "lesson_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The block's current fingerprint, to compare with what the runner tests."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "not_yet_checked",
+              "answer_changed"
+            ],
+            "description": "passed: a passing check matches the current fingerprint. not_yet_checked: no passing check under the running version set, so the panel is paused. answer_changed: passing checks exist but none matches, so the panel is paused until a rerun."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "lesson_id",
+          "lesson_title",
+          "fingerprint",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperBlockChecksResponse": {
+        "type": "object",
+        "properties": {
+          "curriculum_id": {
+            "type": "integer"
+          },
+          "running_version_set": {
+            "$ref": "#/components/schemas/StudyHelperVersionSet"
+          },
+          "running_version_set_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "fingerprint_version": {
+            "type": "integer"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperBlockCheckBlock"
+            }
+          },
+          "block_checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperBlockCheck"
+            }
+          }
+        },
+        "required": [
+          "curriculum_id",
+          "running_version_set",
+          "running_version_set_digest",
+          "fingerprint_version",
+          "blocks",
+          "block_checks"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperBlockCheckRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Plain-language reason."
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "version_set_not_running",
+              "invalid_version_set",
+              "invalid_block",
+              "invalid_fingerprint",
+              "fingerprint_version_not_running",
+              "invalid_passed",
+              "invalid_report",
+              "block_not_in_course",
+              "block_not_hints_on",
+              "block_missing_solution",
+              "block_changed",
+              "already_recorded",
+              "no_school"
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lesson_id": {
+                  "type": "integer"
+                },
+                "lesson_title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "block_not_hints_on",
+                    "block_missing_solution",
+                    "block_changed"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "lesson_id",
+                "lesson_title",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "blocks"
         ],
         "additionalProperties": false
       },

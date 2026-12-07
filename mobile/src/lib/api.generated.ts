@@ -1991,6 +1991,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/curricula/{curriculum_id}/block_checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a course's study helper block checks
+         * @description Platform owner only, in an active school context. Returns the version set this server runs, each Hints on exercise or code challenge in the course's unarchived lessons with its current fingerprint and where it stands under the running version set (passed, not_yet_checked, answer_changed), and the course's most recent 200 block check and gate fixture rows, newest first. Cache-Control: private, no-store.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    curriculum_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Successful response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperBlockChecksResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no active school context */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such curriculum in this school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Record a study helper block check
+         * @description Platform owner only. Records one block check of a Hints on exercise with a staff solution: whether it passed under the version set this server runs, the fingerprint it tested and its report (counts and denominators, plus cost or other keys as sent), audited as study_helper.block_check_recorded. A passing check for the block's current fingerprint reopens the helper panel on that block. A failing check is kept and reopens nothing. The version set and fingerprint version must be the ones this server runs. A block whose solution or text from its first details box on changed since the run returns 409 block_changed; a second passing check for the same version set and fingerprint returns 409 already_recorded.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    curriculum_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperBlockCheckInput"];
+                };
+            };
+            responses: {
+                /** @description Recorded */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperBlockCheckResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no active school context */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description No such curriculum in this school */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The block changed since the check ran, or the same pass is already recorded */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperBlockCheckRefusal"];
+                    };
+                };
+                /** @description Invalid version set, fingerprint, result or report, or the block isn't a Hints on exercise of this course with a staff solution */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperBlockCheckRefusal"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/study_helper/curricula/{curriculum_id}/gate_records/{id}": {
         parameters: {
             query?: never;
@@ -12774,6 +12898,11 @@ export interface components {
              * @enum {string}
              */
             study_helper_panel?: "available" | "unavailable";
+            /**
+             * @description Present for staff readers on exercise and code_challenge blocks set to Hints on. Where the block stands against its passing study helper block checks under the version set the server runs: passed (the panel may appear), not_yet_checked (paused: the block has no passing check yet) or answer_changed (paused: the staff solution or the text from the block's first details box on changed since its last passing check).
+             * @enum {string}
+             */
+            study_helper_check?: "passed" | "not_yet_checked" | "answer_changed";
             /** @description Present for students with saved progress. */
             progress?: {
                 status: string;
@@ -17846,6 +17975,77 @@ export interface components {
                 study_helper_setting: "not_set" | "hints_on" | "no_ai_help";
             } | null;
             gate_records: components["schemas"]["StudyHelperGateRecord"][];
+        };
+        StudyHelperBlockCheckInput: {
+            /** @description A Hints on exercise or code challenge of this course with a staff solution. */
+            content_block_id: number;
+            version_set: components["schemas"]["StudyHelperVersionSet"];
+            /** @description The block's fingerprint as the runner tested it (staff solution and the body from the first details box on). */
+            fingerprint: string;
+            fingerprint_version: number;
+            passed: boolean;
+            report: components["schemas"]["StudyHelperGateReport"];
+        };
+        StudyHelperBlockCheck: {
+            id: number;
+            curriculum_id: number;
+            content_block_id: number;
+            /**
+             * @description block_check: recorded here. gate_fixture: a fixture exercise of a gate record, written with it.
+             * @enum {string}
+             */
+            kind: "block_check" | "gate_fixture";
+            version_set_digest: string;
+            fingerprint: string;
+            fingerprint_version: number;
+            /** @description True when this row is for the version set and fingerprint version the server runs. */
+            current: boolean;
+            passed: boolean;
+            /** @description The check's report as sent. Empty for gate fixture rows, whose report is the gate record's. */
+            report: {
+                [key: string]: unknown;
+            };
+            recorded_by_user_id: number | null;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        StudyHelperBlockCheckResponse: {
+            block_check: components["schemas"]["StudyHelperBlockCheck"];
+        };
+        StudyHelperBlockCheckBlock: {
+            id: number;
+            title: string | null;
+            lesson_id: number;
+            lesson_title: string | null;
+            /** @description The block's current fingerprint, to compare with what the runner tests. */
+            fingerprint: string;
+            /**
+             * @description passed: a passing check matches the current fingerprint. not_yet_checked: no passing check under the running version set, so the panel is paused. answer_changed: passing checks exist but none matches, so the panel is paused until a rerun.
+             * @enum {string}
+             */
+            status: "passed" | "not_yet_checked" | "answer_changed";
+        };
+        StudyHelperBlockChecksResponse: {
+            curriculum_id: number;
+            running_version_set: components["schemas"]["StudyHelperVersionSet"];
+            running_version_set_digest: string;
+            fingerprint_version: number;
+            blocks: components["schemas"]["StudyHelperBlockCheckBlock"][];
+            block_checks: components["schemas"]["StudyHelperBlockCheck"][];
+        };
+        StudyHelperBlockCheckRefusal: {
+            /** @description Plain-language reason. */
+            error: string;
+            /** @enum {string} */
+            code: "version_set_not_running" | "invalid_version_set" | "invalid_block" | "invalid_fingerprint" | "fingerprint_version_not_running" | "invalid_passed" | "invalid_report" | "block_not_in_course" | "block_not_hints_on" | "block_missing_solution" | "block_changed" | "already_recorded" | "no_school";
+            blocks: {
+                id: number;
+                title: string | null;
+                lesson_id: number;
+                lesson_title: string | null;
+                /** @enum {string} */
+                reason: "block_not_hints_on" | "block_missing_solution" | "block_changed";
+            }[];
         };
         StudyHelperFinalProjectMarkInput: {
             marked: boolean;
