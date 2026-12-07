@@ -1,0 +1,559 @@
+require "test_helper"
+require "minitest/mock"
+require_relative "../support/row_lock_race_helpers"
+
+# When a mapped signer or approving admin loses authority, unsent mail that
+# relied on them returns to the ordinary "Signer needs reassignment" review,
+# and a current admin remaps and approves again to send each message once.
+class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
+  self.use_transactional_tests = false
+  include NonTransactionalTestCleanup
+  include RowLockRaceHelpers
+
+  KEY_ENV = CohortEmails::RecipientKey::ENV_NAME
+  ENV_KEYS = [ "ACTIVE_SCHOOL_SLUGS", "RESEND_FROM_EMAIL", "SCHOOL_SEND_BUDGETS", KEY_ENV ].freeze
+  NOW = Time.utc(2027, 3, 15, 9, 30) # a Monday, inside the 09:00-12:00 UTC window
+  START = Date.new(2027, 3, 15)
+  WINDOW = { "start_minute" => 540, "end_minute" => 720, "weekdays" => CohortEmails::TemplateRules::WEEKDAYS }.freeze
+  TIMING = { "send_zone" => "UTC", "local_target_date" => "2027-03-15", "first_eligible_utc_at" => "2027-03-15T09:00:00Z",
+    "window_rule" => WINDOW }.freeze
+  RULES = {
+    "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 0 },
+    "validity" => { "kind" => "date_offset", "anchor" => "phase_end", "phase_key" => "live", "offset_days" => 0 },
+    "signer_role_key" => "program_lead", "recipient_local_send_window" => false
+  }.freeze
+  EMAIL_WRITE = /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?cohort_email_/i
+  EMAIL_TABLE = /\b(?:FROM|JOIN|INTO|UPDATE)\s+"?cohort_email_/i
+  RACE_LOCK_TIMEOUT = "5s".freeze
+  Fixture = Struct.new(:school, :cohort, :admin, :backup, :signer, keyword_init: true)
+
+  # With prepared statements off (the transaction-pooler CI mode), binds arrive as literals.
+  def self.binds(sql) = sql.gsub(/\$\d+|(?<=[=(,\s])\d+(?=[),\s]|\z)/, "?")
+
+  setup do
+    @threads, @users, @schools = [], [], []
+    @elapsed = 0
+    @prefix = "signer-recovery-#{SecureRandom.hex(4)}"
+    @original_env = ENV.to_h.slice(*ENV_KEYS)
+    ENV["RESEND_FROM_EMAIL"] = SchoolBranding::SCHOOL_FROM_MAILBOX
+    ENV[KEY_ENV] = { current: "k1", keys: { k1: "ef" * 32 } }.to_json
+    ENV.delete("SCHOOL_SEND_BUDGETS")
+    @created_csg = School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: "UTC") unless School.csg
+  end
+
+  teardown do
+    finish_test_threads(@threads)
+    ENV_KEYS.each { |key| ENV[key] = @original_env[key] } if @original_env
+    @schools.each do |school|
+      cohort_ids = Cohort.where(school_id: school.id).ids
+      Notification.where(school_id: school.id).delete_all
+      [
+        CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
+        CohortEmailDispatchControl, CohortEmailRoleAssignment, CohortEmailConfiguration, CohortEmailTriggerEvent,
+        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CohortInstructorAssignment, Enrollment,
+        CalendarSubscription, SchoolAuditEvent, SchoolSetting
+      ].each { |model| model.where(school_id: school.id).delete_all }
+      ActivityEvent.where(cohort_id: cohort_ids).delete_all
+      SchoolMembership.where(school_id: school.id).delete_all
+      Cohort.where(id: cohort_ids).delete_all
+      Curriculum.where(school_id: school.id).delete_all
+    end
+    DataDeletionRequest.where(user_id: @users.map(&:id)).delete_all
+    DataDeletionRequest.where(resolved_by_id: @users.map(&:id)).delete_all
+    delete_test_users(*@users)
+    @schools.each(&:delete)
+    if @created_csg
+      SchoolAuditEvent.where(school_id: @created_csg.id).delete_all
+      @created_csg.delete
+    end
+    NonTransactionalTestCleanup.clean_delivery_signals!
+  end
+
+  test "pending and processing keep a signer's mail sending and completion detaches them everywhere until a remap is approved" do
+    first = school("North")
+    second = school("West", signer: first.signer)
+    [ first, second ].each { |fixture| approve(fixture) }
+    occurrence = occurrence(first)
+    elsewhere = delivery(occurrence(second), learner(second, "west"))
+    sent = []
+
+    request = DataDeletionRequest.create!(user: first.signer)
+    delivery(occurrence, learner(first, "pending"))
+    dispatch(first, sent)
+    request.update!(status: :processing)
+    delivery(occurrence, learner(first, "processing"))
+    dispatch(first, sent)
+    assert_equal 2, sent.size, "Pending and processing leave the signer's approved mail going out"
+    assert sent.all? { |mail| mail.fetch("html").include?(first.signer.full_name) }
+    assert CohortEmailRoleAssignment.exists?(staff_user: first.signer)
+
+    later = delivery(occurrence, learner(first, "later"))
+    complete(request, operator: first.admin)
+
+    assert_empty CohortEmailRoleAssignment.where(staff_user: first.signer), "Completion detaches the mapping in every school"
+    assert SchoolMembership.exists?(school: second.school, user: first.signer), "The membership row can stay"
+    assert_not_named first.signer
+    [ [ later, first ], [ elsewhere, second ] ].each do |row, fixture|
+      assert_equal [ "review_required", "signer_needs_reassignment" ], row.reload.values_at(:state, :reason_code)
+      entry = send_log(fixture).find { |item| item.dig(:recipient, :email) == row.recipient_user.email }
+      assert_equal "Signer needs reassignment", entry.fetch(:reason_label)
+      assert_equal %w[signer_needs_reassignment signer_needs_reassignment],
+        CohortEmailAttentionItem.open.where(cohort: fixture.cohort).order(:id).pluck(:reason_code)
+    end
+    assert_equal unmapped_role_errors, timeline_errors(first), "The timeline matches a role nobody was mapped to"
+
+    dispatch(first, sent, transport: refusing_transport)
+    remap(first, first.backup)
+    approve(first)
+    dispatch(first, sent)
+    dispatch(first, sent)
+    assert_equal 3, sent.size, "Each unsent message goes out once"
+    assert_includes sent.last.fetch("html"), first.backup.full_name
+    assert_equal "accepted", later.reload.state
+    assert_empty CohortEmailAttentionItem.open.where(cohort: first.cohort)
+  end
+
+  test "revoking a signer in one school leaves their other school, quarantines changed attempts and lets committed calls settle" do
+    first = school("North")
+    second = school("West", signer: first.signer)
+    [ first, second ].each { |fixture| approve(fixture) }
+    occurrence = occurrence(first)
+    queued = delivery(occurrence, learner(first, "queued"))
+    retrying = delivery(occurrence, learner(first, "retrying"), **attempted("retryable_uncertain"), ever_ambiguous: true)
+    definite = delivery(occurrence, learner(first, "definite"), **attempted("planned"))
+    in_flight = in_flight(delivery(occurrence, learner(first, "in-flight")), first)
+    reclaimed = in_flight(delivery(occurrence, learner(first, "reclaimed")), first)
+    other = delivery(occurrence(second), learner(second, "west"))
+
+    as(first.admin, first) { |headers| delete "/api/v1/users/#{first.signer.id}", headers: }
+    assert_response :ok
+
+    assert_empty CohortEmailRoleAssignment.where(school: first.school)
+    assert_equal first.signer.id, CohortEmailRoleAssignment.find_by!(school: second.school).staff_user_id
+    assert_not_named first.signer, school: first.school
+    assert_includes CohortEmailScheduleRevision.active.find_by!(school: second.school).schedule_snapshot.to_json, first.signer.full_name
+    assert_equal [ "review_required", "signer_needs_reassignment" ], queued.reload.values_at(:state, :reason_code)
+    assert_equal [ "uncertain", "signer_needs_reassignment", nil ], retrying.reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal [ "failed", "signer_needs_reassignment", nil ], definite.reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal [ "authorized", "reapproval_required" ], in_flight.attempt.reload.values_at(:state, :reason_code)
+    codes = CohortEmailAttentionItem.open.where(cohort: first.cohort).pluck(:dedupe_key, :reason_code).to_h
+    assert_equal "required_mail_uncertain", codes.fetch("required_mail_uncertain:delivery:#{retrying.id}")
+    assert_equal "required_mail_failed", codes.fetch("required_mail_failed:delivery:#{definite.id}")
+    assert_equal "signer_needs_reassignment", codes.fetch("signer_needs_reassignment:delivery:#{queued.id}")
+
+    # The committed call settles. A reclaim after its lease ends never replays.
+    assert CohortEmails::Settlement.new(clock: -> { NOW }).call(in_flight.attempt, in_flight.response)
+    assert_equal "accepted", in_flight.attempt.reload.state
+    reclaimed.attempt.update_columns(attempt_lease_expires_at: NOW - 1.minute)
+    assert_nil attempt(reclaimed.attempt, transport: refusing_transport)
+    assert_equal "uncertain", reclaimed.attempt.reload.state
+
+    sent = []
+    dispatch(first, sent, transport: refusing_transport)
+    dispatch(second, sent)
+    assert_equal [ other.recipient_user.email ], sent.pluck("to")
+    assert_includes sent.sole.fetch("html"), first.signer.full_name, "The other school keeps its signer"
+  end
+
+  test "demotion and assignment loss detach only lost mappings and an approver's demotion withdraws their approval" do
+    fixture = school("North", signer_role: :instructor)
+    approve(fixture)
+    occurrence = occurrence(fixture)
+    row = delivery(occurrence, learner(fixture, "learner"))
+
+    as(fixture.admin, fixture) { |headers| delete "/api/v1/cohorts/#{fixture.cohort.id}/instructor_assignments/#{fixture.signer.id}", headers: }
+    assert_response :no_content
+    assert_empty CohortEmailRoleAssignment.where(cohort: fixture.cohort)
+    assert_equal "review_required", row.reload.state
+    assert_includes occurrence.reload.message_snapshot.to_json, fixture.signer.full_name, "Assignment loss keeps sent copy"
+
+    remap(fixture, fixture.backup)
+    approve(fixture)
+    assert_equal "planned", row.reload.state
+    as(fixture.admin, fixture) { |headers| patch "/api/v1/users/#{fixture.backup.id}", headers:, params: { role: "instructor" }, as: :json }
+    assert_response :ok
+    assert_empty CohortEmailRoleAssignment.where(cohort: fixture.cohort), "An unassigned instructor cannot sign"
+    assert_equal [ "review_required", "signer_needs_reassignment" ], row.reload.values_at(:state, :reason_code)
+
+    # Gaining authority changes nothing.
+    statements = capture_sql do
+      as(fixture.admin, fixture) { |headers| patch "/api/v1/users/#{fixture.backup.id}", headers:, params: { role: "admin" }, as: :json }
+    end
+    assert_response :ok
+    assert_empty statements.grep(EMAIL_WRITE)
+    remap(fixture, fixture.backup)
+    approve(fixture, actor: fixture.backup)
+    revision = CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort)
+
+    # The approver loses admin: their approval no longer authorizes the schedule.
+    as(fixture.admin, fixture) { |headers| patch "/api/v1/users/#{fixture.backup.id}", headers:, params: { role: "instructor" }, as: :json }
+    assert_response :ok
+    assert revision.reload.superseded_at
+    assert_equal [ "review_required", "signer_needs_reassignment" ], row.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:cohort")
+    sent = []
+    dispatch(fixture, sent, transport: refusing_transport)
+
+    remap(fixture, fixture.admin)
+    approve(fixture)
+    dispatch(fixture, sent)
+    dispatch(fixture, sent)
+    assert_equal 1, sent.size
+    assert_equal "accepted", row.reload.state
+    assert_includes sent.sole.fetch("html"), fixture.admin.full_name
+  end
+
+  test "a former admin no longer sees the alerts and the removed signer cannot authorize" do
+    fixture = school("North")
+    approve(fixture, actor: fixture.backup)
+    row = delivery(occurrence(fixture), learner(fixture, "learner"))
+    stale = CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort)
+    as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+    CohortEmails::AttentionManager.new(fixture.school, clock: -> { NOW }).call
+    visible = ->(user) { Notification.visible_to(user, context: SchoolContext.from_membership(SchoolMembership.find_by!(school: fixture.school, user:))) }
+    assert visible.call(fixture.backup).exists?(notifiable_type: "CohortEmailAttentionItem")
+    assert Notification.exists?(user: fixture.admin, notifiable_type: "CohortEmailAttentionItem")
+
+    as(fixture.backup, fixture) { |headers| patch "/api/v1/users/#{fixture.admin.id}", headers:, params: { role: "instructor" }, as: :json }
+    assert_response :ok
+    refute visible.call(fixture.admin).exists?(notifiable_type: "CohortEmailAttentionItem")
+
+    # Neither the unchanged approval nor the removed signer's identity can authorize a send.
+    assert_nil stale.reload.superseded_at
+    row.update_columns(state: "planned", reason_code: nil)
+    assert_nil attempt(row, transport: refusing_transport, signer_ids: { "program_lead" => fixture.signer.id })
+    assert_nil attempt(row, transport: refusing_transport)
+    assert_equal "planned", row.reload.state
+  end
+
+  test "with cohort email off everywhere, losing authority and deletion behave as before and write nothing" do
+    fixture = school("North", signer_role: :instructor)
+    staff = person("staff", fixture.school, :admin)
+    CohortEmailRoleAssignment.where(school_id: fixture.school.id).delete_all
+    SchoolSetting.where(school_id: @schools.map(&:id)).update_all(features: { "cohort_emails" => false })
+    context = SchoolContext.from_membership(SchoolMembership.find_by!(school: fixture.school, user: fixture.admin))
+
+    operations = {
+      assignment: -> { as(fixture.admin, fixture) { |headers| delete "/api/v1/cohorts/#{fixture.cohort.id}/instructor_assignments/#{fixture.signer.id}", headers: } },
+      demotion: -> { SchoolDirectory.new(context).update(staff.id, role: "instructor") },
+      revocation: -> { SchoolDirectory.new(context).revoke(staff.id) },
+      deletion: -> { complete(DataDeletionRequest.create!(user: staff).tap { |request| request.update!(status: :processing) }, operator: fixture.admin) }
+    }
+    operations.each do |name, operation|
+      statements = capture_sql { operation.call }
+      assert_empty statements.grep(EMAIL_WRITE), name
+      assert_empty statements.grep(/FROM "cohorts".* FOR /), name
+      assert_equal 1, statements.grep(EMAIL_TABLE).size, "#{name}: only the reference probe reads cohort email tables"
+    end
+    assert_empty CohortInstructorAssignment.where(cohort: fixture.cohort, user: fixture.signer)
+    assert_equal "revoked", SchoolMembership.find_by!(school: fixture.school, user: staff).state
+  end
+
+  test "revocation takes the school, user, membership and then cohort email locks in ascending order" do
+    fixture = school("North")
+    approve(fixture)
+    delivery(occurrence(fixture), learner(fixture, "learner"))
+    context = SchoolContext.from_membership(SchoolMembership.find_by!(school: fixture.school, user: fixture.admin))
+
+    statements = capture_sql { SchoolDirectory.new(context).revoke(fixture.signer.id) }
+
+    order = [
+      /\ASELECT "schools"\.\* FROM "schools" WHERE "schools"\."id" = \? LIMIT \? FOR NO KEY UPDATE\z/,
+      /\ASELECT "users"\.\* FROM "users" WHERE "users"\."id" = \? LIMIT \? FOR UPDATE\z/,
+      /\ASELECT "school_memberships"\.\* FROM "school_memberships" WHERE "school_memberships"\."id" = \? LIMIT \? FOR UPDATE\z/,
+      /\ASELECT 'named', cohort_id FROM cohort_email_role_assignments/,
+      /\ASELECT "cohorts"\.\* FROM "cohorts" WHERE "cohorts"\."id" = \? ORDER BY "cohorts"\."id" ASC FOR NO KEY UPDATE\z/,
+      /FROM "cohort_email_role_assignments" .*FOR UPDATE\z/,
+      /FROM "cohort_email_schedule_revisions" .*FOR NO KEY UPDATE\z/,
+      /FROM "cohort_email_occurrences" .*FOR NO KEY UPDATE\z/,
+      /FROM "cohort_email_recipient_deliveries" .*FOR NO KEY UPDATE\z/,
+      /\AINSERT INTO "cohort_email_attention_items"/
+    ].map { |pattern| statements.index { |sql| sql.match?(pattern) } }
+    assert order.all?, statements.grep(/FOR |cohort_id FROM|INSERT/).inspect
+    assert_equal order.sort, order
+  end
+
+  def test_h1_disable_b1_shift_signer_revoke_and_reapprove_race_tx_auth
+    blockers = {
+      school_disable: ->(fixture) {
+        School.lock("FOR NO KEY UPDATE").find(fixture.school.id)
+        setting = SchoolSetting.lock("FOR NO KEY UPDATE").find_by!(school_id: fixture.school.id)
+        setting.update!(features: { "cohort_emails" => false })
+        CohortEmails::SchoolDisableHandler.after_settings_write!(setting, actor: fixture.admin)
+      },
+      # The review B1's date observer applies to occurrences a shifted date affects.
+      b1_shift: ->(fixture) {
+        School.lock("FOR NO KEY UPDATE").find(fixture.school.id)
+        CohortEmails::CohortLifecycleHandler.new(Cohort.lock("FOR NO KEY UPDATE").find(fixture.cohort.id)).review! { true }
+      },
+      signer_revoke: ->(fixture) { SchoolDirectory.new(admin_context(fixture)).revoke(fixture.signer.id) },
+      signer_demotion: ->(fixture) { SchoolDirectory.new(admin_context(fixture)).update(fixture.signer.id, role: "student") },
+      assignment_loss: ->(fixture) {
+        # The instructor assignments controller's removal, in its lock order.
+        School.lock("FOR NO KEY UPDATE").find(fixture.school.id)
+        User.lock("FOR NO KEY UPDATE").find(fixture.signer.id)
+        CohortInstructorAssignment.lock.find_by!(cohort: fixture.cohort, user: fixture.signer).destroy!
+        CohortEmails::DeletionHandler.revoke_authority!(fixture.signer.id, school_id: fixture.school.id, cohort_id: fixture.cohort.id)
+      },
+      signer_deletion: ->(fixture) { complete(processing_request(fixture.signer), operator: fixture.admin) },
+      approver_demotion: ->(fixture) { SchoolDirectory.new(admin_context(fixture, fixture.backup)).update(fixture.admin.id, role: "instructor") },
+      # Approval rereads the timeline if authorization changed it while waiting.
+      reapprove: lambda do |fixture|
+        approve(fixture)
+      rescue CohortEmails::ScheduleApprover::Conflict
+        approve(fixture)
+      end
+    }
+    blockers.each do |name, blocker|
+      %i[blocker_first authorization_first].each do |order|
+        label = "#{name} #{order}"
+        fixture = school("Race#{@schools.size}", signer_role: name == :assignment_loss ? :instructor : :admin)
+        approve(fixture)
+        row = delivery(occurrence(fixture), learner(fixture, "learner"))
+        prepare_blocker(name, fixture)
+        signer_ids = { "program_lead" => CohortEmailRoleAssignment.find_by!(cohort: fixture.cohort).staff_user_id }
+        sent = Queue.new
+        transport = accepting_transport(sent)
+
+        if order == :blocker_first
+          worker = nil
+          race_transaction do
+            blocker.call(fixture)
+            worker = in_thread { attempt(row, transport:, signer_ids:) }
+            wait_until_blocked_or_done(worker)
+            assert worker.alive?, "#{label}: authorization waits for the blocking change"
+          end
+          result = Timeout.timeout(20) { worker.value }
+          if name == :reapprove
+            assert result, "#{label}: the new approval sends"
+            CohortEmails::Settlement.new(clock: -> { NOW }).call(result.attempt, result.response)
+            assert_equal 1, sent.size, label
+          else
+            assert_nil result, label
+            assert_equal 0, sent.size, "#{label}: nothing crosses into HTTP after the block commits"
+            refute_equal "authorized", row.reload.state, label
+          end
+        else
+          locked, release = Queue.new, Queue.new
+          worker = in_thread do
+            attempt(row, transport:, signer_ids:) do
+              locked << true
+              release.pop
+              true
+            end
+          end
+          Timeout.timeout(20) { locked.pop }
+          writer = in_thread { race_transaction { blocker.call(fixture) } }
+          wait_until_blocked_or_done(writer)
+          assert writer.alive?, "#{label}: the change waits for authorization"
+          release << true
+          result = Timeout.timeout(20) { worker.value }
+          Timeout.timeout(20) { writer.value }
+          assert result, label
+          assert_equal "authorized", row.reload.state, "#{label}: the committed call is left to settle"
+          CohortEmails::Settlement.new(clock: -> { NOW }).call(result.attempt, result.response)
+          assert_equal "accepted", row.reload.state, label
+          assert_equal 1, sent.size, label
+        end
+        assert_nil attempt(row, transport: refusing_transport, signer_ids:), "#{label}: no second send"
+      end
+    end
+  end
+
+  private
+
+  def school(name, signer: nil, signer_role: :admin)
+    school = School.create!(name: "#{name} School", slug: "#{@prefix}-#{@schools.size}", time_zone: "UTC")
+    @schools << school
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @schools.map(&:slug).join(",")
+    SchoolSetting.create!(school_id: school.id, features: { "cohort_emails" => true }, cohort_email_reply_to: "help@example.test")
+    curriculum = Curriculum.create!(school_id: school.id, name: "#{name} curriculum")
+    cohort = Cohort.create!(school_id: school.id, curriculum:, name: "#{name} cohort", start_date: START, end_date: START + 7, status: :active)
+    admin = person("#{name}-admin", school, :admin)
+    backup = person("#{name}-backup", school, :admin)
+    signer ||= person("#{name}-signer", nil, nil)
+    school.school_memberships.create!(user: signer, role: signer_role, state: :active)
+    CohortInstructorAssignment.create!(cohort:, user: signer) if signer_role == :instructor
+    template = CohortEmailTemplateVersion.create!(school:, template_key: "welcome", version: 1, name: "Welcome",
+      subject: "Welcome {first_name}", body: "See you in class.", rules: RULES)
+    CohortEmailConfiguration.create!(school:, cohort:,
+      phase_bindings: { "live" => { "label" => "Live class", "start_anchor" => { "kind" => "cohort_start" },
+        "end_anchor" => { "kind" => "cohort_end" } } },
+      send_window_override: { "weekdays" => WINDOW.fetch("weekdays"), "start_minute" => 540, "end_minute" => 720 },
+      sequence_overrides: { "mode" => "custom", "omitted_keys" => [], "entries" => [
+        { "key" => "welcome", "template_key" => "welcome", "template_version_id" => template.id, "variant_overrides" => {} }
+      ] })
+    CohortEmailRoleAssignment.create!(school:, cohort:, role_key: "program_lead", staff_user: signer)
+    Fixture.new(school:, cohort:, admin:, backup:, signer:)
+  end
+
+  def person(name, school, role)
+    identity = "#{@prefix}-#{name.parameterize}"
+    first, last = name.split("-", 2).map(&:capitalize)
+    user = User.create!(clerk_id: identity, email: "#{identity}@example.test", role: :student, first_name: first, last_name: last)
+    @users << user
+    school.school_memberships.create!(user:, role:, state: :active) if school
+    user
+  end
+
+  def learner(fixture, name)
+    person("#{fixture.school.name.split.first}-#{name}", fixture.school, :student).tap do |user|
+      Enrollment.create!(school_id: fixture.school.id, cohort: fixture.cohort, user:, status: :active)
+    end
+  end
+
+  def admin_context(fixture, user = fixture.admin)
+    SchoolContext.from_membership(SchoolMembership.find_by!(school: fixture.school, user:))
+  end
+
+  def as(user, fixture)
+    ClerkAuth.stub(:verify, { "sub" => user.clerk_id, "email" => user.email }) do
+      yield({ "Authorization" => "Bearer test_token", "X-School-Slug" => fixture.school.slug })
+    end
+  end
+
+  # The admin's own approval, from the timeline they reviewed.
+  def approve(fixture, actor: fixture.admin)
+    context = admin_context(fixture, actor)
+    setting = SchoolSetting.find_by!(school_id: fixture.school.id)
+    timeline = CohortEmails::TimelineBuilder.new(Cohort.find(fixture.cohort.id), school: fixture.school, setting:, context:, admin: true)
+    CohortEmails::ScheduleApprover.new(fixture.cohort.id, actor:, context:)
+      .approve!(fingerprint: timeline.fingerprint, activation_version: setting.cohort_email_activation_version, acknowledge: true)
+  end
+
+  def remap(fixture, user)
+    revision = as(fixture.admin, fixture) do |headers|
+      get "/api/v1/cohorts/#{fixture.cohort.id}/email_role_assignments", headers: headers
+      assert_response :ok, response.body
+      response.parsed_body.fetch("revision")
+    end
+    as(fixture.admin, fixture) do |headers|
+      patch "/api/v1/cohorts/#{fixture.cohort.id}/email_role_assignments", headers:, as: :json,
+        params: { revision:, assignments: { program_lead: { staff_user_id: user.id } } }
+    end
+    assert_response :ok
+  end
+
+  def timeline_errors(fixture)
+    as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_timeline", headers: }
+    assert_response :ok
+    response.parsed_body.fetch("validation_errors").map { |error| error.slice("code", "message") }
+  end
+
+  # The same cohort setup with the role never mapped.
+  def unmapped_role_errors
+    fixture = school("Unmapped")
+    CohortEmailRoleAssignment.where(cohort: fixture.cohort).delete_all
+    timeline_errors(fixture)
+  end
+
+  def send_log(fixture)
+    CohortEmails::SendLogQuery.new(fixture.cohort).call.fetch(:deliveries)
+  end
+
+  def occurrence(fixture)
+    revision = CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort)
+    entry = revision.schedule_snapshot.fetch("entries").sole
+    CohortEmailOccurrence.create!(school: fixture.school, cohort: fixture.cohort, schedule_revision: revision,
+      template_version_id: entry.fetch("template_version_id"), template_key: "welcome", sequence_entry_key: "welcome",
+      occurrence_key: "entry:welcome", source_kind: "fixed_schedule", source_key: "welcome",
+      activation_version: revision.activation_version, state: "active", anchor_date: START, message_snapshot: entry,
+      scheduled_at: Time.utc(2027, 3, 15, 9), expires_at: Time.utc(2027, 3, 23),
+      initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: NOW, staff_fanout_completed_at: NOW)
+  end
+
+  def delivery(occurrence, user, **attributes)
+    CohortEmailRecipientDelivery.create!({ school_id: occurrence.school_id, occurrence:, recipient_user: user,
+      recipient_key: "k1:#{SecureRandom.hex(32)}", state: "planned", next_eligible_at: Time.utc(2027, 3, 15, 9),
+      resolved_cutoff_at: occurrence.expires_at, dispatch_timing: TIMING }.merge(attributes))
+  end
+
+  def attempted(state)
+    { state:, variant_key: "default", attempt_token: SecureRandom.uuid, attempt_number: 1, first_attempted_at: NOW - 1.hour,
+      replay_deadline_at: NOW + 22.hours, replay_body: JSON.generate(to: "replay@example.test", html: "Old signer"),
+      attempt_approval_digest: "d" * 64, attempt_required_logistics: true, next_eligible_at: NOW }
+  end
+
+  def processing_request(user)
+    DataDeletionRequest.create!(user:).tap { |request| request.update!(status: :processing) }
+  end
+
+  def complete(request, operator:)
+    DataDeletionRequest.find(request.id).update!(status: :completed, resolved_by: operator, resolved_at: Time.current,
+      retention_note: "Synthetic deletion completed")
+  end
+
+  def dispatch(fixture, sent, transport: accepting_transport(sent))
+    CohortEmails::Dispatcher.new(transport:, clock: -> { NOW }, monotonic: -> { @elapsed },
+      sleeper: ->(seconds) { @elapsed += seconds }).call(school_id: fixture.school.id)
+  end
+
+  def body_for(row) = JSON.generate(to: row.recipient_user.email, subject: "Synthetic notice")
+
+  def attempt(row, transport:, signer_ids: {}, &authorize)
+    authorize ||= proc { true }
+    candidate = CohortEmailRecipientDelivery.includes(:occurrence).find(row.id)
+    CohortEmails::DeliveryAttempt.new(transport:, clock: -> { NOW })
+      .call(candidate, body: body_for(row), signer_ids:, approved_signer_ids: signer_ids.values, &authorize)
+  end
+
+  # Leaves the delivery authorized with the provider's answer in hand, as a worker holds it before settling.
+  def in_flight(row, fixture)
+    pending = Object.new.tap { |stub| stub.define_singleton_method(:post!) { |*, **| :pending } }
+    result = attempt(row, transport: pending, signer_ids: { "program_lead" => fixture.signer.id })
+    assert_equal "authorized", row.reload.state
+    result.with(response: CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id: "late-#{row.id}"), headers: ""))
+  end
+
+  def accepting_transport(sent)
+    Object.new.tap do |stub|
+      stub.define_singleton_method(:post!) do |attempt, **|
+        CohortEmails::Transport.require_committed_transaction!
+        sent << JSON.parse(attempt.replay_body)
+        CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id: "sent-#{attempt.id}-#{attempt.attempt_number}"), headers: "")
+      end
+    end
+  end
+
+  def refusing_transport
+    Object.new.tap { |stub| stub.define_singleton_method(:post!) { |*, **| raise "No provider call is expected" } }
+  end
+
+  # The signer whose deletion or revocation completed is gone from stored copy.
+  def assert_not_named(user, school: nil)
+    scope = ->(model) { school ? model.where(school_id: school.id) : model.all }
+    copies = scope.call(CohortEmailScheduleRevision).pluck(:schedule_snapshot) + scope.call(CohortEmailOccurrence).pluck(:message_snapshot)
+    refute_empty copies
+    copies.each do |copy|
+      refute_includes copy.to_json, user.full_name
+      refute_includes copy.to_json, %("staff_user_id":#{user.id})
+    end
+  end
+
+  def prepare_blocker(name, fixture)
+    case name
+    when :reapprove
+      # A material change the admin approves while dispatch authorizes.
+      CohortEmailConfiguration.find_by!(cohort: fixture.cohort)
+        .update!(send_window_override: { "weekdays" => WINDOW.fetch("weekdays"), "start_minute" => 540, "end_minute" => 660 })
+    when :approver_demotion
+      nil
+    end
+  end
+
+  def race_transaction(&)
+    ApplicationRecord.transaction do
+      ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '#{RACE_LOCK_TIMEOUT}'")
+      yield
+    end
+  end
+
+  def capture_sql
+    queries = []
+    callback = lambda do |*, event|
+      queries << self.class.binds(event.fetch(:sql).gsub(/\s+/, " ").strip) unless event[:name] == "SCHEMA" || event[:cached]
+    end
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }
+    queries
+  end
+end

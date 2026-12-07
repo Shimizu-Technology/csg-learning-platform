@@ -100,6 +100,7 @@ class SchoolDirectory
         if losing_calendar_scope || membership.observer? || membership.student?
           CalendarSubscription.revoke_for_school!(user_id: membership.user_id, school_id: membership.school_id)
         end
+        CohortEmails::DeletionHandler.revoke_authority!(membership.user_id, school_id: membership.school_id)
       end
     end
   end
@@ -114,6 +115,7 @@ class SchoolDirectory
         membership.update!(state: :revoked, updated_at: next_revision(membership), invitation_dispatch: nil)
       end
       CalendarSubscription.revoke_for_school!(user_id: membership.user_id, school_id: membership.school_id)
+      CohortEmails::DeletionHandler.revoke_authority!(membership.user_id, school_id: membership.school_id, scrub: true)
     end
   end
 

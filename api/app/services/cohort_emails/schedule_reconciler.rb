@@ -414,7 +414,8 @@ module CohortEmails
       occurrence_ids = @resolutions.keys.map(&:first).uniq
       scope = CohortEmailAttentionItem.open.where(school_id: @cohort.school_id, cohort_id: @cohort.id,
         reason_code: %w[reapproval_required signer_needs_reassignment])
-      cohort_review = scope.where(reason_code: "reapproval_required", occurrence_id: nil, recipient_delivery_id: nil)
+      # Cohort-wide reviews, including a signer or approver who lost authority.
+      cohort_review = scope.where(occurrence_id: nil, recipient_delivery_id: nil)
       # A scrubbed or excluded recipient can have a review even if their occurrence was unchanged.
       deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id)
       excluded_users = DataDeletionRequest.excluding_from_grade_exports.select(:user_id)

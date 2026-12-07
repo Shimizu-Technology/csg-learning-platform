@@ -173,12 +173,13 @@ class CohortEmailRoleAssignmentsTest < ActionDispatch::IntegrationTest
 
     show(user: person("Other Admin", @school, :admin))
     assert_response :ok
-    %w[mentor program_lead].each do |key|
-      assert_equal "unavailable_signer", role(key).dig("issue", "code")
-      assert_nil role(key).fetch("signature")
-    end
+    # Completion detaches the mapping. A membership changed outside the
+    # directory keeps its row, which still resolves as unavailable.
+    assert_equal "unmapped_signer", role("mentor").dig("issue", "code")
+    assert_equal "unavailable_signer", role("program_lead").dig("issue", "code")
+    %w[mentor program_lead].each { |key| assert_nil role(key).fetch("signature") }
     assert_empty response.parsed_body.fetch("staff").pluck("id") & [ @teacher.id, @admin.id ]
-    assert_equal 2, CohortEmailRoleAssignment.count
+    assert_equal [ @admin.id ], CohortEmailRoleAssignment.pluck(:staff_user_id)
   end
 
   test "an unavailable signer or invalid role refuses the entire update" do
