@@ -483,6 +483,23 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal [ 0, 0, 0, 0 ], [ StudyHelperTurn.count, StudyHelperThread.count, StudyHelperMessage.count, StudyHelperDisclosureAck.count ]
   end
 
+  test "a send paused after its disclosure check is refused when a purge deleted the acknowledgement, even if a new one exists" do
+    accept_disclosure!
+    original = StudyHelperDisclosureAck.method(:acknowledgement_id)
+    purge_while_paused = lambda do |**args|
+      found = original.call(**args)
+      StudyHelper::Purger.purge_user_content(school_id: @school.id, user_id: @learner.id)
+      StudyHelperDisclosureAck.acknowledge!(school_id: @school.id, user_id: @learner.id)
+      found
+    end
+    StudyHelperDisclosureAck.stub(:acknowledgement_id, purge_while_paused) { send_turn("Why is my total wrong?", expect: :conflict) }
+
+    assert_equal "disclosure_required", response.parsed_body.fetch("code")
+    assert_equal [ 0, 0, 0, 0 ], [ StudyHelperTurn.count, StudyHelperThread.count, StudyHelperMessage.count, AiDispatchClaim.count ]
+    assert_empty @client.requests
+    assert_equal 1, StudyHelperDisclosureAck.count, "only the acknowledgement made after the purge remains"
+  end
+
   test "admission locks the school row FOR SHARE before inserting the turn, ahead of the recorder's cohort, block and turn locks" do
     accept_disclosure!
     statements = []

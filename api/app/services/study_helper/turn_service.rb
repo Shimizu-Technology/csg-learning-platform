@@ -53,6 +53,10 @@ module StudyHelper
       @subject = Availability::Subject.new(user: user, context: context, cohort: cohort, block: block)
     end
 
+    # Raised inside admission when the acceptance the send checked is gone (an
+    # operator purge deleted it while the send waited for the school lock).
+    class DisclosureGone < StandardError; end
+
     def call
       return refuse("invalid_request", :unprocessable_entity) unless valid_request?
       return refuse("message_too_long", :unprocessable_entity) if @message.length > MESSAGE_MAX
@@ -68,6 +72,8 @@ module StudyHelper
       run(turn)
     rescue Availability::Unavailable
       refuse("unavailable", :forbidden)
+    rescue DisclosureGone
+      refuse("disclosure_required", :conflict)
     end
 
     private
@@ -76,8 +82,10 @@ module StudyHelper
       @client_request_id.match?(/\A[A-Za-z0-9_-]{1,#{StudyHelperTurn::CLIENT_REQUEST_ID_MAX}}\z/) && @message.strip.present?
     end
 
+    # Keeps the id of the acceptance it found, for admission to recheck.
     def disclosed?
-      StudyHelperDisclosureAck.acknowledged?(school_id: @context.school_id, user_id: @user.id)
+      @ack_id = StudyHelperDisclosureAck.acknowledgement_id(school_id: @context.school_id, user_id: @user.id)
+      @ack_id.present?
     end
 
     # A thread the learner can see, on this cohort and block.
@@ -105,6 +113,11 @@ module StudyHelper
         # (Purger), so a send is admitted either before the purge selects the
         # learner's turns, and is deleted with them, or after it commits.
         School.lock("FOR SHARE").find(@context.school_id)
+        # The acceptance this send checked must still be there. A purge that
+        # committed while the send waited deleted it, and a new acceptance
+        # made since is not the one this send was allowed on.
+        raise DisclosureGone unless StudyHelperDisclosureAck.exists?(id: @ack_id, school_id: @context.school_id, user_id: @user.id)
+
         expired_ids = StudyHelperTurn.where(school_id: @context.school_id, user_id: @user.id, status: StudyHelperTurn::ACTIVE_STATUSES)
           .where(deadline_at: ..@now).lock.pluck(:id, :envelope_id)
         StudyHelperTurn.where(id: expired_ids.map(&:first)).update_all(status: "interrupted", completed_at: @now, updated_at: @now) if expired_ids.any?
