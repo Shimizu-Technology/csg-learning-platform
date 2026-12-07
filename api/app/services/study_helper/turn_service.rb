@@ -173,7 +173,7 @@ module StudyHelper
     end
 
     def respond(turn, outcome)
-      return unless turn.reload.live?
+      return outcome.end_as("interrupted") unless turn.reload.live?
 
       reservation = TurnEnvelope.reserve!(
         turn_id: turn.envelope_id, school: school, learner: @user, cohort: @cohort,

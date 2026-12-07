@@ -610,3 +610,19 @@ learner, instructor, admin, dual-school and observer personas linked to developm
 users (email and password; one password per run, kept in the ignored 0600 state file). The Expo app points at it through `EXPO_PUBLIC_*` values only. `down` stops the API
 and drops the database. Use `--offline-clerk` for headless checks without Clerk keys. See
 [docs/qa/native-signed-in-fixture.md](../../docs/qa/native-signed-in-fixture.md).
+
+### Study helper panel (p1.13)
+
+Start the harness with CSG active and the scripted provider, then open the
+hint helper on one exercise for the program student:
+
+```sh
+ACTIVE_SCHOOL_SLUGS=csg QA_STUDY_HELPER_SCRIPTED=1 scripts/qa/run start
+# From api/, with the owned database startup printed:
+ACTIVE_SCHOOL_SLUGS=csg DATABASE_URL=postgresql://localhost/<owned csg_qa_ database> bundle exec ruby ../scripts/qa/study-helper-fixtures.rb
+```
+
+It prints the lesson link (persona 3). Turns answer from
+`StudyHelperScriptedClient` after a short pause, so "Thinking…" is visible; a
+message containing `[timeout]` or `[error]` scripts that provider failure.
+Nothing is sent to a provider and no key is needed.
