@@ -61,7 +61,8 @@ export function EmailTemplateLibrary() {
     setLibrary(current => current && ({
       ...current, templates: [...current.templates.filter(item => item.template_key !== version.template_key), version],
     }))
-    setEditor(current => current?.id === sessionId ? { ...current, version } : current)
+    // A saved starter is now that version, so editing it from the list keeps this session.
+    setEditor(current => current?.id === sessionId ? { id: current.id, version } : current)
     setStatus(`${version.name} saved as version ${version.version}.`)
   }
 

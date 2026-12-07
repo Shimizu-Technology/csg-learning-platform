@@ -322,6 +322,23 @@ module CohortEmails
       assert_equal [ healthy.recipient_user.email ], @sent.map { |mail| mail.fetch("to") }
     end
 
+    test "a database error in the batched read ends the pass and releases its claims without per-learner reads" do
+      occurrence = follow_up
+      deliveries = (1..3).map { |index| plan(occurrence, index).first }
+      reads = 0
+      failing = ->(*, **) { reads += 1; raise ActiveRecord::StatementInvalid, "synthetic connection loss" }
+
+      LearnerProgress.stub(:for_all, failing) do
+        assert_raises(ActiveRecord::StatementInvalid) { run_pass }
+      end
+      assert_equal 1, reads, "The pass stops at the batched read"
+      deliveries.each do |delivery|
+        assert_equal [ "planned", nil, nil ], delivery.reload.values_at(:state, :queue_lease_token, :first_attempted_at)
+      end
+      assert_empty @sent
+      assert_equal 3, run_pass.size
+    end
+
     test "with cohort email off, a due follow-up stays unsent and the tick writes no cohort email rows" do
       delivery, membership = plan(follow_up, 1)
       record_work(delivery)

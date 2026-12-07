@@ -823,6 +823,28 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal current.approval_seq, current.epoch_first_approval_seq
   end
 
+  test "approval and adoption wait for send history storage before the approver runs" do
+    review = read
+    newer = version(number: 2)
+    [ CohortEmailOccurrence, CohortEmailRecipientDelivery ].each do |model|
+      model.stub(:table_exists?, false) do
+        CohortEmails::ScheduleApprover.stub(:new, ->(*) { flunk "The approver must not run without #{model.table_name}" }) do
+          assert_no_difference [ "CohortEmailScheduleRevision.count", "CohortEmailOccurrence.count" ] do
+            approve(review)
+            assert_response :service_unavailable
+            assert_equal "school_settings_unavailable", payload.fetch("code")
+            adopt(review, id: newer.id)
+            assert_response :service_unavailable
+          end
+        end
+      end
+    end
+    assert_equal @template.id, @configuration.reload.sequence_overrides.fetch("entries").sole.fetch("template_version_id")
+
+    approve(read)
+    assert_response :ok
+  end
+
   test "phase labels and unrelated library changes retain approval while material edits need review" do
     approve(read)
     assert_response :ok

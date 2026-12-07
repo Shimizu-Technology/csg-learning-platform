@@ -96,7 +96,10 @@ module Api
           CohortEmailRoleAssignment ].all?(&:table_exists?) &&
           SchoolSetting.column_names.include?("cohort_email_activation_version") &&
           SchoolMembership.column_names.include?("optional_cohort_email_enabled") &&
-          (action_name != "confirm_manual" || CohortEmailOccurrence.table_exists?)
+          (action_name != "confirm_manual" || CohortEmailOccurrence.table_exists?) &&
+          # Approval reconciles send history, so it waits until that storage exists.
+          (%w[approve adopt_template].exclude?(action_name) ||
+            [ CohortEmailOccurrence, CohortEmailRecipientDelivery ].all?(&:table_exists?))
 
         render json: { error: "The email timeline is unavailable", code: "school_settings_unavailable" },
           status: :service_unavailable

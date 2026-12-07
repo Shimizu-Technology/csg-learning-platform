@@ -47,6 +47,7 @@ module CohortEmails
       # The caller holds the cohort and revision fences. Lock all occurrences
       # before taking any delivery lock, then reconcile attention last.
       occurrences = occurrence_scope.order(:id).lock(LOCK).includes(:schedule_revision).to_a
+      @progress_held = progress_holds(occurrences)
       trigger_ids = occurrences.to_h { |occurrence| [ occurrence.id, trigger_event_id(occurrence) ] }
       events = CohortEmailTriggerEvent.where(school_id: @cohort.school_id, cohort_id: @cohort.id, id: trigger_ids.values.compact).index_by(&:id)
       plans = occurrences.filter_map do |occurrence|
@@ -99,6 +100,8 @@ module CohortEmails
       changed = prior&.fetch("material_digest", nil) != entry["material_digest"]
       unless changed || reopening
         occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
+        return plan.merge(progress_retry: true) if occurrence.state != "completed" && @progress_held.include?(occurrence.id)
+
         return
       end
 
@@ -203,6 +206,7 @@ module CohortEmails
     end
 
     def reconcile_delivery(delivery, plan)
+      return retry_progress_hold(delivery, plan) if plan[:progress_retry]
       if self.class.attempted?(delivery)
         reconcile_attempt(delivery, plan) if PENDING_DELIVERIES.include?(delivery.state)
         return
@@ -226,6 +230,23 @@ module CohortEmails
       end
       delivery.assign_attributes(attributes)
       delivery.save! if delivery.changed?
+      update_delivery_attention(delivery, plan)
+    end
+
+    # Occurrences whose unchanged entry holds a learner because their progress
+    # could not be read. Reapproval tries that learner again.
+    def progress_holds(occurrences)
+      CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: occurrences.map(&:id), scrubbed: false,
+        state: "review_required", reason_code: "progress_unavailable", first_attempted_at: nil)
+        .distinct.pluck(:occurrence_id).to_set
+    end
+
+    # An unchanged entry keeps its other deliveries and fan-out as they are.
+    def retry_progress_hold(delivery, plan)
+      return unless delivery.state == "review_required" && delivery.reason_code == "progress_unavailable" &&
+        !self.class.attempted?(delivery) && (delivery.resolved_cutoff_at.nil? || delivery.resolved_cutoff_at > @now)
+
+      delivery.update!(state: "planned", reason_code: nil, queue_lease_token: nil, queue_lease_expires_at: nil, replay_body: nil)
       update_delivery_attention(delivery, plan)
     end
 

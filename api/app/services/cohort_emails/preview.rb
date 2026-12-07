@@ -312,7 +312,7 @@ module CohortEmails
       return @cohort.start_date unless @rules.dig("trigger", "kind") == "personal_start"
       return @cohort.start_date || LearningCalendar.today(at: @now, school_id: @school.id) unless @recipient
 
-      enrollment = @recipient.enrollment
+      enrollment = @dispatch_user ? current_enrollment : @recipient.enrollment
       enrollment.personal_start_on(@cohort) || personal_start_event_date
     end
 

@@ -127,6 +127,43 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     assert_includes @sent_payloads.sole.fetch("html"), "Started on March 10, 2027"
   end
 
+  test "a progress follow-up renders the personal start from the current enrollment and its retry keeps that copy" do
+    @cohort.update!(learner_pace_weeks: [ 8 ])
+    @config.update!(send_window_override: WEEKDAY_NINE.merge("end_minute" => 720)) # room for a retry the same day
+    template = create_template("paced-checkin", body: "Your start date is {start_date}.", rules: {
+      "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 3 },
+      "recipient_local_send_window" => false,
+      "variants" => [ { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+        "subject" => "Great start", "body" => "Keep going since {start_date}." } ]
+    })
+    pin_entries("checkin" => template)
+    travel_to(Time.utc(2027, 3, 10, 12)) { approve_schedule }
+    learner = create_person("paced", role: :student)
+    travel_to(Time.utc(2027, 3, 10, 15)) { fulfill_purchase(learner, session_id: "cs_paced_1", intent_id: "pi_paced_1") }
+    plan_at(Time.utc(2027, 3, 10, 15, 5))
+    delivery = CohortEmailRecipientDelivery.where(school_id: @school.id, recipient_user_id: learner.id).sole
+    enrollment = Enrollment.find_by!(user: learner, cohort: @cohort)
+    assert_equal Date.new(2027, 3, 1), enrollment.personal_start_on(@cohort)
+
+    # Staff set the learner's own start after the pass's batched read and before their authorization.
+    original = CohortEmails::AudienceEvaluator::Prefetch.method(:new)
+    restart = lambda do |*args, **options|
+      original.call(*args, **options).tap do |prefetch|
+        refute_nil prefetch.enrollment(enrollment.id), "The batched read loaded this enrollment"
+        enrollment.update_columns(starts_on: Date.new(2027, 3, 12))
+      end
+    end
+    CohortEmails::AudienceEvaluator::Prefetch.stub(:new, restart) { dispatch_at(delivery.next_eligible_at, status: 429) }
+    first = delivery.reload.replay_body
+    assert_equal [ "planned", nil ], delivery.values_at(:state, :reason_code)
+    assert_includes JSON.parse(first).fetch("html"), "Your start date is March 12, 2027."
+
+    enrollment.update_columns(starts_on: Date.new(2027, 3, 13))
+    dispatch_at(delivery.next_eligible_at)
+    assert_equal "accepted", delivery.reload.state
+    assert_equal [ JSON.parse(first) ], @sent_payloads
+  end
+
   test "midnight local purchase uses chosen send zone and falls back to school zone when learner zone is missing or invalid" do
     @config.update!(send_window_override: DAILY_NINE)
     local_tpl = create_template(
@@ -576,11 +613,13 @@ class CohortEmailPersonalStartTest < ActionDispatch::IntegrationTest
     CohortEmails::Planner.new(clock: -> { instant }).call(school_id: @school.id)
   end
 
-  def dispatch_at(instant)
+  def dispatch_at(instant, status: 200)
     sent = @sent_payloads
     transport = Object.new
     transport.define_singleton_method(:post!) do |attempt, **|
       CohortEmails::Transport.require_committed_transaction!
+      next CohortEmails::Transport::Response.new(status: 429, body: "", headers: "Retry-After: 3700\r\n") if status == 429
+
       sent << JSON.parse(attempt.replay_body)
       CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id: "ps-#{attempt.id}"), headers: "")
     end

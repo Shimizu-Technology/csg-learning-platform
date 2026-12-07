@@ -15,15 +15,18 @@ module CohortEmails
       rules.dig("audience", "progress_filter").present? || Array(rules["variants"]).any?
     end
 
-    # Whether learners with no recorded work receive copy from this template.
-    # That access-help case overlaps the inactivity reminders.
+    # Whether this template sends copy chosen for learners with no recorded
+    # work, as `choose` does: through a "Hasn't started" filter, or through
+    # variants whose "Hasn't started" group is not turned off. That
+    # access-help case overlaps the inactivity reminders.
     def self.reaches_not_started?(rules)
       filter = rules.dig("audience", "progress_filter")
-      return filter == "not_started" if filter
-
       variants = Array(rules["variants"])
+      return false if filter == "started"
+      return filter == "not_started" if variants.empty?
+
       branch = variants.find { |variant| variant["progress_filter"] == "not_started" }
-      variants.any? && (branch.nil? || branch["enabled"] == true)
+      branch.nil? || branch["enabled"] == true
     end
 
     def self.sends?(choice) = choice != SKIP && choice != UNKNOWN
@@ -89,13 +92,18 @@ module CohortEmails
 
       # Runs before any authorization transaction. One unreadable learner must not
       # hold up the pass: read the batch one by one and leave a failure to that
-      # learner's own read at authorization, which holds it for review.
+      # learner's own read at authorization, which holds it for review. A
+      # database error ends the pass instead, which releases its claims.
       def read(enrollments, now)
         LearnerProgress.for_all(enrollments, now:, school_features: @features)
+      rescue ActiveRecord::StatementInvalid
+        raise
       rescue StandardError => error
         Rails.logger.warn("[CohortEmails::AudienceEvaluator] prefetch_failed error_class=#{error.class.name}")
         enrollments.each_with_object({}) do |enrollment, projections|
           projections.merge!(LearnerProgress.for_all([ enrollment ], now:, school_features: @features))
+        rescue ActiveRecord::StatementInvalid
+          raise
         rescue StandardError
           next
         end

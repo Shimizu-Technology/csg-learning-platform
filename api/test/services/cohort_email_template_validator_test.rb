@@ -51,6 +51,26 @@ class CohortEmailTemplateValidatorTest < ActiveSupport::TestCase
     assert_empty validate_result("Keep going.", encouragement_only).fetch(:warnings)
   end
 
+  test "the first-open warning follows the copy a learner without work would get" do
+    rules = {
+      "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 3 },
+      "audience" => { "students" => true, "staff" => false, "include_pending_students" => false }
+    }
+    help = { "key" => "access_help", "progress_filter" => "not_started", "category" => "required_logistics",
+      "subject" => "Need help", "body" => "We can help." }
+    behind = { "progress_filter" => "below_threshold", "threshold_percent" => 50 }
+    warnings = lambda do |audience, variants|
+      validate_result("Keep going.", rules.merge("audience" => rules.fetch("audience").merge(audience), "variants" => variants))
+        .fetch(:warnings).pluck(:code)
+    end
+
+    assert_equal [ "first_open_access_help" ], warnings.call(behind, [ help.merge("enabled" => true) ])
+    assert_empty warnings.call(behind, [ help.merge("enabled" => false) ])
+    assert_empty warnings.call(behind, [])
+    assert_equal [ "first_open_access_help" ], warnings.call({ "progress_filter" => "not_started" }, [])
+    assert_empty warnings.call({ "progress_filter" => "not_started" }, [ help.merge("enabled" => false) ])
+  end
+
   test "meeting destinations are blocked by the validator, resources and class-template copy" do
     destinations = %w[zoom.us/j/123 zoom.com/s/123 zoomgov.com/my/class meet.google.com/room
       teams.microsoft.com/l/meetup-join teams.live.com/meet/123 webex.com/meet/class webex.com/join/class whereby.com/class]
