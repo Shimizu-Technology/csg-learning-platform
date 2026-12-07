@@ -321,9 +321,9 @@ class AuthoringCloneService
     settings = source.settings.deep_dup
     # Class recordings and class-resource history belong to the old cohort.
     settings.except!("recordings", "class_resources", "announcements")
-    # The study helper opt-in isn't copied: the new cohort opts in through the
+    # AI feature opt-ins aren't copied: the new cohort opts in through the
     # audited feature settings gate, against its own course.
-    settings["features"] = settings["features"].except(StudyHelper::Switches::SWITCH_KEY) if settings["features"].is_a?(Hash)
+    settings["features"] = settings["features"].except(*Ai::Features::SWITCH_KEYS.values) if settings["features"].is_a?(Hash)
     settings["module_github_config"] = remap_keys(settings["module_github_config"], map) if settings["module_github_config"].is_a?(Hash)
     defaults = remap_keys(source.content_defaults, map)
     defaults&.each_value do |value|

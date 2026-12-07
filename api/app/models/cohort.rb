@@ -166,6 +166,7 @@ class Cohort < ApplicationRecord
   validate :curriculum_belongs_to_school
   validate :curriculum_change_allowed
   validate :study_helper_opt_in_kept_for_new_curriculum
+  validate :ai_grading_opt_in_kept_for_new_curriculum
   before_save :reset_content_defaults_for_curriculum
   validate :guided_access_dates_are_valid
   validate :checkout_delivery_allowed
@@ -658,6 +659,14 @@ class Cohort < ApplicationRecord
     Ai::CohortOptInGate.validate!(feature_key: StudyHelper::Switches::FEATURE_KEY, cohort: self, school_id: self[:school_id])
   rescue Ai::CohortOptInGate::RejectedError => error
     errors.add(:curriculum, "can't change while the cohort is opted in to the study helper. #{error.message} Opt the cohort out first, or choose a course that's ready.")
+  end
+
+  def ai_grading_opt_in_kept_for_new_curriculum
+    return unless persisted? && will_save_change_to_curriculum_id?
+    return if moving_to_own_copy?
+    return unless settings.to_h.dig("features", Ai::Features.switch_key_for("grading")) == true
+
+    errors.add(:curriculum, "can't change while the cohort is opted in to the AI grading assistant. Opt the cohort out first.")
   end
 
   def reset_content_defaults_for_curriculum
