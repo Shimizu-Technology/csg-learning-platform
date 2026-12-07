@@ -279,6 +279,36 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     assert_equal 0, counter.examples_used, "the example the reply showed isn't counted against the reset budget"
   end
 
+  test "a readback that overlaps a commit finishing past the deadline waits for it and reads completed, not interrupted" do
+    writing = Queue.new
+    resume = Queue.new
+    original = StudyHelper::Ladder.method(:read_errors)
+    # The commit has passed its last deadline check and is writing the reply.
+    paused = lambda do |*args|
+      writing << true
+      resume.pop(timeout: 30)
+      original.call(*args)
+    end
+    StudyHelper::TurnEnvelope.stub(:turn_seconds, 5) do
+      StudyHelper::Ladder.stub(:read_errors, paused) do
+        sender = in_thread { send_turn("Why is my total wrong?") }
+        writing.pop(timeout: 30)
+        turn = StudyHelperTurn.find_by!(school_id: @school.id, status: "in_progress")
+        sleep 0.05 until Time.current > turn.deadline_at
+        assert_equal "interrupted", turn.reload.learner_status, "a plain read now would stop the panel's polling"
+
+        reader = in_thread { StudyHelperTurn.find(turn.id).settled_for_read }
+        wait_until_blocked_or_done(reader)
+        assert reader.alive?, "the readback waits for the turn the commit holds"
+
+        resume << true
+        assert_equal "completed", Timeout.timeout(60) { sender.value }.turn.status
+        read = Timeout.timeout(60) { reader.value }
+        assert_equal [ "completed", "completed" ], [ read.status, read.learner_status ]
+      end
+    end
+  end
+
   private
 
   def reset_ladder!

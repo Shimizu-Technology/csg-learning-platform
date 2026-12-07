@@ -59,6 +59,8 @@ module Api
         def show
           now = Time.current
           turn = StudyHelperTurn.find_by(school_id: current_school_context.school_id, user_id: current_user.id, client_request_id: params[:client_request_id].to_s)
+          # Past its deadline, wait for a commit still saving the reply.
+          turn = turn&.settled_for_read(now)
           return render_refusal("turn_not_found", :not_found) unless turn
 
           render json: turn_json(turn, ::StudyHelper::TurnService.screen_found(turn), now)

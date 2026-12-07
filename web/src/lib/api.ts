@@ -353,6 +353,7 @@ async function fetchApi<T>(
 
     let tokenFailed = false;
     let receivedResponse = false;
+    let releaseRequest: (() => void) | null = null;
     try {
       if (requireAuth && getAuthToken) {
         const tokenRequest = getAuthToken(shouldForceTokenRefresh, bootstrap);
@@ -372,10 +373,12 @@ async function fetchApi<T>(
       }
       if (options.signal?.aborted) return canceledRequest();
       const maintenanceEpoch = getMaintenanceEpoch();
-      const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
+      const sent = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
         ...options,
         headers,
       }, timeoutMs);
+      releaseRequest = sent.release;
+      const response = sent.response;
       receivedResponse = true;
 
       if (!response.ok) {
@@ -528,6 +531,8 @@ async function fetchApi<T>(
         error: message,
         errorKind: kind,
       };
+    } finally {
+      releaseRequest?.();
     }
   }
 
@@ -580,7 +585,11 @@ async function fetchBlob(endpoint: string, fallbackFilename: string): Promise<Ap
   return { data: null, error: 'Request failed', errorKind: 'auth', status: 401 };
 }
 
-function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<Response> {
+// The timeout and the caller's signal cover the whole exchange, body
+// included: a response whose headers arrived but whose body stalls can still
+// be timed out or canceled. The caller calls release() once it has read the
+// body (or given up on it); a failed fetch releases itself.
+function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<{ response: Response; release: () => void }> {
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   const externalSignal = options.signal;
@@ -588,11 +597,18 @@ function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number):
   if (externalSignal?.aborted) controller.abort();
   const abortFromExternalSignal = () => controller.abort();
   externalSignal?.addEventListener('abort', abortFromExternalSignal, { once: true });
-
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => {
+  const release = () => {
     globalThis.clearTimeout(timeoutId);
     externalSignal?.removeEventListener('abort', abortFromExternalSignal);
-  });
+  };
+
+  return fetch(url, { ...options, signal: controller.signal }).then(
+    (response) => ({ response, release }),
+    (error) => {
+      release();
+      throw error;
+    },
+  );
 }
 
 function errorMessage(errorBody: unknown, status: number) {

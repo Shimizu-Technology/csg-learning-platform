@@ -35,4 +35,17 @@ class StudyHelperTurn < ApplicationRecord
   def learner_status(now = Time.current)
     ACTIVE_STATUSES.include?(status) && now >= deadline_at ? "interrupted" : status
   end
+
+  # The turn as a readback should report it. A turn that reads as active past
+  # its deadline may belong to a commit that passed its last deadline check
+  # and is still writing the reply, holding this row's lock (TurnRecorder):
+  # wait for that lock and read the turn again, so a reply the commit saves
+  # reads as completed and the panel doesn't stop polling on interrupted.
+  # Takes no other lock, so it can't deadlock with the recorder. Nil when the
+  # turn is gone (an operator purge).
+  def settled_for_read(now = Time.current)
+    return self unless learner_status(now) == "interrupted" && ACTIVE_STATUSES.include?(status)
+
+    self.class.transaction { self.class.lock.find_by(id: id) }
+  end
 end
