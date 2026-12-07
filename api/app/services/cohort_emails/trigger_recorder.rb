@@ -21,6 +21,37 @@ module CohortEmails
       record_one_time!(kind: "first_course_open", enrollment:, cohort:, user:, clock:, key_ring:)
     end
 
+    # Each issued certificate, including an explicit reissue, is its own fact.
+    # The caller holds the learner and actor Users and the Cohort FOR SHARE.
+    def self.record_certificate_issued!(certificate:, enrollment:, cohort:, user:, key_ring: nil)
+      unless Enrollment.with_connection(&:transaction_open?)
+        raise ArgumentError, "Record the trigger inside the certificate transaction"
+      end
+
+      unless certificate.persisted? && certificate.enrollment_id == enrollment.id && enrollment.cohort_id == cohort.id &&
+        enrollment.user_id == user.id && enrollment.school_id == cohort.school_id
+        raise ArgumentError, "The certificate must belong to the locked enrollment, cohort and user"
+      end
+
+      return if cohort.archived? || !cohort.school_id || user.archived?
+      return if DataDeletionRequest.uncached { DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: user.id) }
+
+      key_ring ||= RecipientKey.from_env
+      kind = "certificate_issued"
+      scope = CohortEmailTriggerEvent.where(school_id: cohort.school_id, cohort_id: cohort.id, kind:)
+      existing = scope.where(source_key: key_ring.source_key_all_for(school_id: cohort.school_id, kind:, raw_id: certificate.id))
+      CohortEmailTriggerEvent.uncached do
+        existing.first || begin
+          inserted = CohortEmailTriggerEvent.insert(scope.scope_for_create.merge(recipient_user_id: user.id,
+            recipient_key: key_ring.current_for(school_id: cohort.school_id, user_id: user.id),
+            source_key: key_ring.source_key_for(school_id: cohort.school_id, kind:, raw_id: certificate.id),
+            occurred_at: certificate.issued_at, capture_seq: OrderSequence.next_value, created_at: certificate.issued_at),
+            returning: %w[id])
+          inserted.any? ? scope.find(inserted.rows.sole.sole) : existing.first!
+        end
+      end
+    end
+
     def self.record_one_time!(kind:, enrollment:, cohort:, user:, clock:, key_ring:)
       raise ArgumentError, "Unsupported one-time trigger kind" unless ONE_TIME_KINDS.include?(kind)
 

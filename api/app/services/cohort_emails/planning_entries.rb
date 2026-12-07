@@ -57,6 +57,14 @@ module CohortEmails
       end
     end
 
+    # Confirmed manual occasions of this revision with fan-out still to do.
+    def manual_work
+      students = "initial_fanout_completed_at IS NULL AND message_snapshot #>> '{rules,audience,students}' = 'true'"
+      staff = "staff_fanout_completed_at IS NULL AND message_snapshot #>> '{rules,audience,staff}' = 'true'"
+      scope.where(source_kind: "manual", schedule_revision_id: @revision.id, activation_version: @revision.activation_version, state: LIVE)
+        .where("expires_at IS NULL OR expires_at > ?", @now).where("(#{students}) OR (#{staff})")
+    end
+
     def without_delivery(entries, user_id, keys)
       rows = existing(entries).index_by { |row| [ row.template_key, row.occurrence_key ] }
       deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: rows.values.map(&:id))

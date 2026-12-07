@@ -164,7 +164,7 @@ module CohortEmails
 
     def prepare(delivery, locks, approved_signers)
       occurrence = locks.occurrence
-      return unless occurrence.source_kind.in?(DueWorkSelector::SCHEDULED_SOURCE_KINDS) && occurrence.schedule_revision_id
+      return unless DueWorkSelector.scheduled?(occurrence) && occurrence.schedule_revision_id
 
       now = @clock.call
       user = locks.users.find { |record| record.id == delivery.recipient_user_id }

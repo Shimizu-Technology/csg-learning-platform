@@ -189,12 +189,20 @@ module CohortEmails
         key: key, template: template_data(template, compare: @admin), newer_template: newer_template(template),
         audience: estimate, trigger: trigger, cutoff: cutoff, date: target, recipient_local: recipient_local,
         late_joiner_policy: (rules["late_joiner_policy"] if TimelineDates::FIXED.include?(trigger["kind"])),
-        warnings: warnings, send_projections: send_projections, category: rules["category"], variants: rules.fetch("variants").pluck("key"), snapshot: snapshot
+        warnings: warnings, send_projections: send_projections, category: rules["category"], variants: rules.fetch("variants").pluck("key"),
+        signer: signer_summary(rules, signer_inputs), snapshot: snapshot
       }
     rescue Preview::Unavailable => error
       @errors << issue(path, error.code, error.message)
       { key: key, template: template_data(template, compare: @admin), trigger: rules["trigger"], date: target, cutoff: cutoff,
         recipient_local: false, audience: nil, warnings: [], newer_template: newer_template(template) }
+    end
+
+    # The resolved signature the approved copy carries, shown when confirming a send.
+    def signer_summary(rules, signer_inputs)
+      key = rules.fetch("signer_role_key")
+      signature = signer_inputs.find { |signer| signer[:role_key] == key }&.dig(:signature)
+      { role_key: key, label: @signer_resolver.roles.dig(key, "label"), name: signature&.dig(:name), title: signature&.dig(:title) }
     end
 
     def rules_for(entry, template)

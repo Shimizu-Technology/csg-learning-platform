@@ -30,8 +30,10 @@ module Api
         end
 
         cohort = StaffCohortScope.new(current_user, context: current_school_context).visible_cohorts.find(params[:cohort_id])
-        render json: CohortEmails::TimelineBuilder.new(cohort, school:, setting:, context: current_school_context,
-          admin: current_school_admin?).call.merge(paused_at: paused_at(cohort))
+        admin = current_school_admin?
+        timeline = CohortEmails::TimelineBuilder.new(cohort, school:, setting:, context: current_school_context, admin:).call
+        timeline[:manual_sends] = CohortEmails::ManualOccasion.recent(cohort, context: current_school_context) if admin
+        render json: timeline.merge(paused_at: paused_at(cohort))
       end
 
       def approve
@@ -42,6 +44,13 @@ module Api
       def adopt_template
         render json: approver.adopt_template!(fingerprint: params[:draft_fingerprint], activation_version: params[:activation_version],
           entry_key: params[:entry_key], version_id: params[:template_version_id])
+      end
+
+      def confirm_manual
+        result = CohortEmails::ManualOccasion.new(params[:cohort_id], actor: current_user, context: current_school_context)
+          .confirm!(entry_key: params[:entry_key], client_request_id: params[:client_request_id], revision: params[:revision],
+            activation_version: params[:activation_version])
+        render json: result, status: result[:replayed] ? :ok : :created
       end
 
       def pause = change_pause(true)
@@ -80,7 +89,8 @@ module Api
         return if [ CohortEmailScheduleRevision, CohortEmailConfiguration, CohortEmailTemplateVersion,
           CohortEmailRoleAssignment ].all?(&:table_exists?) &&
           SchoolSetting.column_names.include?("cohort_email_activation_version") &&
-          SchoolMembership.column_names.include?("optional_cohort_email_enabled")
+          SchoolMembership.column_names.include?("optional_cohort_email_enabled") &&
+          (action_name != "confirm_manual" || CohortEmailOccurrence.table_exists?)
 
         render json: { error: "The email timeline is unavailable", code: "school_settings_unavailable" },
           status: :service_unavailable

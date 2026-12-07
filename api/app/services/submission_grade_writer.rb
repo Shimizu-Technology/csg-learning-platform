@@ -73,7 +73,8 @@ class SubmissionGradeWriter
     progress.update!(status: redo_grade ? :in_progress : :completed)
     ActivityEvent.record!(event_type: "submission_graded", actor: @grader,
       subject_user: submission.user, cohort: enrollment&.cohort, record: submission)
-    CourseCompletion.evaluate!(enrollment, actor: @grader) if evaluate_completion && !redo_grade
+    # The grade action always prelocks the grader, learner and cohort (prelock_completion_actors).
+    CourseCompletion.evaluate!(enrollment, actor: @grader, locked: true, prelocked: true) if evaluate_completion && !redo_grade
 
     if @scoped
       @grade_notification_intent = SubmissionGradeNotificationIntent.record_for_grade!(

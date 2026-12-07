@@ -146,8 +146,11 @@ module CohortEmails
       rules = snapshot.fetch("rules")
       trigger = rules.fetch("trigger")
       dates = TimelineDates.new(@cohort, resolve_phases.fetch(:resolved_phases))
-      target_matches = if source_kind == "event_trigger"
+      target_matches = case source_kind
+      when "event_trigger"
         %w[first_enrollment personal_start].include?(trigger["kind"]) && snapshot["target_date"].nil?
+      when "manual"
+        trigger["kind"] == "manual" && snapshot["target_date"].nil?
       else
         TimelineDates::FIXED.include?(trigger["kind"]) && snapshot["target_date"].present? &&
           snapshot["target_date"] == dates.resolve(trigger)&.iso8601

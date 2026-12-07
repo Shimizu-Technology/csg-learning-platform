@@ -348,10 +348,10 @@ class ApplicationController < ActionController::API
     }, status: :forbidden
   end
 
-  def with_learning_write_guard(enrollment, &)
+  def with_learning_write_guard(enrollment, **, &)
     return yield unless enrollment
 
-    enrollment.with_learning_write_guard(request_started_at: @learning_request_started_at, &)
+    enrollment.with_learning_write_guard(request_started_at: @learning_request_started_at, **, &)
   end
 
   # Returns the validated, lowercased MIME if it matches `video/<subtype>`,
