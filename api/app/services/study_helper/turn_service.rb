@@ -1,0 +1,259 @@
+require "digest"
+
+module StudyHelper
+  # One learner send, from the request to the reply the learner sees (design
+  # note 5.2). This first version runs: availability, the disclosure, the
+  # turn row, the payload screen, one turn at a time, the process slot, the
+  # spend envelope, one provider call and the reply check, then commits
+  # through TurnRecorder. Every path after the turn row leaves through
+  # TurnFinisher, which ends the turn and releases what it holds.
+  #
+  # Nothing here logs the student's message, the payload or the provider's
+  # reply: logs carry ids, statuses and codes only.
+  class TurnService
+    MESSAGE_MAX = 1_500
+    FEATURE_KEY = TurnEnvelope::FEATURE_KEY
+
+    # What the screen found, named for the learner without quoting it.
+    SCREEN_FOUND = {
+      "unredactable_secret_structure" => "a private key or secret",
+      "binary_or_control_payload" => "hidden control characters",
+      "invalid_utf8_encoding" => "characters that couldn't be read",
+      "unparseable_payload" => "something that couldn't be read"
+    }.freeze
+
+    # error: a refusal before a turn exists (code, HTTP status). turn: the
+    # turn the request made or found. screen_found: labels for a screen block.
+    Result = Data.define(:error, :http_status, :turn, :screen_found)
+
+    class << self
+      attr_writer :client_factory
+
+      # The provider client. Tests and local QA replace it with a scripted
+      # client; production always uses the shared client.
+      def client_factory
+        @client_factory ||= -> { Ai::AnthropicClient.new }
+      end
+
+      def call(**) = new(**).call
+    end
+
+    def initialize(user:, context:, cohort:, block:, client_request_id:, message:, thread_id: nil, now: Time.current)
+      @user = user
+      @context = context
+      @cohort = cohort
+      @block = block
+      @client_request_id = client_request_id.to_s
+      @message = message.to_s
+      @thread_id = thread_id
+      @now = now
+      @subject = Availability::Subject.new(user: user, context: context, cohort: cohort, block: block)
+    end
+
+    def call
+      return refuse("invalid_request", :unprocessable_entity) unless valid_request?
+      return refuse("message_too_long", :unprocessable_entity) if @message.length > MESSAGE_MAX
+
+      @subject.require!(point: :request)
+      return refuse("disclosure_required", :conflict) unless disclosed?
+      return refuse("thread_not_found", :not_found) if @thread_id.present? && !own_thread?
+
+      turn, created = admit_turn
+      return refuse("turn_conflict", :conflict) if turn.request_digest != request_digest
+      return finished(turn) unless created
+
+      run(turn)
+    rescue Availability::Unavailable
+      refuse("unavailable", :forbidden)
+    end
+
+    private
+
+    def valid_request?
+      @client_request_id.match?(/\A[A-Za-z0-9_-]{1,#{StudyHelperTurn::CLIENT_REQUEST_ID_MAX}}\z/) && @message.strip.present?
+    end
+
+    def disclosed?
+      StudyHelperDisclosureAck.acknowledged?(school_id: @context.school_id, user_id: @user.id)
+    end
+
+    # A thread the learner can see, on this cohort and block.
+    def own_thread?
+      ConversationAccess.owner_scope(@user, @context).exists?(id: @thread_id, cohort_id: @cohort.id, content_block_id: @block.id)
+    end
+
+    def refuse(code, http_status) = Result.new(error: code, http_status: http_status, turn: nil, screen_found: [])
+
+    def finished(turn, screen_found: []) = Result.new(error: nil, http_status: :ok, turn: turn.reload, screen_found: screen_found)
+
+    # The one admission point. A learner's turns stuck past their deadline
+    # (a crashed request) end first, so they never lock the learner out; a
+    # resent request finds its own turn instead of making a second one.
+    def admit_turn
+      expired_ids = []
+      turn_id = nil
+      StudyHelperTurn.transaction do
+        expired_ids = StudyHelperTurn.where(school_id: @context.school_id, user_id: @user.id, status: StudyHelperTurn::ACTIVE_STATUSES)
+          .where(deadline_at: ..@now).lock.pluck(:id, :envelope_id)
+        StudyHelperTurn.where(id: expired_ids.map(&:first)).update_all(status: "interrupted", completed_at: @now, updated_at: @now) if expired_ids.any?
+        inserted = StudyHelperTurn.insert_all(
+          [ {
+            envelope_id: SecureRandom.uuid, school_id: @context.school_id, user_id: @user.id, cohort_id: @cohort.id,
+            client_request_id: @client_request_id, request_digest: request_digest, status: "received",
+            deadline_at: @now + TurnEnvelope.turn_seconds, metadata_expires_at: @now + StudyHelperTurn::METADATA_RETENTION,
+            created_at: @now, updated_at: @now
+          } ],
+          unique_by: :idx_study_helper_turns_request, returning: [ :id ]
+        )
+        turn_id = inserted.rows.first&.first
+      end
+      expired_ids.each { |_id, envelope_id| TurnEnvelope.release_reserved_claims!(envelope_id) }
+      return [ StudyHelperTurn.find(turn_id), true ] if turn_id
+
+      [ StudyHelperTurn.find_by!(school_id: @context.school_id, user_id: @user.id, client_request_id: @client_request_id), false ]
+    end
+
+    def request_digest
+      @request_digest ||= Digest::SHA256.hexdigest(
+        JSON.generate([ @cohort.id, @block.id, @thread_id.presence || "new_thread", @message ])
+      )
+    end
+
+    def run(turn)
+      outcome = TurnOutcome.new
+      begin
+        drive(turn, outcome)
+      ensure
+        TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id)
+      end
+      finished(turn, screen_found: screen_found(turn))
+    end
+
+    def drive(turn, outcome)
+      screen = screen_message
+      return outcome.end_as("screen_blocked", error_code: screen.block_reasons.first) if screen.blocked?
+
+      outcome.student_message = screen.segments.first[:redacted_text]
+      outcome.redactions = screen.redactions.map { |entry| entry.slice(:category, :start, :end).transform_keys(&:to_s) }
+      return outcome.end_as("another_in_flight") unless start_in_flight!(turn)
+
+      slot = Ai::ProcessSlot.with_slot(feature_key: FEATURE_KEY) { respond(turn, outcome) }
+      outcome.end_as("busy") if slot.busy?
+    end
+
+    def screen_found(turn)
+      return [] unless turn.reload.status == "screen_blocked"
+
+      [ SCREEN_FOUND.fetch(turn.error_code, SCREEN_FOUND.fetch("unparseable_payload")) ]
+    end
+
+    def screen_message
+      Ai::PayloadScreener.screen(
+        segments: [ { id: "student_message", label: "Student message", text: @message } ],
+        identifier_context: identifier_context
+      )
+    end
+
+    def identifier_context
+      {
+        full_names: [ [ @user.first_name, @user.last_name ].compact.join(" ") ].reject(&:blank?),
+        emails: [ @user.email ].compact.map(&:to_s).reject(&:blank?),
+        handles: [ @user.try(:github_username) ].compact.map(&:to_s).reject(&:blank?),
+        raw_ids: [ @user.clerk_id ].compact.map(&:to_s).reject(&:blank?)
+      }
+    end
+
+    # The partial unique index lets one turn per learner be in progress.
+    def start_in_flight!(turn)
+      StudyHelperTurn.transaction(requires_new: true) do
+        StudyHelperTurn.where(id: turn.id, status: "received").update_all(status: "in_progress", updated_at: Time.current) == 1
+      end
+    rescue ActiveRecord::RecordNotUnique
+      false
+    end
+
+    def respond(turn, outcome)
+      return unless turn.reload.live?
+
+      reservation = TurnEnvelope.reserve!(
+        turn_id: turn.envelope_id, school: school, learner: @user, cohort: @cohort,
+        prompt_version: VersionSet::PROMPT_VERSION, teaching_guide_version: VersionSet::TEACHING_GUIDE_VERSION,
+        school_context: @context
+      )
+      unless reservation.ok?
+        return outcome.end_as(reservation.status == :budget_exceeded ? "budget_stop" : "unavailable", error_code: reservation.status)
+      end
+
+      call = ProviderCall.run(
+        claim: reservation.claims.first, school: school, request: Payload.request(block: @block, message: outcome.student_message),
+        availability: @subject, freshness_check: -> { turn.reload.live? }, school_context: @context,
+        client: self.class.client_factory.call
+      )
+      read_reply(turn, call, outcome)
+    end
+
+    def read_reply(turn, call, outcome)
+      case call.status
+      when :settled
+        check_reply(turn, call.response.content_text, outcome)
+      when :preflight_refused
+        outcome.end_as(call.error_code == :input_bound_exceeded ? "too_long" : "unavailable", error_code: call.error_code)
+      when :authorization_refused
+        outcome.end_as(call.error_code == :rollover_budget_exceeded ? "budget_stop" : "unavailable", error_code: call.error_code)
+      else
+        outcome.end_as("provider_failed", error_code: call.error_code || call.status)
+      end
+    end
+
+    # The learner is shown only the reply check's canonical text. An empty
+    # reply is malformed. A blocked reply is kept for staff and the turn
+    # ends without a reply; the corrective call and fallback come later.
+    def check_reply(turn, text, outcome)
+      visible_text = ExerciseText.visible(@block.body)
+      result = ReplyCheck.call(
+        reply: text.to_s, step: 0, examples_left: 0, protected_blocks: [ protected_block ],
+        starter_code: @block.submission_config.to_h.dig("runner", "starter_code").to_s,
+        visible_text: visible_text, taught_names: ExerciseText.code_names(visible_text)
+      )
+      outcome.check_outcome = {
+        "allowed" => result.allowed?, "version" => result.version,
+        "reasons" => result.reasons.map { |reason| { "rule" => reason[:rule], "code" => reason[:code].to_s } }.uniq
+      }
+      if result.display_text.to_s.strip.empty?
+        outcome.keep_staff_only("malformed", text.to_s)
+        outcome.end_as("provider_failed", error_code: "malformed_reply")
+      elsif result.blocked?
+        outcome.keep_staff_only("blocked", result.display_text)
+        outcome.end_as("provider_failed", error_code: "reply_blocked")
+      else
+        commit(turn, outcome, result.display_text)
+      end
+    end
+
+    # Saves the reply the learner sees. A turn past its deadline, or one whose
+    # helper closed while the provider answered, keeps the reply for staff.
+    def commit(turn, outcome, reply)
+      committed = TurnRecorder.commit!(
+        turn: turn, subject: @subject, thread_id: @thread_id, student_message: outcome.student_message,
+        redactions: outcome.redactions, reply: reply, check_outcome: outcome.check_outcome
+      )
+      case committed.status
+      when :completed then outcome.complete!
+      when :late
+        outcome.keep_staff_only("discarded_late", reply)
+        outcome.end_as("discarded_late")
+      else
+        outcome.keep_staff_only("suppressed", reply)
+        outcome.end_as("unavailable", error_code: committed.reason)
+      end
+    end
+
+    def protected_block
+      { key: "block_#{@block.id}", solution: @block.solution.to_s, stuck_boxes: ExerciseText.stuck_boxes(@block.body) }
+    end
+
+    def school
+      @school ||= School.find(@context.school_id)
+    end
+  end
+end

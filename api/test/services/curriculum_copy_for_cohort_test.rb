@@ -161,6 +161,29 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert_equal({ exercise.id => "passed" }, StudyHelper::BlockCheckStatus.for_blocks([ exercise.reload ]), "the source is unaffected")
   end
 
+  test "copy moves the cohort's study helper threads to the copied block, with their messages, and leaves other cohorts' threads" do
+    stamp_csg!
+    exercise = @f.blocks.fetch(:exercise).reload
+    thread = helper_thread!(@f.cohort, @f.learner, exercise)
+    message = StudyHelperMessage.create!(school_id: School::CSG_ID, thread: thread, role: "student", kind: "student", visibility: "student",
+      body: "Why?", content_expires_at: 90.days.from_now, created_at: Time.current, **StudyHelper::VersionSet.current.transform_keys(&:to_sym))
+    other = helper_thread!(@f.other_cohort, @f.other_learner, exercise)
+    preview = service(@f.instructor).preview
+
+    result = copy!(@f.instructor)
+
+    copy = @f.cohort.reload.curriculum
+    copied_exercise = ContentBlock.where(curriculum_id: copy.id).find_by!(title: exercise.title)
+    assert_equal [ copy.id, copied_exercise.id ], thread.reload.slice(:curriculum_id, :content_block_id).values
+    assert_equal [ thread.id ], StudyHelperMessage.where(id: message.id).pluck(:thread_id), "messages stay on the thread, whose id doesn't change"
+    assert_equal [ @f.curriculum.id, exercise.id ], other.reload.slice(:curriculum_id, :content_block_id).values
+    assert_equal 1, result.counts.fetch("study_helper_threads")
+    assert_equal result.counts, preview[:counts]
+    assert_equal :remap, CurriculumCopyForCohort::TABLES.fetch("study_helper_threads")
+    refute CurriculumCopyForCohort::TABLES.key?("study_helper_messages"), "messages reference only threads"
+    assert_includes CurriculumCopyForCohort::DEFERRED_REPOINT_CONSTRAINTS, "fk_study_helper_threads_block_school"
+  end
+
   test "copy remaps learner extension targets and revision history" do
     enrollment = @f.cohort.enrollments.find_by!(user: @f.learner)
     content = AssignedLearningContent.new(enrollment)
@@ -767,6 +790,11 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
 
   def service(user)
     CurriculumCopyForCohort.new(cohort: @f.cohort, user: user, source_curriculum_id: @f.curriculum.id)
+  end
+
+  def helper_thread!(cohort, learner, block)
+    StudyHelperThread.create!(school_id: School::CSG_ID, cohort: cohort, user: learner, curriculum_id: block.curriculum_id,
+      content_block: block, learner_visible: true, last_message_at: Time.current, metadata_expires_at: 1.year.from_now)
   end
 
   def gate_record!(version_set, block)

@@ -8414,6 +8414,187 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/panel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the hint helper panel for one exercise
+         * @description For the signed-in learner: whether the helper is available on the block now, the disclosure and whether they accepted it, and their latest conversation on the block. Staff and observers are refused.
+         */
+        get: {
+            parameters: {
+                query: {
+                    cohort_id: number;
+                    content_block_id: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The panel state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperPanelResponse"];
+                    };
+                };
+                /** @description Not a learner here, or an unknown cohort or block */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/disclosure_acks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the hint helper disclosure
+         * @description Records that the learner accepted this disclosure version. Accepting again keeps the first record.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperDisclosureAckRequest"];
+                };
+            };
+            responses: {
+                /** @description Accepted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperDisclosureAckResponse"];
+                    };
+                };
+                /** @description Not a learner here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The disclosure changed; the response carries the current one */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperDisclosureChanged"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a message to the hint helper
+         * @description Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperTurnRequest"];
+                };
+            };
+            responses: {
+                /** @description The turn's outcome */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTurnResponse"];
+                    };
+                };
+                /** @description The helper isn't available for this learner and exercise, or not a learner here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The named conversation isn't the learner's */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The disclosure isn't accepted yet, or the request id was used for a different message */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTurnRefusal"];
+                    };
+                };
+                /** @description Missing or too-long message, or an invalid request id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nudge_preferences": {
         parameters: {
             query?: never;
@@ -18064,6 +18245,80 @@ export interface components {
             };
             /** @description Other blocks in the course whose final-project mark this request cleared. */
             cleared_block_ids: number[];
+        };
+        /** @description The hint helper's first-use disclosure and whether this learner accepted the current version. */
+        StudyHelperDisclosure: {
+            /** @description The disclosure version. Accepting it is recorded once per learner, school and version. */
+            version: string;
+            /** @description The first-use disclosure, listing what each message sends. */
+            text: string;
+            /** @description The one-line reminder shown under the message box after acceptance. */
+            reminder: string;
+            acknowledged: boolean;
+        };
+        /** @description A message the learner sees in their own conversation. Staff-only messages are never included. */
+        StudyHelperMessage: {
+            id: number;
+            /** @enum {string} */
+            role: "student" | "assistant";
+            /** @description student for the learner's message; reply for the helper's checked reply. */
+            kind: string;
+            /** Format: date-time */
+            created_at: string;
+            body: string | null;
+            /** @description True once the content has passed its retention; body is then null. */
+            expired: boolean;
+        };
+        StudyHelperThread: {
+            id: number;
+            messages: components["schemas"]["StudyHelperMessage"][];
+        };
+        StudyHelperPanelResponse: {
+            /** @description Whether the learner may send to the helper on this exercise now. The server rechecks on every send. */
+            available: boolean;
+            disclosure: components["schemas"]["StudyHelperDisclosure"];
+            /** @description The longest message, in characters. */
+            message_max: number;
+            thread: components["schemas"]["StudyHelperThread"] | null;
+        };
+        StudyHelperDisclosureAckRequest: {
+            version: string;
+        };
+        StudyHelperDisclosureAckResponse: {
+            disclosure: components["schemas"]["StudyHelperDisclosure"];
+        };
+        StudyHelperDisclosureChanged: {
+            error: string;
+            /** @enum {string} */
+            code: "disclosure_changed";
+            disclosure: components["schemas"]["StudyHelperDisclosure"];
+        };
+        StudyHelperTurnRequest: {
+            cohort_id: number;
+            content_block_id: number;
+            /** @description Made once per Send press and reused for automatic retries. */
+            client_request_id: string;
+            message: string;
+            /** @description Continue this conversation. Omit to start a new one. */
+            thread_id?: number;
+        };
+        StudyHelperTurnResponse: {
+            turn: {
+                client_request_id: string;
+                /**
+                 * @description completed: the reply is in thread. Any other status shows no reply and doesn't count.
+                 * @enum {string}
+                 */
+                status: "received" | "in_progress" | "completed" | "worrying" | "screen_blocked" | "too_long" | "burst_limited" | "another_in_flight" | "limit_reached" | "busy" | "budget_stop" | "unavailable" | "provider_failed" | "interrupted" | "discarded_late";
+            };
+            /** @description For screen_blocked: what the screen found, named without quoting it. */
+            screen_found: string[];
+            thread: components["schemas"]["StudyHelperThread"] | null;
+        };
+        StudyHelperTurnRefusal: {
+            error: string;
+            /** @enum {string} */
+            code: "disclosure_required" | "turn_conflict";
         };
         CoursePackagePreviewResponse: {
             preview: components["schemas"]["CoursePackagePreview"];

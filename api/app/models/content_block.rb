@@ -219,6 +219,7 @@ class ContentBlock < ApplicationRecord
     parts << ActionController::Base.helpers.pluralize(counts[:submissions], "submission") if counts[:submissions].to_i.positive?
     parts << ActionController::Base.helpers.pluralize(counts[:progress], "student progress record") if counts[:progress].to_i.positive?
     parts << ActionController::Base.helpers.pluralize(counts[:check_attempts], "retrieval-check attempt") if counts[:check_attempts].to_i.positive?
+    parts << ActionController::Base.helpers.pluralize(counts[:helper_conversations], "hint helper conversation") if counts[:helper_conversations].to_i.positive?
     parts.join(", ")
   end
 
@@ -409,7 +410,7 @@ class ContentBlock < ApplicationRecord
 
   def preserve_learner_evidence
     lock_against_learner_writes!
-    counts = self.class.learner_evidence_for([ id ])[id]
+    counts = guarded_learner_evidence
     return unless self.class.learner_evidence?(counts)
 
     errors.add(:base, "#{display_title(fallback: block_type.to_s.humanize)} has learner work (#{self.class.describe_learner_evidence(counts)}), so it can't be deleted")
@@ -418,11 +419,20 @@ class ContentBlock < ApplicationRecord
 
   def type_change_preserves_learner_work
     lock_against_learner_writes!
-    counts = self.class.learner_evidence_for([ id ])[id]
+    counts = guarded_learner_evidence
     return unless self.class.learner_evidence?(counts)
 
     previous = block_type_in_database.to_s.humanize
     errors.add(:block_type, "can't change: #{display_title(fallback: previous)} has learner work (#{self.class.describe_learner_evidence(counts)})")
+  end
+
+  # Learner work plus study helper conversations, which also keep a block
+  # from being deleted or changing type. Called under the block lock that
+  # TurnRecorder's FOR KEY SHARE waits on, so a conversation saved first is
+  # seen and one saved later waits for this change.
+  def guarded_learner_evidence
+    counts = self.class.learner_evidence_for([ id ])[id]
+    counts.merge(helper_conversations: StudyHelperThread.where(content_block_id: id).count)
   end
 
   def delete_stored_video

@@ -1,4 +1,6 @@
+import { useCallback, useState } from 'react'
 import { Info } from 'lucide-react'
+import { StudyHelperPanel } from './StudyHelperPanel'
 import type { ContentBlockSummary } from '../../types/api'
 
 // An exercise's own If you get stuck section, as course pages write it: a
@@ -20,17 +22,22 @@ function hasStuckSection(body: string | null | undefined) {
 // per block (study_helper_panel) and rechecks it on every helper request, so
 // this only reflects it. A saved copy of the lesson can't authorize anything,
 // so it shows no panel area.
-export function StudyHelperPanelArea({ block, savedData, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; savedData: boolean; className?: string }) {
-  const state = savedData ? undefined : block.study_helper_panel
+export function StudyHelperPanelArea({ block, cohortId, savedData, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; className?: string }) {
+  // The server can close the helper after the page loaded (a send or the
+  // panel read answers unavailable); the panel then shows the closed state.
+  const [closed, setClosed] = useState(false)
+  const close = useCallback(() => setClosed(true), [])
+  const state = savedData ? undefined : closed ? 'unavailable' : block.study_helper_panel
   if (!state) return null
 
-  if (state === 'available') {
+  if (state === 'available' && cohortId) {
     return (
-      <section aria-labelledby={`hint-helper-${block.id}`} data-study-helper-panel="available" className={`rounded-2xl border border-line bg-surface-raised p-4 ${className}`}>
-        <h3 id={`hint-helper-${block.id}`} className="text-sm font-semibold text-ink">Hint helper</h3>
+      <section aria-labelledby={`hint-helper-${block.id}`} data-study-helper-panel="available" className={`min-w-0 rounded-2xl border border-line bg-surface-raised p-4 ${className}`}>
+        <StudyHelperPanel blockId={block.id} cohortId={cohortId} onUnavailable={close} />
       </section>
     )
   }
+  if (state === 'available') return null
 
   return (
     <div data-study-helper-panel="unavailable" className={`flex gap-3 rounded-2xl border border-line bg-surface-raised p-4 text-sm text-ink-secondary ${className}`}>

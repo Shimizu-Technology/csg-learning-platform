@@ -152,6 +152,8 @@ const EDITOR_VIDEO_COMPLETION_PATH = '/api/v1/video_upload_complete';
 export const CURRICULUM_COPY_TIMEOUT_MS = 30_000;
 /** Above the server AI provider deadline (25s) and safely below Render's request deadline. */
 export const AI_GRADING_GENERATE_TIMEOUT_MS = 45_000;
+/** A study helper turn: two provider calls plus grace (65s) and 10s more. */
+export const STUDY_HELPER_TURN_TIMEOUT_MS = 75_000;
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 const CACHE_FALLBACK_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const CACHE_PREFIX = 'csg-api-cache:';
@@ -1784,6 +1786,18 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify(data),
     }),
+  getStudyHelperPanel: (cohortId: number, blockId: number) =>
+    fetchApi<components['schemas']['StudyHelperPanelResponse']>(`/api/v1/study_helper/panel?cohort_id=${cohortId}&content_block_id=${blockId}`, { cache: 'no-store' }),
+  acceptStudyHelperDisclosure: (version: string) =>
+    fetchApi<components['schemas']['StudyHelperDisclosureAckResponse']>('/api/v1/study_helper/disclosure_acks', {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    }),
+  sendStudyHelperMessage: (data: components['schemas']['StudyHelperTurnRequest']) =>
+    fetchApi<components['schemas']['StudyHelperTurnResponse']>('/api/v1/study_helper/turns', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }, true, STUDY_HELPER_TURN_TIMEOUT_MS),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

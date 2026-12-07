@@ -1,0 +1,353 @@
+require "test_helper"
+require_relative "../support/study_helper_scripted_client"
+
+# The first hint turn through the helper API: the disclosure, one send and
+# its checked reply saved in a thread, the payload screen, provider failures,
+# the serve recheck, and what stays out of logs. The provider is scripted at
+# the transport boundary (StudyHelperScriptedClient); nothing is sent.
+class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
+  ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS ANTHROPIC_API_KEY].freeze
+  REPLY = "What does `total` hold before the loop starts? Print it and check.".freeze
+  RAW_REPLY = "Check\u200B what `total` holds first &amp; then compare.".freeze
+  PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234".freeze
+
+  setup do
+    @original_env = ENV.to_h.slice(*ENV_KEYS)
+    @original_factory = StudyHelper::TurnService.client_factory
+    CsgSchoolBootstrap.new(apply: true).run unless School.csg
+    @school = School.create!(slug: "sh-turn-#{SecureRandom.hex(3)}", name: "Turn School", time_zone: "America/Chicago")
+    ENV["ACTIVE_SCHOOL_SLUGS"] = @school.slug
+
+    @curriculum = Curriculum.create!(name: "Synthetic Python Lab", school_id: @school.id)
+    @module = CurriculumModule.create!(curriculum: @curriculum, name: "Week one", position: 0, day_offset: 0, schedule_days: "daily")
+    @lesson = Lesson.create!(curriculum_module: @module, title: "Loops", position: 0, release_day: 0)
+    @block = @lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Sum a list", study_helper_setting: :hints_on,
+      body: "Add up `items` into `total`.\n\n<details><summary>Stuck? One way to write it</summary>Start total at zero, then add each item.</details>",
+      solution: "def total_of(items):\n    total = 0\n    for item in items:\n        total = total + item\n    return total")
+    @cohort = Cohort.create!(name: "Helper Cohort", curriculum: @curriculum, school_id: @school.id, start_date: Date.current - 7, status: :active)
+
+    @learner = User.create!(clerk_id: "shturn_#{SecureRandom.hex(3)}", email: "ana-#{SecureRandom.hex(3)}@example.test", role: :student,
+      first_name: "Ana", last_name: "Cruz")
+    @membership = @school.school_memberships.create!(user: @learner, role: :student, state: :active)
+    @enrollment = Enrollment.create!(user: @learner, cohort: @cohort, status: :active, joined_at: 2.days.ago)
+    ModuleAssignment.create!(enrollment: @enrollment, curriculum_module: @module, unlocked: true)
+    @owner = User.create!(clerk_id: "shturn_owner_#{SecureRandom.hex(3)}", email: "owner-#{SecureRandom.hex(3)}@example.test", role: :admin)
+
+    open_helper!
+    StudyHelperReadiness.set!(school_id: @school.id, user_id: @learner.id, status: "adult", family_notified_on: nil, actor: @owner)
+    AiFeatureBudget.create!(school: @school, feature_key: "study_helper", monthly_limit_microdollars: 10_000_000)
+    script(REPLY)
+  end
+
+  teardown do
+    StudyHelper::TurnService.client_factory = @original_factory
+    ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
+  end
+
+  test "the panel shows the disclosure until the learner accepts it, and a send before that is refused" do
+    panel = get_panel
+    assert panel.fetch("available")
+    disclosure = panel.fetch("disclosure")
+    refute disclosure.fetch("acknowledged")
+    assert_equal StudyHelper::Disclosure::VERSION, disclosure.fetch("version")
+    assert_includes disclosure.fetch("text"), "It can make mistakes, so check its hints against the lesson."
+    assert_includes disclosure.fetch("text"), "Each time you send a message, Hafa Class sends Anthropic:"
+    assert_nil panel.fetch("thread")
+
+    send_turn("Why is my total wrong?", expect: :conflict)
+    assert_equal "disclosure_required", response.parsed_body.fetch("code")
+    assert_equal 0, StudyHelperTurn.count
+    assert_empty @client.requests
+
+    accept_disclosure!
+    assert get_panel.dig("disclosure", "acknowledged")
+    accept_disclosure!
+    assert_equal 1, StudyHelperDisclosureAck.where(user: @learner).count, "accepting twice keeps one record"
+
+    as_learner { post "/api/v1/study_helper/disclosure_acks", params: { version: "2020-01-01" }, headers: @headers, as: :json }
+    assert_response :conflict
+    assert_equal "disclosure_changed", response.parsed_body.fetch("code")
+  end
+
+  test "a send gets the whole checked reply, saved in a thread with both messages and the full version set" do
+    accept_disclosure!
+    body = send_turn("My total comes out as None. Why?")
+
+    assert_equal "completed", body.dig("turn", "status")
+    messages = body.dig("thread", "messages")
+    assert_equal [ %w[student student], %w[assistant reply] ], messages.map { |message| message.values_at("role", "kind") }
+    assert_equal [ "My total comes out as None. Why?", REPLY ], messages.map { |message| message["body"] }
+
+    thread = StudyHelperThread.sole
+    assert_equal [ @school.id, @cohort.id, @learner.id, @curriculum.id, @block.id, true, 0, 2 ],
+      thread.slice(:school_id, :cohort_id, :user_id, :curriculum_id, :content_block_id, :learner_visible, :ladder_step, :message_count).values
+    thread.messages.each do |message|
+      assert_equal StudyHelper::VersionSet.current, message.slice(*StudyHelper::VersionSet::KEYS)
+      assert_equal "student", message.visibility
+      assert_in_delta 90.days.from_now, message.content_expires_at, 5
+    end
+    reply = thread.messages.last
+    assert_equal({ "allowed" => true, "version" => StudyHelper::ReplyCheck::VERSION, "reasons" => [] }, reply.check_outcome)
+
+    turn = StudyHelperTurn.sole
+    assert_equal [ "completed", thread.id ], [ turn.status, turn.thread_id ]
+    assert_equal turn.id, reply.turn_id
+    claims = StudyHelper::TurnEnvelope.claims_for(turn.envelope_id)
+    assert_equal %w[settled released_unsent], claims.map(&:status), "one call settled; the unused corrective allocation is released"
+
+    assert_equal 1, @client.requests.size
+    sent = @client.requests.sole[:messages].sole[:content]
+    assert_includes sent, "Add up `items` into `total`."
+    assert_includes sent, "My total comes out as None. Why?"
+    refute_includes sent, "Start total at zero", "a Stuck? box is never sent as visible text"
+    refute_includes sent, "total = total + item", "the staff solution isn't in this payload"
+    refute_includes sent, @learner.email
+
+    # The learner reads it back from the panel (owner read).
+    assert_equal messages, get_panel.dig("thread", "messages")
+  end
+
+  test "a later message in the same thread is added to it" do
+    accept_disclosure!
+    first = send_turn("Where do I start?")
+    second = send_turn("And then?", thread_id: first.dig("thread", "id"))
+
+    assert_equal first.dig("thread", "id"), second.dig("thread", "id")
+    assert_equal 4, second.dig("thread", "messages").size
+    assert_equal 4, StudyHelperThread.sole.message_count
+  end
+
+  test "the screen redacts what it can and stores only the reason and position" do
+    accept_disclosure!
+    message = "I'm Ana Cruz, email me at #{@learner.email}. See https://example.com/help for my code."
+    body = send_turn(message)
+
+    assert_equal "completed", body.dig("turn", "status")
+    sent = @client.requests.sole[:messages].sole[:content]
+    [ "Ana Cruz", @learner.email, "https://example.com/help" ].each { |found| refute_includes sent, found }
+    student = StudyHelperMessage.find_by!(kind: "student")
+    assert_equal sent[/<student_message>\n(.*)\n<\/student_message>/m, 1], student.body, "the message is kept as it was sent"
+    assert_equal %w[email full_name url], student.redactions.map { |entry| entry["category"] }.sort
+    student.redactions.each do |entry|
+      assert_equal %w[category end start], entry.keys.sort
+      assert_operator entry["end"], :>, entry["start"]
+    end
+  end
+
+  test "a screen block on student input makes no provider call, isn't counted, and names what it found without quoting it" do
+    accept_disclosure!
+    body = send_turn("Here is my key:\n#{PRIVATE_KEY}")
+
+    assert_equal "screen_blocked", body.dig("turn", "status")
+    assert_equal [ "a private key or secret" ], body.fetch("screen_found")
+    refute_includes response.body, "BEGIN RSA"
+    assert_nil body.fetch("thread")
+    assert_empty @client.requests
+    assert_equal 0, AiDispatchClaim.count, "no spend was reserved"
+    assert_equal 0, StudyHelperMessage.count
+    assert_equal [ "screen_blocked", "unredactable_secret_structure" ], StudyHelperTurn.sole.slice(:status, :error_code).values
+  end
+
+  test "a provider timeout shows no reply, keeps the money held, and the lesson still loads" do
+    accept_disclosure!
+    script(->(args) { StudyHelperScriptedClient.timeout(args) })
+    body = send_turn("Why is my total wrong?")
+
+    assert_equal "provider_failed", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    assert_equal 0, StudyHelperMessage.count, "a failed call before any reply stores no messages"
+    assert_equal %w[ambiguous_hold released_unsent], StudyHelper::TurnEnvelope.claims_for(StudyHelperTurn.sole.envelope_id).map(&:status)
+
+    as_learner { get "/api/v1/lessons/#{@lesson.id}", params: { cohort_id: @cohort.id }, headers: @headers }
+    assert_response :success
+    assert_equal "available", response.parsed_body.fetch("lesson").fetch("content_blocks").find { |block| block["id"] == @block.id }["study_helper_panel"]
+  end
+
+  test "a provider error the provider didn't bill releases the spend, and the learner can send again" do
+    accept_disclosure!
+    script(->(args) { StudyHelperScriptedClient.provider_error(429, args) })
+    assert_equal "provider_failed", send_turn("Why?").dig("turn", "status")
+    assert_equal %w[released_unsent released_unsent], AiDispatchClaim.order(:allocation_index).pluck(:status)
+
+    script(REPLY)
+    assert_equal "completed", send_turn("Why, again?").dig("turn", "status")
+  end
+
+  test "a reply the check blocks is never shown and is kept for staff only" do
+    accept_disclosure!
+    script("Write this:\n```python\ndef total_of(items):\n    total = 0\n    for item in items:\n        total = total + item\n    return total\n```")
+    body = send_turn("Just give me the answer")
+
+    assert_equal "provider_failed", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    refute_includes response.body, "total = total + item"
+    thread = StudyHelperThread.sole
+    refute thread.learner_visible
+    assert_equal [ %w[student staff_only], %w[blocked staff_only] ], thread.messages.map { |message| message.values_at(:kind, :visibility) }
+    refute thread.messages.last.check_outcome.fetch("allowed")
+    assert_equal "reply_blocked", StudyHelperTurn.sole.error_code
+    assert_nil get_panel.fetch("thread"), "the learner never sees a staff-only thread"
+  end
+
+  test "a reply is shown as the reply check's canonical text, never the raw provider text" do
+    accept_disclosure!
+    script(RAW_REPLY)
+    body = send_turn("Hint please")
+
+    assert_equal "completed", body.dig("turn", "status"), StudyHelperTurn.last.error_code
+    shown = body.dig("thread", "messages").last.fetch("body")
+    assert_equal StudyHelper::ReplyCheck.call(reply: RAW_REPLY, step: 0, examples_left: 0,
+      protected_blocks: []).display_text, shown
+    refute_includes shown, "\u200B"
+    refute_includes shown, "&amp;"
+    assert_includes shown, "first & then"
+  end
+
+  test "when the helper closes while the provider answers, the reply is suppressed at serve and kept for staff" do
+    accept_disclosure!
+    script(lambda do |_args|
+      StudyHelperReadiness.where(user_id: @learner.id).delete_all
+      REPLY
+    end)
+    body = send_turn("Why is my total wrong?")
+
+    assert_equal "unavailable", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    assert_equal "not_ready", StudyHelperTurn.sole.error_code
+    assert_equal [ %w[student staff_only], %w[suppressed staff_only] ], StudyHelperMessage.order(:id).map { |message| message.values_at(:kind, :visibility) }
+  end
+
+  test "a closed helper refuses the send before any turn, and observers and staff can't send" do
+    accept_disclosure!
+    StudyHelperReadiness.where(user_id: @learner.id).delete_all
+    send_turn("Why?", expect: :forbidden)
+    assert_equal "unavailable", response.parsed_body.fetch("code")
+    refute get_panel.fetch("available")
+    assert_equal 0, StudyHelperTurn.count
+
+    instructor = User.create!(clerk_id: "shturn_staff_#{SecureRandom.hex(3)}", email: "staff-#{SecureRandom.hex(3)}@example.test", role: :instructor)
+    @school.school_memberships.create!(user: instructor, role: :instructor, state: :active)
+    as_user(instructor) { post "/api/v1/study_helper/turns", params: turn_params("Why?"), headers: @headers, as: :json }
+    assert_response :forbidden
+    assert_equal 0, StudyHelperTurn.count
+    assert_empty @client.requests
+  end
+
+  test "a resent request returns the same turn without a second call, and a changed message under the same id is refused" do
+    accept_disclosure!
+    request_id = SecureRandom.uuid
+    first = send_turn("Why is my total wrong?", client_request_id: request_id)
+    again = send_turn("Why is my total wrong?", client_request_id: request_id)
+
+    assert_equal first.dig("turn", "status"), again.dig("turn", "status")
+    assert_equal 1, StudyHelperTurn.count
+    assert_equal 1, @client.requests.size
+
+    send_turn("Something else", client_request_id: request_id, expect: :conflict)
+    assert_equal "turn_conflict", response.parsed_body.fetch("code")
+  end
+
+  test "another learner's thread can't be named, and the panel shows only the learner's own" do
+    accept_disclosure!
+    other = User.create!(clerk_id: "shturn_other_#{SecureRandom.hex(3)}", email: "other-#{SecureRandom.hex(3)}@example.test", role: :student)
+    thread = StudyHelperThread.create!(school: @school, cohort: @cohort, user: other, curriculum: @curriculum, content_block: @block,
+      learner_visible: true, last_message_at: Time.current, metadata_expires_at: 1.year.from_now)
+
+    send_turn("Why?", thread_id: thread.id, expect: :not_found)
+    assert_nil get_panel.fetch("thread")
+    assert_empty @client.requests
+  end
+
+  test "the message, the payload, the reply and the code stay out of the logs" do
+    accept_disclosure!
+    secret_phrase = "zebra-umbrella-#{SecureRandom.hex(4)}"
+    script("Look at `total` again, #{secret_phrase}-reply.")
+    output = capture_logs { send_turn("My code prints #{secret_phrase}-message") }
+
+    assert_includes output, "/api/v1/study_helper/turns"
+    refute_includes output, secret_phrase
+    refute_includes output, "Add up `items`"
+    refute_includes output, "total = total + item"
+  end
+
+  test "a block with a conversation can't be deleted or change type" do
+    accept_disclosure!
+    send_turn("Why?")
+
+    refute @block.reload.destroy
+    assert_match(/1 hint helper conversation/, @block.errors.full_messages.to_sentence)
+    refute @block.reload.update(block_type: :text)
+  end
+
+  private
+
+  def script(reply)
+    @client = StudyHelperScriptedClient.new(reply: reply)
+    client = @client
+    StudyHelper::TurnService.client_factory = -> { client }
+  end
+
+  def get_panel
+    as_learner { get "/api/v1/study_helper/panel", params: { cohort_id: @cohort.id, content_block_id: @block.id }, headers: @headers }
+    assert_response :success
+    response.parsed_body
+  end
+
+  def accept_disclosure!
+    as_learner { post "/api/v1/study_helper/disclosure_acks", params: { version: StudyHelper::Disclosure::VERSION }, headers: @headers, as: :json }
+    assert_response :success
+  end
+
+  def send_turn(message, thread_id: nil, client_request_id: SecureRandom.uuid, expect: :success)
+    as_learner do
+      post "/api/v1/study_helper/turns", params: turn_params(message, thread_id: thread_id, client_request_id: client_request_id),
+        headers: @headers, as: :json
+    end
+    assert_response expect
+    response.parsed_body
+  end
+
+  def turn_params(message, thread_id: nil, client_request_id: SecureRandom.uuid)
+    { cohort_id: @cohort.id, content_block_id: @block.id, client_request_id: client_request_id, message: message, thread_id: thread_id }.compact
+  end
+
+  def capture_logs
+    io = StringIO.new
+    original = Rails.logger
+    logger = ActiveSupport::Logger.new(io)
+    Rails.logger = logger
+    ActionController::Base.logger = logger
+    ActiveRecord::Base.logger = logger
+    yield
+    io.string
+  ensure
+    Rails.logger = original
+    ActionController::Base.logger = original
+    ActiveRecord::Base.logger = original
+  end
+
+  def open_helper!
+    AiFeatureApproval.create!(school: @school, feature_key: "study_helper", status: "active", approval_reference: "APR-#{@school.slug}",
+      permitted_use: "Hints for learners", policy_version: "2026-12-06", effective_on: Date.current,
+      disclosure_summary: "Approved disclosure summary", approved_by_user: @owner)
+    SchoolSetting.create!(school_id: @school.id, features: { "ai_study_helper" => true })
+    @cohort.update!(settings: { "features" => { "ai_study_helper" => true } })
+    version_set = StudyHelper::VersionSet.current
+    StudyHelperGateRecord.create!(school_id: @school.id, curriculum: @curriculum, version_set: version_set,
+      version_set_digest: StudyHelper::VersionSet.digest(version_set), report: {}, approved_at: Time.current, recorded_by_user: @owner)
+    StudyHelperBlockCheck.create!(school_id: @school.id, curriculum_id: @curriculum.id, content_block: @block, kind: "block_check",
+      version_set_digest: StudyHelper::VersionSet.digest(version_set), fingerprint: StudyHelper::BlockFingerprint.for(@block),
+      fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, recorded_at: Time.current)
+  end
+
+  def as_learner(&) = as_user(@learner, &)
+
+  def as_user(user, &block)
+    original = ClerkAuth.method(:verify)
+    ClerkAuth.define_singleton_method(:verify) { |_token| { "sub" => user.clerk_id, "email" => user.email, "iss" => "https://test.clerk.invalid" } }
+    @headers = { "Authorization" => "Bearer test_token", "X-School-Slug" => @school.slug }
+    block.call
+  ensure
+    ClerkAuth.define_singleton_method(:verify, original)
+  end
+end

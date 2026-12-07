@@ -8401,6 +8401,133 @@
         }
       ]
     },
+    "/api/v1/study_helper/panel": {
+      "get": {
+        "summary": "Read the hint helper panel for one exercise",
+        "description": "For the signed-in learner: whether the helper is available on the block now, the disclosure and whether they accepted it, and their latest conversation on the block. Staff and observers are refused.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "content_block_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The panel state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperPanelResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a learner here, or an unknown cohort or block"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/disclosure_acks": {
+      "post": {
+        "summary": "Accept the hint helper disclosure",
+        "description": "Records that the learner accepted this disclosure version. Accepting again keeps the first record.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperDisclosureAckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperDisclosureAckResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a learner here"
+          },
+          "409": {
+            "description": "The disclosure changed; the response carries the current one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperDisclosureChanged"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/turns": {
+      "post": {
+        "summary": "Send a message to the hint helper",
+        "description": "Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperTurnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The turn's outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTurnResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The helper isn't available for this learner and exercise, or not a learner here"
+          },
+          "404": {
+            "description": "The named conversation isn't the learner's"
+          },
+          "409": {
+            "description": "The disclosure isn't accepted yet, or the request id was used for a different message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTurnRefusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Missing or too-long message, or an invalid request id"
+          }
+        }
+      }
+    },
     "/api/v1/nudge_preferences": {
       "get": {
         "summary": "The learner's reminder preference",
@@ -39511,6 +39638,294 @@
         "required": [
           "content_block",
           "cleared_block_ids"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperDisclosure": {
+        "type": "object",
+        "description": "The hint helper's first-use disclosure and whether this learner accepted the current version.",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The disclosure version. Accepting it is recorded once per learner, school and version."
+          },
+          "text": {
+            "type": "string",
+            "description": "The first-use disclosure, listing what each message sends."
+          },
+          "reminder": {
+            "type": "string",
+            "description": "The one-line reminder shown under the message box after acceptance."
+          },
+          "acknowledged": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "text",
+          "reminder",
+          "acknowledged"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperMessage": {
+        "type": "object",
+        "description": "A message the learner sees in their own conversation. Staff-only messages are never included.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "student",
+              "assistant"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "student for the learner's message; reply for the helper's checked reply."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Plain text. The panel interprets only backtick code spans and fenced code blocks."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "True once the content has passed its retention; body is then null."
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "kind",
+          "created_at",
+          "body",
+          "expired"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperThread": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperMessage"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperPanelResponse": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether the learner may send to the helper on this exercise now. The server rechecks on every send."
+          },
+          "disclosure": {
+            "$ref": "#/components/schemas/StudyHelperDisclosure"
+          },
+          "message_max": {
+            "type": "integer",
+            "description": "The longest message, in characters."
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperThread"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "disclosure",
+          "message_max",
+          "thread"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperDisclosureAckRequest": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperDisclosureAckResponse": {
+        "type": "object",
+        "properties": {
+          "disclosure": {
+            "$ref": "#/components/schemas/StudyHelperDisclosure"
+          }
+        },
+        "required": [
+          "disclosure"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperDisclosureChanged": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "disclosure_changed"
+            ]
+          },
+          "disclosure": {
+            "$ref": "#/components/schemas/StudyHelperDisclosure"
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "disclosure"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperTurnRequest": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "integer"
+          },
+          "content_block_id": {
+            "type": "integer"
+          },
+          "client_request_id": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Made once per Send press and reused for automatic retries."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 1500
+          },
+          "thread_id": {
+            "type": "integer",
+            "description": "Continue this conversation. Omit to start a new one."
+          }
+        },
+        "required": [
+          "cohort_id",
+          "content_block_id",
+          "client_request_id",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperTurnResponse": {
+        "type": "object",
+        "properties": {
+          "turn": {
+            "type": "object",
+            "properties": {
+              "client_request_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "received",
+                  "in_progress",
+                  "completed",
+                  "worrying",
+                  "screen_blocked",
+                  "too_long",
+                  "burst_limited",
+                  "another_in_flight",
+                  "limit_reached",
+                  "busy",
+                  "budget_stop",
+                  "unavailable",
+                  "provider_failed",
+                  "interrupted",
+                  "discarded_late"
+                ],
+                "description": "completed: the reply is in thread. Any other status shows no reply and doesn't count."
+              }
+            },
+            "required": [
+              "client_request_id",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "screen_found": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For screen_blocked: what the screen found, named without quoting it."
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperThread"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "turn",
+          "screen_found",
+          "thread"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperTurnRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "disclosure_required",
+              "turn_conflict"
+            ]
+          }
+        },
+        "required": [
+          "error",
+          "code"
         ],
         "additionalProperties": false
       },

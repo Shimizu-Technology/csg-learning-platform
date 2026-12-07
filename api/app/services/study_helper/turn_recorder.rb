@@ -1,0 +1,105 @@
+module StudyHelper
+  # The only code that writes study helper threads and messages. Every write
+  # takes the cohort-copy lock protocol in one order: cohort (FOR SHARE), the
+  # block (FOR KEY SHARE, as every learner write does), the turn, then the
+  # thread. A cohort copy either committed first, and the block is resolved
+  # through the cohort's content redirect, or waits for this commit and then
+  # moves the new rows with the cohort's other threads.
+  module TurnRecorder
+    Committed = Data.define(:status, :reason)
+
+    module_function
+
+    # The success boundary: the student message and the reply the learner
+    # sees, saved only while the turn is live and the helper is still
+    # available for the learner on this block (the serve check).
+    def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, now: Time.current)
+      result = nil
+      StudyHelperThread.transaction do
+        cohort, block = lock_cohort_and_block!(subject)
+        locked = StudyHelperTurn.lock.find(turn.id)
+        unless locked.live?(now)
+          result = Committed.new(status: :late, reason: nil)
+          raise ActiveRecord::Rollback
+        end
+
+        begin
+          Availability::Subject.new(user: subject.user, context: subject.context, cohort: cohort, block: block).require!(point: :serve)
+        rescue Availability::Unavailable => e
+          result = Committed.new(status: :unavailable, reason: e.reason)
+          raise ActiveRecord::Rollback
+        end
+
+        thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: now)
+        [
+          message_row(thread, locked, role: "student", kind: "student", visibility: "student", body: student_message, redactions: redactions, now: now),
+          message_row(thread, locked, role: "assistant", kind: "reply", visibility: "student", body: reply, check_outcome: check_outcome, now: now)
+        ].each { |row| StudyHelperMessage.create!(row) }
+        thread.update!(
+          learner_visible: true, message_count: thread.message_count + 2, last_message_at: now,
+          metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION
+        )
+        locked.update!(status: "completed", thread_id: thread.id, error_code: nil, completed_at: now)
+        result = Committed.new(status: :completed, reason: nil)
+      end
+      result
+    end
+
+    # A model reply no learner sees (blocked, malformed, suppressed or
+    # discarded late), kept for staff with the student's message beside it.
+    # A thread made here stays staff-only until a learner-visible message
+    # lands in it. Ends the turn in the same transaction.
+    def record_staff_only!(turn:, subject:, thread_id:, student_message:, redactions:, kind:, body:, check_outcome:,
+                           status:, error_code:, now: Time.current)
+      StudyHelperThread.transaction do
+        cohort, block = lock_cohort_and_block!(subject)
+        locked = StudyHelperTurn.lock.find(turn.id)
+        next if locked.terminal?
+
+        thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: false, now: now)
+        [
+          message_row(thread, locked, role: "student", kind: "student", visibility: "staff_only", body: student_message, redactions: redactions, now: now),
+          message_row(thread, locked, role: "assistant", kind: kind, visibility: "staff_only", body: body, check_outcome: check_outcome, now: now)
+        ].each { |row| StudyHelperMessage.create!(row) }
+        thread.update!(last_message_at: now, metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION)
+        locked.update!(status: status, error_code: error_code, thread_id: thread.id, completed_at: now)
+      end
+    end
+
+    def lock_cohort_and_block!(subject)
+      cohort = Cohort.lock("FOR SHARE").find(subject.cohort.id)
+      block_id = subject.block.id
+      unless ContentBlock.where(id: block_id, curriculum_id: cohort.curriculum_id).exists?
+        block_id = MovedContent.id_for(subject.user, "ContentBlock", block_id, cohort_id: cohort.id, context: subject.context)
+      end
+      ContentBlock.lock_for_learner_write!(block_id)
+      [ cohort, ContentBlock.find(block_id) ]
+    end
+
+    # The thread the request named, when it is still the learner's on this
+    # cohort and (resolved) block; otherwise a new one.
+    def lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible:, now:)
+      if thread_id.present?
+        thread = StudyHelperThread.lock.find_by(
+          id: thread_id, school_id: cohort.school_id, user_id: subject.user.id, cohort_id: cohort.id, content_block_id: block.id
+        )
+        return thread if thread
+      end
+
+      StudyHelperThread.create!(
+        school_id: cohort.school_id, cohort_id: cohort.id, user_id: subject.user.id, curriculum_id: block.curriculum_id,
+        content_block_id: block.id, learner_visible: learner_visible, last_message_at: now,
+        metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION
+      )
+    end
+
+    def message_row(thread, turn, role:, kind:, visibility:, body:, now:, redactions: [], check_outcome: {})
+      {
+        school_id: thread.school_id, thread_id: thread.id, turn_id: turn.id, role: role, kind: kind, visibility: visibility,
+        body: body, redactions: redactions, check_outcome: check_outcome, ladder_step: 0,
+        content_expires_at: now + StudyHelperMessage::CONTENT_RETENTION, created_at: now,
+        **VersionSet.current.transform_keys(&:to_sym)
+      }
+    end
+  end
+end

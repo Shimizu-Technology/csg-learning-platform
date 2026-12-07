@@ -61,6 +61,13 @@ Rails.application.routes.draw do
         delete "readiness/:user_id", to: "readiness#destroy"
       end
 
+      # The hint helper panel for learners
+      namespace :study_helper do
+        get "panel", to: "panel#show", as: :panel
+        resources :disclosure_acks, only: [ :create ]
+        resources :turns, only: [ :create ]
+      end
+
       namespace :public do
         resources :ai_disclosures, only: [ :index ]
       end

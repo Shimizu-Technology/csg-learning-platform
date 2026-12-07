@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -2735,6 +2735,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
     t.check_constraint "version_set_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_block_checks_digest_format"
   end
 
+  create_table "study_helper_disclosure_acks", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.string "disclosure_version", limit: 32, null: false
+    t.datetime "acknowledged_at", null: false
+    t.index ["school_id", "user_id", "disclosure_version"], name: "idx_study_helper_disclosure_acks_learner_version", unique: true
+    t.index ["user_id"], name: "idx_study_helper_disclosure_acks_user"
+    t.check_constraint "length(btrim(disclosure_version::text)) > 0", name: "chk_study_helper_disclosure_acks_version"
+  end
+
   create_table "study_helper_gate_records", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "curriculum_id", null: false
@@ -2751,6 +2761,41 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
     t.check_constraint "jsonb_typeof(report) = 'object'::text", name: "chk_study_helper_gate_records_report_object"
     t.check_constraint "jsonb_typeof(version_set) = 'object'::text", name: "chk_study_helper_gate_records_version_set_object"
     t.check_constraint "version_set_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_gate_records_digest_format"
+  end
+
+  create_table "study_helper_messages", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "thread_id", null: false
+    t.bigint "turn_id"
+    t.string "role", limit: 16, null: false
+    t.string "visibility", limit: 16, null: false
+    t.string "kind", limit: 24, null: false
+    t.text "body"
+    t.jsonb "code_card"
+    t.boolean "error_turn", default: false, null: false
+    t.string "error_digest", limit: 64
+    t.jsonb "check_outcome", default: {}, null: false
+    t.jsonb "redactions", default: [], null: false
+    t.string "model_id", limit: 64, null: false
+    t.string "prompt_version", limit: 64, null: false
+    t.string "teaching_guide_version", limit: 64, null: false
+    t.string "reply_check_version", limit: 64, null: false
+    t.string "helper_logic_version", limit: 64, null: false
+    t.integer "ladder_step", limit: 2, default: 0, null: false
+    t.datetime "content_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.index ["content_expires_at"], name: "idx_study_helper_messages_content_expiry", where: "((body IS NOT NULL) OR (code_card IS NOT NULL))"
+    t.index ["school_id", "thread_id", "id"], name: "idx_study_helper_messages_thread"
+    t.index ["turn_id"], name: "idx_study_helper_messages_turn", where: "(turn_id IS NOT NULL)"
+    t.check_constraint "(kind::text = 'student'::text) = (role::text = 'student'::text)", name: "chk_study_helper_messages_kind_role"
+    t.check_constraint "code_card IS NULL OR jsonb_typeof(code_card) = 'object'::text", name: "chk_study_helper_messages_code_card"
+    t.check_constraint "error_digest IS NULL OR error_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_messages_error_digest"
+    t.check_constraint "jsonb_typeof(check_outcome) = 'object'::text", name: "chk_study_helper_messages_check_outcome"
+    t.check_constraint "jsonb_typeof(redactions) = 'array'::text", name: "chk_study_helper_messages_redactions"
+    t.check_constraint "kind::text = ANY (ARRAY['student'::character varying, 'reply'::character varying, 'corrective'::character varying, 'fallback'::character varying, 'worrying_fixed'::character varying, 'blocked'::character varying, 'malformed'::character varying, 'discarded_worrying'::character varying, 'suppressed'::character varying, 'discarded_late'::character varying]::text[])", name: "chk_study_helper_messages_kind"
+    t.check_constraint "ladder_step >= 0 AND ladder_step <= 4", name: "chk_study_helper_messages_ladder_step"
+    t.check_constraint "role::text = ANY (ARRAY['student'::character varying, 'assistant'::character varying]::text[])", name: "chk_study_helper_messages_role"
+    t.check_constraint "visibility::text = ANY (ARRAY['student'::character varying, 'staff_only'::character varying]::text[])", name: "chk_study_helper_messages_visibility"
   end
 
   create_table "study_helper_readiness", force: :cascade do |t|
@@ -2778,6 +2823,61 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
     t.index ["cohort_id"], name: "idx_study_helper_test_cohorts_cohort", unique: true
     t.index ["set_by_user_id"], name: "idx_study_helper_test_cohorts_set_by", where: "(set_by_user_id IS NOT NULL)"
     t.check_constraint "daily_limit_override IS NULL OR daily_limit_override >= 1 AND daily_limit_override <= 30", name: "chk_study_helper_test_cohorts_daily_limit_override"
+  end
+
+  create_table "study_helper_threads", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "curriculum_id", null: false
+    t.bigint "content_block_id", null: false
+    t.boolean "learner_visible", default: false, null: false
+    t.integer "ladder_step", limit: 2, default: 0, null: false
+    t.integer "highest_step", limit: 2, default: 0, null: false
+    t.integer "answer_request_count", default: 0, null: false
+    t.integer "message_count", default: 0, null: false
+    t.datetime "last_message_at", null: false
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["metadata_expires_at"], name: "idx_study_helper_threads_metadata_expiry"
+    t.index ["school_id", "cohort_id"], name: "idx_study_helper_threads_cohort"
+    t.index ["school_id", "curriculum_id", "content_block_id"], name: "idx_study_helper_threads_block"
+    t.index ["school_id", "id"], name: "idx_study_helper_threads_school_id", unique: true
+    t.index ["school_id", "user_id", "cohort_id", "content_block_id", "last_message_at"], name: "idx_study_helper_threads_learner_block"
+    t.index ["user_id"], name: "idx_study_helper_threads_user"
+    t.check_constraint "answer_request_count >= 0 AND message_count >= 0", name: "chk_study_helper_threads_counts"
+    t.check_constraint "highest_step >= 0 AND highest_step <= 4 AND highest_step >= ladder_step", name: "chk_study_helper_threads_highest_step"
+    t.check_constraint "ladder_step >= 0 AND ladder_step <= 4", name: "chk_study_helper_threads_ladder_step"
+  end
+
+  create_table "study_helper_turns", force: :cascade do |t|
+    t.uuid "envelope_id", null: false
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "thread_id"
+    t.string "client_request_id", limit: 64, null: false
+    t.string "request_digest", limit: 64, null: false
+    t.string "status", limit: 32, null: false
+    t.string "error_code", limit: 64
+    t.datetime "deadline_at", null: false
+    t.string "quota_hold_token", limit: 64
+    t.datetime "completed_at"
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["envelope_id"], name: "idx_study_helper_turns_envelope", unique: true
+    t.index ["metadata_expires_at"], name: "idx_study_helper_turns_metadata_expiry"
+    t.index ["school_id", "cohort_id"], name: "idx_study_helper_turns_cohort"
+    t.index ["school_id", "user_id", "client_request_id"], name: "idx_study_helper_turns_request", unique: true
+    t.index ["school_id", "user_id"], name: "idx_study_helper_turns_one_in_flight", unique: true, where: "((status)::text = 'in_progress'::text)"
+    t.index ["thread_id"], name: "idx_study_helper_turns_thread", where: "(thread_id IS NOT NULL)"
+    t.index ["user_id"], name: "idx_study_helper_turns_user"
+    t.check_constraint "(status::text = ANY (ARRAY['received'::character varying, 'in_progress'::character varying]::text[])) = (completed_at IS NULL)", name: "chk_study_helper_turns_completed_at"
+    t.check_constraint "length(btrim(client_request_id::text)) > 0", name: "chk_study_helper_turns_client_request_id"
+    t.check_constraint "request_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_turns_request_digest"
+    t.check_constraint "status::text = ANY (ARRAY['received'::character varying, 'in_progress'::character varying, 'completed'::character varying, 'worrying'::character varying, 'screen_blocked'::character varying, 'too_long'::character varying, 'burst_limited'::character varying, 'another_in_flight'::character varying, 'limit_reached'::character varying, 'busy'::character varying, 'budget_stop'::character varying, 'unavailable'::character varying, 'provider_failed'::character varying, 'interrupted'::character varying, 'discarded_late'::character varying]::text[])", name: "chk_study_helper_turns_status"
   end
 
   create_table "submission_audit_reviews", force: :cascade do |t|
@@ -3484,15 +3584,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_011500) do
   add_foreign_key "study_helper_block_checks", "schools", name: "fk_study_helper_block_checks_school"
   add_foreign_key "study_helper_block_checks", "study_helper_gate_records", column: ["school_id", "curriculum_id", "gate_record_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_study_helper_block_checks_gate_record", on_delete: :cascade
   add_foreign_key "study_helper_block_checks", "users", column: "recorded_by_user_id", name: "fk_study_helper_block_checks_recorded_by", on_delete: :nullify
+  add_foreign_key "study_helper_disclosure_acks", "schools", name: "fk_study_helper_disclosure_acks_school"
+  add_foreign_key "study_helper_disclosure_acks", "users", name: "fk_study_helper_disclosure_acks_user", on_delete: :cascade
   add_foreign_key "study_helper_gate_records", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_gate_records_curriculum_school", on_delete: :cascade
   add_foreign_key "study_helper_gate_records", "schools", name: "fk_study_helper_gate_records_school"
   add_foreign_key "study_helper_gate_records", "users", column: "recorded_by_user_id", name: "fk_study_helper_gate_records_recorded_by", on_delete: :nullify
+  add_foreign_key "study_helper_messages", "schools", name: "fk_study_helper_messages_school"
+  add_foreign_key "study_helper_messages", "study_helper_threads", column: ["school_id", "thread_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_messages_thread_school", on_delete: :cascade
+  add_foreign_key "study_helper_messages", "study_helper_turns", column: "turn_id", name: "fk_study_helper_messages_turn", on_delete: :nullify
   add_foreign_key "study_helper_readiness", "schools", name: "fk_study_helper_readiness_school"
   add_foreign_key "study_helper_readiness", "users", column: "set_by_user_id", name: "fk_study_helper_readiness_set_by", on_delete: :nullify
   add_foreign_key "study_helper_readiness", "users", name: "fk_study_helper_readiness_user", on_delete: :cascade
   add_foreign_key "study_helper_test_cohorts", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_test_cohorts_cohort_school", on_delete: :cascade
   add_foreign_key "study_helper_test_cohorts", "schools", name: "fk_study_helper_test_cohorts_school"
   add_foreign_key "study_helper_test_cohorts", "users", column: "set_by_user_id", name: "fk_study_helper_test_cohorts_set_by", on_delete: :nullify
+  add_foreign_key "study_helper_threads", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_threads_cohort_school", on_delete: :cascade
+  add_foreign_key "study_helper_threads", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_study_helper_threads_block_school", deferrable: :immediate
+  add_foreign_key "study_helper_threads", "schools", name: "fk_study_helper_threads_school"
+  add_foreign_key "study_helper_threads", "users", name: "fk_study_helper_threads_user", on_delete: :cascade
+  add_foreign_key "study_helper_turns", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_turns_cohort_school", on_delete: :cascade
+  add_foreign_key "study_helper_turns", "schools", name: "fk_study_helper_turns_school"
+  add_foreign_key "study_helper_turns", "study_helper_threads", column: "thread_id", name: "fk_study_helper_turns_thread", on_delete: :nullify
+  add_foreign_key "study_helper_turns", "users", name: "fk_study_helper_turns_user", on_delete: :cascade
   add_foreign_key "submission_audit_reviews", "content_blocks"
   add_foreign_key "submission_audit_reviews", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_submission_audit_reviews_content_block_school", validate: false
   add_foreign_key "submission_audit_reviews", "school_memberships", column: ["school_id", "reviewed_by_id"], primary_key: ["school_id", "user_id"], name: "fk_submission_audit_reviews_reviewed_by_membership", validate: false

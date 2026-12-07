@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { StudyHelperPanelArea } from './StudyHelperPanelArea'
+
+const getPanel = vi.hoisted(() => vi.fn().mockResolvedValue({ data: null, error: null, status: 200 }))
+vi.mock('../../lib/api', () => ({ api: { getStudyHelperPanel: getPanel } }))
 
 const withStuck = { id: 7, body: 'Sum the list.\n\n<details><summary>Stuck? One way to write it</summary>Start from zero.</details>\n\n## If you get stuck\n\n1. Rewatch the loop part of the video.' }
 const pointer = 'Try the If you get stuck section in this exercise.'
@@ -51,10 +54,19 @@ it('shows only the unavailable note when the exercise has no If you get stuck se
 })
 
 it('shows the panel area only when the server says the block is available', async () => {
-  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} savedData={false} />)
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} />)
   const panel = view.host.querySelector('[data-study-helper-panel="available"]')
   expect(panel?.getAttribute('aria-labelledby')).toBe('hint-helper-7')
-  expect(view.host.textContent).toBe('Hint helper')
+  expect(view.host.querySelector('#hint-helper-7')?.textContent).toBe('Hint helper')
+  expect(getPanel).toHaveBeenCalledWith(3, 7)
+  await view.close()
+})
+
+it('switches to the unavailable note when the server closes the helper after the page loaded', async () => {
+  getPanel.mockResolvedValueOnce({ data: null, error: 'unavailable', status: 403 })
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} />)
+  expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
+  expect(view.host.textContent).toBe(unavailable + pointer)
   await view.close()
 })
 
