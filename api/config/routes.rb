@@ -65,7 +65,7 @@ Rails.application.routes.draw do
       namespace :study_helper do
         get "panel", to: "panel#show", as: :panel
         resources :disclosure_acks, only: [ :create ]
-        resources :turns, only: [ :create ]
+        resources :turns, only: [ :create, :show ], param: :client_request_id
       end
 
       namespace :public do

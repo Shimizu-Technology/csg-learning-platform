@@ -1,18 +1,19 @@
 module StudyHelper
   # The only code that writes study helper threads and messages. Every write
-  # takes the cohort-copy lock protocol in one order: cohort (FOR SHARE), the
-  # block (FOR KEY SHARE, as every learner write does; FOR SHARE for the serve
-  # commit, which also holds off block edits), the turn, then the thread. A
-  # cohort copy either committed first, and the block is resolved through the
-  # cohort's content redirect, or waits for this commit and then moves the new
-  # rows with the cohort's other threads.
+  # takes its locks in one order: the school (FOR SHARE), then the cohort-copy
+  # lock protocol: cohort (FOR SHARE), the block (FOR KEY SHARE, as every
+  # learner write does; FOR SHARE for the serve commit, which also holds off
+  # block edits), the turn, then the thread. A cohort copy either committed
+  # first, and the block is resolved through the cohort's content redirect, or
+  # waits for this commit and then moves the new rows with the cohort's other
+  # threads.
   #
-  # The school row sits before all of these. Turn admission takes it FOR SHARE
-  # and the operator purge holds it FOR NO KEY UPDATE for its whole transaction
-  # (then locks the learner's turns and threads, in that order). The recorder
-  # never takes it, so it can't wait on the purge ahead of its own locks; if
-  # the purge deleted its turn, the recorder finds no turn row and saves
-  # nothing.
+  # The school row comes first, as it does for turn admission and the
+  # envelope reservation. The operator purge and a readiness change hold it
+  # FOR NO KEY UPDATE for their whole transaction, so the recorder waits for
+  # them before it takes any lock of its own: a purge that committed first
+  # deleted the turn, and the recorder saves nothing; a readiness clear that
+  # committed first is seen by the serve check.
   module TurnRecorder
     Committed = Data.define(:status, :reason)
 
@@ -31,6 +32,7 @@ module StudyHelper
     def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:)
       result = nil
       StudyHelperThread.transaction do
+        lock_school!(subject)
         begin
           cohort, block = lock_cohort_and_block!(subject, strength: "FOR SHARE")
         rescue ActiveRecord::RecordNotFound
@@ -40,7 +42,7 @@ module StudyHelper
         # Gone when an operator purge deleted the learner's records: save nothing.
         locked = StudyHelperTurn.lock.find_by(id: turn.id)
         unless locked
-          result = Committed.new(status: :unavailable, reason: "turn_purged")
+          result = Committed.new(status: :purged, reason: "turn_purged")
           raise ActiveRecord::Rollback
         end
         unless locked.live?(Time.current)
@@ -92,6 +94,7 @@ module StudyHelper
     def record_staff_only!(turn:, subject:, thread_id:, student_message:, redactions:, kind:, body:, check_outcome:,
                            status:, error_code:, now: Time.current)
       StudyHelperThread.transaction do
+        lock_school!(subject)
         cohort, block = lock_cohort_and_block!(subject)
         locked = StudyHelperTurn.lock.find(turn.id)
         next if locked.status == "completed" || StudyHelperMessage.exists?(turn_id: locked.id)
@@ -110,6 +113,10 @@ module StudyHelper
           locked.update!(thread_id: thread.id)
         end
       end
+    end
+
+    def lock_school!(subject)
+      School.lock("FOR SHARE").find(subject.context.school_id)
     end
 
     def lock_cohort_and_block!(subject, strength: "FOR KEY SHARE")

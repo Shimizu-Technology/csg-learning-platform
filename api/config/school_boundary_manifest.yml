@@ -4940,6 +4940,27 @@ api/v1/study_helper/turns#create:
     - *clerk_legacy_subject
     - lookup: "turn_json: ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id)"
       guard: "Finds the completed turn's thread only among the current learner's own learner-visible threads at this school."
+api/v1/study_helper/turns#show:
+  observer: deny
+  scope: school_scoped
+  school_path: user
+  policy: "authorize_school_request! (required) + require_active_school_context! + active school student + the turn found by the context's school, the current learner and the client_request_id + thread from ConversationAccess.owner_scope"
+  routes:
+    - "GET /api/v1/study_helper/turns/:client_request_id(.:format)"
+  tests:
+    - test/integration/study_helper_first_turn_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "show: StudyHelperTurn.find_by(school_id: current_school_context.school_id, user_id: current_user.id, client_request_id: params[:client_request_id].to_s)"
+      guard: "Finds only the current learner's own turn at this school; another learner's or another school's id is a 404."
+    - lookup: "turn_json: ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id)"
+      guard: "Finds the completed turn's thread only among the current learner's own learner-visible threads at this school."
 api/v1/study_helper/test_cohorts#index:
   observer: deny
   scope: school_scoped

@@ -8533,7 +8533,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message to the hint helper
-         * @description Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served.
+         * @description Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served. One message per learner is in progress at a time: a resent client_request_id returns the same turn (in_progress while it runs, then its outcome) and never starts a second one, and a different message sent meanwhile ends as another_in_flight.
          */
         post: {
             parameters: {
@@ -8589,6 +8589,63 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/turns/{client_request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read back one of the learner's hint helper turns
+         * @description For a panel whose send lost its answer (a dropped connection or a reload mid-turn): the learner's own turn at this school, with the same body a send answers with. Read only. A turn still in progress past its deadline reads as interrupted.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    client_request_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The turn's status, and its conversation once completed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTurnResponse"];
+                    };
+                };
+                /** @description Not a learner here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No turn of the learner's has this id here: the send never arrived, or a purge deleted it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTurnRefusal"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -18318,7 +18375,7 @@ export interface components {
         StudyHelperTurnRefusal: {
             error: string;
             /** @enum {string} */
-            code: "disclosure_required" | "turn_conflict";
+            code: "disclosure_required" | "turn_conflict" | "turn_not_found";
         };
         CoursePackagePreviewResponse: {
             preview: components["schemas"]["CoursePackagePreview"];

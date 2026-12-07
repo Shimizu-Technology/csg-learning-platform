@@ -11,7 +11,10 @@ module StudyHelper
   #    the student's message beside it. Turns without a model reply store
   #    no messages.
   # 3. Release every claim of the turn's envelope still reserved. Outside any
-  #    transaction, because it locks the school's ledger row.
+  #    transaction, because it locks the school's ledger row. A failed release
+  #    never replaces the turn's answer (a committed reply stays the answer)
+  #    or an error from the parts above: it is logged with ids only, and the
+  #    ledger's stale sweep releases the claims once they expire.
   module TurnFinisher
     module_function
 
@@ -23,7 +26,13 @@ module StudyHelper
         end_turn!(turn, status, error_code, now)
       end
     ensure
+      release_claims(turn)
+    end
+
+    def release_claims(turn)
       TurnEnvelope.release_reserved_claims!(turn.envelope_id)
+    rescue StandardError => e
+      Rails.logger.warn("study_helper.release_claims_failed envelope_id=#{turn.envelope_id} error=#{e.class.name}")
     end
 
     def terminal_status(turn, outcome, now)

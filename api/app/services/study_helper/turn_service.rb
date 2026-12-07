@@ -39,6 +39,13 @@ module StudyHelper
       end
 
       def call(**) = new(**).call
+
+      # Every kind the screen found, from the reasons stored on the turn.
+      def screen_found(turn)
+        return [] unless turn.status == "screen_blocked"
+
+        turn.error_code.to_s.split(",").map { |reason| SCREEN_FOUND.fetch(reason, SCREEN_FOUND.fetch("unparseable_payload")) }.uniq
+      end
     end
 
     def initialize(user:, context:, cohort:, block:, client_request_id:, message:, thread_id: nil, now: Time.current)
@@ -66,6 +73,7 @@ module StudyHelper
       return refuse("thread_not_found", :not_found) if @thread_id.present? && !own_thread?
 
       turn, created = admit_turn
+      return turn_gone unless turn
       return refuse("turn_conflict", :conflict) if turn.request_digest != request_digest
       return finished(turn) unless created
 
@@ -95,11 +103,17 @@ module StudyHelper
 
     def refuse(code, http_status) = Result.new(error: code, http_status: http_status, turn: nil, screen_found: [])
 
+    # An operator purge deleted the turn after admission: the same answer as a
+    # purge while the turn ran, never a bare 404.
+    def turn_gone = refuse("unavailable", :forbidden)
+
     # A resent request for a screen-blocked turn names the same kinds as the
     # first answer did.
     def finished(turn)
       turn.reload
-      Result.new(error: nil, http_status: :ok, turn: turn, screen_found: screen_found(turn))
+      Result.new(error: nil, http_status: :ok, turn: turn, screen_found: self.class.screen_found(turn))
+    rescue ActiveRecord::RecordNotFound
+      turn_gone
     end
 
     # The one admission point. A learner's turns stuck past their deadline
@@ -134,9 +148,9 @@ module StudyHelper
         turn_id = inserted.rows.first&.first
       end
       expired_ids.each { |_id, envelope_id| release_expired_claims(envelope_id) }
-      return [ StudyHelperTurn.find(turn_id), true ] if turn_id
+      return [ StudyHelperTurn.find_by(id: turn_id), true ] if turn_id
 
-      [ StudyHelperTurn.find_by!(school_id: @context.school_id, user_id: @user.id, client_request_id: @client_request_id), false ]
+      [ StudyHelperTurn.find_by(school_id: @context.school_id, user_id: @user.id, client_request_id: @client_request_id), false ]
     end
 
     # A failed release must not stop the admitted turn from running. The
@@ -172,7 +186,7 @@ module StudyHelper
       # An operator purge deleted the turn while it ran. Nothing was saved.
       raise if StudyHelperTurn.exists?(id: turn.id)
 
-      refuse("unavailable", :forbidden)
+      turn_gone
     end
 
     def drive(turn, outcome)
@@ -188,13 +202,6 @@ module StudyHelper
 
       slot = Ai::ProcessSlot.with_slot(feature_key: FEATURE_KEY) { respond(turn, outcome) }
       outcome.end_as("busy") if slot.busy?
-    end
-
-    # Every kind the screen found, from the reasons stored on the turn.
-    def screen_found(turn)
-      return [] unless turn.status == "screen_blocked"
-
-      turn.error_code.to_s.split(",").map { |reason| SCREEN_FOUND.fetch(reason, SCREEN_FOUND.fetch("unparseable_payload")) }.uniq
     end
 
     def screen_message
@@ -223,13 +230,8 @@ module StudyHelper
     end
 
     def respond(turn, outcome)
-      return outcome.end_as("interrupted") unless turn.reload.live?
-
-      reservation = TurnEnvelope.reserve!(
-        turn_id: turn.envelope_id, school: school, learner: @user, cohort: @cohort,
-        prompt_version: VersionSet::PROMPT_VERSION, teaching_guide_version: VersionSet::TEACHING_GUIDE_VERSION,
-        school_context: @context
-      )
+      reservation = reserve(turn)
+      return outcome.end_as("interrupted") unless reservation
       unless reservation.ok?
         return outcome.end_as(reservation.status == :budget_exceeded ? "budget_stop" : "unavailable", error_code: reservation.status)
       end
@@ -240,6 +242,26 @@ module StudyHelper
         client: self.class.client_factory.call
       )
       read_reply(turn, call, outcome)
+    end
+
+    # The turn is rechecked and its envelope reserved under the school row
+    # FOR SHARE, the lock the operator purge holds FOR NO KEY UPDATE for its
+    # whole transaction. A purge that committed first deleted the turn, so
+    # nothing is reserved; one that comes later waits for the claims and
+    # scrubs them. Nil when the turn is gone or no longer live. Lock order:
+    # school, turn, then the ledger.
+    def reserve(turn)
+      StudyHelperTurn.transaction do
+        School.lock("FOR SHARE").find(@context.school_id)
+        live = StudyHelperTurn.lock("FOR SHARE").find_by(id: turn.id)&.live?
+        next unless live
+
+        TurnEnvelope.reserve!(
+          turn_id: turn.envelope_id, school: school, learner: @user, cohort: @cohort,
+          prompt_version: VersionSet::PROMPT_VERSION, teaching_guide_version: VersionSet::TEACHING_GUIDE_VERSION,
+          school_context: @context
+        )
+      end
     end
 
     # The dispatch freshness check: the turn is live and the block still has
@@ -302,6 +324,9 @@ module StudyHelper
       when :late
         outcome.keep_staff_only("discarded_late", reply)
         outcome.end_as("discarded_late")
+      when :purged
+        # The purge deleted the turn: there is nothing to keep the reply on.
+        outcome.end_as("unavailable", error_code: committed.reason)
       else
         outcome.keep_staff_only("suppressed", reply)
         outcome.end_as("unavailable", error_code: committed.reason)

@@ -1798,6 +1798,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }, true, STUDY_HELPER_TURN_TIMEOUT_MS),
+  getStudyHelperTurn: (clientRequestId: string) =>
+    fetchApi<components['schemas']['StudyHelperTurnResponse']>(`/api/v1/study_helper/turns/${encodeURIComponent(clientRequestId)}`, { cache: 'no-store' }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

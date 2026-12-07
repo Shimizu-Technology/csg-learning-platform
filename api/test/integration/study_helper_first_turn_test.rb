@@ -209,8 +209,11 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     }.each do |form, box|
       @block.update!(body: "Add up `items` into `total`.\n\n#{box}\n\nThen print SECRET_TAIL.")
       pass_block_check!
-      send_turn("Hint please (#{form})")
+      calls_before = @client.requests.size
+      body = send_turn("Hint please (#{form})")
 
+      assert_equal "completed", body.dig("turn", "status"), form
+      assert_equal calls_before + 1, @client.requests.size, "#{form}: exactly one provider call of its own"
       sent = @client.requests.last[:messages].sole[:content]
       assert_includes sent, "Add up `items` into `total`.", form
       assert_no_match(/SECRET|<details|Stuck\?/i, sent, "#{form}: no box text, and nothing after a box, is sent")
@@ -467,10 +470,52 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
       StudyHelper::Purger.purge_user_content(school_id: @school.id, user_id: @learner.id)
       REPLY
     end)
-    send_turn("Why is my total wrong?", expect: :forbidden)
+    staff_only_writes = 0
+    count_write = ->(**) { staff_only_writes += 1 }
+    StudyHelper::TurnRecorder.stub(:record_staff_only!, count_write) { send_turn("Why is my total wrong?", expect: :forbidden) }
 
     assert_equal "unavailable", response.parsed_body.fetch("code")
     assert_equal [ 0, 0, 0 ], [ StudyHelperTurn.count, StudyHelperThread.count, StudyHelperMessage.count ]
+    assert_equal 0, staff_only_writes, "a purged turn has nowhere to keep the reply, so none is queued for staff"
+  end
+
+  test "a purge between admission and the turn read answers unavailable, for a new send and for a resend, never a bare 404" do
+    accept_disclosure!
+    request_id = SecureRandom.uuid
+    send_turn("Why is my total wrong?", client_request_id: request_id)
+
+    # A stuck turn makes admission release its claims after the admission
+    # commit; the purge lands right there, before the turn is read back.
+    purge_after_admission = lambda do |_envelope_id, **|
+      StudyHelper::Purger.purge_user_content(school_id: @school.id, user_id: @learner.id)
+      StudyHelperDisclosureAck.acknowledge!(school_id: @school.id, user_id: @learner.id)
+      []
+    end
+    [ request_id, SecureRandom.uuid ].each do |id|
+      stuck_turn!(deadline_at: 1.minute.ago)
+      StudyHelper::TurnEnvelope.stub(:release_reserved_claims!, purge_after_admission) do
+        send_turn("Why is my total wrong?", client_request_id: id, expect: :forbidden)
+      end
+      assert_equal "unavailable", response.parsed_body.fetch("code"), id
+    end
+    assert_equal 1, @client.requests.size
+  end
+
+  test "a failed claim release after the reply is saved still answers with the reply, and the log holds only identifiers" do
+    accept_disclosure!
+    failing = ->(_envelope_id, **) { raise ActiveRecord::LockWaitTimeout, "secret-message-text" }
+    body = nil
+    output = capture_logs do
+      StudyHelper::TurnEnvelope.stub(:release_reserved_claims!, failing) { body = send_turn("Why is my total wrong?") }
+    end
+
+    turn = StudyHelperTurn.sole
+    assert_equal [ "completed", "completed" ], [ body.dig("turn", "status"), turn.status ]
+    assert_equal REPLY, body.dig("thread", "messages").last["body"]
+    assert_includes output, "study_helper.release_claims_failed envelope_id=#{turn.envelope_id} error=ActiveRecord::LockWaitTimeout"
+    refute_includes output, "secret-message-text"
+    assert_equal %w[settled reserved], StudyHelper::TurnEnvelope.claims_for(turn.envelope_id).map(&:status),
+      "the unused allocation waits for the ledger's stale sweep"
   end
 
   test "an operator purge after a completed send deletes its turn, thread, messages and acknowledgement" do
@@ -616,6 +661,97 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal "turn_conflict", response.parsed_body.fetch("code")
   end
 
+  test "a send whose connection dropped still saves its reply, and the learner reads the turn back by its id" do
+    accept_disclosure!
+    request_id = SecureRandom.uuid
+    sent = send_turn("Why is my total wrong?", client_request_id: request_id)
+
+    body = get_turn(request_id)
+    assert_equal sent, body
+    assert_equal [ request_id, "completed" ], body.fetch("turn").values_at("client_request_id", "status")
+    assert_equal [ "Why is my total wrong?", REPLY ], body.dig("thread", "messages").map { |message| message["body"] }
+
+    get_turn(SecureRandom.uuid, expect: :not_found)
+    assert_equal "turn_not_found", response.parsed_body.fetch("code")
+    assert_equal 1, @client.requests.size, "reading a turn back never sends anything"
+  end
+
+  test "a turn read back while it runs is in progress, and one stuck past its deadline reads as interrupted" do
+    accept_disclosure!
+    stuck = stuck_turn!(deadline_at: 1.minute.from_now)
+    assert_equal({ "turn" => { "client_request_id" => stuck.client_request_id, "status" => "in_progress" }, "screen_found" => [], "thread" => nil },
+      get_turn(stuck.client_request_id))
+
+    stuck.update!(deadline_at: 1.second.ago)
+    assert_equal "interrupted", get_turn(stuck.client_request_id).dig("turn", "status")
+    assert_equal "in_progress", stuck.reload.status, "reading back writes nothing"
+  end
+
+  test "a screen-blocked turn reads back with what the screen found" do
+    accept_disclosure!
+    request_id = SecureRandom.uuid
+    send_turn("my key #{PRIVATE_KEY}", client_request_id: request_id)
+    body = get_turn(request_id)
+    assert_equal "screen_blocked", body.dig("turn", "status")
+    assert_equal [ "a private key or secret" ], body.fetch("screen_found")
+  end
+
+  test "only the learner reads their turn back: another learner, another school or staff can't" do
+    accept_disclosure!
+    request_id = SecureRandom.uuid
+    send_turn("Why is my total wrong?", client_request_id: request_id)
+
+    classmate = User.create!(clerk_id: "shturn_mate_#{SecureRandom.hex(3)}", email: "mate-#{SecureRandom.hex(3)}@example.test", role: :student)
+    @school.school_memberships.create!(user: classmate, role: :student, state: :active)
+    as_user(classmate) { get "/api/v1/study_helper/turns/#{request_id}", headers: @headers }
+    assert_response :not_found
+
+    other_school = School.create!(slug: "sh-turn-b-#{SecureRandom.hex(3)}", name: "Other Turn School", time_zone: "America/Chicago")
+    other_school.school_memberships.create!(user: @learner, role: :student, state: :active)
+    ENV["ACTIVE_SCHOOL_SLUGS"] = [ @school.slug, other_school.slug ].join(",")
+    as_learner { get "/api/v1/study_helper/turns/#{request_id}", headers: @headers.merge("X-School-Slug" => other_school.slug) }
+    assert_response :not_found
+
+    @school.school_memberships.create!(user: @owner, role: :admin, state: :active)
+    as_user(@owner) { get "/api/v1/study_helper/turns/#{request_id}", headers: @headers }
+    assert_response :forbidden
+  end
+
+  test "a crashed request never locks the learner out: before its deadline a new message waits, after it the learner can send" do
+    accept_disclosure!
+    stuck = stuck_turn!(deadline_at: 1.minute.from_now)
+
+    body = send_turn("Are you there?")
+    assert_equal "another_in_flight", body.dig("turn", "status")
+    assert_nil body.fetch("thread")
+    assert_empty @client.requests, "one message at a time: the second makes no call"
+    assert_equal "in_progress", stuck.reload.status
+
+    stuck.update!(deadline_at: 1.second.ago)
+    body = send_turn("Are you there now?")
+    assert_equal "completed", body.dig("turn", "status")
+    assert_equal "interrupted", stuck.reload.status
+    assert_equal 1, @client.requests.size
+  end
+
+  test "two messages at once: the second is another_in_flight, with no call and no reservation" do
+    accept_disclosure!
+    second = nil
+    script(lambda do |_args|
+      second = StudyHelper::TurnService.call(
+        user: @learner, context: SchoolContext.from_membership(@membership), cohort: @cohort, block: @block,
+        client_request_id: SecureRandom.uuid, message: "And another thing?"
+      )
+      REPLY
+    end)
+    first = send_turn("Why is my total wrong?")
+
+    assert_equal "completed", first.dig("turn", "status")
+    assert_equal "another_in_flight", second.turn.status
+    assert_empty StudyHelper::TurnEnvelope.claims_for(second.turn.envelope_id)
+    assert_equal 1, @client.requests.size
+  end
+
   test "a malformed thread id is refused instead of starting a new thread" do
     accept_disclosure!
     [ "abc", "0", "-3", "1.5", false, 0, -3, 1.5, "", [ 1 ] ].each do |thread_id|
@@ -712,6 +848,21 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     @client = StudyHelperScriptedClient.new(reply: reply)
     client = @client
     StudyHelper::TurnService.client_factory = -> { client }
+  end
+
+  # A turn left in progress by a request that crashed.
+  def stuck_turn!(deadline_at:)
+    StudyHelperTurn.create!(
+      envelope_id: SecureRandom.uuid, school: @school, user: @learner, cohort: @cohort, client_request_id: "stuck-#{SecureRandom.hex(3)}",
+      request_digest: "a" * 64, block_fingerprint: "b" * 64, status: "in_progress", deadline_at: deadline_at,
+      metadata_expires_at: 1.year.from_now
+    )
+  end
+
+  def get_turn(client_request_id, expect: :success)
+    as_learner { get "/api/v1/study_helper/turns/#{client_request_id}", headers: @headers }
+    assert_response expect
+    response.parsed_body
   end
 
   def get_panel

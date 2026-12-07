@@ -4,7 +4,9 @@ module Api
       # A learner sends one message to the hint helper and gets the whole
       # checked reply back in the response (never streamed). Every outcome
       # after the turn exists answers 200 with the turn's status, so the panel
-      # shows it; refusals before that answer 4xx with a code.
+      # shows it; refusals before that answer 4xx with a code. A panel whose
+      # send lost its answer (a dropped connection, a reload mid-turn) reads
+      # the turn back by its client_request_id.
       class TurnsController < ApplicationController
         self.school_access = :required
 
@@ -21,6 +23,7 @@ module Api
           "disclosure_required" => "Read and accept the hint helper notice first.",
           "thread_not_found" => "That conversation isn't available.",
           "turn_conflict" => "That message was already sent with different text. Send it again.",
+          "turn_not_found" => "That message wasn't received. Send it again.",
           "unavailable" => "The hint helper isn't available for this exercise."
         }.freeze
 
@@ -43,7 +46,19 @@ module Api
           )
           return render_refusal(result.error, result.http_status) if result.error
 
-          render json: turn_json(result)
+          render json: turn_json(result.turn, result.screen_found)
+        end
+
+        # GET /api/v1/study_helper/turns/:client_request_id
+        # The learner's own turn at this school, read only. Not found when the
+        # request never made a turn, or a purge deleted it.
+        def show
+          turn = StudyHelperTurn.find_by(
+            school_id: current_school_context.school_id, user_id: current_user.id, client_request_id: params[:client_request_id].to_s
+          )
+          return render_refusal("turn_not_found", :not_found) unless turn
+
+          render json: turn_json(turn, ::StudyHelper::TurnService.screen_found(turn))
         end
 
         private
@@ -52,12 +67,11 @@ module Api
           render json: { error: REFUSALS.fetch(code), code: code }, status: status
         end
 
-        def turn_json(result)
-          turn = result.turn
+        def turn_json(turn, screen_found)
           thread = turn.status == "completed" ? ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id) : nil
           {
-            turn: { client_request_id: turn.client_request_id, status: turn.status },
-            screen_found: result.screen_found,
+            turn: { client_request_id: turn.client_request_id, status: turn.learner_status },
+            screen_found: screen_found,
             thread: thread_json(thread)
           }
         end

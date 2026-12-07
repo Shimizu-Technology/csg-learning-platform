@@ -28,4 +28,11 @@ class StudyHelperTurn < ApplicationRecord
   def terminal? = TERMINAL_STATUSES.include?(status)
   def in_progress? = status == "in_progress"
   def live?(now = Time.current) = in_progress? && now < deadline_at
+
+  # The status the learner is shown. A turn still active past its deadline
+  # can no longer save a reply (the commit checks the deadline), so it reads
+  # as interrupted until the learner's next send ends it for good.
+  def learner_status(now = Time.current)
+    ACTIVE_STATUSES.include?(status) && now >= deadline_at ? "interrupted" : status
+  end
 end
