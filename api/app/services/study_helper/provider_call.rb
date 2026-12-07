@@ -7,23 +7,31 @@ module StudyHelper
   #
   # Anything other than a confirmed settle or a confirmed unbilled release ends
   # in `ambiguous_hold`, the side that keeps money held.
+  #
+  # `availability` (an Availability::Subject for the claim's learner) is
+  # required: transport authorization reruns the availability check just
+  # before the call, and a closed check refuses it (:permission_revoked) and
+  # releases the claim. A caller's own permission_check runs after it.
   class ProviderCall
     Outcome = Data.define(:status, :claim, :error_code, :response) do
       def settled? = status == :settled
     end
 
-    def self.run(claim:, school:, request:, permission_check: nil, freshness_check: nil, switches_check: nil,
+    def self.run(claim:, school:, request:, availability:, permission_check: nil, freshness_check: nil, switches_check: nil,
                  school_context: nil, client: Ai::AnthropicClient.new)
       new(
-        claim: claim, school: school, request: request, permission_check: permission_check,
+        claim: claim, school: school, request: request, availability: availability, permission_check: permission_check,
         freshness_check: freshness_check, switches_check: switches_check,
         school_context: school_context, client: client
       ).run
     end
 
-    def initialize(claim:, school:, request:, permission_check:, freshness_check:, switches_check:,
+    def initialize(claim:, school:, request:, availability:, permission_check:, freshness_check:, switches_check:,
                    school_context:, client:)
+      raise ArgumentError, "availability must be a StudyHelper::Availability::Subject" unless availability.is_a?(Availability::Subject)
+
       @claim = claim
+      @availability = availability
       @school = school
       @request = request.merge(feature_key: TurnEnvelope::FEATURE_KEY)
       @permission_check = permission_check
@@ -48,7 +56,7 @@ module StudyHelper
         school: @school,
         school_context: @school_context,
         switches_check: @switches_check,
-        permission_check: @permission_check,
+        permission_check: -> { available_for_claim? && (@permission_check.nil? || @permission_check.call) },
         freshness_check: @freshness_check
       )
       return outcome(:authorization_refused, error_code: authorization.status) unless authorization.ok?
@@ -65,6 +73,11 @@ module StudyHelper
     end
 
     private
+
+    # The check is about the claim's own learner, never someone else's.
+    def available_for_claim?
+      @availability.user&.id == @claim.subject_user_id && @availability.check.available?
+    end
 
     def close_claim!(response)
       if response.ok?

@@ -4,6 +4,7 @@ import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
 import { LessonExperience } from '../../components/student/LessonExperience'
+import { StudyHelperPanelArea } from '../../components/student/StudyHelperPanelArea'
 import { LessonStillToDo, isReadingOrVideoBlock, lessonStepsLeft } from '../../components/student/LessonStillToDo'
 import { LessonGithubStatus } from '../../components/student/LessonGithubStatus'
 import { NoAccess } from '../../components/shared/NoAccess'
@@ -287,6 +288,7 @@ export function LegacyLessonView() {
     <div className="min-w-0 space-y-5"><LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4">
       <RubricPanel rubric={block.rubric} />
       <ContentBlockRenderer block={block} {...playback} enableVideoPageShortcuts={block.id === primaryVideoId} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} aiGradingNoticeActive={lesson.ai_grading_notice_active === true} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={{ url: lessonReturnUrl({ origin: window.location.origin, pathname: location.pathname, search: cohortQuery || location.search }, `block-${block.id}`), label: lesson.title }} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} />
+      <StudyHelperPanelArea block={block} savedData={savedData} />
     </section>} /></div>
   </LessonExperience>
 
@@ -377,6 +379,7 @@ export function LegacyLessonView() {
               lessonReturn={{ url: lessonReturnUrl({ origin: window.location.origin, pathname: location.pathname, search: cohortQuery || location.search }, `block-${block.id}`), label: lesson.title }}
               onProgressUpdate={() => loadLesson({ silent: true })}
             />
+            <StudyHelperPanelArea block={block} savedData={savedData} />
             {!user?.is_staff && lesson.cohort_id && block.submission_type === 'manual_complete' && block.submissions?.[0]?.grade === 'R' && supportCapabilities?.support_mode === 'course_question' && <CourseSupport capabilities={supportCapabilities} cohortId={lesson.cohort_id} contextLabel={`${lesson.title} · feedback`} contextPath={`${window.location.origin}/lessons/${lesson.id}${cohortQuery}#block-${block.id}`} buttonLabel="Ask about this feedback" />}
             {!user?.is_staff && lesson.cohort_id && (['exercise', 'code_challenge'].includes(block.block_type) || block.submissions?.[0]?.grade === 'R') && (
               <div className="flex justify-end">

@@ -1,5 +1,6 @@
 require "test_helper"
 require "webmock"
+require "minitest/mock"
 
 class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
   include WebMock::API
@@ -511,6 +512,41 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     assert_requested(stub, times: 4)
   end
 
+  test "a closed availability check refuses transport, releases the claim and makes no provider call" do
+    claim_one, claim_two = reserve!.claims
+    closed = StudyHelper::Availability::Result.new(reason: StudyHelper::Availability::NOT_READY)
+
+    refused = call_provider(claim_one, availability: closed)
+
+    assert_equal [ :authorization_refused, :permission_revoked ], [ refused.status, refused.error_code ]
+    assert_equal "released_unsent", refused.claim.status
+    assert_equal :corrective_not_allowed, call_provider(claim_two).status
+    assert_not_requested(:post, ENDPOINT)
+  end
+
+  test "availability for another learner than the claim's refuses transport" do
+    claim_one, = reserve!.claims
+    other = User.create!(clerk_id: "clerk_sh_other_#{SecureRandom.hex(4)}", email: "sh-other-#{SecureRandom.hex(4)}@example.test", role: :student)
+
+    refused = call_provider(claim_one, subject_user: other)
+
+    assert_equal [ :authorization_refused, :permission_revoked ], [ refused.status, refused.error_code ]
+    assert_not_requested(:post, ENDPOINT)
+  end
+
+  test "ProviderCall won't run without an availability subject" do
+    claim_one, = reserve!.claims
+
+    [ nil, -> { true } ].each do |availability|
+      assert_raises(ArgumentError) do
+        StudyHelper::ProviderCall.run(claim: claim_one, school: @school, request: @request, availability: availability,
+          client: Ai::AnthropicClient.new(api_key: "test-prod-key"))
+      end
+    end
+    assert_equal "reserved", claim_one.reload.status
+    assert_not_requested(:post, ENDPOINT)
+  end
+
   test "ProviderCall refuses claims from other features, so grading's single-call path is untouched" do
     AiFeatureApproval.create!(
       school: @school, feature_key: "grading", status: "active", approval_reference: "APR-GRADING",
@@ -538,8 +574,14 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     )
   end
 
-  def call_provider(claim, request: @request, client: Ai::AnthropicClient.new(api_key: "test-prod-key"), **checks)
-    StudyHelper::ProviderCall.run(claim: claim, school: @school, request: request, client: client, **checks)
+  # Availability itself is covered in StudyHelperAvailabilityTest; here it
+  # answers with `availability` for the claim's learner (or `subject_user`).
+  def call_provider(claim, request: @request, client: Ai::AnthropicClient.new(api_key: "test-prod-key"),
+                    availability: StudyHelper::Availability::Result.available, subject_user: @learner, **checks)
+    subject = StudyHelper::Availability::Subject.new(user: subject_user, context: nil, cohort: nil, block: nil)
+    StudyHelper::Availability.stub(:check, availability) do
+      StudyHelper::ProviderCall.run(claim: claim, school: @school, request: request, client: client, availability: subject, **checks)
+    end
   end
 
   def month
