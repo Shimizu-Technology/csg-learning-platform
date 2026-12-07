@@ -296,7 +296,8 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
       return
     }
     requestGeneration.current += 1
-    setTimeline(result.data)
+    const updated = result.data
+    setTimeline((current) => ({ ...updated, manual_sends: updated.manual_sends ?? current?.manual_sends }))
     setError('')
     setHidden(false)
     setNeedsReload(false)
@@ -432,7 +433,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
               </p>)}
               {entry.template && entry.trigger?.kind === 'manual' && <ManualSendControls entry={entry}
                 sends={(timeline.manual_sends ?? []).filter(({ entry_key }) => entry_key === entry.key)}
-                sendable={canEdit && Boolean(approval) && !timeline.changes.some(({ key }) => key === entry.key)}
+                sendable={canEdit && Boolean(approval?.active) && !timeline.changes.some(({ key }) => key === entry.key)}
                 reviewing={manualReview === entry.key} disabled={working || needsReload}
                 onReview={(open) => {
                   setManualReview(open ? entry.key : null)

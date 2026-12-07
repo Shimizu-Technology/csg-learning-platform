@@ -8,12 +8,15 @@ module CohortEmails
     REQUEST_ID = /\A[A-Za-z0-9_-]{16,64}\z/
     RECENT = 10
 
-    def self.recent(cohort, context:)
-      rows = context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual")
+    # The caller has already authorized the cohort. Rows stay within the request's school.
+    def self.recent(cohort_id, context:)
+      # One-off sends outside an approved schedule have no entry to list under.
+      rows = context.scope(CohortEmailOccurrence).where(cohort_id:, source_kind: "manual")
+        .where.not(schedule_revision_id: nil).where.not(sequence_entry_key: nil)
         .order(created_at: :desc, id: :desc).limit(RECENT).to_a
       return [] if rows.empty?
 
-      counts = CohortEmailRecipientDelivery.where(school_id: cohort.school_id, occurrence_id: rows.map(&:id))
+      counts = context.scope(CohortEmailRecipientDelivery).where(occurrence_id: rows.map(&:id))
         .group(:occurrence_id).count
       rows.map { |row| as_json(row, recipients: counts.fetch(row.id, 0)) }
     end
