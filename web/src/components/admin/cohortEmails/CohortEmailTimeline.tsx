@@ -91,7 +91,7 @@ function warningLabel(warning: Entry['warnings'][number], schoolZone: string) {
     case 'no_eligible_tick':
       return `No eligible send time in ${zone}${warning.count ? ` for ${warning.count} ${warning.count === 1 ? 'recipient' : 'recipients'}` : ''}.`
     case 'first_open_access_help':
-      return warning.message ?? 'Learners who never open the course will not receive this check-in from the first course open trigger.'
+      return warning.message ?? 'Learners who never open the course will not receive this email from the first course open trigger.'
   }
 }
 

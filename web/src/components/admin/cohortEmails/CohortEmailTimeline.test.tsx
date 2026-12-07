@@ -313,14 +313,14 @@ it('shows first-open access help warnings without requiring date-shift acknowled
         trigger: { kind: 'personal_start', event: 'first_course_open', offset_days: 3 },
         warnings: [{
           code: 'first_open_access_help',
-          message: 'Learners who never open the course will not receive this check-in from the first course open trigger.',
+          message: 'Learners who never open the course will not receive this email from the first course open trigger.',
         }],
       }],
     },
     error: null,
   })
   await mount()
-  expect(host.textContent).toContain('Learners who never open the course will not receive this check-in from the first course open trigger.')
+  expect(host.textContent).toContain('Learners who never open the course will not receive this email from the first course open trigger.')
   expect(host.querySelector('input[type=checkbox]')).toBeNull()
   expect(button('Approve reviewed schedule')?.disabled).toBe(false)
 })

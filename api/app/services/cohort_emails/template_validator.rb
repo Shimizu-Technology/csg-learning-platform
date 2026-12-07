@@ -89,7 +89,7 @@ module CohortEmails
 
       [ {
         path: "rules.trigger.event", code: "first_open_access_help",
-        message: "Learners who never open the course will not receive this check-in from the first course open trigger."
+        message: "Learners who never open the course will not receive this email from the first course open trigger."
       } ]
     end
 

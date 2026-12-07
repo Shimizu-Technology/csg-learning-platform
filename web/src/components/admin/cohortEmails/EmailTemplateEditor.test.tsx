@@ -22,7 +22,7 @@ const defaults: SchoolDefaults = {
 }
 const warning = {
   path: 'rules.trigger.event', code: 'first_open_access_help',
-  message: 'Learners who never open the course will not receive this check-in from the first course open trigger.',
+  message: 'Learners who never open the course will not receive this email from the first course open trigger.',
 }
 const version: TemplateVersion = {
   ...initialTemplate(), id: 10, template_key: 'welcome', version: 1,
