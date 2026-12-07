@@ -154,3 +154,12 @@ describe('Hafa Code hand-off links', () => {
     expect(incomingPath(`/admin/cohorts/1/settings#handoff=${payload}`)).toBe('/link-unavailable?path=%2Fadmin%2Fcohorts%2F1%2Fsettings');
   });
 });
+
+it.each([
+  'https://learn.codeschoolofguam.com/lessons/42?school_slug=handoff=z.CANARY',
+  '/lessons/42?cohort_id=2&school_slug=x%23HANDOFF%3Dz.CANARY',
+])('drops a link whose school slug carries hand-off data: %s', link => {
+  queueIncomingLink(link);
+  expect(peekIncomingTarget()).toEqual({ path: '/link-unavailable', schoolSlug: null });
+  takeIncomingLink();
+});

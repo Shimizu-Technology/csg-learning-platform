@@ -80,12 +80,19 @@ export default function LessonScreen() {
   // Cache writes (including late video heartbeats) cannot validate lesson access.
   const validationKey = JSON.stringify(learningKeys.lesson(userId, id, cohortId));
   const [validationFailures, setValidationFailures] = useState<Record<string, boolean>>({});
+  // When the last successful api.lesson call for each key started. Saved copies and cache
+  // writes made before it resolves are older or unmarked, so they can't turn on the hint helper.
+  const [serverFetchStarts, setServerFetchStarts] = useState<Record<string, number>>({});
   const query = useQuery({
     queryKey: learningKeys.lesson(userId, id, cohortId),
     queryFn: async ({ signal }) => {
+      const startedAt = Date.now();
       try {
         const result = auth.demo ? { lesson: demoLessonFor(id) } : await api.lesson(id, signal, cohortId);
-        if (!signal.aborted) setValidationFailures(current => ({ ...current, [validationKey]: false }));
+        if (!signal.aborted) {
+          setValidationFailures(current => ({ ...current, [validationKey]: false }));
+          if (!auth.demo) setServerFetchStarts(current => ({ ...current, [validationKey]: startedAt }));
+        }
         return result;
       } catch (error) {
         if (!signal.aborted) setValidationFailures(current => ({ ...current, [validationKey]: true }));
@@ -107,6 +114,9 @@ export default function LessonScreen() {
   const lesson = query.data?.lesson;
   const lessonValidationFailed = query.isError || validationFailures[validationKey] === true;
   const writesPaused = lessonValidationFailed || cohortLoading || cohortStale || Boolean(cohortError) || offline;
+  const serverFetchStart = serverFetchStarts[validationKey];
+  // React Query stamps a fetch result with the time it lands, so data at or after the start came from api.lesson.
+  const lessonFromServer = !lessonValidationFailed && serverFetchStart !== undefined && query.dataUpdatedAt >= serverFetchStart;
   const curriculumQuery = useQuery({ queryKey: learningKeys.curriculum(user?.id || 0, lesson?.curriculum_id || 0), queryFn: ({ signal }) => auth.demo ? Promise.resolve({ curriculum: demoStaffCurriculum }) : api.curriculum(lesson!.curriculum_id!, signal), enabled: Boolean(isStaff && lesson?.curriculum_id) });
   const curriculumModule = curriculumQuery.data?.curriculum.modules.find((item) => item.id === lesson?.module_id);
   const curriculumUnavailable = curriculumQuery.isError || (!curriculumQuery.isPending && curriculumQuery.data && !curriculumModule);
@@ -209,7 +219,7 @@ export default function LessonScreen() {
       if (block.id === blockId && targetBlockRef.current && focusedBlock.current !== key) {
         focusScrollTarget(targetBlockRef.current, scrollRef, innerRef, () => { focusedBlock.current = key; });
       }
-    }} style={[styles.blockWithHelp, block.id === blockId && { borderWidth: 2, borderColor: c.action.primary, borderRadius: 16, padding: 8 }]}>{block.id === blockId && <Text style={styles.progressText}>Linked section</Text>}<RubricPanel rubric={block.rubric} /><LessonContentBlockCard block={block} lesson={lesson} lessonWritesPaused={writesPaused} lessonFromServer={query.isFetchedAfterMount} lessonLevelCompletion={reading || alumni} hideProgress={alumni} />{lesson.cohort_id && ['exercise', 'code_challenge'].includes(block.block_type) && <View style={styles.blockHelp}><ContextualHelp cohortId={lesson.cohort_id} contextType="exercise" contextId={block.id} openRequestId={block.id === blockId ? helpRequestId : undefined} contextLabel={block.title || lesson.title} capabilities={lesson.capabilities} contextPath={`${webLessonUrl(lesson.id, lesson.cohort_id)}#block-${block.id}`} /></View>}</View>)}</View>
+    }} style={[styles.blockWithHelp, block.id === blockId && { borderWidth: 2, borderColor: c.action.primary, borderRadius: 16, padding: 8 }]}>{block.id === blockId && <Text style={styles.progressText}>Linked section</Text>}<RubricPanel rubric={block.rubric} /><LessonContentBlockCard block={block} lesson={lesson} lessonWritesPaused={writesPaused} lessonFromServer={lessonFromServer} lessonLevelCompletion={reading || alumni} hideProgress={alumni} />{lesson.cohort_id && ['exercise', 'code_challenge'].includes(block.block_type) && <View style={styles.blockHelp}><ContextualHelp cohortId={lesson.cohort_id} contextType="exercise" contextId={block.id} openRequestId={block.id === blockId ? helpRequestId : undefined} contextLabel={block.title || lesson.title} capabilities={lesson.capabilities} contextPath={`${webLessonUrl(lesson.id, lesson.cohort_id)}#block-${block.id}`} /></View>}</View>)}</View>
     {!lesson.content_blocks.length && <View style={styles.empty}><BookOpen color={c.text.body} size={30} /><Text style={styles.emptyTitle}>This lesson is being prepared</Text></View>}
     {reading && learnerStatus !== 'done' && <Button label="Mark complete and continue" disabled={writesPaused || markingReading} onPress={() => void finishReading()} />}
     <View style={styles.lessonNav}>{lesson.prev_lesson ? <Pressable accessibilityRole="button" accessibilityLabel={`Previous lesson: ${lesson.prev_lesson.title}`} onPress={() => router.replace(`/lesson/${lesson.prev_lesson!.id}${cohortId ? `?cohort_id=${cohortId}` : ''}`)} style={styles.navButton}><ChevronLeft color={c.text.body} size={18} /><View style={styles.flex}><Text style={styles.navKicker}>PREVIOUS</Text><Text numberOfLines={2} style={styles.navTitle}>{lesson.prev_lesson.title}</Text></View></Pressable> : <View style={styles.navSpacer} />}{lesson.next_lesson && (!reading || writesPaused || learnerStatus === 'done') ? <Pressable accessibilityRole="button" accessibilityLabel={`Next lesson: ${lesson.next_lesson.title}`} onPress={() => router.replace(`/lesson/${lesson.next_lesson!.id}${cohortId ? `?cohort_id=${cohortId}` : ''}`)} style={[styles.navButton, styles.navRight]}><View style={styles.flex}><Text style={[styles.navKicker, styles.textRight]}>NEXT</Text><Text numberOfLines={2} style={[styles.navTitle, styles.textRight]}>{lesson.next_lesson.title}</Text></View><ArrowRight color={c.text.body} size={18} /></Pressable> : <View style={styles.navSpacer} />}</View>

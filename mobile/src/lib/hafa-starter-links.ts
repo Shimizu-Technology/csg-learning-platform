@@ -79,13 +79,18 @@ function sameLessonReturn(authored: string | null, lessonReturn: URL): string | 
   return target.href;
 }
 
+const paramKey = (part: string) => new URLSearchParams(part).keys().next().value;
+
+/** Drops any authored `helper` from a query or hash string, leaving every other part byte-for-byte. */
+function dropHelper(params: string) {
+  return params.split('&').filter((part) => paramKey(part) !== 'helper').join('&');
+}
+
 /** Replaces each `return` in a query or hash string and drops any `helper`, leaving every other part byte-for-byte. */
 function replaceReturn(params: string, returnUrl: string, helper: boolean) {
   let placed = false;
-  const parts = params.split('&').flatMap((part) => {
-    const key = new URLSearchParams(part).keys().next().value;
-    if (key === 'helper') return [];
-    if (key !== 'return') return [part];
+  const parts = dropHelper(params).split('&').flatMap((part) => {
+    if (paramKey(part) !== 'return') return [part];
     const next = [new URLSearchParams({ return: returnUrl }).toString(), ...(helper && !placed ? ['helper=1'] : [])];
     placed = true;
     return next;
@@ -97,47 +102,55 @@ function replaceReturn(params: string, returnUrl: string, helper: boolean) {
  * Adds `return`, `returnLabel` and, when the helper is available, `helper=1` to
  * a Hafa starter link's hash. A link that already names a return to this same
  * lesson on the Learn origin gets this block's anchor and the flag instead; any
- * other authored return is left alone. Returns the link unchanged when it is
- * not a Hafa starter link or the return URL is not an absolute http(s) URL.
+ * other authored return is left alone. An authored `helper` is always dropped,
+ * so only the server's availability turns on Get a hint. Returns the link
+ * unchanged when it is not a Hafa starter link.
  */
 export function withLessonReturn(href: string, lessonReturn: LessonReturn | null | undefined): string {
-  if (!lessonReturn || !isHafaStarterLink(href)) return href;
+  if (!isHafaStarterLink(href)) return href;
   const source = href.trim();
   const url = parseHafaUrl(source);
   if (!url) return href;
+
+  // Rewrite in place so the project payload stays byte-for-byte intact.
+  const hashIndex = source.indexOf('#');
+  const base = hashIndex === -1 ? source : source.slice(0, hashIndex);
+  const existing = hashIndex === -1 ? '' : source.slice(hashIndex + 1).replace(/&+$/, '');
+  const queryIndex = base.indexOf('?');
+  const path = queryIndex === -1 ? base : base.slice(0, queryIndex);
+  const search = queryIndex === -1 ? '' : base.slice(queryIndex + 1);
+  const { hash, query } = linkParams(url);
+  const searchWithout = query.has('helper') ? dropHelper(search) : search;
+  const hashWithout = hash.has('helper') ? dropHelper(existing) : existing;
+  const withoutHelper = query.has('helper') || hash.has('helper')
+    ? `${path}${searchWithout ? `?${searchWithout}` : ''}${hashIndex === -1 || !hashWithout ? '' : `#${hashWithout}`}`
+    : href;
+  if (!lessonReturn) return withoutHelper;
 
   let returnUrl: URL;
   try {
     returnUrl = new URL(lessonReturn.url);
   } catch {
-    return href;
+    return withoutHelper;
   }
-  if (returnUrl.protocol !== 'https:' && returnUrl.protocol !== 'http:') return href;
+  if (returnUrl.protocol !== 'https:' && returnUrl.protocol !== 'http:') return withoutHelper;
 
-  const hashIndex = source.indexOf('#');
-  const base = hashIndex === -1 ? source : source.slice(0, hashIndex);
-  const existing = hashIndex === -1 ? '' : source.slice(hashIndex + 1).replace(/&+$/, '');
-  const { hash, query } = linkParams(url);
+  const helper = lessonReturn.helper === true;
   if (hash.has('return') || query.has('return')) {
     const authored = sameLessonReturn(hash.has('return') ? hash.get('return') : query.get('return'), returnUrl);
-    if (!authored) return href;
-    // Rewrite in place so the project payload stays byte-for-byte intact.
-    const queryIndex = base.indexOf('?');
-    const path = queryIndex === -1 ? base : base.slice(0, queryIndex);
-    const search = queryIndex === -1 ? '' : base.slice(queryIndex + 1);
-    const helper = lessonReturn.helper === true;
-    const nextSearch = query.has('return') || query.has('helper') ? replaceReturn(search, authored, helper && !hash.has('return')) : search;
-    const nextHash = hash.has('return') || hash.has('helper') ? replaceReturn(existing, authored, helper) : existing;
+    if (!authored) return withoutHelper;
+    const nextSearch = query.has('return') ? replaceReturn(search, authored, helper && !hash.has('return')) : searchWithout;
+    const nextHash = hash.has('return') ? replaceReturn(existing, authored, helper) : hashWithout;
     return `${path}${nextSearch ? `?${nextSearch}` : ''}${hashIndex === -1 && !nextHash ? '' : `#${nextHash}`}`;
   }
 
   const extra = new URLSearchParams({ return: returnUrl.href });
   const label = cleanLabel(lessonReturn.label);
   if (label) extra.set('returnLabel', label);
-  if (lessonReturn.helper === true) extra.set('helper', '1');
+  if (helper) extra.set('helper', '1');
 
   // Append rather than re-serialize so the project payload stays byte-for-byte intact.
-  return `${base}#${existing ? `${existing}&` : ''}${extra.toString()}`;
+  return `${path}${searchWithout ? `?${searchWithout}` : ''}#${hashWithout ? `${hashWithout}&` : ''}${extra.toString()}`;
 }
 
 export const DEFAULT_STARTER_LABEL = 'Open starter in Hafa Code';

@@ -51,6 +51,8 @@ function incomingTarget(path: string): IncomingTarget {
       value = url.pathname + url.search + url.hash;
     }
     const rawSchool = url.searchParams.get('school_slug');
+    // The same rule the web fallback uses: anything that looks like hand-off data drops the link.
+    if (rawSchool !== null && /handoff=/i.test(rawSchool)) return unavailable;
     // Defer school validation until the session reveals whether selection is enabled.
     const schoolSlug = normalizeSchoolSlug(rawSchool) ?? rawSchool;
     if (rawSchool !== null) {

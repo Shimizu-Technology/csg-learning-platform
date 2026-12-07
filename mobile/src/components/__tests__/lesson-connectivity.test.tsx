@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, dehydrate, hydrate } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { learningKeys } from '@/lib/learning';
 import { ScrollView } from 'react-native';
@@ -30,7 +30,8 @@ jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: { lesson: mockLesson, createSubmission: mockSubmit, updateContentVideoProgress: mockVideoProgress, updateProgress: mockUpdateProgress }, user: { id: 4, is_staff: false } }) }));
 jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ cohorts: [{ id: 2, cohort_type: mockAlumni ? 'alumni' : 'bootcamp', features: { student_experience_v2: mockV2 } }], selectedCohortId: 2, loading: false, stale: false, error: null }) }));
 jest.mock('@/lib/analytics', () => ({ analyticsAgeBucket: () => 'recent', captureProductEvent: jest.fn() }));
-jest.mock('@/lib/external-links', () => ({ openAuthenticatedWebLesson: jest.fn() }));
+const mockOpenExternalPage = jest.fn();
+jest.mock('@/lib/external-links', () => ({ openAuthenticatedWebLesson: jest.fn(), openExternalPage: (...args: unknown[]) => mockOpenExternalPage(...args) }));
 jest.mock('@/lib/submission-storage', () => ({ ...jest.requireActual('@/lib/submission-storage'), loadSubmissionDraft: jest.fn().mockResolvedValue(null), clearSubmissionDraft: jest.fn().mockResolvedValue(undefined), saveSubmissionDraft: (...args: unknown[]) => mockSaveDraft(...args) }));
 jest.mock('@/components/staff-curriculum-management', () => ({ LessonSettingsModal: () => null }));
 jest.mock('@/components/lesson-objectives', () => ({ LessonObjectives: () => null }));
@@ -256,4 +257,64 @@ it.each(['open', 'done'])('hides the lesson header progress for alumni with stat
   const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
   expect(await screen.findByText('READING')).toBeTruthy();
   expect(screen.queryByTestId('lesson-header-status')).toBeNull();
+});
+
+describe('the Get a hint flag on Hafa Code starter links', () => {
+  const STARTER = 'https://code.shimizu-technology.com/?lang=python#project=z.abc';
+  const starterLesson = (panel: string) => ({ lesson: { ...savedLesson, content_blocks: [
+    { ...base, id: 9, block_type: 'exercise', title: 'Expense summary', body: `[Open starter in Hafa Code](${STARTER})`, study_helper_panel: panel },
+  ] } });
+  const openedHash = (screen: ReturnType<typeof render>) => {
+    mockOpenExternalPage.mockClear();
+    fireEvent.press(screen.getByRole('link', { name: 'Open starter in Hafa Code' }));
+    const opened = mockOpenExternalPage.mock.calls[0][0] as string;
+    expect(opened.startsWith(`${STARTER}&return=`)).toBe(true);
+    return new URLSearchParams(opened.split('#')[1]);
+  };
+
+  it('ignores a saved copy restored after the screen opened until the server answers', async () => {
+    let resolveLesson!: (value: unknown) => void;
+    mockLesson.mockImplementationOnce(() => new Promise(resolve => { resolveLesson = resolve; }));
+    const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+    expect(mockLesson).toHaveBeenCalledTimes(1);
+
+    // What PersistQueryClientProvider does when the SQLite snapshot loads after LessonScreen mounts.
+    const saved = new QueryClient();
+    saved.setQueryData(learningKeys.lesson(4, 138, 2), starterLesson('available'), { updatedAt: Date.now() - 60_000 });
+    act(() => { hydrate(client, dehydrate(saved)); });
+    expect(await screen.findByRole('link', { name: 'Open starter in Hafa Code' })).toBeTruthy();
+    expect(openedHash(screen).has('helper')).toBe(false);
+
+    await act(async () => { resolveLesson(starterLesson('available')); });
+    await waitFor(() => expect(openedHash(screen).get('helper')).toBe('1'));
+    expect(openedHash(screen).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/138?cohort_id=2#block-9');
+    saved.clear();
+  });
+
+  it('ignores cached data and cache writes made before the server answers', async () => {
+    client.setQueryData(learningKeys.lesson(4, 138, 2), starterLesson('available'));
+    let resolveLesson!: (value: unknown) => void;
+    mockLesson.mockImplementationOnce(() => new Promise(resolve => { resolveLesson = resolve; }));
+    const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+    expect(openedHash(screen).has('helper')).toBe(false);
+
+    // A late write, such as a video heartbeat, lands while api.lesson is still pending.
+    const written = starterLesson('available');
+    written.lesson.content_blocks[0].title = 'Expense summary, watched';
+    await act(async () => { client.setQueryData(learningKeys.lesson(4, 138, 2), written); });
+    expect(await screen.findByText('Expense summary, watched')).toBeTruthy();
+    expect(openedHash(screen).has('helper')).toBe(false);
+
+    await act(async () => { resolveLesson(starterLesson('available')); });
+    await waitFor(() => expect(openedHash(screen).get('helper')).toBe('1'));
+  });
+
+  it('gives no flag when the server says the helper is unavailable', async () => {
+    client.setQueryData(learningKeys.lesson(4, 138, 2), starterLesson('available'));
+    mockLesson.mockResolvedValue(starterLesson('unavailable'));
+    const screen = render(<QueryClientProvider client={client}><LessonScreen /></QueryClientProvider>);
+    await waitFor(() => expect(mockLesson).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(openedHash(screen).has('helper')).toBe(false);
+  });
 });
