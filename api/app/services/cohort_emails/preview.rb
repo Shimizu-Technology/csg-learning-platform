@@ -71,7 +71,7 @@ module CohortEmails
         return { category: (variant || @rules).fetch("category") }
       end
 
-      variant = progress_rules? && recipient ? evaluator.choose(self.projection) : nil
+      variant = progress_rules? && recipient ? choose_at_authorization(prefetched: !projection.nil?) : nil
       if variant == AudienceEvaluator::UNKNOWN
         raise Unavailable.new("Learner progress could not be read for this email.", code: "progress_unavailable", field: "progress_scope")
       end
@@ -165,6 +165,17 @@ module CohortEmails
       @enabled_variants ||= @rules.fetch("variants").select do |variant|
         @entry.fetch(:variant_overrides).fetch(variant.fetch("key"), variant.fetch("enabled"))
       end
+    end
+
+    # A prefetched read can be a few seconds old, and recording work only moves
+    # a learner away from "Hasn't started". So a learner the prefetch shows
+    # without work is read again here, inside the authorization, and chosen
+    # from that read. Learners it already shows with work keep the prefetch.
+    def choose_at_authorization(prefetched:)
+      if prefetched && projection && !progress.matches?("started", projection)
+        @projection = nil
+      end
+      evaluator.choose(projection)
     end
 
     def evaluator

@@ -184,15 +184,54 @@ module CohortEmails
       assert_empty @sent
     end
 
-    test "a pass reads candidates' progress and submissions once however many learners it sends" do
+    test "a pass reads progress once for learners with work and re-reads only learners without work" do
       occurrence = follow_up
-      deliveries = (1..3).map { |index| plan(occurrence, index).first }
-      record_work(deliveries.first)
+      deliveries = (1..4).map { |index| plan(occurrence, index).first }
+      deliveries.first(2).each { |delivery| record_work(delivery) }
 
-      statements = capture_sql { assert_equal 3, run_pass.size }
-      assert_equal 1, statements.count { |sql| sql.match?(/FROM "progresses"/) }, statements.grep(/progresses/).inspect
-      assert_equal 1, statements.count { |sql| sql.match?(/FROM "submissions"/) }, statements.grep(/submissions/).inspect
-      assert_equal [ "great_start", nil, nil ], deliveries.map { |delivery| delivery.reload.variant_key }
+      statements = capture_sql { assert_equal 4, run_pass.size }
+      # One batched read for the pass, plus one fresh read for each of the two learners without work.
+      assert_equal 3, statements.count { |sql| sql.match?(/FROM "progresses"/) }, statements.grep(/progresses/).inspect
+      assert_equal 3, statements.count { |sql| sql.match?(/FROM "submissions"/) }, statements.grep(/submissions/).inspect
+      assert_equal [ "great_start", "great_start", nil, nil ], deliveries.map { |delivery| delivery.reload.variant_key }
+    end
+
+    test "learner who records work after prefetch never gets zero work copy" do
+      occurrence = follow_up
+      opted_in, _ = plan(occurrence, 1)
+      opted_out, opted_out_membership = plan(occurrence, 2)
+      opted_out_membership.update!(optional_cohort_email_enabled: false)
+      turned_off, _ = plan(follow_up(key: "follow-up-off", great_start: GREAT_START.merge("enabled" => false)), 3)
+      learners = [ opted_in, opted_out, turned_off ]
+      work = {}
+      original = AudienceEvaluator::Prefetch.method(:new)
+      # Every learner records work after the pass's batched read and before their authorization.
+      late_work = lambda do |*args, **options|
+        original.call(*args, **options).tap do |prefetch|
+          learners.each do |delivery|
+            enrollment = Enrollment.find_by!(school_id: @school.id, user_id: delivery.recipient_user_id)
+            refute_nil prefetch.enrollment(enrollment.id), "The batched read saw this learner before the work"
+            work[delivery.id] ||= record_work(delivery, status: :completed)
+          end
+        end
+      end
+
+      AudienceEvaluator::Prefetch.stub(:new, late_work) do
+        @transport.stub(:post!, Transport::Response.new(status: 429, body: "", headers: "Retry-After: 3700\r\n")) { run_pass }
+      end
+      assert_equal 3, work.size
+      assert_equal [ "planned", "great_start" ], opted_in.reload.values_at(:state, :variant_key)
+      assert_equal "Great start", JSON.parse(opted_in.replay_body).fetch("subject")
+      assert_equal [ "skipped", "optional_opt_out" ], opted_out.reload.values_at(:state, :reason_code)
+      assert_equal [ "skipped", "not_eligible_for_email", nil ], turned_off.reload.values_at(:state, :reason_code, :variant_key)
+
+      # The frozen replay keeps the fresh choice even after the work is gone.
+      first = opted_in.replay_body
+      work.fetch(opted_in.id).destroy!
+      @now = opted_in.next_eligible_at
+      assert_equal first, run_pass.sole.attempt.replay_body
+      assert_equal [ "accepted", "great_start" ], opted_in.reload.values_at(:state, :variant_key)
+      assert_equal [ "Great start" ], @sent.map { |mail| mail.fetch("subject") }
     end
 
     test "one learner whose progress cannot be read is held for review while the rest of the pass sends" do
