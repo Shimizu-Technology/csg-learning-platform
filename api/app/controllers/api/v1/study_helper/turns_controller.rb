@@ -31,19 +31,24 @@ module Api
           block = panel_block
           return render_unavailable unless cohort && block
 
+          thread_id = parse_positive_integer(params[:thread_id])
+          return render_refusal("invalid_request", :unprocessable_entity) if params[:thread_id].present? && thread_id.nil?
+
           result = ::StudyHelper::TurnService.call(
             user: current_user, context: current_school_context, cohort: cohort, block: block,
             client_request_id: params[:client_request_id], message: params[:message].is_a?(String) ? params[:message] : nil,
-            thread_id: parse_positive_integer(params[:thread_id])
+            thread_id: thread_id
           )
-          if result.error
-            return render json: { error: REFUSALS.fetch(result.error), code: result.error }, status: result.http_status
-          end
+          return render_refusal(result.error, result.http_status) if result.error
 
           render json: turn_json(result)
         end
 
         private
+
+        def render_refusal(code, status)
+          render json: { error: REFUSALS.fetch(code), code: code }, status: status
+        end
 
         def turn_json(result)
           turn = result.turn

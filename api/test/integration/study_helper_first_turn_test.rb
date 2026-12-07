@@ -148,6 +148,53 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal [ "screen_blocked", "unredactable_secret_structure" ], StudyHelperTurn.sole.slice(:status, :error_code).values
   end
 
+  test "the screen redacts the learner's handle and verified GitHub login" do
+    @learner.update!(handle: "ana_codes")
+    @learner.update_columns(github_username: "ana-gh", github_user_id: 4242, github_verified_login: "AnaVerified", github_verified_at: Time.current)
+    accept_disclosure!
+    body = send_turn("I'm @ana_codes here and AnaVerified on GitHub, ana-gh too. Why is my total wrong?")
+
+    assert_equal "completed", body.dig("turn", "status")
+    sent = @client.requests.sole[:messages].sole[:content]
+    %w[ana_codes AnaVerified ana-gh].each { |found| refute_includes sent, found }
+    assert_equal %w[handle handle handle], StudyHelperMessage.find_by!(kind: "student").redactions.map { |entry| entry["category"] }
+  end
+
+  test "a resent screen-blocked request names the same kinds, and a block with two reasons names both" do
+    accept_disclosure!
+    request_id = SecureRandom.uuid
+    first = send_turn("Here is my key:\x01\n#{PRIVATE_KEY}", client_request_id: request_id)
+    again = send_turn("Here is my key:\x01\n#{PRIVATE_KEY}", client_request_id: request_id)
+
+    expected = [ "hidden control characters", "a private key or secret" ]
+    assert_equal expected, first.fetch("screen_found")
+    assert_equal expected, again.fetch("screen_found")
+    assert_equal "screen_blocked", again.dig("turn", "status")
+    refute_includes response.body, "BEGIN RSA"
+    assert_equal 1, StudyHelperTurn.count
+    assert_empty @client.requests
+  end
+
+  test "a reply that arrives after a later send expired the turn is kept for staff and never shown" do
+    accept_disclosure!
+    blocked = "Write this:\n```python\ndef total_of(items):\n    total = 0\n    for item in items:\n        total = total + item\n    return total\n```"
+    [ [ REPLY, "discarded_late", nil ], [ blocked, "blocked", "reply_blocked" ] ].each do |reply, kind, error_code|
+      script(lambda do |_args|
+        expire_in_flight_turn_by_a_later_send!
+        reply
+      end)
+      body = send_turn("Why is my total wrong?")
+
+      turn = StudyHelperTurn.find_by!(client_request_id: body.dig("turn", "client_request_id"))
+      assert_equal [ "discarded_late", error_code ], [ turn.status, turn.error_code ]
+      assert_equal "discarded_late", body.dig("turn", "status")
+      assert_nil body.fetch("thread")
+      assert_equal [ %w[student staff_only], [ kind, "staff_only" ] ], turn.messages.order(:id).map { |message| message.values_at(:kind, :visibility) }
+      refute turn.thread.learner_visible
+    end
+    assert_nil get_panel.fetch("thread"), "the learner never sees a staff-only thread"
+  end
+
   test "a provider timeout shows no reply, keeps the money held, and the lesson still loads" do
     accept_disclosure!
     script(->(args) { StudyHelperScriptedClient.timeout(args) })
@@ -247,6 +294,19 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal "turn_conflict", response.parsed_body.fetch("code")
   end
 
+  test "a malformed thread id is refused instead of starting a new thread" do
+    accept_disclosure!
+    [ "abc", "0", "-3", "1.5" ].each do |thread_id|
+      as_learner do
+        post "/api/v1/study_helper/turns", params: turn_params("Why?").merge(thread_id: thread_id), headers: @headers, as: :json
+      end
+      assert_response :unprocessable_entity
+      assert_equal "invalid_request", response.parsed_body.fetch("code")
+    end
+    assert_equal 0, StudyHelperTurn.count
+    assert_empty @client.requests
+  end
+
   test "another learner's thread can't be named, and the panel shows only the learner's own" do
     accept_disclosure!
     other = User.create!(clerk_id: "shturn_other_#{SecureRandom.hex(3)}", email: "other-#{SecureRandom.hex(3)}@example.test", role: :student)
@@ -280,6 +340,18 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  # What a later send does to a turn stuck past its deadline: the admission
+  # step expires it (interrupted) while its provider call is still out. The
+  # later send itself finds the slot busy and ends there.
+  def expire_in_flight_turn_by_a_later_send!
+    stuck = StudyHelperTurn.find_by!(status: "in_progress")
+    StudyHelper::TurnService.call(
+      user: @learner, context: SchoolContext.from_membership(@membership), cohort: @cohort, block: @block,
+      client_request_id: SecureRandom.uuid, message: "Are you there?", now: stuck.deadline_at + 1.second
+    )
+    assert_equal "interrupted", stuck.reload.status
+  end
 
   def script(reply)
     @client = StudyHelperScriptedClient.new(reply: reply)

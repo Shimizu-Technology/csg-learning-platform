@@ -20,7 +20,7 @@ async function render(node: ReactNode) {
 }
 
 async function unavailableText(body: string) {
-  const view = await render(<StudyHelperPanelArea block={{ id: 8, body, study_helper_panel: 'unavailable' }} savedData={false} />)
+  const view = await render(<StudyHelperPanelArea block={{ id: 8, body, study_helper_panel: 'unavailable' }} savedData={false} helpAt="top" />)
   expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
   const text = view.host.textContent
   await view.close()
@@ -54,7 +54,7 @@ it('shows only the unavailable note when the exercise has no If you get stuck se
 })
 
 it('shows the panel area only when the server says the block is available', async () => {
-  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} />)
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" />)
   const panel = view.host.querySelector('[data-study-helper-panel="available"]')
   expect(panel?.getAttribute('aria-labelledby')).toBe('hint-helper-7')
   expect(view.host.querySelector('#hint-helper-7')?.textContent).toBe('Hint helper')
@@ -64,7 +64,7 @@ it('shows the panel area only when the server says the block is available', asyn
 
 it('switches to the unavailable note when the server closes the helper after the page loaded', async () => {
   getPanel.mockResolvedValueOnce({ data: null, error: 'unavailable', status: 403 })
-  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} />)
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" />)
   expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
   expect(view.host.textContent).toBe(unavailable + pointer)
   await view.close()
@@ -76,7 +76,7 @@ it('shows nothing when the helper is off for the cohort, or for a saved copy of 
     [{ ...withStuck, study_helper_panel: 'available' as const }, true],
     [{ ...withStuck, study_helper_panel: 'unavailable' as const }, true],
   ] as const) {
-    const view = await render(<StudyHelperPanelArea block={block} savedData={savedData} />)
+    const view = await render(<StudyHelperPanelArea block={block} savedData={savedData} helpAt="top" />)
     expect(view.host.innerHTML).toBe('')
     await view.close()
   }

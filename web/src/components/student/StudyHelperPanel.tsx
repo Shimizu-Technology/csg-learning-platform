@@ -10,12 +10,26 @@ type Thread = components['schemas']['StudyHelperThread']
 type Message = components['schemas']['StudyHelperMessage']
 type TurnStatus = components['schemas']['StudyHelperTurnResponse']['turn']['status']
 
-const FAILED = "The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or use Ask for help below to reach your instructor."
-const NOTICES: Partial<Record<TurnStatus, string>> = {
-  busy: 'The helper is busy with another student. Try again in a few seconds.',
-  too_long: 'That message is too long for the helper. Shorten it and send it again.',
-  another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
-  budget_stop: 'The hint helper is taking a break. Try again later, or use Ask for help below.',
+// Where the lesson's Ask for help action sits: in the lesson header on the
+// lesson page, under the exercise on the older lesson view.
+export type HelpPlacement = 'top' | 'below'
+const ASK_FOR_HELP: Record<HelpPlacement, string> = {
+  top: 'Ask for help at the top of this lesson',
+  below: 'Ask for help below',
+}
+
+function failedNotice(helpAt: HelpPlacement) {
+  return `The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or use ${ASK_FOR_HELP[helpAt]} to reach your instructor.`
+}
+
+function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
+  const notices: Partial<Record<TurnStatus, string>> = {
+    busy: 'The helper is busy with another student. Try again in a few seconds.',
+    too_long: 'That message is too long for the helper. Shorten it and send it again.',
+    another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
+    budget_stop: `The hint helper is taking a break. Try again later, or use ${ASK_FOR_HELP[helpAt]}.`,
+  }
+  return notices[status] || failedNotice(helpAt)
 }
 
 // A reply is plain text. Only fenced code blocks and backtick code spans are
@@ -65,7 +79,7 @@ function MessageBubble({ message }: { message: Message }) {
 // until the whole reply arrives; replies are never streamed. Whatever goes
 // wrong here stays inside the panel, so the editor, Run, Hafa Code and
 // submission on the page keep working.
-export function StudyHelperPanel({ blockId, cohortId, onUnavailable }: { blockId: number; cohortId: number; onUnavailable: () => void }) {
+export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
@@ -111,7 +125,7 @@ export function StudyHelperPanel({ blockId, cohortId, onUnavailable }: { blockId
     if (result.status === 403) return onUnavailable()
     if (result.errorCode === 'disclosure_required') return void load()
     const data = result.data
-    if (!data) return setNotice(result.status === 422 ? result.error : FAILED)
+    if (!data) return setNotice(result.status === 422 ? result.error : failedNotice(helpAt))
 
     const status = data.turn.status
     if (status === 'completed' && data.thread) {
@@ -122,7 +136,7 @@ export function StudyHelperPanel({ blockId, cohortId, onUnavailable }: { blockId
     } else if (status === 'screen_blocked') {
       setNotice(`Your message wasn't sent. It looks like it includes ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
     } else {
-      setNotice(NOTICES[status] || FAILED)
+      setNotice(turnNotice(status, helpAt))
     }
   }
 

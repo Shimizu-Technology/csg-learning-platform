@@ -49,12 +49,17 @@ module StudyHelper
     # discarded late), kept for staff with the student's message beside it.
     # A thread made here stays staff-only until a learner-visible message
     # lands in it. Ends the turn in the same transaction.
+    #
+    # A reply that arrives after a later send already expired the turn
+    # (interrupted at admission) is still kept, and the turn, still terminal,
+    # becomes discarded_late: past its deadline with a model reply (design
+    # note 5.6). Once the turn has messages, a second call does nothing.
     def record_staff_only!(turn:, subject:, thread_id:, student_message:, redactions:, kind:, body:, check_outcome:,
                            status:, error_code:, now: Time.current)
       StudyHelperThread.transaction do
         cohort, block = lock_cohort_and_block!(subject)
         locked = StudyHelperTurn.lock.find(turn.id)
-        next if locked.terminal?
+        next if locked.status == "completed" || StudyHelperMessage.exists?(turn_id: locked.id)
 
         thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: false, now: now)
         [
@@ -62,7 +67,13 @@ module StudyHelper
           message_row(thread, locked, role: "assistant", kind: kind, visibility: "staff_only", body: body, check_outcome: check_outcome, now: now)
         ].each { |row| StudyHelperMessage.create!(row) }
         thread.update!(last_message_at: now, metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION)
-        locked.update!(status: status, error_code: error_code, thread_id: thread.id, completed_at: now)
+        if !locked.terminal?
+          locked.update!(status: status, error_code: error_code, thread_id: thread.id, completed_at: now)
+        elsif locked.status == "interrupted"
+          locked.update!(status: "discarded_late", error_code: error_code, thread_id: thread.id)
+        else
+          locked.update!(thread_id: thread.id)
+        end
       end
     end
 

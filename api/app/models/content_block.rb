@@ -432,7 +432,7 @@ class ContentBlock < ApplicationRecord
   # seen and one saved later waits for this change.
   def guarded_learner_evidence
     counts = self.class.learner_evidence_for([ id ])[id]
-    counts.merge(helper_conversations: StudyHelperThread.where(content_block_id: id).count)
+    counts.merge(helper_conversations: StudyHelperThread.where(school_id: school_id, curriculum_id: curriculum_id, content_block_id: id).count)
   end
 
   def delete_stored_video

@@ -4931,8 +4931,8 @@ api/v1/study_helper/turns#create:
   tests:
     - test/integration/study_helper_first_turn_test.rb
   reviewed_lookups:
-    - *clerk_attach_subject
-    - *clerk_attach_subject
+    - <<: *clerk_attach_subject
+      occurrences: 2
     - *clerk_verified_email
     - *clerk_verified_external_id
     - *clerk_recover_user

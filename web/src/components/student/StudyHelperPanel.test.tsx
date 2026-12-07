@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ReplyText, StudyHelperPanel } from './StudyHelperPanel'
+import { ReplyText, StudyHelperPanel, type HelpPlacement } from './StudyHelperPanel'
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn() }))
 vi.mock('../../lib/api', () => ({
@@ -30,9 +30,9 @@ afterEach(async () => {
   host.remove()
 })
 
-async function renderPanel(panel: object) {
+async function renderPanel(panel: object, helpAt: HelpPlacement = 'top') {
   mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, ...panel }, error: null, status: 200 })
-  await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} onUnavailable={onUnavailable} />))
+  await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt={helpAt} onUnavailable={onUnavailable} />))
 }
 
 async function type(text: string) {
@@ -107,10 +107,18 @@ it('a provider failure or timeout stays in the panel with the support option', a
     await type('Why?')
     await submit()
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Your code, Run, Hafa Code and submitting still work.')
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Ask for help below')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('use Ask for help at the top of this lesson to reach your instructor')
     expect(host.querySelector('textarea')!.disabled).toBe(false)
   }
   expect(onUnavailable).not.toHaveBeenCalled()
+})
+
+it('on the older lesson view the support option points below the exercise', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } }, 'below')
+  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'x', status: 'budget_stop' }, screen_found: [], thread: null }, error: null, status: 200 })
+  await type('Why?')
+  await submit()
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('The hint helper is taking a break. Try again later, or use Ask for help below.')
 })
 
 it('hands back to the closed state when the server says the helper is unavailable', async () => {

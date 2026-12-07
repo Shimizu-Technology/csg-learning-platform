@@ -84,7 +84,12 @@ module StudyHelper
 
     def refuse(code, http_status) = Result.new(error: code, http_status: http_status, turn: nil, screen_found: [])
 
-    def finished(turn, screen_found: []) = Result.new(error: nil, http_status: :ok, turn: turn.reload, screen_found: screen_found)
+    # A resent request for a screen-blocked turn names the same kinds as the
+    # first answer did.
+    def finished(turn)
+      turn.reload
+      Result.new(error: nil, http_status: :ok, turn: turn, screen_found: screen_found(turn))
+    end
 
     # The one admission point. A learner's turns stuck past their deadline
     # (a crashed request) end first, so they never lock the learner out; a
@@ -126,12 +131,15 @@ module StudyHelper
       ensure
         TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id)
       end
-      finished(turn, screen_found: screen_found(turn))
+      finished(turn)
     end
 
     def drive(turn, outcome)
       screen = screen_message
-      return outcome.end_as("screen_blocked", error_code: screen.block_reasons.first) if screen.blocked?
+      # Every reason is kept on the turn, comma-separated. One message segment
+      # gives at most two (control characters and a secret), well inside the
+      # column.
+      return outcome.end_as("screen_blocked", error_code: screen.block_reasons.uniq.join(",")) if screen.blocked?
 
       outcome.student_message = screen.segments.first[:redacted_text]
       outcome.redactions = screen.redactions.map { |entry| entry.slice(:category, :start, :end).transform_keys(&:to_s) }
@@ -141,10 +149,11 @@ module StudyHelper
       outcome.end_as("busy") if slot.busy?
     end
 
+    # Every kind the screen found, from the reasons stored on the turn.
     def screen_found(turn)
-      return [] unless turn.reload.status == "screen_blocked"
+      return [] unless turn.status == "screen_blocked"
 
-      [ SCREEN_FOUND.fetch(turn.error_code, SCREEN_FOUND.fetch("unparseable_payload")) ]
+      turn.error_code.to_s.split(",").map { |reason| SCREEN_FOUND.fetch(reason, SCREEN_FOUND.fetch("unparseable_payload")) }.uniq
     end
 
     def screen_message
@@ -158,7 +167,7 @@ module StudyHelper
       {
         full_names: [ [ @user.first_name, @user.last_name ].compact.join(" ") ].reject(&:blank?),
         emails: [ @user.email ].compact.map(&:to_s).reject(&:blank?),
-        handles: [ @user.try(:github_username) ].compact.map(&:to_s).reject(&:blank?),
+        handles: [ @user.try(:handle), @user.try(:github_username), @user.try(:github_verified_login) ].compact.map(&:to_s).reject(&:blank?).uniq,
         raw_ids: [ @user.clerk_id ].compact.map(&:to_s).reject(&:blank?)
       }
     end
