@@ -86,6 +86,107 @@ describe('withLessonReturn', () => {
   })
 })
 
+describe('withLessonReturn: the hint helper flag', () => {
+  const AVAILABLE = { ...LESSON, hintHelper: true }
+
+  it('adds helper=1 next to the block return only when the helper is available', () => {
+    const href = withLessonReturn(STARTER, AVAILABLE)
+    expect(href.startsWith(`${STARTER}&return=`)).toBe(true)
+    expect(hashParams(href).get('return')).toBe(LESSON.url)
+    expect(hashParams(href).get('helper')).toBe('1')
+    expect(hashParams(withLessonReturn(STARTER, LESSON)).has('helper')).toBe(false)
+    expect(hashParams(withLessonReturn(STARTER, { ...LESSON, hintHelper: false })).has('helper')).toBe(false)
+  })
+
+  it('needs a /lessons/<id>#block-<id> return for the flag', () => {
+    for (const url of ['https://learn.codeschoolofguam.com/lessons/419?cohort_id=5', 'https://learn.codeschoolofguam.com/admin/lessons/419/edit#block-901']) {
+      const href = withLessonReturn(STARTER, { url, hintHelper: true })
+      expect(hashParams(href).get('return')).toBe(url)
+      expect(hashParams(href).has('helper'), url).toBe(false)
+    }
+  })
+
+  it('removes a helper flag the author wrote, whether or not the helper is available', () => {
+    const authored = `https://code.shimizu-technology.com/?lang=python&helper=1#helper=1&project=${PAYLOAD}&starter=x`
+    const off = withLessonReturn(authored, LESSON)
+    expect(off).toBe(`https://code.shimizu-technology.com/?lang=python#project=${PAYLOAD}&starter=x&return=${encodeURIComponent(LESSON.url)}&returnLabel=${new URLSearchParams({ l: LESSON.label }).toString().slice(2)}`)
+    const on = withLessonReturn(authored, AVAILABLE)
+    expect(new URL(on).search).toBe('?lang=python')
+    expect(hashParams(on).getAll('helper')).toEqual(['1'])
+    expect(hashParams(on).get('project')).toBe(PAYLOAD)
+  })
+})
+
+describe('withLessonReturn: starter links with their own return', () => {
+  const AVAILABLE = { ...LESSON, hintHelper: true }
+  const withReturn = (returnUrl: string, where: 'hash' | 'query' = 'hash') => where === 'hash'
+    ? `${STARTER}&return=${encodeURIComponent(returnUrl)}&returnLabel=Orientation`
+    : `https://code.shimizu-technology.com/?lang=python&return=${encodeURIComponent(returnUrl)}#project=${PAYLOAD}&starter=x`
+
+  it('points a return to this lesson at the block and adds the flag, keeping its label and the starter', () => {
+    const href = withLessonReturn(withReturn('https://learn.codeschoolofguam.com/lessons/419'), AVAILABLE)
+    expect(href.startsWith(`https://code.shimizu-technology.com/?lang=python#project=${PAYLOAD}&starter=csg-python-pilot%3Aorientation&returnLabel=Orientation&return=`)).toBe(true)
+    const params = hashParams(href)
+    expect(params.getAll('return')).toEqual(['https://learn.codeschoolofguam.com/lessons/419?cohort_id=5#block-901'])
+    expect(params.get('returnLabel')).toBe('Orientation')
+    expect(params.get('helper')).toBe('1')
+  })
+
+  it('keeps the return\'s own cohort for a learner in two cohorts', () => {
+    const href = withLessonReturn(withReturn('https://learn.codeschoolofguam.com/lessons/419?cohort_id=3#intro'), AVAILABLE)
+    expect(hashParams(href).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/419?cohort_id=3#block-901')
+    expect(hashParams(href).get('helper')).toBe('1')
+  })
+
+  it('replaces a malformed cohort with the page\'s, or drops it when the page has none', () => {
+    expect(hashParams(withLessonReturn(withReturn('https://learn.codeschoolofguam.com/lessons/419?cohort_id=0'), LESSON)).get('return'))
+      .toBe('https://learn.codeschoolofguam.com/lessons/419?cohort_id=5#block-901')
+    expect(hashParams(withLessonReturn(withReturn('https://learn.codeschoolofguam.com/lessons/419?cohort_id=x'), { url: 'https://learn.codeschoolofguam.com/lessons/419#block-901' })).get('return'))
+      .toBe('https://learn.codeschoolofguam.com/lessons/419#block-901')
+  })
+
+  it('adds the block anchor without the flag when the helper is not available', () => {
+    const params = hashParams(withLessonReturn(withReturn('https://learn.codeschoolofguam.com/lessons/419'), LESSON))
+    expect(params.get('return')).toBe('https://learn.codeschoolofguam.com/lessons/419?cohort_id=5#block-901')
+    expect(params.has('helper')).toBe(false)
+  })
+
+  it('moves a query-string return into the hash', () => {
+    const href = withLessonReturn(withReturn('https://learn.codeschoolofguam.com/lessons/419', 'query'), AVAILABLE)
+    expect(new URL(href).search).toBe('?lang=python')
+    expect(hashParams(href).get('return')).toBe('https://learn.codeschoolofguam.com/lessons/419?cohort_id=5#block-901')
+    expect(hashParams(href).get('helper')).toBe('1')
+  })
+
+  it('accepts the page\'s own origin, such as a deploy preview', () => {
+    const preview = 'https://deploy-preview-12--csg-learn.netlify.app'
+    const href = withLessonReturn(withReturn(`${preview}/lessons/419`), { url: `${preview}/lessons/419?cohort_id=5#block-901`, hintHelper: true })
+    expect(hashParams(href).get('return')).toBe(`${preview}/lessons/419?cohort_id=5#block-901`)
+    expect(hashParams(href).get('helper')).toBe('1')
+  })
+
+  it('leaves other returns as written, with no flag', () => {
+    for (const returnUrl of [
+      'https://learn.codeschoolofguam.com/lessons/7',
+      'https://learn.codeschoolofguam.com/lessons/419/',
+      'https://learn.codeschoolofguam.com/lessons/4190',
+      'https://learn.codeschoolofguam.com/modules/419',
+      'https://learn.codeschoolofguam.com.evil.example/lessons/419',
+      'https://user:pass@learn.codeschoolofguam.com/lessons/419',
+      'http://learn.codeschoolofguam.com/lessons/419',
+      'https://deploy-preview-12--csg-learn.netlify.app/lessons/419',
+      'javascript:alert(1)',
+      '/lessons/419',
+      '',
+    ]) {
+      const authored = withReturn(returnUrl)
+      expect(withLessonReturn(authored, AVAILABLE), returnUrl).toBe(authored)
+    }
+    const flagged = `${withReturn('https://learn.codeschoolofguam.com/lessons/7')}&helper=1`
+    expect(withLessonReturn(flagged, AVAILABLE)).toBe(withReturn('https://learn.codeschoolofguam.com/lessons/7'))
+  })
+})
+
 describe('lessonReturnUrl', () => {
   it('keeps origin, path, cohort_id and the block anchor only', () => {
     expect(lessonReturnUrl({ origin: 'https://learn.codeschoolofguam.com', pathname: '/lessons/419', search: '?cohort_id=5&token=secret' }, 'block-901'))
