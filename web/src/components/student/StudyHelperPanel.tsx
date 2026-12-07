@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { AlertCircle, Code2, Loader2, RotateCw, Send, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Code2, History, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
+import { formatShortDateTime } from '../../lib/format'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
 import { CodeBlock } from '../shared/CodeBlock'
@@ -9,6 +10,7 @@ import type { components } from '../../types/api.generated'
 
 type Panel = components['schemas']['StudyHelperPanelResponse']
 type Thread = components['schemas']['StudyHelperThread']
+type ThreadSummary = components['schemas']['StudyHelperThreadSummary']
 type Message = components['schemas']['StudyHelperMessage']
 type TurnResponse = components['schemas']['StudyHelperTurnResponse']
 type TurnRequest = components['schemas']['StudyHelperTurnRequest']
@@ -172,6 +174,14 @@ export function clampToLimit(next: string, previous: string, max: number, replac
   return clampEdit(next, previous, max, replaced).text
 }
 
+// The summary an earlier question is listed by, from a thread the panel
+// holds: New question moves the current conversation into the list.
+function summarize(thread: Thread): ThreadSummary {
+  const first = thread.messages[0]
+  const last = thread.messages[thread.messages.length - 1]
+  return { id: thread.id, started_at: first.created_at, last_message_at: last.created_at, message_count: thread.messages.length }
+}
+
 function MessageBubble({ message }: { message: Message }) {
   const mine = message.role === 'student'
   return (
@@ -198,6 +208,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
+  // The learner's other conversations on this exercise, newest first, and
+  // the ones opened to reread (loaded on first open).
+  const [earlier, setEarlier] = useState<ThreadSummary[]>([])
+  const [earlierOpen, setEarlierOpen] = useState(false)
+  const [openThreads, setOpenThreads] = useState<Record<number, Thread | 'loading' | 'failed'>>({})
   const [draft, setDraft] = useState('')
   // Code or an error the learner pastes. It stays after a send, so they can
   // change it and ask again; the server sends unchanged code to the model
@@ -245,6 +260,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     if (!result.data.available) return onUnavailable()
     setPanel(result.data)
     setThread(result.data.thread)
+    setEarlier(result.data.earlier_threads)
   }, [blockId, cohortId, onUnavailable])
 
   useEffect(() => { void load() }, [load])
@@ -402,6 +418,30 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     setPasteOpen(false)
   }
 
+  // New question: the next send starts a new conversation, whose hints start
+  // over. The current one moves to the earlier questions.
+  const newQuestion = () => {
+    if (!thread || turnBusy.current) return
+    const current = thread
+    readSeq.current += 1
+    setEarlier((list) => [summarize(current), ...list.filter((item) => item.id !== current.id)])
+    setOpenThreads((open) => ({ ...open, [current.id]: current }))
+    setThread(null)
+    setNotice(null)
+    window.setTimeout(() => boxRef.current?.focus(), 0)
+  }
+
+  const toggleEarlierThread = async (id: number) => {
+    const state = openThreads[id]
+    if (state && state !== 'failed') {
+      return setOpenThreads((open) => Object.fromEntries(Object.entries(open).filter(([key]) => Number(key) !== id)))
+    }
+    setOpenThreads((open) => ({ ...open, [id]: 'loading' }))
+    const result = await api.getStudyHelperThread(id)
+    if (!mounted.current) return
+    setOpenThreads((open) => (open[id] === 'loading' ? { ...open, [id]: result.data?.thread ?? 'failed' } : open))
+  }
+
   if (loadError) {
     return (
       <PanelFrame headingId={headingId}>
@@ -432,8 +472,59 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   }
 
   const count = messageCharacterCount(draft)
+  const hasConversation = Boolean(thread && thread.messages.length > 0)
+  const earlierListId = `hint-helper-earlier-${blockId}`
   return (
     <PanelFrame headingId={headingId}>
+      {(earlier.length > 0 || hasConversation) && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          {earlier.length > 0 ? (
+            <Button variant="quiet" size="sm" aria-expanded={earlierOpen} aria-controls={earlierListId} onClick={() => setEarlierOpen((open) => !open)}>
+              <History className="h-4 w-4" aria-hidden="true" />Earlier questions ({earlier.length})
+            </Button>
+          ) : <span />}
+          {hasConversation && (
+            <Button variant="secondary" size="sm" onClick={newQuestion} disabled={sending}>
+              <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />New question
+            </Button>
+          )}
+        </div>
+      )}
+      {earlierOpen && earlier.length > 0 && (
+        <ul id={earlierListId} className="mb-3 divide-y divide-line rounded-xl border border-line" aria-label="Earlier questions">
+          {earlier.map((item) => {
+            const state = openThreads[item.id]
+            const open = Boolean(state) && state !== 'failed'
+            const regionId = `hint-helper-thread-${blockId}-${item.id}`
+            return (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={regionId}
+                  onClick={() => void toggleEarlierThread(item.id)}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm text-ink hover:bg-surface-sunken"
+                >
+                  <span className="min-w-0">
+                    Started {formatShortDateTime(item.started_at)}
+                    <span className="text-ink-muted"> · {item.message_count} {item.message_count === 1 ? 'message' : 'messages'}</span>
+                  </span>
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-ink-muted ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+                </button>
+                <div id={regionId}>
+                  {state === 'loading' && <p className="px-3 pb-3 text-sm text-ink-muted">Loading…</p>}
+                  {state === 'failed' && <p role="alert" className="px-3 pb-3 text-sm text-ink-secondary">That conversation couldn't load. Try again.</p>}
+                  {state && typeof state === 'object' && (
+                    <ol className="space-y-2 px-3 pb-3" aria-label="Earlier conversation with the hint helper">
+                      {state.messages.map((message) => <MessageBubble key={message.id} message={message} />)}
+                    </ol>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {thread && thread.messages.length > 0 && (
         <ol className="mb-3 space-y-2" aria-label="Your conversation with the hint helper">
           {thread.messages.map((message) => <MessageBubble key={message.id} message={message} />)}

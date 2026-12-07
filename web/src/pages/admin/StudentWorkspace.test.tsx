@@ -20,6 +20,7 @@ vi.mock('../../lib/api', () => ({ api: {
   getInterventions: vi.fn(), getRecoveryPlans: vi.fn(), getLearningInsights: vi.fn(), createRecoveryPlanCheckIn: vi.fn(), updateRecoveryPlan: vi.fn(),
   getCourseOutline: vi.fn().mockResolvedValue({ data: null, error: 'Unavailable' }),
   getLesson: vi.fn().mockResolvedValue({ data: null, error: 'Unavailable' }),
+  getStudyHelperLadders: vi.fn().mockResolvedValue({ data: { ladders: [] }, error: null }),
 } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 1, is_admin: false, is_staff: true, role: 'instructor' } }) }))
 vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => async () => false }))

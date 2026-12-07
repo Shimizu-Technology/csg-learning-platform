@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -2745,6 +2745,44 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
     t.check_constraint "length(btrim(disclosure_version::text)) > 0", name: "chk_study_helper_disclosure_acks_version"
   end
 
+  create_table "study_helper_exercise_counters", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "cohort_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "curriculum_id", null: false
+    t.bigint "content_block_id", null: false
+    t.integer "examples_used", limit: 2, default: 0, null: false
+    t.string "read_error_digests", default: [], null: false, array: true
+    t.string "shown_raw_digests", default: [], null: false, array: true
+    t.string "shown_structural_digests", default: [], null: false, array: true
+    t.datetime "ladder_reset_at"
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["metadata_expires_at"], name: "idx_study_helper_exercise_counters_metadata_expiry"
+    t.index ["school_id", "cohort_id", "user_id", "content_block_id"], name: "idx_study_helper_exercise_counters_learner_block", unique: true
+    t.index ["school_id", "curriculum_id", "content_block_id"], name: "idx_study_helper_exercise_counters_block"
+    t.index ["user_id"], name: "idx_study_helper_exercise_counters_user"
+    t.check_constraint "cardinality(read_error_digests) <= 50", name: "chk_study_helper_exercise_counters_read_errors"
+    t.check_constraint "examples_used >= 0 AND examples_used <= 2", name: "chk_study_helper_exercise_counters_examples_used"
+  end
+
+  create_table "study_helper_flags", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "thread_id", null: false
+    t.string "kind", limit: 32, null: false
+    t.bigint "turn_id"
+    t.bigint "message_id"
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.index ["message_id"], name: "idx_study_helper_flags_message", where: "(message_id IS NOT NULL)"
+    t.index ["metadata_expires_at"], name: "idx_study_helper_flags_metadata_expiry"
+    t.index ["school_id", "thread_id"], name: "idx_study_helper_flags_thread"
+    t.index ["thread_id", "kind"], name: "idx_study_helper_flags_once_per_thread", unique: true, where: "((kind)::text = ANY ((ARRAY['reached_step_4'::character varying, 'repeated_answer_requests'::character varying, 'many_new_threads'::character varying])::text[]))"
+    t.index ["turn_id"], name: "idx_study_helper_flags_turn", where: "(turn_id IS NOT NULL)"
+    t.check_constraint "kind::text = ANY (ARRAY['blocked_reply'::character varying, 'reached_step_4'::character varying, 'repeated_answer_requests'::character varying, 'many_new_threads'::character varying, 'worrying'::character varying, 'ask_leon'::character varying]::text[])", name: "chk_study_helper_flags_kind"
+  end
+
   create_table "study_helper_gate_records", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "curriculum_id", null: false
@@ -3588,6 +3626,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_120000) do
   add_foreign_key "study_helper_block_checks", "users", column: "recorded_by_user_id", name: "fk_study_helper_block_checks_recorded_by", on_delete: :nullify
   add_foreign_key "study_helper_disclosure_acks", "schools", name: "fk_study_helper_disclosure_acks_school"
   add_foreign_key "study_helper_disclosure_acks", "users", name: "fk_study_helper_disclosure_acks_user", on_delete: :cascade
+  add_foreign_key "study_helper_exercise_counters", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_exercise_counters_cohort_school", on_delete: :cascade
+  add_foreign_key "study_helper_exercise_counters", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_study_helper_exercise_counters_block_school", on_delete: :cascade, deferrable: :immediate
+  add_foreign_key "study_helper_exercise_counters", "schools", name: "fk_study_helper_exercise_counters_school"
+  add_foreign_key "study_helper_exercise_counters", "users", name: "fk_study_helper_exercise_counters_user", on_delete: :cascade
+  add_foreign_key "study_helper_flags", "schools", name: "fk_study_helper_flags_school"
+  add_foreign_key "study_helper_flags", "study_helper_messages", column: "message_id", name: "fk_study_helper_flags_message", on_delete: :nullify
+  add_foreign_key "study_helper_flags", "study_helper_threads", column: ["school_id", "thread_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_flags_thread_school", on_delete: :cascade
+  add_foreign_key "study_helper_flags", "study_helper_turns", column: "turn_id", name: "fk_study_helper_flags_turn", on_delete: :nullify
   add_foreign_key "study_helper_gate_records", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_gate_records_curriculum_school", on_delete: :cascade
   add_foreign_key "study_helper_gate_records", "schools", name: "fk_study_helper_gate_records_school"
   add_foreign_key "study_helper_gate_records", "users", column: "recorded_by_user_id", name: "fk_study_helper_gate_records_recorded_by", on_delete: :nullify

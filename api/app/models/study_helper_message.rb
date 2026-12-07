@@ -23,11 +23,11 @@ class StudyHelperMessage < ApplicationRecord
   # Creates the rows with the Active Record log silenced below error. With
   # prepared statements off (the transaction pooler in production), the SQL
   # log writes values inline, where filter_parameters can't reach them, so
-  # message text would reach the logs at debug level.
+  # message text would reach the logs at debug level. Returns the records.
   def self.create_quietly!(rows)
-    return rows.each { |row| create!(row) } unless logger.respond_to?(:silence)
+    return rows.map { |row| create!(row) } unless logger.respond_to?(:silence)
 
-    logger.silence { rows.each { |row| create!(row) } }
+    logger.silence { rows.map { |row| create!(row) } }
   end
 
   def content_expired?(now = Time.current)

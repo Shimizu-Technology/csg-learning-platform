@@ -8595,6 +8595,176 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reread one of the learner's hint helper conversations
+         * @description For the signed-in learner: one of their own conversations at this school, such as an earlier question on an exercise, with only the messages they saw. Staff and observers are refused.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperThreadResponse"];
+                    };
+                };
+                /** @description Not a learner here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not one of the learner's conversations here */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/ladders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a learner's hint ladder per exercise in a cohort
+         * @description For school admins and staff who teach the cohort: each exercise where the learner has a hint helper conversation in this cohort, with the step the latest conversation is on, the highest step reached, the example budget used and the last reset. Counts and steps only, never conversation text.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description The cohort, at this school */
+                    cohort_id: number;
+                    /** @description A learner on the cohort's roster */
+                    user_id: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The learner's ladders, latest conversation first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperLaddersResponse"];
+                    };
+                };
+                /** @description Not staff here, or not assigned to teach the cohort */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown cohort, or the learner isn't on its roster */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/ladder_resets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset a learner's hint ladder on one exercise
+         * @description For school admins and staff who teach the cohort. Every conversation of the learner's on the exercise in this cohort goes back to the first step, and their example budget there is restored. Errors already read and the code already shown still count. A reply already being written still arrives but leaves the reset alone. Audited as ladder_reset.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperLadderResetRequest"];
+                };
+            };
+            responses: {
+                /** @description The exercise's ladder after the reset */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperLadderResetResponse"];
+                    };
+                };
+                /** @description Not staff here, or not assigned to teach the cohort */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown cohort or exercise, or the learner isn't on its roster */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/study_helper/turns/{client_request_id}": {
         parameters: {
             query?: never;
@@ -18337,6 +18507,8 @@ export interface components {
             /** @description The longest message, in characters. */
             message_max: number;
             thread: components["schemas"]["StudyHelperThread"] | null;
+            /** @description The learner's other conversations on this exercise, newest first. thread is the latest. */
+            earlier_threads: components["schemas"]["StudyHelperThreadSummary"][];
         };
         StudyHelperDisclosureAckRequest: {
             version: string;
@@ -18349,6 +18521,50 @@ export interface components {
             /** @enum {string} */
             code: "disclosure_changed";
             disclosure: components["schemas"]["StudyHelperDisclosure"];
+        };
+        /** @description One of the learner's earlier conversations on the exercise, to reopen. */
+        StudyHelperThreadSummary: {
+            id: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            last_message_at: string;
+            /** @description Messages the learner saw, theirs and the helper's. */
+            message_count: number;
+        };
+        StudyHelperThreadResponse: {
+            thread: components["schemas"]["StudyHelperThread"];
+        };
+        /** @description A learner's hint ladder on one exercise in a cohort. Steps: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off. */
+        StudyHelperLadder: {
+            content_block_id: number;
+            exercise_title: string;
+            lesson_id: number;
+            lesson_title: string;
+            /** @description The learner's conversations on the exercise. */
+            thread_count: number;
+            /** @description The step the latest conversation is on. */
+            ladder_step: number;
+            /** @description The highest step any conversation reached. */
+            highest_step: number;
+            examples_used: number;
+            /** @description Tiny examples per learner and exercise, across every conversation. */
+            example_budget: number;
+            last_message_at: string | null;
+            ladder_reset_at: string | null;
+        };
+        StudyHelperLaddersResponse: {
+            ladders: components["schemas"]["StudyHelperLadder"][];
+        };
+        StudyHelperLadderResetRequest: {
+            cohort_id: number;
+            /** @description A learner on the cohort's roster. */
+            user_id: number;
+            /** @description An exercise on the cohort's curriculum. */
+            content_block_id: number;
+        };
+        StudyHelperLadderResetResponse: {
+            ladder: components["schemas"]["StudyHelperLadder"];
         };
         StudyHelperTurnRequest: {
             cohort_id: number;

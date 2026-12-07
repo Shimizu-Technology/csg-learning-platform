@@ -1801,6 +1801,15 @@ export const api = {
     }, true, STUDY_HELPER_TURN_TIMEOUT_MS),
   getStudyHelperTurn: (clientRequestId: string, signal?: AbortSignal) =>
     fetchApi<components['schemas']['StudyHelperTurnResponse']>(`/api/v1/study_helper/turns/${encodeURIComponent(clientRequestId)}`, { cache: 'no-store', signal }),
+  getStudyHelperThread: (threadId: number) =>
+    fetchApi<components['schemas']['StudyHelperThreadResponse']>(`/api/v1/study_helper/threads/${threadId}`, { cache: 'no-store' }),
+  getStudyHelperLadders: (cohortId: number, userId: number) =>
+    fetchApi<components['schemas']['StudyHelperLaddersResponse']>(`/api/v1/study_helper/ladders?cohort_id=${cohortId}&user_id=${userId}`, { cache: 'no-store' }),
+  resetStudyHelperLadder: (data: components['schemas']['StudyHelperLadderResetRequest']) =>
+    fetchApi<components['schemas']['StudyHelperLadderResetResponse']>('/api/v1/study_helper/ladder_resets', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

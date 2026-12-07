@@ -4,8 +4,9 @@ require_relative "../../support/row_lock_race_helpers"
 require_relative "../../support/study_helper_scripted_client"
 require "minitest/mock"
 
-# One learner's sends racing each other, an operator purge and a readiness
-# clear, each on its own database connection, as concurrent requests are.
+# One learner's sends racing each other, an operator purge, a readiness
+# clear and a staff ladder reset, each on its own database connection, as
+# concurrent requests are.
 class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
   include NonTransactionalTestCleanup
@@ -58,8 +59,10 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     StudyHelper::TurnService.client_factory = @original_factory
     if @school
       school_id = @school.id
+      StudyHelperFlag.where(school_id: school_id).delete_all
       StudyHelperMessage.where(school_id: school_id).delete_all
       StudyHelperTurn.where(school_id: school_id).delete_all
+      StudyHelperExerciseCounter.where(school_id: school_id).delete_all
       StudyHelperThread.where(school_id: school_id).delete_all
       [ StudyHelperDisclosureAck, StudyHelperReadiness, StudyHelperBlockCheck, StudyHelperGateRecord, AiDispatchClaim, AiAuditEvent,
         SchoolAuditEvent, AiFeatureBudget, AiFeatureApproval, SchoolSetting ].each { |model| model.where(school_id: school_id).delete_all }
@@ -209,7 +212,81 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     assert_equal %w[staff_only staff_only], turn.messages.pluck(:visibility), "the reply is kept for staff"
   end
 
+  test "a staff reset that waits on a turn's commit lands after it, so neither change is lost" do
+    thread_id = send_turn("Where do I start?").turn.thread_id
+    send_turn("Another hint?", thread_id: thread_id)
+    writing = Queue.new
+    resume = Queue.new
+    original = StudyHelper::Ladder.method(:read_errors)
+    paused = lambda do |*args|
+      writing << true
+      resume.pop(timeout: 30)
+      original.call(*args)
+    end
+    StudyHelper::Ladder.stub(:read_errors, paused) do
+      sender = in_thread { send_turn("And the next one?", thread_id: thread_id) }
+      writing.pop(timeout: 30)
+      resetter = in_thread { reset_ladder! }
+      wait_until_blocked_or_done(resetter)
+      assert resetter.alive?, "the reset waits for the thread the commit holds"
+
+      resume << true
+      assert_equal "completed", Timeout.timeout(60) { sender.value }.turn.status
+      Timeout.timeout(60) { resetter.value }
+    end
+
+    thread = StudyHelperThread.find(thread_id)
+    assert_equal [ 0, 2 ], [ thread.ladder_step, thread.highest_step ], "the turn moved the step to 2, then the reset took it back"
+    assert_equal [ 0, 0, 1, 1, 2, 2 ], StudyHelperMessage.where(thread_id: thread_id).order(:id).pluck(:ladder_step)
+    assert_equal 1, AiAuditEvent.where(school_id: @school.id, event_type: "ladder_reset").count
+  end
+
+  test "a staff reset committed while a turn waits to save keeps its step and budget, and the reply is still shown" do
+    thread_id = send_turn("Where do I start?").turn.thread_id
+    2.times { send_turn("Another hint?", thread_id: thread_id) }
+    calling = Queue.new
+    answer = Queue.new
+    example = "Here's a tiny example with other names:\n```python\ncolors = [\"red\", \"blue\"]\nfor color in colors:\n    print(color)\n```"
+    script(lambda do |_args|
+      calling << true
+      answer.pop(timeout: 30)
+      example
+    end)
+    sender = in_thread { send_turn("Can I see an example?", thread_id: thread_id) }
+    calling.pop(timeout: 30)
+
+    held = Queue.new
+    release = Queue.new
+    resetter = in_thread do
+      StudyHelperThread.transaction do
+        reset_ladder!
+        held << true
+        release.pop(timeout: 30)
+      end
+    end
+    held.pop(timeout: 30)
+    answer << true
+    wait_until_blocked_or_done(sender)
+    assert sender.alive?, "the commit waits for the threads the reset holds"
+    release << true
+    Timeout.timeout(60) { resetter.value }
+    result = Timeout.timeout(60) { sender.value }
+
+    assert_equal "completed", result.turn.status
+    assert_equal example, StudyHelperMessage.where(thread_id: thread_id, role: "assistant").order(:id).last.body, "the reply is shown"
+    assert_equal 0, StudyHelperThread.find(thread_id).ladder_step
+    counter = StudyHelperExerciseCounter.find_by!(school_id: @school.id, user_id: @learner.id)
+    assert_equal 0, counter.examples_used, "the example the reply showed isn't counted against the reset budget"
+  end
+
   private
+
+  def reset_ladder!
+    StudyHelper::TurnRecorder.reset_ladder!(
+      context: SchoolContext.from_membership(SchoolMembership.find(@membership.id)), cohort: Cohort.find(@cohort.id),
+      user: User.find(@learner.id), block: ContentBlock.find(@block.id), actor: User.find(@owner.id)
+    )
+  end
 
   # Ai::OperatorPurger for the learner, stopped inside its transaction right
   # after the helper's records are deleted, while it holds the school row.
@@ -235,10 +312,11 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     PurgeInFlight.new(worker, go, nil)
   end
 
-  def send_turn(message, client_request_id: SecureRandom.uuid)
+  def send_turn(message, client_request_id: SecureRandom.uuid, thread_id: nil)
     StudyHelper::TurnService.call(
       user: User.find(@learner.id), context: SchoolContext.from_membership(SchoolMembership.find(@membership.id)),
-      cohort: Cohort.find(@cohort.id), block: ContentBlock.find(@block.id), client_request_id: client_request_id, message: message
+      cohort: Cohort.find(@cohort.id), block: ContentBlock.find(@block.id), client_request_id: client_request_id, message: message,
+      thread_id: thread_id
     )
   end
 

@@ -4865,6 +4865,54 @@ api/v1/study_helper/disclosure_acks#create:
   tests:
     - test/integration/study_helper_first_turn_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/ladders#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + cohort from current_school_context.cohorts + can_teach_cohort? + learner on the cohort's roster at this school + threads and counters filtered by the cohort's school, cohort and learner + blocks on the cohort's curriculum; counts and steps only, no conversation text"
+  routes:
+    - "GET /api/v1/study_helper/ladders(.:format)"
+  tests:
+    - test/integration/study_helper_ladder_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "authorize_learner!: current_school_context.cohorts.find_by(id: cohort_id)"
+      guard: "Finds the cohort strictly inside current_school_context.cohorts before can_teach_cohort?."
+    - lookup: "authorize_learner!: User.find(user_id)"
+      guard: "Loads the learner only after Enrollment.roster_for_school confirms them on this school's roster in the cohort already found here; anyone else is a 404."
+api/v1/study_helper/ladders#reset:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + cohort from current_school_context.cohorts + can_teach_cohort? + learner on the cohort's roster at this school + block found by id, the cohort's school and curriculum + TurnRecorder.reset_ladder! (school, cohort, block, threads, counter locks; ladder_reset audit)"
+  routes:
+    - "POST /api/v1/study_helper/ladder_resets(.:format)"
+  tests:
+    - test/integration/study_helper_ladder_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "authorize_learner!: current_school_context.cohorts.find_by(id: cohort_id)"
+      guard: "Finds the cohort strictly inside current_school_context.cohorts before can_teach_cohort?."
+    - lookup: "authorize_learner!: User.find(user_id)"
+      guard: "Loads the learner only after Enrollment.roster_for_school confirms them on this school's roster in the cohort already found here; anyone else is a 404."
+    - lookup: "reset: ContentBlock.find_by(id: block_id, school_id: cohort.school_id, curriculum_id: cohort.curriculum_id)"
+      guard: "Finds the exercise only on the curriculum of the cohort already found in this school; any other block is a 404."
+    - lookup: "reset: StudyHelperThread.learner_visible.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
+      guard: "Reads only the authorized learner's threads in this school's cohort on the block already found there."
+    - lookup: "reset: StudyHelperExerciseCounter.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
+      guard: "Reads only the authorized learner's counter in this school's cohort on the block already found there."
 api/v1/study_helper/panel#show:
   observer: deny
   scope: school_scoped
@@ -4921,6 +4969,25 @@ api/v1/study_helper/readiness#update:
       guard: "Finds the named cohort strictly inside current_school_context.cohorts after checking the learner is enrolled in it."
     - lookup: "authorize_target_learner!: current_school_context.cohorts.where(id: enrollments.select(:cohort_id))"
       guard: "Limits candidate cohorts to this school's cohorts holding the learner's enrollments here before can_teach_cohort?."
+api/v1/study_helper/threads#show:
+  observer: deny
+  scope: school_scoped
+  school_path: user
+  policy: "authorize_school_request! (required) + require_active_school_context! + active school student + thread from ConversationAccess.owner_scope (own learner-visible threads at this school) + learner-visible messages only"
+  routes:
+    - "GET /api/v1/study_helper/threads/:id(.:format)"
+  tests:
+    - test/integration/study_helper_ladder_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "show: ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: id)"
+      guard: "Finds the thread only among the current learner's own learner-visible threads at this school; anyone else's is a 404."
 api/v1/study_helper/turns#create:
   observer: deny
   scope: school_scoped

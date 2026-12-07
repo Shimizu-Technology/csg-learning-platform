@@ -184,6 +184,32 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert_includes CurriculumCopyForCohort::DEFERRED_REPOINT_CONSTRAINTS, "fk_study_helper_threads_block_school"
   end
 
+  test "copy moves the cohort's exercise counters with its threads, never resetting them, and leaves other cohorts' counters" do
+    stamp_csg!
+    exercise = @f.blocks.fetch(:exercise).reload
+    thread = helper_thread!(@f.cohort, @f.learner, exercise)
+    thread.update!(ladder_step: 4, highest_step: 4)
+    reset_at = 2.days.ago.change(usec: 0)
+    counter = helper_counter!(@f.cohort, @f.learner, exercise, examples_used: 2, read_error_digests: [ "d" * 64 ], ladder_reset_at: reset_at)
+    other = helper_counter!(@f.other_cohort, @f.other_learner, exercise, examples_used: 1)
+    preview = service(@f.instructor).preview
+
+    result = copy!(@f.instructor)
+
+    copy = @f.cohort.reload.curriculum
+    copied_exercise = ContentBlock.where(curriculum_id: copy.id).find_by!(title: exercise.title)
+    counter.reload
+    assert_equal [ copy.id, copied_exercise.id ], [ counter.curriculum_id, counter.content_block_id ]
+    assert_equal [ 2, [ "d" * 64 ], reset_at ], [ counter.examples_used, counter.read_error_digests, counter.ladder_reset_at ], "the budget, errors read and reset carry over"
+    assert_equal [ copied_exercise.id, 4 ], [ thread.reload.content_block_id, thread.ladder_step ], "the thread keeps its step on the copy"
+    assert_equal [ @f.curriculum.id, exercise.id, 1 ], [ other.reload.curriculum_id, other.content_block_id, other.examples_used ]
+    assert_equal 1, result.counts.fetch("study_helper_exercise_counters")
+    assert_equal result.counts, preview[:counts]
+    assert_equal :remap, CurriculumCopyForCohort::TABLES.fetch("study_helper_exercise_counters")
+    refute CurriculumCopyForCohort::TABLES.key?("study_helper_flags"), "flags reference only threads"
+    assert_includes CurriculumCopyForCohort::DEFERRED_REPOINT_CONSTRAINTS, "fk_study_helper_exercise_counters_block_school"
+  end
+
   test "copy remaps learner extension targets and revision history" do
     enrollment = @f.cohort.enrollments.find_by!(user: @f.learner)
     content = AssignedLearningContent.new(enrollment)
@@ -795,6 +821,11 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
   def helper_thread!(cohort, learner, block)
     StudyHelperThread.create!(school_id: School::CSG_ID, cohort: cohort, user: learner, curriculum_id: block.curriculum_id,
       content_block: block, learner_visible: true, last_message_at: Time.current, metadata_expires_at: 1.year.from_now)
+  end
+
+  def helper_counter!(cohort, learner, block, **attributes)
+    StudyHelperExerciseCounter.create!(school_id: School::CSG_ID, cohort: cohort, user: learner, curriculum_id: block.curriculum_id,
+      content_block: block, metadata_expires_at: 1.year.from_now, **attributes)
   end
 
   def gate_record!(version_set, block)

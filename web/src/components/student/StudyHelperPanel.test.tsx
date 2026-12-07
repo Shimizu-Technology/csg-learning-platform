@@ -4,9 +4,12 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PASTE_MAX, ReplyText, StudyHelperPanel, TURN_POLL_MS, TURN_RECOVERY_MS, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
 
-const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn(), getThread: vi.fn() }))
 vi.mock('../../lib/api', () => ({
-  api: { getStudyHelperPanel: mocks.getPanel, acceptStudyHelperDisclosure: mocks.accept, sendStudyHelperMessage: mocks.send, getStudyHelperTurn: mocks.getTurn },
+  api: {
+    getStudyHelperPanel: mocks.getPanel, acceptStudyHelperDisclosure: mocks.accept, sendStudyHelperMessage: mocks.send, getStudyHelperTurn: mocks.getTurn,
+    getStudyHelperThread: mocks.getThread,
+  },
 }))
 const analytics = vi.hoisted(() => ({ capture: vi.fn() }))
 vi.mock('../../lib/analytics', async (importOriginal) => ({
@@ -45,7 +48,7 @@ const notFound = { data: null, error: "That message wasn't received. Send it aga
 const dropped = { data: null, error: 'Network error', errorKind: 'network' }
 
 async function renderPanel(panel: object, helpAt: HelpPlacement = 'top') {
-  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, ...panel }, error: null, status: 200 })
+  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [], ...panel }, error: null, status: 200 })
   await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt={helpAt} onUnavailable={onUnavailable} />))
 }
 
@@ -118,7 +121,7 @@ it('keeps acceptance off until the recovery read lands, so a late read can never
   await act(async () => button().click())
   expect(mocks.accept).toHaveBeenCalledTimes(1)
 
-  await act(async () => recovered({ data: { available: true, disclosure, message_max: 1500, thread: null }, error: null, status: 200 }))
+  await act(async () => recovered({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 }))
   expect(button().disabled).toBe(false)
   mocks.accept.mockResolvedValueOnce({ data: { disclosure: { ...disclosure, acknowledged: true } }, error: null })
   await act(async () => button().click())
@@ -139,7 +142,7 @@ it('drops a panel read that finishes after a newer send, so it can not clear the
   await submit()
   expect(host.querySelectorAll('li')).toHaveLength(2)
 
-  await act(async () => lateRead({ data: { available: true, disclosure, message_max: 1500, thread: null }, error: null, status: 200 }))
+  await act(async () => lateRead({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 }))
   expect(host.querySelectorAll('li')).toHaveLength(2)
   expect(host.querySelector('[data-study-helper-disclosure]')).toBeNull()
 })
@@ -304,7 +307,7 @@ it('keeps the selection listener after a failed read removes the box and Try aga
   await submit()
   expect(host.querySelector('textarea')).toBeNull()
 
-  mocks.getPanel.mockResolvedValueOnce({ data: { available: true, disclosure: { ...disclosure, acknowledged: true }, message_max: 1500, thread: null }, error: null, status: 200 })
+  mocks.getPanel.mockResolvedValueOnce({ data: { available: true, disclosure: { ...disclosure, acknowledged: true }, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 })
   await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click())
   const box = host.querySelector('textarea')!
   const original = `h${'e'.repeat(1498)}`
@@ -560,4 +563,59 @@ it('names the message or code when the screen blocks a send with pasted code, an
   mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'y', status: 'too_long' }, screen_found: [], thread: null }, error: null, status: 200 })
   await submit()
   expect(host.querySelector('[role="alert"]')?.textContent).toBe("That's too long for the helper. Shorten your message or the code you attached.")
+})
+
+const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.includes(label))
+
+it('New question sends the next message without the current thread, and lists the current one under earlier questions', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })
+  expect(button('Earlier questions')).toBeUndefined()
+
+  await act(async () => {
+    button('New question')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(host.querySelector('[aria-label="Your conversation with the hint helper"]')).toBeNull()
+  expect(button('New question')).toBeUndefined()
+  expect(button('Earlier questions')?.textContent).toBe('Earlier questions (1)')
+  expect(document.activeElement).toBe(host.querySelector('textarea'))
+
+  const fresh = { ...student, id: 8, body: 'A different problem now' }
+  mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'completed' }, screen_found: [], thread: { id: 6, messages: [fresh, { ...reply, id: 9 }] } }, error: null, status: 200 })
+  await type('A different problem now')
+  await submit()
+  expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('thread_id')
+  expect(host.textContent).toContain('A different problem now')
+  expect(button('Earlier questions')?.textContent).toBe('Earlier questions (1)')
+
+  // The next message continues the new thread.
+  await type('And then?')
+  await submit()
+  expect(mocks.send.mock.calls[1][0]).toMatchObject({ thread_id: 6 })
+})
+
+it('lists earlier questions and opens one to reread, loading it once', async () => {
+  const earlier = { id: 3, started_at: '2026-12-06T01:00:00Z', last_message_at: '2026-12-06T01:05:00Z', message_count: 2 }
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] }, earlier_threads: [earlier] })
+  const toggle = button('Earlier questions (1)')!
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => toggle.click())
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  const item = button('Started')!
+  expect(item.textContent).toContain('2 messages')
+
+  mocks.getThread.mockResolvedValueOnce({ data: null, error: 'Network error', status: 0 })
+  await act(async () => item.click())
+  expect(host.textContent).toContain("That conversation couldn't load.")
+
+  const old = { ...student, id: 11, body: 'My first question' }
+  mocks.getThread.mockResolvedValueOnce({ data: { thread: { id: 3, messages: [old] } }, error: null, status: 200 })
+  await act(async () => item.click())
+  expect(mocks.getThread).toHaveBeenLastCalledWith(3)
+  expect(item.getAttribute('aria-expanded')).toBe('true')
+  expect(host.querySelector('[aria-label="Earlier conversation with the hint helper"]')?.textContent).toContain('My first question')
+
+  await act(async () => item.click())
+  expect(host.textContent).not.toContain('My first question')
+  expect(mocks.getThread).toHaveBeenCalledTimes(2)
 })

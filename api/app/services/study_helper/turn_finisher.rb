@@ -48,7 +48,7 @@ module StudyHelper
       TurnRecorder.record_staff_only!(
         turn: turn, subject: subject, thread_id: thread_id, student_message: outcome.student_message,
         redactions: outcome.redactions, code_card: outcome.code_card, kind: outcome.staff_only_kind, body: outcome.staff_only_body,
-        check_outcome: outcome.check_outcome, status: status, error_code: error_code, now: now
+        check_outcome: outcome.check_outcome, status: status, error_code: error_code, ladder_step: outcome.ladder&.step || Ladder::ASK, now: now
       )
     rescue ActiveRecord::RecordNotFound
       # The block or cohort is gone; there is nowhere to keep the reply.

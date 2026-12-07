@@ -4,13 +4,13 @@ module StudyHelper
   # One learner send, from the request to the reply the learner sees (design
   # note 5.2). This version runs: availability, the disclosure, the turn row,
   # the payload screen (authored content, then the student's message and
-  # code), the fit check, one turn at a time, the process slot, the spend
-  # envelope, one provider call and the reply check, then commits through
-  # TurnRecorder. Every path after the turn row leaves through TurnFinisher,
-  # which ends the turn and releases what it holds. The payload and the reply
-  # check read one copy of the exercise and learner (BlockSnapshot), whose
-  # digest the turn keeps; dispatch and serve refuse once a fresh read
-  # differs from it.
+  # code), the fit check, one turn at a time and the reply's ladder step, the
+  # process slot, the spend envelope, one provider call and the reply check,
+  # then commits through TurnRecorder. Every path after the turn row leaves
+  # through TurnFinisher, which ends the turn and releases what it holds. The
+  # payload and the reply check read one copy of the exercise and learner
+  # (BlockSnapshot), whose digest the turn keeps; dispatch and serve refuse
+  # once a fresh read differs from it.
   #
   # Nothing here logs the student's message or code, the payload or the
   # provider's reply: logs carry ids, statuses and codes only.
@@ -213,9 +213,16 @@ module StudyHelper
       outcome.code_card = @code&.card(redacted, code_redactions.map { |entry| entry.slice(:segment_id, :category, :start, :end).transform_keys(&:to_s) })
       # The fit check: a turn that can't fit, even without its history and run
       # output, makes no call and isn't counted.
-      @built = build_payload(turn, outcome, authored)
+      @built = build_payload(turn, outcome, authored, step: Ladder::ASK)
       return outcome.end_as("too_long", error_code: "input_bound_exceeded") unless @built.fits?
       return outcome.end_as("another_in_flight") unless start_in_flight!(turn)
+
+      # One turn at a time, so the thread and counter read now are the ones
+      # this reply follows. The step is one character in the payload either
+      # way, so the request still fits.
+      outcome.ladder = decide_ladder(outcome)
+      @built = build_payload(turn, outcome, authored, step: outcome.ladder.step)
+      return outcome.end_as("too_long", error_code: "input_bound_exceeded") unless @built.fits?
 
       slot = Ai::ProcessSlot.with_slot(feature_key: FEATURE_KEY) { respond(turn, outcome) }
       outcome.end_as("busy") if slot.busy?
@@ -233,7 +240,7 @@ module StudyHelper
       snapshot.to_h.slice(:title, :visible_text, :protected_text, :solution, :lesson_title, :lesson_goals, :course_name, :course_lessons)
     end
 
-    def build_payload(turn, outcome, authored)
+    def build_payload(turn, outcome, authored, step:)
       history, earlier_card = thread_history
       card = outcome.code_card
       code = if card
@@ -243,8 +250,19 @@ module StudyHelper
       end
       Payload.build(
         authored: authored, learner_state: snapshot.learner_state, reference: turn.envelope_id,
-        message: outcome.student_message, history: history, code: code
+        message: outcome.student_message, history: history, code: code, step: step
       )
+    end
+
+    # The reply's step, from the thread the request names and the learner's
+    # counter on its exercise, as read now. The model is told the step; its
+    # reply can't move it.
+    def decide_ladder(outcome)
+      thread = @thread_id.present? ? StudyHelperThread.find_by(id: @thread_id, school_id: @context.school_id, user_id: @user.id) : nil
+      counter = StudyHelperExerciseCounter.find_by(
+        school_id: @context.school_id, cohort_id: @cohort.id, user_id: @user.id, content_block_id: thread&.content_block_id || @block.id
+      )
+      Ladder.decide(thread: thread, counter: counter, card: outcome.code_card)
     end
 
     # The named thread's turns the learner saw, oldest first, as [student
@@ -347,8 +365,8 @@ module StudyHelper
     # ends without a reply; the corrective call and fallback come later.
     def check_reply(turn, text, outcome)
       result = ReplyCheck.call(
-        reply: text.to_s, step: 0, examples_left: 0, protected_blocks: [ protected_block ], starter_code: snapshot.starter_code,
-        visible_text: snapshot.visible_text, taught_names: snapshot.taught_names
+        reply: text.to_s, step: outcome.ladder.step, examples_left: outcome.ladder.examples_left, protected_blocks: [ protected_block ],
+        starter_code: snapshot.starter_code, visible_text: snapshot.visible_text, taught_names: snapshot.taught_names
       )
       outcome.check_outcome = {
         "allowed" => result.allowed?, "version" => result.version,
@@ -361,17 +379,18 @@ module StudyHelper
         outcome.keep_staff_only("blocked", result.display_text)
         outcome.end_as("provider_failed", error_code: "reply_blocked")
       else
-        commit(turn, outcome, result.display_text)
+        commit(turn, outcome, result.display_text, example_used: result.example_used)
       end
     end
 
     # Saves the reply the learner sees. A turn past its deadline, or one whose
     # helper closed or block changed while the provider answered, keeps the
     # reply for staff.
-    def commit(turn, outcome, reply)
+    def commit(turn, outcome, reply, example_used:)
       committed = TurnRecorder.commit!(
         turn: turn, subject: @subject, thread_id: @thread_id, student_message: outcome.student_message,
-        redactions: outcome.redactions, code_card: outcome.code_card, reply: reply, check_outcome: outcome.check_outcome
+        redactions: outcome.redactions, code_card: outcome.code_card, reply: reply, check_outcome: outcome.check_outcome,
+        ladder: outcome.ladder, example_used: example_used
       )
       case committed.status
       when :completed then outcome.complete!

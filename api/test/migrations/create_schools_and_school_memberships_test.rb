@@ -48,6 +48,7 @@ require Rails.root.join("db/migrate/20261206030000_create_study_helper_readiness
 require Rails.root.join("db/migrate/20261206140000_create_study_helper_gate_records").to_s
 require Rails.root.join("db/migrate/20261207011500_create_ai_grading_tables").to_s
 require Rails.root.join("db/migrate/20261207120000_create_study_helper_conversations").to_s
+require Rails.root.join("db/migrate/20261207180000_create_study_helper_ladder_records").to_s
 
 class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
   setup do
@@ -57,6 +58,7 @@ class CreateSchoolsAndSchoolMembershipsTest < ActiveSupport::TestCase
     # Roll back later references inside the test transaction before exercising
     # the original migration in isolation. The real rollback follows the same order.
     [
+      CreateStudyHelperLadderRecords,
       CreateStudyHelperConversations,
       CreateAiGradingTables,
       CreateStudyHelperGateRecords,

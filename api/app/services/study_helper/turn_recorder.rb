@@ -1,12 +1,13 @@
 module StudyHelper
-  # The only code that writes study helper threads and messages. Every write
-  # takes its locks in one order: the school (FOR SHARE), then the cohort-copy
-  # lock protocol: cohort (FOR SHARE), the block (FOR KEY SHARE, as every
-  # learner write does; FOR SHARE for the serve commit, which also holds off
-  # block edits), the turn, then the thread. A cohort copy either committed
-  # first, and the block is resolved through the cohort's content redirect, or
-  # waits for this commit and then moves the new rows with the cohort's other
-  # threads.
+  # The only code that writes study helper threads, messages, exercise
+  # counters and flags. Every write takes its locks in one order: the school
+  # (FOR SHARE), then the cohort-copy lock protocol: cohort (FOR SHARE), the
+  # block (FOR KEY SHARE, as every learner write does; FOR SHARE for the serve
+  # commit, which also holds off block edits), the turn, the thread (threads
+  # in id order for a staff reset), then the counter. A cohort copy either
+  # committed first, and the block is resolved through the cohort's content
+  # redirect, or waits for this commit and then moves the new rows with the
+  # cohort's other threads and counters.
   #
   # The school row comes first, as it does for turn admission and the
   # envelope reservation. The operator purge and a readiness change hold it
@@ -16,6 +17,8 @@ module StudyHelper
   # committed first is seen by the serve check.
   module TurnRecorder
     Committed = Data.define(:status, :reason)
+    # A day's third new thread on one exercise raises many_new_threads.
+    MANY_NEW_THREADS = 3
 
     module_function
 
@@ -29,10 +32,14 @@ module StudyHelper
     # serve check, and once more just before the learner-visible writes, so a
     # wait or a slow check that crosses it can't save a late reply. A block
     # deleted meanwhile is an unavailable outcome.
-    def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, code_card: nil)
+    #
+    # ladder: the step decided for this reply (Ladder::Decision), written here
+    # with the counter. example_used: the reply showed its step-3 example.
+    def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, ladder:, example_used: false,
+                code_card: nil)
       result = nil
       StudyHelperThread.transaction do
-        lock_school!(subject)
+        school = lock_school!(subject)
         begin
           cohort, block = lock_cohort_and_block!(subject, strength: "FOR SHARE")
         rescue ActiveRecord::RecordNotFound
@@ -63,21 +70,43 @@ module StudyHelper
         end
 
         thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: Time.current)
+        created = thread.previously_new_record?
+        newly_visible = created || !thread.learner_visible
+        counter = lock_or_create_counter!(thread, Time.current)
         now = Time.current
         unless locked.live?(now)
           result = Committed.new(status: :late, reason: nil)
           raise ActiveRecord::Rollback
         end
 
-        StudyHelperMessage.create_quietly!([
+        # A staff reset while this turn ran wins: the thread keeps the reset
+        # step and the example isn't counted. A thread made here (the one the
+        # request named is gone) starts at step 0.
+        reset = counter.reset_since?(locked.created_at)
+        step = if created then Ladder::ASK
+        elsif reset then thread.ladder_step
+        else ladder.step
+        end
+        _student, reply_message = StudyHelperMessage.create_quietly!([
           message_row(thread, locked, role: "student", kind: "student", visibility: "student", body: student_message, redactions: redactions,
-            code_card: code_card, now: now),
-          message_row(thread, locked, role: "assistant", kind: "reply", visibility: "student", body: reply, check_outcome: check_outcome, now: now)
+            code_card: code_card, now: now, ladder_step: step, error_turn: ladder.error_turn, error_digest: ladder.error_digest),
+          message_row(thread, locked, role: "assistant", kind: "reply", visibility: "student", body: reply, check_outcome: check_outcome,
+            now: now, ladder_step: step)
         ])
         thread.update!(
           learner_visible: true, message_count: thread.message_count + 2, last_message_at: now,
+          ladder_step: step, highest_step: [ thread.highest_step, step ].max,
           metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION
         )
+        counter.update!(
+          examples_used: counter.examples_used + (!reset && example_used && step == Ladder::EXAMPLE && counter.examples_left.positive? ? 1 : 0),
+          read_error_digests: Ladder.read_errors(counter.read_error_digests, ladder.error_digest),
+          metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION
+        )
+        flag!(thread, "reached_step_4", turn: locked, message: reply_message, now: now) if step == Ladder::HAND_OFF
+        if newly_visible && new_threads_today(thread, school, now) >= MANY_NEW_THREADS
+          flag!(thread, "many_new_threads", turn: locked, message: reply_message, now: now)
+        end
         locked.update!(status: "completed", thread_id: thread.id, error_code: nil, completed_at: now)
         result = Committed.new(status: :completed, reason: nil)
       end
@@ -94,7 +123,7 @@ module StudyHelper
     # becomes discarded_late: past its deadline with a model reply (design
     # note 5.6). Once the turn has messages, a second call does nothing.
     def record_staff_only!(turn:, subject:, thread_id:, student_message:, redactions:, kind:, body:, check_outcome:,
-                           status:, error_code:, code_card: nil, now: Time.current)
+                           status:, error_code:, code_card: nil, ladder_step: 0, now: Time.current)
       StudyHelperThread.transaction do
         lock_school!(subject)
         cohort, block = lock_cohort_and_block!(subject)
@@ -104,8 +133,9 @@ module StudyHelper
         thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: false, now: now)
         StudyHelperMessage.create_quietly!([
           message_row(thread, locked, role: "student", kind: "student", visibility: "staff_only", body: student_message, redactions: redactions,
-            code_card: code_card, now: now),
-          message_row(thread, locked, role: "assistant", kind: kind, visibility: "staff_only", body: body, check_outcome: check_outcome, now: now)
+            code_card: code_card, now: now, ladder_step: ladder_step),
+          message_row(thread, locked, role: "assistant", kind: kind, visibility: "staff_only", body: body, check_outcome: check_outcome, now: now,
+            ladder_step: ladder_step)
         ])
         thread.update!(last_message_at: now, metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION)
         if !locked.terminal?
@@ -118,8 +148,71 @@ module StudyHelper
       end
     end
 
+    # Staff reset a learner's ladder and example budget on one exercise: every
+    # thread of theirs on the block goes back to step 0, the counter's
+    # examples to 0, and ladder_reset_at to now, so a turn already in flight
+    # still shows its reply but leaves the reset alone (commit!). Errors read
+    # and the code shown are kept. Audited as ladder_reset in the same
+    # transaction. Returns the counter.
+    def reset_ladder!(context:, cohort:, user:, block:, actor:, now: Time.current)
+      StudyHelperThread.transaction do
+        School.lock("FOR SHARE").find(context.school_id)
+        cohort = Cohort.lock("FOR SHARE").find(cohort.id)
+        ContentBlock.lock_for_learner_write!(block.id)
+        block = ContentBlock.uncached { ContentBlock.find(block.id) }
+        threads = StudyHelperThread.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: user.id, content_block_id: block.id)
+        thread_ids = threads.order(:id).lock.pluck(:id)
+        StudyHelperThread.where(id: thread_ids).update_all(ladder_step: Ladder::ASK, updated_at: now) if thread_ids.any?
+        counter = lock_or_create_counter_for!(school_id: cohort.school_id, cohort_id: cohort.id, user_id: user.id,
+          curriculum_id: block.curriculum_id, content_block_id: block.id, now: now)
+        counter.update!(examples_used: 0, ladder_reset_at: now, metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION)
+        AiAuditEvent.create!(
+          school_id: cohort.school_id, feature_key: TurnEnvelope::FEATURE_KEY, event_type: "ladder_reset",
+          actor_user_id: actor.id, subject_user_id: user.id, cohort_id: cohort.id,
+          payload_meta: { "lesson_id" => block.lesson_id, "content_block_id" => block.id, "reason" => "staff_reset" },
+          expires_at: now + AiAuditEvent::DEFAULT_RETENTION, created_at: now
+        )
+        counter
+      end
+    end
+
     def lock_school!(subject)
       School.lock("FOR SHARE").find(subject.context.school_id)
+    end
+
+    # The learner's counter on the thread's exercise, locked; made when it
+    # doesn't exist yet. Keyed by the locked thread's block, never the
+    # request's.
+    def lock_or_create_counter!(thread, now)
+      lock_or_create_counter_for!(**thread.slice(:school_id, :cohort_id, :user_id, :curriculum_id, :content_block_id).symbolize_keys, now: now)
+    end
+
+    def lock_or_create_counter_for!(school_id:, cohort_id:, user_id:, curriculum_id:, content_block_id:, now:)
+      key = { school_id: school_id, cohort_id: cohort_id, user_id: user_id, content_block_id: content_block_id }
+      StudyHelperExerciseCounter.insert_all(
+        [ key.merge(curriculum_id: curriculum_id, metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION,
+          created_at: now, updated_at: now) ],
+        unique_by: :idx_study_helper_exercise_counters_learner_block
+      )
+      StudyHelperExerciseCounter.lock.find_by!(key)
+    end
+
+    # The learner's learner-visible threads on the thread's exercise (this
+    # cohort) started on the school-local day of `now`, this one included.
+    def new_threads_today(thread, school, now)
+      local = now.in_time_zone(school.time_zone)
+      StudyHelperThread.learner_visible
+        .where(school_id: thread.school_id, cohort_id: thread.cohort_id, user_id: thread.user_id, content_block_id: thread.content_block_id)
+        .where(created_at: local.beginning_of_day...local.end_of_day).count
+    end
+
+    # A flag kept once per thread and kind.
+    def flag!(thread, kind, turn:, message:, now:)
+      StudyHelperFlag.insert_all(
+        [ { school_id: thread.school_id, thread_id: thread.id, kind: kind, turn_id: turn.id, message_id: message.id, created_at: now,
+            metadata_expires_at: now + StudyHelperFlag::METADATA_RETENTION } ],
+        unique_by: :idx_study_helper_flags_once_per_thread
+      )
     end
 
     def lock_cohort_and_block!(subject, strength: "FOR KEY SHARE")
@@ -150,10 +243,12 @@ module StudyHelper
     end
 
     # code_card: the student's screened code, on the student's message only.
-    def message_row(thread, turn, role:, kind:, visibility:, body:, now:, redactions: [], check_outcome: {}, code_card: nil)
+    def message_row(thread, turn, role:, kind:, visibility:, body:, now:, redactions: [], check_outcome: {}, code_card: nil, ladder_step: 0,
+                    error_turn: false, error_digest: nil)
       {
         school_id: thread.school_id, thread_id: thread.id, turn_id: turn.id, role: role, kind: kind, visibility: visibility,
-        body: body, code_card: code_card, redactions: redactions, check_outcome: check_outcome, ladder_step: 0,
+        body: body, code_card: code_card, redactions: redactions, check_outcome: check_outcome, ladder_step: ladder_step,
+        error_turn: error_turn, error_digest: error_digest,
         content_expires_at: now + StudyHelperMessage::CONTENT_RETENTION, created_at: now,
         **VersionSet.current.transform_keys(&:to_sym)
       }

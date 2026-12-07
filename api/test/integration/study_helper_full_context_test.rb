@@ -101,7 +101,7 @@ class StudyHelperFullContextTest < ActionDispatch::IntegrationTest
       </stuck_boxes>
       </protected>
 
-      <learner reference="#{turn.envelope_id}" state="redo_requested" ladder_step="0"></learner>
+      <learner reference="#{turn.envelope_id}" state="redo_requested" ladder_step="0" step="ask"></learner>
 
       <student_code source="paste" sent_with="this_message" changed="yes">
       <file path="pasted">

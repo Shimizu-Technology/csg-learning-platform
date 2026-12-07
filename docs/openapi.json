@@ -8528,6 +8528,118 @@
         }
       }
     },
+    "/api/v1/study_helper/threads/{id}": {
+      "get": {
+        "summary": "Reread one of the learner's hint helper conversations",
+        "description": "For the signed-in learner: one of their own conversations at this school, such as an earlier question on an exercise, with only the messages they saw. Staff and observers are refused.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperThreadResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a learner here"
+          },
+          "404": {
+            "description": "Not one of the learner's conversations here"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/ladders": {
+      "get": {
+        "summary": "List a learner's hint ladder per exercise in a cohort",
+        "description": "For school admins and staff who teach the cohort: each exercise where the learner has a hint helper conversation in this cohort, with the step the latest conversation is on, the highest step reached, the example budget used and the last reset. Counts and steps only, never conversation text.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "query",
+            "required": true,
+            "description": "The cohort, at this school",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "description": "A learner on the cohort's roster",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The learner's ladders, latest conversation first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperLaddersResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here, or not assigned to teach the cohort"
+          },
+          "404": {
+            "description": "Unknown cohort, or the learner isn't on its roster"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/ladder_resets": {
+      "post": {
+        "summary": "Reset a learner's hint ladder on one exercise",
+        "description": "For school admins and staff who teach the cohort. Every conversation of the learner's on the exercise in this cohort goes back to the first step, and their example budget there is restored. Errors already read and the code already shown still count. A reply already being written still arrives but leaves the reset alone. Audited as ladder_reset.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperLadderResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The exercise's ladder after the reset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperLadderResetResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here, or not assigned to teach the cohort"
+          },
+          "404": {
+            "description": "Unknown cohort or exercise, or the learner isn't on its roster"
+          }
+        }
+      }
+    },
     "/api/v1/study_helper/turns/{client_request_id}": {
       "get": {
         "summary": "Read back one of the learner's hint helper turns",
@@ -39801,13 +39913,21 @@
                 "type": "null"
               }
             ]
+          },
+          "earlier_threads": {
+            "type": "array",
+            "description": "The learner's other conversations on this exercise, newest first. thread is the latest.",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperThreadSummary"
+            }
           }
         },
         "required": [
           "available",
           "disclosure",
           "message_max",
-          "thread"
+          "thread",
+          "earlier_threads"
         ],
         "additionalProperties": false
       },
@@ -39855,6 +39975,174 @@
           "error",
           "code",
           "disclosure"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperThreadSummary": {
+        "type": "object",
+        "description": "One of the learner's earlier conversations on the exercise, to reopen.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_message_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message_count": {
+            "type": "integer",
+            "description": "Messages the learner saw, theirs and the helper's."
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "last_message_at",
+          "message_count"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperThreadResponse": {
+        "type": "object",
+        "properties": {
+          "thread": {
+            "$ref": "#/components/schemas/StudyHelperThread"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLadder": {
+        "type": "object",
+        "description": "A learner's hint ladder on one exercise in a cohort. Steps: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off.",
+        "properties": {
+          "content_block_id": {
+            "type": "integer"
+          },
+          "exercise_title": {
+            "type": "string"
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "lesson_title": {
+            "type": "string"
+          },
+          "thread_count": {
+            "type": "integer",
+            "description": "The learner's conversations on the exercise."
+          },
+          "ladder_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "The step the latest conversation is on."
+          },
+          "highest_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "The highest step any conversation reached."
+          },
+          "examples_used": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "example_budget": {
+            "type": "integer",
+            "description": "Tiny examples per learner and exercise, across every conversation."
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ladder_reset_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "content_block_id",
+          "exercise_title",
+          "lesson_id",
+          "lesson_title",
+          "thread_count",
+          "ladder_step",
+          "highest_step",
+          "examples_used",
+          "example_budget",
+          "last_message_at",
+          "ladder_reset_at"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLaddersResponse": {
+        "type": "object",
+        "properties": {
+          "ladders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperLadder"
+            }
+          }
+        },
+        "required": [
+          "ladders"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLadderResetRequest": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "A learner on the cohort's roster."
+          },
+          "content_block_id": {
+            "type": "integer",
+            "description": "An exercise on the cohort's curriculum."
+          }
+        },
+        "required": [
+          "cohort_id",
+          "user_id",
+          "content_block_id"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLadderResetResponse": {
+        "type": "object",
+        "properties": {
+          "ladder": {
+            "$ref": "#/components/schemas/StudyHelperLadder"
+          }
+        },
+        "required": [
+          "ladder"
         ],
         "additionalProperties": false
       },
