@@ -9,28 +9,45 @@ module CohortEmails
       @now = now
     end
 
+    # Learners are counted with the copy today's progress would choose, so a
+    # turned-off variant's group and its optional preference both apply.
+    # Staff never receive copy chosen by learner progress.
     def estimate(rules, pending_allowed:)
       audience = rules.fetch("audience")
       optional = rules["category"] == "optional"
-      learners = audience["students"] ? students(rules, pending_allowed:, optional:) : []
-      staff_count = audience["staff"] ? staff.count { |member| !optional || member.optional_cohort_email_enabled != false } : 0
+      learners = audience["students"] ? students(rules, pending_allowed:) : []
+      staff_count = if audience["staff"] && !AudienceEvaluator.progress_rules?(rules)
+        staff.count { |member| !optional || member.optional_cohort_email_enabled != false }
+      else
+        0
+      end
       [ { students: learners.count { |recipient| !recipient.pending }, pending_students: learners.count(&:pending), staff: staff_count }, learners ]
     end
 
     private
 
-    def students(rules, pending_allowed:, optional:)
-      candidates = recipients.select do |recipient|
-        preference = recipient.enrollment.email_membership_preference
-        user = recipient.enrollment.user
-        (!recipient.pending || pending_allowed) && (!optional || (preference.nil? ? user.learner_nudges_enabled? : preference))
+    def students(rules, pending_allowed:)
+      candidates = recipients.select { |recipient| !recipient.pending || pending_allowed }
+      evaluator = if AudienceEvaluator.progress_rules?(rules)
+        progress = PreviewProgress.new(@bindings, @phases, rules, school_features: school_features, now: @now)
+        @projections ||= progress.projections(recipients)
+        AudienceEvaluator.new(rules, progress)
       end
-      filter = rules.dig("audience", "progress_filter")
-      return candidates unless filter
+      candidates.select do |recipient|
+        copy = rules
+        if evaluator
+          choice = evaluator.choose(@projections[recipient.enrollment.id])
+          next false unless AudienceEvaluator.sends?(choice)
 
-      progress = PreviewProgress.new(@bindings, @phases, rules, school_features: school_features, now: @now)
-      @projections ||= progress.projections(recipients)
-      candidates.select { |recipient| progress.matches?(filter, @projections[recipient.enrollment.id]) }
+          copy = choice || rules
+        end
+        copy["category"] != "optional" || opted_in?(recipient)
+      end
+    end
+
+    def opted_in?(recipient)
+      preference = recipient.enrollment.email_membership_preference
+      preference.nil? ? recipient.enrollment.user.learner_nudges_enabled? : preference
     end
 
     def school_features

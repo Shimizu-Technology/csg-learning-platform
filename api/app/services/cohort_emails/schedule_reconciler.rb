@@ -6,7 +6,8 @@ module CohortEmails
     CLEAR_RETRY = { replay_body: nil, next_eligible_at: nil, queue_lease_token: nil, queue_lease_expires_at: nil,
       attempt_token: nil, attempt_lease_expires_at: nil }.freeze
     REACTIVATABLE = %w[school_disabled cohort_archived schedule_entry_removed].freeze
-    REVIEW_REASONS = %w[reapproval_required signer_needs_reassignment no_eligible_tick schedule_entry_invalid missing_required_field].freeze
+    REVIEW_REASONS = %w[reapproval_required signer_needs_reassignment no_eligible_tick schedule_entry_invalid missing_required_field
+      progress_unavailable].freeze
     TIMING_INPUTS = %w[target_date cutoff_date school_time_zone send_window quiet_window].freeze
     RESET_FANOUT = { initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: nil, staff_fanout_completed_at: nil }.freeze
     TRIGGER_KINDS = { "first_enrollment" => "first_enrollment", "certificate_issued" => "certificate_issued",

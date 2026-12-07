@@ -981,6 +981,54 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert payload.fetch("inactivity_reminder_overlap")
   end
 
+  test "a turned-off Great start stays in the approved rules and drops its group from the estimate" do
+    @setting.update!(features: @setting.features.merge("learner_nudges" => true))
+    @cohort.update!(settings: { "features" => { "learner_nudges" => true } })
+    mod = @cohort.curriculum.modules.create!(name: "Foundations", position: 0, day_offset: 0, schedule_days: "daily")
+    @cohort.update!(content_defaults: { mod.id.to_s => { "assigned" => true, "unlocked" => true } })
+    lesson = mod.all_lessons.create!(title: "Open", release_day: 0, position: 1, published: true, required: false)
+    block = lesson.content_blocks.create!(block_type: :text, body: "Read the notes.")
+    started = person("Riley", :student)
+    [ @learner, started ].each do |learner|
+      Enrollment.find_or_create_by!(cohort: @cohort, user: learner) { |enrollment| enrollment.status = :active }
+        .module_assignments.find_or_create_by!(curriculum_module: mod) { |record| record.unlocked = true }
+    end
+    Progress.create!(user: started, enrollment: Enrollment.find_by!(user: started), content_block: block, status: :in_progress)
+
+    great_start = { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+      "subject" => "Great start", "body" => "Keep going." }
+    with_staff = version(number: 2, body: "Need help getting started?", rules: {
+      "audience" => CohortEmails::TemplateRules::DEFAULTS.fetch("audience").merge("staff" => true), "variants" => [ great_start ]
+    })
+    adopt(read, id: with_staff.id)
+    assert_response :ok
+    assert_equal [ "progress_excludes_staff" ], payload.fetch("validation_errors").pluck("code")
+    refute payload.fetch("can_approve")
+    assert_equal 0, payload.fetch("entries").sole.dig("audience", "staff")
+
+    follow_up = version(number: 3, body: "Need help getting started?", rules: { "variants" => [ great_start ] })
+    adopt(read, id: follow_up.id)
+    assert_response :ok
+    entry = payload.fetch("entries").sole
+    assert payload.fetch("inactivity_reminder_overlap"), "Access help for learners without work overlaps the reminders"
+    assert_equal({ "students" => 2, "pending_students" => 0, "staff" => 0 }, entry.fetch("audience"))
+    assert_equal [ "great_start" ], entry.fetch("variants")
+
+    sequence = @configuration.reload.sequence_overrides.deep_dup
+    sequence.fetch("entries").sole["variant_overrides"] = { "great_start" => false }
+    @configuration.update!(sequence_overrides: sequence)
+    review = read
+    entry = review.fetch("entries").sole
+    assert review.fetch("inactivity_reminder_overlap")
+    assert_equal({ "students" => 1, "pending_students" => 0, "staff" => 0 }, entry.fetch("audience"))
+    assert_empty entry.fetch("variants")
+
+    approve(review)
+    assert_response :ok
+    rules = CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("entries").sole.fetch("rules")
+    assert_equal [ [ "great_start", false ] ], rules.fetch("variants").map { |variant| variant.values_at("key", "enabled") }
+  end
+
   test "an approved entry that loses its progress preview remains a changed entry" do
     approve(read)
     assert_response :ok

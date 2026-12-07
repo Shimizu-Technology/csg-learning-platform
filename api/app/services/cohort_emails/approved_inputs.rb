@@ -127,7 +127,7 @@ module CohortEmails
       end
       values[:literal_resources] = literal_resources.sort if literal_resources.any?
       if fields.intersect?(APP_LINK_FIELDS) || fields.any? { |field| field.end_with?(".session_link") } ||
-          [ rules, *rules.fetch("variants") ].any? { |rule| rule["category"] == "optional" }
+          [ rules, *enabled_variants(rules) ].any? { |rule| rule["category"] == "optional" }
         values[:app_link] = [ @school.slug, FrontendUrlResolver.resolve ]
       end
       values.merge(sender: brand.email_sender, reply_to: @setting.cohort_email_reply_to)
@@ -190,8 +190,12 @@ module CohortEmails
     private
 
     def texts(template, rules)
-      [ template.subject, template.body, *rules.fetch("variants", []).flat_map { |variant| variant.values_at("subject", "body") } ]
+      [ template.subject, template.body, *enabled_variants(rules).flat_map { |variant| variant.values_at("subject", "body") } ]
     end
+
+    # Approved rules keep a turned-off variant so its group is skipped. Only
+    # enabled variants contribute copy.
+    def enabled_variants(rules) = rules.fetch("variants", []).select { |variant| variant["enabled"] }
 
     def phase_input(key, field, legacy_phase_dates: false)
       dates = resolve_phases.fetch(:resolved_phases)[key]

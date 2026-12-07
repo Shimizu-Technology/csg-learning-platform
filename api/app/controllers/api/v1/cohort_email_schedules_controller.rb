@@ -32,18 +32,18 @@ module Api
         cohort = StaffCohortScope.new(current_user, context: current_school_context).visible_cohorts.find(params[:cohort_id])
         admin = current_school_admin?
         timeline = CohortEmails::TimelineBuilder.new(cohort, school:, setting:, context: current_school_context, admin:).call
-        timeline[:manual_sends] = CohortEmails::ManualOccasion.recent(cohort, context: current_school_context) if admin
+        timeline[:manual_sends] = CohortEmails::ManualOccasion.recent(cohort.id, context: current_school_context) if admin
         render json: timeline.merge(paused_at: paused_at(cohort))
       end
 
       def approve
-        render json: approver.approve!(fingerprint: params[:draft_fingerprint], activation_version: params[:activation_version],
-          acknowledge: params[:acknowledge_date_shift_warnings])
+        render json: with_manual_sends(approver.approve!(fingerprint: params[:draft_fingerprint], activation_version: params[:activation_version],
+          acknowledge: params[:acknowledge_date_shift_warnings]))
       end
 
       def adopt_template
-        render json: approver.adopt_template!(fingerprint: params[:draft_fingerprint], activation_version: params[:activation_version],
-          entry_key: params[:entry_key], version_id: params[:template_version_id])
+        render json: with_manual_sends(approver.adopt_template!(fingerprint: params[:draft_fingerprint], activation_version: params[:activation_version],
+          entry_key: params[:entry_key], version_id: params[:template_version_id]))
       end
 
       def confirm_manual
@@ -71,6 +71,12 @@ module Api
           CohortEmails::DispatchControl.new(cohort, actor: current_user, school:).change!(pause:, setting:)
         end
         render json: result
+      end
+
+      # Approval and adoption return the same admin timeline as show. The
+      # approver has already found the cohort in this school.
+      def with_manual_sends(timeline)
+        timeline.merge(manual_sends: CohortEmails::ManualOccasion.recent(params[:cohort_id], context: current_school_context))
       end
 
       def paused_at(cohort)

@@ -30,6 +30,7 @@ module CohortEmails
       "suppressed" => "The address is blocked by email delivery protections.",
       "budget_exceeded" => "The school reached its email sending limit.",
       "missing_required_field" => "Information needed to prepare this email was missing.",
+      "progress_unavailable" => "Learner progress could not be read for this email.",
       "signer_needs_reassignment" => "Signer needs reassignment",
       "reapproval_required" => "The schedule needs approval again.",
       "no_eligible_tick" => "No eligible send window was available before the deadline.",

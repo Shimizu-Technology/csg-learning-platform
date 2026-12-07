@@ -341,7 +341,7 @@ const manualTimeline: Timeline = {
     key: 'blockers', template: { id: 21, name: 'Blockers follow-up', version: 1 }, newer_template: null,
     date: null, cutoff: null, trigger: { kind: 'manual' }, recipient_local: true, warnings: [],
     audience: { students: 18, pending_students: 0, staff: 2 },
-    signer: { role_key: 'lead_instructor', label: 'Lead instructor', name: 'Robin Reyes', title: 'Instructor' },
+    signer: { role_key: 'lead_instructor', label: 'Lead instructor', name: 'Instructor Synthetic', title: 'Instructor' },
   }],
   manual_sends: [],
 }
@@ -358,7 +358,7 @@ it('confirms a manual send with its signer and audience and retries with the sam
     .mockResolvedValueOnce({ data: null, error: 'The server did not respond.', status: 503 })
     .mockResolvedValueOnce({ data: { manual_send: queued, replayed: false }, error: null })
   await mount()
-  expect(host.textContent).toContain('Signed by Robin Reyes · Instructor · Lead instructor')
+  expect(host.textContent).toContain('Signed by Instructor Synthetic · Instructor · Lead instructor')
   expect(host.textContent).not.toContain('Lead instructor · Lead instructor')
   await act(async () => buttonContaining('Review and send')!.click())
   expect(host.textContent).toContain('About 18 learners and 2 staff, including learners already enrolled')
@@ -401,7 +401,7 @@ it('hides manual send controls from read-only staff and for an entry changed sin
     .mockResolvedValueOnce({ data: { ...manualTimeline, changes: [{ key: 'blockers', name: 'Blockers follow-up', kind: 'changed',
       previous_date: null, date: null, previous_version: 1, version: 2 }] }, error: null })
   await mount(false)
-  expect(host.textContent).toContain('Signed by Robin Reyes')
+  expect(host.textContent).toContain('Signed by Instructor Synthetic')
   expect(buttonContaining('Review and send')).toBeUndefined()
   await mount(true, 1)
   expect(buttonContaining('Review and send')).toBeUndefined()
@@ -476,4 +476,25 @@ it('keeps a confirmed send when an older timeline load finishes afterwards', asy
   expect(host.textContent).toContain('Addressed at the next email run')
   await act(async () => finishStale({ data: manualTimeline, error: null }))
   expect(host.textContent).toContain('Addressed at the next email run')
+})
+
+it('hides manual sending on a superseded approval and keeps recent sends after approving again', async () => {
+  const queued = { id: 95, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const,
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }
+  const superseded: Timeline = { ...manualTimeline, needs_reapproval: true, can_approve: true, manual_sends: [queued],
+    last_approval: { ...manualTimeline.last_approval!, active: false } }
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: superseded, error: null })
+  const approvedWithoutSends: Timeline = { ...manualTimeline }
+  delete approvedWithoutSends.manual_sends
+  vi.spyOn(api, 'approveCohortEmailSchedule').mockResolvedValue({ error: null, data: { ...approvedWithoutSends,
+    last_approval: { revision: 5, approved_by_id: 6, approved_at: '2027-03-17T12:00:00Z', active: true } } })
+  await mount()
+  expect(host.textContent).toContain('Needs reapproval')
+  expect(host.textContent).toContain('Addressed at the next email run')
+  expect(buttonContaining('Review and send')).toBeUndefined()
+
+  await click('Approve reviewed schedule')
+  expect(host.textContent).toContain('Revision 5 approved.')
+  expect(host.textContent).toContain('Addressed at the next email run')
+  expect(buttonContaining('Review and send')).toBeDefined()
 })
