@@ -80,6 +80,7 @@ module LessonSerialization
       completion_block_ids = lesson.completion_block_ids.to_set
       lesson_alignments = scoped_alignments_for_serialization(lesson, context)
       knowledge_checks_enabled = staff_viewer || FeatureSwitches.for(cohort: feature_cohort, school: feature_school)["knowledge_checks"]
+      study_helper_panels = student_viewer && active_enrollment ? study_helper_panels_for(visible_blocks, active_enrollment.cohort, context) : {}
       json[:content_blocks] = visible_blocks.map { |cb|
         submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
         check = cb.knowledge_check
@@ -128,6 +129,8 @@ module LessonSerialization
           block[:study_helper_setting] = cb.study_helper_setting if cb.exercise_like?
           block[:study_helper_final_project] = cb.study_helper_final_project if cb.exercise_like? || cb.study_helper_final_project
         end
+
+        block[:study_helper_panel] = study_helper_panels[cb.id] if study_helper_panels.key?(cb.id)
 
         sections = LessonVideoSections.new(cb)
         sources = sections.sources
@@ -222,6 +225,22 @@ module LessonSerialization
     end
 
     json
+  end
+
+  # The study helper panel state for a learner's exercise blocks, keyed by
+  # block id: "available" or "unavailable" (StudyHelper::Availability). Only
+  # when the helper is on for the cohort; otherwise the page shows no panel
+  # area at all. The reason a block is closed stays on the server. The switch
+  # check runs first so a learner's lesson costs the same queries whether or
+  # not it has exercises.
+  def study_helper_panels_for(blocks, cohort, context)
+    return {} unless StudyHelper::Switches.open?(cohort, fresh: true)
+
+    exercises = blocks.select(&:exercise_like?)
+    return {} if exercises.empty?
+
+    StudyHelper::Availability.check_lesson(user: current_user, context: context, cohort: cohort, blocks: exercises)
+      .transform_values { |result| result.available? ? "available" : "unavailable" }
   end
 
   def scoped_blocks_for_serialization(lesson, context)

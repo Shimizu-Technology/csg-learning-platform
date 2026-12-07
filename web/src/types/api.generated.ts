@@ -12769,6 +12769,11 @@ export interface components {
             study_helper_setting?: "not_set" | "hints_on" | "no_ai_help";
             /** @description Present for staff readers on exercise and code_challenge blocks, and on any block carrying the mark. True when the block is marked as its course's final project for the AI study helper checks (set by the platform owner, or by a course package). */
             study_helper_final_project?: boolean;
+            /**
+             * @description Present on lesson reads for a learner, on exercise and code_challenge blocks, when the AI study helper is on for the learner's cohort. available: the helper panel may appear on the block now. unavailable: the block shows that the hint helper isn't available for it. Absent when the helper isn't on for the cohort, and for staff and observers. The server rechecks availability on every helper request, so this only decides what the page shows.
+             * @enum {string}
+             */
+            study_helper_panel?: "available" | "unavailable";
             /** @description Present for students with saved progress. */
             progress?: {
                 status: string;

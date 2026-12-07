@@ -514,7 +514,7 @@ Recorded actions: `membership.added`, `membership.removed`, `membership.restored
 | `GET` | `/api/v1/modules/:module_id/lessons` | Staff | List lessons in module |
 | `POST` | `/api/v1/modules/:module_id/lessons` | Staff | Create lesson |
 | `POST` | `/api/v1/modules/:module_id/exercises` | Staff | Create exercise lesson (shorthand) |
-| `GET` | `/api/v1/lessons/:id` | Authenticated | Show lesson with content blocks |
+| `GET` | `/api/v1/lessons/:id` | Authenticated | Show lesson with content blocks. For a learner whose cohort has the AI study helper on, each exercise and code challenge block carries `study_helper_panel`: `available` when every availability rule holds for them on that block now, else `unavailable`. The reason stays on the server, and every helper request rechecks it |
 | `PATCH` | `/api/v1/lessons/:id` | Staff | Update lesson |
 | `PATCH` | `/api/v1/lessons/:id/editor` | Staff | Atomically update lesson details, video/exercise blocks, learning design, and hosted-video metadata using `base_updated_at`. Replacing a video (hosted upload or link) that students have progress on returns 422 ("Students have watched this video. Replace it from the web lesson editor…") unless `editor.video.confirm_watch_reset` is `true`, which resets that progress |
 | `GET` | `/api/v1/lessons/:id/block_editor` | Staff | Every block in order (LessonDetail), learner work per block (`block_activity`), and editor context: curriculum, module schedule days, cohorts using the curriculum, submission and help counts, and `access` (see Lesson editing access below) |
