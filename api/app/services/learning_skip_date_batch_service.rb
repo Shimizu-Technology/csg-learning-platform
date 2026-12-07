@@ -280,7 +280,22 @@ class LearningSkipDateBatchService
       CohortLearningDateAdjustment.upsert_all(
         adjustment_rows,
         unique_by: :idx_cohort_learning_date_adjustments_cohort_item,
-        update_only: %i[nominal_value effective_value causes frozen_at]
+        on_duplicate: Arel.sql(<<~SQL.squish)
+          nominal_value = EXCLUDED.nominal_value,
+          effective_value = EXCLUDED.effective_value,
+          causes = EXCLUDED.causes,
+          frozen_at = EXCLUDED.frozen_at,
+          updated_at = CASE
+            WHEN cohort_learning_date_adjustments.nominal_value IS NOT DISTINCT FROM EXCLUDED.nominal_value
+              AND cohort_learning_date_adjustments.effective_value IS NOT DISTINCT FROM EXCLUDED.effective_value
+              AND cohort_learning_date_adjustments.causes IS NOT DISTINCT FROM EXCLUDED.causes
+              AND cohort_learning_date_adjustments.frozen_at IS NOT DISTINCT FROM EXCLUDED.frozen_at
+            THEN cohort_learning_date_adjustments.updated_at
+            WHEN cohort_learning_date_adjustments.effective_value IS DISTINCT FROM EXCLUDED.effective_value
+            THEN GREATEST(cohort_learning_date_adjustments.updated_at + interval '1 second', EXCLUDED.updated_at)
+            ELSE GREATEST(cohort_learning_date_adjustments.updated_at, EXCLUDED.updated_at)
+          END
+        SQL
       )
     end
 
