@@ -357,6 +357,7 @@ Rails.application.routes.draw do
         post "email_attention_items/:id/resolve", to: "cohort_email_deliveries#resolve_attention"
         post "email_schedule/approve", to: "cohort_email_schedules#approve"
         patch "email_schedule/template", to: "cohort_email_schedules#adopt_template"
+        post "email_schedule/manual_sends", to: "cohort_email_schedules#confirm_manual"
         # "Make a copy for this cohort": GET previews, POST copies.
         resource :curriculum_copy, only: [ :show, :create ], controller: "curriculum_copies"
         member do

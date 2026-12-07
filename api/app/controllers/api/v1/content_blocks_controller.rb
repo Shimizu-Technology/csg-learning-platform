@@ -259,7 +259,7 @@ module Api
 
       # PATCH /api/v1/content_blocks/:id/video_progress
       def video_progress
-        with_learning_write_guard(@learning_write_enrollment) do
+        with_learning_write_guard(@learning_write_enrollment, prelock_completion_actors: []) do
           unless @learning_write_enrollment.active?
             return render_forbidden("Not enrolled in this curriculum")
           end
@@ -321,7 +321,7 @@ module Api
       end
 
       def record_video_activity!(progress)
-        CourseCompletion.evaluate!(progress.enrollment) if progress.saved_change_to_status? && progress.completed?
+        CourseCompletion.evaluate!(progress.enrollment, locked: true) if progress.saved_change_to_status? && progress.completed?
         event_type = if progress.saved_change_to_status? && progress.completed?
           "video_completed"
         elsif progress.saved_change_to_video_total_watched? &&

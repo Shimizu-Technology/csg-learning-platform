@@ -11466,6 +11466,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/email_schedule/manual_sends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm one send of an approved manual cohort email */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailManualSendRequest"];
+                };
+            };
+            responses: {
+                /** @description The same confirmation was already queued */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailManualSendResult"];
+                    };
+                };
+                /** @description The manual send is queued for the next eligible email tick */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailManualSendResult"];
+                    };
+                };
+                /** @description The selected school or role cannot access the action */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The approved schedule, signer assignments or activation changed, or the request id was used for another email */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Activation, signer, cutoff or approved copy prevents the send */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/email_schedule/pause": {
         parameters: {
             query?: never;
@@ -19462,6 +19549,8 @@ export interface components {
             state: "accepted" | "skipped" | "failed" | "uncertain" | "cancelled" | "expired";
         };
         CohortEmailTimeline: {
+            /** @description School admins only. Recent confirmed manual sends, newest first. */
+            manual_sends?: components["schemas"]["CohortEmailManualSend"][];
             /** Format: date-time */
             paused_at?: string | null;
             activation_version: number;
@@ -19580,6 +19669,13 @@ export interface components {
                 /** @enum {string} */
                 category?: "optional" | "required_logistics";
                 variants?: string[];
+                /** @description The approved sender role and its resolved signature. Name and title are null while the role is unresolved. */
+                signer?: {
+                    role_key: string;
+                    label: string | null;
+                    name: string | null;
+                    title: string | null;
+                } | null;
                 send_projections?: {
                     zone: string;
                     count: number;
@@ -19635,6 +19731,29 @@ export interface components {
                 approved_by_id: number | null;
                 active: boolean;
             } | null;
+        };
+        CohortEmailManualSend: {
+            id: number;
+            entry_key: string;
+            name: string | null;
+            /** @enum {string} */
+            state: "planned" | "active" | "review_required" | "completed" | "expired" | "cancelled";
+            /** Format: date-time */
+            confirmed_at: string;
+            /** @description Individually addressed deliveries planned so far. */
+            recipients: number;
+        };
+        CohortEmailManualSendRequest: {
+            entry_key: string;
+            /** @description Generated once per confirmation. Retrying with the same id reuses the queued send. */
+            client_request_id: string;
+            /** @description The approved schedule revision the admin reviewed. */
+            revision: number;
+            activation_version: number;
+        };
+        CohortEmailManualSendResult: {
+            manual_send: components["schemas"]["CohortEmailManualSend"];
+            replayed: boolean;
         };
         CohortEmailScheduleApproval: {
             draft_fingerprint: string;

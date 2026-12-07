@@ -32,7 +32,7 @@ module Api
           return if performed?
         end
 
-        with_learning_write_guard(@learning_write_enrollment) do
+        with_learning_write_guard(@learning_write_enrollment, prelock_completion_actors: []) do
           return unless scoped_recheck_content_block_write!(content_block, @learning_write_enrollment)
 
           if params.key?(:video_source) && params[:status].to_s == "completed"
@@ -59,7 +59,7 @@ module Api
           progress.status = params[:status]
 
           if progress.save
-            CourseCompletion.evaluate!(@learning_write_enrollment) if progress.completed?
+            CourseCompletion.evaluate!(@learning_write_enrollment, locked: true) if progress.completed?
             if previous_status != progress.status && (progress.completed? || previous_status == "completed")
               ActivityEvent.record!(
                 event_type: progress.completed? ? "checkpoint_completed" : "checkpoint_reopened",

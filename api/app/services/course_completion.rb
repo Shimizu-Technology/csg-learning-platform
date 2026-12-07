@@ -5,9 +5,9 @@ class CourseCompletion
     (features || FeatureSwitches.for(cohort: enrollment.cohort))["certificates"] == true
   end
 
-  # `locked: true` is for a caller that already holds this enrollment's row lock in the current
-  # transaction (batch grading takes FOR NO KEY UPDATE, which excludes every other writer here).
-  # Re-locking FOR UPDATE would upgrade that lock after the caller's later locks are held.
+  # `locked: true` is for a caller that already holds the locks with_completion_locks takes, in that
+  # order, in the current transaction (batch grading, or a guarded learning write with
+  # prelock_completion_actors). Locking here after the caller's Enrollment lock would invert the order.
   def self.evaluate!(enrollment, actor: nil, locked: false)
     return unless enrollment && enabled?(enrollment)
 
@@ -19,11 +19,11 @@ class CourseCompletion
       # Only an explicit staff action can replace a revoked certificate.
       issue!(enrollment, actor: actor) unless enrollment.certificates.exists?
     end
-    locked ? evaluate.call : enrollment.with_lock { evaluate.call }
+    locked ? evaluate.call : with_completion_locks(enrollment, actor: actor) { evaluate.call }
   end
 
   def self.reissue!(enrollment, actor:, reason:)
-    enrollment.with_lock do
+    with_completion_locks(enrollment, actor: actor) do
       active = enrollment.certificates.active.first
       unless active || enabled?(enrollment)
         raise Unavailable, "Certificates are disabled for this course"
@@ -40,8 +40,10 @@ class CourseCompletion
     end
   end
 
+  # Revocation records no trigger, so it needs no Cohort lock. A revoked certificate's
+  # cohort email trigger stays, and fails eligibility (CohortEmails::CertificateOccasion).
   def self.revoke!(enrollment, actor:, reason:)
-    enrollment.with_lock do
+    with_completion_locks(enrollment, actor: actor, cohort: false) do
       active = enrollment.certificates.active.first
       raise Unavailable, "There is no active certificate to revoke" unless active
 
@@ -83,6 +85,24 @@ class CourseCompletion
     }
   end
 
+  # Canonical order for certificate writes: the learner and actor Users FOR SHARE (a certificate
+  # references its actor and a cohort email trigger its learner), the Cohort FOR SHARE, then the
+  # Enrollment FOR NO KEY UPDATE. A deletion that locks either User first can never wait on us
+  # while we wait on that User's key.
+  def self.with_completion_locks(enrollment, actor:, cohort: true)
+    Enrollment.transaction do
+      user_id, cohort_id = enrollment.user_id, enrollment.cohort_id
+      User.where(id: [ user_id, actor&.id ].compact.uniq).order(:id).lock("FOR SHARE").load
+      Cohort.where(id: cohort_id).lock("FOR SHARE").load if cohort
+      enrollment.lock!("FOR NO KEY UPDATE")
+      unless enrollment.user_id == user_id && enrollment.cohort_id == cohort_id
+        raise Unavailable, "This enrollment changed. Reload and try again."
+      end
+
+      yield
+    end
+  end
+
   def self.mark_completed!(enrollment)
     enrollment.update!(completed_at: Time.current) unless enrollment.completed_at
   end
@@ -94,7 +114,7 @@ class CourseCompletion
     # Never copy an address into a public snapshot.
     name = "Learner" if name.blank? || name.include?("@")
     school = School.find_by(id: enrollment.school_id) if SchoolContext.enabled? && enrollment.school_id
-    enrollment.certificates.create!(
+    certificate = enrollment.certificates.create!(
       code: Certificate.generate_code,
       holder_name: name.first(120),
       course_title: cohort.public_title.presence || cohort.curriculum.name,
@@ -104,7 +124,16 @@ class CourseCompletion
       issued_by: actor,
       issuance_reason: reason
     )
+    record_certificate_trigger!(enrollment, certificate, cohort)
+    certificate
   end
 
-  private_class_method :mark_completed!, :issue!
+  # Inside the caller's transaction and locks. A school with cohort email off writes nothing.
+  def self.record_certificate_trigger!(enrollment, certificate, cohort)
+    return unless CohortEmails::TriggerRecorder.capture_enabled?(cohort.school_id)
+
+    CohortEmails::TriggerRecorder.record_certificate_issued!(certificate:, enrollment:, cohort:, user: enrollment.user)
+  end
+
+  private_class_method :with_completion_locks, :mark_completed!, :issue!, :record_certificate_trigger!
 end

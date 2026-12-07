@@ -63,8 +63,7 @@ module CohortEmails
     private
 
     def occurrence_scope
-      scope = CohortEmailOccurrence.where(school_id: @cohort.school_id, cohort_id: @cohort.id,
-        source_kind: %w[fixed_schedule event_trigger])
+      scope = DueWorkSelector.scheduled_occurrences(CohortEmailOccurrence.where(school_id: @cohort.school_id, cohort_id: @cohort.id))
       deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, scrubbed: false)
       pending = deliveries.where(state: PENDING_DELIVERIES)
       scope.where(state: OPEN_OCCURRENCES + %w[cancelled])
@@ -90,6 +89,7 @@ module CohortEmails
       if occurrence.state == "expired"
         return plan.merge(state: "expired", reason: "cutoff_expired")
       end
+      return reconcile_manual(plan) if occurrence.source_kind == "manual"
       if entry.nil? || entry.fetch("template_key") != occurrence.template_key || entry.dig("rules", "trigger", "kind") == "manual"
         return stop_occurrence(plan, "cancelled", "schedule_entry_removed")
       end
@@ -129,6 +129,20 @@ module CohortEmails
       resolve_review(occurrence:, code: "reapproved")
 
       plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: timing_changed || reopening, future:, window:)
+    end
+
+    # A confirmed manual send keeps the copy that was confirmed. An unchanged
+    # entry carries it to the new revision. Any other change stops unsent mail,
+    # and the admin confirms the newly approved version again if needed.
+    def reconcile_manual(plan)
+      occurrence, prior, entry = plan.values_at(:occurrence, :prior, :entry)
+      if occurrence.state == "cancelled" || entry.nil? || entry.fetch("template_key") != occurrence.template_key ||
+          entry.dig("rules", "trigger", "kind") != "manual" || entry["review_required"] || !unchanged_copy?(prior, entry)
+        return stop_occurrence(plan, "cancelled", "schedule_entry_removed")
+      end
+
+      occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
+      nil
     end
 
     def stop_occurrence(plan, state, reason)

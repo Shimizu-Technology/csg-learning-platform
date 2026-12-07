@@ -23,7 +23,7 @@ class GithubSubmittedRevisionSync
       [ file, block ]
     end
     synced = 0
-    enrollment.with_learning_write_guard(request_started_at: request_started_at) do
+    enrollment.with_learning_write_guard(request_started_at: request_started_at, prelock_completion_actors: []) do
       # The same enrollment lock protects grade, manual create and curriculum
       # copy. Recheck the gate/access/window after provider I/O before writing.
       enrollment.association(:learner_extensions).reset
@@ -113,7 +113,7 @@ class GithubSubmittedRevisionSync
           synced += 1
         end
       end
-      CourseCompletion.evaluate!(enrollment) if synced.positive? && features["certificates"] == true
+      CourseCompletion.evaluate!(enrollment, locked: true) if synced.positive? && features["certificates"] == true
     end
     { synced: synced, errors: errors }
   end

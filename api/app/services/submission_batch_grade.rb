@@ -10,9 +10,12 @@
 # Lock order is the canonical one (Curriculum.lock_for_content!), taken for the
 # whole batch in ascending id order at each level:
 #   1. curricula FOR SHARE (a scale change waits, or this reads the new scale),
-#   2. enrollments FOR NO KEY UPDATE (the learning write guard),
-#   3. content_blocks FOR SHARE (authoring edits wait, or this sees the new version/rubric),
-#   4. submissions FOR NO KEY UPDATE.
+#   2. users FOR SHARE: the learners and the viewer (a certificate references the
+#      viewer, and its cohort email trigger the learner),
+#   3. cohorts FOR SHARE (a certificate trigger's cohort),
+#   4. enrollments FOR NO KEY UPDATE (the learning write guard),
+#   5. content_blocks FOR SHARE (authoring edits wait, or this sees the new version/rubric),
+#   6. submissions FOR NO KEY UPDATE.
 # Every item is then checked under those locks. An item that fails a check is
 # skipped with a reason; the others are graded. Notifications and post-commit
 # work run after the transaction commits.
@@ -108,6 +111,10 @@ class SubmissionBatchGrade
       Submission.transaction do
         scales = curriculum_scope.where(id: candidates.values.map { |row| row[:curriculum_id] }.uniq.sort).order(:id)
           .lock("FOR SHARE").pluck(:id, :grading_scale).to_h
+        @locked_user_ids = User.where(id: (candidates.values.map { |row| row[:user_id] } << @viewer.id).uniq)
+          .order(:id).lock("FOR SHARE").pluck(:id).to_set
+        @locked_cohort_ids = Cohort.where(id: candidates.values.map { |row| row[:cohort_id] }.uniq)
+          .order(:id).lock("FOR SHARE").pluck(:id).to_set
         enrollments = enrollment_scope.includes(:cohort).where(id: candidates.values.map { |row| row[:enrollment_id] }.uniq.sort)
           .order(:id).lock("FOR NO KEY UPDATE").index_by(&:id)
         # Lock only the current content blocks of scoped candidates (never client-supplied ids)
@@ -140,7 +147,7 @@ class SubmissionBatchGrade
         end
 
         # Once per learner, after all of their grades: the same check a single grade runs. The
-        # enrollment is already locked above, so certificates never upgrade that lock now.
+        # users, cohorts and enrollment are already locked above, so certificates take no new lock.
         writers.map { |writer| writer.submission.enrollment }.uniq(&:id).sort_by(&:id).each do |enrollment|
           CourseCompletion.evaluate!(enrollment, actor: @viewer, locked: true)
         end
@@ -187,10 +194,11 @@ class SubmissionBatchGrade
     rows = submission_scope.joins(:enrollment, content_block: { lesson: :curriculum_module })
       .where(id: by_id.keys)
     rows = rows.where(enrollment_id: enrollment_scope.select(:id), content_block_id: content_block_scope.select(:id)) if @scoped
-    rows = rows.pluck("submissions.id", "submissions.enrollment_id", "enrollments.cohort_id", "modules.curriculum_id", "submissions.content_block_id")
-    candidates = rows.select { |_, _, cohort_id, _, _| @scope.visible?(cohort_id) }.to_h do |id, enrollment_id, _, curriculum_id, current_block_id|
+    rows = rows.pluck("submissions.id", "submissions.enrollment_id", "enrollments.cohort_id", "modules.curriculum_id", "submissions.content_block_id",
+      "enrollments.user_id")
+    candidates = rows.select { |_, _, cohort_id, _, _, _| @scope.visible?(cohort_id) }.to_h do |id, enrollment_id, cohort_id, curriculum_id, current_block_id, user_id|
       item = by_id.fetch(id)
-      [ id, { enrollment_id: enrollment_id, curriculum_id: curriculum_id, current_content_block_id: current_block_id,
+      [ id, { enrollment_id: enrollment_id, cohort_id: cohort_id, user_id: user_id, curriculum_id: curriculum_id, current_content_block_id: current_block_id,
               base_updated_at: item.base_updated_at, content_block_id: item.content_block_id,
               content_block_updated_at: item.content_block_updated_at } ]
     end
@@ -202,6 +210,9 @@ class SubmissionBatchGrade
     enrollment = enrollments[submission.enrollment_id]
     return "not_found" unless enrollment && submission.enrollment_id == candidate[:enrollment_id] && @scope.visible?(enrollment.cohort_id)
     return "not_found" if @scoped && (submission.user_id != enrollment.user_id || submission.curriculum_id != enrollment.curriculum_id)
+
+    # Moved since it was read: its learner or cohort was not locked before the enrollment.
+    return "stale" unless @locked_user_ids.include?(enrollment.user_id) && @locked_cohort_ids.include?(enrollment.cohort_id)
 
     stale = enrollment.stale_learning_write(request_started_at: @request_started_at)
     return stale.code == "content_moved" ? "content_moved" : "learning_state_reset" if stale

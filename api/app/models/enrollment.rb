@@ -297,12 +297,23 @@ class Enrollment < ApplicationRecord
     learning_state_reset_at&.iso8601(6)
   end
 
-  def with_learning_write_guard(request_started_at:)
-    with_lock do
-      stale = stale_learning_write(request_started_at: request_started_at)
-      raise stale if stale
+  # A write that can complete the course passes prelock_completion_actors (the
+  # grader's id, or [] for the learner's own work). A certificate it issues
+  # references those Users and its trigger the Cohort, so they are locked
+  # FOR SHARE first, in canonical order (Users, Cohort, then this row), and
+  # CourseCompletion.evaluate! runs with locked: true.
+  def with_learning_write_guard(request_started_at:, prelock_completion_actors: nil)
+    self.class.transaction do
+      unless prelock_completion_actors.nil?
+        User.where(id: [ user_id, *prelock_completion_actors ].compact.uniq).order(:id).lock("FOR SHARE").load # L4
+        Cohort.where(id: cohort_id).lock("FOR SHARE").load # L6
+      end
+      with_lock do
+        stale = stale_learning_write(request_started_at: request_started_at)
+        raise stale if stale
 
-      yield
+        yield
+      end
     end
   end
 
