@@ -99,11 +99,12 @@ export function useContentBlockController({ block, cohortId, isStaff, requiresGi
   const workLocked = readOnly || submissionsLocked && (isWorkBlock || (block.block_type === 'checkpoint' && !knowledgeCheck))
   const lessonReturnUrl = lessonReturn?.url
   const lessonReturnLabel = lessonReturn?.label
+  const lessonReturnHintHelper = lessonReturn?.hintHelper
   // "Paste it here" only when this learner has an open text box to paste into.
   const starterHint = usesTextSubmission && canEditSubmission && !isStaff && !workLocked ? 'submit' : 'practice'
   const starterLinks = useMemo<StarterLinkContext | undefined>(
-    () => (lessonReturnUrl ? { lessonReturn: { url: lessonReturnUrl, label: lessonReturnLabel }, hint: starterHint, newTab: starterOpensNewTab } : undefined),
-    [lessonReturnUrl, lessonReturnLabel, starterHint, starterOpensNewTab],
+    () => (lessonReturnUrl ? { lessonReturn: { url: lessonReturnUrl, label: lessonReturnLabel, hintHelper: lessonReturnHintHelper }, hint: starterHint, newTab: starterOpensNewTab } : undefined),
+    [lessonReturnUrl, lessonReturnLabel, lessonReturnHintHelper, starterHint, starterOpensNewTab],
   )
   const latestStatus = v2 && !pendingSavedAttempt ? ({ submitted: 'awaiting_review', redo_requested: 'redo', complete: 'done' } as const)[block.learner_state as 'submitted' | 'redo_requested' | 'complete'] : submissionStatus(latestSubmission)
   const editAnswer = !v2 || !latestSubmission || hasRedoRequest || revisionOpen || hasEditedSubmissionDraft

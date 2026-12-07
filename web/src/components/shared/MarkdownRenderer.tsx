@@ -70,6 +70,7 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
   const sameTab = useStarterLinkSameTab() && !starterLinks?.newTab
   const lessonReturnUrl = starterLinks?.lessonReturn.url
   const lessonReturnLabel = starterLinks?.lessonReturn.label
+  const lessonReturnHintHelper = starterLinks?.lessonReturn.hintHelper
   const starterHint = starterLinks?.hint
   const prepared = useMemo(() => prepareLessonHtml(html), [html])
   // React 19 rewrites innerHTML whenever this prop object changes. Keep it stable so
@@ -78,7 +79,7 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
   const sanitizedHtml = useMemo(
     () => ({ __html: prepared.html }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the starter values reset the DOM on purpose
-    [prepared, lessonReturnUrl, lessonReturnLabel, starterHint, sameTab],
+    [prepared, lessonReturnUrl, lessonReturnLabel, lessonReturnHintHelper, starterHint, sameTab],
   )
   const [videoSlots, setVideoSlots] = useState<Array<{ element: Element; id: string }>>([])
   const renderPlacement = useContext(LessonVideoPlacementContext)
@@ -111,7 +112,7 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
     links.forEach((link) => {
       const href = link.getAttribute('href')
       if (starterHint && lessonReturnUrl && isHafaStarterLink(href)) {
-        decorateStarterLink(link as HTMLAnchorElement, href, { lessonReturn: { url: lessonReturnUrl, label: lessonReturnLabel }, hint: starterHint }, sameTab)
+        decorateStarterLink(link as HTMLAnchorElement, href, { lessonReturn: { url: lessonReturnUrl, label: lessonReturnLabel, hintHelper: lessonReturnHintHelper }, hint: starterHint }, sameTab)
         return
       }
       if (href?.startsWith('http')) {
@@ -119,7 +120,7 @@ function HtmlContentRenderer({ html, starterLinks }: { html: string; starterLink
         link.setAttribute('rel', 'noopener noreferrer')
       }
     })
-  }, [hasPlacements, sanitizedHtml, lessonReturnUrl, lessonReturnLabel, starterHint, sameTab])
+  }, [hasPlacements, sanitizedHtml, lessonReturnUrl, lessonReturnLabel, lessonReturnHintHelper, starterHint, sameTab])
 
   return (
     <div className="exercise-content">

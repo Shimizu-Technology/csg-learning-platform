@@ -136,6 +136,28 @@ describe('Hafa Code starter links in lesson content', () => {
   })
 })
 
+describe('the hint helper flag on starter links', () => {
+  const AVAILABLE: StarterLinkContext = { ...CONTEXT, lessonReturn: { ...CONTEXT.lessonReturn, hintHelper: true } }
+
+  it('adds helper=1 to a markdown starter link when the helper is available', async () => {
+    mockTouch(false)
+    const container = await render(`[Open starter in Hafa Code](${STARTER})`, AVAILABLE)
+    expect(hashParams(container.querySelector('a')!.getAttribute('href')).get('helper')).toBe('1')
+  })
+
+  it('adds and removes it on rich-text starter links as availability changes', async () => {
+    mockTouch(false)
+    const html = `<p><a href="${STARTER.replace(/&/g, '&amp;')}">Open starter in Hafa Code</a></p>`
+    const container = await render(html, AVAILABLE)
+    expect(hashParams(container.querySelector('a')!.getAttribute('href')).get('helper')).toBe('1')
+    await act(async () => { root!.render(<MarkdownRenderer content={html} starterLinks={CONTEXT} />) })
+    const link = container.querySelector('a')!
+    expect(hashParams(link.getAttribute('href')).has('helper')).toBe(false)
+    expect(link.getAttribute('href')!.match(/return=/g)).toHaveLength(1)
+    expect(container.querySelectorAll('.hafa-starter-hint')).toHaveLength(1)
+  })
+})
+
 describe('written text (updates, feedback, help replies)', () => {
   async function renderWritten(content: string) {
     const container = document.createElement('div')
