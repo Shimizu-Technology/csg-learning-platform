@@ -5,10 +5,29 @@ class CourseCompletion
     (features || FeatureSwitches.for(cohort: enrollment.cohort))["certificates"] == true
   end
 
-  # `locked: true` is for a caller that already holds the locks with_completion_locks takes, in that
-  # order, in the current transaction (batch grading, or a guarded learning write with
-  # prelock_completion_actors). Locking here after the caller's Enrollment lock would invert the order.
-  def self.evaluate!(enrollment, actor: nil, locked: false)
+  # Whether issuing a certificate for this enrollment would record a cohort email trigger: the
+  # school captures triggers and the cohort issues certificates. Learner writes prelock only then.
+  # Certificates need the cohort's own opt-in, read first from the loaded cohort, so a cohort
+  # without certificates costs no query. Otherwise this reads the school's request-cached
+  # settings. Recording rechecks the switch uncached under the locks.
+  def self.certificate_trigger_possible?(enrollment)
+    return false unless SchoolContext.enabled? && enrollment.school_id
+    return false unless enrollment.cohort&.settings&.dig("features", "certificates") == true
+
+    if SchoolContext.current&.school_id == enrollment.school_id
+      features = FeatureSwitches.for(cohort: enrollment.cohort)
+      features[CohortEmails::Gate::SWITCH] == true && features["certificates"] == true
+    else
+      CohortEmails::TriggerRecorder.capture_enabled?(enrollment.school_id) && enabled?(enrollment)
+    end
+  end
+
+  # `locked: true` is for a caller that already holds this enrollment's row lock in the current
+  # transaction; locking here after it would invert the order. `prelocked:` says whether that
+  # caller also took the User and Cohort locks with_completion_locks takes, first and in that
+  # order (batch grading, or a guarded learning write that was prelocked). Only then is a
+  # certificate trigger recorded. Without a prelock, issuance is unchanged and records no trigger.
+  def self.evaluate!(enrollment, actor: nil, locked: false, prelocked: false)
     return unless enrollment && enabled?(enrollment)
 
     evaluate = lambda do
@@ -17,7 +36,7 @@ class CourseCompletion
 
       mark_completed!(enrollment)
       # Only an explicit staff action can replace a revoked certificate.
-      issue!(enrollment, actor: actor) unless enrollment.certificates.exists?
+      issue!(enrollment, actor: actor, record_trigger: !locked || prelocked) unless enrollment.certificates.exists?
     end
     locked ? evaluate.call : with_completion_locks(enrollment, actor: actor) { evaluate.call }
   end
@@ -36,7 +55,8 @@ class CourseCompletion
         mark_completed!(enrollment)
       end
       active&.update!(revoked_at: Time.current, revoked_by: actor, revocation_reason: reason)
-      issue!(enrollment, actor: actor, reason: reason, holder_name: active&.holder_name || enrollment.certificates.order(id: :desc).first&.holder_name)
+      issue!(enrollment, actor: actor, reason: reason, holder_name: active&.holder_name || enrollment.certificates.order(id: :desc).first&.holder_name,
+        record_trigger: true)
     end
   end
 
@@ -107,7 +127,7 @@ class CourseCompletion
     enrollment.update!(completed_at: Time.current) unless enrollment.completed_at
   end
 
-  def self.issue!(enrollment, actor:, reason: nil, holder_name: nil)
+  def self.issue!(enrollment, actor:, record_trigger:, reason: nil, holder_name: nil)
     cohort = enrollment.cohort
     name = Certificate.normalize_value_for(:holder_name, holder_name || enrollment.user.full_name)
     # Legacy accounts can lack a name or use an email in their name fields.
@@ -124,7 +144,7 @@ class CourseCompletion
       issued_by: actor,
       issuance_reason: reason
     )
-    record_certificate_trigger!(enrollment, certificate, cohort)
+    record_certificate_trigger!(enrollment, certificate, cohort) if record_trigger
     certificate
   end
 

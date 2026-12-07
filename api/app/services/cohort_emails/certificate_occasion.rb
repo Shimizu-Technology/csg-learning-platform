@@ -18,11 +18,14 @@ module CohortEmails
       @certificate = find_certificate
     end
 
+    # Reads revocation, replacement and enrollment state afresh on every call.
     def eligible?
       found = certificate
-      return false unless found && found.revoked_at.nil?
+      return false unless found && Certificate.active.exists?(id: found.id)
 
-      enrollment = found.enrollment
+      enrollment = Enrollment.find_by(id: found.enrollment_id)
+      return false unless enrollment
+
       !enrollment.dropped? && !enrollment.paused? && Cohort.where(id: enrollment.cohort_id).where.not(status: :archived).exists? &&
         User.not_archived.exists?(id: enrollment.user_id) &&
         !DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: enrollment.user_id)

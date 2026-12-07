@@ -126,9 +126,8 @@ class GithubSubmittedRevisionsTest < ActionDispatch::IntegrationTest
     assert_empty @fake.calls
     # Measured against origin/main 98ad065f with the same existing progress row:
     # 21 logical queries before and after this slice, including cache hits
-    # (+1 school_settings read from CourseCompletion.evaluate! on main), plus
-    # the learner User and Cohort FOR SHARE completion prelocks.
-    assert_equal 23, queries.size
+    # (+1 school_settings read from CourseCompletion.evaluate! on main).
+    assert_equal 21, queries.size
     refute queries.any? { |sql| sql.match?(/github_repository_bindings|github_app_installations|github_revision/) }
     as_app_user(@instructor) do
       get "/api/v1/submissions/#{legacy.id}", headers: app_headers

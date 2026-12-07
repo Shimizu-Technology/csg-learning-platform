@@ -297,23 +297,34 @@ class Enrollment < ApplicationRecord
     learning_state_reset_at&.iso8601(6)
   end
 
-  # A write that can complete the course passes prelock_completion_actors (the
-  # grader's id, or [] for the learner's own work). A certificate it issues
-  # references those Users and its trigger the Cohort, so they are locked
-  # FOR SHARE first, in canonical order (Users, Cohort, then this row), and
-  # CourseCompletion.evaluate! runs with locked: true.
+  # A write that can complete the course passes prelock_completion_actors: the
+  # grader's id, or [] for the learner's own work. The block receives whether
+  # the Users (learner and actors) and the Cohort were locked FOR SHARE first,
+  # in canonical order before this row; pass it to CourseCompletion.evaluate!
+  # as prelocked:, which records a certificate trigger only after that prelock.
+  # A grader is always prelocked (a certificate references them). The learner's
+  # own work is prelocked only when its school captures cohort email triggers
+  # and the cohort issues certificates, so other schools' frequent learner
+  # writes (such as video progress) take no new locks.
+  #
+  # Both are FOR SHARE, not FOR KEY SHARE: a deletion request locks the user
+  # FOR NO KEY UPDATE (DataDeletionRequest#apply_calendar_revocation), which
+  # KEY SHARE would not wait for, and the trigger's capture_seq must be taken
+  # inside the cohort approval fence (ScheduleApprover's FOR NO KEY UPDATE), as
+  # in with_first_open_locks.
   def with_learning_write_guard(request_started_at:, prelock_completion_actors: nil)
+    prelock = !prelock_completion_actors.nil? &&
+      (prelock_completion_actors.any? || CourseCompletion.certificate_trigger_possible?(self))
     self.class.transaction do
-      unless prelock_completion_actors.nil?
+      if prelock
         User.where(id: [ user_id, *prelock_completion_actors ].compact.uniq).order(:id).lock("FOR SHARE").load # L4
         Cohort.where(id: cohort_id).lock("FOR SHARE").load # L6
       end
-      with_lock do
-        stale = stale_learning_write(request_started_at: request_started_at)
-        raise stale if stale
+      lock! # L6b, in this same transaction so a block's ActiveRecord::Rollback rolls back everything
+      stale = stale_learning_write(request_started_at: request_started_at)
+      raise stale if stale
 
-        yield
-      end
+      yield prelock
     end
   end
 

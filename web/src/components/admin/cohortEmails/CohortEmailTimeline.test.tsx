@@ -406,3 +406,74 @@ it('hides manual send controls from read-only staff and for an entry changed sin
   await mount(true, 1)
   expect(buttonContaining('Review and send')).toBeUndefined()
 })
+
+const twoManual: Timeline = {
+  ...manualTimeline,
+  entries: [
+    manualTimeline.entries[0],
+    { ...manualTimeline.entries[0], key: 'reminder', template: { id: 22, name: 'Project reminder', version: 1 } },
+  ],
+}
+
+function reviewButtons() {
+  return Array.from(host.querySelectorAll('button')).filter((control) => control.textContent?.trim() === 'Review and send')
+}
+
+it('keeps an unresolved request id per entry, so retrying one after confirming another reuses it', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: twoManual, error: null })
+  const queued = (entry_key: string, id: number) => ({ data: { manual_send: { id, entry_key, name: entry_key, state: 'active' as const,
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: false }, error: null })
+  const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
+    .mockResolvedValueOnce({ data: null, error: 'The server did not respond.', status: 503 })
+    .mockResolvedValueOnce(queued('reminder', 2))
+    .mockResolvedValueOnce(queued('blockers', 1))
+  await mount()
+  await act(async () => reviewButtons()[0].click())
+  await click('Confirm send')
+  await click('Cancel')
+  await act(async () => reviewButtons()[1].click())
+  await click('Confirm send')
+  await act(async () => reviewButtons()[0].click())
+  await click('Confirm send')
+  const [blockersFirst, reminder, blockersRetry] = confirm.mock.calls.map(([, data]) => data)
+  expect(blockersFirst.entry_key).toBe('blockers')
+  expect(reminder.entry_key).toBe('reminder')
+  expect(reminder.client_request_id).not.toBe(blockersFirst.client_request_id)
+  expect(blockersRetry.client_request_id).toBe(blockersFirst.client_request_id)
+})
+
+it('keeps the request id across a changed schedule so a lost confirmation replays after review', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: manualTimeline, error: null })
+  const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
+    .mockResolvedValueOnce({ data: null, error: 'The approved schedule changed.', status: 409, errorCode: 'draft_changed' })
+    .mockResolvedValueOnce({ data: { manual_send: { id: 93, entry_key: 'blockers', name: 'Blockers follow-up', state: 'cancelled',
+      confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: true }, error: null })
+  await mount()
+  await act(async () => buttonContaining('Review and send')!.click())
+  await click('Confirm send')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('The approved schedule changed.')
+  await click('Review latest timeline')
+  await act(async () => buttonContaining('Review and send')!.click())
+  await click('Confirm send')
+  const [first, second] = confirm.mock.calls.map(([, data]) => data)
+  expect(second.client_request_id).toBe(first.client_request_id)
+  expect(host.textContent).toContain('was already confirmed, and that send was stopped.')
+  expect(host.textContent).not.toContain('was already queued')
+  expect(host.textContent).toContain('Stopped')
+})
+
+it('keeps a confirmed send when an older timeline load finishes afterwards', async () => {
+  let finishStale: (value: Awaited<ReturnType<typeof api.getCohortEmailTimeline>>) => void = () => {}
+  vi.spyOn(api, 'getCohortEmailTimeline')
+    .mockResolvedValueOnce({ data: manualTimeline, error: null })
+    .mockImplementationOnce(() => new Promise((resolve) => { finishStale = resolve }))
+  vi.spyOn(api, 'confirmCohortEmailManualSend').mockResolvedValue({ data: { manual_send: { id: 94, entry_key: 'blockers',
+    name: 'Blockers follow-up', state: 'active', confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: false }, error: null })
+  await mount()
+  await mount(true, 1)
+  await act(async () => buttonContaining('Review and send')!.click())
+  await click('Confirm send')
+  expect(host.textContent).toContain('Addressed at the next email run')
+  await act(async () => finishStale({ data: manualTimeline, error: null }))
+  expect(host.textContent).toContain('Addressed at the next email run')
+})

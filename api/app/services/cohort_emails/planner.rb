@@ -101,7 +101,8 @@ module CohortEmails
 
         @activation = setting.cohort_email_activation_version
         fixed_count = revisions.includes(:cohort).order(:cohort_id).limit(COHORTS).sum do |revision|
-          PlanningEntries.new(revision.cohort, revision, now: @now).fixed_work.first(ENTRIES).size
+          entries = PlanningEntries.new(revision.cohort, revision, now: @now)
+          entries.fixed_work.first(ENTRIES).size + entries.manual_work.limit(ENTRIES).count
         end
         min_created_at = base_completed_fixed_occurrences.minimum(:created_at)
         revisit_count = if min_created_at

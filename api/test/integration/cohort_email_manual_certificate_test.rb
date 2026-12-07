@@ -300,6 +300,247 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     assert_empty @sent_payloads
   end
 
+  # Measured on main (3b3e1e6a) with the same fixture, warm-up and capture (non-schema, non-cached statements).
+  MAIN_HEARTBEAT = 38
+  MAIN_HEARTBEAT_WITHOUT_CERTIFICATES = 26
+  MAIN_COMPLETION = 65
+  AUTH_USER_LOCK = 'SELECT "users".* FROM "users" WHERE "users"."id" = $1 LIMIT $2 FOR UPDATE'.freeze
+  GUARD_LOCK = 'SELECT "enrollments".* FROM "enrollments" WHERE "enrollments"."id" = $1 LIMIT $2 FOR UPDATE'.freeze
+  BLOCK_LOCKS = [
+    'SELECT "content_blocks".* FROM "content_blocks" WHERE "content_blocks"."id" = $1 LIMIT $2 FOR KEY SHARE',
+    'SELECT "content_blocks"."id" FROM "content_blocks" WHERE "content_blocks"."id" = $1 LIMIT $2 FOR KEY SHARE'
+  ].freeze
+  # Progress rechecks the block by id twice.
+  COMPLETION_BLOCK_LOCKS = [ BLOCK_LOCKS.last, BLOCK_LOCKS.last ].freeze
+  USER_PRELOCK = 'SELECT "users".* FROM "users" WHERE "users"."id" = $1 ORDER BY "users"."id" ASC FOR SHARE'.freeze
+  COHORT_PRELOCK = 'SELECT "cohorts".* FROM "cohorts" WHERE "cohorts"."id" = $1 FOR SHARE'.freeze
+
+  def test_r1_switch_off_learner_writes_add_no_locks_and_match_main_query_counts
+    @setting.update!(features: { "cohort_emails" => false, "certificates" => true })
+    manual, video = learner_blocks
+    warm, learner = learner_with_passing_project("warm"), learner_with_passing_project("measured")
+    heartbeat, completion, uncertified = travel_to(Time.utc(2027, 3, 16, 14)) do
+      heartbeat(warm, video, 10)
+      measured_heartbeat = capture_counted { heartbeat(learner, video, 20) }
+      complete(warm, manual)
+      measured_completion = capture_counted { complete(learner, manual) }
+      @cohort.update!(settings: {})
+      heartbeat(warm, video, 30)
+      [ measured_heartbeat, measured_completion, capture_counted { heartbeat(learner, video, 40) } ]
+    end
+
+    assert_equal 1, Certificate.where(enrollment_id: Enrollment.where(user: learner).select(:id)).count
+    assert_empty CohortEmailTriggerEvent.where(school_id: @school.id)
+    [ heartbeat, completion, uncertified ].each do |statements|
+      assert_empty statements.grep(/FROM "(users|cohorts)".*FOR (SHARE|KEY SHARE|NO KEY UPDATE)|advisory/i)
+      assert_empty statements.grep(EMAIL_WRITE)
+    end
+    assert_equal [ AUTH_USER_LOCK, GUARD_LOCK, *BLOCK_LOCKS ], locks(heartbeat), "Same locks as main"
+    assert_equal [ GUARD_LOCK, *COMPLETION_BLOCK_LOCKS ], locks(completion), "Main also re-locked the enrollment FOR UPDATE in evaluate!"
+    assert_equal MAIN_HEARTBEAT_WITHOUT_CERTIFICATES, uncertified.size, "A cohort without certificates runs exactly main's statements"
+    # One request-cached school_settings read decides whether a certificate cohort's write could record a trigger.
+    assert_equal MAIN_HEARTBEAT + 1, heartbeat.size
+    assert_equal 1, heartbeat.grep(/FROM "school_settings"/).size
+    # The same read is already part of main's completion. Gone: the second enrollment lock and two reloads it caused.
+    assert_equal MAIN_COMPLETION - 3, completion.size
+  end
+
+  def test_r1_switch_on_learner_prelock_locks_one_user_and_one_cohort_before_the_enrollment
+    manual, video = learner_blocks
+    warm, learner = learner_with_passing_project("warm"), learner_with_passing_project("measured")
+    heartbeat, completion = travel_to(Time.utc(2027, 3, 16, 14)) do
+      heartbeat(warm, video, 10)
+      measured_heartbeat = capture_counted { heartbeat(learner, video, 20) }
+      complete(warm, manual)
+      [ measured_heartbeat, capture_counted { complete(learner, manual) } ]
+    end
+
+    # L4 the learner's own users row, L6 that enrollment's cohort row, then L6b the enrollment.
+    assert_equal [ AUTH_USER_LOCK, USER_PRELOCK, COHORT_PRELOCK, GUARD_LOCK, *BLOCK_LOCKS ], locks(heartbeat)
+    assert_equal [ USER_PRELOCK, COHORT_PRELOCK, GUARD_LOCK, *COMPLETION_BLOCK_LOCKS ], locks(completion)
+    assert_equal [ MAIN_HEARTBEAT + 3, MAIN_COMPLETION + 5 ], [ heartbeat.size, completion.size ]
+    assert_equal 1, CohortEmailTriggerEvent.where(school_id: @school.id, recipient_user_id: learner.id, kind: "certificate_issued").count
+    assert_operator completion.index(USER_PRELOCK), :<, completion.index { |sql| sql.start_with?('INSERT INTO "certificates"') }
+  end
+
+  def test_r1_nested_rollback_in_learning_write_guard_rolls_back_the_whole_write
+    learner = person("rollback", :student)
+    enrollment = enroll(learner)
+    [ nil, [], [ @instructor.id ] ].each do |actors|
+      Enrollment.find(enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: actors) do
+        Enrollment.where(id: enrollment.id).update_all(completed_at: Time.current)
+        raise ActiveRecord::Rollback
+      end
+      assert_nil enrollment.reload.completed_at, "prelock_completion_actors: #{actors.inspect}"
+    end
+  end
+
+  def test_r1_retry_after_reapproval_replays_instead_of_double_send
+    enroll(person("learner", :student))
+    pin_entries("welcome" => dated_template, "blockers" => template("blockers", rules: { "trigger" => { "kind" => "manual" } }))
+    travel_to(Time.utc(2027, 3, 1, 12)) { approve_schedule }
+    lost = SecureRandom.uuid
+    travel_to(Time.utc(2027, 3, 16, 13, 30)) { confirm("blockers", lost) } # The response is lost.
+    assert_response :created
+
+    pin_entries("welcome" => dated_template(number: 2), "blockers" => CohortEmailTemplateVersion.find_by!(school: @school, template_key: "blockers"))
+    travel_to(Time.utc(2027, 3, 16, 13, 40)) do
+      approve_schedule
+      confirm("blockers", lost, revision: 1)
+      assert_response :ok
+      assert_equal true, payload.fetch("replayed")
+      assert_equal "active", payload.dig("manual_send", "state")
+      confirm("blockers", SecureRandom.uuid, revision: 1)
+      assert_response :conflict
+      assert_equal "draft_changed", payload.fetch("code")
+    end
+    assert_equal 1, CohortEmailOccurrence.where(school_id: @school.id, source_kind: "manual").count
+  end
+
+  def test_r1_concurrent_confirmations_reusing_one_request_id_make_one_occasion
+    enroll(person("learner", :student))
+    pin_entries("welcome" => dated_template, "blockers" => template("blockers", rules: { "trigger" => { "kind" => "manual" } }),
+      "other-manual" => template("other-manual", rules: { "trigger" => { "kind" => "manual" } }))
+    travel_to(Time.utc(2027, 3, 1, 12)) { approve_schedule }
+
+    shared = SecureRandom.uuid
+    statuses = travel_to(Time.utc(2027, 3, 16, 13, 45)) do
+      as_user(@admin) do |headers|
+        workers = []
+        Cohort.transaction do
+          Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
+          %w[blockers other-manual].each do |entry_key|
+            workers << in_thread { confirm_in_session(entry_key, shared, headers) }
+            wait_until_blocked_or_done(workers.last)
+          end
+          assert workers.all?(&:alive?), "Both confirmations wait: one on the cohort, one on the request id"
+        end
+        workers.map { |worker| Timeout.timeout(20) { worker.value } }
+      end
+    end
+    assert_equal [ 201, 409 ], statuses.map(&:first).sort
+    assert_equal "request_reused", statuses.find { |status, _| status == 409 }.last.fetch("code")
+    assert_equal 1, CohortEmailOccurrence.where(school_id: @school.id, occurrence_key: "manual:#{shared}").count
+  end
+
+  def test_r1_learner_certificate_completion_races_a_deletion_request_in_both_orders
+    %i[completion_first deletion_first].each do |order|
+      [ :request, :complete ].each do |transition|
+        learner = person("delete-#{order}-#{transition}", :student)
+        enrollment = enroll(learner)
+        passing_submission(enrollment)
+        if transition == :complete
+          request = DataDeletionRequest.create!(user: learner)
+          request.update!(status: :processing)
+        end
+        deletion = lambda do
+          if transition == :request
+            DataDeletionRequest.create!(user: learner)
+          else
+            DataDeletionRequest.find(request.id).update!(status: :completed, resolved_by: @admin, resolved_at: Time.current,
+              retention_note: "Synthetic deletion completed")
+          end
+        end
+        completion = lambda do
+          in_school(learner) do
+            Enrollment.find(enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do |prelocked|
+              assert prelocked
+              CourseCompletion.evaluate!(Enrollment.find(enrollment.id), locked: true, prelocked:)
+            end
+          end
+        end
+
+        worker = nil
+        first, second = order == :completion_first ? [ completion, deletion ] : [ deletion, completion ]
+        ApplicationRecord.transaction do
+          ApplicationRecord.connection.execute("SET LOCAL lock_timeout = '#{DELETION_SHAPED_TIMEOUT}'")
+          first.call
+          worker = in_thread { ApplicationRecord.transaction { second.call } }
+          wait_until_blocked_or_done(worker)
+          assert worker.alive?, "#{order}/#{transition}: the second writer waits on the learner's users row"
+        end
+        Timeout.timeout(20) { worker.value }
+
+        assert_equal 1, enrollment.certificates.count, "#{order}/#{transition}"
+        triggers = CohortEmailTriggerEvent.where(school_id: @school.id, recipient_user_id: learner.id)
+        # A completion committed before the learner asked to be deleted keeps its fact, which no longer
+        # qualifies. Once a deletion request exists (or completes), no fact is recorded.
+        expected = order == :completion_first && transition == :request ? 1 : 0
+        assert_equal expected, triggers.count, "#{order}/#{transition}"
+        triggers.each { |trigger| refute CohortEmails::CertificateOccasion.new(trigger).eligible? }
+      end
+    end
+  end
+
+  def test_r1_window_only_reapproval_rebinds_without_stranding_deliveries
+    learner = person("learner", :student)
+    enroll(learner)
+    pin_entries("welcome" => dated_template, "blockers" => template("blockers", rules: { "trigger" => { "kind" => "manual" } }))
+    travel_to(Time.utc(2027, 3, 1, 12)) { approve_schedule }
+    travel_to(Time.utc(2027, 3, 16, 13, 30)) { confirm("blockers", SecureRandom.uuid) }
+    plan_at(Time.utc(2027, 3, 16, 13, 35))
+    occurrence = CohortEmailOccurrence.where(school_id: @school.id, source_kind: "manual").sole
+    delivery = CohortEmailRecipientDelivery.where(occurrence_id: occurrence.id).sole
+    assert_equal Time.utc(2027, 3, 16, 14), delivery.next_eligible_at
+
+    @config.update!(send_window_override: DAILY_NINE.merge("start_minute" => 660, "end_minute" => 720))
+    travel_to(Time.utc(2027, 3, 16, 13, 45)) { approve_schedule }
+    entry = CohortEmailScheduleRevision.active.find_by!(cohort: @cohort).schedule_snapshot.fetch("entries").find { |item| item["sequence_entry_key"] == "blockers" }
+    assert_equal entry.fetch("material_digest"), occurrence.reload.message_snapshot.fetch("material_digest")
+    assert_equal [ "active", "planned", Time.utc(2027, 3, 16, 16) ], [ occurrence.state, delivery.reload.state, delivery.next_eligible_at ]
+
+    dispatch_at(Time.utc(2027, 3, 16, 16))
+    assert_equal [ learner.email ], @sent_payloads.map { |sent| sent.fetch("to") }
+    assert_equal "accepted", delivery.reload.state
+  end
+
+  test "a confirmed send held for review reopens on a reapproval that matches it and closes its attention items" do
+    enroll(person("learner", :student))
+    pin_entries("welcome" => dated_template, "blockers" => template("blockers", rules: { "trigger" => { "kind" => "manual" } }))
+    travel_to(Time.utc(2027, 3, 1, 12)) { approve_schedule }
+    travel_to(Time.utc(2027, 3, 16, 13, 30)) { confirm("blockers", SecureRandom.uuid) }
+    plan_at(Time.utc(2027, 3, 16, 13, 35))
+    occurrence = CohortEmailOccurrence.where(school_id: @school.id, source_kind: "manual").sole
+    delivery = CohortEmailRecipientDelivery.where(occurrence_id: occurrence.id).sole
+
+    travel_to(Time.utc(2027, 3, 16, 13, 40)) do
+      Cohort.transaction do
+        CohortEmails::CohortLifecycleHandler.new([ Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id) ]).review_schedule!
+      end
+    end
+    assert_equal [ "review_required", "review_required" ], [ occurrence.reload.state, delivery.reload.state ]
+    items = CohortEmailAttentionItem.open.where(school_id: @school.id, cohort_id: @cohort.id)
+    assert items.where(occurrence_id: occurrence.id).exists?
+
+    travel_to(Time.utc(2027, 3, 16, 13, 45)) { approve_schedule }
+    assert_equal [ "active", "planned", Time.utc(2027, 3, 16, 14) ], [ occurrence.reload.state, delivery.reload.state, delivery.next_eligible_at ]
+    assert_empty items.reload, items.pluck(:reason_code, :dedupe_key).inspect
+  end
+
+  test "the dry-run plan count includes confirmed manual work and writes nothing" do
+    enroll(person("learner", :student))
+    pin_entries("welcome" => dated_template, "blockers" => template("blockers", rules: { "trigger" => { "kind" => "manual" } }))
+    travel_to(Time.utc(2027, 3, 1, 12)) { approve_schedule }
+    travel_to(Time.utc(2027, 3, 16, 13, 30)) { confirm("blockers", SecureRandom.uuid) }
+    planner = CohortEmails::Planner.new(clock: -> { Time.utc(2027, 3, 16, 13, 35) })
+    count = nil
+    statements = capture_sql { count = planner.preview_count(school_id: @school.id) }
+    assert_equal 1, count
+    assert_empty statements.grep(/\A\s*(INSERT|UPDATE|DELETE)\b/i)
+    assert_equal 0, CohortEmailRecipientDelivery.where(school_id: @school.id).count
+  end
+
+  test "certificate eligibility reads revocation afresh on the same occasion" do
+    learner = person("same-instance", :student)
+    enrollment = enroll(learner)
+    passing_submission(enrollment)
+    in_school(@instructor) { CourseCompletion.evaluate!(Enrollment.find(enrollment.id), actor: @instructor) }
+    occasion = CohortEmails::CertificateOccasion.new(trigger_for(enrollment.certificates.sole))
+    assert occasion.eligible?
+    in_school(@instructor) { CourseCompletion.revoke!(Enrollment.find(enrollment.id), actor: User.find(@instructor.id), reason: "Synthetic") }
+    refute occasion.eligible?
+  end
+
   def test_r3_h1_legacy_batch_grade_reissue_guarded_completion_bulk_enroll_and_cohort_delete_locks
     # (a) Batch grading and reissue by a staff actor whose account deletion is completing. A deletion
     # locks the actor's User FOR UPDATE and then each affected Cohort. The certificate writers wait
@@ -339,20 +580,21 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     passing_submission(graded_enrollment)
     race_against_deletion(@instructor) do
       Enrollment.find(graded_enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago,
-        prelock_completion_actors: [ @instructor.id ]) do
-        CourseCompletion.evaluate!(Enrollment.find(graded_enrollment.id), actor: User.find(@instructor.id), locked: true)
+        prelock_completion_actors: [ @instructor.id ]) do |prelocked|
+        CourseCompletion.evaluate!(Enrollment.find(graded_enrollment.id), actor: User.find(@instructor.id), locked: true, prelocked:)
       end
     end
     own_learner = person("race-own", :student)
     own_enrollment = enroll(own_learner)
     passing_submission(own_enrollment)
     race_against_deletion(own_learner) do
-      Enrollment.find(own_enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do
-        CourseCompletion.evaluate!(Enrollment.find(own_enrollment.id), locked: true)
+      Enrollment.find(own_enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do |prelocked|
+        CourseCompletion.evaluate!(Enrollment.find(own_enrollment.id), locked: true, prelocked:)
       end
     end
     assert_equal 1, graded_enrollment.certificates.count
     assert_equal 1, own_enrollment.certificates.count
+    assert_equal 1, CohortEmailTriggerEvent.where(school_id: @school.id, recipient_user_id: [ graded_learner.id, own_learner.id ]).group(:recipient_user_id).count.values.uniq.sole
 
     approver_learner = person("race-approver", :student)
     approver_enrollment = enroll(approver_learner)
@@ -362,8 +604,8 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
       Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id) # A schedule approval or module access fence
       worker = in_thread do
         in_school(approver_learner) do
-          Enrollment.find(approver_enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do
-            CourseCompletion.evaluate!(Enrollment.find(approver_enrollment.id), locked: true)
+          Enrollment.find(approver_enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do |prelocked|
+            CourseCompletion.evaluate!(Enrollment.find(approver_enrollment.id), locked: true, prelocked:)
           end
         end
       end
@@ -509,6 +751,52 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
         activation_version: SchoolSetting.find_by!(school_id: school.id).cohort_email_activation_version
       }
     end
+  end
+
+  def learner_blocks
+    manual = @lesson.content_blocks.create!(title: "Confirm", block_type: :exercise, position: 1, submission_type: :manual_complete)
+    video = @lesson.content_blocks.create!(block_type: :video, position: 2, title: "Intro", video_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    [ manual, video ]
+  end
+
+  def learner_with_passing_project(suffix)
+    person(suffix, :student).tap { |learner| passing_submission(enroll(learner)) }
+  end
+
+  def heartbeat(user, video, seconds)
+    as_user(user) do |headers|
+      patch "/api/v1/content_blocks/#{video.id}/video_progress", headers:, as: :json,
+        params: { cohort_id: @cohort.id, last_position_seconds: seconds, total_watched_seconds: seconds, duration_seconds: 600 }
+    end
+    assert_response :success
+  end
+
+  def complete(user, manual)
+    as_user(user) do |headers|
+      patch "/api/v1/progress", params: { content_block_id: manual.id, cohort_id: @cohort.id, status: "completed" }, headers:, as: :json
+    end
+    assert_response :success
+  end
+
+  # What runs against the database: schema loads and query-cache hits are left out.
+  def capture_counted
+    statements = []
+    callback = lambda do |*, event|
+      statements << event.fetch(:sql).gsub(/\s+/, " ").strip unless event[:name] == "SCHEMA" || event[:cached]
+    end
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }
+    statements
+  end
+
+  def locks(statements) = statements.grep(/ FOR (UPDATE|NO KEY UPDATE|SHARE|KEY SHARE)\z|advisory/i)
+
+  def confirm_in_session(entry_key, request_id, headers)
+    session = open_session
+    revision = CohortEmailScheduleRevision.active.find_by(cohort: @cohort).revision
+    session.post "/api/v1/cohorts/#{@cohort.id}/email_schedule/manual_sends", headers:, as: :json, params: {
+      entry_key:, client_request_id: request_id, revision:, activation_version: @setting.reload.cohort_email_activation_version
+    }
+    [ session.response.status, session.response.parsed_body ]
   end
 
   def batch_grade(submission)

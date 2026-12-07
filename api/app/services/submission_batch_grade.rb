@@ -149,7 +149,7 @@ class SubmissionBatchGrade
         # Once per learner, after all of their grades: the same check a single grade runs. The
         # users, cohorts and enrollment are already locked above, so certificates take no new lock.
         writers.map { |writer| writer.submission.enrollment }.uniq(&:id).sort_by(&:id).each do |enrollment|
-          CourseCompletion.evaluate!(enrollment, actor: @viewer, locked: true)
+          CourseCompletion.evaluate!(enrollment, actor: @viewer, locked: true, prelocked: true)
         end
       end
     end

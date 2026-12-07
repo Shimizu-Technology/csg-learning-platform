@@ -119,6 +119,26 @@ function manualSendLabel(send: ManualSend) {
   }
 }
 
+// What a confirmation produced. A replay reports the existing send's current state.
+function manualSendNotice(name: string | undefined, send: ManualSend, replayed: boolean) {
+  const email = name ?? 'This email'
+  if (!replayed) return `${email} queued. Each eligible person gets their own email at the next email run in the send window.`
+  switch (send.state) {
+    case 'planned':
+    case 'active': return `${email} was already queued. No second send was created.`
+    case 'completed': return `${email} was already confirmed and sent. No second send was created.`
+    case 'review_required': return `${email} was already confirmed and needs review before it sends. No second send was created.`
+    case 'expired': return `${email} was already confirmed, and its send time has passed. No second send was created.`
+    case 'cancelled': return `${email} was already confirmed, and that send was stopped. Confirm again to send the approved version.`
+  }
+}
+
+// The server refused this request id for good, so the next confirmation needs a new one.
+function definitelyRefused(status: number | undefined, code: string | undefined) {
+  if (!status || status >= 500) return false
+  return status !== 409 || code === 'request_reused'
+}
+
 function windowLabel(window: Timeline['send_window']) {
   const { weekdays, start_minute, end_minute } = window
   if (!weekdays || start_minute == null || end_minute == null) return 'Any day or time, subject to quiet hours'
@@ -201,7 +221,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
   const [acknowledged, setAcknowledged] = useState<string | null>(null)
   const [comparison, setComparison] = useState<string | null>(null)
   const [manualReview, setManualReview] = useState<string | null>(null)
-  const manualAttempt = useRef<{ key: string; id: string } | null>(null)
+  const manualAttempts = useRef(new Map<string, string>())
   const requestGeneration = useRef(0)
 
   useEffect(() => {
@@ -227,31 +247,35 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
   async function confirmManualSend(entry: Entry) {
     const revision = timeline?.last_approval?.revision
     if (!timeline || revision === undefined || working || needsReload || !canEdit) return
-    if (manualAttempt.current?.key !== entry.key) manualAttempt.current = { key: entry.key, id: newManualRequestId() }
+    // Each entry keeps its own unresolved confirmation, so retrying one after confirming another reuses its id.
+    const attemptKey = `${cohortId}:${entry.key}`
+    const requestId = manualAttempts.current.get(attemptKey) ?? newManualRequestId()
+    manualAttempts.current.set(attemptKey, requestId)
 
     setWorking(true)
     setError('')
     setNotice(null)
     const result = await api.confirmCohortEmailManualSend(cohortId, {
-      entry_key: entry.key, client_request_id: manualAttempt.current.id, revision, activation_version: timeline.activation_version,
+      entry_key: entry.key, client_request_id: requestId, revision, activation_version: timeline.activation_version,
     })
     setWorking(false)
     if (!result.data) {
       setError(result.error || 'Could not queue the email.')
-      // A refusal is final for this confirmation. Keep the id only for a send whose outcome is unknown.
-      if (result.status && result.status < 500) manualAttempt.current = null
+      // Keep the id unless the server definitively refused it. A changed schedule (409 draft_changed) can
+      // follow a confirmation whose response was lost, and the server replays that one for the same id.
+      if (definitelyRefused(result.status, result.errorCode)) manualAttempts.current.delete(attemptKey)
       if (result.status === 409 || result.errorCode === 'cohort_email_unavailable') setNeedsReload(true)
       return
     }
-    manualAttempt.current = null
+    manualAttempts.current.delete(attemptKey)
     const send = result.data.manual_send
+    // An older load still in flight must not replace the confirmed history.
+    requestGeneration.current += 1
     setManualReview(null)
     setTimeline((current) => current && {
       ...current, manual_sends: [send, ...(current.manual_sends ?? []).filter(({ id }) => id !== send.id)],
     })
-    setNotice({ message: result.data.replayed
-      ? `${entry.template?.name ?? 'This email'} was already queued. No second send was created.`
-      : `${entry.template?.name ?? 'Email'} queued. Each eligible person gets their own email at the next email run in the send window.` })
+    setNotice({ message: manualSendNotice(entry.template?.name, send, result.data.replayed) })
   }
 
   async function updateSchedule(entry?: Entry) {
@@ -412,7 +436,6 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
                 reviewing={manualReview === entry.key} disabled={working || needsReload}
                 onReview={(open) => {
                   setManualReview(open ? entry.key : null)
-                  if (!open) manualAttempt.current = null
                 }}
                 onConfirm={() => void confirmManualSend(entry)} />}
               {canEdit && entry.template && entry.newer_template && <>

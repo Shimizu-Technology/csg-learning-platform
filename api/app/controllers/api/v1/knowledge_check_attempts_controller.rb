@@ -22,7 +22,7 @@ module Api
         selected_option = Integer(params.require(:selected_option))
         attempt = nil
         progress = nil
-        with_learning_write_guard(@learning_write_enrollment, prelock_completion_actors: []) do
+        with_learning_write_guard(@learning_write_enrollment, prelock_completion_actors: []) do |prelocked|
           return unless scoped_recheck_content_block_write!(knowledge_check.content_block, @learning_write_enrollment)
 
           KnowledgeCheckAttempt.transaction do
@@ -37,7 +37,7 @@ module Api
                 enrollment: @learning_write_enrollment, content_block: knowledge_check.content_block
               )
               progress.update!(status: :completed)
-              CourseCompletion.evaluate!(@learning_write_enrollment, locked: true)
+              CourseCompletion.evaluate!(@learning_write_enrollment, locked: true, prelocked:)
             end
           end
         end

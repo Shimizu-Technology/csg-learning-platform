@@ -42,11 +42,11 @@ class CurriculumCopyConcurrencyTest < ActionDispatch::IntegrationTest
     mattr_accessor :callback
 
     def with_learning_write_guard(request_started_at:, **)
-      super(request_started_at: request_started_at, **) do
+      super(request_started_at: request_started_at, **) do |*args|
         callback = InsideLearnerGuard.callback
         InsideLearnerGuard.callback = nil
         callback&.call
-        yield
+        yield(*args)
       end
     end
   end

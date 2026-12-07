@@ -23,6 +23,11 @@ module CohortEmails
         confirmed_at: row.created_at, recipients: recipients }
     end
 
+    # A signed 64-bit key for pg_advisory_xact_lock, namespaced to this use.
+    def self.request_lock_key(school_id, cohort_id, client_request_id)
+      Digest::SHA256.digest("cohort-email-manual-send:#{school_id}:#{cohort_id.to_i}:#{client_request_id}").unpack1("q>")
+    end
+
     def initialize(cohort_id, actor:, context:, clock: -> { Time.current })
       @cohort_id, @actor, @context, @clock = cohort_id, actor, context, clock
     end
@@ -34,14 +39,16 @@ module CohortEmails
 
       occurrence_key = "manual:#{client_request_id}"
       School.transaction do
+        # Before any row lock: one confirmation per request id at a time, so the
+        # existing-occasion check and the insert cannot interleave (the identity
+        # index also includes the template key). Transaction scoped.
+        key = self.class.request_lock_key(@context.school_id, @cohort_id, client_request_id)
+        School.connection.execute(School.sanitize_sql_array([ "SELECT pg_advisory_xact_lock(?)", key ]))
         school = School.lock("FOR SHARE").find(@context.school_id) # L1
         setting = SchoolSetting.for_context(@context)
         setting&.lock!("FOR SHARE") # L2
         unless setting && Gate.new(school, setting).enabled?
           raise ScheduleApprover::Unavailable.new("cohort_email_unavailable", "Cohort email is off or unavailable.")
-        end
-        if activation_version != setting.cohort_email_activation_version
-          raise ScheduleApprover::Conflict.new("activation_changed", "Cohort email activation changed. Review the timeline before continuing.")
         end
 
         cohort = @context.cohorts.find(@cohort_id)
@@ -52,23 +59,28 @@ module CohortEmails
         raise SchoolContext::Denied unless actor&.active? && actor.admin? && users.find { |user| user.id == @actor.id }&.archived_at.nil?
 
         cohort.lock!("FOR SHARE") # L6
-        raise ScheduleApprover::Unavailable.new("archived_cohort", "Archived cohorts cannot send email.") if cohort.archived?
-
         @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load # L7
         configuration = @context.scope(CohortEmailConfiguration).where(cohort_id: cohort.id).lock("FOR SHARE").first # L8
         assignments = SignerResolver.assignments_for(cohort).order(:id).lock("FOR SHARE").to_a # L8
-        if (assignments.map(&:staff_user_id) - signer_ids).any?
-          raise ScheduleApprover::Conflict.new("draft_changed", "The schedule changed. Review the current timeline before continuing.")
-        end
-
         approved = @context.scope(CohortEmailScheduleRevision).active.where(cohort_id: cohort.id).lock("FOR SHARE").first # L9
-        unless approved&.revision == revision && approved.current_activation?(setting.cohort_email_activation_version)
-          raise ScheduleApprover::Conflict.new("draft_changed", "The approved schedule changed. Review the current timeline before continuing.")
-        end
 
+        # A retried confirmation (for example after a lost response) replays its
+        # occasion even if the schedule was reapproved since. The checks below
+        # apply only to creating a new one.
         scope = @context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id)
         existing = scope.find_by(occurrence_key:)
         next replay(existing, entry_key) if existing
+
+        raise ScheduleApprover::Unavailable.new("archived_cohort", "Archived cohorts cannot send email.") if cohort.archived?
+        if activation_version != setting.cohort_email_activation_version
+          raise ScheduleApprover::Conflict.new("activation_changed", "Cohort email activation changed. Review the timeline before continuing.")
+        end
+        if (assignments.map(&:staff_user_id) - signer_ids).any?
+          raise ScheduleApprover::Conflict.new("draft_changed", "The schedule changed. Review the current timeline before continuing.")
+        end
+        unless approved&.revision == revision && approved.current_activation?(setting.cohort_email_activation_version)
+          raise ScheduleApprover::Conflict.new("draft_changed", "The approved schedule changed. Review the current timeline before continuing.")
+        end
 
         entry = approved.schedule_snapshot.fetch("entries", []).find { |item| item["sequence_entry_key"] == entry_key }
         unless entry && entry.dig("rules", "trigger", "kind") == "manual" && !entry["review_required"]

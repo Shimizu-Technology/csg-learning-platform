@@ -131,8 +131,11 @@ module CohortEmails
       plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: timing_changed || reopening, future:, window:)
     end
 
-    # A confirmed manual send keeps the copy that was confirmed. An unchanged
-    # entry carries it to the new revision. Any other change stops unsent mail,
+    # A confirmed manual send keeps the copy that was confirmed. When the
+    # approved entry still renders that copy, the occasion moves to the new
+    # revision with the new entry as its snapshot (so dispatch accepts its
+    # binding), and unsent deliveries take any new timing, such as a changed
+    # send window. A review hold reopens. Any copy change stops unsent mail,
     # and the admin confirms the newly approved version again if needed.
     def reconcile_manual(plan)
       occurrence, prior, entry = plan.values_at(:occurrence, :prior, :entry)
@@ -141,8 +144,26 @@ module CohortEmails
         return stop_occurrence(plan, "cancelled", "schedule_entry_removed")
       end
 
-      occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
-      nil
+      binding = %w[template_version_id template_key rules signer_inputs progress_modules message_digest material_digest]
+      reopening = occurrence.state == "review_required"
+      rebinding = occurrence.message_snapshot.slice(*binding) != entry.slice(*binding)
+      window = WindowCalculator.new(school_zone: entry.fetch("school_time_zone"), window: entry.fetch("send_window"),
+        quiet_window: @cohort.quiet_window)
+      cutoff_date = Date.iso8601(entry["cutoff_date"]) if entry["cutoff_date"]
+      cutoff = window.school_cutoff(cutoff_date)
+      return stop_occurrence(plan.merge(cutoff:), "expired", "cutoff_expired") if cutoff && cutoff <= @now
+
+      occurrence.assign_attributes(schedule_revision: @revision, activation_version: @revision.activation_version,
+        template_version_id: entry.fetch("template_version_id"), message_snapshot: entry, expires_at: cutoff)
+      occurrence.state = "active" if reopening
+      occurrence.save!
+      resolve_review(occurrence:, code: "reapproved")
+      return unless rebinding || reopening
+
+      timing_changed = prior.nil? || prior.slice(*TIMING_INPUTS) != entry.slice(*TIMING_INPUTS) ||
+        self.class.recipient_local?(prior) != self.class.recipient_local?(entry)
+      plan.merge(target: nil, cutoff_date:, cutoff:, event: nil, event_at: occurrence.scheduled_at,
+        timing_changed: timing_changed || reopening, future: false, window:)
     end
 
     def stop_occurrence(plan, state, reason)
@@ -214,7 +235,7 @@ module CohortEmails
       profile_zone = window.profile_zone(learner_zones[delivery.recipient_user_id], frozen:) if local
       zone = profile_zone || window.school_zone
       offset_days = entry.dig("rules", "trigger", "offset_days") || 0
-      timing = window.plan(target:, cutoff: cutoff_date, zone:, event_at: event&.occurred_at, offset_days:)
+      timing = window.plan(target:, cutoff: cutoff_date, zone:, event_at: plan[:event_at] || event&.occurred_at, offset_days:)
       nominal, cutoff = timing.values_at(:next_eligible_at, :resolved_cutoff_at)
       timing.fetch(:dispatch_timing).merge!("school_zone" => window.school_zone.identifier, "school_fallback" => !!(local && !profile_zone))
 
