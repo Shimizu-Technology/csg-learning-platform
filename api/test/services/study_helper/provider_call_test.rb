@@ -534,6 +534,39 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     assert_not_requested(:post, ENDPOINT)
   end
 
+  test "availability for the same learner at another school than the claim's refuses transport" do
+    claim_one, = reserve!.claims
+    school_b = School.create!(slug: "sh-envelope-b-#{SecureRandom.hex(3)}", name: "Envelope School B", time_zone: "Pacific/Guam")
+    client = ScriptedClient.new { ok_response }
+
+    refused = call_provider(claim_one, subject_school: school_b, client: client)
+
+    assert_equal [ :authorization_refused, :permission_revoked ], [ refused.status, refused.error_code ]
+    assert_equal "released_unsent", refused.claim.status
+    assert_equal 0, client.sends
+    assert_equal [ @w, 0 ], [ ledger.held_microdollars, ledger.settled_microdollars ], "School A is billed nothing"
+  end
+
+  test "availability for another cohort than the claim's refuses transport" do
+    curriculum = Curriculum.create!(name: "Envelope course", school_id: @school.id)
+    cohort, other = [ "Envelope Cohort", "Other Envelope Cohort" ].map do |name|
+      Cohort.create!(name: name, curriculum: curriculum, school_id: @school.id, start_date: Date.current, status: :active)
+    end
+    client = ScriptedClient.new { ok_response }
+    claim, = reserve!(cohort: cohort).claims
+
+    refused = call_provider(claim, subject_cohort: other, client: client)
+
+    assert_equal [ :authorization_refused, :permission_revoked ], [ refused.status, refused.error_code ]
+    assert_equal "released_unsent", refused.claim.status
+    assert_equal 0, client.sends
+
+    # The claim's own cohort dispatches.
+    claim, = reserve!(cohort: cohort).claims
+    assert call_provider(claim, subject_cohort: cohort, client: client).settled?
+    assert_equal 1, client.sends
+  end
+
   test "ProviderCall won't run without an availability subject" do
     claim_one, = reserve!.claims
 
@@ -567,18 +600,22 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
 
   private
 
-  def reserve!(turn_id: SecureRandom.uuid, learner: @learner, now: Time.current)
+  def reserve!(turn_id: SecureRandom.uuid, learner: @learner, cohort: nil, now: Time.current)
     StudyHelper::TurnEnvelope.reserve!(
-      turn_id: turn_id, school: @school, learner: learner, cohort: nil,
+      turn_id: turn_id, school: @school, learner: learner, cohort: cohort,
       prompt_version: "helper_v1", teaching_guide_version: "helper_guide_v1", now: now
     )
   end
 
   # Availability itself is covered in StudyHelperAvailabilityTest; here it
-  # answers with `availability` for the claim's learner (or `subject_user`).
+  # answers with `availability` for the claim's learner at its school (or
+  # `subject_user` at `subject_school` in `subject_cohort`).
   def call_provider(claim, request: @request, client: Ai::AnthropicClient.new(api_key: "test-prod-key"),
-                    availability: StudyHelper::Availability::Result.available, subject_user: @learner, **checks)
-    subject = StudyHelper::Availability::Subject.new(user: subject_user, context: nil, cohort: nil, block: nil)
+                    availability: StudyHelper::Availability::Result.available, subject_user: @learner,
+                    subject_school: @school, subject_cohort: nil, **checks)
+    context = SchoolContext.new(user_id: subject_user.id, school_id: subject_school.id, school_slug: subject_school.slug,
+      membership_id: nil, state: "active", role: "student")
+    subject = StudyHelper::Availability::Subject.new(user: subject_user, context: context, cohort: subject_cohort, block: nil)
     StudyHelper::Availability.stub(:check, availability) do
       StudyHelper::ProviderCall.run(claim: claim, school: @school, request: request, client: client, availability: subject, **checks)
     end

@@ -233,7 +233,7 @@ module LessonSerialization
   # area at all. The reason a block is closed stays on the server.
   def study_helper_panels_for(blocks, cohort, context)
     exercises = blocks.select(&:exercise_like?)
-    return {} if exercises.empty? || !StudyHelper::Switches.open?(cohort)
+    return {} if exercises.empty? || !StudyHelper::Switches.open?(cohort, fresh: true)
 
     StudyHelper::Availability.check_lesson(user: current_user, context: context, cohort: cohort, blocks: exercises)
       .transform_values { |result| result.available? ? "available" : "unavailable" }

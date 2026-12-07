@@ -74,9 +74,15 @@ module StudyHelper
 
     private
 
-    # The check is about the claim's own learner, never someone else's.
+    # The check is about the claim's own learner, school and cohort, never
+    # the same learner somewhere else: that would bill the claim's school for
+    # a turn its own check never allowed.
     def available_for_claim?
-      @availability.user&.id == @claim.subject_user_id && @availability.check.available?
+      return false unless @availability.user&.id == @claim.subject_user_id
+      return false unless @availability.context&.school_id == @claim.school_id
+      return false unless @claim.cohort_id.nil? || @availability.cohort&.id == @claim.cohort_id
+
+      @availability.check.available?
     end
 
     def close_claim!(response)

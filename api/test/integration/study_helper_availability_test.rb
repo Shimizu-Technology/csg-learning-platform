@@ -259,6 +259,56 @@ class StudyHelperAvailabilityTest < ActionDispatch::IntegrationTest
     assert_raises(ArgumentError) { subject.require!(point: :later) }
   end
 
+  test "every check reads the switches past the request's school setting cache" do
+    [
+      [ "school switch off", Switches::SCHOOL_NOT_ENABLED, -> { SchoolSetting.find_by!(school_id: @school.id).update!(features: { "ai_study_helper" => false }) } ],
+      [ "school approval revoked", Switches::SCHOOL_NOT_APPROVED, -> { AiFeatureApproval.where(school_id: @school.id).update_all(status: "revoked", revoked_at: Time.current) } ],
+      [ "cohort opted out", Switches::COHORT_NOT_OPTED_IN, -> { Cohort.find(@cohort.id).update!(settings: { "features" => { "ai_study_helper" => false } }) } ]
+    ].each do |label, expected, change|
+      ActiveRecord::Base.transaction do
+        within_request_caches do
+          subject = subject_for
+          assert_available subject
+          assert Switches.open?(@cohort, fresh: true), label
+          change.call
+
+          assert_equal expected, subject.check.reason, label
+          assert_raises(A::Unavailable, label) { subject.require!(point: :serve) }
+          assert_equal expected, Switches.closed_reason(@cohort, fresh: true), label
+        end
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
+  test "every check reads the database past the query cache" do
+    # Written on the raw connection, as another process would, so Active
+    # Record doesn't clear its query cache.
+    [
+      [ "school switch off", Switches::SCHOOL_NOT_ENABLED,
+        "UPDATE school_settings SET features = '{\"ai_study_helper\": false}' WHERE school_id = #{@school.id}" ],
+      [ "school approval revoked", Switches::SCHOOL_NOT_APPROVED,
+        "UPDATE ai_feature_approvals SET status = 'revoked', revoked_at = now() WHERE school_id = #{@school.id}" ],
+      [ "cohort opted out", Switches::COHORT_NOT_OPTED_IN, "UPDATE cohorts SET settings = '{}' WHERE id = #{@cohort.id}" ],
+      [ "enrollment paused", A::ENROLLMENT_CLOSED,
+        "UPDATE enrollments SET status = #{Enrollment.statuses.fetch("paused")} WHERE id = #{@enrollment.id}" ]
+    ].each do |label, expected, sql|
+      ActiveRecord::Base.transaction do
+        within_request_caches do
+          ActiveRecord::Base.cache do
+            subject = subject_for
+            assert_available subject
+            ActiveRecord::Base.lease_connection.raw_connection.exec(sql)
+
+            assert_equal expected, subject.check.reason, label
+            assert_raises(A::Unavailable, label) { subject.require!(point: :dispatch) }
+          end
+        end
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
   test "the lesson page shows the panel state on a learner's exercise blocks and never says why" do
     lesson_json = read_lesson(@learner)
     assert_equal({ @block.id => "available", @no_ai.id => "unavailable" }, panels(lesson_json))
@@ -355,6 +405,11 @@ class StudyHelperAvailabilityTest < ActionDispatch::IntegrationTest
       system: "Helper rules.", messages: [ { role: "user", content: "Why does my loop never stop?" } ],
       prompt_version: StudyHelper::VersionSet::PROMPT_VERSION, teaching_guide_version: StudyHelper::VersionSet::TEACHING_GUIDE_VERSION
     })
+  end
+
+  # What ApplicationController#cache_school_settings wraps every request in.
+  def within_request_caches(&)
+    SchoolSetting::RequestCache.set(enabled: true, school_setting: nil, scoped_settings: {}, &)
   end
 
   def assert_available(subject = subject_for)

@@ -13,12 +13,17 @@ module StudyHelper
 
     module_function
 
-    def open?(cohort)
-      closed_reason(cohort).nil?
+    def open?(cohort, fresh: false)
+      closed_reason(cohort, fresh: fresh).nil?
     end
 
     # nil when both switches are open for the cohort, otherwise the reason code.
-    def closed_reason(cohort)
+    # `fresh: true` reads the approval, the school setting and the cohort from
+    # the database, past the query cache and SchoolSetting::RequestCache, so a
+    # change made earlier in the same request counts (Availability).
+    def closed_reason(cohort, fresh: false)
+      return fresh_read { closed_reason(cohort && Cohort.find_by(id: cohort.id)) } if fresh
+
       school_id = cohort&.school_id
       return SCHOOL_NOT_APPROVED unless school_id && AiFeatureApproval.for_school_feature(school_id, FEATURE_KEY).active.exists?
 
@@ -27,6 +32,14 @@ module StudyHelper
       return COHORT_NOT_OPTED_IN unless FeatureSwitches.enabled?(SWITCH_KEY, cohort: cohort, school: school_features)
 
       nil
+    end
+
+    # Runs the block against the database itself: no query cache and no
+    # per-request school setting cache.
+    def fresh_read(&)
+      ActiveRecord::Base.uncached do
+        SchoolSetting::RequestCache.set(enabled: false, school_setting: nil, scoped_settings: nil, &)
+      end
     end
   end
 end

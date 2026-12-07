@@ -4,8 +4,10 @@ module StudyHelper
   # per block (panel state), and a helper turn runs it on the request, again
   # just before each provider call (ProviderCall, which won't dispatch
   # without it) and again before a reply is served. Every check reloads the
-  # learner, membership, cohort, enrollment and block from the database, so a
-  # change made between two points closes the later one.
+  # learner, membership, cohort, switches, enrollment and block from the
+  # database, past the query cache and SchoolSetting::RequestCache
+  # (Switches.fresh_read), so a change made between two points closes the
+  # later one, even within one request.
   #
   # All of these must hold (spec "Where the panel appears"):
   # - the learner is signed in at the cohort's school as a learner (not staff,
@@ -47,11 +49,11 @@ module StudyHelper
 
     # Every code, in the order the check reaches them.
     REASONS = [
-      NO_SCHOOL_CONTEXT, OTHER_SCHOOL, OBSERVER, NOT_LEARNER, BLOCK_NOT_IN_COURSE,
+      NO_SCHOOL_CONTEXT, OTHER_SCHOOL, OBSERVER, NOT_LEARNER,
       Switches::SCHOOL_NOT_APPROVED, Switches::SCHOOL_NOT_ENABLED, Switches::COHORT_NOT_OPTED_IN,
-      CourseReadiness::NO_GATE_RECORD, NOT_ENROLLED, ENROLLMENT_CLOSED, LESSON_NOT_READABLE,
-      NOT_READY, EXCLUDED, NOT_EXERCISE, NOT_HINTS_ON, MISSING_SOLUTION, BLOCK_CHANGED, NO_BLOCK_CHECK,
-      *CourseProtection::REASONS
+      BLOCK_NOT_IN_COURSE, CourseReadiness::NO_GATE_RECORD, NOT_ENROLLED, ENROLLMENT_CLOSED,
+      NOT_READY, EXCLUDED, LESSON_NOT_READABLE, NOT_EXERCISE, NOT_HINTS_ON, MISSING_SOLUTION, BLOCK_CHANGED,
+      NO_BLOCK_CHECK, *CourseProtection::REASONS
     ].freeze
 
     # Where a check runs. Recorded on Unavailable so a turn can tell where it
@@ -114,22 +116,24 @@ module StudyHelper
       ids = Array(blocks).filter_map { |block| block.respond_to?(:id) ? block.id : block }.uniq
       return {} if ids.empty?
 
+      Switches.fresh_read { check_loaded_blocks(ids) }
+    end
+
+    private
+
+    def check_loaded_blocks(ids)
       closed = learner_reason
       return ids.index_with { Result.new(reason: closed) } if closed
 
       loaded = ContentBlock.includes(lesson: :curriculum_module)
         .where(id: ids, school_id: @cohort.school_id, curriculum_id: @cohort.curriculum_id).index_by(&:id)
-      course = nil
       ids.index_with do |id|
         block = loaded[id]
         next Result.new(reason: BLOCK_NOT_IN_COURSE) unless block && block.lesson&.curriculum_module&.curriculum_id == @cohort.curriculum_id
 
-        course ||= course_reason
-        Result.new(reason: course || lesson_reason(block.lesson) || block_reason(block) || protection_reason)
+        Result.new(reason: course_reason || lesson_reason(block.lesson) || block_reason(block) || protection_reason)
       end
     end
-
-    private
 
     # Who is asking, at which school, and the cohort's switches.
     def learner_reason
@@ -150,8 +154,14 @@ module StudyHelper
     end
 
     # The course parts: its gate record, and the learner's enrollment,
-    # readiness and exclusion.
+    # readiness and exclusion. Once per check.
     def course_reason
+      return @course_reason if defined?(@course_reason)
+
+      @course_reason = read_course_reason
+    end
+
+    def read_course_reason
       return CourseReadiness::NO_GATE_RECORD unless StudyHelperGateRecord.current?(@cohort.curriculum)
 
       @enrollment = Enrollment.for_school(context: @context).find_by(user_id: @user_id, cohort_id: @cohort.id)

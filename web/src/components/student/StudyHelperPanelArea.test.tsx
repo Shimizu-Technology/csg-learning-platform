@@ -4,7 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { expect, it } from 'vitest'
 import { StudyHelperPanelArea } from './StudyHelperPanelArea'
 
-const withStuck = { id: 7, body: 'Sum the list.\n\n<details><summary>Stuck?</summary>Start from zero.</details>' }
+const withStuck = { id: 7, body: 'Sum the list.\n\n<details><summary>Stuck? One way to write it</summary>Start from zero.</details>\n\n## If you get stuck\n\n1. Rewatch the loop part of the video.' }
+const pointer = 'Try the If you get stuck section in this exercise.'
+const unavailable = "The hint helper isn't available for this exercise."
 
 async function render(node: ReactNode) {
   const host = document.createElement('div')
@@ -14,16 +16,38 @@ async function render(node: ReactNode) {
   return { host, close: async () => { await act(async () => root.unmount()); host.remove() } }
 }
 
-it('shows the unavailable note, pointing to the exercise’s own If you get stuck section when it has one', async () => {
-  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'unavailable' }} savedData={false} />)
-  expect(view.host.textContent).toContain("The hint helper isn't available for this exercise.")
-  expect(view.host.textContent).toContain('Try the If you get stuck section in this exercise.')
+async function unavailableText(body: string) {
+  const view = await render(<StudyHelperPanelArea block={{ id: 8, body, study_helper_panel: 'unavailable' }} savedData={false} />)
   expect(view.host.querySelector('[data-study-helper-panel="unavailable"]')).not.toBeNull()
+  const text = view.host.textContent
   await view.close()
+  return text
+}
 
-  const plain = await render(<StudyHelperPanelArea block={{ id: 8, body: 'Sum the list.', study_helper_panel: 'unavailable' }} savedData={false} />)
-  expect(plain.host.textContent).toBe("The hint helper isn't available for this exercise.")
-  await plain.close()
+it('points to the exercise’s own If you get stuck section, as course pages write it', async () => {
+  for (const body of [
+    withStuck.body,
+    'Run it.\n\n**If you get stuck:** Save your smallest code sample and the exact error.',
+    'Run it.\n\n### Common errors and if you get stuck\n\n| What you see | What it means |',
+    '<p>Run it.</p><h3>If you get stuck</h3><ol><li>Read the error out loud.</li></ol>',
+  ]) {
+    expect(await unavailableText(body)).toBe(unavailable + pointer)
+  }
+})
+
+it('shows only the unavailable note when the exercise has no If you get stuck section', async () => {
+  for (const body of [
+    'Sum the list.',
+    '',
+    // Collapsed boxes that aren't an If you get stuck section.
+    'Sum the list.\n\n<details><summary>Warm-up</summary>What does range(3) print?</details>',
+    'Sum the list.\n\n<details><summary>More practice (optional)</summary>Sum only the even numbers.</details>',
+    'Sum the list.\n\n<details><summary>Stuck? One way to write it</summary>Start from zero.</details>',
+    // A passing mention, like the AI stage line, isn't a section.
+    'AI: tutor only for this course; use the prompt in If you get stuck.\n\nSum the list.',
+  ]) {
+    expect(await unavailableText(body)).toBe(unavailable)
+  }
 })
 
 it('shows the panel area only when the server says the block is available', async () => {
