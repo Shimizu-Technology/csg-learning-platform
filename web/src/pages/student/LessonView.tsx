@@ -231,11 +231,12 @@ export function LegacyLessonView() {
   const cohortQuery = lesson.cohort_id ? `?cohort_id=${lesson.cohort_id}` : ''
   const paths = learnerPaths(lesson.cohort_id)
   // Starter links return to the block, with the helper flag only when the server
-  // says the helper is available on it now; a saved copy can't say that.
+  // says the helper is available to this learner on it now; a saved copy can't say
+  // that, and staff never get the helper.
   const blockReturn = (block: LessonData['content_blocks'][number]) => ({
-    url: lessonReturnUrl({ origin: window.location.origin, pathname: location.pathname, search: cohortQuery || location.search }, `block-${block.id}`),
+    url: lessonReturnUrl({ origin: window.location.origin, pathname: `/lessons/${lesson.id}`, search: cohortQuery || location.search }, `block-${block.id}`),
     label: lesson.title,
-    hintHelper: !savedData && block.study_helper_panel === 'available',
+    hintHelper: !savedData && !user?.is_staff && block.study_helper_panel === 'available',
   })
   const typeLabel = LESSON_TYPE_LABELS[lesson.lesson_type] || 'Lesson'
   const objectives = lesson.objectives || []

@@ -187,6 +187,83 @@ describe('withLessonReturn: starter links with their own return', () => {
   })
 })
 
+describe('withLessonReturn: parameters the browser reads differently from the raw text', () => {
+  const AVAILABLE = { ...LESSON, hintHelper: true }
+  const SAME = encodeURIComponent('https://learn.codeschoolofguam.com/lessons/419')
+  const FOREIGN = encodeURIComponent('https://learn.codeschoolofguam.com/lessons/7#block-999')
+  const PREVIEW = encodeURIComponent('https://deploy-preview-99--csg-learn.netlify.app/lessons/419#block-901')
+  // What the browser sends Hafa Code: it parses the href the way new URL() does.
+  const sent = (href: string) => ({ hash: hashParams(href), query: new URL(href).searchParams })
+
+  it('removes a helper key split by a tab, newline or carriage return, which the browser drops', () => {
+    for (const key of ['hel\tper', 'hel\nper', 'hel\rper', 'he\r\nlper', '\thelper', 'helper\n']) {
+      for (const authored of [`${STARTER}&${key}=1`, `https://code.shimizu-technology.com/?lang=python&${key}=1#project=${PAYLOAD}&starter=x`]) {
+        const off = withLessonReturn(authored, LESSON)
+        expect(off, JSON.stringify(authored)).not.toMatch(/[\t\n\r]/)
+        expect(sent(off).hash.has('helper'), JSON.stringify(authored)).toBe(false)
+        expect(sent(off).query.has('helper'), JSON.stringify(authored)).toBe(false)
+        expect(sent(off).hash.get('return')).toBe(LESSON.url)
+        expect(sent(withLessonReturn(authored, AVAILABLE)).hash.getAll('helper'), JSON.stringify(authored)).toEqual(['1'])
+      }
+    }
+    expect(withLessonReturn(`${STARTER}&hel\tper=1`, LESSON)).toBe(withLessonReturn(STARTER, LESSON))
+  })
+
+  it('drops the leading and trailing control characters and spaces the browser drops', () => {
+    const off = withLessonReturn(`\u0000 ${STARTER}&helper\u0001 `, LESSON)
+    expect(off).toBe(withLessonReturn(STARTER, LESSON))
+  })
+
+  it('treats other control characters and spaces in a key as part of the key, as the browser does', () => {
+    for (const key of ['hel\u000bper', 'hel\fper', 'hel per', 'hel\u0000per', 'hel per']) {
+      const href = withLessonReturn(`${STARTER}&${key}=1`, LESSON)
+      expect(sent(href).hash.has('helper'), JSON.stringify(key)).toBe(false)
+      expect(sent(href).hash.get(key), JSON.stringify(key)).toBe('1')
+    }
+  })
+
+  it('reads percent-encoded helper and return keys the way Hafa Code does', () => {
+    const off = withLessonReturn(`https://code.shimizu-technology.com/?lang=python&%68elper=1#project=${PAYLOAD}&hel%70er=1&starter=x`, LESSON)
+    expect(sent(off).query.has('helper')).toBe(false)
+    expect(sent(off).hash.has('helper')).toBe(false)
+
+    const same = withLessonReturn(`${STARTER}&ret%75rn=${SAME}`, AVAILABLE)
+    expect(sent(same).hash.getAll('return')).toEqual([LESSON.url])
+    expect(sent(same).hash.get('helper')).toBe('1')
+
+    for (const authored of [`${STARTER}&ret%75rn=${FOREIGN}`, `${STARTER}&return=${SAME}&%72eturn=${FOREIGN}`]) {
+      expect(withLessonReturn(authored, AVAILABLE), authored).toBe(authored)
+    }
+  })
+
+  it('gives no flag when any return, in any order or place, is not this lesson', () => {
+    for (const authored of [
+      `${STARTER}&return=${SAME}&ret\turn=${FOREIGN}`,
+      `${STARTER}&ret\turn=${FOREIGN}&return=${SAME}`,
+      `${STARTER}&return=${SAME}&return=${PREVIEW}`,
+      `${STARTER}&return=${FOREIGN}&return=${SAME}`,
+      `https://code.shimizu-technology.com/?lang=python&return=${FOREIGN}#project=${PAYLOAD}&return=${SAME}`,
+      `https://code.shimizu-technology.com/?lang=python&return=${SAME}#project=${PAYLOAD}&return=${FOREIGN}`,
+      `${STARTER}&re\nturn=${FOREIGN}`,
+    ]) {
+      const href = withLessonReturn(authored, AVAILABLE)
+      expect(href, JSON.stringify(authored)).toBe(authored)
+      expect(sent(href).hash.has('helper'), JSON.stringify(authored)).toBe(false)
+      const flagged = withLessonReturn(`${authored}&helper=1`, AVAILABLE)
+      expect(sent(flagged).hash.has('helper'), JSON.stringify(authored)).toBe(false)
+      expect(sent(flagged).hash.getAll('return')).toEqual(sent(authored).hash.getAll('return'))
+    }
+  })
+
+  it('folds several returns to this lesson into one, keeping the first one\'s cohort', () => {
+    const second = encodeURIComponent('https://learn.codeschoolofguam.com/lessons/419?cohort_id=4')
+    const href = withLessonReturn(`https://code.shimizu-technology.com/?lang=python&return=${second}#project=${PAYLOAD}&return=${SAME}&ret\turn=${second}`, AVAILABLE)
+    expect(sent(href).query.has('return')).toBe(false)
+    expect(sent(href).hash.getAll('return')).toEqual([LESSON.url])
+    expect(sent(href).hash.getAll('helper')).toEqual(['1'])
+  })
+})
+
 describe('lessonReturnUrl', () => {
   it('keeps origin, path, cohort_id and the block anchor only', () => {
     expect(lessonReturnUrl({ origin: 'https://learn.codeschoolofguam.com', pathname: '/lessons/419', search: '?cohort_id=5&token=secret' }, 'block-901'))

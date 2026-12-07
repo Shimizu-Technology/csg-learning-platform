@@ -122,37 +122,37 @@ function withoutParams(params: string, names: string[]) {
 
 /**
  * Adds `return` and `returnLabel` to a Hafa starter link's hash, and `helper=1`
- * when `lessonReturn.hintHelper` is set. A link with its own `return` to this same
- * lesson gets the block anchor, a cohort and the flag in that return instead (see
- * sameLessonReturn); one with any other `return` is left as written, apart from a
- * `helper` flag, which only Learn sets. Returns the link unchanged when it is not a
- * Hafa starter link or the return URL is not an absolute http(s) URL.
+ * when `lessonReturn.hintHelper` is set. A link whose every `return` points to this
+ * same lesson gets the block anchor, a cohort and the flag in one return instead
+ * (see sameLessonReturn); one with any other `return` is left as written, apart
+ * from a `helper` flag, which only Learn sets. Returns the link unchanged when it
+ * is not a Hafa starter link or the return URL is not an absolute http(s) URL.
  */
 export function withLessonReturn(href: string, lessonReturn: LessonReturn | null | undefined): string {
   if (!lessonReturn || !isHafaStarterLink(href)) return href
-  const source = href.trim()
-  const url = parseHafaUrl(source)
+  const url = parseHafaUrl(href)
   if (!url) return href
   const lessonUrl = httpUrl(lessonReturn.url)
   if (!lessonUrl) return href
   const { hash, query } = linkParams(url)
-  const authored = hash.has('return') ? hash.get('return') : query.get('return')
-  const returnUrl = authored === null ? lessonUrl : sameLessonReturn(authored, lessonUrl)
-  const dropped = returnUrl && authored !== null ? ['return', 'helper'] : ['helper']
+  // Hafa Code reads the hash's return before the query's.
+  const authored = [...hash.getAll('return'), ...query.getAll('return')]
+  const returns = authored.map((value) => sameLessonReturn(value, lessonUrl))
+  const returnUrl = authored.length === 0 ? lessonUrl : returns.every(Boolean) ? returns[0] : null
+  const dropped = returnUrl && authored.length > 0 ? ['return', 'helper'] : ['helper']
   if (!returnUrl && !hash.has('helper') && !query.has('helper')) return href
 
   const extra = new URLSearchParams()
   if (returnUrl) extra.set('return', returnUrl.href)
-  const label = authored === null ? cleanLabel(lessonReturn.label) : null
+  const label = authored.length === 0 ? cleanLabel(lessonReturn.label) : null
   if (label) extra.set('returnLabel', label)
   if (returnUrl && lessonReturn.hintHelper && isBlockReturn(returnUrl)) extra.set('helper', '1')
 
-  // Edit parameter by parameter rather than re-serialize so the project payload stays byte-for-byte intact.
-  const hashIndex = source.indexOf('#')
-  const base = hashIndex === -1 ? source : source.slice(0, hashIndex)
-  const queryIndex = base.indexOf('?')
-  const search = queryIndex === -1 ? '' : withoutParams(base.slice(queryIndex + 1), dropped)
-  const existing = hashIndex === -1 ? '' : withoutParams(source.slice(hashIndex + 1), dropped).replace(/&+$/, '')
+  // Build from the parsed URL, which has already dropped the tabs and newlines the
+  // browser ignores, so the output holds exactly the parameters read above. Edit
+  // parameter by parameter rather than re-serialize so the project payload stays intact.
+  const search = withoutParams(url.search.slice(1), dropped)
+  const existing = withoutParams(url.hash.slice(1), dropped).replace(/&+$/, '')
   const fragment = [existing, extra.toString()].filter(Boolean).join('&')
-  return `${queryIndex === -1 ? base : base.slice(0, queryIndex)}${search ? `?${search}` : ''}${fragment ? `#${fragment}` : ''}`
+  return `${url.origin}${url.pathname}${search ? `?${search}` : ''}${fragment ? `#${fragment}` : ''}`
 }

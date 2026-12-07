@@ -7,9 +7,9 @@ import { withLessonReturn, type LessonReturn } from '../../lib/hafaStarterLinks'
 
 const STARTER = 'https://code.shimizu-technology.com/?lang=python#project=z.FcxBCsIw&starter=csg-python-pilot%3Aorientation'
 const AUTHORED = `${STARTER}&return=${encodeURIComponent(`${window.location.origin}/lessons/42?cohort_id=1`)}`
-const state = vi.hoisted(() => ({ getLesson: vi.fn(), cohort: 2 }))
+const state = vi.hoisted(() => ({ getLesson: vi.fn(), cohort: 2, staff: false }))
 vi.mock('../../lib/api', () => ({ api: { getLesson: state.getLesson, getHelpRequests: vi.fn().mockResolvedValue({ data: { help_requests: [] } }) } }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 9 } }) }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 9, is_staff: state.staff } }) }))
 vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ selectedCohortId: state.cohort, ready: true, selectedCohort: { id: state.cohort, features: { student_experience_v2: false } } }) }))
 vi.mock('../../lib/useMediaQuery', () => ({ useMediaQuery: () => false }))
 // The real renderers pass lessonReturn to withLessonReturn (MarkdownRenderer.test.tsx); here, what the page hands them.
@@ -26,7 +26,7 @@ vi.mock('../../components/student/ContextualHelp', () => ({ ContextualHelp: () =
 vi.mock('../../components/shared/LearningObjectivesPanel', () => ({ LearningObjectivesPanel: () => null }))
 import { LessonView } from './LessonView'
 
-afterEach(() => { state.getLesson.mockReset() })
+afterEach(() => { state.getLesson.mockReset(); state.staff = false })
 
 function lesson(fromCache = false) {
   return {
@@ -44,11 +44,11 @@ function lesson(fromCache = false) {
   }
 }
 
-async function renderLesson(response: ReturnType<typeof lesson>) {
+async function renderLesson(response: ReturnType<typeof lesson>, entry = '/lessons/42?cohort_id=2') {
   state.getLesson.mockResolvedValue(response)
   const container = document.createElement('div'); document.body.appendChild(container)
   const root = createRoot(container)
-  await act(async () => root.render(<MemoryRouter initialEntries={['/lessons/42?cohort_id=2']}><Routes><Route path="/lessons/:id" element={<LessonView />} /></Routes></MemoryRouter>))
+  await act(async () => root.render(<MemoryRouter initialEntries={[entry]}><Routes><Route path="/lessons/:id" element={<LessonView />} /></Routes></MemoryRouter>))
   const params = (selector: string) => new URLSearchParams(new URL(container.querySelector(selector)!.getAttribute('href')!).hash.slice(1))
   return { params, unmount: () => { act(() => root.unmount()); container.remove() } }
 }
@@ -80,5 +80,23 @@ it('gives no flag on a saved copy of the lesson, which cannot say the helper is 
     expect(view.params('[data-starter="8"]').get('return')).toBe(`${window.location.origin}/lessons/42?cohort_id=2#block-8`)
     expect(view.params('[data-starter="8"]').has('helper')).toBe(false)
     expect(view.params('[data-authored="8"]').has('helper')).toBe(false)
+  } finally { view.unmount() }
+})
+
+it('gives staff no flag, even on a block marked available', async () => {
+  state.staff = true
+  const view = await renderLesson(lesson())
+  try {
+    expect(view.params('[data-starter="8"]').get('return')).toBe(`${window.location.origin}/lessons/42?cohort_id=2#block-8`)
+    expect(view.params('[data-starter="8"]').has('helper')).toBe(false)
+    expect(view.params('[data-authored="8"]').has('helper')).toBe(false)
+  } finally { view.unmount() }
+})
+
+it('returns to the lesson path, not the address bar, so a trailing slash still gets the flag', async () => {
+  const view = await renderLesson(lesson(), '/lessons/42/?cohort_id=2')
+  try {
+    expect(view.params('[data-starter="8"]').get('return')).toBe(`${window.location.origin}/lessons/42?cohort_id=2#block-8`)
+    expect(view.params('[data-starter="8"]').get('helper')).toBe('1')
   } finally { view.unmount() }
 })
