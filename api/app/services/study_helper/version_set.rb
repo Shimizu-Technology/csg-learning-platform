@@ -12,9 +12,11 @@ module StudyHelper
   # - PROMPT_VERSION: the system prompt and the instructions sent with a turn.
   #   It is Prompt::VERSION, which changes with any change to the prompt's
   #   text, so it can't be forgotten.
-  # - TEACHING_GUIDE_VERSION: the helper's pinned teaching guide
-  #   (TeachingGuide). A grading-side guide edit doesn't change it (foundation
-  #   F6: a published guide version's text never changes).
+  # - TEACHING_GUIDE: the helper's pinned teaching guide template
+  #   (TeachingGuide). TEACHING_GUIDE_VERSION is that template's version plus
+  #   a digest of its filled-in text, so it also changes with the brand. A
+  #   grading-side guide edit doesn't change it (foundation F6: a published
+  #   guide version's text never changes).
   # - REPLY_CHECK_VERSION: the reply check's own VERSION, read from it.
   # - HELPER_LOGIC_VERSION: server code that shapes replies without being the
   #   prompt or the check: ladder steps and message classification, the
@@ -23,7 +25,8 @@ module StudyHelper
   module VersionSet
     MODEL_ID = Ai::AnthropicClient::MODEL_ID
     PROMPT_VERSION = StudyHelper::Prompt::VERSION
-    TEACHING_GUIDE_VERSION = "2".freeze
+    TEACHING_GUIDE = "2".freeze
+    TEACHING_GUIDE_VERSION = StudyHelper::TeachingGuide.version_for(TEACHING_GUIDE).freeze
     REPLY_CHECK_VERSION = StudyHelper::ReplyCheck::VERSION
     HELPER_LOGIC_VERSION = "4".freeze
 

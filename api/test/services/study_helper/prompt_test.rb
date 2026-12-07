@@ -13,10 +13,13 @@ class StudyHelper::PromptTest < ActiveSupport::TestCase
   BUDGETS = { rule_page: 2_000, teaching_guide: 2_500, worked_exchanges: 1_500, reply_format: 400 }.freeze
   # A published guide version's text never changes (foundation F6). Change
   # the text under a new version instead.
-  GUIDE_DIGESTS = { "2" => "6fbc772e8879996528297d3569025d466fab82aceec02acc574e0020e77d4f65" }.freeze
+  # Each published guide template, and the text it was first published with
+  # under the default brand.
+  GUIDE_TEMPLATE_DIGESTS = { "2" => "e50353275c0735e60495d2a88b77c77629a3be950abeb6fb46a680f8ee5ccd2f" }.freeze
+  GUIDE_DEFAULT_DIGESTS = { "2" => "6fbc772e8879996528297d3569025d466fab82aceec02acc574e0020e77d4f65" }.freeze
 
   test "every course gets the tutor-only rules on top of the teaching guide at the helper's pinned version" do
-    guide = StudyHelper::TeachingGuide.text_for(StudyHelper::VersionSet::TEACHING_GUIDE_VERSION)
+    guide = StudyHelper::TeachingGuide.text_for(StudyHelper::VersionSet::TEACHING_GUIDE)
     system = StudyHelper::Payload::SYSTEM
     assert system.start_with?(guide.strip), "the guide comes first"
     sections = [ guide, PROMPT::RULES, PROMPT.exchanges_text, PROMPT::REPLY_FORMAT ].map(&:strip)
@@ -31,7 +34,7 @@ class StudyHelper::PromptTest < ActiveSupport::TestCase
 
   test "the rule page stays short, and so does each other part of the rules" do
     sizes = {
-      rule_page: PROMPT::RULES, teaching_guide: StudyHelper::TeachingGuide.text_for(StudyHelper::VersionSet::TEACHING_GUIDE_VERSION),
+      rule_page: PROMPT::RULES, teaching_guide: StudyHelper::TeachingGuide.text_for(StudyHelper::VersionSet::TEACHING_GUIDE),
       worked_exchanges: PROMPT.exchanges_text, reply_format: PROMPT::REPLY_FORMAT
     }.transform_values { |text| estimate(text) }
     sizes.each { |part, size| assert_operator size, :<=, BUDGETS.fetch(part), part }
@@ -105,15 +108,38 @@ class StudyHelper::PromptTest < ActiveSupport::TestCase
     assert_equal PROMPT::VERSION, build_request(course_name: "Python Fundamentals")[:prompt_version], "every request carries it"
   end
 
-  test "a published teaching guide version never changes" do
-    assert_equal GUIDE_DIGESTS.keys, StudyHelper::TeachingGuide::TEXTS.keys
-    GUIDE_DIGESTS.each do |version, digest|
-      assert_equal digest, Digest::SHA256.hexdigest(StudyHelper::TeachingGuide.text_for(version)), "add a new version instead of editing #{version}"
+  test "a published teaching guide version never changes, and the version pinned covers the brand it is filled with" do
+    guide = StudyHelper::TeachingGuide
+    assert_equal GUIDE_TEMPLATE_DIGESTS.keys, guide::TEMPLATES.keys
+    GUIDE_TEMPLATE_DIGESTS.each do |version, digest|
+      assert_equal digest, Digest::SHA256.hexdigest(guide::TEMPLATES.fetch(version)), "add a new version instead of editing #{version}"
     end
-    assert_raises(ArgumentError) { StudyHelper::TeachingGuide.text_for("1") }
+    with_school_name(SchoolBrand::DEFAULT_NAME) do
+      GUIDE_DEFAULT_DIGESTS.each do |version, digest|
+        assert_equal digest, Digest::SHA256.hexdigest(guide.text_for(version)), "version #{version} under the default brand"
+        assert_equal "#{version}.#{digest[0, 12]}", guide.version_for(version)
+      end
+    end
+    assert_equal guide.version_for(StudyHelper::VersionSet::TEACHING_GUIDE), StudyHelper::VersionSet::TEACHING_GUIDE_VERSION
+
+    with_school_name("Island Coding Academy") do
+      text = guide.text_for("2")
+      assert text.start_with?("Island Coding Academy teaching guide"), "the brand comes from configuration"
+      refute_includes text, SchoolBrand::DEFAULT_NAME
+      refute_equal "2.#{GUIDE_DEFAULT_DIGESTS.fetch('2')[0, 12]}", guide.version_for("2"), "another brand is another pinned version"
+    end
+    assert_raises(ArgumentError) { guide.text_for("1") }
   end
 
   private
+
+  def with_school_name(name)
+    original = SchoolBrand.current.name
+    SchoolBrand.current.name = name
+    yield
+  ensure
+    SchoolBrand.current.name = original
+  end
 
   # The shared client's estimate of a text as it travels inside the request
   # body, without the request's framing.

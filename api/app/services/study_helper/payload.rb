@@ -32,7 +32,7 @@ module StudyHelper
   # turn that doesn't fit without history and run output doesn't fit.
   module Payload
     # The rules: the pinned teaching guide and the helper's prompt.
-    SYSTEM = Prompt.system_for(TeachingGuide.text_for(VersionSet::TEACHING_GUIDE_VERSION)).freeze
+    SYSTEM = Prompt.system_for(TeachingGuide.text_for(VersionSet::TEACHING_GUIDE)).freeze
 
     # Room kept under the input ceiling for the corrective call's
     # instructions, so the corrective call (call 1's payload plus them)
