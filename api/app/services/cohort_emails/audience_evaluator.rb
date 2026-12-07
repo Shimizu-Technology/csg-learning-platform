@@ -3,7 +3,8 @@ module CohortEmails
   # which copy they get. Variants split learners by complementary progress
   # conditions. A matching variant replaces the main message, and a turned-off
   # variant skips its group instead of falling back to the main message.
-  # Unknown progress never counts as "Hasn't started".
+  # Unknown progress never counts as "Hasn't started", and a learner with no
+  # recorded work is not behind while the scope has no released lesson.
   class AudienceEvaluator
     SKIP = :skip
     UNKNOWN = :unknown
@@ -32,11 +33,16 @@ module CohortEmails
     end
 
     # Returns nil for the main message, the chosen variant, SKIP or UNKNOWN.
-    def choose(projection)
+    # `on` is a later school date whose releases decide whether a learner
+    # without work can be behind, for estimating a future send. Dispatch
+    # leaves it out and uses the projection's own date.
+    def choose(projection, on: nil)
       filter = @rules.dig("audience", "progress_filter")
       variants = @rules.fetch("variants")
-      return UNKNOWN if projection.nil? && (filter || variants.any?)
+      progress = filter || variants.any?
+      return UNKNOWN if projection.nil? && progress
       return SKIP unless @progress.matches?(filter, projection)
+      return SKIP if progress && !@progress.matches?("started", projection) && !@progress.released_lesson?(projection, on:)
 
       variant = variants.find { |item| @progress.matches?(item.fetch("progress_filter"), projection) }
       return unless variant

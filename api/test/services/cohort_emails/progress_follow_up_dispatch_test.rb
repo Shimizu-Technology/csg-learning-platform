@@ -13,6 +13,8 @@ module CohortEmails
     EMAIL_TABLE = /\b(?:FROM|JOIN|INTO|UPDATE)\s+"?cohort_email_/i
     GREAT_START = { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
       "subject" => "Great start", "body" => "Done {completed_lessons_count} of {released_lessons_count}." }.freeze
+    ACCESS_HELP = { "key" => "access_help", "progress_filter" => "not_started", "enabled" => true, "category" => "required_logistics",
+      "subject" => "Need help getting started", "body" => "Released {released_lessons_count}." }.freeze
 
     setup do
       @users = []
@@ -54,7 +56,7 @@ module CohortEmails
         Progress.where(enrollment_id: Enrollment.where(school_id: @school.id).select(:id)).delete_all
         [ CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
           CohortEmailDispatchControl, CohortEmailConfiguration, CohortEmailRoleAssignment, CohortEmailTemplateVersion,
-          PendingSchoolMailAcceptance, SchoolMailDelivery, ModuleAssignment, Enrollment, SchoolMembership, SchoolAuditEvent,
+          PendingSchoolMailAcceptance, SchoolMailDelivery, ModuleAssignment, LessonAssignment, Enrollment, SchoolMembership, SchoolAuditEvent,
           SchoolDeliveryAlert ].each { |model| model.where(school_id: @school.id).delete_all }
         SchoolSetting.where(school_id: @school.id).delete_all
         DeliveryCounter.where(key: [ SendBudget.key_for(@school.id, "email"), DeliverySignals.key_for(@school.id, "email") ]).delete_all
@@ -158,6 +160,69 @@ module CohortEmails
       assert_equal 1, run_pass.size
       assert_equal "accepted", late.reload.state
       assert_includes sent_to(late).fetch("html"), "Released 1, done 0."
+    end
+
+    test "before the scope releases a lesson, learners without work get no access help and learners with work keep Great start" do
+      @school.update!(time_zone: "Pacific/Honolulu") # 09:00 UTC is 23:00 the day before the first lesson opens
+      starter = follow_up
+      idle, _ = plan(starter, 1)
+      started, _ = plan(starter, 2)
+      record_work(started)
+      filtered, _ = plan(follow_up(key: "not-started", great_start: nil, "audience" => audience("progress_filter" => "not_started")), 3)
+      helped, _ = plan(follow_up(key: "help-variant", great_start: ACCESS_HELP), 4)
+
+      assert_equal 1, run_pass.size
+      assert_equal [ "accepted", "great_start" ], started.reload.values_at(:state, :variant_key)
+      [ idle, filtered, helped ].each do |delivery|
+        assert_equal [ "skipped", "not_eligible_for_email", nil ], delivery.reload.values_at(:state, :reason_code, :variant_key)
+      end
+      assert_empty CohortEmailAttentionItem.where(school_id: @school.id), "A private eligibility skip raises no alert"
+      assert_equal [ "Great start" ], @sent.map { |mail| mail.fetch("subject") }
+
+      @now = Time.utc(2027, 3, 15, 10) # school midnight: one lesson is released and nobody has started it
+      opened, _ = plan(follow_up(key: "after-release"), 5)
+      helped_later, _ = plan(follow_up(key: "help-after-release", great_start: ACCESS_HELP), 6)
+      assert_equal 2, run_pass.size
+      assert_equal [ "accepted", nil ], opened.reload.values_at(:state, :variant_key)
+      assert_includes sent_to(opened).fetch("html"), "Released 1, done 0."
+      assert_equal [ "accepted", "access_help" ], helped_later.reload.values_at(:state, :variant_key)
+      assert_includes sent_to(helped_later).fetch("html"), "Released 1."
+    end
+
+    test "authorization re-reads releases for a learner without work, and a retry keeps the access help it chose" do
+      @school.update!(time_zone: "Pacific/Honolulu") # nothing is released when the pass reads progress
+      occurrence = follow_up
+      unlocked, _ = plan(occurrence, 1)
+      waiting, _ = plan(occurrence, 2)
+      enrollment = Enrollment.find_by!(school_id: @school.id, user_id: unlocked.recipient_user_id)
+      assignment = nil
+      original = AudienceEvaluator::Prefetch.method(:new)
+      # Staff open the first lesson for one learner after the batched read and before their authorization.
+      early_unlock = lambda do |*args, **options|
+        original.call(*args, **options).tap do |prefetch|
+          refute_nil prefetch.enrollment(enrollment.id), "The batched read saw this learner before the unlock"
+          assignment ||= enrollment.lesson_assignments.create!(lesson: @lesson, unlocked: true, **enrollment.teaching_assignment_keys)
+        end
+      end
+
+      AudienceEvaluator::Prefetch.stub(:new, early_unlock) do
+        @transport.stub(:post!, Transport::Response.new(status: 429, body: "", headers: "Retry-After: 3700\r\n")) { run_pass }
+      end
+      refute_nil assignment
+      assert_equal [ "planned", nil ], unlocked.reload.values_at(:state, :variant_key)
+      first = unlocked.replay_body
+      assert_includes JSON.parse(first).fetch("html"), "Released 1, done 0."
+      assert_equal [ "skipped", "not_eligible_for_email" ], waiting.reload.values_at(:state, :reason_code)
+
+      # The retry sends the authorized access help although no lesson is released any more.
+      assignment.destroy!
+      @lesson.update!(published: false)
+      @now = unlocked.next_eligible_at
+      fresh, _ = plan(occurrence, 3)
+      assert_equal first, run_pass.sole.attempt.replay_body
+      assert_equal [ "accepted", nil ], unlocked.reload.values_at(:state, :variant_key)
+      assert_equal [ "skipped", "not_eligible_for_email" ], fresh.reload.values_at(:state, :reason_code)
+      assert_equal [ unlocked.recipient_user.email ], @sent.map { |mail| mail.fetch("to") }
     end
 
     test "pending invitees and staff-only recipients receive no learner progress mail" do

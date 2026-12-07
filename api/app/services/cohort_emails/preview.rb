@@ -33,7 +33,7 @@ module CohortEmails
 
       candidates.each_slice(50).flat_map do |batch|
         projections = progress.projections(batch)
-        batch.select { |recipient| AudienceEvaluator.sends?(evaluator.choose(projections[recipient.enrollment.id])) }
+        batch.select { |recipient| AudienceEvaluator.sends?(evaluator.choose(projections[recipient.enrollment.id], on: send_date)) }
       end
     end
 
@@ -43,7 +43,7 @@ module CohortEmails
       @recipient = recipient
       @dispatch_user = @dispatch_timing = @personal_start_context = nil
       @projection = @progress_counts = nil
-      variant = progress_rules? ? evaluator.choose(projection) : nil
+      variant = progress_rules? ? evaluator.choose(projection, on: send_date) : nil
       return unless AudienceEvaluator.sends?(variant)
 
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: recipient.pending ? "pending_students" : "students")
@@ -64,7 +64,7 @@ module CohortEmails
       return if recipient ? !audience_includes?(recipient) : !@rules.dig("audience", "staff") || progress_rules?
 
       @recipient, @dispatch_user, @dispatch_timing = recipient, user, dispatch_timing
-      @personal_start_context = @progress_counts = nil
+      @personal_start_context = @progress_counts = @current_enrollment = nil
       @projection = projection
       if replay
         variant = enabled_variants.find { |item| item["key"] == variant_key }
@@ -169,13 +169,24 @@ module CohortEmails
 
     # A prefetched read can be a few seconds old, and recording work only moves
     # a learner away from "Hasn't started". So a learner the prefetch shows
-    # without work is read again here, inside the authorization, and chosen
-    # from that read. Learners it already shows with work keep the prefetch.
+    # without work is read again here, inside the authorization, from the
+    # current enrollment and its assignments, and chosen from that read. That
+    # read also decides whether any lesson is released yet. Learners the
+    # prefetch already shows with work keep it.
     def choose_at_authorization(prefetched:)
       if prefetched && projection && !progress.matches?("started", projection)
         @projection = nil
       end
       evaluator.choose(projection)
+    end
+
+    # A dated email's school date, which the preview and the timeline both
+    # use to judge released lessons for a send that is still ahead.
+    def send_date
+      return @send_date if defined?(@send_date)
+
+      @phase_result ||= @inputs.resolve_phases
+      @send_date = TimelineDates.new(@cohort, @phase_result.fetch(:resolved_phases)).resolve(@rules.fetch("trigger"))
     end
 
     def evaluator
@@ -196,7 +207,7 @@ module CohortEmails
       return @projection if @projection
       return unless @recipient && !@recipient.pending
 
-      @projection = progress.projection(@recipient.enrollment)
+      @projection = progress.projection(@dispatch_user ? current_enrollment : @recipient.enrollment)
     rescue ActiveRecord::StatementInvalid, Unavailable
       raise
     rescue StandardError => error
@@ -204,6 +215,12 @@ module CohortEmails
 
       Rails.logger.warn("[CohortEmails::Preview] progress_unavailable error_class=#{error.class.name}")
       raise Unavailable.new("Learner progress could not be read for this email.", code: "progress_unavailable", field: "progress_scope")
+    end
+
+    # Authorization renders from the learner's enrollment as it is now. The
+    # pass's batched read may have loaded it, with its assignments, earlier.
+    def current_enrollment
+      @current_enrollment ||= Enrollment.find(@recipient.enrollment.id)
     end
 
     def signer(key)

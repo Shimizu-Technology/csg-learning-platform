@@ -268,6 +268,8 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
 
   test "a progress hold from a removed module clears after rebinding and reapproval, then sends" do
     second = CurriculumModule.create!(curriculum: @curriculum, name: "Second", position: 1, day_offset: 0, schedule_days: "weekdays")
+    Lesson.create!(curriculum_module: second, title: "Second lesson", position: 0, release_day: 0, published: true, required: true)
+      .content_blocks.create!(block_type: :text, position: 0, body: "Read the notes.")
     assigned = { "assigned" => true, "unlocked" => true }
     @cohort.update!(content_defaults: { @module.id.to_s => assigned, second.id.to_s => assigned })
     bind = ->(module_id) do
@@ -283,7 +285,8 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     })
     pin_entries("follow-up" => follow_up)
     learner = person("waiting", :student)
-    enroll(learner)
+    enrollment = enroll(learner)
+    ModuleAssignment.create!(enrollment:, curriculum_module: second, unlocked: true, **enrollment.teaching_assignment_keys)
     travel_to(Time.utc(2027, 2, 20, 12)) { approve_schedule }
     plan_at(Time.utc(2027, 3, 4, 13)) # three days after start; 09:00 CST is 15:00 UTC
     delivery = CohortEmailRecipientDelivery.find_by!(school_id: @school.id, recipient_user_id: learner.id)
