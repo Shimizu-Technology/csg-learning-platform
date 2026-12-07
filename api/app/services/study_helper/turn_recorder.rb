@@ -35,8 +35,10 @@ module StudyHelper
     #
     # ladder: the step decided for this reply (Ladder::Decision), written here
     # with the counter. example_used: the reply showed its step-3 example.
+    # answer_request: the reply's flag that the student asked for the answer,
+    # counted on the thread.
     def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, ladder:, example_used: false,
-                code_card: nil)
+                code_card: nil, answer_request: false)
       result = nil
       StudyHelperThread.transaction do
         school = lock_school!(subject)
@@ -95,6 +97,7 @@ module StudyHelper
         ])
         thread.update!(
           learner_visible: true, message_count: thread.message_count + 2, last_message_at: now,
+          answer_request_count: thread.answer_request_count + (answer_request ? 1 : 0),
           ladder_step: step, highest_step: [ thread.highest_step, step ].max,
           metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION
         )

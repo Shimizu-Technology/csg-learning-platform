@@ -360,17 +360,29 @@ module StudyHelper
       end
     end
 
-    # The learner is shown only the reply check's canonical text. An empty
-    # reply is malformed. A blocked reply is kept for staff and the turn
-    # ends without a reply; the corrective call and fallback come later.
+    # A reply without its structure (ReplyFormat) is malformed: kept for
+    # staff as it came, never shown, and the turn fails uncounted with no
+    # corrective call. Otherwise its flags are kept with it, and the learner
+    # is shown only the reply check's canonical text of its reply; one that
+    # canonicalizes to nothing is malformed too. A blocked reply is kept for
+    # staff and the turn ends without a reply; the corrective call and
+    # fallback come later.
     def check_reply(turn, text, outcome)
+      parsed = ReplyFormat.parse(text)
+      unless parsed
+        outcome.keep_staff_only("malformed", text.to_s)
+        return outcome.end_as("provider_failed", error_code: "malformed_reply")
+      end
+
+      outcome.reply_flags = parsed.flags
       result = ReplyCheck.call(
-        reply: text.to_s, step: outcome.ladder.step, examples_left: outcome.ladder.examples_left, protected_blocks: [ protected_block ],
+        reply: parsed.reply, step: outcome.ladder.step, examples_left: outcome.ladder.examples_left, protected_blocks: [ protected_block ],
         starter_code: snapshot.starter_code, visible_text: snapshot.visible_text, taught_names: snapshot.taught_names
       )
       outcome.check_outcome = {
         "allowed" => result.allowed?, "version" => result.version,
-        "reasons" => result.reasons.map { |reason| { "rule" => reason[:rule], "code" => reason[:code].to_s } }.uniq
+        "reasons" => result.reasons.map { |reason| { "rule" => reason[:rule], "code" => reason[:code].to_s } }.uniq,
+        "flags" => parsed.flags
       }
       if result.display_text.to_s.strip.empty?
         outcome.keep_staff_only("malformed", text.to_s)
@@ -390,7 +402,7 @@ module StudyHelper
       committed = TurnRecorder.commit!(
         turn: turn, subject: @subject, thread_id: @thread_id, student_message: outcome.student_message,
         redactions: outcome.redactions, code_card: outcome.code_card, reply: reply, check_outcome: outcome.check_outcome,
-        ladder: outcome.ladder, example_used: example_used
+        ladder: outcome.ladder, example_used: example_used, answer_request: outcome.reply_flags.fetch("answer_request")
       )
       case committed.status
       when :completed then outcome.complete!

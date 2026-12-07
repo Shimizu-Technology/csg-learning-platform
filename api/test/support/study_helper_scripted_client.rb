@@ -9,7 +9,10 @@ class StudyHelperScriptedClient
   attr_reader :requests
 
   # reply: a String, or a callable taking the request arguments and returning
-  # a String or an Ai::AnthropicClient::Response.
+  # a String or an Ai::AnthropicClient::Response. A String is the reply's
+  # text, sent back in the reply structure (StudyHelper::ReplyFormat) with
+  # both flags false; script raw(text) or structured(text, flags) to send
+  # something else.
   def initialize(reply: DEFAULT_REPLY)
     raise "StudyHelperScriptedClient is for tests and local development only" if Ai::AnthropicClient.production_environment?
 
@@ -30,6 +33,16 @@ class StudyHelperScriptedClient
   end
 
   def self.ok(text, args = {})
+    structured(text, args: args)
+  end
+
+  # The reply structure around text, with the given flags.
+  def self.structured(text, worrying: false, answer_request: false, args: {})
+    raw(JSON.generate(reply: text, worrying: worrying, answer_request: answer_request), args)
+  end
+
+  # The provider's text exactly as given, structure or not.
+  def self.raw(text, args = {})
     response(status: :ok, content_text: text, usage: USAGE, ambiguous: false, http_status: 200, args: args)
   end
 

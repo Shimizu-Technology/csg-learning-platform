@@ -30,6 +30,19 @@ class StudyHelperMessage < ApplicationRecord
     logger.silence { rows.map { |row| create!(row) } }
   end
 
+  # The flags a helper reply came back with (StudyHelper::ReplyFormat):
+  # { "worrying" => true/false, "answer_request" => true/false }, kept in
+  # check_outcome. Nil on a student message and a reply without its
+  # structure.
+  def reply_flags
+    flags = check_outcome["flags"]
+    flags.is_a?(Hash) ? flags : nil
+  end
+
+  def worrying? = reply_flags&.fetch("worrying", false) == true
+
+  def answer_request? = reply_flags&.fetch("answer_request", false) == true
+
   def content_expired?(now = Time.current)
     content_expires_at <= now
   end

@@ -2,9 +2,10 @@ module StudyHelper
   # What one turn produced, gathered as TurnService runs and read by
   # TurnFinisher: the terminal status (nil until something ends the turn),
   # the screened student message and code card, the ladder step decided for
-  # the reply, and any model reply only staff may see.
+  # the reply, the flags the model's reply came back with (ReplyFormat), and
+  # any model reply only staff may see.
   class TurnOutcome
-    attr_accessor :student_message, :redactions, :code_card, :check_outcome, :ladder
+    attr_accessor :student_message, :redactions, :code_card, :check_outcome, :ladder, :reply_flags
     attr_reader :status, :error_code, :staff_only_kind, :staff_only_body
 
     def initialize

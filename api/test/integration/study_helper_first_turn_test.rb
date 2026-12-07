@@ -88,7 +88,8 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
       assert_in_delta 90.days.from_now, message.content_expires_at, 5
     end
     reply = thread.messages.last
-    assert_equal({ "allowed" => true, "version" => StudyHelper::ReplyCheck::VERSION, "reasons" => [] }, reply.check_outcome)
+    assert_equal({ "allowed" => true, "version" => StudyHelper::ReplyCheck::VERSION, "reasons" => [],
+      "flags" => { "worrying" => false, "answer_request" => false } }, reply.check_outcome)
 
     turn = StudyHelperTurn.sole
     assert_equal [ "completed", thread.id ], [ turn.status, turn.thread_id ]
@@ -605,6 +606,74 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     refute thread.messages.last.check_outcome.fetch("allowed")
     assert_equal "reply_blocked", StudyHelperTurn.sole.error_code
     assert_nil get_panel.fetch("thread"), "the learner never sees a staff-only thread"
+  end
+
+  test "a reply missing its structure is a failed turn: never shown, not counted, kept for staff as it came" do
+    accept_disclosure!
+    [
+      REPLY,
+      { reply: REPLY, worrying: false }.to_json,
+      { reply: REPLY, worrying: "false", answer_request: false }.to_json,
+      { reply: " ", worrying: false, answer_request: false }.to_json,
+      "Here you go: #{{ reply: REPLY, worrying: false, answer_request: false }.to_json}"
+    ].each_with_index do |raw, index|
+      script(StudyHelperScriptedClient.raw(raw))
+      body = send_turn("Why is my total wrong? (#{index})")
+
+      turn = StudyHelperTurn.order(:id).last
+      assert_equal [ "provider_failed", "malformed_reply" ], [ body.dig("turn", "status"), turn.error_code ], raw
+      assert_nil body.fetch("thread"), raw
+      refute_includes response.body, REPLY, "nothing of the reply reaches the learner"
+      kept = StudyHelperMessage.where(turn_id: turn.id).order(:id)
+      assert_equal [ %w[student staff_only], %w[malformed staff_only] ], kept.map { |message| message.values_at(:kind, :visibility) }, raw
+      assert_equal raw, kept.last.body, "staff see the reply as it came"
+      assert_nil kept.last.reply_flags
+      assert_equal 1, @client.requests.size, "no corrective call"
+      assert_equal %w[settled released_unsent], StudyHelper::TurnEnvelope.claims_for(turn.envelope_id).map(&:status),
+        "the billed call stays settled and the second allocation is released"
+    end
+    assert_equal 0, StudyHelperThread.learner_visible.count
+    assert_nil get_panel.fetch("thread"), "the ladder didn't move: there is no conversation for the learner"
+  end
+
+  test "each reply's worrying and answer-request flags are stored with it, counted on the thread, and never sent to the learner" do
+    accept_disclosure!
+    script(StudyHelperScriptedClient.structured(REPLY, answer_request: true))
+    body = send_turn("Just give me the code for the total")
+    assert_equal "completed", body.dig("turn", "status")
+    assert_equal REPLY, body.dig("thread", "messages").last.fetch("body"), "the learner sees the reply text, not the structure"
+    %w[worrying answer_request flags check_outcome].each { |key| refute_includes response.body, key }
+
+    thread = StudyHelperThread.sole
+    reply = thread.messages.last
+    assert_equal({ "worrying" => false, "answer_request" => true }, reply.reply_flags)
+    assert reply.answer_request?
+    refute reply.worrying?
+    assert_equal 1, thread.answer_request_count
+
+    script(StudyHelperScriptedClient.structured(REPLY))
+    send_turn("Ok, what should I look at?", thread_id: thread.id)
+    assert_equal 1, thread.reload.answer_request_count
+    refute thread.messages.last.answer_request?
+
+    script(StudyHelperScriptedClient.structured(REPLY, worrying: true))
+    send_turn("Is my loop right?", thread_id: thread.id)
+    flagged = thread.messages.reload.last
+    assert flagged.worrying?
+    assert_nil thread.messages.find_by(role: "student").reply_flags
+    assert_equal 0, StudyHelperFlag.where(kind: "worrying").count, "acting on the flag (alerts and the fixed text) comes later"
+    assert_equal 0, Notification.count, "no alert is sent"
+  end
+
+  test "a blocked reply keeps its flags for staff and doesn't count toward the thread" do
+    accept_disclosure!
+    script(StudyHelperScriptedClient.structured("Write this:\n```python\nfor item in items:\n    total = total + item\n```", answer_request: true))
+    assert_equal "provider_failed", send_turn("Just give me the answer").dig("turn", "status")
+
+    blocked = StudyHelperMessage.find_by!(kind: "blocked")
+    assert blocked.answer_request?
+    refute blocked.check_outcome.fetch("allowed")
+    assert_equal 0, StudyHelperThread.sole.answer_request_count
   end
 
   test "a reply is shown as the reply check's canonical text, never the raw provider text" do

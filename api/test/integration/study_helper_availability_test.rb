@@ -27,7 +27,7 @@ class StudyHelperAvailabilityTest < ActionDispatch::IntegrationTest
       @sends += 1
       Ai::AnthropicClient::Response.new(
         status: :ok, error_code: nil, http_status: 200, provider_request_id: "req_#{SecureRandom.hex(4)}",
-        model_id: Ai::AnthropicClient::MODEL_ID, content_text: "What does your loop print?",
+        model_id: Ai::AnthropicClient::MODEL_ID, content_text: { reply: "What does your loop print?", worrying: false, answer_request: false }.to_json,
         usage: { input_tokens: 1_000, output_tokens: 100 }, ambiguous: false, estimated_input_tokens: nil,
         serialized_bytesize: nil, prompt_version: nil, teaching_guide_version: nil
       )

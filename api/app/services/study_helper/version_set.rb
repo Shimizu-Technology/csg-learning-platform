@@ -10,9 +10,11 @@ module StudyHelper
   #
   # Bump the matching constant with any change to that part:
   # - PROMPT_VERSION: the system prompt and the instructions sent with a turn.
-  # - TEACHING_GUIDE_VERSION: the helper's pinned teaching guide. A grading-side
-  #   guide edit doesn't change it (foundation F6: a published guide version's
-  #   text never changes).
+  #   It is Prompt::VERSION, which changes with any change to the prompt's
+  #   text, so it can't be forgotten.
+  # - TEACHING_GUIDE_VERSION: the helper's pinned teaching guide
+  #   (TeachingGuide). A grading-side guide edit doesn't change it (foundation
+  #   F6: a published guide version's text never changes).
   # - REPLY_CHECK_VERSION: the reply check's own VERSION, read from it.
   # - HELPER_LOGIC_VERSION: server code that shapes replies without being the
   #   prompt or the check: ladder steps and message classification, the
@@ -20,10 +22,10 @@ module StudyHelper
   # The model is the shared client's pinned model.
   module VersionSet
     MODEL_ID = Ai::AnthropicClient::MODEL_ID
-    PROMPT_VERSION = "3".freeze
-    TEACHING_GUIDE_VERSION = "1".freeze
+    PROMPT_VERSION = StudyHelper::Prompt::VERSION
+    TEACHING_GUIDE_VERSION = "2".freeze
     REPLY_CHECK_VERSION = StudyHelper::ReplyCheck::VERSION
-    HELPER_LOGIC_VERSION = "3".freeze
+    HELPER_LOGIC_VERSION = "4".freeze
 
     KEYS = %w[model_id prompt_version teaching_guide_version reply_check_version helper_logic_version].freeze
     MAX_VALUE_LENGTH = 64

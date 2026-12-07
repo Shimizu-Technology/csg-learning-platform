@@ -71,7 +71,7 @@ class StudyHelperFullContextTest < ActionDispatch::IntegrationTest
 
     request = @client.requests.sole
     turn = StudyHelperTurn.sole
-    assert_equal StudyHelper::Payload::RULES, request[:system], "the rules"
+    assert_equal StudyHelper::Payload::SYSTEM, request[:system], "the rules"
     assert_equal [ "user" ], request[:messages].map { |message| message[:role] }
     assert_equal StudyHelper::VersionSet::PROMPT_VERSION, request[:prompt_version]
     assert_equal StudyHelper::VersionSet::TEACHING_GUIDE_VERSION, request[:teaching_guide_version]
@@ -321,7 +321,7 @@ class StudyHelperFullContextTest < ActionDispatch::IntegrationTest
 
     request = @client.requests.sole
     sent = sent_content
-    assert_equal StudyHelper::Payload::RULES, request[:system]
+    assert_equal StudyHelper::Payload::SYSTEM, request[:system]
     assert_equal 1, request[:messages].size
     %w[student_message exercise protected student_code].each do |tag|
       assert_equal 1, sent.scan("</#{tag}>").size, "only the payload closes #{tag}"
