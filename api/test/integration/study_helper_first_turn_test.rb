@@ -405,6 +405,18 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     refute_includes output, "total = total + item"
   end
 
+  test "message text stays out of the logs when SQL values are written inline, as behind the transaction pooler" do
+    accept_disclosure!
+    secret_phrase = "otter-lantern-#{SecureRandom.hex(4)}"
+    script("Look at `total` again, #{secret_phrase}-reply.")
+    output = capture_logs do
+      ActiveRecord::Base.connection.unprepared_statement { send_turn("My code prints #{secret_phrase}-message") }
+    end
+
+    assert_includes output, "INSERT INTO"
+    refute_includes output, secret_phrase
+  end
+
   test "a block with a conversation can't be deleted or change type" do
     accept_disclosure!
     send_turn("Why?")

@@ -38,10 +38,10 @@ module StudyHelper
         end
 
         thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: now)
-        [
+        StudyHelperMessage.create_quietly!([
           message_row(thread, locked, role: "student", kind: "student", visibility: "student", body: student_message, redactions: redactions, now: now),
           message_row(thread, locked, role: "assistant", kind: "reply", visibility: "student", body: reply, check_outcome: check_outcome, now: now)
-        ].each { |row| StudyHelperMessage.create!(row) }
+        ])
         thread.update!(
           learner_visible: true, message_count: thread.message_count + 2, last_message_at: now,
           metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION
@@ -69,10 +69,10 @@ module StudyHelper
         next if locked.status == "completed" || StudyHelperMessage.exists?(turn_id: locked.id)
 
         thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: false, now: now)
-        [
+        StudyHelperMessage.create_quietly!([
           message_row(thread, locked, role: "student", kind: "student", visibility: "staff_only", body: student_message, redactions: redactions, now: now),
           message_row(thread, locked, role: "assistant", kind: kind, visibility: "staff_only", body: body, check_outcome: check_outcome, now: now)
-        ].each { |row| StudyHelperMessage.create!(row) }
+        ])
         thread.update!(last_message_at: now, metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION)
         if !locked.terminal?
           locked.update!(status: status, error_code: error_code, thread_id: thread.id, completed_at: now)

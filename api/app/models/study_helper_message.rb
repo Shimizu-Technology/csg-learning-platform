@@ -20,6 +20,16 @@ class StudyHelperMessage < ApplicationRecord
 
   scope :learner_visible, -> { where(visibility: "student") }
 
+  # Creates the rows with the Active Record log silenced below error. With
+  # prepared statements off (the transaction pooler in production), the SQL
+  # log writes values inline, where filter_parameters can't reach them, so
+  # message text would reach the logs at debug level.
+  def self.create_quietly!(rows)
+    return rows.each { |row| create!(row) } unless logger.respond_to?(:silence)
+
+    logger.silence { rows.each { |row| create!(row) } }
+  end
+
   def content_expired?(now = Time.current)
     content_expires_at <= now
   end
