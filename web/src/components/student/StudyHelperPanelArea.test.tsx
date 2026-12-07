@@ -94,3 +94,29 @@ it('shows nothing when the helper is off for the cohort, or for a saved copy of 
     await view.close()
   }
 })
+
+const signedIn = "Your code from Hafa Code wasn't attached because you signed in. Go back to Hafa Code and tap Get a hint again, or paste it below."
+
+it('says under the heading why Hafa Code’s code is missing after sign-in', async () => {
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" arrival={{ kind: 'signin' }} />)
+  const note = view.host.querySelector('[data-hint-arrival="signin"]')
+  expect(note?.textContent).toBe(signedIn)
+  expect(view.host.querySelector('#hint-helper-7')?.nextElementSibling).toBe(note)
+  await view.close()
+})
+
+it('says the helper isn’t available on a Get a hint arrival to a block with no helper state', async () => {
+  expect(await render(<StudyHelperPanelArea block={{ ...withStuck }} cohortId={3} savedData={false} helpAt="top" />).then(async (view) => { const html = view.host.innerHTML; await view.close(); return html })).toBe('')
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck }} cohortId={3} savedData={false} helpAt="top" arrival={{ kind: 'unavailable' }} />)
+  expect(view.host.textContent).toBe(unavailable + pointer)
+  await view.close()
+})
+
+it('drops the arrival when the server closes the helper, so attached code is never sent', async () => {
+  getPanel.mockResolvedValueOnce({ data: null, error: 'unavailable', status: 403 })
+  const closed = vi.fn()
+  const view = await render(<StudyHelperPanelArea block={{ ...withStuck, study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" arrival={{ kind: 'attached', payload: 'z.CANARY' }} onArrivalClosed={closed} />)
+  expect(closed).toHaveBeenCalled()
+  expect(view.host.textContent).toBe(unavailable + pointer)
+  await view.close()
+})

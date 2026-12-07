@@ -118,7 +118,9 @@ function MessageBubble({ message }: { message: Message }) {
 // until the whole reply arrives; replies are never streamed. Whatever goes
 // wrong here stays inside the panel, so the editor, Run, Hafa Code and
 // submission on the page keep working.
-export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void }) {
+// arrivalNote says how the learner got here from Get a hint in Hafa Code; it
+// sits under the heading whatever state the panel is in.
+export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrivalNote }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void; arrivalNote?: ReactNode }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
@@ -222,19 +224,19 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
 
   if (loadError) {
     return (
-      <PanelFrame headingId={headingId}>
+      <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
         <p className="text-sm text-ink-secondary">The hint helper couldn't load.</p>
         <Button variant="secondary" className="mt-3" onClick={() => void load()}><RotateCw className="h-4 w-4" aria-hidden="true" />Try again</Button>
       </PanelFrame>
     )
   }
   if (!panel) {
-    return <PanelFrame headingId={headingId}><p className="text-sm text-ink-muted">Loading the hint helper…</p></PanelFrame>
+    return <PanelFrame headingId={headingId} arrivalNote={arrivalNote}><p className="text-sm text-ink-muted">Loading the hint helper…</p></PanelFrame>
   }
 
   if (!panel.disclosure.acknowledged) {
     return (
-      <PanelFrame headingId={headingId}>
+      <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
         <p className="text-sm font-medium text-ink">Before you start</p>
         <p data-study-helper-disclosure className="mt-2 break-words text-sm leading-6 text-ink-secondary">{panel.disclosure.text}</p>
         {acceptFailed && (
@@ -251,7 +253,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
 
   const count = messageCharacterCount(draft)
   return (
-    <PanelFrame headingId={headingId}>
+    <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
       {thread && thread.messages.length > 0 && (
         <ol className="mb-3 space-y-2" aria-label="Your conversation with the hint helper">
           {thread.messages.map((message) => <MessageBubble key={message.id} message={message} />)}
@@ -298,10 +300,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   )
 }
 
-function PanelFrame({ headingId, children }: { headingId: string; children: ReactNode }) {
+function PanelFrame({ headingId, arrivalNote, children }: { headingId: string; arrivalNote?: ReactNode; children: ReactNode }) {
   return (
     <>
       <h3 id={headingId} className="mb-3 text-sm font-semibold text-ink">Hint helper</h3>
+      {arrivalNote}
       {children}
     </>
   )

@@ -9,6 +9,7 @@ import { clerkAppearanceFor, clerkLocalizationFor, useClerkAuthMode } from './li
 import { initTheme, useTheme } from './lib/theme'
 import { startSchoolBrand } from './lib/schoolBrand'
 import { captureSchoolInvitation } from './lib/schoolInvitation'
+import { takeHintHandoff } from './lib/hintHandoff'
 import './index.css'
 
 const PUBLISHABLE_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY
@@ -44,6 +45,9 @@ function Root() {
   )
 }
 
+// Code from Hafa Code's Get a hint, held by index.html's first script, moves
+// into page memory before anything else runs (see lib/hintHandoff).
+takeHintHandoff()
 // index.html already set data-theme; this keeps it in step with the OS and other tabs.
 captureSchoolInvitation()
 initTheme()

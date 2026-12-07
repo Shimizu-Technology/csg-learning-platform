@@ -176,7 +176,7 @@ describe('browser chrome', () => {
 })
 
 describe('index.html boot script (no flash)', () => {
-  const script = indexHtml.match(/<script>\s*(\(function \(\) \{[\s\S]*?PUBLIC_SURFACE[\s\S]*?\}\)\(\);)\s*<\/script>/)?.[1] || ''
+  const script = [...indexHtml.matchAll(/<script>\s*([\s\S]*?)\s*<\/script>/g)].map((match) => match[1]).find((body) => body.includes('PUBLIC_SURFACE')) || ''
 
   function boot(path: string) {
     document.head.innerHTML = '<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff">'

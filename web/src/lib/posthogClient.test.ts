@@ -141,3 +141,47 @@ describe('lazy PostHog client', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('hand-off cleaner (before_send)', () => {
+  const CANARY = 'CANARY7f3a'
+
+  it('removes anything that names a Get a hint hand-off from every event before it is sent', async () => {
+    const { withoutHintHandoff } = await import('./posthogClient')
+    const event = {
+      event: '$exception',
+      properties: {
+        $current_url: `https://learn.example/lessons/42?cohort_id=2#handoff=${CANARY}`,
+        $referrer: `https://learn.example/hint-handoff?lesson=42&block=8#HANDOFF=${CANARY}`,
+        $pathname: '/lessons/42',
+        note: `copied handoff=${CANARY}`,
+        $exception_list: [{ value: `bad #handoff=${CANARY}`, stacktrace: { frames: [{ filename: `https://learn.example/x#a&handoff=${CANARY}` }] } }],
+        count: 3,
+        empty: null,
+      },
+      $set: { $current_url: `https://learn.example/#handoff=${CANARY}` },
+    }
+    const cleaned = withoutHintHandoff(event)
+    expect(JSON.stringify(cleaned)).not.toContain(CANARY)
+    expect(cleaned.properties.$current_url).toBe('https://learn.example/lessons/42?cohort_id=2')
+    expect(cleaned.properties.$referrer).toBe('https://learn.example/hint-handoff?lesson=42&block=8')
+    expect(cleaned.properties).not.toHaveProperty('note')
+    expect(cleaned.properties.$exception_list[0].value).toBe('bad ')
+    expect(cleaned.properties.$pathname).toBe('/lessons/42')
+    expect(cleaned.properties.count).toBe(3)
+    expect(cleaned.properties.empty).toBeNull()
+    expect(cleaned.$set.$current_url).toBe('https://learn.example/')
+  })
+
+  it('is installed as before_send when PostHog loads', async () => {
+    vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test')
+    const module = await import('./posthogClient')
+    const fake = { init: vi.fn(), capture: vi.fn(), reset: vi.fn(), startSessionRecording: vi.fn(), opt_out_capturing: vi.fn() }
+    module.__testing.reset(async () => ({ default: fake as never }))
+    module.setPostHogIdentity({ kind: 'anonymous' })
+    await module.loadPostHog()
+    const options = (fake.init.mock.calls[0] as unknown[])[1] as { before_send: (event: unknown) => { properties: Record<string, string> } | null }
+    const beforeSend = options.before_send
+    expect(beforeSend({ event: '$pageview', properties: { $current_url: `https://learn.example/lessons/42#handoff=${CANARY}` } })?.properties.$current_url).toBe('https://learn.example/lessons/42')
+    expect(beforeSend(null)).toBeNull()
+  })
+})
