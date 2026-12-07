@@ -74,7 +74,7 @@ module CohortEmails
 
         rules = entry.fetch(:snapshot).fetch(:rules)
         rules["category"] == "required_logistics" ||
-          rules.fetch("variants").any? { |variant| variant["category"] == "required_logistics" }
+          rules.fetch("variants").any? { |variant| variant["enabled"] && variant["category"] == "required_logistics" }
       end
     end
 
@@ -131,9 +131,7 @@ module CohortEmails
       trigger, audience = rules.values_at("trigger", "audience")
       start_based = trigger["kind"] == "personal_start" ||
         (trigger["kind"] == "date_offset" && %w[cohort_start phase_start].include?(trigger["anchor"]) && trigger["offset_days"] >= 0)
-      start_based && audience["students"] && (
-        audience["progress_filter"] == "not_started" || rules["variants"].any? { |variant| variant["progress_filter"] == "not_started" }
-      )
+      start_based && audience["students"] && AudienceEvaluator.reaches_not_started?(rules)
     end
 
     def entries
@@ -189,7 +187,7 @@ module CohortEmails
         key: key, template: template_data(template, compare: @admin), newer_template: newer_template(template),
         audience: estimate, trigger: trigger, cutoff: cutoff, date: target, recipient_local: recipient_local,
         late_joiner_policy: (rules["late_joiner_policy"] if TimelineDates::FIXED.include?(trigger["kind"])),
-        warnings: warnings, send_projections: send_projections, category: rules["category"], variants: rules.fetch("variants").pluck("key"),
+        warnings: warnings, send_projections: send_projections, category: rules["category"], variants: rules.fetch("variants").select { |variant| variant["enabled"] }.pluck("key"),
         signer: signer_summary(rules, signer_inputs), snapshot: snapshot
       }
     rescue Preview::Unavailable => error
@@ -205,9 +203,11 @@ module CohortEmails
       { role_key: key, label: @signer_resolver.roles.dig(key, "label"), name: signature&.dig(:name), title: signature&.dig(:title) }
     end
 
+    # A turned-off variant stays in the approved rules so its learners are
+    # skipped instead of receiving the main message.
     def rules_for(entry, template)
-      template.rules.merge("variants" => template.rules.fetch("variants").filter_map do |variant|
-        variant.merge("enabled" => true) if entry.fetch(:variant_overrides).fetch(variant.fetch("key"), variant.fetch("enabled"))
+      template.rules.merge("variants" => template.rules.fetch("variants").map do |variant|
+        variant.merge("enabled" => entry.fetch(:variant_overrides).fetch(variant.fetch("key"), variant.fetch("enabled")))
       end)
     end
 

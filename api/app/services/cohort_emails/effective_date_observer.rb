@@ -202,7 +202,7 @@ module CohortEmails
     def self.required_entry?(entry)
       rules = entry.is_a?(Hash) ? entry["rules"] || {} : {}
       rules["category"] == "required_logistics" ||
-        Array(rules["variants"]).any? { |variant| variant["category"] == "required_logistics" }
+        Array(rules["variants"]).any? { |variant| variant["enabled"] && variant["category"] == "required_logistics" }
     end
 
     class << self

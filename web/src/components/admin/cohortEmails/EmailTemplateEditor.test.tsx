@@ -250,6 +250,38 @@ it.each(['Reminder', 'Welcome'])('closes the editor after archiving Welcome only
   }
 })
 
+it('starts a progress follow-up three days after the start with the optional Great start variant on', async () => {
+  api.validateCohortEmailTemplate.mockResolvedValue({ data: { validation_errors: [], warnings: [] } })
+  api.saveCohortEmailTemplate.mockResolvedValue({ data: { ...version, id: 30, template_key: 'progress-follow-up', name: 'Progress follow-up' } })
+  await renderLibrary()
+  await click('New progress follow-up')
+
+  expect(textControl('Template name').value).toBe('Progress follow-up')
+  expect(textControl('Day offset (negative for before)').value).toBe('3')
+  expect(textControl('Variant subject').value).toBe('Great start in {cohort_name}')
+  const enabled = [...host.querySelectorAll('label')].find(item => item.textContent?.trim() === 'Use this variant')!
+  expect(enabled.querySelector('input')!.checked).toBe(true)
+
+  select('Date anchor', 'phase_start')
+  input('Phase key', 'prework')
+  expect(textControl('Day offset (negative for before)').value).toBe('3')
+  select('Trigger', 'personal_start')
+  expect(textControl('Days after start').value).toBe('3')
+  select('Trigger', 'date_offset')
+  input('Day offset (negative for before)', '4')
+  act(() => enabled.querySelector('input')!.click())
+  await click('Save draft')
+  expect(api.saveCohortEmailTemplate).toHaveBeenCalledWith(expect.objectContaining({
+    name: 'Progress follow-up', template_key: undefined,
+    rules: expect.objectContaining({
+      category: 'required_logistics',
+      trigger: { kind: 'date_offset', anchor: 'cohort_start', offset_days: 4 },
+      variants: [expect.objectContaining({ key: 'great_start', progress_filter: 'started', category: 'optional', enabled: false })],
+    }),
+  }))
+  expect(host.textContent).toContain('Progress follow-up saved as version 1')
+})
+
 it('shows live copy and structure errors together and updates warnings with the response', async () => {
   api.validateCohortEmailTemplate
     .mockResolvedValueOnce({ data: { validation_errors: [

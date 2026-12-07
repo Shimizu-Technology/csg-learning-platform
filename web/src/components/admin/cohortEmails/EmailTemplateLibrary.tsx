@@ -5,9 +5,9 @@ import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { EmailTemplateEditor } from './EmailTemplateEditor'
 import { SchoolEmailAuthoringDefaults } from './SchoolEmailAuthoringDefaults'
-import type { TemplateLibrary, TemplateVersion } from './templateAuthoring'
+import { progressFollowUpTemplate, type TemplateLibrary, type TemplateVersion } from './templateAuthoring'
 
-type EditorSession = { id: number; version?: TemplateVersion }
+type EditorSession = { id: number; version?: TemplateVersion; starter?: ReturnType<typeof progressFollowUpTemplate> }
 
 export function EmailTemplateLibrary() {
   const heading = useId()
@@ -36,9 +36,9 @@ export function EmailTemplateLibrary() {
     return () => request.abort()
   }, [revision])
 
-  function openEditor(version?: TemplateVersion) {
+  function openEditor(version?: TemplateVersion, starter?: EditorSession['starter']) {
     const id = ++nextEditorId.current
-    setEditor(current => current && current.version?.id === version?.id ? current : { id, version })
+    setEditor(current => current && !starter && !current.starter && current.version?.id === version?.id ? current : { id, version, starter })
     setStatus('')
     setActionError('')
     requestAnimationFrame(() => editorRegion.current?.focus())
@@ -75,7 +75,12 @@ export function EmailTemplateLibrary() {
     <section className="app-surface min-w-0 space-y-4 p-5 sm:p-6" aria-labelledby={heading}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id={heading} className="text-lg font-bold tracking-tight text-ink">Email template library</h2>
-        {library && <Button size="sm" onClick={() => openEditor()}><Plus className="size-4" aria-hidden="true" /> New template</Button>}
+        {library && <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => openEditor(undefined, progressFollowUpTemplate())}>
+            <Plus className="size-4" aria-hidden="true" /> New progress follow-up
+          </Button>
+          <Button size="sm" onClick={() => openEditor()}><Plus className="size-4" aria-hidden="true" /> New template</Button>
+        </div>}
       </div>
       {status && <p role="status" className="break-words text-sm text-success-ink">{status}</p>}
       {actionError && <p role="alert" className="text-sm text-danger-ink">{actionError}</p>}
@@ -91,7 +96,7 @@ export function EmailTemplateLibrary() {
           <SchoolEmailAuthoringDefaults defaults={library.school_defaults} onSaved={() => setRevision(value => value + 1)} />
           {editor && (
             <div ref={editorRegion} tabIndex={-1} role="region" aria-label="Template editor" className="min-w-0">
-              <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version}
+              <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version} starter={editor.starter}
                 fields={library.merge_field_catalog} roles={library.school_defaults.roles}
                 onSaved={version => saved(editor.id, version)} onClose={() => setEditor(null)} />
             </div>

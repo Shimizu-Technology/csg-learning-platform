@@ -368,6 +368,30 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a turned-off variant skips its group instead of previewing the main message" do
+    lesson = add_lesson(@mod, "Open")
+    idle = person("Unstarted")
+    enroll(idle)
+    assign("program_lead", @admin)
+    variant = { "key" => "great_start", "progress_filter" => "started", "enabled" => false, "category" => "optional",
+      "subject" => "Great start", "body" => "Keep going." }
+    template("follow-up", body: "Need help getting started?", rules: { "signer_role_key" => "program_lead",
+      "audience" => progress_audience(nil).except("progress_filter"), "variants" => [ variant ] })
+    travel_to Time.utc(2026, 12, 8, 16) do
+      Progress.create!(user: @learner, enrollment: @enrollment, content_block: lesson.content_blocks.first, status: :in_progress)
+      picker(template_key: "follow-up")
+      assert_response :ok
+      assert_equal [ idle.id ], payload.fetch("recipients").pluck("user_id")
+      preview(template_key: "follow-up")
+      assert_response :not_found
+      assert_equal NOT_ELIGIBLE, payload
+      preview(template_key: "follow-up", recipient: idle.id)
+      assert_response :ok
+      assert_equal "Welcome", payload.fetch("subject")
+      assert_includes payload.fetch("footer"), "You receive it even if optional email is off."
+    end
+  end
+
   test "all unavailable learners return identical 404s and the picker excludes them" do
     foreign = person("Foreign", school: @other_school)
     enroll(foreign, cohort: @foreign)
