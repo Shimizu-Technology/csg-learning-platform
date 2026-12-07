@@ -27,7 +27,9 @@ class CourseCompletion
   # caller also took the User and Cohort locks with_completion_locks takes, first and in that
   # order (batch grading, or a guarded learning write that was prelocked). Only then is a
   # certificate trigger recorded. Without a prelock, issuance is unchanged and records no trigger.
-  def self.evaluate!(enrollment, actor: nil, locked: false, prelocked: false)
+  # A locked caller's enrollment is re-read first (`reread: false` skips it, as batch grading
+  # always has), so the cohort's certificate opt-in and its submission windows are read fresh.
+  def self.evaluate!(enrollment, actor: nil, locked: false, prelocked: false, reread: true)
     return unless enrollment && enabled?(enrollment)
 
     evaluate = lambda do
@@ -38,7 +40,10 @@ class CourseCompletion
       # Only an explicit staff action can replace a revoked certificate.
       issue!(enrollment, actor: actor, record_trigger: !locked || prelocked) unless enrollment.certificates.exists?
     end
-    locked ? evaluate.call : with_completion_locks(enrollment, actor: actor) { evaluate.call }
+    return with_completion_locks(enrollment, actor: actor) { evaluate.call } unless locked
+
+    reread_locked!(enrollment) if reread
+    evaluate.call
   end
 
   def self.reissue!(enrollment, actor:, reason:)
@@ -123,6 +128,16 @@ class CourseCompletion
     end
   end
 
+  # The caller holds this row's lock, so a plain reload reads what the former lock-and-reload here did,
+  # including the associations it clears. Like lock!, it refuses to discard unsaved edits.
+  def self.reread_locked!(enrollment)
+    if enrollment.has_changes_to_save?
+      raise ActiveRecord::ActiveRecordError, "Save the enrollment before evaluating course completion"
+    end
+
+    enrollment.reload
+  end
+
   def self.mark_completed!(enrollment)
     enrollment.update!(completed_at: Time.current) unless enrollment.completed_at
   end
@@ -155,5 +170,5 @@ class CourseCompletion
     CohortEmails::TriggerRecorder.record_certificate_issued!(certificate:, enrollment:, cohort:, user: enrollment.user)
   end
 
-  private_class_method :with_completion_locks, :mark_completed!, :issue!, :record_certificate_trigger!
+  private_class_method :with_completion_locks, :reread_locked!, :mark_completed!, :issue!, :record_certificate_trigger!
 end

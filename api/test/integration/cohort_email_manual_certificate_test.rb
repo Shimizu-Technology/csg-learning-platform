@@ -312,6 +312,9 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
   ].freeze
   # Progress rechecks the block by id twice.
   COMPLETION_BLOCK_LOCKS = [ BLOCK_LOCKS.last, BLOCK_LOCKS.last ].freeze
+  SETTINGS_READ = 'SELECT "school_settings".* FROM "school_settings" WHERE "school_settings"."school_id" = $1 LIMIT $2'.freeze
+  ENROLLMENT_REREAD = 'SELECT "enrollments".* FROM "enrollments" WHERE "enrollments"."id" = $1 LIMIT $2'.freeze
+  COHORT_REREAD = 'SELECT "cohorts".* FROM "cohorts" WHERE "cohorts"."id" = $1 LIMIT $2'.freeze
   USER_PRELOCK = 'SELECT "users".* FROM "users" WHERE "users"."id" = $1 ORDER BY "users"."id" ASC FOR SHARE'.freeze
   COHORT_PRELOCK = 'SELECT "cohorts".* FROM "cohorts" WHERE "cohorts"."id" = $1 FOR SHARE'.freeze
 
@@ -336,13 +339,24 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
       assert_empty statements.grep(EMAIL_WRITE)
     end
     assert_equal [ AUTH_USER_LOCK, GUARD_LOCK, *BLOCK_LOCKS ], locks(heartbeat), "Same locks as main"
-    assert_equal [ GUARD_LOCK, *COMPLETION_BLOCK_LOCKS ], locks(completion), "Main also re-locked the enrollment FOR UPDATE in evaluate!"
     assert_equal MAIN_HEARTBEAT_WITHOUT_CERTIFICATES, uncertified.size, "A cohort without certificates runs exactly main's statements"
-    # One request-cached school_settings read decides whether a certificate cohort's write could record a trigger.
+    # Accepted exception: in a certificate cohort, one request-cached school_settings read, before the
+    # guard's transaction and with no lock, decides whether this write could record a trigger.
     assert_equal MAIN_HEARTBEAT + 1, heartbeat.size
-    assert_equal 1, heartbeat.grep(/FROM "school_settings"/).size
-    # The same read is already part of main's completion. Gone: the second enrollment lock and two reloads it caused.
-    assert_equal MAIN_COMPLETION - 3, completion.size
+    extra = heartbeat.grep(/FROM "school_settings"/)
+    assert_equal [ SETTINGS_READ ], extra
+    assert_operator heartbeat.index(SETTINGS_READ), :<, heartbeat.index(GUARD_LOCK)
+
+    # Completion runs main's statements: the guard's lock, then (where main re-locked the row FOR UPDATE)
+    # a plain re-read of the locked enrollment, then fresh reads of its cohort and submission windows.
+    assert_equal MAIN_COMPLETION, completion.size
+    assert_equal [ GUARD_LOCK, *COMPLETION_BLOCK_LOCKS ], locks(completion)
+    reread = completion.index(ENROLLMENT_REREAD)
+    assert reread, completion.inspect
+    assert_operator completion.index(GUARD_LOCK), :<, reread, "The enrollment is held FOR UPDATE before evaluate! re-reads it and runs its checks"
+    after = completion.drop(reread + 1)
+    assert after.include?(COHORT_REREAD), "The certificate opt-in is read fresh after the re-read"
+    assert after.any? { |sql| sql.start_with?('SELECT "cohort_module_submission_windows".*') }, "Submission windows are read fresh"
   end
 
   def test_r1_switch_on_learner_prelock_locks_one_user_and_one_cohort_before_the_enrollment
@@ -358,7 +372,9 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     # L4 the learner's own users row, L6 that enrollment's cohort row, then L6b the enrollment.
     assert_equal [ AUTH_USER_LOCK, USER_PRELOCK, COHORT_PRELOCK, GUARD_LOCK, *BLOCK_LOCKS ], locks(heartbeat)
     assert_equal [ USER_PRELOCK, COHORT_PRELOCK, GUARD_LOCK, *COMPLETION_BLOCK_LOCKS ], locks(completion)
-    assert_equal [ MAIN_HEARTBEAT + 3, MAIN_COMPLETION + 5 ], [ heartbeat.size, completion.size ]
+    # Switch on: the heartbeat adds the settings read and the two prelocks; completion also re-reads
+    # the locked enrollment, its cohort and windows as main does, then records the trigger.
+    assert_equal [ MAIN_HEARTBEAT + 3, MAIN_COMPLETION + 8 ], [ heartbeat.size, completion.size ]
     assert_equal 1, CohortEmailTriggerEvent.where(school_id: @school.id, recipient_user_id: learner.id, kind: "certificate_issued").count
     assert_operator completion.index(USER_PRELOCK), :<, completion.index { |sql| sql.start_with?('INSERT INTO "certificates"') }
   end
@@ -373,6 +389,18 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
       end
       assert_nil enrollment.reload.completed_at, "prelock_completion_actors: #{actors.inspect}"
     end
+
+    # Completion re-reads the locked row, but never by discarding unsaved edits.
+    guarded = Enrollment.find(enrollment.id)
+    error = assert_raises(ActiveRecord::ActiveRecordError) do
+      in_school(learner) do
+        guarded.with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do |prelocked|
+          guarded.completed_at = Time.current
+          CourseCompletion.evaluate!(guarded, locked: true, prelocked:)
+        end
+      end
+    end
+    assert_match(/Save the enrollment/, error.message)
   end
 
   def test_r1_retry_after_reapproval_replays_instead_of_double_send
@@ -470,6 +498,37 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
         triggers.each { |trigger| refute CohortEmails::CertificateOccasion.new(trigger).eligible? }
       end
     end
+  end
+
+  def test_r1_switch_off_concurrent_completions_issue_one_certificate
+    @setting.update!(features: { "cohort_emails" => false, "certificates" => true })
+    learner = person("double-complete", :student)
+    enrollment = enroll(learner)
+    passing_submission(enrollment)
+    completion = lambda do
+      in_school(learner) do
+        Enrollment.find(enrollment.id).with_learning_write_guard(request_started_at: 1.minute.ago, prelock_completion_actors: []) do |prelocked|
+          refute prelocked, "A switch-off school takes no prelock"
+          CourseCompletion.evaluate!(Enrollment.find(enrollment.id), locked: true, prelocked:)
+        end
+      end
+    end
+
+    worker = nil
+    first_completed_at = nil
+    ApplicationRecord.transaction do
+      completion.call
+      first_completed_at = Enrollment.find(enrollment.id).completed_at
+      worker = in_thread { completion.call }
+      wait_until_blocked_or_done(worker)
+      assert worker.alive?, "The second completion waits on the enrollment row the first holds FOR UPDATE"
+    end
+    Timeout.timeout(20) { worker.value }
+
+    assert first_completed_at
+    assert_equal 1, enrollment.certificates.count, "Exactly one certificate"
+    assert_equal first_completed_at.to_i, enrollment.reload.completed_at.to_i, "Exactly one completion transition"
+    assert_empty CohortEmailTriggerEvent.where(school_id: @school.id, recipient_user_id: learner.id)
   end
 
   def test_r1_window_only_reapproval_rebinds_without_stranding_deliveries
