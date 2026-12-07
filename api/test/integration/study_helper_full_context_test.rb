@@ -203,6 +203,22 @@ class StudyHelperFullContextTest < ActionDispatch::IntegrationTest
     assert_equal [ %w[paste email], %w[paste url] ], card.fetch("redactions").map { |entry| entry.values_at("segment_id", "category") }.sort
   end
 
+  test "the learner's own message comes back with the kinds the screen removed, never the text" do
+    key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234\n-----END RSA PRIVATE KEY-----"
+    body = send_turn("Why does this fail? #{key}", code: paste("url = 'https://example.com/data'\n#{CODE}"))
+    assert_equal "completed", body.dig("turn", "status"), "a complete key is redacted and sent, not refused"
+
+    student, reply = body.dig("thread", "messages")
+    assert_equal "Why does this fail? [REDACTED_SECRET]", student["body"]
+    assert_equal [ %w[secret url], [] ], [ student["redacted"], reply["redacted"] ], "the message's secret and the paste's link, in the panel's order"
+    refute_includes response.body, "MIIEowIBAAKCAQEA1234"
+    refute_includes response.body, "https://example.com/data"
+    assert_equal [ %w[secret url], [] ], get_panel.dig("thread", "messages").map { |message| message["redacted"] }
+
+    plain = send_turn("And now?", thread_id: body.dig("thread", "id"))
+    assert_equal [], plain.dig("thread", "messages").third["redacted"]
+  end
+
   test "code attached from Hafa Code gets the same bounds and screen, with its run output" do
     code = { source: "handoff", files: [ { path: "main.py", content: CODE }, { path: "helpers.py", content: "def show(x):\n    print(x)" } ],
              run: { at: "2026-12-07T01:00:00Z", status: "error", output: "Traceback (most recent call last):\nNameError: name 'items' is not defined" } }

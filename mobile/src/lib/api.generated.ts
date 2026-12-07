@@ -18495,6 +18495,8 @@ export interface components {
             body: string | null;
             /** @description True once the content has passed its retention; body is then null. */
             expired: boolean;
+            /** @description On the learner's own message: the kinds of thing the screen removed from the message or its code before sending, never the text. Empty otherwise. */
+            redacted: ("secret" | "url" | "email" | "raw_id" | "handle" | "full_name")[];
         };
         StudyHelperThread: {
             id: number;

@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { PASTE_MAX, ReplyText, StudyHelperPanel, TURN_POLL_MS, TURN_RECOVERY_MS, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
+import { PASTE_MAX, ReplyText, StudyHelperPanel, TURN_POLL_MS, TURN_RECOVERY_MS, clampEdit, clampToLimit, redactionNote, type HelpPlacement } from './StudyHelperPanel'
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn(), getThread: vi.fn() }))
 vi.mock('../../lib/api', () => ({
@@ -618,4 +618,28 @@ it('lists earlier questions and opens one to reread, loading it once', async () 
   await act(async () => item.click())
   expect(host.textContent).not.toContain('My first question')
   expect(mocks.getThread).toHaveBeenCalledTimes(2)
+})
+
+it('notes under the learner\'s own message what the screen removed, by kind and never the text', async () => {
+  const redacted = { ...student, body: 'Why does this fail? [REDACTED_SECRET]', redacted: ['secret'] }
+  const expired = { ...student, id: 3, body: null, expired: true, redacted: ['url'] }
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [redacted, { ...reply, redacted: [] }, expired] } })
+
+  const notes = [...host.querySelectorAll('[data-study-helper-redaction-note]')]
+  expect(notes.map((note) => note.textContent)).toEqual(['We removed something that looked like a secret before sending.'])
+  expect(notes[0].closest('li')?.textContent).toContain('[REDACTED_SECRET]')
+})
+
+it('names several kinds in one sentence and nothing for none', () => {
+  expect(redactionNote(['url', 'email', 'url'])).toBe('We removed a link and an email address before sending.')
+  expect(redactionNote(['secret', 'url', 'full_name'])).toBe('We removed something that looked like a secret, a link and a name before sending.')
+  expect(redactionNote([])).toBeNull()
+})
+
+it('lays out the message box and paste field as blocks, so no baseline gap sits under them', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Add code or an error'))!.click())
+  const boxes = [...host.querySelectorAll('textarea')]
+  expect(boxes).toHaveLength(2)
+  for (const box of boxes) expect(box.classList.contains('block')).toBe(true)
 })

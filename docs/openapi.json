@@ -39859,6 +39859,21 @@
           "expired": {
             "type": "boolean",
             "description": "True once the content has passed its retention; body is then null."
+          },
+          "redacted": {
+            "type": "array",
+            "description": "On the learner's own message: the kinds of thing the screen removed from the message or its code before sending, never the text. Empty otherwise.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "secret",
+                "url",
+                "email",
+                "raw_id",
+                "handle",
+                "full_name"
+              ]
+            }
           }
         },
         "required": [
@@ -39867,7 +39882,8 @@
           "kind",
           "created_at",
           "body",
-          "expired"
+          "expired",
+          "redacted"
         ],
         "additionalProperties": false
       },

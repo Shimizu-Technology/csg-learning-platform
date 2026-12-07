@@ -182,16 +182,36 @@ function summarize(thread: Thread): ThreadSummary {
   return { id: thread.id, started_at: first.created_at, last_message_at: last.created_at, message_count: thread.messages.length }
 }
 
+// What the screen removed from a learner's message, named by kind. The
+// server sends only the kinds, never the text.
+const REDACTED_KINDS: Record<Message['redacted'][number], string> = {
+  secret: 'something that looked like a secret',
+  url: 'a link',
+  email: 'an email address',
+  raw_id: 'an account ID',
+  handle: 'a username',
+  full_name: 'a name',
+}
+
+export function redactionNote(kinds: Message['redacted']) {
+  const named = [...new Set(kinds)].map((kind) => REDACTED_KINDS[kind]).filter(Boolean)
+  if (!named.length) return null
+  const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
+  return `We removed ${list} before sending.`
+}
+
 function MessageBubble({ message }: { message: Message }) {
   const mine = message.role === 'student'
+  const note = mine && !message.expired && message.body != null ? redactionNote(message.redacted ?? []) : null
   return (
-    <li className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+    <li className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
       <div className={`min-w-0 max-w-[90%] rounded-2xl px-3 py-2 text-sm leading-6 ${mine ? 'bg-action-primary/10 text-ink' : 'border border-line bg-surface text-ink-secondary'}`}>
         <span className="sr-only">{mine ? 'You:' : 'Hint helper:'}</span>
         {message.expired || message.body == null
           ? <p className="italic text-ink-muted">This message has expired.</p>
           : mine ? <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.body}</p> : <ReplyText text={message.body} />}
       </div>
+      {note && <p data-study-helper-redaction-note className="mt-1 max-w-[90%] text-right text-xs leading-5 text-ink-muted">{note}</p>}
     </li>
   )
 }
@@ -559,7 +579,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
           rows={3}
           disabled={sending}
           placeholder="What are you stuck on? Say what you tried and what happened."
-          className="app-control mt-2 w-full scroll-mb-24 leading-6"
+          className="app-control mt-2 block w-full scroll-mb-24 leading-6"
         />
         <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
         {pasteOpen || pasted ? (
@@ -583,7 +603,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
               autoCorrect="off"
               aria-describedby={`${pasteId}-note`}
               placeholder="Paste your code or the error message here."
-              className="app-control mt-2 w-full scroll-mb-24 font-mono text-sm leading-6"
+              className="app-control mt-2 block w-full scroll-mb-24 font-mono text-sm leading-6"
             />
             <div id={`${pasteId}-note`} className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-ink-muted">
               <p>Sent with your message.</p>
