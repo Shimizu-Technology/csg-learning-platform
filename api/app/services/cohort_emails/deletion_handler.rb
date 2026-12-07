@@ -64,7 +64,7 @@ module CohortEmails
         UNION SELECT cohort_id FROM cohort_email_attention_items WHERE resolved_by_id = :user_id
         UNION SELECT NULL FROM learning_skip_dates WHERE created_by_id = :user_id
       SQL
-      ids = ApplicationRecord.connection.select_values(sql, "CohortEmailDeletion References")
+      ids = ApplicationRecord.with_connection { |connection| connection.select_values(sql, "CohortEmailDeletion References") }
       [ ids.compact.map(&:to_i).sort, ids.include?(nil) ]
     end
 
