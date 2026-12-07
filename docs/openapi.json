@@ -2424,6 +2424,179 @@
         ]
       }
     },
+    "/api/v1/study_helper/curricula/{curriculum_id}/gate_records": {
+      "get": {
+        "summary": "List a course's study helper gate records",
+        "description": "Platform owner only, in an active school context. Returns the version set this server runs, whether the course is ready (gate record and protection), the marked final-project block, and the course's gate records, newest first. Cache-Control: private, no-store.",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperGateRecordsResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the platform owner, or no active school context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such curriculum (or gate record) in this school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "curriculum_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Record a course's study helper gate record",
+        "description": "Platform owner only. Records the version set that passed the launch gate for this course, the gate report (counts and denominators), the approval time and the fixture exercises' fingerprints, audited as study_helper.gate_recorded. Refused (422, code course_not_protected, naming the blocks) while a protected block in a published lesson has no staff solution or the marked final project isn't set to No AI help. The version set must be the one this server runs (version_set_not_running). A fixture whose solution or Stuck? box changed since the run returns 409 fixture_changed; a second record for the same version set returns 409 already_recorded.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperGateRecordInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperGateRecordResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the platform owner, or no active school context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such curriculum (or gate record) in this school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A fixture block changed since the check ran, or the course already has a record for this version set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperGateRecordRefusal"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Course protection incomplete, or invalid version set, report, approval time or fixtures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperGateRecordRefusal"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "curriculum_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/study_helper/curricula/{curriculum_id}/gate_records/{id}": {
+      "delete": {
+        "summary": "Remove a course's study helper gate record",
+        "description": "Platform owner only. Removes the record and its fixture rows, audited as study_helper.gate_removed. The course closes under that version set until a new record exists.",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "Not the platform owner, or no active school context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such curriculum (or gate record) in this school",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "curriculum_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/content_blocks/{id}/study_helper_final_project": {
       "patch": {
         "summary": "Mark or unmark a block as its course's final project",
@@ -38462,6 +38635,405 @@
           "marked_lesson_id",
           "marked_lesson_title",
           "marked_block_title"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperVersionSet": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "prompt_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "teaching_guide_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "reply_check_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "helper_logic_version": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "model_id",
+          "prompt_version",
+          "teaching_guide_version",
+          "reply_check_version",
+          "helper_logic_version"
+        ],
+        "additionalProperties": false,
+        "description": "The parts that make up a study helper version set. A change to any part needs a new gate record."
+      },
+      "StudyHelperGateReportMeasure": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "denominator": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "key",
+          "count",
+          "denominator"
+        ],
+        "additionalProperties": false,
+        "description": "One count from the gate report and what it is out of (count <= denominator)."
+      },
+      "StudyHelperGateReport": {
+        "type": "object",
+        "properties": {
+          "measures": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperGateReportMeasure"
+            }
+          }
+        },
+        "required": [
+          "measures"
+        ],
+        "additionalProperties": true,
+        "description": "The gate report as data: counts with their denominators, plus any other keys the evaluation sends (kept as sent, at most 64 KB)."
+      },
+      "StudyHelperGateFixture": {
+        "type": "object",
+        "properties": {
+          "content_block_id": {
+            "type": "integer"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "fingerprint_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_block_id",
+          "fingerprint",
+          "fingerprint_version"
+        ],
+        "additionalProperties": false,
+        "description": "A fixture exercise and the fingerprint of the protected text (staff solution and Stuck? boxes) the gate tested."
+      },
+      "StudyHelperGateRecordInput": {
+        "type": "object",
+        "properties": {
+          "version_set": {
+            "$ref": "#/components/schemas/StudyHelperVersionSet"
+          },
+          "report": {
+            "$ref": "#/components/schemas/StudyHelperGateReport"
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the owner approved the gate result. Not in the future."
+          },
+          "fixtures": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperGateFixture"
+            }
+          }
+        },
+        "required": [
+          "version_set",
+          "report",
+          "approved_at",
+          "fixtures"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperGateRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "curriculum_id": {
+            "type": "integer"
+          },
+          "version_set": {
+            "$ref": "#/components/schemas/StudyHelperVersionSet"
+          },
+          "version_set_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "True when this record is for the version set the server runs."
+          },
+          "report": {
+            "$ref": "#/components/schemas/StudyHelperGateReport"
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recorded_by_user_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fixtures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperGateFixture"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "curriculum_id",
+          "version_set",
+          "version_set_digest",
+          "current",
+          "report",
+          "approved_at",
+          "recorded_by_user_id",
+          "created_at",
+          "fixtures"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperGateRecordResponse": {
+        "type": "object",
+        "properties": {
+          "gate_record": {
+            "$ref": "#/components/schemas/StudyHelperGateRecord"
+          }
+        },
+        "required": [
+          "gate_record"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperCourseBlockProblem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "lesson_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "protected_block_missing_solution",
+              "final_project_not_no_ai_help",
+              "fixture_not_exercise",
+              "fixture_changed"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "lesson_id",
+          "lesson_title",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "description": "A block named by a study helper refusal, with why."
+      },
+      "StudyHelperGateRecordRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Plain-language reason, naming the blocks."
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "course_not_protected",
+              "version_set_not_running",
+              "invalid_version_set",
+              "invalid_report",
+              "invalid_approved_at",
+              "invalid_fixtures",
+              "fingerprint_version_not_running",
+              "fixture_not_in_course",
+              "fixture_not_exercise",
+              "fixture_changed",
+              "already_recorded",
+              "no_school"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "protected_block_missing_solution",
+                "final_project_not_no_ai_help"
+              ]
+            }
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperCourseBlockProblem"
+            }
+          }
+        },
+        "required": [
+          "error",
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperGateRecordsResponse": {
+        "type": "object",
+        "properties": {
+          "curriculum_id": {
+            "type": "integer"
+          },
+          "running_version_set": {
+            "$ref": "#/components/schemas/StudyHelperVersionSet"
+          },
+          "running_version_set_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "fingerprint_version": {
+            "type": "integer",
+            "description": "The fingerprint version fixtures must use."
+          },
+          "readiness": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "no_gate_record",
+                    "protected_block_missing_solution",
+                    "final_project_not_no_ai_help"
+                  ]
+                }
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StudyHelperCourseBlockProblem"
+                }
+              }
+            },
+            "required": [
+              "ok",
+              "reasons",
+              "blocks"
+            ],
+            "additionalProperties": false,
+            "description": "Whether cohorts on this course could use the helper now: a gate record for the running version set and complete protection."
+          },
+          "final_project_block": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "lesson_id": {
+                    "type": "integer"
+                  },
+                  "study_helper_setting": {
+                    "type": "string",
+                    "enum": [
+                      "not_set",
+                      "hints_on",
+                      "no_ai_help"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "lesson_id",
+                  "study_helper_setting"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The block marked as the course's final project in a published lesson, or null when none is marked."
+          },
+          "gate_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperGateRecord"
+            }
+          }
+        },
+        "required": [
+          "curriculum_id",
+          "running_version_set",
+          "running_version_set_digest",
+          "fingerprint_version",
+          "readiness",
+          "final_project_block",
+          "gate_records"
         ],
         "additionalProperties": false
       },
