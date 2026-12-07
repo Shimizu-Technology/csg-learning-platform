@@ -13,9 +13,15 @@ const LANGUAGE_LABELS: Record<string, string> = {
 
 const ALIASES: Record<string, string> = { js: 'javascript', ts: 'typescript', py: 'python', rb: 'ruby' }
 
+// Only the table's own entries: a label such as "__proto__" or "constructor"
+// must not resolve to an inherited Object property.
+function lookup(table: Record<string, string>, key: string) {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
 export function codeLanguageLabel(language: string) {
   const key = language.trim().toLowerCase()
-  return LANGUAGE_LABELS[key] || language.trim()
+  return lookup(LANGUAGE_LABELS, key) || language.trim()
 }
 
 /** Leading and trailing blank lines are noise in every surface; inner blank lines stay. */
@@ -107,8 +113,9 @@ export function CodeBlock({
   className?: string
 }) {
   const text = useMemo(() => trimBlankLines(code), [code])
-  const name = language.trim().split(/\s+/)[0] || ''
-  const highlightName = ALIASES[name.toLowerCase()] || name.toLowerCase()
+  // Callers can pass text from content (a fence label); anything but a string is no language.
+  const name = (typeof language === 'string' ? language : '').trim().split(/\s+/)[0] || ''
+  const highlightName = lookup(ALIASES, name.toLowerCase()) || name.toLowerCase()
   const [highlighted, setHighlighted] = useState<{ source: string; html: string } | null>(null)
   const blockRef = useRef<HTMLDivElement>(null)
   const nearViewport = useNearViewport(blockRef, Boolean(highlightName))

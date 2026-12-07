@@ -51,6 +51,27 @@ function writePendingTurn(key: string, pending: PendingTurn | null) {
 
 const wait = (ms: number) => new Promise((resolve) => { window.setTimeout(resolve, ms) })
 
+// Runs one request inside what is left of the turn's recovery window. A
+// request still out when the window closes is canceled, and the answer is
+// null, however long the request's own timeout and retries would have run.
+async function withinRecovery<T>(pending: PendingTurn, run: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+  const left = pending.at + TURN_RECOVERY_MS - Date.now()
+  if (left <= 0) return null
+  const controller = new AbortController()
+  let timer: number | undefined
+  const closed = new Promise<null>((resolve) => {
+    timer = window.setTimeout(() => {
+      controller.abort()
+      resolve(null)
+    }, left)
+  })
+  try {
+    return await Promise.race([run(controller.signal), closed])
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 // Where the lesson's Ask for help action sits: in the lesson header on the
 // lesson page, under the exercise on the older lesson view.
 export type HelpPlacement = 'top' | 'below'
@@ -75,11 +96,12 @@ function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
 
 // The course languages a fence label may name. Any other label is reply
 // text, so the block gets no language: it renders as plain code and Copy's
-// analytics event says "other", never the label.
-const COURSE_LANGUAGES: Record<string, string> = { python: 'python', py: 'python' }
+// analytics event says "other", never the label. A Map, so a label such as
+// "__proto__" or "constructor" finds nothing inherited.
+const COURSE_LANGUAGES = new Map([['python', 'python'], ['py', 'python']])
 
 function courseLanguage(label: string) {
-  return COURSE_LANGUAGES[label.trim().toLowerCase()]
+  return COURSE_LANGUAGES.get(label.trim().toLowerCase())
 }
 
 // A reply is plain text. Only fenced code blocks and backtick code spans are
@@ -263,25 +285,30 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     return 'done'
   }, [helpAt, load, onUnavailable, showTurn])
 
-  // Reads the turn back until it ends. A turn the server never received is
-  // sent once more under the same id (it can't become a second turn); after
-  // a reload, with no message to resend, there is nothing to show.
+  // Reads the turn back until it ends, within the recovery window. A turn the
+  // server never received is sent once more under the same id (it can't
+  // become a second turn). After a reload there is no message to resend, and
+  // the send may still be waiting to be admitted, so a missing turn is read
+  // again until the window closes.
   const followTurn = useCallback(async (pending: PendingTurn, resend?: TurnRequest) => {
     let again = resend
     while (mounted.current) {
-      if (Date.now() - pending.at >= TURN_RECOVERY_MS) return setNotice(failedNotice(helpAt))
-      const result = await api.getStudyHelperTurn(pending.id)
+      const result = await withinRecovery(pending, (signal) => api.getStudyHelperTurn(pending.id, signal))
       if (!mounted.current) return
+      if (!result) return setNotice(failedNotice(helpAt))
       if (result.status === 403) return onUnavailable()
       if (result.data && !ACTIVE_STATUSES.includes(result.data.turn.status)) return showTurn(result.data)
-      if (result.status === 404) {
-        if (!again) return resend ? setNotice(failedNotice(helpAt)) : undefined
+      if (result.status === 404 && again) {
         const request = again
         again = undefined
-        if (settleSend(await api.sendStudyHelperMessage(request)) === 'done') return
+        const sent = await withinRecovery(pending, (signal) => api.sendStudyHelperMessage(request, signal))
+        if (!mounted.current) return
+        if (!sent) return setNotice(failedNotice(helpAt))
+        if (settleSend(sent) === 'done') return
         continue
       }
-      await wait(TURN_POLL_MS)
+      if (result.status === 404 && resend) return setNotice(failedNotice(helpAt))
+      await wait(Math.min(TURN_POLL_MS, pending.at + TURN_RECOVERY_MS - Date.now()))
     }
   }, [helpAt, onUnavailable, settleSend, showTurn])
 

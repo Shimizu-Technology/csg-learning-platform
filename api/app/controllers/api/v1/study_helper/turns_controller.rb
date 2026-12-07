@@ -51,12 +51,15 @@ module Api
 
         # GET /api/v1/study_helper/turns/:client_request_id
         # The learner's own turn at this school, read only. Not found when the
-        # request never made a turn, or a purge deleted it.
+        # request never made a turn, or a purge deleted it. Expiry is judged at
+        # a time taken before the read: a turn read as running can only commit
+        # before its deadline, so it never reads as interrupted once saved.
         def show
+          now = Time.current
           turn = StudyHelperTurn.find_by(school_id: current_school_context.school_id, user_id: current_user.id, client_request_id: params[:client_request_id].to_s)
           return render_refusal("turn_not_found", :not_found) unless turn
 
-          render json: turn_json(turn, ::StudyHelper::TurnService.screen_found(turn))
+          render json: turn_json(turn, ::StudyHelper::TurnService.screen_found(turn), now)
         end
 
         private
@@ -65,10 +68,10 @@ module Api
           render json: { error: REFUSALS.fetch(code), code: code }, status: status
         end
 
-        def turn_json(turn, screen_found)
+        def turn_json(turn, screen_found, now = Time.current)
           thread = turn.status == "completed" ? ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id) : nil
           {
-            turn: { client_request_id: turn.client_request_id, status: turn.learner_status },
+            turn: { client_request_id: turn.client_request_id, status: turn.learner_status(now) },
             screen_found: screen_found,
             thread: thread_json(thread)
           }

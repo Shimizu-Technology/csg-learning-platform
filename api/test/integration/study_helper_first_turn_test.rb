@@ -687,6 +687,25 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal "in_progress", stuck.reload.status, "reading back writes nothing"
   end
 
+  test "a turn read as running that commits before its deadline never reads back as interrupted, even if serializing crosses the deadline" do
+    accept_disclosure!
+    freeze_time
+    stuck = stuck_turn!(deadline_at: 1.second.from_now)
+    find_by = StudyHelperTurn.method(:find_by)
+    read_then_commit = lambda do |*args, **kwargs|
+      read = find_by.call(*args, **kwargs)
+      # The turn commits right after the read, before its deadline; then the
+      # deadline passes before the response is built.
+      StudyHelperTurn.where(id: stuck.id).update_all(status: "completed", completed_at: Time.current)
+      travel 2.seconds
+      read
+    end
+
+    body = StudyHelperTurn.stub(:find_by, read_then_commit) { get_turn(stuck.client_request_id) }
+    assert_equal "in_progress", body.dig("turn", "status"), "the panel keeps polling and picks up the saved turn next"
+    assert_equal "completed", get_turn(stuck.client_request_id).dig("turn", "status")
+  end
+
   test "a screen-blocked turn reads back with what the screen found" do
     accept_disclosure!
     request_id = SecureRandom.uuid

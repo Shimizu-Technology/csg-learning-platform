@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ReplyText, StudyHelperPanel, TURN_POLL_MS, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
+import { ReplyText, StudyHelperPanel, TURN_POLL_MS, TURN_RECOVERY_MS, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn() }))
 vi.mock('../../lib/api', () => ({
@@ -358,7 +358,7 @@ it('when a send loses its answer, shows Thinking… until the turn ends, then th
   await type('Why is total None?')
   await submit()
   const id = mocks.send.mock.calls[0][0].client_request_id
-  expect(mocks.getTurn).toHaveBeenCalledExactlyOnceWith(id)
+  expect(mocks.getTurn).toHaveBeenCalledExactlyOnceWith(id, expect.any(AbortSignal))
   expect(host.textContent).toContain('Thinking…')
   expect(host.querySelector('textarea')!.disabled).toBe(true)
 
@@ -388,7 +388,7 @@ it('after a reload mid-turn, shows Thinking… and then the saved reply once', a
   vi.useFakeTimers()
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
   await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-  expect(mocks.getTurn).toHaveBeenCalledWith('turn-before-reload')
+  expect(mocks.getTurn).toHaveBeenCalledWith('turn-before-reload', expect.any(AbortSignal))
   expect(host.textContent).toContain('Thinking…')
 
   mocks.getTurn.mockResolvedValueOnce(completed('turn-before-reload'))
@@ -407,17 +407,92 @@ it('after a reload, a reply the panel already shows is not shown twice', async (
   expect(host.querySelectorAll('li')).toHaveLength(2)
 })
 
-it('after a reload, a turn the server never received leaves the panel quiet, and an old one is not read', async () => {
-  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'never-arrived', at: Date.now() }))
-  mocks.getTurn.mockResolvedValueOnce(notFound)
+it('after a reload, keeps reading a turn the server has not admitted yet, without resending, and shows its reply', async () => {
+  vi.useFakeTimers()
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'still-queued', at: Date.now() }))
+  // The original send is still waiting to be admitted: the first reads find nothing.
+  mocks.getTurn.mockResolvedValueOnce(notFound).mockResolvedValueOnce(running('still-queued')).mockResolvedValueOnce(completed('still-queued'))
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
-  expect(host.textContent).not.toContain('Thinking…')
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(host.textContent).toContain('Thinking…')
   expect(host.querySelector('[role="alert"]')).toBeNull()
-  expect(mocks.send).not.toHaveBeenCalled()
 
+  await act(async () => { await vi.advanceTimersByTimeAsync(2 * TURN_POLL_MS) })
+  expect(mocks.getTurn).toHaveBeenCalledTimes(3)
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+  expect(mocks.send).not.toHaveBeenCalled()
+})
+
+it('after a reload, a turn that never appears ends with the failure notice when the window closes, and an old one is not read', async () => {
+  vi.useFakeTimers()
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'never-arrived', at: Date.now() }))
+  mocks.getTurn.mockResolvedValue(notFound)
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(TURN_RECOVERY_MS - 100) })
+  expect(host.textContent).toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The hint helper couldn't answer just now.")
+  expect(mocks.send).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem('csg-study-helper-turn:3:7')).toBeNull()
+
+  const reads = mocks.getTurn.mock.calls.length
   await act(async () => root.unmount())
   root = createRoot(host)
   sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'long-ago', at: Date.now() - 96_000 }))
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
-  expect(mocks.getTurn).toHaveBeenCalledTimes(1)
+  expect(mocks.getTurn).toHaveBeenCalledTimes(reads)
+})
+
+it('cancels a read still out when the recovery window closes and shows the failure notice', async () => {
+  vi.useFakeTimers()
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'slow-read', at: Date.now() - (TURN_RECOVERY_MS - 1_000) }))
+  let signal: AbortSignal | undefined
+  // The read never answers on its own, as a hung connection with retries would.
+  mocks.getTurn.mockImplementation((_id: string, given: AbortSignal) => {
+    signal = given
+    return new Promise(() => {})
+  })
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(999) })
+  expect(host.textContent).toContain('Thinking…')
+  expect(signal?.aborted).toBe(false)
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  expect(signal?.aborted).toBe(true)
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The hint helper couldn't answer just now.")
+  expect(host.querySelector('textarea')!.disabled).toBe(false)
+})
+
+it('cancels a resend still out when the recovery window closes', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  let signal: AbortSignal | undefined
+  mocks.send.mockResolvedValueOnce(dropped).mockImplementationOnce((_request: object, given: AbortSignal) => {
+    signal = given
+    return new Promise(() => {})
+  })
+  mocks.getTurn.mockResolvedValueOnce(notFound)
+  await type('Why is total None?')
+  await submit()
+  expect(mocks.send).toHaveBeenCalledTimes(2)
+  expect(host.textContent).toContain('Thinking…')
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(TURN_RECOVERY_MS) })
+  expect(signal?.aborted).toBe(true)
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The hint helper couldn't answer just now.")
+  expect(mocks.send).toHaveBeenCalledTimes(2)
+})
+
+it('a reply whose fence label names an inherited Object property renders as plain code', async () => {
+  const labels = ['__proto__', 'constructor', 'toString', 'hasOwnProperty']
+  await act(async () => root.render(<ReplyText text={labels.map((label) => `\`\`\`${label}\nprint(1)\n\`\`\``).join('\n')} />))
+  const blocks = [...host.querySelectorAll('.code-block')]
+  expect(blocks).toHaveLength(4)
+  expect(blocks.map((block) => block.getAttribute('data-language'))).toEqual([null, null, null, null])
+  expect(blocks.map((block) => block.querySelector('pre code')?.textContent)).toEqual(['print(1)', 'print(1)', 'print(1)', 'print(1)'])
 })

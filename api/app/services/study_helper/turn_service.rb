@@ -133,7 +133,7 @@ module StudyHelper
         raise DisclosureGone unless StudyHelperDisclosureAck.exists?(id: @ack_id, school_id: @context.school_id, user_id: @user.id)
 
         expired_ids = StudyHelperTurn.where(school_id: @context.school_id, user_id: @user.id, status: StudyHelperTurn::ACTIVE_STATUSES)
-          .where(deadline_at: ..@now).lock.pluck(:id, :envelope_id)
+          .where(deadline_at: ..@now).order(:id).lock.pluck(:id, :envelope_id)
         StudyHelperTurn.where(id: expired_ids.map(&:first)).update_all(status: "interrupted", completed_at: @now, updated_at: @now) if expired_ids.any?
         inserted = StudyHelperTurn.insert_all(
           [ {
