@@ -253,7 +253,7 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     submission = Submission.create!(user: learner, enrollment:, content_block: @project, submission_type: :text_submission, text: "Synthetic")
     statements = capture_sql { batch_grade(submission) }
     assert_response :success, response.body
-    users = statements.index { |sql| sql.match?(/FROM "users".*IN \(\$1, \$2\).*FOR SHARE/m) }
+    users = statements.index { |sql| sql.match?(/FROM "users".*IN \(\?, \?\).*FOR SHARE/m) }
     cohorts = statements.index { |sql| sql.match?(/FROM "cohorts".*FOR SHARE/m) }
     enrollments = statements.index { |sql| sql.match?(/FROM "enrollments".*FOR NO KEY UPDATE/m) }
     insert = statements.index { |sql| sql.match?(/INSERT INTO "cohort_email_trigger_events"/) }
@@ -300,23 +300,27 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     assert_empty @sent_payloads
   end
 
+  # With prepared statements off (the transaction-pooler CI mode), binds arrive as literals.
+  # Both forms compare equal once every bind or integer literal reads "?".
+  def self.binds(sql) = sql.gsub(/\$\d+|(?<=[=(,\s])\d+(?=[),\s]|\z)/, "?")
+
   # Measured on main (3b3e1e6a) with the same fixture, warm-up and capture (non-schema, non-cached statements).
   MAIN_HEARTBEAT = 38
   MAIN_HEARTBEAT_WITHOUT_CERTIFICATES = 26
   MAIN_COMPLETION = 65
-  AUTH_USER_LOCK = 'SELECT "users".* FROM "users" WHERE "users"."id" = $1 LIMIT $2 FOR UPDATE'.freeze
-  GUARD_LOCK = 'SELECT "enrollments".* FROM "enrollments" WHERE "enrollments"."id" = $1 LIMIT $2 FOR UPDATE'.freeze
+  AUTH_USER_LOCK = binds('SELECT "users".* FROM "users" WHERE "users"."id" = $1 LIMIT $2 FOR UPDATE').freeze
+  GUARD_LOCK = binds('SELECT "enrollments".* FROM "enrollments" WHERE "enrollments"."id" = $1 LIMIT $2 FOR UPDATE').freeze
   BLOCK_LOCKS = [
     'SELECT "content_blocks".* FROM "content_blocks" WHERE "content_blocks"."id" = $1 LIMIT $2 FOR KEY SHARE',
     'SELECT "content_blocks"."id" FROM "content_blocks" WHERE "content_blocks"."id" = $1 LIMIT $2 FOR KEY SHARE'
-  ].freeze
+  ].map { |sql| binds(sql) }.freeze
   # Progress rechecks the block by id twice.
   COMPLETION_BLOCK_LOCKS = [ BLOCK_LOCKS.last, BLOCK_LOCKS.last ].freeze
-  SETTINGS_READ = 'SELECT "school_settings".* FROM "school_settings" WHERE "school_settings"."school_id" = $1 LIMIT $2'.freeze
-  ENROLLMENT_REREAD = 'SELECT "enrollments".* FROM "enrollments" WHERE "enrollments"."id" = $1 LIMIT $2'.freeze
-  COHORT_REREAD = 'SELECT "cohorts".* FROM "cohorts" WHERE "cohorts"."id" = $1 LIMIT $2'.freeze
-  USER_PRELOCK = 'SELECT "users".* FROM "users" WHERE "users"."id" = $1 ORDER BY "users"."id" ASC FOR SHARE'.freeze
-  COHORT_PRELOCK = 'SELECT "cohorts".* FROM "cohorts" WHERE "cohorts"."id" = $1 FOR SHARE'.freeze
+  SETTINGS_READ = binds('SELECT "school_settings".* FROM "school_settings" WHERE "school_settings"."school_id" = $1 LIMIT $2').freeze
+  ENROLLMENT_REREAD = binds('SELECT "enrollments".* FROM "enrollments" WHERE "enrollments"."id" = $1 LIMIT $2').freeze
+  COHORT_REREAD = binds('SELECT "cohorts".* FROM "cohorts" WHERE "cohorts"."id" = $1 LIMIT $2').freeze
+  USER_PRELOCK = binds('SELECT "users".* FROM "users" WHERE "users"."id" = $1 ORDER BY "users"."id" ASC FOR SHARE').freeze
+  COHORT_PRELOCK = binds('SELECT "cohorts".* FROM "cohorts" WHERE "cohorts"."id" = $1 FOR SHARE').freeze
 
   def test_r1_switch_off_learner_writes_add_no_locks_and_match_main_query_counts
     @setting.update!(features: { "cohort_emails" => false, "certificates" => true })
@@ -841,7 +845,7 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
   def capture_counted
     statements = []
     callback = lambda do |*, event|
-      statements << event.fetch(:sql).gsub(/\s+/, " ").strip unless event[:name] == "SCHEMA" || event[:cached]
+      statements << self.class.binds(event.fetch(:sql).gsub(/\s+/, " ").strip) unless event[:name] == "SCHEMA" || event[:cached]
     end
     ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }
     statements
@@ -907,14 +911,14 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
 
   def capture_sql
     queries = []
-    callback = lambda { |*, event| queries << event.fetch(:sql) }
+    callback = lambda { |*, event| queries << self.class.binds(event.fetch(:sql)) }
     ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield }
     queries
   end
 
   # The learner and the actor are locked together, before the cohort and the enrollment.
   def assert_completion_locks(statements, trigger:)
-    users = statements.index { |sql| sql.match?(/FROM "users".*IN \(\$1, \$2\).*FOR SHARE/m) }
+    users = statements.index { |sql| sql.match?(/FROM "users".*IN \(\?, \?\).*FOR SHARE/m) }
     cohorts = statements.index { |sql| sql.match?(/FROM "cohorts".*FOR SHARE/m) }
     enrollments = statements.index { |sql| sql.match?(/FROM "enrollments".*FOR NO KEY UPDATE/m) }
     certificate = statements.index { |sql| sql.match?(/(INSERT INTO|UPDATE) "certificates"/) }
