@@ -264,6 +264,147 @@ describe('withLessonReturn: parameters the browser reads differently from the ra
   })
 })
 
+describe('withLessonReturn: a leading ? that URLSearchParams drops', () => {
+  const AVAILABLE = { ...LESSON, hintHelper: true }
+  const OFF = { ...LESSON, hintHelper: false }
+  const HAFA = 'https://code.shimizu-technology.com/'
+  const SAME = encodeURIComponent('https://learn.codeschoolofguam.com/lessons/419')
+  const FOREIGN = encodeURIComponent('https://learn.codeschoolofguam.com/lessons/7#block-999')
+  const FOREIGN_URL = 'https://learn.codeschoolofguam.com/lessons/7#block-999'
+
+  // hafa-code web/src/lib/workspace.ts readLessonLaunch: the hash, then the query.
+  function hafaReads(href: string) {
+    const location = new URL(href)
+    const hash = new URLSearchParams(location.hash.replace(/^#/, ''))
+    const query = new URLSearchParams(location.search)
+    const param = (name: string) => hash.get(name) ?? query.get(name)
+    return {
+      return: param('return'),
+      helper: param('helper'),
+      project: param('project'),
+      returns: [...hash.getAll('return'), ...query.getAll('return')],
+      helpers: [...hash.getAll('helper'), ...query.getAll('helper')],
+    }
+  }
+
+  it('gives no flag when a dropped helper would put a foreign ?return first (Gemini\'s example)', () => {
+    const authored = `${HAFA}#helper=1&?return=${FOREIGN}&project=${PAYLOAD}`
+    for (const lesson of [AVAILABLE, OFF]) {
+      const read = hafaReads(withLessonReturn(authored, lesson))
+      expect(read.return, JSON.stringify(lesson)).toBe(LESSON.url)
+      expect(read.returns).toEqual([LESSON.url])
+      expect(read.helpers).toEqual(lesson.hintHelper ? ['1'] : [])
+      expect(read.project).toBe(PAYLOAD)
+    }
+    expect(withLessonReturn(authored, AVAILABLE)).toBe(`${HAFA}#%3Freturn=${FOREIGN}&project=${PAYLOAD}&return=${encodeURIComponent(LESSON.url)}&returnLabel=${new URLSearchParams({ l: LESSON.label }).toString().slice(2)}&helper=1`)
+  })
+
+  it('reads the hash\'s own leading ? the way URLSearchParams does', () => {
+    for (const authored of [
+      `${HAFA}#?helper=1&return=${FOREIGN}&project=${PAYLOAD}`,
+      `${HAFA}#?helper=1&?return=${FOREIGN}&project=${PAYLOAD}`,
+      `${HAFA}?project=${PAYLOAD}#helper=1&?return=${FOREIGN}`,
+      `${HAFA}#&?return=${FOREIGN}&project=${PAYLOAD}&helper=1`,
+      `${HAFA}#helper=1&?helper=1&project=${PAYLOAD}`,
+      `${HAFA}#?helper=1&project=${PAYLOAD}`,
+    ]) {
+      for (const lesson of [AVAILABLE, OFF]) {
+        const read = hafaReads(withLessonReturn(authored, lesson))
+        expect(read.helpers.length <= 1, authored).toBe(true)
+        if (read.helper !== null) expect(read.returns, authored).toEqual([LESSON.url])
+        if (!lesson.hintHelper) expect(read.helper, authored).toBeNull()
+        expect(read.project, authored).toBe(PAYLOAD)
+      }
+    }
+    // A foreign return the browser reads as `return` keeps the link as written, minus the flag.
+    expect(withLessonReturn(`${HAFA}#?helper=1&return=${FOREIGN}&project=${PAYLOAD}`, AVAILABLE)).toBe(`${HAFA}#return=${FOREIGN}&project=${PAYLOAD}`)
+    expect(hafaReads(withLessonReturn(`${HAFA}#?helper=1&return=${FOREIGN}&project=${PAYLOAD}`, AVAILABLE)).return).toBe(FOREIGN_URL)
+    // A ?helper key is not helper, so it stays as written and Learn adds its own flag.
+    const kept = withLessonReturn(`${HAFA}#helper=1&?helper=1&project=${PAYLOAD}`, AVAILABLE)
+    expect(new URLSearchParams(new URL(kept).hash.slice(1)).getAll('?helper')).toEqual(['1'])
+    expect(hafaReads(kept).helpers).toEqual(['1'])
+  })
+
+  it('reads stacked leading separators the way URLSearchParams does', () => {
+    for (const lead of ['?', '??', '???', '&', '&&', '?&', '&?', '?&?', '??&?']) {
+      for (const authored of [
+        `${HAFA}#${lead}helper=1&?return=${FOREIGN}&project=${PAYLOAD}`,
+        `${HAFA}#${lead}return=${FOREIGN}&project=${PAYLOAD}&helper=1`,
+        `${HAFA}#helper=1&${lead}return=${FOREIGN}&project=${PAYLOAD}`,
+        `${HAFA}?${lead}return=${FOREIGN}&helper=1#helper=1&project=${PAYLOAD}`,
+      ]) {
+        const read = hafaReads(withLessonReturn(authored, AVAILABLE))
+        if (read.helper !== null) expect(read.returns, authored).toEqual([LESSON.url])
+        expect(read.helpers.length <= 1, authored).toBe(true)
+        expect(hafaReads(withLessonReturn(authored, OFF)).helper, authored).toBeNull()
+      }
+    }
+  })
+
+  it('reads a ? or # inside keys and values as part of them', () => {
+    const unencodedSame = `${HAFA}#project=${PAYLOAD}&return=https://learn.codeschoolofguam.com/lessons/419?cohort_id=3#intro`
+    const same = hafaReads(withLessonReturn(unencodedSame, AVAILABLE))
+    expect(same.returns).toEqual(['https://learn.codeschoolofguam.com/lessons/419?cohort_id=3#block-901'])
+    expect(same.helpers).toEqual(['1'])
+
+    for (const authored of [
+      `${HAFA}#project=${PAYLOAD}&return=https://learn.codeschoolofguam.com/lessons/7?x=1#block-999&helper=1`,
+      `${HAFA}#project=${PAYLOAD}&helper=1#&return=${FOREIGN}`,
+      `${HAFA}#project=${PAYLOAD}&re?turn=${FOREIGN}&helper=1`,
+      `${HAFA}#project=${PAYLOAD}&return?=${FOREIGN}&help?er=1`,
+      `${HAFA}#project=${PAYLOAD}&%23return=${FOREIGN}&helper=1`,
+      `${HAFA}?return#=x&project=${PAYLOAD}#helper=1&?return=${FOREIGN}`,
+      `${HAFA}?%3Freturn=${FOREIGN}#helper=1&project=${PAYLOAD}`,
+    ]) {
+      for (const lesson of [AVAILABLE, OFF]) {
+        const read = hafaReads(withLessonReturn(authored, lesson))
+        if (read.helper !== null) expect(read.returns, authored).toEqual([LESSON.url])
+        if (!lesson.hintHelper) expect(read.helper, authored).toBeNull()
+        expect(read.helpers.length <= 1, authored).toBe(true)
+      }
+    }
+  })
+
+  it('never gives Hafa Code helper=1 next to any return but this lesson\'s, whatever the input', () => {
+    const leads = ['', '?', '??', '&', '&?', '?&?']
+    const keys = ['helper', '?helper', '%3Fhelper', 'hel%70er', 'hel\tper']
+    const returns = [
+      `return=${SAME}`, `return=${FOREIGN}`, `?return=${FOREIGN}`, `%3Freturn=${FOREIGN}`, `ret%75rn=${FOREIGN}`,
+      `ret\nurn=${FOREIGN}`, `return=https://learn.codeschoolofguam.com/lessons/7?a=1#block-9`, '',
+    ]
+    let flagged = 0
+    for (const lead of leads) {
+      for (const key of keys) {
+        for (const ret of returns) {
+          const parts = [`${key}=1`, ret, `project=${PAYLOAD}`].filter(Boolean)
+          for (const authored of [
+            `${HAFA}#${lead}${parts.join('&')}`,
+            `${HAFA}#${lead}${[...parts].reverse().join('&')}`,
+            `${HAFA}?${lead}${ret}&${key}=1#${lead}${key}=1&project=${PAYLOAD}`,
+            `${HAFA}?${lead}${key}=1&project=${PAYLOAD}#${lead}${ret}`,
+          ]) {
+            for (const lesson of [AVAILABLE, OFF]) {
+              const href = withLessonReturn(authored, lesson)
+              // Learn renders other links as written; only starter links get rewritten.
+              if (!isHafaStarterLink(authored)) {
+                expect(href).toBe(authored)
+                continue
+              }
+              const read = hafaReads(href)
+              if (!lesson.hintHelper) expect(read.helper, JSON.stringify(authored)).toBeNull()
+              if (read.helper === null) continue
+              flagged += 1
+              expect(read.helpers, JSON.stringify(authored)).toEqual(['1'])
+              expect(read.returns, JSON.stringify(authored)).toEqual([LESSON.url])
+            }
+          }
+        }
+      }
+    }
+    expect(flagged).toBeGreaterThan(0)
+  })
+})
+
 describe('lessonReturnUrl', () => {
   it('keeps origin, path, cohort_id and the block anchor only', () => {
     expect(lessonReturnUrl({ origin: 'https://learn.codeschoolofguam.com', pathname: '/lessons/419', search: '?cohort_id=5&token=secret' }, 'block-901'))

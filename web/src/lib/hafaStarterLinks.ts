@@ -112,12 +112,35 @@ function sameLessonReturn(authored: string, lessonUrl: URL): URL | null {
   return url
 }
 
-/** Drops `&`-separated parameters by name, leaving every other one byte-for-byte as written. */
+/**
+ * Drops `&`-separated parameters by name, leaving every other one byte-for-byte as
+ * written. Each part is read as written: the leading `&` stops URLSearchParams
+ * from dropping a part's own leading `?`, which only the start of the whole string loses.
+ */
 function withoutParams(params: string, names: string[]) {
   return params.split('&').filter((part) => {
-    const name = new URLSearchParams(part).keys().next().value
+    const name = new URLSearchParams(`&${part}`).keys().next().value
     return !part || name === undefined || !names.includes(name)
   }).join('&')
+}
+
+/**
+ * True when Hafa Code, parsing `href` as hafa-code's readLessonLaunch does, reads
+ * no `helper`, or, with `returnHref`, exactly one `helper=1` and no `return`
+ * other than `returnHref`.
+ */
+function readsAsBuilt(href: string, returnHref: string | null) {
+  let url: URL
+  try {
+    url = new URL(href)
+  } catch {
+    return false
+  }
+  const { hash, query } = linkParams(url)
+  const helpers = [...hash.getAll('helper'), ...query.getAll('helper')]
+  if (returnHref === null) return helpers.length === 0
+  const returns = [...hash.getAll('return'), ...query.getAll('return')]
+  return helpers.length === 1 && helpers[0] === '1' && returns.length > 0 && returns.every((value) => value === returnHref)
 }
 
 /**
@@ -125,8 +148,10 @@ function withoutParams(params: string, names: string[]) {
  * when `lessonReturn.hintHelper` is set. A link whose every `return` points to this
  * same lesson gets the block anchor, a cohort and the flag in one return instead
  * (see sameLessonReturn); one with any other `return` is left as written, apart
- * from a `helper` flag, which only Learn sets. Returns the link unchanged when it
- * is not a Hafa starter link or the return URL is not an absolute http(s) URL.
+ * from a `helper` flag, which only Learn sets. The flag stays only when Hafa Code,
+ * reading the finished link, finds it once and next to this lesson's return alone
+ * (see readsAsBuilt). Returns the link unchanged when it is not a Hafa starter link
+ * or the return URL is not an absolute http(s) URL.
  */
 export function withLessonReturn(href: string, lessonReturn: LessonReturn | null | undefined): string {
   if (!lessonReturn || !isHafaStarterLink(href)) return href
@@ -146,13 +171,36 @@ export function withLessonReturn(href: string, lessonReturn: LessonReturn | null
   if (returnUrl) extra.set('return', returnUrl.href)
   const label = authored.length === 0 ? cleanLabel(lessonReturn.label) : null
   if (label) extra.set('returnLabel', label)
-  if (returnUrl && lessonReturn.hintHelper && isBlockReturn(returnUrl)) extra.set('helper', '1')
 
   // Build from the parsed URL, which has already dropped the tabs and newlines the
   // browser ignores, so the output holds exactly the parameters read above. Edit
   // parameter by parameter rather than re-serialize so the project payload stays intact.
+  // URLSearchParams drops one leading `?` from the hash, so drop it first and write a
+  // `?` left at the front as `%3F`: a `?return` or `?helper` key stays that key.
   const search = withoutParams(url.search.slice(1), dropped)
-  const existing = withoutParams(url.hash.slice(1), dropped).replace(/&+$/, '')
-  const fragment = [existing, extra.toString()].filter(Boolean).join('&')
-  return `${url.origin}${url.pathname}${search ? `?${search}` : ''}${fragment ? `#${fragment}` : ''}`
+  const existing = withoutParams(url.hash.replace(/^#\??/, ''), dropped).replace(/&+$/, '').replace(/^\?/, '%3F')
+  const build = (params: URLSearchParams) => {
+    const fragment = [existing, params.toString()].filter(Boolean).join('&')
+    return `${url.origin}${url.pathname}${search ? `?${search}` : ''}${fragment ? `#${fragment}` : ''}`
+  }
+
+  // Keep the flag only if Hafa Code reads it next to this lesson's return and nothing else.
+  if (returnUrl && lessonReturn.hintHelper && isBlockReturn(returnUrl)) {
+    const flagged = new URLSearchParams(extra)
+    flagged.set('helper', '1')
+    const withFlag = build(flagged)
+    if (readsAsBuilt(withFlag, returnUrl.href)) return withFlag
+  }
+  const plain = build(extra)
+  if (readsAsBuilt(plain, null)) return plain
+  // Last resort: re-serialize, which round-trips exactly through Hafa Code's parse.
+  const { hash: hashOut, query: queryOut } = linkParams(url)
+  for (const name of dropped) {
+    hashOut.delete(name)
+    queryOut.delete(name)
+  }
+  extra.forEach((value, name) => hashOut.append(name, value))
+  const searchOut = queryOut.toString()
+  const fragmentOut = hashOut.toString()
+  return `${url.origin}${url.pathname}${searchOut ? `?${searchOut}` : ''}${fragmentOut ? `#${fragmentOut}` : ''}`
 }
