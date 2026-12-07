@@ -195,23 +195,55 @@ module CohortEmails
       assert_equal [ "great_start", nil, nil ], deliveries.map { |delivery| delivery.reload.variant_key }
     end
 
-    test "with cohort email off, Learn progress reads and the tick touch no cohort email rows or provider" do
+    test "one learner whose progress cannot be read is held for review while the rest of the pass sends" do
+      occurrence = follow_up
+      broken, _ = plan(occurrence, 1)
+      healthy, _ = plan(occurrence, 2)
+      broken_enrollment = Enrollment.find_by!(school_id: @school.id, user_id: broken.recipient_user_id)
+      original = LearnerProgress.method(:new)
+      reads = Hash.new(0)
+      failing = lambda do |enrollment, **options|
+        reads[enrollment.id] += 1
+        raise ArgumentError, "unreadable synthetic progress" if enrollment.id == broken_enrollment.id
+
+        original.call(enrollment, **options)
+      end
+
+      receipts = LearnerProgress.stub(:new, failing) { run_pass }
+      assert_equal [ healthy.id ], receipts.map { |receipt| receipt.attempt.id }
+      assert_equal [ "accepted", nil ], healthy.reload.values_at(:state, :variant_key)
+      assert_equal [ "review_required", "progress_unavailable", nil ], broken.reload.values_at(:state, :reason_code, :variant_key)
+      assert_equal "reapproval_required", CohortEmailAttentionItem.open.where(recipient_delivery: broken).sole.reason_code
+      assert_operator reads[broken_enrollment.id], :>=, 3, "Batch, single and authorization reads were all tried"
+      assert_equal [ healthy.recipient_user.email ], @sent.map { |mail| mail.fetch("to") }
+    end
+
+    test "with cohort email off, a due follow-up stays unsent and the tick writes no cohort email rows" do
+      delivery, membership = plan(follow_up, 1)
+      record_work(delivery)
       @setting.update!(features: { "cohort_emails" => false })
-      enrollment = Enrollment.find_by!(user: plan_learner(1).user)
-      record_progress(enrollment, status: :completed)
+      calls = []
       refusing = Object.new
-      refusing.define_singleton_method(:post!) { |*| raise "No provider call is expected" }
-      off = Dispatcher.new(transport: refusing, clock: -> { @now }, monotonic: -> { @elapsed }, sleeper: ->(seconds) { @elapsed += seconds })
+      refusing.define_singleton_method(:post!) { |*| calls << :post; raise "No provider call is expected" }
+      runner = TickRunner.new(transport: refusing, clock: -> { @now }, monotonic: -> { @elapsed },
+        sleeper: ->(seconds) { @elapsed += seconds }, logger: Logger.new(nil))
+      enrollment = Enrollment.find_by!(user: membership.user)
+
+      due = DueWorkSelector.new(school_id: @school.id, clock: -> { @now })
+      assert_equal 1, due.preview_count, "The follow-up is due, so only the switch keeps the tick from sending it"
 
       learn = capture_sql do
         LearnerProgress.for_all([ Enrollment.find(enrollment.id) ], now: @now)
         LearnerProgress.new(Enrollment.find(enrollment.id), now: @now).overall
       end
-      tick = capture_sql { assert_empty off.call(school_id: @school.id) }
+      tick = capture_sql { runner.call }
 
       assert_empty learn.grep(EMAIL_TABLE), "Learn progress reads never query cohort email tables"
       assert_empty tick.grep(EMAIL_WRITE), "Expected zero SQL writes to cohort_email_* tables"
-      assert_empty CohortEmailRecipientDelivery.where(school_id: @school.id)
+      assert_empty calls
+      assert_equal [ "planned", nil, nil, nil ],
+        delivery.reload.values_at(:state, :first_attempted_at, :variant_key, :queue_lease_token)
+      assert_equal 1, due.preview_count
     end
 
     private

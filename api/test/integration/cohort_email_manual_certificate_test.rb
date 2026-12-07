@@ -266,6 +266,47 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     assert_equal 1, CohortEmailTriggerEvent.where(school_id: @school.id, kind: "certificate_issued", recipient_user_id: learner.id).count
   end
 
+  test "a progress hold from a removed module clears after rebinding and reapproval, then sends" do
+    second = CurriculumModule.create!(curriculum: @curriculum, name: "Second", position: 1, day_offset: 0, schedule_days: "weekdays")
+    assigned = { "assigned" => true, "unlocked" => true }
+    @cohort.update!(content_defaults: { @module.id.to_s => assigned, second.id.to_s => assigned })
+    bind = ->(module_id) do
+      @config.update!(phase_bindings: { "live" => { "label" => "Live class", "start_anchor" => { "kind" => "cohort_start" },
+        "end_anchor" => { "kind" => "cohort_end" }, "progress_module_ids" => [ module_id ] } })
+    end
+    bind.call(@module.id)
+    follow_up = template("follow-up", rules: {
+      "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 3 },
+      "progress_scope" => { "kind" => "phase", "phase_key" => "live" },
+      "variants" => [ { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+        "subject" => "Great start", "body" => "Keep going." } ]
+    })
+    pin_entries("follow-up" => follow_up)
+    learner = person("waiting", :student)
+    enroll(learner)
+    travel_to(Time.utc(2027, 2, 20, 12)) { approve_schedule }
+    plan_at(Time.utc(2027, 3, 4, 13)) # three days after start; 09:00 CST is 15:00 UTC
+    delivery = CohortEmailRecipientDelivery.find_by!(school_id: @school.id, recipient_user_id: learner.id)
+
+    # The bound module stops being assigned to the cohort after approval.
+    @cohort.update!(content_defaults: { @module.id.to_s => assigned.merge("assigned" => false), second.id.to_s => assigned })
+    dispatch_at(Time.utc(2027, 3, 4, 15))
+    assert_empty @sent_payloads
+    assert_equal [ "review_required", "progress_unavailable" ], delivery.reload.values_at(:state, :reason_code)
+    item = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: delivery.id)
+    assert_equal "reapproval_required", item.reason_code
+
+    bind.call(second.id)
+    travel_to(Time.utc(2027, 3, 4, 15, 10)) { approve_schedule }
+    assert_equal [ "planned", nil ], delivery.reload.values_at(:state, :reason_code)
+    assert_equal "reapproved", item.reload.resolution_code
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id)
+
+    dispatch_at(Time.utc(2027, 3, 4, 15, 20))
+    assert_equal [ "accepted", nil ], delivery.reload.values_at(:state, :variant_key)
+    assert_equal [ [ learner.email, "Follow-up subject" ] ], @sent_payloads.map { |sent| sent.values_at("to", "subject") }
+  end
+
   test "approval and adoption keep recent manual sends and one-off occasions without an entry stay unlisted" do
     manual = template("blockers", rules: { "trigger" => { "kind" => "manual" } })
     pin_entries("welcome" => dated_template, "blockers" => manual)

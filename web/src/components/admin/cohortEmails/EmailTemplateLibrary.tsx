@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
+import { useConfirm } from '../../../contexts/ConfirmContext'
 import { api } from '../../../lib/api'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -13,6 +14,8 @@ export function EmailTemplateLibrary() {
   const heading = useId()
   const editorRegion = useRef<HTMLDivElement>(null)
   const nextEditorId = useRef(0)
+  const editorDirty = useRef(false)
+  const confirm = useConfirm()
   const [library, setLibrary] = useState<TemplateLibrary | null>(null)
   const [editor, setEditor] = useState<EditorSession | null>(null)
   const [confirmArchive, setConfirmArchive] = useState<TemplateVersion | null>(null)
@@ -36,8 +39,18 @@ export function EmailTemplateLibrary() {
     return () => request.abort()
   }, [revision])
 
-  function openEditor(version?: TemplateVersion, starter?: EditorSession['starter']) {
+  const trackDirty = useCallback((dirty: boolean) => { editorDirty.current = dirty }, [])
+
+  async function openEditor(version?: TemplateVersion, starter?: EditorSession['starter']) {
+    const keep = editor && !starter && !editor.starter && editor.version?.id === version?.id
+    if (editor && !keep && editorDirty.current && !(await confirm({
+      title: 'Discard unsaved template changes?',
+      description: 'The template you’re editing has changes that haven’t been saved.',
+      confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger',
+    }))) return
+
     const id = ++nextEditorId.current
+    if (!keep) editorDirty.current = false
     setEditor(current => current && !starter && !current.starter && current.version?.id === version?.id ? current : { id, version, starter })
     setStatus('')
     setActionError('')
@@ -76,10 +89,10 @@ export function EmailTemplateLibrary() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id={heading} className="text-lg font-bold tracking-tight text-ink">Email template library</h2>
         {library && <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => openEditor(undefined, progressFollowUpTemplate())}>
+          <Button size="sm" variant="secondary" onClick={() => void openEditor(undefined, progressFollowUpTemplate())}>
             <Plus className="size-4" aria-hidden="true" /> New progress follow-up
           </Button>
-          <Button size="sm" onClick={() => openEditor()}><Plus className="size-4" aria-hidden="true" /> New template</Button>
+          <Button size="sm" onClick={() => void openEditor()}><Plus className="size-4" aria-hidden="true" /> New template</Button>
         </div>}
       </div>
       {status && <p role="status" className="break-words text-sm text-success-ink">{status}</p>}
@@ -96,7 +109,7 @@ export function EmailTemplateLibrary() {
           <SchoolEmailAuthoringDefaults defaults={library.school_defaults} onSaved={() => setRevision(value => value + 1)} />
           {editor && (
             <div ref={editorRegion} tabIndex={-1} role="region" aria-label="Template editor" className="min-w-0">
-              <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version} starter={editor.starter}
+              <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version} starter={editor.starter} onDirtyChange={trackDirty}
                 fields={library.merge_field_catalog} roles={library.school_defaults.roles}
                 onSaved={version => saved(editor.id, version)} onClose={() => setEditor(null)} />
             </div>
@@ -115,7 +128,7 @@ export function EmailTemplateLibrary() {
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      <Button variant="secondary" size="sm" aria-label={`Edit ${version.name}`} onClick={() => openEditor(version)}>Edit</Button>
+                      <Button variant="secondary" size="sm" aria-label={`Edit ${version.name}`} onClick={() => void openEditor(version)}>Edit</Button>
                       <Button variant="quiet" size="sm" aria-label={`Archive ${version.name}`}
                         onClick={() => setConfirmArchive(version)}>Archive</Button>
                     </div>

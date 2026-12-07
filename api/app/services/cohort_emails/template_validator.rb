@@ -77,6 +77,10 @@ module CohortEmails
       if progress && !audience["students"]
         error("rules.audience", "progress_requires_students", "Progress fields and conditions require a student audience.")
       end
+      # Staff have no learner progress, so a progress condition or variant would silently skip them.
+      if audience["students"] && audience["staff"] && (audience["progress_filter"] || Array(rules["variants"]).any?)
+        error("rules.audience", "progress_excludes_staff", "Staff can’t receive email chosen by learner progress. Turn off Staff, or remove the progress condition and variants.")
+      end
       if audience["include_pending_students"] && (!audience["students"] || rules["category"] != "required_logistics" || progress)
         error("rules.audience", "pending_student_audience", "Pending students require student logistics without progress fields or conditions.")
       end

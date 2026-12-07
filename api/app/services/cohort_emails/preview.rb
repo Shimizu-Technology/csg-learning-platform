@@ -178,8 +178,21 @@ module CohortEmails
         approved_modules: @snapshot && @snapshot.fetch("progress_modules"))
     end
 
+    # At dispatch, a learner whose progress cannot be read is held for review
+    # rather than treated as having no work. Database errors still abort the
+    # authorization so it can run again.
     def projection
-      @projection ||= progress.projection(@recipient.enrollment) if @recipient && !@recipient.pending
+      return @projection if @projection
+      return unless @recipient && !@recipient.pending
+
+      @projection = progress.projection(@recipient.enrollment)
+    rescue ActiveRecord::StatementInvalid, Unavailable
+      raise
+    rescue StandardError => error
+      raise unless @dispatch_user
+
+      Rails.logger.warn("[CohortEmails::Preview] progress_unavailable error_class=#{error.class.name}")
+      raise Unavailable.new("Learner progress could not be read for this email.", code: "progress_unavailable", field: "progress_scope")
     end
 
     def signer(key)

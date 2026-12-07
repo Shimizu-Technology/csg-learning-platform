@@ -49,8 +49,6 @@ module CohortEmails
     # enrollment authorization locks, with the same school switches and on
     # the same school date as the authorization instant.
     class Prefetch
-      def self.empty = new(nil, [], now: nil)
-
       # Pairs are [cohort_id, recipient_user_id] for first attempts that need progress.
       def initialize(school_id, pairs, now:)
         @projections = {}
@@ -67,8 +65,8 @@ module CohortEmails
           .order(:id).to_a
           .select { |enrollment| wanted.include?([ enrollment.cohort_id, enrollment.user_id ]) }
           .uniq { |enrollment| [ enrollment.cohort_id, enrollment.user_id ] }
-        @enrollments = enrollments.index_by(&:id)
-        @projections = LearnerProgress.for_all(enrollments, now:, school_features: @features)
+        @projections = read(enrollments, now)
+        @enrollments = enrollments.select { |enrollment| @projections.key?(enrollment.id) }.index_by(&:id)
       end
 
       def enrollment(id) = @enrollments&.[](id)
@@ -79,6 +77,22 @@ module CohortEmails
         return unless projection.today == now.in_time_zone(projection.school_zone).to_date
 
         projection
+      end
+
+      private
+
+      # Runs before any authorization transaction. One unreadable learner must not
+      # hold up the pass: read the batch one by one and leave a failure to that
+      # learner's own read at authorization, which holds it for review.
+      def read(enrollments, now)
+        LearnerProgress.for_all(enrollments, now:, school_features: @features)
+      rescue StandardError => error
+        Rails.logger.warn("[CohortEmails::AudienceEvaluator] prefetch_failed error_class=#{error.class.name}")
+        enrollments.each_with_object({}) do |enrollment, projections|
+          projections.merge!(LearnerProgress.for_all([ enrollment ], now:, school_features: @features))
+        rescue StandardError
+          next
+        end
       end
     end
   end

@@ -995,11 +995,18 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     end
     Progress.create!(user: started, enrollment: Enrollment.find_by!(user: started), content_block: block, status: :in_progress)
 
-    follow_up = version(number: 2, body: "Need help getting started?", rules: {
-      "audience" => CohortEmails::TemplateRules::DEFAULTS.fetch("audience").merge("staff" => true),
-      "variants" => [ { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
-        "subject" => "Great start", "body" => "Keep going." } ]
+    great_start = { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+      "subject" => "Great start", "body" => "Keep going." }
+    with_staff = version(number: 2, body: "Need help getting started?", rules: {
+      "audience" => CohortEmails::TemplateRules::DEFAULTS.fetch("audience").merge("staff" => true), "variants" => [ great_start ]
     })
+    adopt(read, id: with_staff.id)
+    assert_response :ok
+    assert_equal [ "progress_excludes_staff" ], payload.fetch("validation_errors").pluck("code")
+    refute payload.fetch("can_approve")
+    assert_equal 0, payload.fetch("entries").sole.dig("audience", "staff")
+
+    follow_up = version(number: 3, body: "Need help getting started?", rules: { "variants" => [ great_start ] })
     adopt(read, id: follow_up.id)
     assert_response :ok
     entry = payload.fetch("entries").sole

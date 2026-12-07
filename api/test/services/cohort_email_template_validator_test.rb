@@ -26,6 +26,18 @@ class CohortEmailTemplateValidatorTest < ActiveSupport::TestCase
       validate("Welcome.", "variants" => [ variant ], "audience" => staff_only).map { |error| error.values_at(:path, :code) }
   end
 
+  test "staff in a progress-chosen audience are an incompatible option, not a silent skip" do
+    variant = { "key" => "great_start", "enabled" => false, "progress_filter" => "started", "category" => "optional",
+      "subject" => "Great start", "body" => "Keep going." }
+    both = { "students" => true, "staff" => true, "include_pending_students" => false }
+    [ { "variants" => [ variant ] }, { "audience" => both.merge("progress_filter" => "not_started") } ].each do |rules|
+      errors = validate("Welcome.", { "audience" => both }.merge(rules))
+      assert_equal [ [ "rules.audience", "progress_excludes_staff" ] ], errors.map { |error| error.values_at(:path, :code) }
+    end
+    assert_empty validate("Welcome.", "audience" => both)
+    assert_empty validate("Released {released_lessons_count}.", "audience" => both, "fields" => { "released_lessons_count" => "some" })
+  end
+
   test "progress follow-up access help warns when it waits for the first course open" do
     rules = {
       "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 3 },

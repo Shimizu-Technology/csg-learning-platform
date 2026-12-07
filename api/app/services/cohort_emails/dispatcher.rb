@@ -37,7 +37,6 @@ module CohortEmails
         version = candidate.occurrence&.template_version
         map[version.id] = version if version
       end
-      @progress = prefetch_progress(candidates, school_id)
 
       assignments = prefetch_signers(candidates, school_id)
       receipts = []
@@ -46,6 +45,8 @@ module CohortEmails
       handled_in_pass = 0
       transport_failures = 0
       stopped_early = false
+      # After the counters, so a failed read still releases this pass's claims.
+      @progress = prefetch_progress(candidates, school_id)
       on_transport_error = ->(_outcome) { transport_failures += 1 }
       candidates.each_with_index do |candidate, index|
         if @monotonic.call + (index.zero? ? 0 : PACE_SECONDS) >= deadline
