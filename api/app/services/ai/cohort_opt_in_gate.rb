@@ -15,6 +15,7 @@ module Ai
 
     @mutex = Mutex.new
     @gates = {}
+    @required_gates = Set.new
 
     class << self
       def register(feature_key, callable = nil, &block)
@@ -43,23 +44,52 @@ module Ai
         end
       end
 
+      def require_gate!(feature_key)
+        normalized = Ai::Features.normalize!(feature_key)
+        @mutex.synchronize do
+          @required_gates.add(normalized)
+        end
+        normalized
+      end
+
+      def unrequire_gate!(feature_key)
+        normalized = Ai::Features.normalize!(feature_key)
+        @mutex.synchronize do
+          @required_gates.delete(normalized)
+        end
+      end
+
+      def required_gate?(feature_key)
+        return false unless Ai::Features.valid?(feature_key)
+
+        @mutex.synchronize do
+          @required_gates.include?(feature_key.to_s)
+        end
+      end
+
       def reset!
         @mutex.synchronize do
           @gates.clear
+          @required_gates.clear
         end
       end
 
       # Validates whether `cohort` in `school_id` satisfies the registered
-      # opt-in precondition for `feature_key`. Passes by default when no
-      # feature-specific gate is registered.
+      # opt-in precondition for `feature_key`. Features marked via
+      # `require_gate!` fail closed when no gate is registered; other
+      # features pass by default when no feature-specific gate is registered.
       def validate!(feature_key:, cohort:, school_id:, actor: nil)
         normalized = Ai::Features.normalize!(feature_key)
         if cohort.nil? || school_id.nil? || cohort.school_id != school_id
           raise RejectedError, "Cohort does not belong to this school."
         end
 
-        gate = @mutex.synchronize { @gates[normalized] }
-        return true unless gate
+        gate, required = @mutex.synchronize { [ @gates[normalized], @required_gates.include?(normalized) ] }
+        if gate.nil?
+          raise RejectedError, "Cohort opt-in gate for #{normalized} is not registered." if required
+
+          return true
+        end
 
         result = invoke_gate(gate, feature_key: normalized, cohort: cohort, school_id: school_id, actor: actor)
         handle_gate_result!(result, feature_key: normalized)

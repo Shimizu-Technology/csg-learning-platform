@@ -349,6 +349,123 @@ class AiFoundationFeatureSwitchesTest < ActionDispatch::IntegrationTest
     assert_equal 3, observed_actors.size
   end
 
+  test "cohort opt-in returns 422 without mutating settings or audit history when a required gate is unregistered" do
+    create_active_approval(school: @csg, feature_key: "study_helper")
+    as_user(@owner, school: @csg) do
+      patch "/api/v1/feature_settings", headers: @headers,
+        params: { features: { ai_study_helper: true } }, as: :json
+      assert_response :success
+    end
+
+    Ai::CohortOptInGate.require_gate!("study_helper")
+    refute Ai::CohortOptInGate.registered?("study_helper")
+
+    assert_no_difference "FeatureSwitchChange.count" do
+      as_user(@csg_admin, school: @csg) do
+        patch "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings", headers: @headers,
+          params: { features: { ai_study_helper: true } }, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "Cohort opt-in gate for study_helper is not registered.", response.parsed_body["error"]
+      end
+    end
+    assert_nil @csg_cohort.reload.settings.to_h.dig("features", "ai_study_helper")
+  end
+
+  test "cloning a cohort opted in to ai_grading_assistant strips the AI opt-in while preserving non-AI features" do
+    create_active_approval(school: @csg, feature_key: "grading")
+    as_user(@owner, school: @csg) do
+      patch "/api/v1/feature_settings", headers: @headers,
+        params: { features: { ai_grading_assistant: true } }, as: :json
+      assert_response :success
+    end
+
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { ai_grading_assistant: true, recordings: false, voice_dictation: true } }, as: :json
+      assert_response :success
+    end
+
+    [ false, true ].each do |with_curriculum|
+      as_user(@csg_admin, school: @csg) do
+        post "/api/v1/cohorts/#{@csg_cohort.id}/clone", headers: @headers, as: :json,
+          params: {
+            name: "AI Grading Clone #{with_curriculum}",
+            client_request_id: "ai-grading-clone-#{with_curriculum}",
+            start_date: (Date.current + 30).iso8601,
+            clone_curriculum: with_curriculum
+          }
+        assert_response :created
+      end
+
+      copy = Cohort.find(response.parsed_body.fetch("clone").fetch("id"))
+      assert_nil copy.settings.to_h.dig("features", "ai_grading_assistant")
+      assert_equal false, copy.settings.to_h.dig("features", "recordings")
+      assert_equal true, copy.settings.to_h.dig("features", "voice_dictation")
+      assert_equal false, FeatureSwitches.enabled?(:ai_grading_assistant, cohort: copy, school: FeatureSwitches.for_school_id(@csg.id))
+      assert_empty FeatureSwitchChange.where(cohort_id: copy.id)
+    end
+
+    assert_equal true, @csg_cohort.reload.settings.to_h.dig("features", "ai_grading_assistant")
+  end
+
+  test "changing curriculum_id on an empty cohort opted in to ai_grading_assistant is rejected except when moving to its own copy, and allowed after opting out" do
+    create_active_approval(school: @csg, feature_key: "grading")
+    as_user(@owner, school: @csg) do
+      patch "/api/v1/feature_settings", headers: @headers,
+        params: { features: { ai_grading_assistant: true } }, as: :json
+      assert_response :success
+    end
+
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_other_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { ai_grading_assistant: true } }, as: :json
+      assert_response :success
+    end
+
+    other_curriculum = Curriculum.create!(name: "Other CSG Curriculum", school_id: @csg.id)
+
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_other_cohort.id}", headers: @headers, as: :json,
+        params: { curriculum_id: other_curriculum.id }
+      assert_response :unprocessable_entity
+      assert_includes response.parsed_body["errors"],
+        "Curriculum can't change while the cohort is opted in to the AI grading assistant. Opt the cohort out first."
+    end
+    assert_equal @csg_curriculum.id, @csg_other_cohort.reload.curriculum_id
+
+    # Moving to its own copy keeps the AI grading assistant opt-in.
+    context = SchoolContext.for_school(@csg_admin, @csg.id)
+    result = CurriculumCopyForCohort.new(
+      cohort: @csg_other_cohort.reload,
+      user: @csg_admin,
+      source_curriculum_id: @csg_curriculum.id,
+      context: context
+    ).copy!
+    assert_equal result.copy.copy_curriculum_id, @csg_other_cohort.reload.curriculum_id
+    assert_equal true, @csg_other_cohort.settings.to_h.dig("features", "ai_grading_assistant")
+
+    # Still blocked from moving to a different curriculum while opted in.
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_other_cohort.id}", headers: @headers, as: :json,
+        params: { curriculum_id: other_curriculum.id }
+      assert_response :unprocessable_entity
+      assert_includes response.parsed_body["errors"],
+        "Curriculum can't change while the cohort is opted in to the AI grading assistant. Opt the cohort out first."
+    end
+
+    # Opting out first allows changing curriculum_id.
+    as_user(@csg_admin, school: @csg) do
+      patch "/api/v1/cohorts/#{@csg_other_cohort.id}/feature_settings", headers: @headers,
+        params: { features: { ai_grading_assistant: false } }, as: :json
+      assert_response :success
+
+      patch "/api/v1/cohorts/#{@csg_other_cohort.id}", headers: @headers, as: :json,
+        params: { curriculum_id: other_curriculum.id }
+      assert_response :success
+    end
+    assert_equal other_curriculum.id, @csg_other_cohort.reload.curriculum_id
+  end
+
   private
 
   def create_active_approval(school:, feature_key:)

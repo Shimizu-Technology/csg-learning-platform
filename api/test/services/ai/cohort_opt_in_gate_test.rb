@@ -156,4 +156,60 @@ class Ai::CohortOptInGateTest < ActiveSupport::TestCase
     assert_equal [ "missing" ], err.reasons
     assert_equal [ { "code" => "no_ok" } ], err.blocks
   end
+
+  test "boot initializer requires study_helper gate and leaves grading optional" do
+    Rails.application.reloader.prepare!
+
+    assert Ai::CohortOptInGate.required_gate?("study_helper")
+    assert Ai::CohortOptInGate.registered?("study_helper")
+    refute Ai::CohortOptInGate.required_gate?("grading")
+  end
+
+  test "require_gate!, unrequire_gate!, and required_gate? track required features and reject unknown keys" do
+    refute Ai::CohortOptInGate.required_gate?("study_helper")
+    refute Ai::CohortOptInGate.required_gate?("unknown_feature")
+
+    assert_equal "study_helper", Ai::CohortOptInGate.require_gate!(:study_helper)
+    assert Ai::CohortOptInGate.required_gate?("study_helper")
+    assert Ai::CohortOptInGate.required_gate?(:study_helper)
+
+    Ai::CohortOptInGate.unrequire_gate!("study_helper")
+    refute Ai::CohortOptInGate.required_gate?("study_helper")
+
+    assert_raises(Ai::UnknownFeatureError) do
+      Ai::CohortOptInGate.require_gate!("unknown_feature")
+    end
+
+    assert_raises(Ai::UnknownFeatureError) do
+      Ai::CohortOptInGate.unrequire_gate!("unknown_feature")
+    end
+
+    Ai::CohortOptInGate.require_gate!("grading")
+    assert Ai::CohortOptInGate.required_gate?("grading")
+    Ai::CohortOptInGate.reset!
+    refute Ai::CohortOptInGate.required_gate?("grading")
+  end
+
+  test "fails closed with RejectedError when a required feature has no registered gate" do
+    Ai::CohortOptInGate.require_gate!("study_helper")
+
+    err = assert_raises(Ai::CohortOptInGate::RejectedError) do
+      Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id)
+    end
+    assert_equal "Cohort opt-in gate for study_helper is not registered.", err.message
+
+    # Unrequired feature still passes by default without a registered gate.
+    assert_equal true, Ai::CohortOptInGate.validate!(feature_key: "grading", cohort: @cohort, school_id: @school.id)
+
+    # Registering an accepting gate allows validation to pass.
+    Ai::CohortOptInGate.register("study_helper", ->(**) { true })
+    assert_equal true, Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id)
+
+    # Unregistering the gate restores fail-closed behavior while still required.
+    Ai::CohortOptInGate.unregister("study_helper")
+    err_after_unregister = assert_raises(Ai::CohortOptInGate::RejectedError) do
+      Ai::CohortOptInGate.validate!(feature_key: "study_helper", cohort: @cohort, school_id: @school.id)
+    end
+    assert_equal "Cohort opt-in gate for study_helper is not registered.", err_after_unregister.message
+  end
 end
