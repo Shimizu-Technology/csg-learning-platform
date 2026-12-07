@@ -16,7 +16,8 @@ import type { BlockLearnerActivity, LearningObjective, LessonEditorContext, Rubr
 import { hasLearnerWork, learnerWorkSummary } from './BlockCard'
 import { BLOCK_LABELS, blockTitle, type BlockDraft, type LessonDraft } from './blockDraft'
 import { submissionTypeHint } from './submissionTypes'
-import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperSettingHint } from './studyHelperSetting'
+import { STUDY_HELPER_SETTING_OPTIONS, normalizeStudyHelperSetting, studyHelperSettingHint, type StudyHelperCheck } from './studyHelperSetting'
+import { StudyHelperPausedNotice } from './StudyHelperPausedNotice'
 import { LiveUrlToggle, SubmissionTypeSelect } from './SubmissionTypeField'
 import { ExerciseCheckPolicyEditor, hasCheckPolicyEdits, type CheckPolicyEditors } from './ExerciseCheckPolicyEditor'
 
@@ -46,6 +47,8 @@ interface InspectorProps {
   setCheckPolicyEditors: React.Dispatch<React.SetStateAction<CheckPolicyEditors>>
   readOnly?: boolean
   savedGithubSync?: boolean
+  /** The saved block's standing against its study helper block checks (Hints on blocks only). */
+  studyHelperCheck?: StudyHelperCheck
   focusCheckPolicy?: boolean
 }
 
@@ -252,7 +255,7 @@ function LessonUsedIn({ lessonId, context }: { lessonId: number; context: Lesson
   )
 }
 
-function BlockSettings({ block, onBlock, activity, context, objectives, rubrics, onRubricCreated, curriculumId, readOnly, savedGithubSync, focusCheckPolicy, rubricDraft, setRubricDraft, checkPolicyEditors, setCheckPolicyEditors }: InspectorProps & { block: BlockDraft; rubricDraft: RubricDraft; setRubricDraft: (update: RubricDraft | ((value: RubricDraft) => RubricDraft)) => void }) {
+function BlockSettings({ block, onBlock, activity, context, objectives, rubrics, onRubricCreated, curriculumId, readOnly, savedGithubSync, studyHelperCheck, focusCheckPolicy, rubricDraft, setRubricDraft, checkPolicyEditors, setCheckPolicyEditors }: InspectorProps & { block: BlockDraft; rubricDraft: RubricDraft; setRubricDraft: (update: RubricDraft | ((value: RubricDraft) => RubricDraft)) => void }) {
   const id = useId()
   const toast = useToast()
   const blockActivity = block.id ? activity.get(block.id) : undefined
@@ -340,6 +343,7 @@ function BlockSettings({ block, onBlock, activity, context, objectives, rubrics,
               ))}
             </select>
             <p className="-mt-1 text-xs leading-5 text-ink-muted">{studyHelperSettingHint(block.study_helper_setting)}</p>
+            <StudyHelperPausedNotice setting={block.study_helper_setting} check={studyHelperCheck} className="-mt-1" />
           </>
         )}
         {isExercise && (

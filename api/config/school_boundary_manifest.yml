@@ -4760,6 +4760,44 @@ api/v1/student_recordings#index:
     - test/integration/school_files_and_recordings_test.rb
     - test/integration/school_files_and_recordings_legacy_parity_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/block_checks#create:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + school-scoped curriculum lookup + curriculum FOR SHARE, block FOR SHARE limited to the curriculum's school and id, block check row stamped with the curriculum's school, study_helper.block_check_recorded audit"
+  routes:
+    - "POST /api/v1/study_helper/curricula/:curriculum_id/block_checks(.:format)"
+  tests:
+    - test/integration/study_helper_block_checks_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_curriculum: current_school_context.scope(Curriculum).find(params[:curriculum_id])"
+      guard: "Finds the curriculum strictly inside current_school_context.scope(Curriculum) after verifying PlatformOwner access in an active, non-observer school context."
+api/v1/study_helper/block_checks#index:
+  observer: deny
+  scope: school_scoped
+  school_path: curriculum
+  policy: "authorize_school_request! (required) + require_active_school_context! + require_ai_platform_owner! + school-scoped curriculum lookup + Hints on blocks and block checks filtered by the curriculum's school and id"
+  routes:
+    - "GET /api/v1/study_helper/curricula/:curriculum_id/block_checks(.:format)"
+  tests:
+    - test/integration/study_helper_block_checks_api_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "set_curriculum: current_school_context.scope(Curriculum).find(params[:curriculum_id])"
+      guard: "Finds the curriculum strictly inside current_school_context.scope(Curriculum) after verifying PlatformOwner access in an active, non-observer school context."
 api/v1/study_helper/gate_records#create:
   observer: deny
   scope: school_scoped

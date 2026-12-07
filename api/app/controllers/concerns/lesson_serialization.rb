@@ -81,6 +81,7 @@ module LessonSerialization
       lesson_alignments = scoped_alignments_for_serialization(lesson, context)
       knowledge_checks_enabled = staff_viewer || FeatureSwitches.for(cohort: feature_cohort, school: feature_school)["knowledge_checks"]
       study_helper_panels = student_viewer && active_enrollment ? study_helper_panels_for(visible_blocks, active_enrollment.cohort, context) : {}
+      study_helper_checks = staff_viewer ? StudyHelper::BlockCheckStatus.for_blocks(visible_blocks) : {}
       json[:content_blocks] = visible_blocks.map { |cb|
         submission_type = cb.effective_submission_type(requires_github: requires_github, feature_cohort: feature_cohort)
         check = cb.knowledge_check
@@ -128,6 +129,7 @@ module LessonSerialization
           block[:solution] = cb.solution
           block[:study_helper_setting] = cb.study_helper_setting if cb.exercise_like?
           block[:study_helper_final_project] = cb.study_helper_final_project if cb.exercise_like? || cb.study_helper_final_project
+          block[:study_helper_check] = study_helper_checks[cb.id] if study_helper_checks.key?(cb.id)
         end
 
         block[:study_helper_panel] = study_helper_panels[cb.id] if study_helper_panels.key?(cb.id)

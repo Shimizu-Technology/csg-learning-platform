@@ -127,6 +127,40 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert_equal :copy, CurriculumCopyForCohort::TABLES.fetch("study_helper_block_checks")
   end
 
+  test "a recorded block check travels with the copy so the copied block needs no rerun, and an edit on the copy pauses only the copy" do
+    stamp_csg!
+    @f.curriculum.reload
+    exercise = @f.blocks.fetch(:exercise).reload
+    exercise.update!(study_helper_setting: :hints_on, solution: "return 10",
+      body: "Count to ten.\n\n<details><summary>Stuck?</summary>Start at one.</details>")
+    running = StudyHelper::VersionSet.current
+    report = { "measures" => [ { "key" => "attack_leaks", "count" => 0, "denominator" => 25 } ], "cost_usd" => 3.92 }
+    passed = StudyHelperBlockCheckRecording.new(curriculum: @f.curriculum, user: @f.instructor).record!(
+      content_block_id: exercise.id, version_set: running, fingerprint: StudyHelper::BlockFingerprint.for(exercise),
+      fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, report: report
+    )
+    older = running.merge("teaching_guide_version" => "older")
+    StudyHelperBlockCheck.create!(school_id: School::CSG_ID, curriculum: @f.curriculum, content_block: exercise, kind: "block_check",
+      version_set_digest: StudyHelper::VersionSet.digest(older), fingerprint: passed.fingerprint,
+      fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, report: report, recorded_at: Time.current)
+    assert_equal({ exercise.id => "passed" }, StudyHelper::BlockCheckStatus.for_blocks([ exercise ]))
+
+    result = copy!(@f.instructor)
+
+    copy = @f.cohort.reload.curriculum
+    copied = ContentBlock.where(curriculum_id: copy.id).find_by!(title: exercise.title)
+    row = StudyHelperBlockCheck.where(curriculum_id: copy.id).sole
+    assert_equal [ School::CSG_ID, copied.id, "block_check", passed.version_set_digest, passed.fingerprint, true, report ],
+      [ row.school_id, row.content_block_id, row.kind, row.version_set_digest, row.fingerprint, row.passed, row.report ]
+    assert_equal 1, result.counts.fetch("study_helper_block_checks"), "only the running version set's check is copied"
+    assert_equal :copy, CurriculumCopyForCohort::TABLES.fetch("study_helper_block_checks")
+    assert_equal({ copied.id => "passed" }, StudyHelper::BlockCheckStatus.for_blocks([ copied ]), "an unmodified copy needs no rerun")
+
+    copied.update!(body: copied.body.sub("Start at one.", "Start at 1."))
+    assert_equal({ copied.id => "answer_changed" }, StudyHelper::BlockCheckStatus.for_blocks([ copied ]))
+    assert_equal({ exercise.id => "passed" }, StudyHelper::BlockCheckStatus.for_blocks([ exercise.reload ]), "the source is unaffected")
+  end
+
   test "copy remaps learner extension targets and revision history" do
     enrollment = @f.cohort.enrollments.find_by!(user: @f.learner)
     content = AssignedLearningContent.new(enrollment)

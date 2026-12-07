@@ -70,10 +70,11 @@ Rails.application.routes.draw do
         resources :messages, only: :create
       end
 
-      # Study helper gate records (owner-only)
+      # Study helper gate records and block checks (owner-only)
       namespace :study_helper do
         scope "curricula/:curriculum_id", as: :curriculum do
           resources :gate_records, only: [ :index, :create, :destroy ]
+          resources :block_checks, only: [ :index, :create ]
         end
       end
       resources :agent_posting_tokens, only: [ :index, :create ] do
