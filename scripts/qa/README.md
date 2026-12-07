@@ -624,5 +624,7 @@ ACTIVE_SCHOOL_SLUGS=csg DATABASE_URL=postgresql://localhost/<owned csg_qa_ datab
 
 It prints the lesson link (persona 3). Turns answer from
 `StudyHelperScriptedClient` after a short pause, so "Thinking…" is visible; a
-message containing `[timeout]` or `[error]` scripts that provider failure.
+message containing `[timeout]` or `[error]` scripts that provider failure, and
+one containing `[slow]` takes 10 seconds, long enough to reload the page mid-turn
+(the panel shows "Thinking…" again, then the reply once).
 Nothing is sent to a provider and no key is needed.

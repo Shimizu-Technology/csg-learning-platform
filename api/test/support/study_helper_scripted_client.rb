@@ -53,11 +53,12 @@ class StudyHelperScriptedClient
 
   # Local browser QA: a message containing [timeout] or [error] scripts that
   # failure; anything else gets the default hint after a short pause, so the
-  # panel's "Thinking…" state is visible.
+  # panel's "Thinking…" state is visible. [slow] waits long enough to reload
+  # the page mid-turn.
   def self.for_local_qa
     new(reply: lambda do |args|
       text = args[:messages].last[:content].to_s
-      sleep 1.5
+      sleep(text.include?("[slow]") ? 10 : 1.5)
       next timeout(args) if text.include?("[timeout]")
       next provider_error(529, args) if text.include?("[error]")
 
