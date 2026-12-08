@@ -474,3 +474,14 @@ it.each(['school switch', 'sign-out', 'unmount'])('ignores a signed archive URL 
     open.mockRestore();
   }
 });
+
+describe('ProfileScreen account deletion', () => {
+  it('always explains that school cohort email and private calendar links pause during review', () => {
+    const screen = render(<ProfileScreen />);
+    fireEvent.press(screen.getByText('Request account deletion'));
+    const [title, message] = jest.mocked(Alert.alert).mock.calls.find(([alertTitle]) => alertTitle === 'Request account deletion?') ?? [];
+    expect(title).toBe('Request account deletion?');
+    expect(message).toContain('will not be deleted immediately.');
+    expect(message).toContain('While we review your request, school cohort emails to you stop and your private calendar links are turned off.');
+  });
+});

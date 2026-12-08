@@ -11,9 +11,10 @@ import { AnchorButton } from '../components/ui/Button'
 import { PublicFooter, PublicHeader } from '../components/brand/PublicChrome'
 import { AiFeatureDisclosureSection } from '../components/legal/AiFeatureDisclosureSection'
 
-// Display only. The community-terms acceptance gate keys on CommunityPolicy::VERSION (API), not these dates.
+// Display only. The community-terms acceptance gate keys on CommunityPolicy::VERSION (API), not these dates,
+// so changing a date here never asks existing users to accept again.
 const updatedAt = 'August 17, 2026'
-const privacyUpdatedAt = 'December 3, 2026'
+const privacyUpdatedAt = 'December 10, 2026'
 function useLegalContext() {
   const viewer = useAuthContext()
   const school = useSchoolBrand()
@@ -81,19 +82,21 @@ export function PrivacyPolicyPage() {
 
       <h2>Information we handle</h2>
       <ul>
-        <li><strong>Account and identity:</strong> name, email address, profile image, role, cohort, sign-in identifiers, and optional GitHub username.</li>
+        <li><strong>Account and identity:</strong> name, email address, profile image, role, cohort, saved time zone, sign-in identifiers, and optional GitHub username.</li>
         <li><strong>Learning records:</strong> lesson progress, submissions, grades, instructor feedback, checks, meeting bookings, help requests, follow-up plans, and recording progress.</li>
-        <li><strong>Communications:</strong> messages, reactions, attachments, reports, moderation decisions, and notification preferences.</li>
+        <li><strong>Communications:</strong> messages, reactions, attachments, reports, moderation decisions, notification preferences, school email preferences, and school cohort email history (recipient, approved email template and occasion, send times, and delivery outcome). When your school enables private calendar subscriptions, we also store a non-readable token digest for your private calendar link.</li>
         <li><strong>Device and diagnostics:</strong> push-notification tokens, app version, device identifiers used for notification registration, limited product analytics, and error diagnostics.</li>
         <li><strong>Approximate location:</strong> we may infer an approximate location (city or region) from your IP address for security and basic analytics.</li>
         <li><strong>Optional media:</strong> photos or files you deliberately select, and microphone audio only when you choose voice transcription. A voice draft is editable and is not automatically sent as a message.</li>
       </ul>
 
       <h2>How we use information</h2>
-      <p>We use information to authenticate authorized learners and staff, deliver coursework, track progress, provide feedback and support, operate class communications, send requested notifications, moderate safety reports, secure the service, diagnose failures, and improve the learning experience.</p>
+      <p>We use information to authenticate authorized learners and staff, deliver coursework, track progress, provide feedback and support, operate class communications, send required and optional school emails, provide private calendar subscriptions when enabled by your school, send requested notifications, moderate safety reports, secure the service, diagnose failures, and improve the learning experience.</p>
+      <p>When your school enables cohort email, scheduled learner emails default to your saved valid time zone. If no valid time zone is saved, they use your school’s time zone. Your school may also choose to send a specific email on your school’s time zone. Replies to cohort emails go to your school’s support address.</p>
 
       <h2>Service providers and sharing</h2>
       <p>We do not sell personal information. Information is shared only as needed with service providers that help operate the platform, including Clerk for authentication; Netlify, Render, Neon, and Amazon Web Services for hosting and storage; Expo, Google Firebase, and Apple for mobile delivery and notifications; PostHog for configured product analytics and diagnostics; Resend for email; GitHub for connected coursework; and an approved transcription provider when voice transcription is enabled. Information may also be disclosed when legally required or necessary to protect students, staff, or the service.</p>
+      <p>If you subscribe to a private calendar link in an external calendar app, that calendar provider fetches your eligible schedule events (effective due dates, live classes, office hours, and neutral “1:1 Meeting” bookings) with links back to the signed-in app. Feeds do not include grades, rosters, attendance, notes, learner names in private meetings, or direct meeting join links. Your calendar provider controls refresh timing and may keep events it already downloaded.</p>
 
       {discloseOpenAI && <p>When you use voice dictation, OpenAI processes your audio to create an editable draft.</p>}
 
@@ -101,10 +104,16 @@ export function PrivacyPolicyPage() {
 
       <h2>Security, retention, and deletion</h2>
       <p>Data is transmitted over encrypted connections and access is restricted by role. We retain active account and learning records for the educational program and retain limited records afterward when reasonably necessary for academic records, security, dispute resolution, legal obligations, or community safety. Retention may differ by record type.</p>
+      <p>When your school uses cohort email, we keep named send records indefinitely as an audit history visible only to your school’s administrators. Each record stores the recipient, approved email template and occasion, send times, and delivery outcome. Short-lived replay data used to deliver a message is cleared once delivery settles or after the safe replay window.</p>
       <p>You may request deletion from <strong>You → Privacy &amp; safety → Request account deletion</strong> in the mobile app, from <strong>Profile and settings → Privacy &amp; safety → Request account deletion</strong> on the web, or through the <Link to="/account-deletion">account deletion page</Link>. We will verify the request and explain any information that must be retained. Deactivation alone is not treated as completion of a valid deletion request.</p>
+      <p>While a deletion request is pending or being processed, we stop planning and sending new cohort emails to your account and immediately revoke your private calendar links across schools. When a verified deletion request completes, we immediately cancel your queued cohort emails and scrub your account link, name, email address, personalized content, and other identifying details from cohort email history and trigger records across schools. Only minimal non-identifying delivery keys and outcomes remain to prevent duplicate sends. Separate bounce and complaint suppression records for an email address can remain after deletion, so an address that bounced or complained is not emailed again.</p>
+      <p>If a staff member is assigned to sign or confirm school cohort emails, their name and role assignment remain in place while a deletion request is pending or being processed so eligible learners still receive scheduled school mail. When the deletion request completes—or if their school membership is revoked—their signer assignment is removed and their name is scrubbed from stored email schedule and message records.</p>
 
       <h2>Your choices</h2>
       <p>You can control notification preferences, choose whether to share files or microphone audio, report content or users, block another user, and request account/data deletion. Device permissions can also be changed in Android or iOS settings.</p>
+      <p><strong>School cohort emails:</strong> Required logistics emails cover essential access, joining, deadlines, completion at risk, and other core class operations. They cannot be turned off while you are eligible and explain why they were sent. Optional school emails cover encouragement and general news. You can turn optional school email on or off for your school at any time in the mobile app, on the web, or through the link at the bottom of any optional email. Until you set a choice for your school, learners inherit their account-wide reminder setting and staff start with optional school email on. Changing your choice for one school does not change your general reminder setting or another school’s setting.</p>
+      <p><strong>Send time zone:</strong> You can update your saved time zone in your profile. A change applies to future unplanned cohort emails and does not move emails already planned for your account.</p>
+      <p><strong>Private calendar links:</strong> When your school enables private calendar subscriptions, learners can create, replace, or revoke a private calendar link from <strong>You</strong> in the mobile app or <strong>Profile and settings</strong> on the web. Authorized staff can manage a cohort feed from the cohort schedule. Revoking or replacing a link stops future fetches immediately, though your calendar provider may keep events it already downloaded.</p>
 
       <h2>Younger learners</h2>
       <p>{brand.productName} is an enrollment-managed educational service and is not directed to children under 13. If a learner is under the age of majority, {brand === hafaClassBrand ? 'their school' : brand.schoolName} may coordinate appropriate enrollment and consent with the learner and their parent or guardian.</p>
@@ -164,7 +173,25 @@ export function AccountDeletionPage() {
 
       <h2>What happens next</h2>
       <p>{platformDeletion ? HAFA_CLASS_DELETION_SUPPORT : 'We'} will verify account ownership, confirm the scope, and process the request. Personal data associated with the account will be deleted unless a limited record must be retained for academic records, security, fraud prevention, dispute resolution, safeguarding, or another legal obligation. If retention is required, we will explain the category and reason.</p>
-      <p>Submitting a request does not immediately delete or lock the account, and it does not delete another person’s messages or records.</p>
+      <p>Submitting a request does not immediately delete or lock your account, and it does not delete another person’s messages or records.</p>
+      <p><strong>While your request is pending or being processed:</strong></p>
+      <ul>
+        <li>We stop planning and sending new school cohort emails to your account across schools, and skip any already-planned cohort emails for your account.</li>
+        <li>We immediately revoke your private calendar links across schools and block new or replacement links. Your external calendar app controls refresh timing and may keep events it already downloaded.</li>
+        <li>If you are a staff member assigned to sign or confirm school cohort emails, your signer role stays in place while the request is pending or being processed so eligible learners still receive scheduled school mail.</li>
+      </ul>
+      <p><strong>When your request is completed:</strong></p>
+      <ul>
+        <li>We immediately cancel your queued cohort emails across schools.</li>
+        <li>We immediately scrub your account link, name, email address, personalized content, and other identifying details from cohort email send history and trigger records across schools. Only minimal non-identifying delivery keys and outcomes remain to prevent duplicate sends. Separate bounce and complaint suppression records for an email address can remain after deletion, so an address that bounced or complained is not emailed again.</li>
+        <li>If you were assigned to sign or confirm school cohort emails, your signer role is detached and your name is removed from stored email schedule and message records.</li>
+        <li>Your private calendar links remain revoked.</li>
+      </ul>
+      <p><strong>If your request is declined:</strong></p>
+      <ul>
+        <li>You become eligible for future cohort emails again, but emails skipped while the request was pending or processing are not sent afterward. You can still find missed class information in the app, such as in Updates and your cohort schedule.</li>
+        <li>Previously revoked private calendar links stay invalid, though an eligible account can create a new link.</li>
+      </ul>
     </LegalShell>
   )
 }
