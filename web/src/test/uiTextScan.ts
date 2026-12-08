@@ -217,7 +217,7 @@ export const PROPER_NOUNS = new Set([
   'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
   'Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec',
   // The school, products and services
-  'Code', 'School', 'Guam', 'Learn', 'Alumni', 'Clerk', 'Google', 'GitHub', 'Zoom', 'Vimeo', 'YouTube', 'Loom', 'Mux', 'Netlify', 'Render',
+  'Code', 'School', 'Guam', 'Hafa', 'Learn', 'Alumni', 'Clerk', 'Google', 'GitHub', 'Zoom', 'Vimeo', 'YouTube', 'Loom', 'Mux', 'Netlify', 'Render',
   'Apple', 'App', 'Store', 'Play', 'Android', 'Chrome', 'Safari', 'Firefox', 'Windows', 'Mac', 'Linux', 'Slack', 'Discord', 'Stripe', 'Gmail',
   // Google Doc, Sheet, Slides and Drive, and other services links can point to
   'Doc', 'Sheet', 'Slides', 'Drive', 'Figma', 'Notion', 'Canva',

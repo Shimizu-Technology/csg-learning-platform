@@ -27,6 +27,19 @@ export function hintArrivalState(search: string): HintArrivalState | null {
   return value === '1' || value === 'paste' || value === 'signin' ? value : null
 }
 
+/**
+ * How the learner reached an exercise from Get a hint in Hafa Code
+ * (LessonView reads it from the address on arrival):
+ * - attached: Hafa Code's code and last run, still undecoded, held in page
+ *   memory only. The helper panel decodes it into the code card; it leaves
+ *   the page only in the turn sent at Send;
+ * - paste: the code didn't come along (too large, or no fragment);
+ * - signin: the learner signed in on the way, which drops the code;
+ * - unavailable: the helper isn't available here now, so the code was
+ *   discarded unsent.
+ */
+export type HintArrival = { kind: 'attached'; payload: string } | { kind: 'paste' } | { kind: 'signin' } | { kind: 'unavailable' }
+
 /** How long after the page loads the payload can still be taken. */
 export const HINT_HANDOFF_TTL_MS = 2 * 60 * 1000
 export const HINT_HANDOFF_GLOBAL = '__csgHintHandoff'
@@ -42,6 +55,7 @@ interface Held {
 
 let held: Held | null = null
 let boundUserId: number | null = null
+let leaving: ReturnType<typeof setTimeout> | undefined
 
 /**
  * Moves the payload the head script kept into module memory. Runs first in
@@ -55,8 +69,7 @@ export function takeHintHandoff(win: Window = window) {
   } catch {
     value = null
   }
-  held = null
-  boundUserId = null
+  handoffMemory.discard()
   if (!value || typeof value !== 'object') return
   const { lesson, block, payload, loadedAt } = value as Record<string, unknown>
   if (typeof lesson !== 'string' || !ID.test(lesson) || typeof block !== 'string' || !ID.test(block)) return
@@ -92,6 +105,23 @@ export const handoffMemory = {
   discard() {
     held = null
     boundUserId = null
+    handoffMemory.stay()
+  },
+  /**
+   * The exercise page left without taking the code. The discard waits a
+   * task, so the same page mounting again at once (React's development
+   * double mount) still finds it; stay() cancels it.
+   */
+  leave() {
+    clearTimeout(leaving)
+    leaving = setTimeout(() => {
+      leaving = undefined
+      handoffMemory.discard()
+    }, 0)
+  },
+  stay() {
+    clearTimeout(leaving)
+    leaving = undefined
   },
   /** Test hook: whether anything is still held. */
   holding() {
