@@ -61,10 +61,11 @@ it('shows and loads email setup only when cohort email is enabled for the school
   const errors = vi.spyOn(console, 'error')
   const getDraft = vi.spyOn(api, 'getCohortEmailConfiguration').mockResolvedValue({ data: null, error: 'Draft unavailable' })
   const getTimeline = vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: null, error: 'Timeline unavailable' })
+  const getOneOffs = vi.spyOn(api, 'getCohortEmailOneOffs').mockResolvedValue({ data: null, error: 'Composer unavailable' })
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const render = (enabled: boolean) => act(async () => root.render(
+  const render = (enabled: boolean, admin = true) => act(async () => root.render(
     <MemoryRouter initialEntries={['/admin/cohorts/17?tab=communication#email-timeline']}>
       <Communication
         cohort={{ id: 17 } as CohortDetail}
@@ -72,7 +73,7 @@ it('shows and loads email setup only when cohort email is enabled for the school
         messages={false}
         announcements={false}
         cohortEmailEnabled={enabled}
-        canConfigureEmail
+        canConfigureEmail={admin}
         loading={false}
         error={null}
         onRetry={vi.fn()}
@@ -85,12 +86,20 @@ it('shows and loads email setup only when cohort email is enabled for the school
     expect(host.textContent).not.toContain('Cohort email setup')
     expect(getDraft).not.toHaveBeenCalled()
     expect(getTimeline).not.toHaveBeenCalled()
+    expect(getOneOffs).not.toHaveBeenCalled()
+
+    // Instructors keep in-app Updates and never see the one-off composer.
+    await render(true, false)
+    expect(host.textContent).not.toContain('Email this cohort')
+    expect(getOneOffs).not.toHaveBeenCalled()
 
     await render(true)
     expect(host.textContent).toContain('Cohort email setup')
     expect(document.activeElement?.id).toBe('email-timeline')
     expect(getDraft).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
     expect(getTimeline).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
+    expect(getOneOffs).toHaveBeenCalledExactlyOnceWith(17, expect.any(AbortSignal))
+    expect(host.textContent).toContain('Email this cohort')
     expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('same key'), expect.anything())
   } finally {
     await act(async () => root.unmount())
@@ -98,5 +107,6 @@ it('shows and loads email setup only when cohort email is enabled for the school
     errors.mockRestore()
     getDraft.mockRestore()
     getTimeline.mockRestore()
+    getOneOffs.mockRestore()
   }
 })

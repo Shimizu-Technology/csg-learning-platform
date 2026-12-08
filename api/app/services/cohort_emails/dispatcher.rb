@@ -133,7 +133,8 @@ module CohortEmails
       end
       return unless fresh
 
-      if current_ids != ids || signer_inputs(fresh.occurrence) != signer_inputs(candidate.occurrence)
+      if current_ids != ids || signer_inputs(fresh.occurrence) != signer_inputs(candidate.occurrence) ||
+          confirmer(fresh.occurrence) != confirmer(candidate.occurrence)
         authorize(fresh, token, deadline, current_ids, on_handled:, on_transport_error:)
       end
     end
@@ -168,11 +169,19 @@ module CohortEmails
       people_role_keys(occurrence).index_with { |key| assignments[[ occurrence.cohort_id, key ]] }
     end
 
+    # Ad hoc mail also rechecks the admin who confirmed it.
+    def confirmer(occurrence)
+      occurrence.created_by_id if AdHocIntent.occurrence?(occurrence)
+    end
+
     def authorize(candidate, token, deadline, ids, on_handled:, on_transport_error: nil)
       approved_signers = signer_inputs(candidate.occurrence)
-      @attempt.call(candidate, queue_token: token, signer_ids: ids, approved_signer_ids: approved_signers.pluck("staff_user_id"),
+      confirmed_by = confirmer(candidate.occurrence)
+      @attempt.call(candidate, queue_token: token, signer_ids: ids,
+        approved_signer_ids: [ *approved_signers.pluck("staff_user_id"), confirmed_by ].compact.uniq,
         remaining: -> { deadline - @monotonic.call }, admit: method(:admit), on_handled:, on_transport_error:) do |delivery, locks|
-        if people_role_keys(locks.occurrence).to_set == ids.keys.to_set && signer_inputs(locks.occurrence) == approved_signers
+        if people_role_keys(locks.occurrence).to_set == ids.keys.to_set && signer_inputs(locks.occurrence) == approved_signers &&
+            confirmer(locks.occurrence) == confirmed_by
           prepare(delivery, locks, approved_signers)
         end
       end
@@ -180,7 +189,8 @@ module CohortEmails
 
     def prepare(delivery, locks, approved_signers)
       occurrence = locks.occurrence
-      return unless DueWorkSelector.scheduled?(occurrence) && occurrence.schedule_revision_id
+      ad_hoc = AdHocIntent.occurrence?(occurrence)
+      return unless ad_hoc || (DueWorkSelector.scheduled?(occurrence) && occurrence.schedule_revision_id)
 
       now = @clock.call
       user = locks.users.find { |record| record.id == delivery.recipient_user_id }
@@ -193,7 +203,7 @@ module CohortEmails
       if @preloaded_templates && occurrence.template_version_id && @preloaded_templates.key?(occurrence.template_version_id)
         occurrence.association(:template_version).target = @preloaded_templates[occurrence.template_version_id]
       end
-      template = occurrence.template_version
+      template = ad_hoc ? AdHocIntent.template_for(snapshot) : occurrence.template_version
       rules = snapshot["rules"]
       replay = delivery.first_attempted_at.present?
       learner = if membership.student?
@@ -219,12 +229,15 @@ module CohortEmails
         assignments: locks.role_assignments, locked_users: locks.users)
       signers = resolver.resolve((keys + approved_signers.pluck("role_key")).uniq).index_by { |signer| signer.fetch(:role_key) }
       current_signers = keys.map { |key| signers.fetch(key).except(:issue) }
-      if signer_changed?(rules, approved_signers, signers)
+      if signer_changed?(rules, approved_signers, signers) || (ad_hoc && AdHocIntent.authority_lost?(occurrence,
+        users: locks.users, memberships: locks.memberships, role_assignments: locks.role_assignments))
         return review(delivery, now, "signer_needs_reassignment")
       end
 
-      unless approved_binding?(locks, snapshot, template) &&
-          (replay || inputs.matches_snapshot?(snapshot, template, current_signers, fields, source_kind: occurrence.source_kind))
+      if ad_hoc
+        return review(delivery, now, "reapproval_required") unless AdHocIntent.intact?(snapshot)
+      elsif !(approved_binding?(locks, snapshot, template) &&
+          (replay || inputs.matches_snapshot?(snapshot, template, current_signers, fields, source_kind: occurrence.source_kind)))
         return review(delivery, now, "reapproval_required")
       end
 

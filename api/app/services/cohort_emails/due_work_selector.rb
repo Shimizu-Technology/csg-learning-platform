@@ -45,6 +45,12 @@ module CohortEmails
       scope.where(source_kind: SCHEDULED_SOURCE_KINDS).or(scope.where(source_kind: "manual").where.not(schedule_revision_id: nil))
     end
 
+    # Scheduled entries and confirmed ad hoc mail. Schedule approval
+    # reconciles only the scheduled ones.
+    def self.dispatchable_occurrences(scope)
+      scheduled_occurrences(scope).or(AdHocIntent.occurrences(scope))
+    end
+
     def initialize(school_id:, clock: -> { Time.current }, live_clock: clock)
       @school_id, @clock, @live_clock = school_id, clock, live_clock
     end
@@ -124,7 +130,7 @@ module CohortEmails
       scope = CohortEmailRecipientDelivery.where(school_id: @school_id, scrubbed: false)
       queued = scope.where(state: QUEUED_STATES)
         .where("cohort_email_recipient_deliveries.next_eligible_at IS NULL OR cohort_email_recipient_deliveries.next_eligible_at <= ?", now)
-      scheduled = self.class.scheduled_occurrences(CohortEmailOccurrence.where(school_id: @school_id))
+      scheduled = self.class.dispatchable_occurrences(CohortEmailOccurrence.where(school_id: @school_id))
       paused = CohortEmailDispatchControl.where(school_id: @school_id).where.not(paused_at: nil).select(:cohort_id)
       available = Cohort.where(school_id: @school_id).where.not(status: :archived).where.not(id: paused)
       current = scheduled.where(state: %w[planned active], cohort_id: available.select(:id)).select(:id)
