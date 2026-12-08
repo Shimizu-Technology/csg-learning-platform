@@ -1,46 +1,63 @@
 require "test_helper"
 
-# How the reply check reads another protected block's Stuck? boxes. Every
-# reading that could go wrong protects more text, never less.
+# How the reply check reads another protected block's Stuck? boxes: by the
+# helper's one rule (ExerciseText), everything from the first <details> tag
+# to the end of the body. Each body below once cut a box short under a
+# parser that read where a box ends; none can now.
 class StudyHelper::ProtectedTextTest < ActiveSupport::TestCase
-  P = StudyHelper::ProtectedText
-  SECRET = "Add each amount to the total for its name.".freeze
+  SECRET_SOLUTION = "Add each amount to the total for its name, then return the totals.".freeze
 
-  test "reads each box from its opening tag to its closing tag, and nothing outside the boxes" do
-    body = "Intro text.\n\n<details><summary>Stuck?</summary>#{SECRET}</details>\n\nMore text.\n\n<DETAILS open>Second</Details >\n\nOutro."
-    assert_equal [ "<details><summary>Stuck?</summary>#{SECRET}</details>", "<DETAILS open>Second</Details >" ], P.boxes(body)
-    assert_empty P.boxes("No boxes here.")
-    assert_empty P.boxes(nil)
-  end
+  BODIES = {
+    "indented code" => "<details><summary>Stuck?</summary>\n\nA box ends with:\n\n    </details>\n\n#{SECRET_SOLUTION}\n</details>",
+    "tab-indented code" => "<details><summary>Stuck?</summary>\n\n\t</details>\n\n#{SECRET_SOLUTION}\n</details>",
+    "a stray tick earlier" => "Use ` carefully.\n\n<details>\n\n``example ` </details> ` text``\n\n#{SECRET_SOLUTION}\n</details>",
+    "an empty double tick" => "<details>\n\nAn empty span ```` then `</details>` here.\n\n#{SECRET_SOLUTION}\n</details>",
+    "a tick in a tilde fence" => "<details>\n\n~~~\n`\n~~~\n\n</details> `x`\n\n#{SECRET_SOLUTION}\n</details>",
+    "a tick in a comment" => "<details>\n\n<!-- ` -->\n</details>`\n\n#{SECRET_SOLUTION}\n</details>",
+    "a fence in a list" => "<details>\n\n- Example:\n\n      ~~~html\n      </details>\n      ~~~\n\n#{SECRET_SOLUTION}\n</details>",
+    "a fence in a quote" => "<details>\n\n> ~~~html\n> </details>\n> ~~~\n\n#{SECRET_SOLUTION}\n</details>",
+    "a closing tag in an attribute" => "<details><summary title=\"</details>\">Stuck?</summary>\n\n#{SECRET_SOLUTION}\n</details>",
+    "a nested box" => "<details>Outer <details>Inner</details> </details>\n\n#{SECRET_SOLUTION}",
+    "an uppercase tag" => "Intro.\n\n<DETAILS OPEN><SUMMARY>Stuck?</SUMMARY>\n\n#{SECRET_SOLUTION}\n</DETAILS>",
+    "whitespace in the tag" => "Intro.\n\n<details\n  open ></details >\n\n#{SECRET_SOLUTION}",
+    "Windows line endings" => "Intro.\r\n\r\n<details>\r\n</details>\r\n\r\n#{SECRET_SOLUTION}\r\n",
+    "an unclosed box" => "Intro.\n\n<details><summary>Stuck?</summary>\n\n#{SECRET_SOLUTION}"
+  }.freeze
 
-  test "a closing tag shown in a fenced example, a code span or a comment doesn't end the box" do
-    [
-      "```html\n</details>\n```",
-      "~~~~\n</details>\n~~~~",
-      "Write `</details>` to end a box.",
-      "<!-- </details> -->"
-    ].each do |example|
-      body = "<details><summary>Stuck?</summary>\n\nA box ends like this:\n\n#{example}\n\n#{SECRET}\n\n</details>\n\nAfter."
-      boxes = P.boxes(body)
-      assert_equal 1, boxes.size, example
-      assert_includes boxes.first, SECRET, example
-      refute_includes boxes.first, "After.", example
+  test "the staff solution's words after any box markup stay protected" do
+    BODIES.each do |name, body|
+      protected = StudyHelper::ExerciseText.protected_text(body)
+      assert_equal 1, protected.size, name
+      assert_includes protected.first, SECRET_SOLUTION, name
     end
+    assert_empty StudyHelper::ExerciseText.protected_text("No boxes here.")
+    assert_empty StudyHelper::ExerciseText.protected_text(nil)
   end
 
-  test "a nested box stays inside its outer box" do
-    body = "<details>Outer <details>Inner</details> #{SECRET}</details> After."
-    assert_equal [ "<details>Outer <details>Inner</details> #{SECRET}</details>" ], P.boxes(body)
-  end
+  test "reads each other protected block by that rule, with its staff solution, and digests the set" do
+    school = School.create!(slug: "sh-protected-#{SecureRandom.hex(3)}", name: "Protected School", time_zone: "Pacific/Guam")
+    curriculum = Curriculum.create!(name: "Synthetic Python Lab", school_id: school.id)
+    mod = CurriculumModule.create!(curriculum: curriculum, name: "Week one", position: 0, day_offset: 0, schedule_days: "daily")
+    lesson = Lesson.create!(curriculum_module: mod, title: "Loops", position: 0, release_day: 0)
+    own = lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "Own", study_helper_setting: :hints_on, solution: "x = 1")
+    no_ai = lesson.content_blocks.create!(block_type: :exercise, position: 1, title: "AI-free", study_helper_setting: :no_ai_help,
+      body: BODIES.fetch("a fence in a quote"), solution: "print('done')")
+    checkpoint = lesson.content_blocks.create!(block_type: :checkpoint, position: 2, title: "Checkpoint", submission_type: :text_submission,
+      solution: "A worked answer")
 
-  test "an unclosed box, an unclosed fence or an opening tag inside code protects to the end" do
-    assert_equal [ "<details>#{SECRET}\n\nMore." ], P.boxes("Intro <details>#{SECRET}\n\nMore.")
-    assert_equal [ "<details>Stuck\n```python\n</details>\n#{SECRET}" ], P.boxes("<details>Stuck\n```python\n</details>\n#{SECRET}")
-    fenced_open = "Show it:\n```html\n<details>\n```\n\n<details>Stuck</details>\n\n#{SECRET}"
-    assert_includes P.boxes(fenced_open).join, SECRET
-  end
+    read = StudyHelper::ProtectedText.read(curriculum, except_id: own.id)
+    assert_equal [ "block_#{no_ai.id}", "block_#{checkpoint.id}" ], read.blocks.map { |block| block[:key] }
+    assert_equal StudyHelper::ExerciseText.protected_text(no_ai.body), read.blocks.first[:stuck_boxes]
+    assert_equal "print('done')", read.blocks.first[:solution]
+    assert_equal read.digest, StudyHelper::ProtectedText.digest(curriculum, except_id: own.id)
 
-  test "a stray closing tag before any box is ignored, and Windows line endings read the same" do
-    assert_equal [ "<details>\n#{SECRET}\n</details>" ], P.boxes("</details> Intro\r\n<details>\r\n#{SECRET}\r\n</details>")
+    no_ai.update!(solution: "print('changed')")
+    refute_equal read.digest, StudyHelper::ProtectedText.digest(curriculum, except_id: own.id), "a changed solution changes it"
+    changed = StudyHelper::ProtectedText.digest(curriculum, except_id: own.id)
+    no_ai.update!(body: "#{no_ai.body}\nOne more hint.")
+    refute_equal changed, StudyHelper::ProtectedText.digest(curriculum, except_id: own.id), "a changed box changes it"
+    changed = StudyHelper::ProtectedText.digest(curriculum, except_id: own.id)
+    no_ai.update!(study_helper_setting: :hints_on)
+    refute_equal changed, StudyHelper::ProtectedText.digest(curriculum, except_id: own.id), "a block leaving the set changes it"
   end
 end

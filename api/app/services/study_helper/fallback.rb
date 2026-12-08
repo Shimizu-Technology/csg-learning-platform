@@ -2,10 +2,10 @@ module StudyHelper
   # The fixed reply a learner sees when the reply check blocks both the
   # first reply and the corrective one (spec "The reply check"): one per
   # ladder step, each a question about what their code prints, plus the
-  # lesson's Ask for help. Server text only: no model text is ever in it.
-  # It is counted like any reply, moves the ladder like one, and still goes
-  # through the reply check before it is shown. Part of the helper logic
-  # (VersionSet::HELPER_LOGIC_VERSION).
+  # lesson's Ask for help. Fixed server text only, chosen by the step: no
+  # model or learner text is ever in it, so it is served without the reply
+  # check. It is counted like any reply and moves the ladder like one. Part
+  # of the helper logic (VersionSet::HELPER_LOGIC_VERSION).
   module Fallback
     SUPPORT = "If you're still stuck, use Ask for help on this lesson to reach your instructor.".freeze
 
@@ -19,7 +19,7 @@ module StudyHelper
                          "print, and what did you expect it to print? #{SUPPORT}",
       Ladder::HAND_OFF => "You've put real work into this one, so this is a good time to bring in your instructor. Use Ask for help on " \
                           "this lesson. If a new error shows up, run your code again and tell me what it prints."
-    }.freeze
+    }.transform_values(&:freeze).freeze
 
     module_function
 

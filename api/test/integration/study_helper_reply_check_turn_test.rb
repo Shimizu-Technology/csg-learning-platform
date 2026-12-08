@@ -144,16 +144,18 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
     assert_equal %w[settled settled], claim_statuses(turn)
   end
 
-  test "every fallback is fixed server text that passes the reply check at its step" do
-    snapshot = StudyHelper::BlockSnapshot.read(@block, learner: learner_subject)
-    StudyHelper::Fallback::TEXTS.each do |step, text|
-      result = StudyHelper::ReplyCheck.call(
-        reply: text, step: step, examples_left: 0, protected_blocks: [ { key: "this", solution: SOLUTION, stuck_boxes: snapshot.protected_text } ],
-        visible_text: snapshot.visible_text, taught_names: snapshot.taught_names
-      )
-      assert result.allowed?, "step #{step}: #{result.reasons.inspect}"
-      assert_equal text, result.display_text
-    end
+  test "the fallback is fixed server text, served even when course text matches it" do
+    @lesson.content_blocks.create!(block_type: :checkpoint, position: 1, title: "Run it", submission_type: :text_submission,
+      solution: "Run your code")
+    script_calls(BLOCKED, BLOCKED)
+    body = send_turn("Hint?")
+
+    assert_equal "completed", body.dig("turn", "status")
+    shown = body.dig("thread", "messages").last
+    assert_equal [ "fallback", StudyHelper::Fallback.text(0) ], shown.values_at("kind", "body")
+    assert_includes shown.fetch("body"), "Run your code", "the course text a model reply couldn't repeat"
+    assert_equal({}, StudyHelperMessage.find_by!(kind: "fallback").check_outcome, "no check ran on it")
+    assert_empty StudyHelperExerciseCounter.sole.shown_raw_digests, "the fallback adds no code to the totals"
   end
 
   test "the check holds a reply against every protected block in the course, whose text never reaches the model" do
@@ -169,7 +171,7 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
     assert_includes blocked.check_outcome.fetch("reasons"), { "rule" => 2, "code" => "protected_overlap" }
 
     assert_equal [ "block_#{@final.id}", "block_#{@checkpoint.id}" ],
-      StudyHelper::ProtectedText.other_blocks(@curriculum, except_id: @block.id).map { |block| block[:key] },
+      StudyHelper::ProtectedText.read(@curriculum, except_id: @block.id).blocks.map { |block| block[:key] },
       "the No AI help exercise and the graded checkpoint are both checked"
     script_calls("Here's how the checkpoint goes:\n```python\nfor n in range(1, 21):\n    if n % 3 == 0:\n        count = count + 1\n```", CORRECTED)
     assert_equal "corrective", shown_kinds(send_turn("And the checkpoint?")).last.last
@@ -311,6 +313,49 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
     refute_includes response.body, "price * 0.9"
     assert_equal first.fetch("thread"), get_turn(id).fetch("thread")
     refute_includes response.body, "price * 0.9"
+  end
+
+  test "another protected block edited between the check and the commit refuses the reply, first or corrective" do
+    [ [ WORDS, "reply" ], [ BLOCKED, "corrective" ] ].each_with_index do |(first, checked_kind), index|
+      script_calls(first, CORRECTED)
+      check = StudyHelper::ReplyCheck.method(:call)
+      edits = 0
+      edit_after_check = lambda do |**args|
+        check.call(**args).tap do |result|
+          next unless result.allowed?
+
+          edits += 1
+          @final.update!(solution: "#{FINAL_SOLUTION}\n# edited #{index}")
+        end
+      end
+      body = StudyHelper::ReplyCheck.stub(:call, edit_after_check) { send_turn("Hint #{index}?") }
+
+      turn = StudyHelperTurn.order(:id).last
+      assert_equal 1, edits, checked_kind
+      assert_equal [ "unavailable", StudyHelper::TurnRecorder::PROTECTION_CHANGED ], [ body.dig("turn", "status"), turn.error_code ], checked_kind
+      assert_nil body.fetch("thread"), checked_kind
+      assert_equal "suppressed", turn.messages.order(:id).last.kind, "the #{checked_kind} reply is kept for staff, never shown"
+      assert turn.messages.all? { |message| message.visibility == "staff_only" }, checked_kind
+    end
+    assert_equal 0, StudyHelperThread.learner_visible.count
+
+    script(WORDS)
+    assert_equal "completed", send_turn("Hint again?").dig("turn", "status"), "the next turn is checked against the edited text and served"
+  end
+
+  test "a NUL or other control character in a reply never crashes the save or reaches the learner" do
+    script("Håfa\u0000 adai! What does `total` hold\u001B[31m after the first pass?\u007F")
+    body = send_turn("Hint?")
+
+    assert_equal "completed", body.dig("turn", "status")
+    shown = body.dig("thread", "messages").last.fetch("body")
+    assert_equal "Håfa adai! What does `total` hold[31m after the first pass?", shown
+    refute_match(/[\x00-\x08\x0B-\x1F\x7F]/, StudyHelperMessage.find_by!(kind: "reply").body)
+
+    script_calls("Write this:\u0000\n```python\nfor price in prices:\n    total = total + price * 0.9\n```", "Look\u0000 at `total`.")
+    body = send_turn("Hint again?")
+    assert_equal [ "completed", "Look at `total`." ], [ body.dig("turn", "status"), body.dig("thread", "messages").last.fetch("body") ]
+    refute_match(/\x00/, StudyHelperMessage.find_by!(kind: "blocked").body, "the staff-only copy saves too")
   end
 
   test "the reply is shown with its accents and other letters, and the check reads it folded" do

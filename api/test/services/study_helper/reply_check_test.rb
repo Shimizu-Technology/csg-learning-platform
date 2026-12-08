@@ -1015,6 +1015,24 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     assert_equal styled.canonical_text, styled.display_text
   end
 
+  test "no ASCII control character but tab and newline reaches the text shown" do
+    {
+      "Håfa &#0; adai" => "Håfa  adai",
+      "Håfa \u0000 adai" => "Håfa  adai",
+      "Håfa &#13; adai" => "Håfa  adai",
+      "Håfa &#27;[31mred" => "Håfa [31mred",
+      "Håfa\vadai\fnow" => "Håfa adai now",
+      "Håfa \x01\x02\x03\x04\x05\x06\x07\x08\x1B\x7F adai" => "Håfa  adai",
+      "Håfa\tadai\nnow" => "Håfa\tadai\nnow"
+    }.each do |reply, shown|
+      result = check(reply)
+      assert_equal shown, result.display_text, reply.inspect
+      refute_match(/[\x00-\x08\x0B-\x1F\x7F]/, result.display_text, reply.inspect)
+      refute_match(/[\x00-\x08\x0B-\x1F\x7F]/, result.canonical_text, reply.inspect)
+      assert_equal result.canonical_text, StudyHelper::ReplyCheck::Canonical.characters(result.display_text), reply.inspect
+    end
+  end
+
   test "the text shown differs from the text checked only by its folded letters, and checks the same" do
     replies = [
       "Håfa adai! &amp; `total = 0` \\*",

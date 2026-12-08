@@ -222,9 +222,10 @@ module StudyHelper
       # fullwidth, styled or ligature letter), and its base letter isn't a
       # lookalike, which is shown as the ASCII letter it reads as. Every
       # other character, an accent left over on a symbol or a digit
-      # included, is folded.
+      # included, is folded, and so is every ASCII control character but tab
+      # and newline (deleted, or a space for a vertical tab or form feed).
       def lettered(text)
-        text.unicode_normalize(:nfc).gsub(/[^\x00-\x7F]/) { |char| written_letter?(char) ? char : characters(char) }
+        text.unicode_normalize(:nfc).gsub(/[^\t\n\x20-\x7E]/) { |char| written_letter?(char) ? char : characters(char) }
       end
 
       def written_letter?(char)

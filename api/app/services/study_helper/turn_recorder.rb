@@ -19,6 +19,9 @@ module StudyHelper
     Committed = Data.define(:status, :reason)
     # A day's third new thread on one exercise raises many_new_threads.
     MANY_NEW_THREADS = 3
+    # Another protected block's solution or Stuck? boxes changed after the
+    # reply was checked against them.
+    PROTECTION_CHANGED = "protection_changed".freeze
 
     module_function
 
@@ -42,8 +45,12 @@ module StudyHelper
     # between the student's message and the reply. shown_lines: the code the
     # reply shows (ReplyCheck::Result#shown_lines), added to the counter's
     # totals, which only grow: a staff reset and New question keep them.
+    # other_protection: the digest of the course's other protected text the
+    # reply was checked against (ProtectedText); when it no longer matches,
+    # the reply is refused like one whose own block changed. Nil for the
+    # fallback, which is server text.
     def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, ladder:, example_used: false,
-                code_card: nil, answer_request: false, kind: "reply", kept: [], shown_lines: {})
+                code_card: nil, answer_request: false, kind: "reply", kept: [], shown_lines: {}, other_protection: nil)
       result = nil
       StudyHelperThread.transaction do
         school = lock_school!(subject)
@@ -73,6 +80,10 @@ module StudyHelper
         end
         unless BlockSnapshot.matches?(block.id, locked.block_fingerprint, learner: serving)
           result = Committed.new(status: :unavailable, reason: Availability::BLOCK_CHANGED)
+          raise ActiveRecord::Rollback
+        end
+        if other_protection && ProtectedText.digest(cohort.curriculum, except_id: block.id) != other_protection
+          result = Committed.new(status: :unavailable, reason: PROTECTION_CHANGED)
           raise ActiveRecord::Rollback
         end
 
