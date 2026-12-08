@@ -23,6 +23,9 @@ module CohortEmails
   # lost their authority, the occasion is queued held for the ordinary
   # "Signer needs reassignment" review until a current admin confirms it
   # again. The in-app post follows the scheduler's own permission either way.
+  # Turning email off, archiving, an edit, an instructor posting or
+  # scheduling, posting it now, or a tick that can't email it clears a held
+  # confirmation as it clears a given one, so nothing is queued for it.
   #
   # With the school's cohort email off, nothing here runs: no locks, no
   # writes, and Updates post exactly as before.
@@ -120,8 +123,11 @@ module CohortEmails
 
     # A stored confirmation the tick may act on: one still given, or one held
     # for a current admin. Anything else posts in-app without the email locks.
-    def self.publication_candidate?(options)
-      consented?(options) || (options.is_a?(Hash) && HELD_AT_PUBLICATION.include?(options["cleared_reason"]) && options["occurrence_id"].nil?)
+    def self.publication_candidate?(options) = consented?(options) || held?(options)
+
+    # A confirmation cleared for a current admin to confirm again, with no email queued yet.
+    def self.held?(options)
+      options.is_a?(Hash) && HELD_AT_PUBLICATION.include?(options["cleared_reason"]) && options["occurrence_id"].nil?
     end
 
     def initialize(context:, actor:, request: nil, clock: -> { Time.current })
@@ -280,7 +286,7 @@ module CohortEmails
       elsif @request # turned off
         options = cleared(stored, "turned_off")
         @plan = :stop if posted_before && occurrence
-      elsif self.class.consented?(stored)
+      elsif self.class.consented?(stored) || self.class.held?(stored)
         scheduling = announcement.draft? && announcement.scheduled_for.present? && announcement.will_save_change_to_scheduled_for?
         reason = if !admin && posting then "instructor_post"
         elsif !admin && scheduling then "instructor_schedule"
@@ -288,8 +294,10 @@ module CohortEmails
         elsif (posting || scheduling) && actor_lost? then "authority_lost"
         elsif material then "material_edit"
         end
+        # An admin posting a held one now posts it in the app only. It keeps
+        # the reason, and a posted Update without an occasion reports off.
         options = reason ? cleared(stored, reason) : stored
-        if posting && !reason
+        if posting && !reason && self.class.consented?(stored)
           check_consent!(announcement, stored, fingerprint)
           @plan = :queue
         end
@@ -331,16 +339,17 @@ module CohortEmails
       cohort = @cohorts.find { |row| row.id == announcement.cohort_id } if announcement.cohort? && announcement.cohort_id
       reason = publication_problem(announcement, stored, cohort)
       options = stored
-      if self.class.consented?(stored)
-        if reason
-          options = cleared(stored, reason)
-        elsif publication_consent!(announcement, stored, cohort)
+      if reason
+        # Neither a confirmation nor a held one can email this Update now.
+        options = cleared(stored, reason)
+      elsif self.class.consented?(stored)
+        if publication_consent!(announcement, stored, cohort)
           @plan = :queue
         else
           options = cleared(stored, "authority_lost")
           @plan = :queue_held
         end
-      elsif reason.nil? && HELD_AT_PUBLICATION.include?(stored["cleared_reason"])
+      elsif self.class.held?(stored)
         @plan = :queue_held
       end
       held_copy!(announcement, stored, cohort) if @plan == :queue_held
@@ -348,7 +357,7 @@ module CohortEmails
     rescue ScheduleApprover::Conflict => error
       # The copy or its settings can't be emailed any more; the Update still posts.
       @plan = nil
-      announcement.cohort_email_options = cleared(stored, error.code) if self.class.consented?(stored)
+      announcement.cohort_email_options = cleared(stored, error.code)
     end
 
     # The tick's email could not be queued (nobody to email). The caller rolled
@@ -372,7 +381,9 @@ module CohortEmails
       end
       occurrence.update!(state: "cancelled") unless pending_attempts?(occurrence)
       resolve_reviews(occurrence, deliveries.map(&:id), "no_longer_applicable", nil)
-      announcement.update_columns(cohort_email_options: cleared(announcement.cohort_email_options, "archived")) if self.class.consented?(announcement.cohort_email_options)
+      stored = announcement.cohort_email_options || {}
+      options = cleared(stored, "archived")
+      announcement.update_columns(cohort_email_options: options) unless options == stored
       audit("cohort_email.update_email_stopped", occurrence, details: { announcement_id: announcement.id, stopped: deliveries.size })
     end
 
@@ -393,14 +404,17 @@ module CohortEmails
         options = announcement.cohort_email_options
         occurrence = occurrences[options["occurrence_id"]]
         [ announcement.id, status_json(options, occurrence, occurrence && counts[occurrence.id], names[options["actor_id"]],
-          fingerprint_of(announcement), now) ]
+          fingerprint_of(announcement), now, draft: announcement.draft?) ]
       end
     end
 
-    def self.status_json(options, occurrence, counts, actor_name, fingerprint, now)
+    # A posted or archived Update without an occasion never emails: it is off,
+    # whatever the stored options still say.
+    def self.status_json(options, occurrence, counts, actor_name, fingerprint, now, draft:)
       state = if occurrence then delivery_state(occurrence, counts, now)
+      elsif !draft then "off"
       elsif consented?(options) then options["fingerprint"] == fingerprint ? "confirmed" : "needs_confirmation"
-      elsif HELD_AT_PUBLICATION.include?(options["cleared_reason"]) && options["fingerprint"] == fingerprint then "needs_confirmation"
+      elsif held?(options) && options["fingerprint"] == fingerprint then "needs_confirmation"
       else "off"
       end
       {
@@ -589,8 +603,11 @@ module CohortEmails
         recipient_local: send_time == "learner_local")
     end
 
+    # Withdraws a confirmation, or one held for a current admin, whatever
+    # cleared it before. Options that can't email any more stay as they are.
     def cleared(stored, reason)
-      return stored unless self.class.consented?(stored) || stored.values_at(*PERSON_KEYS).any?
+      pending = self.class.consented?(stored) || HELD_AT_PUBLICATION.include?(stored["cleared_reason"])
+      return stored unless pending || stored.values_at(*PERSON_KEYS).any?
 
       stored.merge("consent" => false, "actor_id" => nil, "signer_user_id" => nil, "cleared_reason" => reason,
         "cleared_at" => (@now || @clock.call).utc.iso8601(6))
