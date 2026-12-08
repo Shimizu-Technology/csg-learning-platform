@@ -19,11 +19,17 @@ module StudyHelper
   #    transaction, because it locks the school's ledger row. A failed release
   #    never replaces the turn's answer (a committed reply stays the answer)
   #    or an error from the parts above: it is logged with ids only, and the
-  #    ledger's stale sweep releases the claims once they expire.
+  #    ledger's stale sweep releases the claims once they expire. `spend` is
+  #    the turn's claim side (SpendClaims in production).
   module TurnFinisher
     module_function
 
-    def finish!(turn, outcome:, subject:, thread_id:, now: Time.current)
+    def finish!(turn, outcome:, subject:, thread_id:, now: Time.current, spend: SpendClaims)
+      SpendClaims.refuse_in_production!(spend: spend)
+      finish_turn!(turn, outcome, subject, thread_id, now, spend)
+    end
+
+    def finish_turn!(turn, outcome, subject, thread_id, now, spend)
       status, error_code = terminal_status(turn, outcome, now)
       if outcome.staff_only? && !outcome.recorded?
         keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
@@ -34,7 +40,7 @@ module StudyHelper
       end
     ensure
       release_hold(turn)
-      release_claims(turn)
+      release_claims(turn, spend)
     end
 
     def release_hold(turn)
@@ -44,8 +50,8 @@ module StudyHelper
       Rails.logger.warn("study_helper.release_hold_failed turn_id=#{turn.id} error=#{e.class.name}")
     end
 
-    def release_claims(turn)
-      TurnEnvelope.release_reserved_claims!(turn.envelope_id)
+    def release_claims(turn, spend = SpendClaims)
+      spend.release_reserved!(turn.envelope_id)
     rescue StandardError => e
       Rails.logger.warn("study_helper.release_claims_failed envelope_id=#{turn.envelope_id} error=#{e.class.name}")
     end
