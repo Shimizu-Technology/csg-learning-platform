@@ -1,5 +1,136 @@
 // Generated from docs/openapi.json. DO NOT EDIT. Run npm run api:generate in web/.
 export interface paths {
+    "/api/v1/cohorts/{cohort_id}/update_email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Signer choices, learner count and send window for emailing a cohort Update
+         * @description School admins only, while the school's cohort email is on. Writes nothing.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description What the Update's email composer offers */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortUpdateEmailOptions"];
+                    };
+                };
+                /** @description Only a current school admin can email a cohort, and only while cohort email is on */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/update_email/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview the email a cohort Update would send for a sample learner
+         * @description Returns the digest the Update's save carries in `cohort_email.preview_digest`. Writes nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortUpdateEmailDraft"];
+                };
+            };
+            responses: {
+                /** @description The rendered copy, the learners it would reach now and the confirmation digest */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortUpdateEmailPreview"];
+                    };
+                };
+                /** @description Only a current school admin can email a cohort, and only while cohort email is on */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The title, body, signer or links cannot be emailed */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/email_preview": {
         parameters: {
             query?: never;
@@ -12630,6 +12761,74 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CohortUpdateEmailOptions: {
+            activation_version: number;
+            archived: boolean;
+            signers: components["schemas"]["CohortEmailOneOffSigner"][];
+            audience: {
+                students: number;
+            };
+            send_window: components["schemas"]["CohortEmailSendWindow"];
+            validity_days: number;
+        };
+        CohortUpdateEmailDraft: {
+            title: string;
+            /** @description The Update's Markdown, emailed as written. */
+            body: string;
+            /** @enum {string} */
+            category: "required_logistics" | "optional";
+            signer_role_key: string;
+        };
+        CohortUpdateEmailPreview: {
+            preview: {
+                /** @description Escaped HTML. */
+                subject: string;
+                /** @description Escaped HTML with allowed links. */
+                body: string;
+                signature: {
+                    name: string | null;
+                    title: string | null;
+                };
+                /** @description HTML. */
+                footer: string;
+                /** @enum {string} */
+                category: "required_logistics" | "optional";
+                signer: components["schemas"]["CohortEmailOneOffSigner"];
+            };
+            audience: {
+                students: number;
+            };
+            send_window: components["schemas"]["CohortEmailSendWindow"];
+            activation_version: number;
+            preview_digest: string;
+        };
+        /** @description "Also email" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience and cohort are unchanged. */
+        CohortUpdateEmailRequest: {
+            enabled: boolean;
+            /** @enum {string} */
+            category?: "required_logistics" | "optional";
+            signer_role_key?: string;
+            preview_digest?: string;
+            activation_version?: number;
+        };
+        /** @description Shown to school admins while cohort email is on, for Updates with email options. */
+        CohortUpdateEmailStatus: {
+            /** @enum {string} */
+            state: "off" | "confirmed" | "needs_confirmation" | "queued" | "sent" | "stopped";
+            consent: boolean;
+            category: string | null;
+            signer_role_key: string | null;
+            confirmed_by: string | null;
+            confirmed_at: string | null;
+            cleared_reason: string | null;
+            /** @description Individually addressed deliveries by outcome, once queued. */
+            counts: {
+                queued: number;
+                sent: number;
+                needs_review: number;
+                not_sent: number;
+            } | null;
+        };
         StudyHelperReadinessSetRequest: {
             /** @enum {string} */
             status: "adult" | "minor_family_notified";
@@ -16391,6 +16590,7 @@ export interface components {
             team_member: components["schemas"]["TeamMember"];
         };
         Announcement: {
+            cohort_email?: components["schemas"]["CohortUpdateEmailStatus"];
             id: number;
             title: string;
             /** @description Markdown. A draft's body may be empty. */
@@ -16597,6 +16797,7 @@ export interface components {
             /** @enum {string} */
             status?: "draft" | "published";
             pinned?: boolean;
+            cohort_email?: components["schemas"]["CohortUpdateEmailRequest"];
             send_push?: boolean;
             /** @description One ID per composition, retained across retries. A replay returns the original record; reconcile changed fields with PATCH before accepting the save. */
             client_request_id?: string;

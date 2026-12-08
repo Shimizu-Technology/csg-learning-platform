@@ -6113,6 +6113,26 @@ api/v1/cohort_email_one_offs#reconfirm:
   tests: ["test/integration/cohort_email_one_off_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
 
+api/v1/cohort_update_emails#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Lists the admin's own signer choices for emailing a cohort Update, the learner count without identities and the send window. Writes nothing."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/update_email(.:format)"
+  tests: ["test/integration/cohort_email_update_email_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_update_emails#preview:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Renders the Update's email for a sample learner with the admin's own signer choice and returns the digest the Update's save must carry. Writes nothing."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/update_email/preview(.:format)"
+  tests: ["test/integration/cohort_email_update_email_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
 api/v1/cohort_email_schedules#pause:
   observer: deny
   scope: school_scoped

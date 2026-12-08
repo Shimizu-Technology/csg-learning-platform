@@ -5,6 +5,122 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/cohorts/{cohort_id}/update_email": {
+      "get": {
+        "summary": "Signer choices, learner count and send window for emailing a cohort Update",
+        "description": "School admins only, while the school's cohort email is on. Writes nothing.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the Update's email composer offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortUpdateEmailOptions"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a current school admin can email a cohort, and only while cohort email is on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The cohort is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cohorts/{cohort_id}/update_email/preview": {
+      "post": {
+        "summary": "Preview the email a cohort Update would send for a sample learner",
+        "description": "Returns the digest the Update's save carries in `cohort_email.preview_digest`. Writes nothing.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortUpdateEmailDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The rendered copy, the learners it would reach now and the confirmation digest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortUpdateEmailPreview"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only a current school admin can email a cohort, and only while cohort email is on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The cohort is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The title, body, signer or links cannot be emailed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/email_preview": {
       "get": {
         "summary": "List eligible recipients for a cohort email template or sequence entry",
@@ -12453,6 +12569,281 @@
       }
     },
     "schemas": {
+      "CohortUpdateEmailOptions": {
+        "type": "object",
+        "properties": {
+          "activation_version": {
+            "type": "integer"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "signers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailOneOffSigner"
+            }
+          },
+          "audience": {
+            "type": "object",
+            "properties": {
+              "students": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "students"
+            ]
+          },
+          "send_window": {
+            "$ref": "#/components/schemas/CohortEmailSendWindow"
+          },
+          "validity_days": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "activation_version",
+          "archived",
+          "signers",
+          "audience",
+          "send_window",
+          "validity_days"
+        ]
+      },
+      "CohortUpdateEmailDraft": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "The Update's Markdown, emailed as written."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "required_logistics",
+              "optional"
+            ]
+          },
+          "signer_role_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body",
+          "category",
+          "signer_role_key"
+        ],
+        "additionalProperties": false
+      },
+      "CohortUpdateEmailPreview": {
+        "type": "object",
+        "properties": {
+          "preview": {
+            "type": "object",
+            "properties": {
+              "subject": {
+                "type": "string",
+                "description": "Escaped HTML."
+              },
+              "body": {
+                "type": "string",
+                "description": "Escaped HTML with allowed links."
+              },
+              "signature": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "title"
+                ]
+              },
+              "footer": {
+                "type": "string",
+                "description": "HTML."
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "required_logistics",
+                  "optional"
+                ]
+              },
+              "signer": {
+                "$ref": "#/components/schemas/CohortEmailOneOffSigner"
+              }
+            },
+            "required": [
+              "subject",
+              "body",
+              "signature",
+              "footer",
+              "category",
+              "signer"
+            ]
+          },
+          "audience": {
+            "type": "object",
+            "properties": {
+              "students": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "students"
+            ]
+          },
+          "send_window": {
+            "$ref": "#/components/schemas/CohortEmailSendWindow"
+          },
+          "activation_version": {
+            "type": "integer"
+          },
+          "preview_digest": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview",
+          "audience",
+          "send_window",
+          "activation_version",
+          "preview_digest"
+        ]
+      },
+      "CohortUpdateEmailRequest": {
+        "type": "object",
+        "description": "\"Also email\" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience and cohort are unchanged.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "required_logistics",
+              "optional"
+            ]
+          },
+          "signer_role_key": {
+            "type": "string"
+          },
+          "preview_digest": {
+            "type": "string"
+          },
+          "activation_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "CohortUpdateEmailStatus": {
+        "type": "object",
+        "description": "Shown to school admins while cohort email is on, for Updates with email options.",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "confirmed",
+              "needs_confirmation",
+              "queued",
+              "sent",
+              "stopped"
+            ]
+          },
+          "consent": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signer_role_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cleared_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "counts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Individually addressed deliveries by outcome, once queued.",
+            "properties": {
+              "queued": {
+                "type": "integer"
+              },
+              "sent": {
+                "type": "integer"
+              },
+              "needs_review": {
+                "type": "integer"
+              },
+              "not_sent": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "queued",
+              "sent",
+              "needs_review",
+              "not_sent"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "consent",
+          "category",
+          "signer_role_key",
+          "confirmed_by",
+          "confirmed_at",
+          "cleared_reason",
+          "counts"
+        ]
+      },
       "StudyHelperReadinessSetRequest": {
         "type": "object",
         "properties": {
@@ -29067,6 +29458,9 @@
       "Announcement": {
         "type": "object",
         "properties": {
+          "cohort_email": {
+            "$ref": "#/components/schemas/CohortUpdateEmailStatus"
+          },
           "id": {
             "type": "number"
           },
@@ -29945,6 +30339,9 @@
           },
           "pinned": {
             "type": "boolean"
+          },
+          "cohort_email": {
+            "$ref": "#/components/schemas/CohortUpdateEmailRequest"
           },
           "send_push": {
             "type": "boolean"
