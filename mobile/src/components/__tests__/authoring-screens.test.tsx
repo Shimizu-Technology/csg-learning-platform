@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import { Dimensions } from 'react-native';
+import { fontScaleLimits, typography } from '@/constants/csg-theme';
 import { useQuery } from '@tanstack/react-query';
 import { demoStaffCurriculum } from '@/lib/demo-staff';
 import { demoLesson } from '@/lib/demo-learning';
@@ -116,6 +118,45 @@ it('preserves admin community management controls', async () => {
   for (const label of ['New community', 'New group chat', 'Add', 'Edit this community']) expect(screen.getByText(label)).toBeTruthy();
   expect(screen.getByLabelText(`Remove ${demoUser.full_name} (${demoUser.email})`)).toBeTruthy();
 });
+
+function withFontScale(fontScale: number, run: () => Promise<void>) {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, fontScale }, screen: { ...Dimensions.get('screen'), fontScale } });
+  return run().finally(() => Dimensions.set({ window, screen: Dimensions.get('screen') }));
+}
+
+it.each([
+  { fontScale: 1, flexDirection: 'row' },
+  { fontScale: 3.57, flexDirection: 'column' },
+] as const)('scrolls the capped communication settings header with its lists and lays out its actions as a $flexDirection at font scale $fontScale', ({ fontScale, flexDirection }) => withFontScale(fontScale, async () => {
+  jest.mocked(useSession).mockReturnValue({ user: { ...demoUser, is_staff: true, is_admin: true, role: 'admin' }, api } as unknown as ReturnType<typeof useSession>);
+  const screen = render(<ManageCommunicationsScreen />);
+  // The header is inside the scroll view from the first frame, so even the loading state can scroll past it.
+  const scroll = screen.getByTestId('manage-communications-scroll');
+  const heading = within(scroll).getByRole('header', { name: 'Communication settings' });
+  expect(heading.props.maxFontSizeMultiplier).toBe(fontScaleLimits.display);
+  // At large text the hero drops to the title size so "Communication" fits a small phone without breaking mid-word.
+  expect(heading).toHaveStyle({ fontSize: fontScale >= 1.5 ? typography.title.fontSize : 28 });
+  expect(within(scroll).getByText('STAFF CONTROLS').props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+  expect(within(scroll).getByLabelText('Switch cohort or community')).toBeTruthy();
+  await waitFor(() => expect(within(scroll).getByText('teaching')).toBeTruthy());
+  expect(screen.getByTestId('manage-communications-actions')).toHaveStyle({ flexDirection });
+  for (const label of ['New community', 'New group chat']) expect(screen.getByText(label).props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+}));
+
+it.each([
+  { fontScale: 1, flexDirection: 'row' },
+  { fontScale: 3.57, flexDirection: 'column' },
+] as const)('puts the staff-only switch under its label as a $flexDirection at font scale $fontScale', ({ fontScale, flexDirection }) => withFontScale(fontScale, async () => {
+  workspace = { ...community, workspace_type: 'cohort', cohort_id: 4, can_manage: false };
+  const screen = render(<ManageCommunicationsScreen />);
+  await waitFor(() => expect(screen.getByText('New group chat')).toBeTruthy());
+  fireEvent.press(screen.getByLabelText('Edit teaching'));
+  expect(screen.getByTestId('staff-only-toggle-row')).toHaveStyle({ flexDirection });
+  expect(screen.getByText('Staff-only group chat').props.maxFontSizeMultiplier).toBe(fontScaleLimits.content);
+  expect(screen.getByRole('switch', { name: 'Staff-only group chat' })).toBeTruthy();
+  expect(screen.getByText('Archive group chat').props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+}));
 
 it.each([false, true])('gates reader edit and schedule controls by admin session (%s)', (admin) => {
   jest.mocked(useSession).mockReturnValue({ user: { ...demoUser, is_staff: true, is_admin: admin, role: admin ? 'admin' : 'instructor' }, api } as unknown as ReturnType<typeof useSession>);

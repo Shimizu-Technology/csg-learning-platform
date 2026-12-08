@@ -207,6 +207,7 @@ exports[`AccessDeniedScreen shows the support email contact and handles fallback
       }
     >
       <Text
+        maxFontSizeMultiplier={2}
         style={
           [
             {
