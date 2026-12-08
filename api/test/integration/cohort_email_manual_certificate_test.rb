@@ -268,6 +268,8 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
 
   test "a progress hold from a removed module clears after rebinding and reapproval, then sends" do
     second = CurriculumModule.create!(curriculum: @curriculum, name: "Second", position: 1, day_offset: 0, schedule_days: "weekdays")
+    Lesson.create!(curriculum_module: second, title: "Second lesson", position: 0, release_day: 0, published: true, required: true)
+      .content_blocks.create!(block_type: :text, position: 0, body: "Read the notes.")
     assigned = { "assigned" => true, "unlocked" => true }
     @cohort.update!(content_defaults: { @module.id.to_s => assigned, second.id.to_s => assigned })
     bind = ->(module_id) do
@@ -283,7 +285,8 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     })
     pin_entries("follow-up" => follow_up)
     learner = person("waiting", :student)
-    enroll(learner)
+    enrollment = enroll(learner)
+    ModuleAssignment.create!(enrollment:, curriculum_module: second, unlocked: true, **enrollment.teaching_assignment_keys)
     travel_to(Time.utc(2027, 2, 20, 12)) { approve_schedule }
     plan_at(Time.utc(2027, 3, 4, 13)) # three days after start; 09:00 CST is 15:00 UTC
     delivery = CohortEmailRecipientDelivery.find_by!(school_id: @school.id, recipient_user_id: learner.id)
@@ -305,6 +308,54 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     dispatch_at(Time.utc(2027, 3, 4, 15, 20))
     assert_equal [ "accepted", nil ], delivery.reload.values_at(:state, :variant_key)
     assert_equal [ [ learner.email, "Follow-up subject" ] ], @sent_payloads.map { |sent| sent.values_at("to", "subject") }
+  end
+
+  test "a progress hold on an unchanged entry is tried again at the next reapproval without touching other deliveries" do
+    @cohort.update!(content_defaults: { @module.id.to_s => { "assigned" => true, "unlocked" => true } })
+    follow_up = template("follow-up", rules: {
+      "trigger" => { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 3 },
+      "variants" => [ { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+        "subject" => "Great start", "body" => "Keep going." } ]
+    })
+    pin_entries("follow-up" => follow_up)
+    held_learner = person("held", :student)
+    sent_learner = person("sent", :student)
+    held_enrollment = enroll(held_learner)
+    enroll(sent_learner)
+    travel_to(Time.utc(2027, 2, 20, 12)) { approve_schedule }
+    plan_at(Time.utc(2027, 3, 4, 13))
+    held, sent = [ held_learner, sent_learner ].map do |learner|
+      CohortEmailRecipientDelivery.find_by!(school_id: @school.id, recipient_user_id: learner.id)
+    end
+
+    # One learner's progress cannot be read at dispatch. Nothing about the entry changes.
+    original = LearnerProgress.method(:new)
+    failing = lambda do |enrollment, **options|
+      raise ArgumentError, "unreadable synthetic progress" if enrollment.id == held_enrollment.id
+
+      original.call(enrollment, **options)
+    end
+    LearnerProgress.stub(:new, failing) { dispatch_at(Time.utc(2027, 3, 4, 15)) }
+    assert_equal [ "review_required", "progress_unavailable" ], held.reload.values_at(:state, :reason_code)
+    assert_equal "accepted", sent.reload.state
+    item = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: held.id)
+    occurrence = held.occurrence
+    unchanged = -> { [ occurrence.reload.attributes.slice(*%w[state initial_fanout_last_enrollment_id initial_fanout_completed_at
+      scheduled_at expires_at]), sent.reload.attributes.except("updated_at") ] }
+    before = unchanged.call
+
+    # An unrelated edit gives the admin a schedule to reapprove; the follow-up entry's digest is the same.
+    pin_entries("follow-up" => follow_up, "welcome" => dated_template)
+    travel_to(Time.utc(2027, 3, 4, 15, 10)) { approve_schedule }
+    assert_equal [ "planned", nil ], held.reload.values_at(:state, :reason_code)
+    assert_equal "reapproved", item.reload.resolution_code
+    after = unchanged.call
+    assert_equal before.first, after.first
+    assert_equal before.last.except("schedule_revision_id"), after.last.except("schedule_revision_id")
+
+    dispatch_at(Time.utc(2027, 3, 4, 15, 20))
+    assert_equal "accepted", held.reload.state
+    assert_equal [ sent_learner.email, held_learner.email ], @sent_payloads.map { |payload| payload.fetch("to") }
   end
 
   test "approval and adoption keep recent manual sends and one-off occasions without an entry stay unlisted" do

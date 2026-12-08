@@ -320,6 +320,20 @@ it('asks before a different template or starter replaces unsaved edits', async (
   expect(textControl('Subject').value).toBe('Need help getting started in {cohort_name}?')
 })
 
+it('keeps a saved progress follow-up open when the admin edits that template from the list', async () => {
+  api.validateCohortEmailTemplate.mockResolvedValue({ data: { validation_errors: [], warnings: [] } })
+  api.saveCohortEmailTemplate.mockResolvedValue({ data: { ...version, id: 30, template_key: 'progress-follow-up', name: 'Progress follow-up' } })
+  await renderLibrary()
+  await click('New progress follow-up')
+  await click('Save draft')
+  expect(host.textContent).toContain('Progress follow-up saved as version 1')
+
+  input('Subject', 'My unsaved subject')
+  await click('Edit Progress follow-up')
+  expect(openDialog()).toBeNull()
+  expect(textControl('Subject').value).toBe('My unsaved subject')
+})
+
 it('shows live copy and structure errors together and updates warnings with the response', async () => {
   api.validateCohortEmailTemplate
     .mockResolvedValueOnce({ data: { validation_errors: [

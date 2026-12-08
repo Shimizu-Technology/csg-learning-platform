@@ -11,11 +11,12 @@ module CohortEmails
 
     # Learners are counted with the copy today's progress would choose, so a
     # turned-off variant's group and its optional preference both apply.
+    # Releases are judged on the send date `on` when it is still ahead.
     # Staff never receive copy chosen by learner progress.
-    def estimate(rules, pending_allowed:)
+    def estimate(rules, pending_allowed:, on: nil)
       audience = rules.fetch("audience")
       optional = rules["category"] == "optional"
-      learners = audience["students"] ? students(rules, pending_allowed:) : []
+      learners = audience["students"] ? students(rules, pending_allowed:, on:) : []
       staff_count = if audience["staff"] && !AudienceEvaluator.progress_rules?(rules)
         staff.count { |member| !optional || member.optional_cohort_email_enabled != false }
       else
@@ -26,7 +27,7 @@ module CohortEmails
 
     private
 
-    def students(rules, pending_allowed:)
+    def students(rules, pending_allowed:, on:)
       candidates = recipients.select { |recipient| !recipient.pending || pending_allowed }
       evaluator = if AudienceEvaluator.progress_rules?(rules)
         progress = PreviewProgress.new(@bindings, @phases, rules, school_features: school_features, now: @now)
@@ -36,7 +37,7 @@ module CohortEmails
       candidates.select do |recipient|
         copy = rules
         if evaluator
-          choice = evaluator.choose(@projections[recipient.enrollment.id])
+          choice = evaluator.choose(@projections[recipient.enrollment.id], on:)
           next false unless AudienceEvaluator.sends?(choice)
 
           copy = choice || rules

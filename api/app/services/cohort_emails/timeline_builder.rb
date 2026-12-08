@@ -162,7 +162,7 @@ module CohortEmails
       if rules.dig("audience", "include_pending_students") && (!target || !@cohort.start_date || target >= @cohort.start_date)
         @errors << issue(path, "pending_students_pre_start", "Pending students require a dated email before the cohort starts.")
       end
-      estimate, learners = @audience.estimate(rules, pending_allowed:)
+      estimate, learners = @audience.estimate(rules, pending_allowed:, on: target)
       recipient_local = rules.fetch("recipient_local_send_window") && rules.dig("audience", "students")
       identity = [ key, template.template_key ]
       learners = @window_review.before_start_audience(target, cutoff, learners, identity:, recipient_local:)

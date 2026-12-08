@@ -3,7 +3,8 @@ module CohortEmails
   # which copy they get. Variants split learners by complementary progress
   # conditions. A matching variant replaces the main message, and a turned-off
   # variant skips its group instead of falling back to the main message.
-  # Unknown progress never counts as "Hasn't started".
+  # Unknown progress never counts as "Hasn't started", and a learner with no
+  # recorded work is not behind while the scope has no released lesson.
   class AudienceEvaluator
     SKIP = :skip
     UNKNOWN = :unknown
@@ -14,15 +15,18 @@ module CohortEmails
       rules.dig("audience", "progress_filter").present? || Array(rules["variants"]).any?
     end
 
-    # Whether learners with no recorded work receive copy from this template.
-    # That access-help case overlaps the inactivity reminders.
+    # Whether this template sends copy chosen for learners with no recorded
+    # work, as `choose` does: through a "Hasn't started" filter, or through
+    # variants whose "Hasn't started" group is not turned off. That
+    # access-help case overlaps the inactivity reminders.
     def self.reaches_not_started?(rules)
       filter = rules.dig("audience", "progress_filter")
-      return filter == "not_started" if filter
-
       variants = Array(rules["variants"])
+      return false if filter == "started"
+      return filter == "not_started" if variants.empty?
+
       branch = variants.find { |variant| variant["progress_filter"] == "not_started" }
-      variants.any? && (branch.nil? || branch["enabled"] == true)
+      branch.nil? || branch["enabled"] == true
     end
 
     def self.sends?(choice) = choice != SKIP && choice != UNKNOWN
@@ -32,11 +36,16 @@ module CohortEmails
     end
 
     # Returns nil for the main message, the chosen variant, SKIP or UNKNOWN.
-    def choose(projection)
+    # `on` is a later school date whose releases decide whether a learner
+    # without work can be behind, for estimating a future send. Dispatch
+    # leaves it out and uses the projection's own date.
+    def choose(projection, on: nil)
       filter = @rules.dig("audience", "progress_filter")
       variants = @rules.fetch("variants")
-      return UNKNOWN if projection.nil? && (filter || variants.any?)
+      progress = filter || variants.any?
+      return UNKNOWN if projection.nil? && progress
       return SKIP unless @progress.matches?(filter, projection)
+      return SKIP if progress && !@progress.matches?("started", projection) && !@progress.released_lesson?(projection, on:)
 
       variant = variants.find { |item| @progress.matches?(item.fetch("progress_filter"), projection) }
       return unless variant
@@ -83,13 +92,18 @@ module CohortEmails
 
       # Runs before any authorization transaction. One unreadable learner must not
       # hold up the pass: read the batch one by one and leave a failure to that
-      # learner's own read at authorization, which holds it for review.
+      # learner's own read at authorization, which holds it for review. A
+      # database error ends the pass instead, which releases its claims.
       def read(enrollments, now)
         LearnerProgress.for_all(enrollments, now:, school_features: @features)
+      rescue ActiveRecord::StatementInvalid
+        raise
       rescue StandardError => error
         Rails.logger.warn("[CohortEmails::AudienceEvaluator] prefetch_failed error_class=#{error.class.name}")
         enrollments.each_with_object({}) do |enrollment, projections|
           projections.merge!(LearnerProgress.for_all([ enrollment ], now:, school_features: @features))
+        rescue ActiveRecord::StatementInvalid
+          raise
         rescue StandardError
           next
         end

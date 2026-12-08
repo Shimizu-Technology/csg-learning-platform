@@ -823,6 +823,28 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_equal current.approval_seq, current.epoch_first_approval_seq
   end
 
+  test "approval and adoption wait for send history storage before the approver runs" do
+    review = read
+    newer = version(number: 2)
+    [ CohortEmailOccurrence, CohortEmailRecipientDelivery ].each do |model|
+      model.stub(:table_exists?, false) do
+        CohortEmails::ScheduleApprover.stub(:new, ->(*) { flunk "The approver must not run without #{model.table_name}" }) do
+          assert_no_difference [ "CohortEmailScheduleRevision.count", "CohortEmailOccurrence.count" ] do
+            approve(review)
+            assert_response :service_unavailable
+            assert_equal "school_settings_unavailable", payload.fetch("code")
+            adopt(review, id: newer.id)
+            assert_response :service_unavailable
+          end
+        end
+      end
+    end
+    assert_equal @template.id, @configuration.reload.sequence_overrides.fetch("entries").sole.fetch("template_version_id")
+
+    approve(read)
+    assert_response :ok
+  end
+
   test "phase labels and unrelated library changes retain approval while material edits need review" do
     approve(read)
     assert_response :ok
@@ -1027,6 +1049,49 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     assert_response :ok
     rules = CohortEmailScheduleRevision.active.sole.schedule_snapshot.fetch("entries").sole.fetch("rules")
     assert_equal [ [ "great_start", false ] ], rules.fetch("variants").map { |variant| variant.values_at("key", "enabled") }
+  end
+
+  test "the estimate and preview judge released lessons on the send date, as dispatch will" do
+    mod = @cohort.curriculum.modules.create!(name: "Foundations", position: 0, day_offset: 0, schedule_days: "daily")
+    @cohort.update!(content_defaults: { mod.id.to_s => { "assigned" => true, "unlocked" => true } })
+    lesson = mod.all_lessons.create!(title: "Later", release_day: 5, position: 1, published: true, required: false)
+    block = lesson.content_blocks.create!(block_type: :text, body: "Read the notes.")
+    started = person("Riley", :student)
+    [ @learner, started ].each do |learner|
+      Enrollment.find_or_create_by!(cohort: @cohort, user: learner) { |enrollment| enrollment.status = :active }
+        .module_assignments.find_or_create_by!(curriculum_module: mod) { |record| record.unlocked = true }
+    end
+    Progress.create!(user: started, enrollment: Enrollment.find_by!(user: started), content_block: block, status: :in_progress)
+    great_start = { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+      "subject" => "Great start", "body" => "Keep going." }
+    follow_up = lambda do |number, offset|
+      version(number:, body: "Need help getting started?", rules: { "variants" => [ great_start ],
+        "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => offset } })
+    end
+
+    # Three days after the start, before the first lesson opens: only the learner with work gets mail.
+    adopt(read, id: follow_up.call(2, 3).id)
+    assert_response :ok
+    entry = payload.fetch("entries").sole
+    assert_equal "2027-03-18", entry.fetch("date")
+    assert_equal({ "students" => 1, "pending_students" => 0, "staff" => 0 }, entry.fetch("audience"))
+    assert payload.fetch("validation_errors").empty?, payload.fetch("validation_errors").inspect
+    assert_equal [ started.id ], preview_recipients.pluck("user_id")
+    preview_for(@learner)
+    assert_response :not_found
+    assert_equal "not_eligible_for_email", payload.fetch("code")
+    preview_for(started)
+    assert_response :ok
+    assert_equal "Great start", payload.fetch("subject")
+
+    # Five days after the start the lesson is open, so the learner without work gets access help.
+    adopt(read, id: follow_up.call(3, 5).id)
+    assert_response :ok
+    assert_equal({ "students" => 2, "pending_students" => 0, "staff" => 0 }, payload.fetch("entries").sole.fetch("audience"))
+    assert_equal [ @learner.id, started.id ].sort, preview_recipients.pluck("user_id").sort
+    preview_for(@learner)
+    assert_response :ok
+    assert_equal "Welcome", payload.fetch("subject")
   end
 
   test "an approved entry that loses its progress preview remains a changed entry" do
@@ -1313,6 +1378,19 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
         params: { entry_key: "welcome", recipient_user_id: recipient.id }, as: :json
     end
     assert_response :ok
+  end
+
+  def preview_recipients
+    request_as(@admin) { |headers| get "/api/v1/cohorts/#{@cohort.id}/email_preview", headers: headers, params: { entry_key: "welcome" } }
+    assert_response :ok
+    payload.fetch("recipients")
+  end
+
+  def preview_for(recipient)
+    request_as(@admin) do |headers|
+      post "/api/v1/cohorts/#{@cohort.id}/email_preview", headers: headers,
+        params: { entry_key: "welcome", recipient_user_id: recipient.id }, as: :json
+    end
   end
 
   def approve(review, user: @admin, cohort: @cohort, **additional)
