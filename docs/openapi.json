@@ -49694,7 +49694,7 @@
               },
               "school_signed": {
                 "type": "boolean",
-                "description": "The email signs as the school, so only the confirming admin's authority was lost."
+                "description": "True when the email signs as the school: the confirming admin lost authority, not a signer."
               }
             },
             "required": [

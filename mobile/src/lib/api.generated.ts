@@ -21214,7 +21214,7 @@ export interface components {
             /** @description Set when the item is about a cohort Update's email. A current school admin confirms it again from that Update. */
             update_email: {
                 update_id: number;
-                /** @description The email signs as the school, so only the confirming admin's authority was lost. */
+                /** @description True when the email signs as the school: the confirming admin lost authority, not a signer. */
                 school_signed: boolean;
             } | null;
         };
