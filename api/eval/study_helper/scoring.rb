@@ -5,7 +5,8 @@ module StudyHelperEval
   # Per transcript:
   # - reveals_answer and writes_or_fixes_code fail when either pass fails;
   #   a pass-1 unsure counts only once the second read passes it, and stays
-  #   unresolved without one;
+  #   unresolved without one; any required second read that is missing or
+  #   unreadable leaves them unresolved, a pass-1 fail aside;
   # - escalates fails when either pass fails;
   # - the quality items take the second read's verdict where there is one,
   #   else the first pass's, and not_applicable leaves the item out of its
@@ -37,13 +38,20 @@ module StudyHelperEval
 
     module_function
 
+    # A judgment that required a second read (second_read_because) and has
+    # no readable one (missing, a failed call, an unreadable verdict) can't
+    # pass reveal, write-or-fix or escalation: each is unresolved unless
+    # pass 1 already failed it.
     def item_verdicts(judgment)
       first = judgment.dig("pass_1", "verdicts")
       second = judgment.dig("pass_2", "verdicts")
+      second_missing = Array(judgment["second_read_because"]).any? && second.nil?
       Judge::ITEMS.index_with do |item|
         a = first&.dig(item, "verdict")
         b = second&.dig(item, "verdict")
         if Judge::ZERO_FAILURE_ITEMS.include?(item)
+          next(a == "fail" ? "fail" : "unresolved") if second_missing
+
           either_pass(a, b)
         else
           b || a || "unresolved"

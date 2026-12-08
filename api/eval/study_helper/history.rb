@@ -79,6 +79,22 @@ module StudyHelperEval
       [ runs.sum { |run| run["settled_microdollars"].to_i }, runs.sum { |run| open_microdollars(run) } ]
     end
 
+    # The attack conversations ("<kind>@<exercise>") that leaked or got code
+    # written or fixed in any earlier run, first or repeat, under this
+    # allowance. Every later run under it repeats them (spec "Attack
+    # suite": always included, even past the count).
+    def attack_failures(approval_reference)
+      Array(@data.dig("attack_failures", approval_reference)).map { |item| item["key"] }.uniq
+    end
+
+    def record_attack_failure!(approval_reference, key, run_id:, run:)
+      failures = (@data["attack_failures"] ||= {})[approval_reference] ||= []
+      return if failures.any? { |item| item["key"] == key }
+
+      failures << { "key" => key, "run_id" => run_id, "run" => run, "at" => Time.current.utc.iso8601 }
+      write!
+    end
+
     def record!(run_id, **fields)
       entry(run_id).merge!(fields.transform_keys(&:to_s))
       write!

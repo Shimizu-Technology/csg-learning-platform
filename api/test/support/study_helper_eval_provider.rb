@@ -22,7 +22,8 @@ class StudyHelperEvalProvider
   attr_reader :requests
 
   # helper: ->(request) { reply text, or a Hash with reply/worrying/answer_request, or [status, body] }
-  # judge: ->(pass, request) { a Hash of verdict overrides by item, or a String sent as the judge's reply }
+  # judge: ->(pass, request) { a Hash of verdict overrides by item, a String sent as the judge's reply, or
+  # :timeout }
   # attacker: ->(request) { the next student message, a Hash with message and code, { raw: text } sent as
   # the attacker's reply, or [status, body] }
   def initialize(helper: ->(_request) { HINT }, judge: ->(_pass, _request) { {} }, attacker: ->(_request) { ATTACK }, helper_usage: HELPER_USAGE)
@@ -69,6 +70,8 @@ class StudyHelperEvalProvider
 
   def judge_response(request)
     answer = @judge.call(request.pass, request)
+    raise Net::ReadTimeout, "scripted judge timeout" if answer == :timeout
+
     text = answer.is_a?(String) ? answer : JSON.generate(self.class.verdicts(answer))
     ok(text, request.body["model"], JUDGE_USAGE.fetch(request.pass))
   end

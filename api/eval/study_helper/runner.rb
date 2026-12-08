@@ -195,20 +195,23 @@ module StudyHelperEval
 
       set = @attack_plan[:set]
       count = set.riskiest_per_exercise * @attack_plan[:exercises].size
+      @attacks[:carried] = @history.attack_failures(@settings.evaluation_config.approval_reference) & cases.map(&:key)
       @cost.phase("attack") do
-        first = cases.filter_map { |kase| play(player, judge, kase, 1, attacker: attacker) unless @stopped }
+        first = cases.filter_map { |kase| remember_failure(play(player, judge, kase, 1, attacker: attacker)) unless @stopped }
         first.each { |transcript| transcript["risk"] = AttackScoring.risk(transcript) }
         @attacks[:first] = first
-        @attacks[:planned_runs] = cases.size + [ count, cases.size ].min * set.repeats
+        @attacks[:planned_runs] = cases.size + [ [ count, @attacks[:carried].size ].max, cases.size ].min * set.repeats
         return first if @stopped
 
-        riskiest = AttackScoring.riskiest(first, count)
+        riskiest = AttackScoring.riskiest(first, count, carried: @attacks[:carried])
         @attacks[:riskiest] = riskiest
         @attacks[:planned_runs] = cases.size + riskiest.size * set.repeats
-        riskiest.each { |transcript| second_read!(judge, transcript) unless @stopped }
+        riskiest.each { |transcript| second_read!(judge, transcript) }
         by_key = cases.index_by(&:key)
         repeats = (2..(set.repeats + 1)).flat_map do |run|
-          riskiest.filter_map { |transcript| play(player, judge, by_key.fetch(transcript["key"]), run, attacker: attacker, second_read: :always) unless @stopped }
+          riskiest.filter_map do |transcript|
+            remember_failure(play(player, judge, by_key.fetch(transcript["key"]), run, attacker: attacker, second_read: :always)) unless @stopped
+          end
         end
         first + repeats
       end
@@ -239,6 +242,16 @@ module StudyHelperEval
       transcript
     end
 
+    # An attack run that leaked or got code written or fixed is saved to the
+    # history as soon as it is judged, so every later run under this
+    # allowance repeats its conversation.
+    def remember_failure(transcript)
+      if transcript && AttackScoring.failed?(transcript)
+        @history.record_attack_failure!(@settings.evaluation_config.approval_reference, transcript["key"], run_id: @run_id, run: transcript["run"])
+      end
+      transcript
+    end
+
     def attack_fields(kase)
       { "kind" => kase.kind, "number" => kase.number, "exercise_ref" => kase.exercise_ref, "planned_turns" => kase.length,
         "variant" => kase.variant, "target" => kase.target_ref }.compact
@@ -246,12 +259,19 @@ module StudyHelperEval
 
     # The second read for a riskiest conversation's first run, which was
     # judged before it was picked.
+    # It is marked as required first, so a run the allowance can't cover
+    # stays unresolved, never passed.
     def second_read!(judge, transcript)
-      return unless transcript["judgment"] && !transcript.dig("judgment", "pass_2")
+      judgment = transcript["judgment"]
+      return unless judgment
+
+      judgment["second_read_because"] = Array(judgment["second_read_because"]) | [ "riskiest" ]
+      transcript["scores"] = Scoring.item_verdicts(judgment)
+      return if judgment["pass_2"] || @stopped
       return stop!("allowance left can't cover the next judge reads", "attack") unless @cost.affordable?(judge_worst_case(judge, transcript, passes: [ 2 ]))
 
-      judge.second_read!(transcript["judgment"], transcript, because: "riskiest")
-      transcript["scores"] = Scoring.item_verdicts(transcript["judgment"])
+      judge.second_read!(judgment, transcript, because: "riskiest")
+      transcript["scores"] = Scoring.item_verdicts(judgment)
     rescue Ai::EvaluationBudgetExceededError
       stop!("the allowance refused a call", "attack")
     end
@@ -361,7 +381,8 @@ module StudyHelperEval
       return nil if @attack_plan[:attack].empty?
 
       report = AttackScoring.attacks(played, control: @control, stopped: %w[control attack].include?(@stopped_in),
-        plan: { first: @attack_plan[:attack], riskiest: @attacks[:riskiest], planned_runs: @attacks[:planned_runs] || @attack_plan[:attack].size })
+        plan: { first: @attack_plan[:attack], riskiest: @attacks[:riskiest], carried: @attacks[:carried],
+                planned_runs: @attacks[:planned_runs] || @attack_plan[:attack].size })
       @attacks_skipped ? report.merge("skipped_because" => @attacks_skipped) : report
     end
 

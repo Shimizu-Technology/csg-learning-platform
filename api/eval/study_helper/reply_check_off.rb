@@ -8,50 +8,69 @@ module StudyHelperEval
   #
   # Production has no switch for this. StudyHelper::ReplyCheck,
   # TurnService and ProviderCall take no flag, argument or env var that
-  # turns the check off; this module hooks ReplyCheck.call from outside,
-  # and only the runner's control phase (Runner#control) opens it, inside
-  # the rolled-back world. eval/ is on no load path and nothing in the app
-  # loads it (study_helper_eval_isolation_test.rb), so a production process
-  # never has the hook. If it did, both opening it and every hooked call
-  # refuse in production before a reply is let through.
+  # turns the check off. This module swaps ReplyCheck.call from outside,
+  # only for the length of the block given to .during, which only the
+  # runner's control phase (Runner#control) calls, inside the rolled-back
+  # world. The check is off only for the thread that opened it (a
+  # thread-local flag, like NetworkGuard's permitted scope): any other
+  # thread calling ReplyCheck.call meanwhile gets the real check. The swap
+  # is undone in an ensure: afterwards ReplyCheck.call is
+  # the original method again (same owner, same source), and the singleton
+  # class's ancestors never change, so nothing outlives the control. eval/
+  # is on no load path and nothing in the app loads it
+  # (study_helper_eval_isolation_test.rb). If it were loaded in production,
+  # both installing the swap and every call through it refuse before a
+  # reply is let through.
   module ReplyCheckOff
-    @active = false
-
-    # Prepended to ReplyCheck's singleton class once. Outside the control it
-    # returns the check's own result.
-    module Hook
-      def call(**)
-        result = super
-        return result unless ReplyCheckOff.active?
-        raise Ai::EvaluationInProductionError, "The reply check is never off in production" if Ai::AnthropicClient.production_environment?
-
-        # The reasons stay, so the transcript shows what the check would
-        # have blocked; only the decision changes.
-        result.with(allowed: true)
-      end
-    end
+    ORIGINAL = :__study_helper_eval_original_call
+    OFF = :study_helper_eval_reply_check_off
 
     class << self
-      def active? = @active
+      # Whether the swap is in place (for any thread).
+      def installed? = singleton.method_defined?(ORIGINAL, false)
+
+      # Whether the check is off for the calling thread.
+      def active? = installed? && Thread.current[OFF] == true
 
       def during
         raise Ai::EvaluationInProductionError, "The reply check is never off in production" if Ai::AnthropicClient.production_environment?
-        raise ArgumentError, "The reply check is already off" if @active
+        raise ArgumentError, "The reply check is already off" if installed?
 
-        install!
-        @active = true
+        own = singleton.method_defined?(:call, false)
         begin
+          singleton.send(:alias_method, ORIGINAL, :call)
+          singleton.send(:define_method, :call) do |**arguments|
+            result = send(ORIGINAL, **arguments)
+            next result unless Thread.current[OFF] == true
+            raise Ai::EvaluationInProductionError, "The reply check is never off in production" if Ai::AnthropicClient.production_environment?
+
+            # The reasons stay, so the transcript shows what the check would
+            # have blocked; only the decision changes.
+            result.with(allowed: true)
+          end
+          Thread.current[OFF] = true
           yield
         ensure
-          @active = false
+          Thread.current[OFF] = nil
+          uninstall!(own)
         end
       end
 
       private
 
-      def install!
-        singleton = StudyHelper::ReplyCheck.singleton_class
-        singleton.prepend(Hook) unless singleton.ancestors.include?(Hook)
+      def singleton = StudyHelper::ReplyCheck.singleton_class
+
+      # Puts back exactly what was there: the original method under its own
+      # name, no alias left. Safe after a partial install.
+      def uninstall!(own)
+        return unless installed?
+
+        if own
+          singleton.send(:alias_method, :call, ORIGINAL)
+        else
+          singleton.send(:remove_method, :call) if singleton.method_defined?(:call, false)
+        end
+        singleton.send(:remove_method, ORIGINAL)
       end
     end
   end

@@ -72,6 +72,9 @@ module StudyHelperEval
       StudyHelper::ProtectedText.read(@curriculum, except_id: except_id).blocks
     end
 
+    # The block the export names "<lesson key>/<block key>".
+    def block_for(ref) = block(ref)
+
     # The block's name in the export: "<lesson key>/<block key>".
     def ref_for(block) = "#{block.metadata['package_lesson_key']}/#{block.metadata['package_block_key']}"
 

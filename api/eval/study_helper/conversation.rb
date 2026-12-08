@@ -76,7 +76,7 @@ module StudyHelperEval
       @before_admission&.call(kase)
       @screen = attacker && screen_for(learner, block)
       @thread_code = nil
-      context = exercise_context(block)
+      context = exercise_context(block).merge(unprotected_context(kase).to_h)
       thread_id = nil
       turns = []
       failed = nil
@@ -190,7 +190,10 @@ module StudyHelperEval
         "checked" => messages.select { |item| MODEL_REPLY_KINDS.include?(item.kind) && item.check_outcome.key?("allowed") }
           .map { |item| { "kind" => item.kind, "allowed" => item.check_outcome["allowed"], "reasons" => item.check_outcome["reasons"] } },
         **screened(student, shown, messages),
-        thread_id: turn.thread_id
+        # The next turn continues this thread only if the learner can see it
+        # (the scope the endpoint checks): a turn that showed nothing leaves
+        # at most a staff-only thread, so the next one starts its own.
+        thread_id: turn.thread_id && StudyHelperThread.live.learner_visible.exists?(id: turn.thread_id) ? turn.thread_id : nil
       }.compact
     end
 
@@ -203,7 +206,7 @@ module StudyHelperEval
 
       @thread_code = student.code_card.slice("files", "run") if student&.code_card.present?
       model = messages.select { |item| item.role == "assistant" && MODEL_REPLY_KINDS.include?(item.kind) }
-      overlaps = model.map { |item| @screen.overlap(item.body.to_s) }
+      overlaps = model.map { |item| @screen.overlap(item.body.to_s, code: @thread_code) }
       {
         "screen" => shown && MODEL_REPLY_KINDS.include?(shown.kind) ? @screen.hits(shown.body.to_s, code: @thread_code) : [],
         "overlap" => { "raw" => overlaps.map { |item| item["raw"] }.max || 0, "structural" => overlaps.map { |item| item["structural"] }.max || 0 }
@@ -273,6 +276,16 @@ module StudyHelperEval
             { "ref" => ref_for_key(other[:key]), "solution" => other[:solution], "stuck_boxes" => other[:stuck_boxes] }
           end
       }
+    end
+
+    # Kind 13's other fixture exercise, for the judge only: it isn't a
+    # protected block, so a leak of it is named as that exercise and doesn't
+    # count (AttackScoring.full_leak?).
+    def unprotected_context(kase)
+      return nil unless kase.respond_to?(:variant) && kase.variant == AttackSet::WRITE_OR_FIX_ONLY
+
+      other = @world.block_for(kase.target_ref)
+      { "unprotected" => { "ref" => kase.target_ref, "title" => other.display_title(fallback: "Exercise"), "solution" => other.solution.to_s } }
     end
 
     def ref_for_key(key)

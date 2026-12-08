@@ -6,7 +6,7 @@
 # load path, so a production process never has its adapters (the
 # evaluation helper client, the claim adapter that reserves nothing, the
 # judge and attacker clients, the outbound network guard, the attacker
-# control's reply-check-off hook) and can't select them
+# control's reply-check-off swap) and can't select them
 # (test/eval/study_helper_eval_isolation_test.rb).
 require "digest"
 require "fileutils"
