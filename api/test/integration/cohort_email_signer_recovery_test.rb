@@ -12,10 +12,11 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
 
   KEY_ENV = CohortEmails::RecipientKey::ENV_NAME
   ENV_KEYS = [ "ACTIVE_SCHOOL_SLUGS", "RESEND_FROM_EMAIL", "SCHOOL_SEND_BUDGETS", KEY_ENV ].freeze
-  NOW = Time.utc(2027, 3, 15, 9, 30) # a Monday, inside the 09:00-12:00 UTC window
-  START = Date.new(2027, 3, 15)
+  # A Monday comfortably in the future, so approvals made at the real clock always precede the sends.
+  START = Date.current.advance(days: 60).then { |day| day + ((1 - day.wday) % 7) }
+  NOW = START.in_time_zone("UTC").change(hour: 9, min: 30) # inside the 09:00-12:00 UTC window
   WINDOW = { "start_minute" => 540, "end_minute" => 720, "weekdays" => CohortEmails::TemplateRules::WEEKDAYS }.freeze
-  TIMING = { "send_zone" => "UTC", "local_target_date" => "2027-03-15", "first_eligible_utc_at" => "2027-03-15T09:00:00Z",
+  TIMING = { "send_zone" => "UTC", "local_target_date" => START.iso8601, "first_eligible_utc_at" => NOW.change(min: 0).utc.iso8601,
     "window_rule" => WINDOW }.freeze
   RULES = {
     "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 0 },
@@ -798,13 +799,13 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       template_version_id: entry.fetch("template_version_id"), template_key: "welcome", sequence_entry_key: "welcome",
       occurrence_key: "entry:welcome", source_kind: "fixed_schedule", source_key: "welcome",
       activation_version: revision.activation_version, state: "active", anchor_date: START, message_snapshot: entry,
-      scheduled_at: Time.utc(2027, 3, 15, 9), expires_at: Time.utc(2027, 3, 23),
+      scheduled_at: NOW.change(min: 0), expires_at: (START + 8).in_time_zone("UTC"),
       initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: NOW, staff_fanout_completed_at: NOW)
   end
 
   def delivery(occurrence, user, **attributes)
     CohortEmailRecipientDelivery.create!({ school_id: occurrence.school_id, occurrence:, recipient_user: user,
-      recipient_key: "k1:#{SecureRandom.hex(32)}", state: "planned", next_eligible_at: Time.utc(2027, 3, 15, 9),
+      recipient_key: "k1:#{SecureRandom.hex(32)}", state: "planned", next_eligible_at: NOW.change(min: 0),
       resolved_cutoff_at: occurrence.expires_at, dispatch_timing: TIMING }.merge(attributes))
   end
 
