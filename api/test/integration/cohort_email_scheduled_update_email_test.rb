@@ -200,6 +200,12 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     posted_now = instructors.call("Posted now")
     admin_moved = confirmed.call("Moved by an admin")
     stale = confirmed.call("Stale activation")
+    # Edited while the school's switch was off, when saves leave the options alone.
+    off_edit = confirmed.call("Edited while off")
+    @setting.reload.update!(features: { "cohort_emails" => false })
+    travel_to(NOW + 5.minutes) { patch_update(@admin, off_edit.id, body: "#{BODY} Edited while off.") }
+    assert_equal true, off_edit.reload.cohort_email_options["consent"]
+    @setting.reload.update!(features: { "cohort_emails" => true })
 
     travel_to(NOW + 10.minutes) do
       patch_update(@instructor, edited.id, body: "#{BODY} Edited.")
@@ -216,7 +222,9 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
 
     tick(AT)
     tick(AT + 1.hour)
-    [ edited, rescheduled, posted_now, admin_moved, stale ].each { |update| assert_equal "published", update.reload.status, update.title }
+    assert_equal [ false, "material_edit" ], off_edit.reload.cohort_email_options.values_at("consent", "cleared_reason")
+    assert_nil update_occurrence(off_edit), "Words nobody confirmed are never emailed"
+    [ edited, rescheduled, posted_now, admin_moved, stale, off_edit ].each { |update| assert_equal "published", update.reload.status, update.title }
     [ edited, rescheduled, posted_now, stale ].each do |update|
       assert_nil update_occurrence(update), "#{update.title}: in app only"
       assert Notification.exists?(notifiable: update, user_id: ada.id), "#{update.title}: posted in app"
@@ -345,8 +353,9 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
   test "authority lost at the tick without the directory's hook holds the email for a current admin" do
     learner("Ada")
     update = travel_to(NOW) do
+      # Signed as the school, so only the confirming admin's own authority is in question.
       Announcement.find(schedule_update(@instructor).dig("announcement", "id")).tap do |draft|
-        patch_update(@admin, draft.id, cohort_email: confirmation(email_preview(@admin)))
+        patch_update(@admin, draft.id, cohort_email: confirmation(email_preview(@admin, signer_role_key: "school")))
       end
     end
     SchoolMembership.where(school: @school, user: @admin).update_all(role: SchoolMembership.roles.fetch("instructor"))
