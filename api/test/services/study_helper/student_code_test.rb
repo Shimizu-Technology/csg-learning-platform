@@ -36,6 +36,25 @@ class StudyHelper::StudentCodeTest < ActiveSupport::TestCase
     assert_equal StudyHelper::StudentCode.files_digest(card["files"]), card["digest"]
   end
 
+  test "a run's time is an ISO 8601 time with its offset, kept as UTC, or null" do
+    at = ->(value) { parse(handoff([ { "path" => "main.py", "content" => "print(1)" } ], run: { "at" => value, "status" => "ok", "output" => "1" })) }
+    {
+      "2026-12-07T01:00:00Z" => "2026-12-07T01:00:00Z",
+      "2026-12-07T01:00:00.123Z" => "2026-12-07T01:00:00Z",
+      "2026-12-07T11:00:00+10:00" => "2026-12-07T01:00:00Z",
+      nil => nil
+    }.each do |sent, kept|
+      code, refusal = at.(sent)
+      assert_nil refusal, sent.inspect
+      card = code.card({ "path:0" => "main.py", "file:main.py" => "print(1)", "output" => "1" }, [])
+      assert_equal [ kept, kept ], [ code.run["at"], card.dig("run", "at") ], sent.inspect
+    end
+    [ "ana.cruz@example.test", "user_2abcDEF", "2026-12-07", "2026-13-07T01:00:00Z", "2026-12-07T01:00:00", "2026-12-07T01:00:00Z x",
+      "2026-12-07T01:00:00.#{'1' * 30}Z", 1_765_069_200, {} ].each do |sent|
+      assert_equal [ nil, "invalid_request" ], at.(sent), sent.inspect
+    end
+  end
+
   private
 
   def parse(raw) = StudyHelper::StudentCode.parse(raw)

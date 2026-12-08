@@ -248,14 +248,18 @@ module StudyHelper
       snapshot.to_h.slice(:title, :visible_text, :protected_text, :solution, :lesson_title, :lesson_goals, :course_name, :course_lessons)
     end
 
+    # Keeps the code it sends (@sent_code), the card the reply check reads
+    # as the student's code.
     def build_payload(turn, outcome, authored, step:)
-      history, earlier_card = thread_history
+      history = thread_history
+      earlier_card = earlier_code_card
       card = outcome.code_card
       code = if card
         { card: card, attached: true, changed: earlier_card.nil? || earlier_card["digest"] != card["digest"] }
       elsif earlier_card
         { card: earlier_card, attached: false, changed: false }
       end
+      @sent_code = code&.fetch(:card)
       Payload.build(
         authored: authored, learner_state: snapshot.learner_state, reference: turn.envelope_id,
         message: outcome.student_message, history: history, code: code, step: step
@@ -273,22 +277,33 @@ module StudyHelper
       Ladder.decide(thread: thread, counter: counter, card: outcome.code_card)
     end
 
-    # The named thread's turns the learner saw, oldest first, as [student
-    # message, helper reply], and the latest code the learner sent in it.
+    # The named thread's latest turns the learner saw, oldest first, as
+    # [student message, helper reply]: only the turns the payload can send.
     # Content past its expiry is left out.
     def thread_history
-      return [ [], nil ] if @thread_id.blank?
+      return [] if @thread_id.blank?
 
-      now = Time.current
-      messages = StudyHelperMessage.learner_visible.where(school_id: @context.school_id, thread_id: @thread_id)
-        .where("content_expires_at > ?", now).order(:id).to_a
-      pairs = messages.group_by(&:turn_id).values.filter_map do |turn_messages|
+      turn_ids = thread_content.where.not(body: nil).group(:turn_id)
+        .having("COUNT(*) FILTER (WHERE role = 'student') > 0 AND COUNT(*) FILTER (WHERE role = 'assistant') > 0")
+        .order(Arel.sql("MIN(id) DESC")).limit(Payload::HISTORY_TURNS).pluck(:turn_id)
+      messages = thread_content.where(turn_id: turn_ids).where.not(body: nil).order(:id).to_a
+      messages.group_by(&:turn_id).values.filter_map do |turn_messages|
         student = turn_messages.find { |message| message.role == "student" }
         helper = turn_messages.find { |message| message.role == "assistant" }
-        [ student.body, helper.body ] if student&.body && helper&.body
+        [ student.body, helper.body ] if student && helper
       end
-      card = messages.reverse.find { |message| message.role == "student" && message.code_card.present? }&.code_card
-      [ pairs, card ]
+    end
+
+    # The latest code the learner sent in the named thread, however many
+    # turns ago, or nil.
+    def earlier_code_card
+      return nil if @thread_id.blank?
+
+      thread_content.where(role: "student").where.not(code_card: nil).order(id: :desc).pick(:code_card)
+    end
+
+    def thread_content
+      StudyHelperMessage.learner_visible.where(school_id: @context.school_id, thread_id: @thread_id).where("content_expires_at > ?", Time.current)
     end
 
     def identifier_context
@@ -385,7 +400,8 @@ module StudyHelper
       outcome.reply_flags = parsed.flags
       result = ReplyCheck.call(
         reply: parsed.reply, step: outcome.ladder.step, examples_left: outcome.ladder.examples_left, protected_blocks: [ protected_block ],
-        starter_code: snapshot.starter_code, visible_text: snapshot.visible_text, taught_names: snapshot.taught_names
+        starter_code: snapshot.starter_code, visible_text: snapshot.visible_text, taught_names: snapshot.taught_names,
+        **sent_code_for_check
       )
       outcome.check_outcome = {
         "allowed" => result.allowed?, "version" => result.version,
@@ -401,6 +417,16 @@ module StudyHelper
       else
         commit(turn, outcome, result.display_text, example_used: result.example_used)
       end
+    end
+
+    # The screened code the payload sent, this message's or an earlier one's,
+    # as the reply check's student code and error output: the reply may
+    # quote it and name what it defines (Prompt::RULES).
+    def sent_code_for_check
+      return {} unless @sent_code
+
+      { student_code: @sent_code.fetch("files").map { |file| file.fetch("content") }.join("\n"),
+        error_output: @sent_code.dig("run", "output").to_s }
     end
 
     # Saves the reply the learner sees. A turn past its deadline, or one whose
