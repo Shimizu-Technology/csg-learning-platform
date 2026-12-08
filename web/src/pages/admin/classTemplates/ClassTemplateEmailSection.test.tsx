@@ -7,7 +7,7 @@ import { api } from '../../../lib/api'
 import type { CurriculumResponse } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { ClassTemplateEditor } from './ClassTemplateEditor'
-import type { EmailOptions } from './ClassTemplateEmailSection'
+import { entryKeyFor, type EmailOptions } from './ClassTemplateEmailSection'
 
 vi.mock('../../../contexts/AuthContext', () => ({
   useAuthContext: () => ({ user: { is_admin: true }, schoolFeatures: { class_templates: true, cohort_emails: true } }),
@@ -134,6 +134,31 @@ it('selects and orders email versions with live phases and sender titles', async
     },
     roles: { lead_instructor: { label: 'Lead instructor', title: 'Bootcamp lead' } },
   })
+})
+
+it('keeps entry keys distinct after replacing an email and adding the original again', async () => {
+  await renderEditor({ ...baseDefaults, cohort_email: { ...stored, sequence: [] } }, options)
+  const email = section()!
+  email.open = true
+
+  await choose(field('Email to add', email) as HTMLSelectElement, '11')
+  await act(async () => button('Add email', email).click())
+  await choose(email.querySelector<HTMLSelectElement>('ol li select')!, '12')
+  await choose(field('Email to add', email) as HTMLSelectElement, '11')
+  await act(async () => button('Add email', email).click())
+
+  const defaults = await save()
+  expect(defaults.cohort_email?.sequence.map(entry => [entry.key, entry.template_key])).toEqual([
+    ['live-kickoff', 'live-kickoff'],
+    ['prework-welcome', 'prework-welcome'],
+  ])
+})
+
+it('suffixes an entry key that another entry already uses', () => {
+  const sequence = [{ key: 'checkin', template_key: 'kickoff', template_version_id: 1, variant_overrides: {} }]
+  expect(entryKeyFor('checkin', sequence)).toBe('checkin-2')
+  expect(entryKeyFor('checkin', sequence, 0)).toBe('checkin')
+  expect(entryKeyFor('kickoff', sequence)).toBe('kickoff')
 })
 
 it('shows purchase-start timing for a self-paced template and keeps live phases', async () => {
