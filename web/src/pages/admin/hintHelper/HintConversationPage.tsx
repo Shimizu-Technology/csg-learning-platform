@@ -13,8 +13,9 @@ import { copyLoadedText } from '../../../lib/clipboard'
 import { formatShortDateTime } from '../../../lib/format'
 import { humanize } from '../../../lib/glossary'
 import { useBackLink, type BackLink } from '../../../lib/recordOrigin'
-import { cohortPath } from '../../../lib/routes'
+import { cohortPath, HINT_REVIEW_PATH } from '../../../lib/routes'
 import type { components } from '../../../types/api.generated'
+import { ReviewMarkEditor, type ReviewMark } from './ReviewMarkEditor'
 import { alertLabel, FLAG_LABELS, FLAG_TONES, NEVER_SHOWN_REASONS, REDACTION_LABELS, STEP_LABELS } from './labels'
 
 type Conversation = components['schemas']['StudyHelperConversation']
@@ -23,7 +24,7 @@ type CodeCard = components['schemas']['StudyHelperConversationCodeCard']
 type VersionSet = components['schemas']['StudyHelperVersionSet']
 
 interface Source {
-  load: () => ReturnType<typeof api.getStudyHelperConversation>
+  load: () => Promise<{ data?: { conversation: Conversation } | null; error?: string | null; status?: number }>
   transcript: () => ReturnType<typeof api.getStudyHelperTranscript>
 }
 
@@ -54,7 +55,35 @@ export function AlertHintConversation() {
   )
 }
 
-function HintConversation({ back, source, alert = false }: { back: BackLink; source: Source; alert?: boolean }) {
+/** The platform owner: a conversation sampled into the weekly review, at any school, with its mark. */
+export function ReviewHintConversation() {
+  const markId = Number(useParams<{ markId: string }>().markId)
+  const back = useBackLink({ returnTo: HINT_REVIEW_PATH, returnLabel: 'Weekly review' })
+  const [mark, setMark] = useState<ReviewMark | null>(null)
+  return (
+    <HintConversation
+      key={markId}
+      back={back}
+      alert
+      source={{
+        load: () => api.getStudyHelperReviewConversation(markId).then((result) => {
+          if (result.data) setMark(result.data.mark)
+          return result
+        }),
+        transcript: () => api.getStudyHelperReviewTranscript(markId),
+      }}
+      extra={mark && (
+        <section className="app-surface p-4 sm:p-6" aria-labelledby="review-mark-heading">
+          <h2 id="review-mark-heading" className="text-lg font-bold text-ink">Weekly review</h2>
+          <p className="mt-1 mb-3 text-sm text-ink-muted">Mark this conversation fine or a problem. Problems are the evaluation backlog.</p>
+          <ReviewMarkEditor mark={mark} learnerName={mark.conversation.learner.full_name} onSaved={setMark} />
+        </section>
+      )}
+    />
+  )
+}
+
+function HintConversation({ back, source, alert = false, extra }: { back: BackLink; source: Source; alert?: boolean; extra?: ReactNode }) {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [error, setError] = useState<{ message: string; missing: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -167,6 +196,8 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
           <p className="mt-3 text-sm text-ink-muted">The learner saw no messages in this conversation.</p>
         )}
       </section>
+
+      {extra}
 
       <section aria-labelledby="hint-turns-heading" className="space-y-3">
         <h2 id="hint-turns-heading" className="text-lg font-bold text-ink">Messages</h2>

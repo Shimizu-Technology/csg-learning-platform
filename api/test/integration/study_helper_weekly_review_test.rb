@@ -299,7 +299,8 @@ class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
 
     open_mark(@owner, mark)
     assert_response :success
-    assert_equal [ thread.id, "Ana Cruz" ], [ response.parsed_body.dig("conversation", "id"), response.parsed_body.dig("conversation", "learner", "full_name") ]
+    assert_equal [ thread.id, "Ana Cruz", mark.id, nil ], [ response.parsed_body.dig("conversation", "id"),
+      response.parsed_body.dig("conversation", "learner", "full_name"), response.parsed_body.dig("mark", "id"), response.parsed_body.dig("mark", "verdict") ]
     copy_mark(@owner, mark)
     assert_response :success
     assert_includes response.parsed_body["transcript"], "My loop prints 0"

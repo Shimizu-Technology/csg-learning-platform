@@ -8906,11 +8906,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The conversation",
+            "description": "The conversation and its mark",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StudyHelperConversationResponse"
+                  "$ref": "#/components/schemas/StudyHelperReviewConversationResponse"
                 }
               }
             }
@@ -41420,6 +41420,22 @@
         },
         "required": [
           "verdict"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewConversationResponse": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/StudyHelperConversation"
+          },
+          "mark": {
+            "$ref": "#/components/schemas/StudyHelperReviewMark"
+          }
+        },
+        "required": [
+          "conversation",
+          "mark"
         ],
         "additionalProperties": false
       },

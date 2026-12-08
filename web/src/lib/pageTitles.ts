@@ -42,6 +42,8 @@ export const ROUTE_TITLES: Array<[path: string, name: string]> = [
   ['/lessons/:id', 'Lesson'],
   ['/hint-handoff', 'Lesson'],
   ['/hint-helper/alerts/:flagId', 'Hint helper conversation'],
+  ['/hint-helper/review', 'Weekly review'],
+  ['/hint-helper/review/:markId', 'Hint helper conversation'],
   ['/profile', 'Profile'],
   ['/certificates/:code', 'Certificate verification'],
   ['/github-app/authorize', 'Connect GitHub'],

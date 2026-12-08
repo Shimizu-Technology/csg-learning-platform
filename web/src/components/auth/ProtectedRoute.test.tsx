@@ -172,17 +172,20 @@ it('opens a school-tagged link in a flag-off session and retains the target anch
   }
 })
 
-it('opens the owner\'s alert at any school: no school in the link, or one the owner has no membership at', async () => {
+it('opens the owner\'s alert and weekly review at any school: no school in the link, or one the owner has no membership at', async () => {
   const prevUser = auth.user
   const session = auth as typeof auth & { schoolSlug?: string; schools?: Array<{ slug: string }> }
   auth.user = { role: 'admin', email: 'owner@example.com', is_staff: true, is_admin: true, community_policy: null }
   session.schoolSlug = 'csg'
   session.schools = [{ slug: 'csg' }]
-  for (const entry of ['/hint-helper/alerts/9', '/hint-helper/alerts/9?school_slug=other-school']) {
+  for (const entry of ['/hint-helper/alerts/9', '/hint-helper/alerts/9?school_slug=other-school', '/hint-helper/review?school_slug=other-school',
+    '/hint-helper/review/4?school_slug=other-school']) {
     const container = document.createElement('div')
     const root = createRoot(container)
     const router = createMemoryRouter([
       { path: '/hint-helper/alerts/:flagId', element: <ProtectedRoute><p>Alerted conversation</p></ProtectedRoute> },
+      { path: '/hint-helper/review', element: <ProtectedRoute><p>Alerted conversation</p></ProtectedRoute> },
+      { path: '/hint-helper/review/:markId', element: <ProtectedRoute><p>Alerted conversation</p></ProtectedRoute> },
     ], { initialEntries: [entry] })
     try {
       auth.isSignedIn = true

@@ -1864,6 +1864,26 @@ export const api = {
     fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/alert_conversations/${flagId}`, { cache: 'no-store' }),
   getStudyHelperAlertTranscript: (flagId: number) =>
     fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/alert_conversations/${flagId}/transcript`, { cache: 'no-store' }),
+  // The platform owner's weekly review, at every school. Never cached: the
+  // sample changes with each mark, and opening a conversation is a logged read.
+  getStudyHelperReview: () =>
+    fetchApi<components['schemas']['StudyHelperReviewResponse']>('/api/v1/study_helper/review', { cache: 'no-store' }),
+  sampleStudyHelperReview: () =>
+    fetchApi<components['schemas']['StudyHelperReviewSampleResponse']>('/api/v1/study_helper/review/sample', { method: 'POST' }),
+  getStudyHelperReviewProblems: (page = 1) =>
+    fetchApi<components['schemas']['StudyHelperReviewProblemsResponse']>(
+      `/api/v1/study_helper/review/problems${page > 1 ? `?page=${page}` : ''}`,
+      { cache: 'no-store' },
+    ),
+  markStudyHelperReview: (markId: number, data: components['schemas']['StudyHelperReviewMarkRequest']) =>
+    fetchApi<components['schemas']['StudyHelperReviewMarkResponse']>(`/api/v1/study_helper/review/marks/${markId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  getStudyHelperReviewConversation: (markId: number) =>
+    fetchApi<components['schemas']['StudyHelperReviewConversationResponse']>(`/api/v1/study_helper/review/marks/${markId}/conversation`, { cache: 'no-store' }),
+  getStudyHelperReviewTranscript: (markId: number) =>
+    fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/review/marks/${markId}/transcript`, { cache: 'no-store' }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

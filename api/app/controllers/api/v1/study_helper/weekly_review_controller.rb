@@ -78,10 +78,12 @@ module Api
         end
 
         # GET /api/v1/study_helper/review/marks/:id/conversation
+        # The conversation and its mark, so the owner reads and marks in one place.
         def conversation
-          thread = review_thread
+          mark = review_mark
+          thread = review_thread(mark)
           ::StudyHelper::ConversationAccess.log_read!(viewer: current_user, thread: thread, access_path: "weekly_review")
-          render json: { conversation: ::StudyHelper::ConversationView.staff_json(thread) }
+          render json: { conversation: ::StudyHelper::ConversationView.staff_json(thread), mark: ::StudyHelper::WeeklyReview.rows([ mark ]).first }
         end
 
         # GET /api/v1/study_helper/review/marks/:id/transcript
@@ -115,8 +117,8 @@ module Api
           mark
         end
 
-        def review_thread
-          thread = review_mark.thread
+        def review_thread(mark = review_mark)
+          thread = mark.thread
           ActiveRecord::Associations::Preloader.new(records: [ thread ], associations: [ :user, :cohort, :school, { content_block: :lesson } ]).call
           thread
         end

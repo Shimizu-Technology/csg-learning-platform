@@ -79,6 +79,8 @@ import { CourseCatalog } from './pages/CourseCatalog'
 const TakeAttendance = lazy(() => import('./pages/admin/TakeAttendance').then((module) => ({ default: module.TakeAttendance })))
 const StaffHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.StaffHintConversation })))
 const AlertHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.AlertHintConversation })))
+const ReviewHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.ReviewHintConversation })))
+const WeeklyReview = lazy(() => import('./pages/admin/hintHelper/WeeklyReview').then((module) => ({ default: module.WeeklyReview })))
 const ObserverWorkspace = lazy(() => import('./pages/observer/ObserverWorkspace').then((module) => ({ default: module.ObserverWorkspace })))
 const CertificateVerificationPage = lazy(() => import('./pages/CertificateVerificationPage').then((module) => ({ default: module.CertificateVerificationPage })))
 
@@ -196,6 +198,9 @@ function AppRoutes() {
             <Route path="/messages/:channelId" element={<SuspendedRoute><Messages /></SuspendedRoute>} />
             {/* The platform owner's worrying-message alerts open here at any school; the API serves no one else. */}
             <Route path="/hint-helper/alerts/:flagId" element={<SuspendedRoute><AlertHintConversation /></SuspendedRoute>} />
+            {/* The platform owner's weekly review of conversations at every school; the API serves no one else. */}
+            <Route path="/hint-helper/review" element={<SuspendedRoute><WeeklyReview /></SuspendedRoute>} />
+            <Route path="/hint-helper/review/:markId" element={<SuspendedRoute><ReviewHintConversation /></SuspendedRoute>} />
 
             {/* Staff routes (admin + instructor) */}
             <Route element={<ProtectedRoute requiredRole="staff" />}>

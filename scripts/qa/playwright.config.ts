@@ -7,6 +7,8 @@ const schoolSwitcher = process.env.QA_SPEC === 'school-switcher.spec.ts'
 const gradingComposer = process.env.QA_SPEC === 'grading-composer.spec.ts'
 // p1.21 measures at 390×844 and 1280×800 in both engines.
 const hintConversations = process.env.QA_SPEC === 'study-helper-conversations.spec.ts'
+// p1.22 measures the owner's weekly review at 390×844 and 1280×800.
+const hintReview = process.env.QA_SPEC === 'study-helper-review.spec.ts'
 const browsers = gradingComposer || ((schoolSwitcher || hintConversations) && process.env.QA_CHROMIUM_ONLY !== '1')
   ? ['chromium', 'webkit'] as const
   : ['chromium'] as const
@@ -15,7 +17,7 @@ const projects = browsers.flatMap(browserName => widths.map(width => ({
   name: `${browserName}-${width}`,
   use: {
     browserName,
-    viewport: { width, height: (schoolSwitcher || gradingComposer || hintConversations) && width === 1280 ? 800 : 844 },
+    viewport: { width, height: (schoolSwitcher || gradingComposer || hintConversations || hintReview) && width === 1280 ? 800 : 844 },
     ...(gradingComposer && width === 390 ? { hasTouch: true, isMobile: true } : {}),
   },
 })))

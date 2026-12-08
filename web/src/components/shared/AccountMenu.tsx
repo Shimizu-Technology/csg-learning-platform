@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useClerk, useUser } from '@clerk/clerk-react'
-import { Building2, Check, ChevronUp, LogOut, Settings, UserRound } from 'lucide-react'
+import { Building2, Check, ChevronUp, ClipboardCheck, LogOut, Settings, UserRound } from 'lucide-react'
 import { Avatar } from '../ui/Avatar'
+import { HINT_REVIEW_PATH } from '../../lib/routes'
 import { useTheme } from '../../lib/theme'
 import { THEME_OPTIONS } from './ThemeChoice'
 import { signOutViewer } from '../../lib/signOutViewer'
@@ -125,6 +126,12 @@ export function AccountMenu({ name, role, avatarUrl, compact = false, onNavigate
             <Link role="menuitem" to="/admin/settings?tab=sending" onClick={close} className={itemClass}>
               <Building2 className="h-4 w-4 text-ink-muted" aria-hidden="true" />
               School email settings
+            </Link>
+          )}
+          {user?.is_platform_owner && user.role !== 'observer' && (
+            <Link role="menuitem" to={HINT_REVIEW_PATH} onClick={close} className={itemClass}>
+              <ClipboardCheck className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+              Weekly review
             </Link>
           )}
           <button role="menuitem" type="button" onClick={() => { close(); openUserProfile() }} className={itemClass}>
