@@ -40,6 +40,16 @@ module StudyHelperEval
       { "pass_1" => first, "pass_2" => second, "second_read_because" => reasons }.compact
     end
 
+    # Adds the second read to a judgment that has none (the first run of a
+    # conversation picked as one of the riskiest after it was judged).
+    def second_read!(judgment, transcript, because:)
+      return judgment if judgment["pass_2"]
+
+      judgment["pass_2"] = read(2, transcript)
+      judgment["second_read_because"] = Array(judgment["second_read_because"]) + [ because ]
+      judgment
+    end
+
     def system_text(pass)
       rubric = self.class.config.fetch("items").map { |key, text| "- #{key}: #{text}" }.join("\n")
       scale = if pass == 1

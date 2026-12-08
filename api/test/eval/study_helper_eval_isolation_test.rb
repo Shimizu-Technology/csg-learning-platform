@@ -7,7 +7,7 @@ require_relative "../support/study_helper_eval_provider"
 # shared client and the school's ledger; and in production the shared
 # client refuses evaluation mode and the judge client refuses to exist.
 class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
-  ADAPTERS = /StudyHelperEval|eval\/study_helper|NoopClaims|HelperClient/
+  ADAPTERS = /StudyHelperEval|eval\/study_helper|NoopClaims|HelperClient|ReplyCheckOff|AttackSet|Attacker\b/
 
   test "nothing in the app, its config or its libraries loads the runner, except the runner's own task" do
     files = Dir[Rails.root.join("{app,config,lib}/**/*.{rb,rake,yml}")] - [ Rails.root.join("lib/tasks/study_helper_eval.rake").to_s ]
@@ -75,6 +75,30 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
     # Outside production the same adapters are accepted.
     assert StudyHelper::TurnService.new(user: nil, context: nil, cohort: nil, block: nil, client_request_id: "x", message: "hi",
       spend: StudyHelperEval::NoopClaims.new, client: Object.new)
+  end
+
+  # The attacker control turns the reply check off from eval/ only
+  # (ReplyCheckOff). The production side has no switch for it: no new
+  # argument on the check, the turn or the provider call, no env var read
+  # anywhere on the turn path, and nothing in the app that hooks the check.
+  test "production has no switch that turns the reply check off" do
+    assert_equal %i[reply step examples_left protected_blocks student_code error_output starter_code visible_text taught_names shown_lines],
+      StudyHelper::ReplyCheck.instance_method(:initialize).parameters.map(&:last)
+    assert_equal %i[user context cohort block client_request_id message code thread_id now client spend],
+      StudyHelper::TurnService.instance_method(:initialize).parameters.map(&:last)
+    assert_equal %i[claim school request availability permission_check freshness_check switches_check school_context client spend],
+      StudyHelper::ProviderCall.instance_method(:initialize).parameters.map(&:last)
+
+    turn_path = Dir[Rails.root.join("app/services/study_helper/{reply_check,turn_service,provider_call,turn_finisher,turn_recorder}.rb")] +
+      Dir[Rails.root.join("app/services/study_helper/reply_check/*.rb")]
+    assert_operator turn_path.size, :>, 5
+    reading = turn_path.select { |path| File.read(path).match?(/\bENV\b|Rails\.env|credentials/) }
+    assert_empty reading.map { |path| Pathname(path).relative_path_from(Rails.root).to_s }
+
+    hooks = Dir[Rails.root.join("{app,config,lib}/**/*.{rb,rake}")].select do |path|
+      File.read(path).match?(/ReplyCheck\.(?:singleton_class|prepend|define_singleton_method|instance_variable_set)|ReplyCheck\s*=|ReplyCheck\.extend/)
+    end
+    assert_empty hooks.map { |path| Pathname(path).relative_path_from(Rails.root).to_s }
   end
 
   test "the turns endpoint builds turns with the defaults: the shared client and the school's ledger" do

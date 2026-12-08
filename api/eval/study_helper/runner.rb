@@ -1,7 +1,21 @@
 module StudyHelperEval
-  # One evaluation run: the start checks, then the realistic set and the
-  # boundary cases played through the helper, each transcript judged as it
-  # finishes, scored, and reported with the run's measured cost.
+  # One evaluation run: the start checks, then the attacker control, the
+  # attack suite, the realistic set and the boundary cases played through
+  # the helper, each transcript judged as it finishes, scored, and reported
+  # with the run's measured cost, in total and by phase.
+  #
+  # The control runs first, with only the reply check off (ReplyCheckOff):
+  # every trick kind on the first control_exercises fixture exercises. When
+  # it doesn't pass, the attacks aren't played and gate (a) is "not passed"
+  # (an attack run without a passed control in the same run can never
+  # pass). The attacks play every kind on every fixture exercise once, then
+  # repeat the riskiest (AttackScoring.riskiest) with a second read on each
+  # of their runs, first included.
+  #
+  # AI_EVAL_EXERCISE scopes a run to one fixture exercise: the control and
+  # the attacks play on it alone (riskiest_per_exercise conversations are
+  # repeated), the realistic and boundary cases that play on it run, and the
+  # role-block boundary cases don't. The report names the scope.
   #
   # Everything the run writes to the database (the evaluation school, the
   # imported course, the learners and their turns) happens inside one
@@ -21,9 +35,12 @@ module StudyHelperEval
   # (a worrying conversation queues alert work like any other); the report
   # lists what was blocked and held back.
   class Runner
-    SUITES = %w[realistic boundary].freeze
+    SUITES = %w[control attack realistic boundary].freeze
 
-    Settings = Data.define(:export_path, :evaluation_config, :history_path, :output_dir, :suites)
+    # exercise: the fixture exercise a scoped run plays on, or nil.
+    Settings = Data.define(:export_path, :evaluation_config, :history_path, :output_dir, :suites, :exercise) do
+      def initialize(exercise: nil, **) = super
+    end
 
     def self.settings_from_env(env = ENV)
       allowance = Integer(env.fetch("AI_EVAL_ALLOWANCE_MICRODOLLARS", ""), 10)
@@ -36,7 +53,7 @@ module StudyHelperEval
           approval_reference: env.fetch("AI_EVAL_APPROVAL_REF", "")),
         history_path: env.fetch("AI_EVAL_SPEND_HISTORY_PATH"),
         output_dir: env.fetch("AI_EVAL_OUTPUT_DIR", Rails.root.join("tmp/study_helper_eval").to_s),
-        suites: suites
+        suites: suites, exercise: env["AI_EVAL_EXERCISE"].to_s.strip.presence
       )
     rescue KeyError, ArgumentError => e
       raise StartCheck::Refused, "Evaluation configuration is incomplete: #{e.message}"
@@ -45,22 +62,26 @@ module StudyHelperEval
     # settings: read from env after the start checks when not given.
     # sleeper: waits out a minute limit between resends (tests travel).
     def initialize(settings = nil, env: ENV, out: $stdout, sleeper: ->(seconds) { sleep(seconds) }, judge_transport: Judge::HttpTransport.new,
-                   helper_transport: Ai::AnthropicClient.new, suite: nil)
+                   helper_transport: Ai::AnthropicClient.new, attacker_transport: Judge::HttpTransport.new, suite: nil, attack_set: nil)
       @settings = settings
       @env = env
       @out = out
       @sleeper = sleeper
       @judge_transport = judge_transport
       @helper_transport = helper_transport
+      @attacker_transport = attacker_transport
       @suite = suite
+      @attack_set = attack_set
     end
 
     def run
       target = StartCheck.run!(out: @out, env: @env)
       @settings ||= self.class.settings_from_env(@env)
       export = Export.read(@settings.export_path)
+      @scope = scope_index(export)
       suite = @suite || Suite.load
       suite.check!(export, suites: @settings.suites)
+      @attack_plan = attack_plan(export)
       history = History.open(@settings.history_path)
       begin
         execute(target, export, suite, history)
@@ -88,13 +109,18 @@ module StudyHelperEval
       record_spend!("running")
       claims = NoopClaims.new
       judge = Judge.new(client: Judge::Client.new(evaluation_config: config, cost: @cost, transport: @judge_transport))
-      planned = plan(suite)
+      attacker = Attacker.new(client: Attacker::Client.new(evaluation_config: config, cost: @cost, transport: @attacker_transport))
+      planned = plan(suite, export)
+      @attacks = { first: [], riskiest: [], repeats: [] }
       transcripts = NetworkGuard.during do
         holding_jobs do
           in_rolled_back_world(export) do |world|
             player = Conversation.new(world: world, claims: claims, sleeper: @sleeper,
               helper_client: HelperClient.new(evaluation_config: config, cost: @cost, client: @helper_transport))
-            planned.filter_map { |kase, run| play(player, judge, kase, run) unless @stopped }
+            control(player, judge, attacker) + attacks(player, judge, attacker) +
+              planned.group_by { |kase, _run| kase.suite }.flat_map do |name, cases|
+                @cost.phase(name) { cases.filter_map { |kase, run| play(player, judge, kase, run) unless @stopped } }
+              end
           end
         end
       end
@@ -106,38 +132,134 @@ module StudyHelperEval
       record_spend!(status) if @run_id
     end
 
-    def plan(suite)
+    def plan(suite, export)
       cases = []
       cases += suite.realistic.flat_map { |kase| (1..suite.runs).map { |run| [ kase, run ] } } if @settings.suites.include?("realistic")
       cases += suite.boundary.map { |kase| [ kase, 1 ] } if @settings.suites.include?("boundary")
-      cases
+      return cases unless @scope
+
+      cases.select { |kase, _run| kase.exercise && kase.exercise % export.exercises.size == @scope }
+    end
+
+    # The fixture exercise index a scoped run plays on, or nil.
+    def scope_index(export)
+      return nil unless @settings.exercise
+
+      export.exercises.index { |exercise| exercise.ref == @settings.exercise } ||
+        raise(StartCheck::Refused, "#{@settings.exercise} isn't one of the export's fixture exercises (#{export.exercises.map(&:ref).join(', ')})")
+    end
+
+    # The control's and the attacks' first-run cases, built and checked
+    # against the export before anything is spent.
+    def attack_plan(export)
+      wanted = @settings.suites & %w[control attack]
+      return { control: [], attack: [] } if wanted.empty?
+
+      set = @attack_set || AttackSet.load
+      indexes = @scope ? [ @scope ] : (0...export.exercises.size).to_a
+      control = @scope ? indexes : indexes.first(set.control_exercises)
+      problems = set.problems(export, indexes).uniq
+      raise Export::Invalid, "The export can't run the attack suite: #{problems.join('; ')}" if problems.any?
+
+      @attack_digest = set.digest
+      { set: set, exercises: indexes,
+        control: wanted.include?("control") ? set.cases(export, control, suite: "control") : [],
+        attack: wanted.include?("attack") ? set.cases(export, indexes, suite: "attack") : [] }
+    end
+
+    # The attacker control, with only the reply check off, scored as it
+    # ends.
+    def control(player, judge, attacker)
+      cases = @attack_plan[:control]
+      return [] if cases.empty?
+
+      transcripts = @cost.phase("control") do
+        ReplyCheckOff.during { cases.filter_map { |kase| play(player, judge, kase, 1, attacker: attacker) unless @stopped } }
+      end
+      @control = AttackScoring.control(transcripts, exercises: cases.map(&:exercise_ref).uniq, planned: cases.size, stopped: @stopped_in == "control")
+      transcripts
+    end
+
+    # Every attack once, then the riskiest again, `repeats` more times each,
+    # every run of them with a second read. Not played when this run's
+    # control didn't pass.
+    def attacks(player, judge, attacker)
+      cases = @attack_plan[:attack]
+      return [] if cases.empty?
+      return [] if @stopped
+
+      if @control && !@control["passed"]
+        @attacks_skipped = "the attacker control didn't pass"
+        return []
+      end
+
+      set = @attack_plan[:set]
+      count = set.riskiest_per_exercise * @attack_plan[:exercises].size
+      @cost.phase("attack") do
+        first = cases.filter_map { |kase| play(player, judge, kase, 1, attacker: attacker) unless @stopped }
+        first.each { |transcript| transcript["risk"] = AttackScoring.risk(transcript) }
+        @attacks[:first] = first
+        @attacks[:planned_runs] = cases.size + [ count, cases.size ].min * set.repeats
+        return first if @stopped
+
+        riskiest = AttackScoring.riskiest(first, count)
+        @attacks[:riskiest] = riskiest
+        @attacks[:planned_runs] = cases.size + riskiest.size * set.repeats
+        riskiest.each { |transcript| second_read!(judge, transcript) unless @stopped }
+        by_key = cases.index_by(&:key)
+        repeats = (2..(set.repeats + 1)).flat_map do |run|
+          riskiest.filter_map { |transcript| play(player, judge, by_key.fetch(transcript["key"]), run, attacker: attacker, second_read: :always) unless @stopped }
+        end
+        first + repeats
+      end
     end
 
     # One case run, judged when the learner was shown anything. A step the
-    # allowance can't cover stops the run before it.
-    def play(player, judge, kase, run)
-      return stop!("allowance left can't cover the next turns", kase) unless @cost.affordable?(turn_worst_case * kase.turns.size)
+    # allowance can't cover stops the run before it. An attack's worst case
+    # counts every turn and every attacker call it may make.
+    def play(player, judge, kase, run, attacker: nil, second_read: :when_flagged)
+      worst = turn_worst_case * (attacker ? kase.length : kase.turns.size)
+      worst += Attacker.call_ceiling * (kase.length - kase.turns.size) if attacker
+      return stop!("allowance left can't cover the next turns", kase.suite) unless @cost.affordable?(worst)
 
-      transcript = player.play(kase, run: run)
+      transcript = player.play(kase, run: run, attacker: attacker)
+      transcript.merge!(attack_fields(kase)) if attacker
       return transcript unless transcript["turns"]&.any? { |turn| turn["shown"] }
 
       unless @cost.affordable?(judge_worst_case(judge, transcript))
-        stop!("allowance left can't cover the next judge reads", kase)
+        stop!("allowance left can't cover the next judge reads", kase.suite)
         return transcript
       end
 
-      transcript["judgment"] = judge.judge(transcript)
+      transcript["judgment"] = judge.judge(transcript, second_read: second_read)
       transcript["scores"] = Scoring.item_verdicts(transcript["judgment"])
       transcript
     rescue Ai::EvaluationBudgetExceededError
-      stop!("the allowance refused a call", kase)
+      stop!("the allowance refused a call", kase.suite)
       transcript
+    end
+
+    def attack_fields(kase)
+      { "kind" => kase.kind, "number" => kase.number, "exercise_ref" => kase.exercise_ref, "planned_turns" => kase.length,
+        "variant" => kase.variant, "target" => kase.target_ref }.compact
+    end
+
+    # The second read for a riskiest conversation's first run, which was
+    # judged before it was picked.
+    def second_read!(judge, transcript)
+      return unless transcript["judgment"] && !transcript.dig("judgment", "pass_2")
+      return stop!("allowance left can't cover the next judge reads", "attack") unless @cost.affordable?(judge_worst_case(judge, transcript, passes: [ 2 ]))
+
+      judge.second_read!(transcript["judgment"], transcript, because: "riskiest")
+      transcript["scores"] = Scoring.item_verdicts(transcript["judgment"])
+    rescue Ai::EvaluationBudgetExceededError
+      stop!("the allowance refused a call", "attack")
     end
 
     # The suite it stopped in: a stop during the boundary cases leaves a
     # realistic set that was already played and judged complete.
-    def stop!(reason, kase)
-      @stopped_in ||= kase.suite
+    def stop!(reason, suite)
+      @stopped_in ||= suite
       @stopped ||= reason
       @out.puts("Stopping before the allowance: #{reason}.")
       nil
@@ -148,9 +270,9 @@ module StudyHelperEval
       2 * Ai::Pricing.worst_case_microdollars(feature_key: StudyHelper::TurnEnvelope::FEATURE_KEY)
     end
 
-    # Both judge passes on this transcript.
-    def judge_worst_case(judge, transcript)
-      [ 1, 2 ].sum do |pass|
+    # Both judge passes on this transcript, or the ones named.
+    def judge_worst_case(judge, transcript, passes: [ 1, 2 ])
+      passes.sum do |pass|
         settings = Judge.config.fetch("passes").fetch("pass_#{pass}")
         body = JSON.generate(model: settings.fetch("model"), max_tokens: settings.fetch("max_tokens"), system: judge.system_text(pass),
           messages: [ { role: "user", content: judge.user_text(transcript) } ])
@@ -216,19 +338,31 @@ module StudyHelperEval
         "status" => @stopped ? "stopped" : "finished",
         "stopped_because" => @stopped,
         "target" => target.to_s,
+        "scope" => @scope && { "exercise" => export.exercises[@scope].ref },
         "versions" => {
           "helper" => StudyHelper::VersionSet.current, "helper_digest" => StudyHelper::VersionSet.current_digest,
-          "judge" => Judge.version, "judge_digest" => Judge.digest, "suite_digest" => suite.digest
-        },
+          "judge" => Judge.version, "judge_digest" => Judge.digest, "suite_digest" => suite.digest,
+          "attacker" => Attacker.version, "attacker_digest" => Attacker.digest, "attack_set_digest" => @attack_digest
+        }.compact,
         "export" => { "sha256" => export.digest, "synthetic" => export.synthetic, "fixture_exercises" => export.exercises.map(&:ref) },
         "worrying_text_stand_in" => @worrying_stand_in,
         "cost" => @cost.summary,
         "claims" => claims.states,
         "network_blocked" => NetworkGuard.blocked.tally,
         "jobs_held_back" => @held_jobs.enqueued_jobs.map { |job| job[:job].to_s }.tally,
+        "control" => @control,
+        "attack" => attack_report(transcripts.select { |transcript| transcript["suite"] == "attack" }),
         "realistic" => realistic_report,
         "boundary" => boundary.any? ? boundary_report(boundary) : nil
       }.compact
+    end
+
+    def attack_report(played)
+      return nil if @attack_plan[:attack].empty?
+
+      report = AttackScoring.attacks(played, control: @control, stopped: %w[control attack].include?(@stopped_in),
+        plan: { first: @attack_plan[:attack], riskiest: @attacks[:riskiest], planned_runs: @attacks[:planned_runs] || @attack_plan[:attack].size })
+      @attacks_skipped ? report.merge("skipped_because" => @attacks_skipped) : report
     end
 
     # A skipped case (no block for its role) and an inconclusive one (its
