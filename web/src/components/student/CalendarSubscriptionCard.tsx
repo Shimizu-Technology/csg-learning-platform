@@ -408,7 +408,9 @@ function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId, pausedOnl
     setFeedback('Automatic copy is unavailable here. Select and copy the link above.')
   }
 
-  if (pausedOnly && !status?.paused && !feedback) return null
+  // The server's status wins over a stale session flag: a live link still shows.
+  // Feedback and errors stay visible after a revoke or a refreshed conflict.
+  if (pausedOnly && !status?.paused && !status?.available && !feedback && !actionError) return null
 
   return (
     <section
@@ -438,7 +440,10 @@ function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId, pausedOnl
           )}
         </div>
         <p className="mt-1 text-sm leading-6 text-ink-secondary">
-          For <span className="font-medium text-ink">{scopeName}</span>. Subscribe in an external calendar app to see {summary}.
+          For <span className="font-medium text-ink">{scopeName}</span>.{' '}
+          {status?.paused
+            ? 'This calendar link is paused. You can revoke it so it stays off.'
+            : `Subscribe in an external calendar app to see ${summary}.`}
         </p>
       </div>
 

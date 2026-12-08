@@ -364,6 +364,22 @@ describe('turning private calendars back on', () => {
     }, undefined)
   })
 
+  it('refreshes the session after the calendar switch changes, so staff screens see it', async () => {
+    const syncSession = vi.fn()
+    useAuthContext.mockReturnValue({ ...owner, syncSession })
+    api.getFeatureSettings.mockResolvedValue({ data: off })
+    api.saveFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, calendar_subscriptions: true } } })
+    await act(async () => root.render(<FeatureSettings />))
+
+    await turnOnAndSave()
+    expect(syncSession).toHaveBeenCalledOnce()
+
+    // Saving again with the switch unchanged leaves the session alone.
+    await act(async () => button('Save features')!.click())
+    expect(api.saveFeatureSettings).toHaveBeenCalledTimes(2)
+    expect(syncSession).toHaveBeenCalledOnce()
+  })
+
   it('asks when the server reports links paused after the page loaded', async () => {
     useAuthContext.mockReturnValue(owner)
     api.getFeatureSettings

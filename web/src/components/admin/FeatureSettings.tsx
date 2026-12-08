@@ -29,6 +29,8 @@ export const SCHOOL_ONLY_SWITCHES = new Set(['class_templates', 'learning_skip_d
 
 // Keep in sync with the rollout gates in FeatureSwitches::OWNER_ENABLE_ONLY.
 const OWNER_ENABLE_ONLY_SWITCHES = new Set(['calendar_subscriptions', 'class_templates', 'learning_skip_dates'])
+// Switches the signed-in session reads from schoolFeatures; refresh it after they change.
+const SESSION_SWITCHES = ['class_templates', 'calendar_subscriptions'] as const
 
 type PausedCalendarLinksChoice = 'restore' | 'revoke'
 
@@ -374,7 +376,7 @@ export function FeatureSettings({
         cohortId,
       )
       if (result.data) {
-        if (!cohortId && result.data.features.class_templates !== data?.features.class_templates) void syncSession()
+        if (!cohortId && SESSION_SWITCHES.some((key) => result.data!.features[key] !== data?.features[key])) void syncSession()
         setData(result.data)
         setAttendanceDraft({})
         setMessage(

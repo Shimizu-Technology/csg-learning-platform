@@ -78,11 +78,35 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const historyOutcome = historyProbe?.scope === historyScope ? historyProbe?.outcome : undefined
   const showCohortEmailHistory = Boolean(schoolSlug && user?.is_admin && (cohortEmailEnabled || historyOutcome === 'available'))
   const retryCohortEmailHistory = historyOutcome === 'error' ? () => setHistoryAttempt((attempt) => attempt + 1) : undefined
-  const calendarEnabled = Boolean(schoolSlug && (user?.role === 'instructor' || user?.role === 'admin') && schoolFeatures?.calendar_subscriptions === true)
+  const calendarRole = Boolean(schoolSlug && (user?.role === 'instructor' || user?.role === 'admin'))
+  const calendarEnabled = calendarRole && schoolFeatures?.calendar_subscriptions === true
   const scheduleSetupEnabled = Boolean(schoolSlug && user?.is_staff && schoolFeatures?.class_templates === true)
   const skipDatesEnabled = Boolean(schoolSlug && user?.is_admin && (cohort?.features?.learning_skip_dates ?? features?.learning_skip_dates) === true)
   const enabled = (key: string) => features?.[key] !== false
   const scheduleContentEnabled = enabled('office_hours') || enabled('private_meetings') || features?.attendance === true || skipDatesEnabled
+  // With calendars off (or a stale session flag) and nothing else on the
+  // Schedule tab, ask the server whether this staff member still holds a
+  // teaching link. A paused link keeps the tab so it can be revoked.
+  const calendarProbeScope = calendarRole && !calendarEnabled && !scheduleSetupEnabled && !scheduleContentEnabled &&
+    Number.isInteger(cohortId) && cohortId > 0
+    ? `${schoolSlug}:${user?.id}:${cohortId}`
+    : null
+  const [calendarProbe, setCalendarProbe] = useState<{ scope: string; visible: boolean } | null>(null)
+  useEffect(() => {
+    if (!calendarProbeScope) return
+
+    const controller = new AbortController()
+    void api.getCalendarSubscription(controller.signal, cohortId).then((result) => {
+      if (controller.signal.aborted) return
+
+      const visible = Boolean(result.data && (result.data.paused || result.data.available))
+      setCalendarProbe({ scope: calendarProbeScope, visible })
+    }).catch(() => {
+      if (!controller.signal.aborted) setCalendarProbe({ scope: calendarProbeScope, visible: false })
+    })
+    return () => controller.abort()
+  }, [calendarProbeScope, cohortId])
+  const calendarVisible = calendarEnabled || Boolean(calendarProbeScope && calendarProbe?.scope === calendarProbeScope && calendarProbe.visible)
   const canEditQuietWindow = Boolean(schoolSlug && (user?.is_admin || user?.role === 'instructor'))
   // The server says when this viewer may read the cohort's hint helper conversations (the switch is server-only).
   const hintHelperEnabled = cohort?.study_helper_conversations_available === true
@@ -92,7 +116,7 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
       (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
       (tab.id !== 'hint-helper' || hintHelperEnabled) &&
-      (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled || calendarEnabled) &&
+      (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled || calendarVisible) &&
       (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled || showCohortEmailHistory || retryCohortEmailHistory),
   )
   const requestedTab = searchParams.get('tab')

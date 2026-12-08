@@ -1627,6 +1627,29 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal 2, response.parsed_body.fetch("paused_calendar_links")
   end
 
+  test "the paused link count and lookup only cover this school's active links" do
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    learner_link = issue
+    other_school_link
+    CalendarSubscription.create!(school: @school, user: @admin, token_digest: Digest::SHA256.hexdigest("y"), revoked_at: 1.day.ago)
+    @settings.update!(features: { "calendar_subscriptions" => false })
+
+    get "/api/v1/feature_settings", headers: auth(user: @admin)
+    assert_response :ok
+    assert_equal 1, response.parsed_body.fetch("paused_calendar_links")
+
+    context = SchoolContext.resolve(user: @admin, selector: @school.slug)
+    assert_equal [ CalendarSubscription.active.find_by!(school_id: @school.id).id ],
+      CalendarSubscription.active_for_school(context: context).pluck(:id)
+    assert_empty CalendarSubscription.active_for_school(context: nil)
+
+    turn_calendars_on(choice: nil)
+    assert_response :conflict
+    assert_equal 1, response.parsed_body.fetch("paused_calendar_links")
+    feed(learner_link.fetch("url"))
+    assert_denial
+  end
+
   test "turning calendars back on and restoring paused links brings old links back" do
     ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
     learner_link = issue

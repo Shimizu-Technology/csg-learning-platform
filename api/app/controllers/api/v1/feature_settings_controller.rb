@@ -181,14 +181,14 @@ module Api
       def resolve_paused_calendar_links!(features, before:, context:)
         return unless context && features["calendar_subscriptions"] == true && before[:features]["calendar_subscriptions"] != true
 
-        paused = CalendarSubscription.active.where(school_id: context.school_id).count
+        paused = CalendarSubscription.active_for_school(context: context).count
         return if paused.zero?
 
         choice = params[:paused_calendar_links]
         raise PausedCalendarLinksChoiceRequired.new(paused) unless PAUSED_CALENDAR_LINK_CHOICES.include?(choice)
         return if choice == "restore"
 
-        revoked = CalendarSubscription.revoke_paused_for_school!(context.school_id)
+        revoked = CalendarSubscription.revoke_paused_for_school!(context: context)
         return if revoked.zero?
 
         SchoolAuditLedger.record!(school_id: context.school_id, action: "calendar_subscriptions.paused_links_revoked",
@@ -200,7 +200,7 @@ module Api
         context = current_school_context
         return data if cohort || !context || data.dig(:features, "calendar_subscriptions") == true
 
-        paused = CalendarSubscription.active.where(school_id: context.school_id).count
+        paused = CalendarSubscription.active_for_school(context: context).count
         paused.zero? ? data : data.merge(paused_calendar_links: paused)
       end
 

@@ -135,6 +135,8 @@ describe('CalendarSubscriptionCard', () => {
     expect(host.textContent).toContain('Paused')
     expect(host.textContent).toContain('Private calendars are paused for Harbor Academy')
     expect(host.textContent).toContain('may start working again')
+    expect(host.textContent).toContain('This calendar link is paused. You can revoke it so it stays off.')
+    expect(host.textContent).not.toContain('Subscribe in an external calendar app')
     expect(findButton('Subscribe')).toBeUndefined()
     expect(findButton('Replace link')).toBeUndefined()
     expect(host.querySelector('input[readonly]')).toBeNull()
@@ -159,6 +161,52 @@ describe('CalendarSubscriptionCard', () => {
     expect(host.textContent).not.toContain('Paused')
     expect(findButton('Revoke link')).toBeUndefined()
     expect(findButton('Subscribe')).toBeUndefined()
+  })
+
+  it('trusts a live server status over a stale switched-off session flag', async () => {
+    mockAuth.schoolFeatures = { calendar_subscriptions: false }
+    mockApi.getCalendarSubscription.mockResolvedValue({
+      data: { available: true, active: true, generation: 'live-gen' },
+      error: null,
+      status: 200,
+    })
+
+    await act(async () => root.render(<CalendarSubscriptionCard />))
+    await flush()
+
+    expect(host.textContent).toContain('Private calendar')
+    expect(host.textContent).toContain('Active')
+    expect(host.textContent).toContain('Subscribe in an external calendar app')
+    expect(findButton('Replace link')).toBeTruthy()
+    expect(findButton('Revoke link')).toBeTruthy()
+  })
+
+  it('keeps the conflict message visible when a refreshed paused link is no longer paused', async () => {
+    mockAuth.schoolFeatures = {}
+    mockApi.getCalendarSubscription
+      .mockResolvedValueOnce({
+        data: { available: false, active: true, paused: true, generation: 'paused-gen' },
+        error: null,
+        status: 200,
+      })
+      .mockResolvedValueOnce({
+        data: { available: false, active: false, generation: null },
+        error: null,
+        status: 200,
+      })
+    mockApi.revokeCalendarSubscription.mockResolvedValue({ data: null, error: 'Conflict', status: 409 })
+
+    await act(async () => root.render(<CalendarSubscriptionCard />))
+    await flush()
+    await act(async () => {
+      findButton('Revoke link')!.click()
+    })
+    await flush()
+
+    expect(mockApi.getCalendarSubscription).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('Your calendar link changed in another session.')
+    expect(host.textContent).not.toContain('Paused')
+    expect(findButton('Revoke link')).toBeUndefined()
   })
 
   it('shows a paused teaching link to staff with only Revoke', async () => {
