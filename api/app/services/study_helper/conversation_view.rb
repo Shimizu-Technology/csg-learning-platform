@@ -25,7 +25,7 @@ module StudyHelper
     # query each, so the page costs the same whatever its length.
     def list_rows(threads)
       ids = threads.map(&:id)
-      kinds = StudyHelperFlag.where(thread_id: ids).distinct.pluck(:thread_id, :kind).group_by(&:first)
+      kinds = StudyHelperFlag.live.where(thread_id: ids).distinct.pluck(:thread_id, :kind).group_by(&:first)
       counts = StudyHelperMessage.where(thread_id: ids).group(:thread_id).count
       threads.map do |thread|
         found = kinds.fetch(thread.id, []).map(&:last)
@@ -48,7 +48,7 @@ module StudyHelper
     # flag, where Leon's alert is.
     def staff_json(thread, now: Time.current)
       messages = thread.messages.includes(:turn).to_a
-      flags = thread.flags.order(:id).to_a
+      flags = thread.flags.live(now).order(:id).to_a
       {
         id: thread.id,
         cohort: { id: thread.cohort_id, name: thread.cohort.name },

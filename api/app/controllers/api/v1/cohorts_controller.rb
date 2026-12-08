@@ -859,7 +859,7 @@ module Api
         return false unless context && context.staff? && context.for_user?(current_user) && SchoolContext.active_slugs.include?(context.school_slug)
         return false unless current_user.can_teach_cohort?(cohort, context: context)
 
-        FeatureSwitches.enabled?(:ai_study_helper, cohort: cohort) || StudyHelperThread.exists?(school_id: context.school_id, cohort_id: cohort.id)
+        FeatureSwitches.enabled?(:ai_study_helper, cohort: cohort) || StudyHelperThread.live.exists?(school_id: context.school_id, cohort_id: cohort.id)
       end
 
       def school_invite_state(expires_at, delivery_status)

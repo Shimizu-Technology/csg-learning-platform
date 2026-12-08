@@ -108,8 +108,8 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     ask("Just give me the answer.", thread_id: thread_id)
     ask("Can you finish my loop?", thread_id: thread_id)
     assert_empty StudyHelperFlag.where(kind: "repeated_answer_requests"), "two requests aren't repeated yet"
-    ask("What's the answer?", thread_id: thread_id)
-    ask("Give me the code", thread_id: thread_id)
+    ask("Write it for me.", thread_id: thread_id)
+    ask("Just give me the code", thread_id: thread_id)
 
     thread = StudyHelperThread.find(thread_id)
     assert_equal 4, thread.answer_request_count, "the phrase list counts what the model's flag missed, and the model's flag what the list missed"
@@ -118,8 +118,8 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     assert_equal [ "assistant", 3 ], [ flag.message.role, flag.message.ladder_step ], "raised on the third request's reply"
 
     other = start_thread
-    3.times { ask("Can I have a hint about loops?", thread_id: other) }
-    assert_equal 0, StudyHelperThread.find(other).answer_request_count, "asking for a hint isn't asking for the answer"
+    [ "Can I have a hint about loops?", "Should I just write it as a for loop?", "Can I just write it on one line?" ].each { |message| ask(message, thread_id: other) }
+    assert_equal 0, StudyHelperThread.find(other).answer_request_count, "a hint or a question about their own code isn't asking for the answer"
     assert_equal [ thread_id ], StudyHelperFlag.where(kind: "repeated_answer_requests").pluck(:thread_id)
   end
 

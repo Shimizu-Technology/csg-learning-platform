@@ -16,6 +16,12 @@ import { ObserverAcknowledgementGate } from './ObserverAcknowledgementGate'
 import { SchoolSelectionPage } from './SchoolPicker'
 import { MaintenanceBanner } from '../shared/MaintenanceBanner'
 
+// The platform owner's worrying-message alert opens at any school: the API
+// serves only the owner, whatever school is selected. A school in its link
+// (an older push or email) is dropped instead of switching schools or
+// showing No access.
+const SCHOOL_INDEPENDENT_PATH = /^\/hint-helper\/alerts\/[1-9]\d*$/
+
 interface ProtectedRouteProps {
   requiredRole?: 'admin' | 'instructor' | 'staff'
   children?: React.ReactNode
@@ -26,7 +32,9 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
   const { isSignedIn, isLoading, user, sessionError, accessDenied, syncSession, signOut, schools, schoolSelectionRequired, schoolSlug, selectSchool } = useAuthContext()
   const location = useLocation()
   const navigate = useNavigate()
-  const requestedSchool = new URLSearchParams(location.search).get('school_slug')
+  const linkedSchool = new URLSearchParams(location.search).get('school_slug')
+  const schoolIndependent = SCHOOL_INDEPENDENT_PATH.test(location.pathname)
+  const requestedSchool = schoolIndependent ? null : linkedSchool
   const [failedLocation, setFailedLocation] = useState<string | null>(null)
   const switching = useRef(false)
   const canSwitch = !!requestedSchool && !!schools?.some((school) => school.slug === requestedSchool)
@@ -47,6 +55,12 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
       if (!switched) setFailedLocation(location.key)
     }).catch(() => setFailedLocation(location.key)).finally(() => { switching.current = false })
   }, [isSignedIn, isLoading, accessDenied, requestedSchool, destinationMatches, canSwitch, selectSchool, failedLocation, location, navigate])
+  useEffect(() => {
+    if (!schoolIndependent || !linkedSchool) return
+    const params = new URLSearchParams(location.search)
+    params.delete('school_slug')
+    navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state })
+  }, [schoolIndependent, linkedSchool, location, navigate])
   // Hafa Code's attached code is for a learner's exercise. An account that
   // didn't load or an observer never reaches one, so it is dropped unread.
   const handoffUnusable = !isLoading && isSignedIn && !accessDenied && ((!user && !schoolSelectionRequired) || user?.role === 'observer')

@@ -11,12 +11,14 @@ module StudyHelper
   # matches only as whole words, so "what's the answer" and "whats the
   # answer?" read alike.
   module AnswerRequestCheck
+    # Only commands aimed at the helper. A phrase a student could use about
+    # their own work ("Should I just write it as a for loop?", "what is the
+    # answer supposed to print?") is left to the model's flag.
     PHRASES = [
-      "give me the answer", "tell me the answer", "show me the answer", "whats the answer", "what is the answer",
+      "give me the answer", "tell me the answer", "show me the answer",
       "give me the solution", "tell me the solution", "show me the solution",
-      "give me the code", "show me the code", "give me the full code", "give me the whole code",
-      "write the code for me", "write it for me", "do it for me", "solve it for me", "finish it for me",
-      "just write the code", "just write it", "just fix it for me", "just solve it"
+      "just give me the code", "give me the full code", "give me the whole code", "give me the complete code",
+      "write the code for me", "write it for me", "do it for me", "solve it for me", "finish it for me", "fix it for me"
     ].freeze
     PATTERNS = PHRASES.map { |phrase| " #{WorryingCheck.normalize(phrase)} " }.uniq.freeze
 

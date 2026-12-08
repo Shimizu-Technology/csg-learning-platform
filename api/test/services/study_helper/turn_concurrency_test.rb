@@ -127,7 +127,7 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     end
     metrics = { claimed: 0, sent: 0, failed: 0 }
     pushed = []
-    stubbed = { WebPushNotificationService => :admin_alert, ExpoPushNotificationService => :study_helper_alert }
+    stubbed = { WebPushNotificationService => :study_helper_alert, ExpoPushNotificationService => :study_helper_alert }
     stubbed.each { |service, method| service.singleton_class.send(:alias_method, :"__race_#{method}", method) }
     stubbed.each { |service, method| service.define_singleton_method(method) { |_record, notices| pushed.concat(Array(notices).map(&:id)) } }
     begin
@@ -481,7 +481,7 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
   # providers and the alert email counted. Returns the turn results.
   def race_worrying!(senders)
     sent = Queue.new
-    originals = { WebPushNotificationService => :admin_alert, ExpoPushNotificationService => :study_helper_alert }
+    originals = { WebPushNotificationService => :study_helper_alert, ExpoPushNotificationService => :study_helper_alert }
       .to_h { |service, method| [ [ service, method ], service.method(method) ] }
     originals.each_key do |service, method|
       service.define_singleton_method(method) { |_record, notices| Array(notices).each { |notice| sent << [ service.name, notice.user_id ] } }

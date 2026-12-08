@@ -4,7 +4,7 @@ import { useParams } from 'react-router-dom'
 import { EmptyState } from '../../../components/shared/EmptyState'
 import { LoadError } from '../../../components/shared/LoadError'
 import { LoadingSpinner } from '../../../components/shared/LoadingSpinner'
-import { RecordHeader } from '../../../components/shared/RecordHeader'
+import { RecordBackLink, RecordHeader } from '../../../components/shared/RecordHeader'
 import { RecordLink } from '../../../components/shared/RecordLink'
 import { Badge } from '../../../components/ui/Badge'
 import { Button } from '../../../components/ui/Button'
@@ -59,6 +59,7 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
   const [error, setError] = useState<{ message: string; missing: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const { load } = source
+  const copy = useCopyTranscript(source.transcript)
 
   useEffect(() => {
     let cancelled = false
@@ -79,11 +80,19 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
   if (error?.missing) {
     return (
       <div className="app-page space-y-6">
+        <RecordBackLink back={back} />
         <EmptyState icon={MessagesSquare} title="Conversation unavailable" description="It may have expired, or it isn't one you can read." headingLevel={1} />
       </div>
     )
   }
-  if (error) return <div className="app-page"><LoadError error={error.message} retry={() => setAttempt((value) => value + 1)} /></div>
+  if (error) {
+    return (
+      <div className="app-page space-y-6">
+        <RecordBackLink back={back} />
+        <LoadError error={error.message} retry={() => setAttempt((value) => value + 1)} />
+      </div>
+    )
+  }
   if (!conversation) return <LoadingSpinner message="Loading conversation…" />
 
   const worrying = conversation.flags.filter((flag) => flag.kind === 'worrying' && flag.alert)
@@ -124,8 +133,14 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
             )}
           </>
         }
-        actions={<CopyTranscript transcript={source.transcript} />}
+        actions={
+          <Button variant="secondary" size="sm" onClick={() => void copy.run()} disabled={copy.state === 'copying'}>
+            <ClipboardCopy className="h-4 w-4" aria-hidden="true" />
+            Copy transcript
+          </Button>
+        }
       />
+      <CopyTranscriptStatus copy={copy} />
 
       <section className="app-surface p-4 sm:p-6" aria-label="Conversation details">
         <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
@@ -305,15 +320,13 @@ type CopyState = 'idle' | 'copying' | 'copied' | 'failed'
 
 /**
  * Copy transcript: plain text of what the learner saw, from the server, which
- * logs the copy. The status line keeps its space from the start, so "Copied"
- * never moves the page. When the browser refuses every way to copy, the text
- * opens below the button, selected, to copy by hand.
+ * logs the copy. When the browser refuses every way to copy, the text is kept
+ * to show below the header, selected, to copy by hand.
  */
-function CopyTranscript({ transcript }: { transcript: Source['transcript'] }) {
+function useCopyTranscript(transcript: Source['transcript']) {
   const [state, setState] = useState<CopyState>('idle')
   const [manual, setManual] = useState<string | null>(null)
-
-  const copy = useCallback(async () => {
+  const run = useCallback(async () => {
     setState('copying')
     let loaded: string | null = null
     const result = await copyLoadedText(async () => {
@@ -329,27 +342,31 @@ function CopyTranscript({ transcript }: { transcript: Source['transcript'] }) {
       setState('failed')
     }
   }, [transcript])
+  return { state, manual, run }
+}
 
-  const status = state === 'copied'
-    ? 'Copied. It holds only what the learner saw.'
-    : state === 'failed'
-      ? manual === null ? "The transcript couldn't be loaded. Try again." : 'Copy the text below.'
+/**
+ * The copy's status, on its own full-width line under the header with its
+ * height reserved from the start, so "Copied" never moves the button or
+ * wraps the header's actions (UI-07). The text to copy by hand opens below it.
+ */
+function CopyTranscriptStatus({ copy }: { copy: ReturnType<typeof useCopyTranscript> }) {
+  const status = copy.state === 'copied'
+    ? 'Transcript copied. It holds only what the learner saw.'
+    : copy.state === 'failed'
+      ? copy.manual === null ? "The transcript couldn't be loaded. Try again." : 'Copy the transcript below.'
       : ''
   return (
-    <div className="flex w-full flex-col items-stretch gap-1 sm:w-auto sm:items-end">
-      <Button variant="secondary" onClick={() => void copy()} disabled={state === 'copying'}>
-        <ClipboardCopy className="h-4 w-4" aria-hidden="true" />
-        Copy transcript
-      </Button>
-      <p role="status" className="min-h-5 text-xs text-ink-muted sm:text-right">{status}</p>
-      {manual !== null && (
+    <div className="-mt-4 space-y-2">
+      <p role="status" className="min-h-5 text-sm text-ink-muted" data-transcript-status="">{status}</p>
+      {copy.manual !== null && (
         <textarea
           readOnly
           aria-label="Transcript"
-          value={manual}
+          value={copy.manual}
           rows={8}
           onFocus={(event) => event.currentTarget.select()}
-          className="w-full rounded-xl border border-line bg-surface-raised p-3 font-mono text-xs text-ink sm:w-96"
+          className="w-full rounded-xl border border-line bg-surface-raised p-3 font-mono text-xs text-ink"
         />
       )}
     </div>

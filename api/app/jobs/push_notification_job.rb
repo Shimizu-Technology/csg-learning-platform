@@ -145,7 +145,7 @@ class PushNotificationJob < ApplicationJob
       return unless copy
 
       exempt = [ owner.id ]
-      deliver_claimed_push(WebPushNotificationService, :admin_alert, :web_push_attempted_notification_ids, notifiable, notifications,
+      deliver_claimed_push(WebPushNotificationService, :study_helper_alert, :web_push_attempted_notification_ids, notifiable, notifications,
         exempt_user_ids: exempt, copy: copy)
       deliver_claimed_push(ExpoPushNotificationService, :study_helper_alert, :expo_push_attempted_notification_ids, notifiable, notifications,
         exempt_user_ids: exempt, copy: copy)

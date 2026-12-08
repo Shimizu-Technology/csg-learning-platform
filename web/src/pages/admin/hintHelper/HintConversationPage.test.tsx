@@ -114,21 +114,24 @@ it('keeps a blocked reply collapsed and marked, and opens it in place below its 
   expect(host.textContent).not.toContain('BLOCKED total = sum(items)')
 })
 
-it('copies the exact transcript the server gives, with its status line reserved from the start', async () => {
+it('copies the exact transcript the server gives, with its status line reserved below the header from the start', async () => {
   mocks.conversation.mockResolvedValue({ data: { conversation }, error: null, status: 200 })
   mocks.transcript.mockResolvedValue({ data: { transcript: TRANSCRIPT }, error: null, status: 200 })
   const writeText = vi.fn(async () => {})
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   await render()
 
-  const status = host.querySelector('[role="status"]')!
+  const status = host.querySelector('[data-transcript-status]')!
   expect(status.textContent).toBe('')
   expect(status.className).toContain('min-h-5')
+  expect(status.closest('[data-record-header]')).toBeNull()
+  expect(button('Copy transcript')!.closest('[data-record-header]')).not.toBeNull()
+  expect(button('Copy transcript')!.getAttribute('class')).toBe(host.querySelector('[data-copy-link]')?.getAttribute('class'))
   await act(async () => button('Copy transcript')!.click())
   expect(mocks.transcript).toHaveBeenCalledWith(41)
   expect(writeText).toHaveBeenCalledWith(TRANSCRIPT)
-  expect(host.querySelector('[role="status"]')).toBe(status)
-  expect(status.textContent).toBe('Copied. It holds only what the learner saw.')
+  expect(host.querySelector('[data-transcript-status]')).toBe(status)
+  expect(status.textContent).toBe('Transcript copied. It holds only what the learner saw.')
   expect(TRANSCRIPT).not.toContain('BLOCKED')
 })
 
@@ -139,7 +142,7 @@ it('opens the text to copy by hand when the browser refuses every way to copy', 
   Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn(() => false) })
   await render()
   await act(async () => button('Copy transcript')!.click())
-  expect(host.querySelector('[role="status"]')?.textContent).toBe('Copy the text below.')
+  expect(host.querySelector('[data-transcript-status]')?.textContent).toBe('Copy the transcript below.')
   expect(host.querySelector('textarea')?.value).toBe(TRANSCRIPT)
   Reflect.deleteProperty(document, 'execCommand')
 })
@@ -156,4 +159,12 @@ it('reads the alert route through the flag, read only, and says so when the conv
   mocks.alertConversation.mockResolvedValue({ data: null, error: 'Not found', status: 404 })
   await render('/hint-helper/alerts/7')
   expect(host.textContent).toContain('Conversation unavailable')
+  expect(host.querySelector('[data-back-link]')?.textContent).toContain('Notifications')
+})
+
+it('keeps a way back when the conversation fails to load', async () => {
+  mocks.conversation.mockResolvedValue({ data: null, error: 'Server error', status: 500 })
+  await render()
+  expect(host.textContent).toContain('Could not load this view.')
+  expect(host.querySelector('[data-back-link]')?.textContent).toContain('Cohorts')
 })

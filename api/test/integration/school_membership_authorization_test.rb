@@ -1537,6 +1537,34 @@ class SchoolMembershipAuthorizationTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "only the platform owner hands off to a worrying-message alert, at any school, and only that exact path" do
+    alert = "/hint-helper/alerts/12"
+    with_fake_handoff do
+      # The owner belongs only to another school: no CSG membership at all.
+      @actualize.school_memberships.create!(user: @owner, role: :admin, state: :active)
+      post "/api/v1/web_handoffs", params: { destination: alert }, headers: auth(@owner, "actualize"), as: :json
+      assert_response :ok
+      assert_equal "#{FrontendUrlResolver.resolve.delete_suffix('/')}#{alert}", body["url"]
+
+      # Two schools, so not an unambiguous CSG context: still the owner's.
+      @csg.school_memberships.create!(user: @owner, role: :admin, state: :active)
+      %w[csg actualize].each do |school|
+        post "/api/v1/web_handoffs", params: { destination: alert }, headers: auth(@owner, school), as: :json
+        assert_response :ok, school
+      end
+
+      [ "#{alert}?school_slug=csg", "#{alert}#top", "/hint-helper/alerts/0", "/hint-helper/alerts", "/hint-helper/conversations/12" ].each do |path|
+        post "/api/v1/web_handoffs", params: { destination: path }, headers: auth(@owner, "csg"), as: :json
+        assert_response :unprocessable_entity, path
+      end
+
+      [ [ @admin, "csg" ], [ @foreign, "actualize" ], [ @peer, "csg" ] ].each do |user, school|
+        post "/api/v1/web_handoffs", params: { destination: alert }, headers: auth(user, school), as: :json
+        assert_response :forbidden, "#{user.email} at #{school}"
+      end
+    end
+  end
+
   test "unreviewed authenticated action fails closed during activation" do
     # Every routed controller may be migrated, so un-review one for this check.
     Api::V1::DashboardController.school_access = :unmigrated

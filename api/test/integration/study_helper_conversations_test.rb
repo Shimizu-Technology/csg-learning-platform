@@ -29,8 +29,10 @@ class StudyHelperConversationsTest < ActionDispatch::IntegrationTest
   setup do
     @original_env = ENV.to_h.slice(*ENV_KEYS)
     CsgSchoolBootstrap.new(apply: true).run unless School.csg
-    @school = School.create!(slug: "sh-conv-#{SecureRandom.hex(3)}", name: "Conversation School", time_zone: "Pacific/Guam")
-    @other_school = School.create!(slug: "sh-conv-b-#{SecureRandom.hex(3)}", name: "Conversation School B", time_zone: "Pacific/Guam")
+    # The CSG school's configured zone; the transcript's expected times are in it (ChST).
+    zone = School.csg.time_zone
+    @school = School.create!(slug: "sh-conv-#{SecureRandom.hex(3)}", name: "Conversation School", time_zone: zone)
+    @other_school = School.create!(slug: "sh-conv-b-#{SecureRandom.hex(3)}", name: "Conversation School B", time_zone: zone)
     ENV["ACTIVE_SCHOOL_SLUGS"] = "#{@school.slug},#{@other_school.slug}"
 
     @curriculum = Curriculum.create!(name: "Synthetic Python Lab", school_id: @school.id)
@@ -292,6 +294,67 @@ class StudyHelperConversationsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a conversation past its metadata expiry reads as gone everywhere, before the purge, and nothing is logged" do
+    @thread.update_columns(metadata_expires_at: 1.minute.ago)
+    show(@admin, @thread)
+    assert_response :not_found
+    transcript(@admin, @thread)
+    assert_response :not_found
+    alert_show(@owner, @worrying)
+    assert_response :not_found
+    alert_transcript(@owner, @worrying)
+    assert_response :not_found
+    as_user(@learner) { get "/api/v1/study_helper/threads/#{@thread.id}", headers: @headers }
+    assert_response :not_found
+    list(@admin)
+    assert_equal [ @staff_only.id, @classmates.id ], response.parsed_body["conversations"].map { |row| row["id"] }
+    assert_equal 0, response.parsed_body.dig("filter_counts", "worrying")
+    list(@admin, flag: "worrying")
+    assert_empty response.parsed_body["conversations"]
+    assert_empty reads
+
+    # An expired flag no longer opens its live thread through the alert route, or counts.
+    @thread.update_columns(metadata_expires_at: 1.year.from_now)
+    @worrying.update_columns(metadata_expires_at: 1.minute.ago)
+    alert_show(@owner, @worrying)
+    assert_response :not_found
+    list(@admin, flag: "worrying")
+    assert_empty response.parsed_body["conversations"]
+    show(@admin, @thread)
+    assert_equal %w[blocked_reply blocked_reply], response.parsed_body.dig("conversation", "flags").map { |flag| flag["kind"] }
+
+    StudyHelperThread.where(cohort_id: @cohort.id).update_all(metadata_expires_at: 1.minute.ago)
+    as_user(@admin) { get "/api/v1/cohorts/#{@cohort.id}", headers: @headers }
+    refute response.parsed_body["cohort"].key?("study_helper_conversations_available"), "only expired conversations left"
+  end
+
+  test "in maintenance, opening a conversation or copying its transcript is refused, since its log can't be written" do
+    # Signed in before maintenance, so authentication isn't what refuses them.
+    list(@admin)
+    as_user(@owner, school: @other_school) { get "/api/v1/notifications", headers: @headers }
+    assert_response :success
+    MaintenanceMode.reset_cache!
+    MaintenanceMode.enable!(reason: "test", updated_by: "test")
+    list(@admin)
+    assert_response :success, "the list writes nothing and stays readable"
+    show(@admin, @thread)
+    assert_response :service_unavailable
+    transcript(@admin, @thread)
+    assert_response :service_unavailable
+    assert_no_staff_only!(response.body)
+    refute_includes response.body, "My loop prints 0"
+    assert_empty reads
+
+    # The platform owner is exempt from maintenance and may write, so the
+    # owner's read goes ahead and is logged like any other.
+    alert_show(@owner, @worrying)
+    assert_response :success
+    assert_equal [ [ @owner.id, "alert_link" ] ], reads.map { |event| [ event.actor_user_id, event.payload_meta["access_path"] ] }
+  ensure
+    MaintenanceMode.disable!(updated_by: "test")
+    MaintenanceMode.reset_cache!
+  end
+
   # The list.
 
   test "the list shows learner, exercise, dates, message count, highest step and flags, newest first" do
@@ -328,6 +391,12 @@ class StudyHelperConversationsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     list(@admin, page: 0)
     assert_response :unprocessable_entity
+    list(@admin, page: 10_001)
+    assert_response :unprocessable_entity
+    assert_equal "invalid_page", response.parsed_body["code"]
+    list(@admin, page: 10_000)
+    assert_response :success
+    assert_empty response.parsed_body["conversations"]
   end
 
   test "the list is paginated, and a page costs the same number of queries whatever its length" do

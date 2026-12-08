@@ -40,7 +40,8 @@ test.afterEach(async ({ page }) => {
  * 44px on either side. On a phone that is every control. At 1280 the shared
  * record header and the strip's scroll arrows keep the app's desktop pointer
  * size (lg:min-h-9; AGENTS.md sets 44px for mobile), so they are recorded as
- * shared and not failed; this ticket's own controls must still be 44px.
+ * shared and not failed (Copy transcript sits there beside Copy link, the
+ * same size); this ticket's own controls must still be 44px.
  */
 async function measure(page: Page, view: string, project: string) {
   await page.evaluate(() => document.fonts.ready)
@@ -56,7 +57,7 @@ async function measure(page: Page, view: string, project: string) {
       .map((element) => {
         const box = element.getBoundingClientRect()
         const label = (element.getAttribute('aria-label') || element.textContent || '').trim().slice(0, 50)
-        const shared = desktop && label !== 'Copy transcript' && (Boolean(element.closest('[data-record-header]')) || label.startsWith('Scroll ') ||
+        const shared = desktop && (Boolean(element.closest('[data-record-header]')) || label.startsWith('Scroll ') ||
           Boolean(element.closest('nav[aria-label="Cohort sections"]')))
         return { label, width: Math.round(box.width), height: Math.round(box.height), shared }
       })
@@ -147,7 +148,7 @@ async function conversationChecks(page: Page, project: string, prefix: string) {
   const transcript = page.waitForResponse((response) => /\/transcript$/.test(new URL(response.url()).pathname))
   await copy.click()
   const served = (await (await transcript).json()).transcript as string
-  const status = page.getByRole('status').filter({ hasText: /Copied|Copy the text below/ })
+  const status = page.getByRole('status').filter({ hasText: /Transcript copied|Copy the transcript below/ })
   await expect(status).toBeVisible()
   const copyAfter = { box: await copy.boundingBox(), scroll: await page.evaluate(() => window.scrollY) }
   expect(copyAfter.box, '"Copied" never moves the button').toEqual(copyBefore.box)
@@ -157,7 +158,7 @@ async function conversationChecks(page: Page, project: string, prefix: string) {
   expect(served).not.toContain('{"reply": "Check the')
   expect(served).not.toContain('Still stuck on the total.')
   expect(served).toContain('My function prints 0 instead of 12.')
-  const copied = (await status.textContent())?.startsWith('Copied')
+  const copied = (await status.textContent())?.startsWith('Transcript copied')
   if (copied && project.startsWith('chromium')) {
     expect(await page.evaluate(() => navigator.clipboard.readText()), 'the clipboard holds exactly the transcript').toBe(served)
   } else if (!copied) {

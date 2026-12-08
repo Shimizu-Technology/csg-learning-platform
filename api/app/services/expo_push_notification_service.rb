@@ -146,11 +146,12 @@ class ExpoPushNotificationService
   end
 
   # A worrying hint helper message for the platform owner. The app has no
-  # screen for the learner's Support view, so the web path itself goes as the
-  # destination path: the app hands it to the browser (its link fallback)
-  # instead of opening Updates. The path carries the learner's school
-  # (school_slug), but the payload doesn't: the owner may have no membership
-  # there, and the app drops a tap for a school it can't switch to.
+  # screen for the conversation, so the web path itself goes as the
+  # destination path: the app hands it to the browser ("Open on the web")
+  # instead of opening Updates. The path is the owner's alert route, which
+  # works at any school, and the payload carries no school_slug: the owner
+  # may have no membership there, and the app drops a tap for a school it
+  # can't switch to.
   def self.study_helper_alert(_record, notifications)
     new.deliver_notifications(notifications, school_slug: false) do |notification|
       { title: notification.title, body: notification.body.to_s,

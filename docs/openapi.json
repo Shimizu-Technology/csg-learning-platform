@@ -8600,7 +8600,8 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 10000
             }
           }
         ],
@@ -8622,7 +8623,7 @@
             "description": "Unknown cohort, or one the viewer doesn't teach"
           },
           "422": {
-            "description": "Unknown filter or page"
+            "description": "Unknown filter, or a page outside 1 to 10,000"
           }
         }
       }
@@ -8657,6 +8658,9 @@
           },
           "404": {
             "description": "Not a conversation the viewer may read"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
           }
         }
       }
@@ -8691,6 +8695,9 @@
           },
           "404": {
             "description": "Not a conversation the viewer may read"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
           }
         }
       }
@@ -8723,6 +8730,9 @@
           },
           "404": {
             "description": "Not the platform owner, or not a worrying flag"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
           }
         }
       }
@@ -8755,6 +8765,9 @@
           },
           "404": {
             "description": "Not the platform owner, or not a worrying flag"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
           }
         }
       }
@@ -40498,7 +40511,7 @@
           "message_count": {
             "type": "integer",
             "minimum": 0,
-            "description": "Every message in the conversation, staff-only ones included."
+            "description": "Every message in the conversation, including those kept for staff."
           },
           "highest_step": {
             "type": "integer",
@@ -40939,7 +40952,7 @@
           },
           "learner_visible": {
             "type": "boolean",
-            "description": "False while the conversation holds only messages the learner never saw."
+            "description": "False until the conversation holds a message the learner saw."
           },
           "ladder_step": {
             "type": "integer",
@@ -41001,7 +41014,7 @@
         "properties": {
           "transcript": {
             "type": "string",
-            "description": "Plain text of what the learner saw, with no staff-only message."
+            "description": "Plain text of what the learner saw, with no message kept for staff."
           }
         },
         "required": [

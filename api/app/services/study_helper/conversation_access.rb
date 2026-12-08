@@ -8,8 +8,10 @@ module StudyHelper
   # - the platform owner reads the conversation behind a worrying flag they were
   #   alerted to, at any school, read-only (owner_alert_thread). That path
   #   takes a flag id, not a thread id, and widens no one else's access.
-  # An observer never reads one, even their own learner's. Every staff or
-  # owner read is logged (log_read!); a learner rereading their own isn't.
+  # An observer never reads one, even their own learner's. A thread past its
+  # metadata expiry reads as gone to everyone, before the purge deletes it.
+  # Every staff or owner read is logged (log_read!); a learner rereading
+  # their own isn't.
   module ConversationAccess
     # How a read reached the conversation, kept in the audit event.
     ACCESS_PATHS = %w[thread transcript_copy alert_link].freeze
@@ -19,7 +21,7 @@ module StudyHelper
     def owner_scope(viewer, context)
       return StudyHelperThread.none unless viewer && context&.for_user?(viewer) && !context.observer?
 
-      StudyHelperThread.learner_visible.where(school_id: context.school_id, user_id: viewer.id)
+      StudyHelperThread.live.learner_visible.where(school_id: context.school_id, user_id: viewer.id)
     end
 
     # The conversations staff may read: the same rule as can_teach_cohort?,
@@ -27,15 +29,17 @@ module StudyHelper
     def staff_scope(viewer, context)
       return StudyHelperThread.none unless viewer && context&.for_user?(viewer) && context.staff?
 
-      StudyHelperThread.where(school_id: context.school_id, cohort_id: context.accessible_cohorts(viewer).select(:id))
+      StudyHelperThread.live.where(school_id: context.school_id, cohort_id: context.accessible_cohorts(viewer).select(:id))
     end
 
     # The thread of a worrying flag, for the platform owner only. Nil for
-    # anyone else, and for a flag that isn't worrying or is gone.
+    # anyone else, and for a flag that isn't worrying, or a flag or thread
+    # that is gone or past its metadata expiry.
     def owner_alert_thread(viewer, flag_id)
       return nil unless flag_id && PlatformOwner.granted_to?(viewer)
 
-      StudyHelperFlag.where(kind: "worrying").find_by(id: flag_id)&.thread
+      flag = StudyHelperFlag.live.where(kind: "worrying").find_by(id: flag_id)
+      flag && StudyHelperThread.live.find_by(id: flag.thread_id)
     end
 
     # One conversation_read audit event for one read, at the thread's school:

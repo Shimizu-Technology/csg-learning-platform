@@ -4968,7 +4968,7 @@ api/v1/study_helper/conversations#index:
       guard: "Finds the cohort strictly inside current_school_context.cohorts, then requires can_teach_cohort?; anything else is a 404."
     - lookup: "index: ::StudyHelper::ConversationAccess.staff_scope(current_user, current_school_context).where(cohort_id: cohort.id)"
       guard: "Threads only from the staff scope (the context's school and the viewer's accessible cohorts), narrowed to the cohort already authorized."
-    - lookup: "filter_counts: StudyHelperFlag.where(school_id: current_school_context.school_id, thread_id: readable.select(:id))"
+    - lookup: "filter_counts: StudyHelperFlag.live.where(school_id: current_school_context.school_id, thread_id: readable.select(:id))"
       guard: "Counts flags only at the context's school on threads already in the authorized staff scope for the cohort."
 api/v1/study_helper/conversations#show:
   observer: deny
@@ -5792,7 +5792,7 @@ api/v1/web_handoffs#create:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "SchoolContext role and destination policy; shared frontend handoff is restricted to a sole activated CSG membership"
+  policy: "SchoolContext role and destination policy; shared frontend handoff is restricted to a sole activated CSG membership, except the exact owner-only /hint-helper/alerts/:flag_id path, which requires PlatformOwner.granted_to? at any school"
   tests: ["test/integration/school_membership_authorization_test.rb"]
   routes:
     - "POST /api/v1/web_handoffs(.:format)"

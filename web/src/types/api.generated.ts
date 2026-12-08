@@ -8699,7 +8699,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Unknown filter or page */
+                /** @description Unknown filter, or a page outside 1 to 10,000 */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -8761,6 +8761,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -8816,6 +8823,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -8865,6 +8879,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -8909,6 +8930,13 @@ export interface paths {
                 };
                 /** @description Not the platform owner, or not a worrying flag */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -18956,7 +18984,7 @@ export interface components {
             started_at: string;
             /** Format: date-time */
             last_message_at: string;
-            /** @description Every message in the conversation, staff-only ones included. */
+            /** @description Every message in the conversation, including those kept for staff. */
             message_count: number;
             /** @description The highest hint step reached: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off. */
             highest_step: number;
@@ -19056,7 +19084,7 @@ export interface components {
             started_at: string;
             /** Format: date-time */
             last_message_at: string;
-            /** @description False while the conversation holds only messages the learner never saw. */
+            /** @description False until the conversation holds a message the learner saw. */
             learner_visible: boolean;
             ladder_step: number;
             highest_step: number;
@@ -19068,7 +19096,7 @@ export interface components {
             conversation: components["schemas"]["StudyHelperConversation"];
         };
         StudyHelperTranscriptResponse: {
-            /** @description Plain text of what the learner saw, with no staff-only message. */
+            /** @description Plain text of what the learner saw, with no message kept for staff. */
             transcript: string;
         };
         /** @description A learner's hint ladder on one exercise in a cohort. Steps: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off. */

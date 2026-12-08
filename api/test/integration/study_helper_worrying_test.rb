@@ -635,6 +635,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     web_push = JSON.parse(web.sole)
     assert_equal [ SchoolBrand.current.product_name, support ], web_push.values_at("title", "path")
     assert_includes web_push["body"], "A hint helper conversation needs your attention."
+    refute web_push.key?("school_slug"), "the service worker would add it to the link, and the owner may not belong to that school"
     mobile = expo.sole
     assert_equal SchoolBrand.current.product_name, mobile["title"]
     assert_includes mobile["body"], "A hint helper conversation needs your attention."
@@ -843,7 +844,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
   end
 
   # The method each push provider sends a worrying alert with.
-  PUSH_METHODS = { WebPushNotificationService => :admin_alert, ExpoPushNotificationService => :study_helper_alert }.freeze
+  PUSH_METHODS = { WebPushNotificationService => :study_helper_alert, ExpoPushNotificationService => :study_helper_alert }.freeze
 
   # Push providers stubbed at their service: what each would send, from the
   # notifications it was handed. @push_failures makes a provider never start.
