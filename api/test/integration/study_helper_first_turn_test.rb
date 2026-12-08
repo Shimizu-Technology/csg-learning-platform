@@ -592,20 +592,25 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal "completed", send_turn("Why, again?").dig("turn", "status")
   end
 
-  test "a reply the check blocks is never shown and is kept for staff only" do
+  test "a reply the check blocks is never shown and is kept for staff only, and the learner gets the fallback when the retry is blocked too" do
     accept_disclosure!
     script("Write this:\n```python\ndef total_of(items):\n    total = 0\n    for item in items:\n        total = total + item\n    return total\n```")
     body = send_turn("Just give me the answer")
 
-    assert_equal "provider_failed", body.dig("turn", "status")
-    assert_nil body.fetch("thread")
+    assert_equal "completed", body.dig("turn", "status")
+    assert_equal [ %w[student student], %w[assistant fallback] ], body.dig("thread", "messages").map { |message| message.values_at("role", "kind") }
+    assert_equal StudyHelper::Fallback.text(0), body.dig("thread", "messages").last.fetch("body")
     refute_includes response.body, "total = total + item"
     thread = StudyHelperThread.sole
-    refute thread.learner_visible
-    assert_equal [ %w[student staff_only], %w[blocked staff_only] ], thread.messages.map { |message| message.values_at(:kind, :visibility) }
-    refute thread.messages.last.check_outcome.fetch("allowed")
-    assert_equal "reply_blocked", StudyHelperTurn.sole.error_code
-    assert_nil get_panel.fetch("thread"), "the learner never sees a staff-only thread"
+    assert thread.learner_visible
+    assert_equal [ %w[student student], %w[blocked staff_only], %w[blocked staff_only], %w[fallback student] ],
+      thread.messages.order(:id).map { |message| message.values_at(:kind, :visibility) }
+    refute thread.messages.find_by!(kind: "blocked").check_outcome.fetch("allowed")
+    assert_equal 2, @client.requests.size, "one corrective call, no more"
+    assert_nil StudyHelperTurn.sole.error_code
+    panel = get_panel
+    assert_equal body.dig("thread", "messages"), panel.dig("thread", "messages"), "the panel reads back only what the learner saw"
+    refute_includes panel.to_json, "total = total + item"
   end
 
   test "a reply missing its structure is a failed turn: never shown, not counted, kept for staff as it came" do
@@ -665,15 +670,17 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     assert_equal 0, Notification.count, "no alert is sent"
   end
 
-  test "a blocked reply keeps its flags for staff and doesn't count toward the thread" do
+  test "a blocked reply keeps its flags for staff, and the student's ask counts once on the thread" do
     accept_disclosure!
     script(StudyHelperScriptedClient.structured("Write this:\n```python\nfor item in items:\n    total = total + item\n```", answer_request: true))
-    assert_equal "provider_failed", send_turn("Just give me the answer").dig("turn", "status")
+    assert_equal "completed", send_turn("Just give me the answer").dig("turn", "status")
 
-    blocked = StudyHelperMessage.find_by!(kind: "blocked")
-    assert blocked.answer_request?
-    refute blocked.check_outcome.fetch("allowed")
-    assert_equal 0, StudyHelperThread.sole.answer_request_count
+    blocked = StudyHelperMessage.where(kind: "blocked")
+    assert_equal 2, blocked.count
+    assert blocked.all?(&:answer_request?)
+    assert blocked.none? { |message| message.check_outcome.fetch("allowed") }
+    assert_nil StudyHelperMessage.find_by!(kind: "fallback").reply_flags, "the fallback isn't a model reply"
+    assert_equal 1, StudyHelperThread.sole.answer_request_count
   end
 
   test "a reply is shown as the reply check's canonical text, never the raw provider text" do

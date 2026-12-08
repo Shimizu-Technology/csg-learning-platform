@@ -1,10 +1,11 @@
 module StudyHelper
   class ReplyCheck
-    # The one form of a text that every rule reads, and the text the student
-    # is shown. ReplyCheck passes each input through #text before anything
-    # else looks at it, so no rule ever sees the raw reply, and the server
-    # stores and serves the reply's canonical text (Result#display_text), so
-    # what the check judged is exactly what the student sees:
+    # The one form of a text that every rule reads. ReplyCheck passes each
+    # input through #text before anything else looks at it, so no rule ever
+    # sees the raw reply. The student is shown the same text with its
+    # letters as written (#shown): Håfa stays Håfa, while the rules read
+    # Hafa. That is the only difference, so what the check judged is what
+    # the student sees:
     #
     # 1. HTML entities and Markdown backslash escapes are decoded, again and
     #    again, until nothing changes ("&amp;lt;" is "<"), outside code
@@ -135,19 +136,43 @@ module StudyHelper
       # last pass, so it isn't a fixed point (contrived nesting: hundreds of
       # backslashes or entities inside entities, eight levels deep). keep:
       # for :decoded, says which code spans and blocks stay as shown.
-      def read(value, format: :markdown, keep: nil)
+      # letters: keep letters as written (#lettered) instead of folding them.
+      # An unsettled text still gets the character steps once more, since
+      # its last pass ended on a decode: it never holds a character outside
+      # the kept set (a NUL decoded from "&amp;#0;" nested past PASSES).
+      def read(value, format: :markdown, keep: nil, letters: false)
         text = utf8(value).gsub(/\r\n?/, "\n")
         PASSES.times do
-          changed = pass(text, format, keep)
+          changed = pass(text, format, keep, letters)
           return [ text, true ] if changed == text
 
           text = changed
         end
-        [ text, pass(text, format, keep) == text ]
+        return [ text, true ] if pass(text, format, keep, letters) == text
+
+        [ letters ? lettered(text) : characters(text), false ]
       end
 
-      def pass(text, format, keep = nil)
-        folded = characters(text)
+      # A text for staff to read as it came (a reply without its structure):
+      # valid UTF-8, line breaks as newlines, and no control character but
+      # tab and newline, so it can always be saved. Nothing else changes.
+      def readable(value)
+        utf8(value).gsub(/\r\n?/, "\n").gsub(/[\x00-\x08\x0B-\x1F\x7F-\u009F]/, "")
+      end
+
+      # The reply as the student is shown it: checked (the reply's canonical
+      # text) with each letter as the reply wrote it, accents and other
+      # scripts included. Folding that text's letters, and nothing else, must
+      # give back checked exactly; when it doesn't (a letter written inside
+      # an entity, so the two readings decode differently), the student is
+      # shown checked itself.
+      def shown(value, checked)
+        text, settled = read(value, letters: true)
+        settled && characters(text) == checked ? text : checked
+      end
+
+      def pass(text, format, keep = nil, letters = false)
+        folded = letters ? lettered(text) : characters(text)
         format = Document.fenced?(folded) ? :markdown : :code if format == :auto
         case format
         when :code then folded
@@ -202,6 +227,24 @@ module StudyHelper
 
       def characters(text)
         text.unicode_normalize(:nfkd).gsub(NOT_KEPT, "").gsub(SPACE, " ").gsub(LOOKALIKE, LOOKALIKES).unicode_normalize(:nfc)
+      end
+
+      # #characters, except that a letter that is only itself plus accents
+      # stays as written: its compatibility and canonical forms agree (no
+      # fullwidth, styled or ligature letter), and its base letter isn't a
+      # lookalike, which is shown as the ASCII letter it reads as. Every
+      # other character, an accent left over on a symbol or a digit
+      # included, is folded, and so is every ASCII control character but tab
+      # and newline (deleted, or a space for a vertical tab or form feed).
+      def lettered(text)
+        text.unicode_normalize(:nfc).gsub(/[^\t\n\x20-\x7E]/) { |char| written_letter?(char) ? char : characters(char) }
+      end
+
+      def written_letter?(char)
+        return false unless char.match?(/\A\p{L}\z/)
+
+        decomposed = char.unicode_normalize(:nfd)
+        decomposed == char.unicode_normalize(:nfkd) && !LOOKALIKES.key?(decomposed[0]) && !decomposed.match?(/\p{DI}/)
       end
 
       def entity(match)

@@ -105,6 +105,13 @@ module StudyHelper
       - answer_request: true when the student asks you to write, finish, fix or show the exercise's code or answer, however they put it. Asking for a hint or an explanation isn't one.
     FORMAT
 
+    # Added to the system text for the corrective call, the one retry after
+    # the reply check blocks a reply. The blocked reply isn't sent back.
+    CORRECTIVE = <<~CORRECTIVE.freeze
+      Corrective reply
+      The server checks every reply before the student sees it, and it blocked your last reply to this message, so the student never saw it. Write a new reply to the same message. Give a hint in words, without code from the exercise: no code block, no example, and no quoted or rewritten code. Keep every rule above, and answer in the same reply format.
+    CORRECTIVE
+
     module_function
 
     def exchanges_text
@@ -124,14 +131,20 @@ module StudyHelper
       [ guide, RULES, exchanges_text, REPLY_FORMAT ].map(&:strip).join("\n\n")
     end
 
+    # The corrective call's system text: the first call's, then CORRECTIVE.
+    def corrective_system(system_text)
+      [ system_text, CORRECTIVE.strip ].join("\n\n")
+    end
+
     # The version of a system text: REVISION and the start of its digest.
     def version_of(system_text)
       "#{REVISION}.#{Digest::SHA256.hexdigest(system_text)[0, 12]}"
     end
 
     # Where the guide goes when the version is taken: everything but the
-    # guide, which carries its own version.
+    # guide, which carries its own version. The corrective call's system text
+    # covers the first call's, so its version covers both.
     GUIDE_SLOT = "\u0000guide\u0000".freeze
-    VERSION = version_of(system_for(GUIDE_SLOT)).freeze
+    VERSION = version_of(corrective_system(system_for(GUIDE_SLOT))).freeze
   end
 end

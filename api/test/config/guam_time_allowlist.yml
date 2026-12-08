@@ -279,6 +279,10 @@ api/test/integration/student_workspace_test.rb:
   count: 1
   signature: 1fec986e9064516759b6707329ef299713e4a5516583dd059203219965a2beb1
   reason: Test fixture for the deployment clock or school-zone behavior.
+api/test/integration/study_helper_reply_check_turn_test.rb:
+  count: 1
+  signature: db23822ffcf41b3ab98bac34ce70c500f50f82074b7cea0523adf25d939d3c31
+  reason: Test fixture for a school-local time zone; the school record needs a valid IANA identifier.
 api/test/integration/weekly_plans_test.rb:
   count: 4
   signature: 416ac81b70ec0377cdbfb9c31b072c584af26183392a9457a9c4d02d8297fa20
@@ -403,6 +407,10 @@ api/test/services/storage_grant_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/services/study_helper/protected_text_test.rb:
+  count: 1
+  signature: 928dac64de1a0f2eb9651bb90ec46dfec151a160e2cdc6c2f17e4e048da495da
+  reason: Test fixture for a school-local time zone; the school record needs a valid IANA identifier.
 api/test/services/weekly_plan_projection_test.rb:
   count: 3
   signature: fd105ba51eba09214c6972119cf0c953fa68d435301d22e50f9adb20a6932ef8

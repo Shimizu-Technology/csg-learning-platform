@@ -96,11 +96,12 @@ class StudyHelper::PromptTest < ActiveSupport::TestCase
   test "the prompt carries its own version, and changing it changes the running version set" do
     assert_equal PROMPT::VERSION, StudyHelper::VersionSet::PROMPT_VERSION
     assert_equal PROMPT::VERSION, StudyHelper::VersionSet.current.fetch("prompt_version")
-    assert_equal PROMPT.version_of(PROMPT.system_for(PROMPT::GUIDE_SLOT)), PROMPT::VERSION, "the version is taken from the text as it is"
+    full = PROMPT.corrective_system(PROMPT.system_for(PROMPT::GUIDE_SLOT))
+    assert_equal PROMPT.version_of(full), PROMPT::VERSION, "the version is taken from the text as it is, corrective instructions included"
     assert_match(/\A#{PROMPT::REVISION}\.[0-9a-f]{12}\z/, PROMPT::VERSION)
 
-    [ PROMPT::RULES, PROMPT.exchanges_text, PROMPT::REPLY_FORMAT ].each do |section|
-      changed = PROMPT.system_for(PROMPT::GUIDE_SLOT).sub(section.strip, "#{section.strip} ")
+    [ PROMPT::RULES, PROMPT.exchanges_text, PROMPT::REPLY_FORMAT, PROMPT::CORRECTIVE ].each do |section|
+      changed = full.sub(section.strip, "#{section.strip} ")
       version = PROMPT.version_of(changed)
       refute_equal PROMPT::VERSION, version
       refute_equal StudyHelper::VersionSet.current_digest, StudyHelper::VersionSet.digest(StudyHelper::VersionSet.current.merge("prompt_version" => version))

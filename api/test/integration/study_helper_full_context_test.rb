@@ -271,15 +271,18 @@ class StudyHelperFullContextTest < ActionDispatch::IntegrationTest
     assert_includes sent_content, "sent_with=\"earlier_message\""
 
     # The learner's code is no cover for the answer: a reply that writes the
-    # solution is still blocked.
+    # solution is still blocked, and so is its retry, so the learner gets the
+    # fallback.
     script("Write it like this:\n```python\n#{SOLUTION}\n```")
     leak = send_turn("Just show me.", thread_id: first.dig("thread", "id"), code: paste(code))
-    assert_equal [ "provider_failed", "reply_blocked" ], [ leak.dig("turn", "status"), StudyHelperTurn.order(:id).last.error_code ]
+    assert_equal [ "completed", "fallback" ], [ leak.dig("turn", "status"), leak.dig("thread", "messages").last["kind"] ]
+    assert_equal 2, StudyHelperTurn.order(:id).last.messages.where(kind: "blocked").count
 
     # A name in no code, lesson or exercise text is still refused.
     script("What does `ghost_tally` hold before the loop starts?")
     unknown = send_turn("Why does it print 0?", code: paste(code))
-    assert_equal [ "provider_failed", "reply_blocked" ], [ unknown.dig("turn", "status"), StudyHelperTurn.order(:id).last.error_code ]
+    assert_equal [ "completed", "fallback" ], [ unknown.dig("turn", "status"), unknown.dig("thread", "messages").last["kind"] ]
+    refute_includes response.body, "ghost_tally"
   end
 
   test "unchanged code isn't resent: the latest code in a conversation goes to the model once" do

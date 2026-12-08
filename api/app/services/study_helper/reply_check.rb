@@ -9,11 +9,11 @@ module StudyHelper
   # Every input is first put in one canonical form (Canonical): entities and
   # escapes decoded outside code, Unicode folded, invisible characters
   # deleted and lookalikes mapped to ASCII. Nothing after that sees the raw
-  # reply, and the canonical reply is what the student is shown
-  # (Result#display_text): the panel renders it as plain text and
-  # interprets only code spans and fenced code blocks, which it shows
-  # exactly as written, so markup is checked as the characters the student
-  # sees. Because code is shown as written, the reply is judged a second
+  # reply, and the canonical reply, with its letters as written (accents
+  # kept), is what the student is shown (Result#display_text): the panel
+  # renders it as plain text and interprets only code spans and fenced
+  # code blocks, which it shows exactly as written, so markup is checked as
+  # the characters the student sees. Because code is shown as written, the reply is judged a second
   # time with its code's entities and escapes decoded too, when that
   # changes it, so code a student could decode (`cost &#61; 0`) is checked
   # as that code. That copy leaves alone what the student reads as written:
@@ -22,7 +22,7 @@ module StudyHelper
   # find a hidden leak, never turn an allowed quote into a blocked one.
   # Statements either reading shows count toward rule 3. A reply whose
   # canonical form (or decoded copy) doesn't settle is blocked (rule 1,
-  # "unsettled_text"), so a shown reply is always its own canonical form.
+  # "unsettled_text"), so a shown reply's canonical form is a fixed point.
   # A Document reads the canonical reply as the panel shows it: as one
   # flat token stream (Stream), as the code runs rule 1 judges, and as its
   # pieces of code (code blocks, code spans and code written plainly). Rule
@@ -74,7 +74,7 @@ module StudyHelper
   # visible text with the Stuck? boxes removed. Code a student types into a
   # chat message is not exempt, so it isn't an input here.
   class ReplyCheck
-    VERSION = "8".freeze
+    VERSION = "9".freeze
 
     RAW_RUN = 12
     STRUCTURAL_RUN = 16
@@ -104,9 +104,11 @@ module StudyHelper
     PUNCTUATION = %w[, . ; :].to_set.freeze
     TRACEBACK_LINES = %w[File Traceback].to_set.freeze
 
-    # display_text: the reply's canonical text, which the check judged and
-    # which is the only form of the reply a student may be shown.
-    Result = Data.define(:allowed, :reasons, :version, :example_used, :shown_lines, :shares, :display_text) do
+    # canonical_text: the reply's canonical text, which the rules read.
+    # display_text: the only form of the reply a student may be shown, the
+    # canonical text with its letters as written (Canonical.shown); folding
+    # its letters gives canonical_text back.
+    Result = Data.define(:allowed, :reasons, :version, :example_used, :shown_lines, :shares, :canonical_text, :display_text) do
       def allowed? = allowed
       def blocked? = !allowed
     end
@@ -123,14 +125,15 @@ module StudyHelper
 
     def initialize(reply:, step:, examples_left:, protected_blocks:, student_code: "", error_output: "",
                    starter_code: "", visible_text: "", taught_names: [], shown_lines: {})
-      @display_text, @settled = Canonical.read(reply)
+      @canonical, @settled = Canonical.read(reply)
+      @display_text = Canonical.shown(reply, @canonical)
       @step = step
       @examples_left = examples_left.to_i
       @protected = Array(protected_blocks).map { |block| protected_sources(block) }
       @student = Document.parse(student_code, format: :code)
       @error = Document.parse(error_output, format: :code)
       @static_exempt = [ Document.parse(starter_code, format: :code), Document.parse(visible_text) ]
-      @decoded, @decoded_settled = Canonical.read(@display_text, format: :decoded, keep: method(:quoted_code?))
+      @decoded, @decoded_settled = Canonical.read(@canonical, format: :decoded, keep: method(:quoted_code?))
       @exempt = [ @student, *@static_exempt ]
       @taught_names = Array(taught_names).map { |name| Canonical.text(name) }
       shown_lines ||= {}
@@ -140,15 +143,15 @@ module StudyHelper
     def call
       reasons = []
       reasons << { rule: 1, code: "unsettled_text" } unless @settled && @decoded_settled
-      example_used, shown = judge(@display_text, reasons)
-      unless @decoded == @display_text
+      example_used, shown = judge(@canonical, reasons)
+      unless @decoded == @canonical
         _, decoded = judge(@decoded, reasons)
         shown = shown.to_h { |form, digests| [ form, digests | decoded[form] ] }
       end
       shares = check_cumulative(shown, reasons)
       Result.new(
         allowed: reasons.empty?, reasons: reasons.uniq, version: VERSION, example_used: reasons.empty? && example_used,
-        shown_lines: shown.transform_values(&:to_a), shares:, display_text: @display_text
+        shown_lines: shown.transform_values(&:to_a), shares:, canonical_text: @canonical, display_text: @display_text
       )
     end
 

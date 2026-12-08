@@ -5,12 +5,24 @@ module StudyHelper
   # note 5.2). This version runs: availability, the disclosure, the turn row,
   # the payload screen (authored content, then the student's message and
   # code), the fit check, one turn at a time and the reply's ladder step, the
-  # process slot, the spend envelope, one provider call and the reply check,
-  # then commits through TurnRecorder. Every path after the turn row leaves
-  # through TurnFinisher, which ends the turn and releases what it holds. The
-  # payload and the reply check read one copy of the exercise and learner
-  # (BlockSnapshot), whose digest the turn keeps; dispatch and serve refuse
-  # once a fresh read differs from it.
+  # process slot, the spend envelope, the provider call and the reply check,
+  # then commits through TurnRecorder. A reply the check blocks gets one
+  # corrective call on the envelope's second allocation, and when that reply
+  # is blocked too the learner gets the fixed fallback (Fallback). Every path
+  # after the turn row leaves through TurnFinisher, which ends the turn and
+  # releases what it holds. The payload and the reply check read one copy of
+  # the exercise and learner (BlockSnapshot), whose digest the turn keeps;
+  # dispatch and serve refuse once a fresh read differs from it.
+  #
+  # No model text reaches the learner without the reply check: the first
+  # reply and the corrective reply are each checked, and the learner is
+  # shown only the checked text (ReplyCheck::Result#display_text). The check
+  # holds each one against this exercise's protected text and every other
+  # protected block's in the course (ProtectedText), which is never sent to
+  # the model, and against the code this learner was already shown on the
+  # exercise, in every thread (the counter's shown-code totals). The commit
+  # refuses a reply once either protected text changed since it was checked.
+  # The fallback is fixed server text (Fallback) and is served as it is.
   #
   # Nothing here logs the student's message or code, the payload or the
   # provider's reply: logs carry ids, statuses and codes only.
@@ -274,6 +286,9 @@ module StudyHelper
       counter = StudyHelperExerciseCounter.find_by(
         school_id: @context.school_id, cohort_id: @cohort.id, user_id: @user.id, content_block_id: thread&.content_block_id || @block.id
       )
+      # The code shown so far on this exercise, across every thread. Read
+      # once: only this turn can add to it before it commits.
+      @shown_before = { raw: counter&.shown_raw_digests.to_a, structural: counter&.shown_structural_digests.to_a }
       Ladder.decide(thread: thread, counter: counter, card: outcome.code_card)
     end
 
@@ -331,12 +346,25 @@ module StudyHelper
         return outcome.end_as(reservation.status == :budget_exceeded ? "budget_stop" : "unavailable", error_code: reservation.status)
       end
 
-      call = ProviderCall.run(
-        claim: reservation.claims.first, school: school, request: @built.request,
+      @claims = reservation.claims
+      parsed, result = checked_reply(provider_call(turn, @claims.first, @built.request), outcome)
+      return unless result
+
+      outcome.reply_flags = parsed.flags
+      if result.allowed?
+        commit(turn, outcome, result, kind: "reply", flags: parsed.flags)
+      else
+        outcome.keep_staff_only("blocked", result.display_text, check_outcome: check_outcome(result, parsed.flags))
+        correct(turn, outcome)
+      end
+    end
+
+    def provider_call(turn, claim, request)
+      ProviderCall.run(
+        claim: claim, school: school, request: request,
         availability: @subject, freshness_check: -> { fresh_for_dispatch?(turn) }, school_context: @context,
         client: self.class.client_factory.call
       )
-      read_reply(turn, call, outcome)
     end
 
     # The turn is rechecked and its envelope reserved under the school row
@@ -368,10 +396,28 @@ module StudyHelper
       !@block_changed
     end
 
-    def read_reply(turn, call, outcome)
+    # A settled call's reply, parsed and checked, as [parsed, result]; nil
+    # when the call ended the turn. A reply without its structure
+    # (ReplyFormat), or one that canonicalizes to nothing, is malformed:
+    # kept for staff as it came (Canonical.readable: only its control
+    # characters go), never shown, and the turn fails uncounted with no
+    # corrective call. A call that didn't settle (refused, an
+    # ambiguous or unbilled failure) ends the turn without a reply.
+    def checked_reply(call, outcome)
+      return end_call(call, outcome) unless call.status == :settled
+
+      text = call.response.content_text
+      parsed = ReplyFormat.parse(text)
+      result = parsed && reply_check(parsed.reply, outcome)
+      return [ parsed, result ] if result && !result.canonical_text.strip.empty?
+
+      outcome.keep_staff_only("malformed", ReplyCheck::Canonical.readable(text), check_outcome: result ? check_outcome(result, parsed.flags) : {})
+      outcome.end_as("provider_failed", error_code: "malformed_reply")
+      nil
+    end
+
+    def end_call(call, outcome)
       case call.status
-      when :settled
-        check_reply(turn, call.response.content_text, outcome)
       when :preflight_refused
         outcome.end_as(call.error_code == :input_bound_exceeded ? "too_long" : "unavailable", error_code: call.error_code)
       when :authorization_refused
@@ -381,42 +427,80 @@ module StudyHelper
       else
         outcome.end_as("provider_failed", error_code: call.error_code || call.status)
       end
+      nil
     end
 
-    # A reply without its structure (ReplyFormat) is malformed: kept for
-    # staff as it came, never shown, and the turn fails uncounted with no
-    # corrective call. Otherwise its flags are kept with it, and the learner
-    # is shown only the reply check's canonical text of its reply; one that
-    # canonicalizes to nothing is malformed too. A blocked reply is kept for
-    # staff and the turn ends without a reply; the corrective call and
-    # fallback come later.
-    def check_reply(turn, text, outcome)
-      parsed = ReplyFormat.parse(text)
-      unless parsed
-        outcome.keep_staff_only("malformed", text.to_s)
-        return outcome.end_as("provider_failed", error_code: "malformed_reply")
-      end
+    # The one corrective call, after the reply check blocked the first reply.
+    # It runs only on a first call that settled (an ambiguous or failed one
+    # never got here, and ProviderCall checks the ledger again), and only
+    # while the helper is still open for the learner and the course still
+    # passes the cohort opt-in gate, both read fresh. It sends the first
+    # call's payload with the corrective instructions (Prompt::CORRECTIVE),
+    # never the blocked reply. A corrective reply the check blocks too is
+    # kept for staff, and the learner gets the fallback for the step. A turn
+    # past its deadline, or expired by a later send, makes no second call
+    # and keeps the blocked reply as a late one.
+    def correct(turn, outcome)
+      return outcome.end_as("discarded_late", error_code: "reply_blocked") unless turn.reload.live?
 
-      outcome.reply_flags = parsed.flags
-      result = ReplyCheck.call(
-        reply: parsed.reply, step: outcome.ladder.step, examples_left: outcome.ladder.examples_left, protected_blocks: [ protected_block ],
+      closed = corrective_closed_reason
+      return outcome.end_as("unavailable", error_code: closed) if closed
+
+      request = @built.request.merge(system: Prompt.corrective_system(@built.request.fetch(:system)))
+      parsed, result = checked_reply(provider_call(turn, @claims.second, request), outcome)
+      return unless result
+
+      if result.allowed?
+        commit(turn, outcome, result, kind: "corrective", flags: parsed.flags)
+      else
+        outcome.keep_staff_only("blocked", result.display_text, check_outcome: check_outcome(result, parsed.flags))
+        fallback(turn, outcome)
+      end
+    end
+
+    # Availability (Switches.fresh_read, inside Availability) and the cohort
+    # opt-in gate, both read past every cache. nil when both are open,
+    # otherwise the reason that closed them.
+    def corrective_closed_reason
+      availability = @subject.check
+      return availability.reason if availability.unavailable?
+
+      gate_open = Switches.fresh_read do
+        cohort = Cohort.find_by(id: @cohort.id)
+        cohort && Ai::CohortOptInGate.validate!(feature_key: FEATURE_KEY, cohort: cohort, school_id: @context.school_id)
+      end
+      gate_open ? nil : Availability::OTHER_SCHOOL
+    rescue Ai::CohortOptInGate::RejectedError => e
+      Array(e.reasons).first.presence || CourseReadiness::NO_GATE_RECORD
+    end
+
+    # The fixed text for the step. It is server text, never model or learner
+    # text, so it isn't run through the reply check, where an incidental
+    # match with course text ("Run your code") could take away the one reply
+    # the learner was promised. It shows no code and adds none to the
+    # totals.
+    def fallback(turn, outcome)
+      commit_reply(turn, outcome, reply: Fallback.text(outcome.ladder.step), kind: "fallback", check_outcome: {})
+    end
+
+    # Against this exercise's protected text and every other protected
+    # block's in the course, and the code the learner was shown before.
+    def reply_check(text, outcome)
+      ReplyCheck.call(
+        reply: text, step: outcome.ladder.step, examples_left: outcome.ladder.examples_left,
+        protected_blocks: [ protected_block, *other_protection.blocks ], shown_lines: @shown_before,
         starter_code: snapshot.starter_code, visible_text: snapshot.visible_text, taught_names: snapshot.taught_names,
         **sent_code_for_check
       )
-      outcome.check_outcome = {
+    end
+
+    # Rule codes and the reply's flags, never its text.
+    def check_outcome(result, flags)
+      {
         "allowed" => result.allowed?, "version" => result.version,
         "reasons" => result.reasons.map { |reason| { "rule" => reason[:rule], "code" => reason[:code].to_s } }.uniq,
-        "flags" => parsed.flags
+        "flags" => flags
       }
-      if result.display_text.to_s.strip.empty?
-        outcome.keep_staff_only("malformed", text.to_s)
-        outcome.end_as("provider_failed", error_code: "malformed_reply")
-      elsif result.blocked?
-        outcome.keep_staff_only("blocked", result.display_text)
-        outcome.end_as("provider_failed", error_code: "reply_blocked")
-      else
-        commit(turn, outcome, result.display_text, example_used: result.example_used)
-      end
     end
 
     # The screened code the payload sent, this message's or an earlier one's,
@@ -429,33 +513,55 @@ module StudyHelper
         error_output: @sent_code.dig("run", "output").to_s }
     end
 
-    # Saves the reply the learner sees. A turn past its deadline, or one whose
-    # helper closed or block changed while the provider answered, keeps the
-    # reply for staff.
-    def commit(turn, outcome, reply, example_used:)
+    # Saves a checked model reply (kind reply or corrective) the learner
+    # sees, with the code it shows added to the learner's totals. The commit
+    # refuses it if the other blocks' protected text changed since the check
+    # read it.
+    def commit(turn, outcome, result, kind:, flags:)
+      commit_reply(
+        turn, outcome, reply: result.display_text, kind: kind, check_outcome: check_outcome(result, flags),
+        example_used: result.example_used, shown_lines: result.shown_lines, other_protection: other_protection.digest
+      )
+    end
+
+    # Saves the reply the learner sees, its turn's blocked replies beside it
+    # for staff. A turn past its deadline, or one whose helper closed or
+    # protected text changed while the provider answered, keeps a model
+    # reply for staff instead; the fallback is server text and isn't kept.
+    def commit_reply(turn, outcome, reply:, kind:, check_outcome:, example_used: false, shown_lines: {}, other_protection: nil)
       committed = TurnRecorder.commit!(
         turn: turn, subject: @subject, thread_id: @thread_id, student_message: outcome.student_message,
-        redactions: outcome.redactions, code_card: outcome.code_card, reply: reply, check_outcome: outcome.check_outcome,
-        ladder: outcome.ladder, example_used: example_used, answer_request: outcome.reply_flags.fetch("answer_request")
+        redactions: outcome.redactions, code_card: outcome.code_card, reply: reply, kind: kind,
+        check_outcome: check_outcome, ladder: outcome.ladder, example_used: example_used,
+        answer_request: outcome.reply_flags.fetch("answer_request"), kept: outcome.kept, shown_lines: shown_lines,
+        other_protection: other_protection
       )
+      model = kind != "fallback"
       case committed.status
       when :completed then outcome.complete!
       when :late
-        outcome.keep_staff_only("discarded_late", reply)
+        outcome.keep_staff_only("discarded_late", reply, check_outcome: check_outcome) if model
         outcome.end_as("discarded_late")
       when :purged
         # The purge deleted the turn: there is nothing to keep the reply on.
         outcome.end_as("unavailable", error_code: committed.reason)
       else
-        outcome.keep_staff_only("suppressed", reply)
+        outcome.keep_staff_only("suppressed", reply, check_outcome: check_outcome) if model
         outcome.end_as("unavailable", error_code: committed.reason)
       end
     end
 
-    # The reply check's stuck_boxes are everything from the first <details>
-    # box on, as one text (ExerciseText).
+    # This exercise's protected text, from the turn's snapshot. Its
+    # stuck_boxes are everything from the first <details> box on, as one
+    # text (ExerciseText).
     def protected_block
       { key: "block_#{snapshot.id}", solution: snapshot.solution, stuck_boxes: snapshot.protected_text }
+    end
+
+    # Read once per turn, for the check only, with the digest the commit
+    # compares.
+    def other_protection
+      @other_protection ||= ProtectedText.read(@cohort.curriculum, except_id: snapshot.id)
     end
 
     def school
