@@ -350,7 +350,8 @@ export function Profile() {
               </span>
             )}
           </div>
-          {browserAlerts.pushMessage && <p role="status" className="mt-3 text-sm leading-6 text-ink-secondary sm:pl-[3.25rem]">{browserAlerts.pushMessage}</p>}
+          {/* The line keeps its height while empty, so a status that arrives late doesn't push the settings below it down. */}
+          <p role="status" className="mt-3 min-h-6 text-sm leading-6 text-ink-secondary sm:pl-[3.25rem]">{browserAlerts.pushMessage}</p>
         </div>
         {remindersAvailable && <ReminderPreference v2={v2} onSaved={() => setReminderRevision(value => value + 1)} />}
         {schoolSlug && schoolFeatures?.cohort_emails === true && sessionUser?.role !== 'observer' &&
