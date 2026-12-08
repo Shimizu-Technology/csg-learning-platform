@@ -383,10 +383,15 @@ async function fetchApi<T>(
 
       if (!response.ok) {
         // A body that isn't JSON reads as empty; a canceled or timed-out read
-        // goes to the handler below, as a 2xx body's does.
+        // goes to the handler below, as a 2xx body's does. A maintenance 503
+        // also says so in its header, so one whose body timed out still reads
+        // as maintenance and the caller can take its read-only fallback.
         const errorBody = await response.json().catch((error: unknown) => {
-          if (isAbortError(error)) throw error;
-          return {};
+          if (!isAbortError(error)) return {};
+          if (!options.signal?.aborted && response.status === 503 && response.headers?.get?.('X-Maintenance-Mode') === 'true') {
+            return { error: 'maintenance' };
+          }
+          throw error;
         });
         const maintenance = isMaintenanceErrorBody(errorBody, response.status);
         const header = response.headers?.get?.('Retry-After');

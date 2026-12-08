@@ -645,6 +645,24 @@ it('holds a paste to the code bound in characters', async () => {
   expect(host.textContent).toContain('8,000/8,000')
 })
 
+it('cuts a paste into the code field at the cursor, even when it repeats the code\'s first characters', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  const box = pasteBox()!
+  const original = `h${'e'.repeat(PASTE_MAX - 2)}`
+  await type(original, box)
+
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => {
+    box.setSelectionRange(0, 0)
+    box.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }))
+    setter.call(box, `hX${original}`)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(box.value).toBe(`h${original}`)
+  expect(box.selectionStart).toBe(1)
+})
+
 it('names the message or code when the screen blocks a send with pasted code, and says when it is too long', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
   await act(async () => buttonNamed('Add code or an error')!.click())
@@ -713,6 +731,27 @@ it('lists earlier questions and opens one to reread, loading it once', async () 
   await act(async () => item.click())
   expect(host.textContent).not.toContain('My first question')
   expect(mocks.getThread).toHaveBeenCalledTimes(2)
+})
+
+it('a read from before an earlier question was closed never settles its reopening', async () => {
+  const earlier = { id: 3, started_at: '2026-12-06T01:00:00Z', last_message_at: '2026-12-06T01:05:00Z', message_count: 2 }
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] }, earlier_threads: [earlier] })
+  await act(async () => button('Earlier questions (1)')!.click())
+  const item = button('Started')!
+  let failFirst: (value: unknown) => void = () => {}
+  let answerSecond: (value: unknown) => void = () => {}
+  mocks.getThread.mockReturnValueOnce(new Promise((resolve) => { failFirst = resolve }))
+  mocks.getThread.mockReturnValueOnce(new Promise((resolve) => { answerSecond = resolve }))
+
+  await act(async () => item.click())
+  await act(async () => item.click())
+  await act(async () => item.click())
+  expect(mocks.getThread).toHaveBeenCalledTimes(2)
+
+  await act(async () => failFirst({ data: null, error: 'Network error', status: 0 }))
+  expect(host.textContent).not.toContain("That conversation couldn't load.")
+  await act(async () => answerSecond({ data: { thread: { id: 3, messages: [{ ...student, id: 11, body: 'My first question' }] } }, error: null, status: 200 }))
+  expect(host.querySelector('[aria-label="Earlier conversation with the hint helper"]')?.textContent).toContain('My first question')
 })
 
 it('notes under the learner\'s own message what the screen removed, by kind and never the text', async () => {

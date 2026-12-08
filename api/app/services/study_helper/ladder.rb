@@ -32,8 +32,9 @@ module StudyHelper
     Decision = Data.define(:step, :error_turn, :error_digest, :examples_left)
 
     # An exception line: a name ending in Error, Exception, Warning, Exit or
-    # Interrupt (or StopIteration), optionally dotted, then its message.
-    ERROR_LINE = /\A(?:[A-Za-z_]\w*\.)*(?:[A-Z]\w*(?:Error|Exception|Warning|Exit|Interrupt)|StopIteration)(?::.*)?\z/
+    # Interrupt (or StopIteration), or one of the bare base names Exception,
+    # Error and Warning, optionally dotted, then its message.
+    ERROR_LINE = /\A(?:[A-Za-z_]\w*\.)*(?:[A-Z]\w*(?:Error|Exception|Warning|Exit|Interrupt)|Exception|Error|Warning|StopIteration)(?::.*)?\z/
 
     module_function
 

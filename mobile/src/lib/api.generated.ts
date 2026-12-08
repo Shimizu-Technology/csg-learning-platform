@@ -18663,7 +18663,7 @@ export interface components {
             message: string;
             /** @description Continue this conversation. Omit to start a new one. */
             thread_id?: number;
-            /** @description The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. The latest code in a conversation goes to the model once, never again while it's unchanged. */
+            /** @description The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. Each provider request carries one copy of the conversation's latest code: this message's, or the latest earlier message's when this one brings none, so the same code can go with later turns. */
             code?: components["schemas"]["StudyHelperTurnCode"] | null;
         };
         /** @description Code the learner sends with a message. Lengths count characters (code points). At most 8,000 characters of code in all; over that the send is refused with code_too_long. */
@@ -18674,14 +18674,15 @@ export interface components {
              */
             source: "paste" | "handoff";
             files: components["schemas"]["StudyHelperTurnCodeFile"][];
-            /** @description The last run's output, or null when the code hasn't run. */
-            run: components["schemas"]["StudyHelperTurnCodeRun"] | null;
+            /** @description The last run's output. Omit or null when the code hasn't run. */
+            run?: components["schemas"]["StudyHelperTurnCodeRun"] | null;
         };
         StudyHelperTurnCodeFile: {
             path: string;
             content: string;
         };
         StudyHelperTurnCodeRun: {
+            /** @description When the code ran: an ISO 8601 date and time with its offset, such as 2026-12-07T01:00:00.000Z, or null. Kept as the UTC time it names, to the second. Anything else is refused with invalid_request. */
             at: string | null;
             /** @enum {string} */
             status: "ok" | "error";
@@ -18698,7 +18699,7 @@ export interface components {
                 status: "received" | "in_progress" | "completed" | "worrying" | "screen_blocked" | "too_long" | "burst_limited" | "another_in_flight" | "limit_reached" | "busy" | "budget_stop" | "unavailable" | "provider_failed" | "interrupted" | "discarded_late";
                 /**
                  * Format: date-time
-                 * @description The server's deadline for the turn: an admitted turn ends by it, with or without a reply.
+                 * @description The cutoff for the turn's final commit check: a turn that hasn't passed the check by then ends without a reply. A commit that passed it may still be saving after deadline_at; a readback waits for it.
                  */
                 deadline_at: string;
                 /** @description Milliseconds left until deadline_at when the turn was read (0 once it has passed). A client measures it on its own clock, from when the response arrived, so recovery doesn't depend on the device clock agreeing with the server's. */
