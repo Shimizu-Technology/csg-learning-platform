@@ -172,6 +172,22 @@ describe('hand-off cleaner (before_send)', () => {
     expect(cleaned.$set.$current_url).toBe('https://learn.example/')
   })
 
+  it('leaves the event timestamp and other non-plain values as they are', async () => {
+    const { withoutHintHandoff } = await import('./posthogClient')
+    const timestamp = new Date('2026-12-08T00:00:00Z')
+    const event = {
+      event: '$pageview',
+      timestamp,
+      properties: { $current_url: `https://learn.example/lessons/42#handoff=${CANARY}`, nested: { deeper: { note: `see #handoff=${CANARY}` } } },
+    }
+    const cleaned = withoutHintHandoff(event)
+    expect(cleaned.timestamp).toBe(timestamp)
+    expect(JSON.stringify(cleaned)).toContain('"timestamp":"2026-12-08T00:00:00.000Z"')
+    expect(JSON.stringify(cleaned)).not.toContain(CANARY)
+    expect(cleaned.properties.$current_url).toBe('https://learn.example/lessons/42')
+    expect(cleaned.properties.nested.deeper.note).toBe('see ')
+  })
+
   it('is installed as before_send when PostHog loads', async () => {
     vi.stubEnv('VITE_PUBLIC_POSTHOG_KEY', 'phc_test')
     const module = await import('./posthogClient')

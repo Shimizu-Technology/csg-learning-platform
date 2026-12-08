@@ -35,15 +35,15 @@ export type HintArrival = { kind: 'attached'; payload: string } | { kind: 'paste
 // per block (study_helper_panel) and rechecks it on every helper request, so
 // this only reflects it. A saved copy of the lesson can't authorize anything,
 // so it shows no panel area.
-export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arrival, onArrivalClosed, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; helpAt: HelpPlacement; arrival?: HintArrival; onArrivalClosed?: () => void; className?: string }) {
+export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arrival, onArrivalClosed, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; helpAt: HelpPlacement; arrival?: HintArrival; onArrivalClosed?: (blockId: number) => void; className?: string }) {
   // The server can close the helper after the page loaded (a send or the
   // panel read answers unavailable); the panel then shows the closed state,
   // and anything Hafa Code attached is dropped unsent.
   const [closed, setClosed] = useState(false)
   const close = useCallback(() => {
     setClosed(true)
-    onArrivalClosed?.()
-  }, [onArrivalClosed])
+    onArrivalClosed?.(block.id)
+  }, [onArrivalClosed, block.id])
   // No server state (a saved copy, or a refresh that dropped the helper)
   // shows nothing, even after the panel closed itself. A Get a hint arrival
   // on a block with no helper state still says the helper isn't available.

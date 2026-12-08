@@ -60,7 +60,7 @@ export function takeHintHandoff(win: Window = window) {
   if (!value || typeof value !== 'object') return
   const { lesson, block, payload, loadedAt } = value as Record<string, unknown>
   if (typeof lesson !== 'string' || !ID.test(lesson) || typeof block !== 'string' || !ID.test(block)) return
-  if (typeof payload !== 'string' || !payload || typeof loadedAt !== 'number') return
+  if (typeof payload !== 'string' || !payload || typeof loadedAt !== 'number' || !Number.isFinite(loadedAt)) return
   held = { lesson, block, payload, loadedAt }
 }
 

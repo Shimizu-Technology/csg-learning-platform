@@ -7,10 +7,26 @@ import type { HintArrival } from '../../components/student/StudyHelperPanelArea'
 import { HINT_HANDOFF_GLOBAL, handoffMemory, takeHintHandoff } from '../../lib/hintHandoff'
 
 const CANARY = 'CANARY7f3a'
-const state = vi.hoisted(() => ({ getLesson: vi.fn(), staff: false, arrivals: new Map<number, unknown>() }))
+const state = vi.hoisted(() => ({ getLesson: vi.fn(), staff: false, arrivals: new Map<number, unknown>(), closers: new Map<number, (blockId: number) => void>() }))
+// The learner's cohorts, which a test can resolve after the page mounts.
+const cohorts = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  const ready = { selectedCohortId: 2, ready: true, selectedCohort: { id: 2, features: { student_experience_v2: false } } }
+  const store = {
+    value: ready as { selectedCohortId: number | null; ready: boolean; selectedCohort: unknown },
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    get: () => store.value,
+    set: (value: typeof store.value) => { store.value = value; listeners.forEach((listener) => listener()) },
+    reset: () => { store.value = ready },
+  }
+  return store
+})
 vi.mock('../../lib/api', () => ({ api: { getLesson: state.getLesson, getHelpRequests: vi.fn().mockResolvedValue({ data: { help_requests: [] } }) } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 9, is_staff: state.staff } }) }))
-vi.mock('../../contexts/CohortContext', () => ({ useCohortContext: () => ({ selectedCohortId: 2, ready: true, selectedCohort: { id: 2, features: { student_experience_v2: false } } }) }))
+vi.mock('../../contexts/CohortContext', async () => {
+  const { useSyncExternalStore } = await import('react')
+  return { useCohortContext: () => useSyncExternalStore(cohorts.subscribe, cohorts.get) }
+})
 vi.mock('../../lib/useMediaQuery', () => ({ useMediaQuery: () => false }))
 vi.mock('../../components/shared/ContentBlockRenderer', () => ({ ContentBlockRenderer: () => null }))
 vi.mock('../../components/shared/RubricPanel', () => ({ RubricPanel: () => null }))
@@ -18,8 +34,9 @@ vi.mock('../../components/student/ContextualHelp', () => ({ ContextualHelp: () =
 vi.mock('../../components/shared/LearningObjectivesPanel', () => ({ LearningObjectivesPanel: () => null }))
 // The panel area's own rendering is tested in StudyHelperPanelArea.test.tsx; here, what the page hands it.
 vi.mock('../../components/student/StudyHelperPanelArea', () => ({
-  StudyHelperPanelArea: ({ block, arrival }: { block: { id: number }; arrival?: HintArrival }) => {
+  StudyHelperPanelArea: ({ block, arrival, onArrivalClosed }: { block: { id: number }; arrival?: HintArrival; onArrivalClosed?: (blockId: number) => void }) => {
     state.arrivals.set(block.id, arrival)
+    if (onArrivalClosed) state.closers.set(block.id, onArrivalClosed)
     return null
   },
 }))
@@ -33,6 +50,8 @@ afterEach(() => {
   state.getLesson.mockReset()
   state.staff = false
   state.arrivals.clear()
+  state.closers.clear()
+  cohorts.reset()
   handoffMemory.discard()
 })
 
@@ -155,5 +174,45 @@ it("lands on the cohort copy's block when the link names the lesson it was copie
   try {
     expect(view.address()).toBe('/lessons/70?cohort_id=2#block-8')
     expect(state.arrivals.get(8)).toEqual({ kind: 'attached', payload: `z.${CANARY}` })
+  } finally { view.unmount() }
+})
+
+it("keeps the code while a link without cohort_id waits for the learner's cohorts", async () => {
+  holdCode()
+  cohorts.set({ selectedCohortId: null, ready: false, selectedCohort: null })
+  const view = await land('/lessons/42?hint=1#block-8')
+  try {
+    expect(state.getLesson).not.toHaveBeenCalled()
+    expect(handoffMemory.holding()).toBe(true)
+    expect(view.address()).toBe('/lessons/42?hint=1#block-8')
+    await act(async () => cohorts.set({ selectedCohortId: 2, ready: true, selectedCohort: { id: 2, features: { student_experience_v2: false } } }))
+    await act(async () => {})
+    expect(state.getLesson).toHaveBeenCalledWith(42, 2)
+    expect(view.address()).toBe('/lessons/42#block-8')
+    expect(state.arrivals.get(8)).toEqual({ kind: 'attached', payload: `z.${CANARY}` })
+    expect(handoffMemory.holding()).toBe(false)
+  } finally { view.unmount() }
+})
+
+it('discards the code once the cohorts load and the learner has none', async () => {
+  holdCode()
+  cohorts.set({ selectedCohortId: null, ready: false, selectedCohort: null })
+  const view = await land('/lessons/42?hint=1#block-8')
+  try {
+    expect(handoffMemory.holding()).toBe(true)
+    await act(async () => cohorts.set({ selectedCohortId: null, ready: true, selectedCohort: null }))
+    expect(handoffMemory.holding()).toBe(false)
+  } finally { view.unmount() }
+})
+
+it("keeps the arrival when another block's panel closes", async () => {
+  holdCode()
+  const view = await land('/lessons/42?cohort_id=2&hint=1#block-8')
+  try {
+    expect(state.arrivals.get(8)).toEqual({ kind: 'attached', payload: `z.${CANARY}` })
+    await act(async () => state.closers.get(9)?.(9))
+    expect(state.arrivals.get(8)).toEqual({ kind: 'attached', payload: `z.${CANARY}` })
+    await act(async () => state.closers.get(8)?.(8))
+    expect(state.arrivals.get(8)).toBeUndefined()
   } finally { view.unmount() }
 })

@@ -98,6 +98,10 @@ export function withoutHintHandoff<T>(event: T): T {
     }
     if (!value || typeof value !== 'object' || depth > 6) return value
     if (Array.isArray(value)) return value.map((item) => clean(item, depth + 1))
+    // Dates (PostHog sets event.timestamp to one), Maps and other class
+    // instances have no own data to walk; they pass through as they are.
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const copy: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(value)) {
       const cleaned = clean(item, depth + 1)

@@ -138,6 +138,14 @@ describe('handoffMemory', () => {
     expect(handoffMemory.holding()).toBe(false)
     expect((window as unknown as Record<string, unknown>)[HINT_HANDOFF_GLOBAL]).toBeUndefined()
   })
+
+  it('holds nothing when the load time is not a real time', () => {
+    for (const loadedAt of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      ;(window as unknown as Record<string, unknown>)[HINT_HANDOFF_GLOBAL] = { lesson: '42', block: '8', payload: CANARY, loadedAt }
+      takeHintHandoff()
+      expect(handoffMemory.holding()).toBe(false)
+    }
+  })
 })
 
 describe('signInRedirectTarget', () => {

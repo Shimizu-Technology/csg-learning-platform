@@ -76,11 +76,13 @@ export function LegacyLessonView() {
   const [loading, setLoading] = useState(true)
   const [noAccess, setNoAccess] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  // The cohort the last lesson load finished for; undefined until one has.
+  const [settledCohortId, setSettledCohortId] = useState<number | null | undefined>(undefined)
   const [savedData, setSavedData] = useState(false)
   const [helpRequests, setHelpRequests] = useState<HelpRequest[]>([])
   const [helpRequestsLoading, setHelpRequestsLoading] = useState(true)
   const { user } = useAuthContext()
-  const { selectedCohortId, cohorts } = useCohortContext()
+  const { selectedCohortId, cohorts, ready: cohortsReady } = useCohortContext()
   // Staff lesson payloads may omit cohort_id; the cohort the page was opened in scopes the header and counts.
   const headerCohortId = lesson?.cohort_id ?? (user?.is_staff ? selectedCohortId : null) ?? null
   const related = useRecordRelated('lesson', lesson?.id, { cohortId: headerCohortId })
@@ -124,6 +126,7 @@ export function LegacyLessonView() {
     if (!options?.silent) setLesson(null)
     if (!user?.is_staff && !selectedCohortId) {
       setLoading(false)
+      setSettledCohortId(selectedCohortId)
       return
     }
     return api.getLesson(Number(id), selectedCohortId ?? undefined).then((res) => {
@@ -146,7 +149,9 @@ export function LegacyLessonView() {
       setSavedData(true)
       setLoadError(`${options?.silent ? 'Showing the last loaded lesson. ' : ''}${loadFailureMessage('Lesson', {})}`)
     }).finally(() => {
-      if (currentRequest === requestId.current) setLoading(false)
+      if (currentRequest !== requestId.current) return
+      setLoading(false)
+      setSettledCohortId(selectedCohortId)
     })
   }, [id, selectedCohortId, user?.is_staff])
 
@@ -222,6 +227,9 @@ export function LegacyLessonView() {
   const isStaff = Boolean(user?.is_staff)
   useEffect(() => {
     if (!hintState || loading || landedRef.current === location.key) return
+    // A link without cohort_id waits for the learner's cohorts, and for the
+    // lesson load in the cohort they resolve to, before giving up on the code.
+    if (!cohortsReady || settledCohortId !== selectedCohortId) return
     if (noAccess || !lesson) return handoffMemory.discard()
     // Wait for the address to move to the cohort copy's ids (above).
     if (lesson.moved_from && lesson.moved_from.lesson_id === Number(id)) return
@@ -242,9 +250,10 @@ export function LegacyLessonView() {
     const params = new URLSearchParams(location.search)
     params.delete('hint')
     navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state })
-  }, [hintState, loading, noAccess, lesson, id, location, userId, isStaff, savedData, navigate])
+  }, [hintState, loading, cohortsReady, settledCohortId, selectedCohortId, noAccess, lesson, id, location, userId, isStaff, savedData, navigate])
   const arrivalFor = (blockId: number) => arrival && lesson && arrival.lessonId === lesson.id && arrival.blockId === blockId ? arrival.arrival : undefined
-  const closeArrival = useCallback(() => setArrival(null), [])
+  // Only the arrival's own block closing its panel drops the arrival.
+  const closeArrival = useCallback((blockId: number) => setArrival((current) => (current?.blockId === blockId ? null : current)), [])
 
   if (noAccess) return <NoAccess />
   if (loading) return <LoadingSpinner message="Loading lesson..." />
