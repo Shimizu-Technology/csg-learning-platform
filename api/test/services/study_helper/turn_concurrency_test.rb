@@ -64,7 +64,7 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
       StudyHelperTurn.where(school_id: school_id).delete_all
       StudyHelperExerciseCounter.where(school_id: school_id).delete_all
       StudyHelperThread.where(school_id: school_id).delete_all
-      [ StudyHelperDisclosureAck, StudyHelperReadiness, StudyHelperBlockCheck, StudyHelperGateRecord, AiDispatchClaim, AiAuditEvent,
+      [ StudyHelperDisclosureAck, StudyHelperReadiness, StudyHelperBlockCheck, StudyHelperGateRecord, AiThrottleHold, AiThrottleBucket, AiDispatchClaim, AiAuditEvent,
         SchoolAuditEvent, AiFeatureBudget, AiFeatureApproval, SchoolSetting ].each { |model| model.where(school_id: school_id).delete_all }
       ledger_ids = AiSpendLedger.where(school_id: school_id).select(:id)
       Notification.where(notifiable_type: "AiSpendLedger", notifiable_id: ledger_ids).delete_all
@@ -307,6 +307,58 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
         assert_equal [ "completed", "completed" ], [ read.status, read.learner_status ]
       end
     end
+  end
+
+  test "two different messages racing for the learner's last message of the day: one is admitted and the day never goes past 30" do
+    29.times do
+      hold = StudyHelper::Limits.hold_daily!(school: @school, user: @learner, cohort: @cohort, hold_ttl: 60.seconds)
+      Ai::Throttles.commit_quota!(hold_token: hold.hold_token)
+    end
+    ready = Queue.new
+    go = Queue.new
+    workers = [ "Why is my total wrong?", "What should total start at?" ].map do |message|
+      in_thread do
+        ready << true
+        go.pop(timeout: 10)
+        send_turn(message)
+      end
+    end
+    2.times { ready.pop(timeout: 10) }
+    2.times { go << true }
+    statuses = workers.map { |worker| Timeout.timeout(60) { worker.value }.turn.status }
+
+    assert_equal 1, statuses.count("completed"), statuses.inspect
+    assert_includes %w[another_in_flight limit_reached], (statuses - [ "completed" ]).sole
+    assert_equal 1, @client.requests.size
+    bucket = AiThrottleBucket.find_by!(school_id: @school.id, scope_type: "actor_daily_quota", scope_key: @learner.id.to_s)
+    assert_equal [ 30, 0 ], [ bucket.committed_count, bucket.held_count ]
+    assert_equal "limit_reached", send_turn("And one more?").turn.status
+  end
+
+  test "turns reserving at once past the warning level send one notice to each recipient" do
+    allocation = StudyHelper::TurnEnvelope.allocation_microdollars
+    AiFeatureBudget.where(school_id: @school.id).update_all(monthly_limit_microdollars: allocation * 25 / 2)
+    AiSpendLedger.create!(school_id: @school.id, feature_key: "study_helper", billing_month: Ai::SpendLedger.billing_month_for(@school),
+      held_microdollars: 8 * allocation)
+    ready = Queue.new
+    go = Queue.new
+    workers = 2.times.map do
+      in_thread do
+        ready << true
+        go.pop(timeout: 10)
+        StudyHelper::TurnEnvelope.reserve!(
+          turn_id: SecureRandom.uuid, school: School.find(@school.id), learner: User.find(@learner.id), cohort: Cohort.find(@cohort.id),
+          prompt_version: StudyHelper::VersionSet::PROMPT_VERSION, teaching_guide_version: StudyHelper::VersionSet::TEACHING_GUIDE_VERSION
+        )
+      end
+    end
+    2.times { ready.pop(timeout: 10) }
+    2.times { go << true }
+    assert_equal [ true, true ], workers.map { |worker| Timeout.timeout(60) { worker.value }.ok? }
+
+    notices = Notification.where(notifiable_type: "AiSpendLedger", notifiable_id: AiSpendLedger.where(school_id: @school.id).select(:id))
+    assert_equal [ @owner.id ], notices.pluck(:user_id), "the owner, also the school's admin, is told once"
+    assert_equal 1, AiAuditEvent.where(school_id: @school.id, event_type: "budget_warning_emitted").count
   end
 
   private

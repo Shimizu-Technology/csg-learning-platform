@@ -77,6 +77,7 @@ const TERM_EXCEPTIONS: Record<string, string> = {
   'src/pages/admin/lessonEditor/Inspector.tsx Block counts for learners': 'Staff-only block lesson editor: "block" is the authoring term for pieces of a lesson (README §2), never a learner progress count',
   'src/lib/codeSandbox.ts Guided / async': 'Embedded QuickJS sandbox bootstrap uses JavaScript `async function` syntax, not learner-facing delivery mode copy',
   'src/components/admin/AiGradingSuggestionCard.tsx Class notices': 'Instructor AI grading disclosure links to the school privacy notice (/privacy), not class announcements/updates',
+  'src/components/student/StudyHelperPanel.tsx Instructor support': 'The hint helper\'s limit message uses the approved wording "Instructor support for this course ended on <date>", which names the end of the support period without promising a reply',
 }
 
 const ENUM_HUMANIZERS = new Set(['src/lib/glossary.ts', 'src/lib/learnerLabels.ts', 'src/lib/schoolTime.ts', 'src/lib/pushNotifications.ts'])

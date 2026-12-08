@@ -144,6 +144,23 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
     assert_equal %w[settled settled], claim_statuses(turn)
   end
 
+  test "a turn uses one message however many calls it took: a corrective reply and a fallback each count once" do
+    script_calls(BLOCKED, CORRECTED)
+    assert_equal "corrective", send_turn("Hint?").dig("thread", "messages").last.fetch("kind")
+    assert_equal [ 1, 0 ], daily_counts
+
+    script_calls(BLOCKED, BLOCKED)
+    body = send_turn("Another hint?")
+    assert_equal "fallback", body.dig("thread", "messages").last.fetch("kind")
+    assert_equal [ 2, 0 ], daily_counts
+    assert_equal 28, body.dig("limits", "remaining_today")
+    assert_equal 2, @client.requests.size, "the turn made both calls"
+
+    script_calls(BLOCKED, ->(args) { StudyHelperScriptedClient.timeout(args) })
+    assert_equal "provider_failed", send_turn("And again?").dig("turn", "status")
+    assert_equal [ 2, 0 ], daily_counts, "a corrective call that fails uses nothing"
+  end
+
   test "the fallback is fixed server text, served even when course text matches it" do
     @lesson.content_blocks.create!(block_type: :checkpoint, position: 1, title: "Run it", submission_type: :text_submission,
       solution: "Run your code")
@@ -467,6 +484,11 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
 
   def kept_kinds(turn) = turn.messages.order(:id).map { |message| message.values_at(:kind, :visibility) }
 
+  # The learner's messages today: [committed, held].
+  def daily_counts
+    AiThrottleBucket.where(school_id: @school.id, scope_type: "actor_daily_quota", scope_key: @learner.id.to_s).pick(:committed_count, :held_count)
+  end
+
   def claim_statuses(turn = StudyHelperTurn.sole) = StudyHelper::TurnEnvelope.claims_for(turn.envelope_id).map(&:status)
 
   # The first call of each turn answers first, its corrective call second.
@@ -537,6 +559,9 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
   end
 
   def send_turn(message, thread_id: nil, client_request_id: SecureRandom.uuid)
+    # These tests send more than 6 messages a minute; the burst limits have
+    # their own tests (StudyHelperLimitsTest).
+    AiThrottleBucket.where(school_id: @school.id, scope_type: "actor_minute").delete_all
     params = { cohort_id: @cohort.id, content_block_id: @block.id, client_request_id: client_request_id, message: message, thread_id: thread_id }
     as_learner { post "/api/v1/study_helper/turns", params: params.compact, headers: @headers, as: :json }
     assert_response :success

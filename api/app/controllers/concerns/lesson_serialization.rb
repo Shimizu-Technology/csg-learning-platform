@@ -278,14 +278,8 @@ module LessonSerialization
   end
 
   def serialized_lesson_instructor(cohort, context, learner_user_id: current_user.id)
-    instructor = if context
-      (cohort.valid_support_instructor? ? cohort.support_instructor : nil) ||
-        cohort.current_instructor_assignments(context: context).includes(:user).order(:user_id).first&.user
-    else
-      cohort.support_instructor || cohort.instructors.not_archived.order(:id).first
-    end
+    instructor = LessonInstructor.for(cohort, context, learner_user_id: learner_user_id)
     return nil unless instructor
-    return nil if UserBlock.between(learner_user_id, [ instructor.id ]).exists?
 
     role = context ? "instructor" : instructor.role
     { id: instructor.id, full_name: instructor.full_name, role: role, avatar_url: instructor.avatar_url }

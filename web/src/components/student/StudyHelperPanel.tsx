@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { AlertCircle, ChevronDown, Code2, History, Info, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, CirclePause, Clock, Code2, History, Info, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
-import { formatShortDateTime } from '../../lib/format'
+import { formatShortDate, formatShortDateTime, formatTime } from '../../lib/format'
+import { resolveTimeZone } from '../../lib/schoolTime'
 import type { HintCard } from '../../lib/hintCard'
 import type { HintArrival } from '../../lib/hintHandoff'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
@@ -15,6 +16,7 @@ import { HintCodeCard } from './HintCodeCard'
 import type { components } from '../../types/api.generated'
 
 type Panel = components['schemas']['StudyHelperPanelResponse']
+type Limits = components['schemas']['StudyHelperLimits']
 type Thread = components['schemas']['StudyHelperThread']
 type ThreadSummary = components['schemas']['StudyHelperThreadSummary']
 type Message = components['schemas']['StudyHelperMessage']
@@ -23,6 +25,8 @@ type TurnRequest = components['schemas']['StudyHelperTurnRequest']
 type TurnStatus = TurnResponse['turn']['status']
 
 const ACTIVE_STATUSES: TurnStatus[] = ['received', 'in_progress']
+// The panel shows how many messages are left today once this many or fewer are.
+export const FEW_LEFT = 5
 // The most code a paste may hold, in characters (code points), the server's
 // bound for attached code.
 export const PASTE_MAX = 8_000
@@ -117,9 +121,42 @@ function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
     busy: 'The helper is busy with another student. Try again in a few seconds.',
     too_long: "That's too long for the helper. Shorten your message or the code you attached.",
     another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
-    budget_stop: `The hint helper is taking a break. Try again later, or use ${ASK_FOR_HELP[helpAt]}.`,
+    burst_limited: 'The hint helper is getting a lot of messages right now. Wait a minute, then send again.',
   }
   return notices[status] || failedNotice(helpAt)
+}
+
+// When today's messages come back: the server's reset, the next midnight in
+// the school's time zone. Said as midnight when it falls there in the
+// school time the page shows; otherwise as the exact time with its zone.
+function resetPhrase(resetsAt: string) {
+  const at = new Date(resetsAt)
+  const wall = at.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: resolveTimeZone() })
+  return wall === '00:00' ? 'They reset at midnight.' : `They reset at ${formatTime(at)}.`
+}
+
+// What the panel says at the daily limit or the school's monthly stop, or
+// null while the learner can send. Never an amount: learners don't see money.
+export function limitMessage(limits: Limits): string | null {
+  if (limits.state === 'daily_limit') return `You've used today's ${limits.daily_limit} hint messages. ${resetPhrase(limits.resets_at)}`
+  if (limits.state === 'budget_stop') return `The hint helper is taking a break until ${formatShortDate(limits.resumes_on)}.`
+  return null
+}
+
+// The line under a limit, from the learner's support: who can still help,
+// that instructor support has ended (with no promise of a reply), or that
+// instructor help isn't available.
+export function supportLine(limits: Limits) {
+  const { support } = limits
+  if (support.mode === 'ended') return `Instructor support for this course ended on ${formatShortDate(support.ended_on)}. The If you get stuck section below has other ways to get unstuck.`
+  if (support.mode === 'unavailable') return "Instructor help isn't available for this course right now."
+  const name = support.instructor_first_name
+  return limits.state === 'budget_stop' ? `${name || 'Your instructor'} can still help.` : `If you're stuck now, ask ${name || 'your instructor'}.`
+}
+
+export function messagesLeft(limits: Limits) {
+  const left = limits.remaining_today
+  return limits.state === 'open' && left > 0 && left <= FEW_LEFT ? `${left} hint ${left === 1 ? 'message' : 'messages'} left today.` : null
 }
 
 // The course languages a fence label may name. Any other label is reply
@@ -294,6 +331,9 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  // Today's messages and any limit reached, from the panel read and every
+  // turn's answer. The message box stays usable at every limit.
+  const [limits, setLimits] = useState<Limits | null>(null)
   // Where the cursor goes after an edit that was cut to the limit, in the
   // message box and the paste field. A new object each time, so it applies
   // even when the cut text equals the draft.
@@ -378,6 +418,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (!result.data) return setLoadError(true)
     if (!result.data.available) return onUnavailable()
     setPanel(result.data)
+    setLimits(result.data.limits)
     setThread(result.data.thread)
     setEarlier(result.data.earlier_threads)
   }, [blockId, cohortId, onUnavailable])
@@ -407,7 +448,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const showTurn = useCallback((data: TurnResponse) => {
     const status = data.turn.status
     readSeq.current += 1
-    if (status === 'completed' && data.thread) {
+    if (data.limits) setLimits(data.limits)
+    if (status === 'limit_reached' || status === 'budget_stop') {
+      // The limit box says what happened and when the helper is back.
+      setNotice(null)
+    } else if (status === 'completed' && data.thread) {
       // A readback can bring back a conversation listed under Earlier
       // questions (another tab went on to a newer one): it leaves the list,
       // and the one it replaces joins it.
@@ -660,6 +705,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   }
 
   const count = messageCharacterCount(draft)
+  const stop = limits && limitMessage(limits)
+  const left = limits && messagesLeft(limits)
   const hasConversation = Boolean(thread && thread.messages.length > 0)
   const earlierListId = `hint-helper-earlier-${blockId}`
   return (
@@ -729,6 +776,18 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{notice}</span>
           </p>
         )}
+        {limits && stop && (
+          <div data-study-helper-limit={limits.state} className="mb-3 flex gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-sm leading-6 text-ink">
+            {limits.state === 'budget_stop'
+              ? <CirclePause className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+              : <Clock className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />}
+            <div className="min-w-0 space-y-1 break-words">
+              <p>{stop}</p>
+              <p className="text-ink-secondary">{supportLine(limits)}</p>
+            </div>
+          </div>
+        )}
+        {left && <p data-study-helper-left className="mb-3 text-sm text-ink-secondary">{left}</p>}
       </div>
       <form data-study-helper-form onSubmit={(event) => void send(event)}>
         <label htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>

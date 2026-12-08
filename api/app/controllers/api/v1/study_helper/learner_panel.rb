@@ -43,6 +43,12 @@ module Api
           { id: thread.id, started_at: thread.created_at.iso8601, last_message_at: thread.last_message_at.iso8601, message_count: thread.message_count }
         end
 
+        # The learner's messages left today, any limit or stop reached, and
+        # the support line that goes with it (StudyHelper::LimitState).
+        def limits_json(cohort, turn_status: nil)
+          ::StudyHelper::LimitState.as_json(user: current_user, context: current_school_context, cohort: cohort, turn_status: turn_status)
+        end
+
         def render_unavailable
           render json: { error: "The hint helper isn't available for this exercise.", code: "unavailable" }, status: :forbidden
         end

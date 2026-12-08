@@ -286,10 +286,10 @@ it('a provider failure or timeout stays in the panel with the support option', a
 
 it('on the older lesson view the support option points below the exercise', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } }, 'below')
-  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'x', status: 'budget_stop' }, screen_found: [], thread: null }, error: null, status: 200 })
+  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'x', status: 'provider_failed' }, screen_found: [], thread: null }, error: null, status: 200 })
   await type('Why?')
   await submit()
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe('The hint helper is taking a break. Try again later, or use Ask for help below.')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('use Ask for help below to reach your instructor')
 })
 
 it('hands back to the closed state when the server says the helper is unavailable', async () => {

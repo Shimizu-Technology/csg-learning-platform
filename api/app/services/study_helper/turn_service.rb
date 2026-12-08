@@ -3,15 +3,18 @@ require "digest"
 module StudyHelper
   # One learner send, from the request to the reply the learner sees (design
   # note 5.2). This version runs: availability, the disclosure, the turn row,
-  # the payload screen (authored content, then the student's message and
-  # code), the fit check, one turn at a time and the reply's ladder step, the
-  # process slot, the spend envelope, the provider call and the reply check,
-  # then commits through TurnRecorder. A reply the check blocks gets one
-  # corrective call on the envelope's second allocation, and when that reply
-  # is blocked too the learner gets the fixed fallback (Fallback). Every path
-  # after the turn row leaves through TurnFinisher, which ends the turn and
-  # releases what it holds. The payload and the reply check read one copy of
-  # the exercise and learner (BlockSnapshot), whose digest the turn keeps;
+  # the worrying-message check (WorryingCheck), the payload screen (authored
+  # content, then the student's message and code), the fit check, the burst
+  # limits, one turn at a time and the reply's ladder step, the daily hold,
+  # the process slot, the spend envelope, the provider call and the reply
+  # check, then commits through TurnRecorder, which uses the day's message.
+  # A reply the check blocks gets one corrective call on the envelope's
+  # second allocation, and when that reply is blocked too the learner gets
+  # the fixed fallback (Fallback). Every path after the turn row leaves
+  # through TurnFinisher, which ends the turn and releases what it holds, the
+  # daily hold included, so a busy, budget or provider failure never uses a
+  # message. The payload and the reply check read one copy of the exercise
+  # and learner (BlockSnapshot), whose digest the turn keeps;
   # dispatch and serve refuse once a fresh read differs from it.
   #
   # No model text reaches the learner without the reply check: the first
@@ -157,8 +160,11 @@ module StudyHelper
         raise DisclosureGone unless StudyHelperDisclosureAck.exists?(id: @ack_id, school_id: @context.school_id, user_id: @user.id)
 
         expired_ids = StudyHelperTurn.where(school_id: @context.school_id, user_id: @user.id, status: StudyHelperTurn::ACTIVE_STATUSES)
-          .where(deadline_at: ..@now).order(:id).lock.pluck(:id, :envelope_id)
+          .where(deadline_at: ..@now).order(:id).lock.pluck(:id, :envelope_id, :quota_hold_token)
         StudyHelperTurn.where(id: expired_ids.map(&:first)).update_all(status: "interrupted", completed_at: @now, updated_at: @now) if expired_ids.any?
+        # Their daily holds go with them (lock order turn, bucket, hold), so a
+        # crashed message never holds the learner's last one past its deadline.
+        expired_ids.each { |_id, _envelope_id, token| Ai::Throttles.release_quota!(hold_token: token, now: @now) if token }
         inserted = StudyHelperTurn.insert_all(
           [ {
             envelope_id: SecureRandom.uuid, school_id: @context.school_id, user_id: @user.id, cohort_id: @cohort.id,
@@ -171,7 +177,7 @@ module StudyHelper
         )
         turn_id = inserted.rows.first&.first
       end
-      expired_ids.each { |_id, envelope_id| release_expired_claims(envelope_id) }
+      expired_ids.each { |_id, envelope_id, _token| release_expired_claims(envelope_id) }
       return [ StudyHelperTurn.find_by(id: turn_id), true ] if turn_id
 
       [ StudyHelperTurn.find_by(school_id: @context.school_id, user_id: @user.id, client_request_id: @client_request_id), false ]
@@ -220,6 +226,9 @@ module StudyHelper
       # (Availability checks it on the request); this catches an edit since.
       screened, authored = AuthoredScreen.screen_fields(authored_fields, identifier_context: identifier_context)
       return outcome.end_as("unavailable", error_code: Availability::AUTHORED_CONTENT_BLOCKED) if screened.blocked?
+      # Before anything below counts a message or spends, so a worrying
+      # message is still caught at every limit.
+      return if WorryingCheck.stop_turn?(turn: turn, outcome: outcome, message: @message, code: @code)
 
       screen = screen_student
       # Every reason is kept on the turn, comma-separated. There are four
@@ -235,6 +244,11 @@ module StudyHelper
       # output, makes no call and isn't counted.
       @built = build_payload(turn, outcome, authored, step: Ladder::ASK)
       return outcome.end_as("too_long", error_code: "input_bound_exceeded") unless @built.fits?
+
+      # Counted at admission, once per turn row: a later busy or budget stop
+      # still counts against the minute.
+      burst = Limits.check_burst!(school: school, user: @user)
+      return outcome.end_as("burst_limited", error_code: burst.scope_type || burst.status) unless burst.ok?
       return outcome.end_as("another_in_flight") unless start_in_flight!(turn)
 
       # One turn at a time, so the thread and counter read now are the ones
@@ -243,6 +257,7 @@ module StudyHelper
       outcome.ladder = decide_ladder(outcome)
       @built = build_payload(turn, outcome, authored, step: outcome.ladder.step)
       return outcome.end_as("too_long", error_code: "input_bound_exceeded") unless @built.fits?
+      return unless hold_message!(turn, outcome)
 
       slot = Ai::ProcessSlot.with_slot(feature_key: FEATURE_KEY) { respond(turn, outcome) }
       outcome.end_as("busy") if slot.busy?
@@ -337,6 +352,29 @@ module StudyHelper
       end
     rescue ActiveRecord::RecordNotUnique
       false
+    end
+
+    # One of today's messages held for this turn, in the transaction that
+    # locks the turn and saves the hold's token on it, so the exit path and a
+    # later send's admission can always find and release it. Lock order:
+    # school, turn, then the bucket and hold, as admission takes them. A turn
+    # past its deadline, or gone, takes nothing. The hold expires a little
+    # after the turn's deadline, so a crash can't keep it longer than that.
+    def hold_message!(turn, outcome)
+      held = StudyHelperTurn.transaction do
+        School.lock("FOR SHARE").find(@context.school_id)
+        locked = StudyHelperTurn.lock.find_by(id: turn.id)
+        now = Time.current
+        next unless locked&.live?(now)
+
+        result = Limits.hold_daily!(school: school, user: @user, cohort: @cohort, hold_ttl: locked.deadline_at + Limits::HOLD_GRACE - now, now: now)
+        locked.update_columns(quota_hold_token: result.hold_token, updated_at: now) if result.ok?
+        result
+      end
+      if held.nil? then outcome.end_as("interrupted")
+      elsif !held.ok? then outcome.end_as(held.status == :quota_exceeded ? "limit_reached" : "unavailable", error_code: held.status)
+      end
+      held&.ok? || false
     end
 
     def respond(turn, outcome)
