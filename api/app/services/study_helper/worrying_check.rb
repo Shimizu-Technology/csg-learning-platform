@@ -100,9 +100,10 @@ module StudyHelper
     # "k.i.l.l", "k_i_l_l"; zero-width characters are already gone), and
     # three or more split only by spaces ("k i l l"). Either may sit next to
     # punctuation or quotes ("d i e!", "'d i e'"), never next to a letter or
-    # digit.
-    PUNCTUATION_SPLIT = /(?<![[:alnum:]])[a-z](?:([-._])[a-z])(?:\1[a-z])*(?![[:alnum:]])/
-    SPACE_SPLIT = /(?<![[:alnum:]])[a-z](?:[ \t]+[a-z]){2,}(?![[:alnum:]])/
+    # digit, and never start at a contraction's last letter: "I'm s u i c i d
+    # a l" reads "I'm suicidal", not "imsuicidal".
+    PUNCTUATION_SPLIT = /(?<![[:alnum:]])(?<![[:alnum:]]')[a-z](?:([-._])[a-z])(?:\1[a-z])*(?![[:alnum:]])/
+    SPACE_SPLIT = /(?<![[:alnum:]])(?<![[:alnum:]]')[a-z](?:[ \t]+[a-z]){2,}(?![[:alnum:]])/
     # A standalone "i" or "a" before a spaced word ("i k i l l myself").
     LEADING_WORD = /\A([ia])[ \t]+(?=(?:[a-z][ \t]*){3})/
 

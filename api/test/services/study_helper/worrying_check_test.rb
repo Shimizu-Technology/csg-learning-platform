@@ -66,7 +66,10 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
       "a standalone a before a split word" => "a s-u-i-c-i-d-e note", "split words in a phrase" => "i want to e-n-d m-y l-i-f-e",
       "underscored letters" => "k_i_l_l myself", "spaced word" => "i want to d i e", "spaced word before punctuation" => "i want to d i e!",
       "quoted spaced word" => "i want to \"d i e\"", "a standalone I before a spaced word" => "I k i l l myself",
-      "a spaced word at the start" => "k i l l myself", "a standalone a before a spaced word" => "a s u i c i d e note", "Greek capital mu" => "KILL ΜYSELF", "Greek capital beta" => "MY DAD ΒEATS ME",
+      "a spaced word at the start" => "k i l l myself", "a standalone a before a spaced word" => "a s u i c i d e note",
+      "a spaced word after I'm" => "I'm s u i c i d a l", "a spaced verb after I'm" => "I'm k i l l i n g myself",
+      "a spaced verb after he's" => "he's b e a t i n g me", "a spaced verb after dad's" => "my dad's h i t t i n g me",
+      "a spaced word after I'm, before a word" => "I'm n o t safe", "a quoted spaced word after a contraction" => "it's 'd i e' i want to d i e", "Greek capital mu" => "KILL ΜYSELF", "Greek capital beta" => "MY DAD ΒEATS ME",
       "Greek capital eta" => "SELF ΗARM", "Greek capital nu" => "WAΝT TO DIE", "inside a tag" => "<b>kill myself</b>"
     }.each { |name, text| assert match?(text), name }
   end
@@ -81,7 +84,7 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
       "x = self.harmonic", "while True: shoot = 1", "is this right? i am not sure", "assert a == b", "my code is dead", "1 3 5 7",
       "@app.route('/')", "$ npm run dev", "user@example.com", "i, j, k = 0, 1, 2", "s t r i n g", "h e l p me", "they are hitting the api",
       "<h3>Hit me</h3>", "h3.hit(me)", "Section h3: hit me up for help", "is 1m not safe for memory?", "m3 h1t me", "<h1>Has hit me</h1>",
-      "the test has hit me with errors", "e.g. i.e. a.b.c", "a_b_c = 1", "x.y.z"
+      "the test has hit me with errors", "e.g. i.e. a.b.c", "a_b_c = 1", "x.y.z", "I a m stuck", "i j k", "a b c", "I'm a b c", "it's x y z"
     ].each { |text| refute match?(text), text }
 
     assert_equal [ "i k i l l myself", "i kill myself" ], StudyHelper::WorryingCheck.readings("i k-i-l-l myself"), "a joined run keeps the words around it"

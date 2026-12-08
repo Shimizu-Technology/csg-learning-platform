@@ -321,16 +321,28 @@ module StudyHelper
       worrying_not_recorded(turn, outcome, e)
     end
 
-    # The row, when it is still there, ends worrying too, from any status a
-    # match can end it from, so a readback answers with the fixed text.
+    # The outcome is worrying first, so the learner always gets the fixed
+    # text. The row, when it is still there, then ends worrying too, from any
+    # status a match can end it from, so a readback answers the same; that
+    # update is best effort, and a failure is logged and reported with ids
+    # and the error class only.
     def worrying_not_recorded(turn, outcome, error)
-      Rails.logger.warn("study_helper.worrying_not_recorded turn_id=#{turn.id} error=#{error&.class&.name}")
-      WorryingAlert.ops_alert!("worrying message not recorded", turn_id: turn.id, school_id: @context.school_id, user_id: @user.id,
-        cohort_id: @cohort.id)
+      outcome.end_as("worrying", error_code: NOT_RECORDED)
+      update_error = mark_not_recorded(turn)
+      Rails.logger.warn("study_helper.worrying_not_recorded turn_id=#{turn.id} error=#{error&.class&.name} update_error=#{update_error}")
+      ids = { turn_id: turn.id, school_id: @context.school_id, user_id: @user.id, cohort_id: @cohort.id }
+      ids[:turn_update_error] = update_error if update_error
+      WorryingAlert.ops_alert!("worrying message not recorded", **ids)
+    end
+
+    # nil, or the class of the error that stopped the update.
+    def mark_not_recorded(turn)
       now = Time.current
       StudyHelperTurn.where(id: turn.id, status: TurnRecorder::WORRYING_FROM)
         .update_all(status: "worrying", error_code: NOT_RECORDED, completed_at: now, updated_at: now)
-      outcome.end_as("worrying", error_code: NOT_RECORDED)
+      nil
+    rescue ActiveRecord::ActiveRecordError => e
+      e.class.name
     end
 
     def screen_for_record(outcome)

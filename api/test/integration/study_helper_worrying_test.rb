@@ -639,6 +639,8 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     assert_equal SchoolBrand.current.product_name, mobile["title"]
     assert_includes mobile["body"], "A hint helper conversation needs your attention."
     assert_nil mobile.dig("data", "destination")
+    refute SchoolMembership.exists?(school_id: @school.id, user_id: @owner.id), "Leon has no membership in the learner's school"
+    refute mobile["data"].key?("school_slug"), "the app would drop a tap for a school it can't switch to"
     assert_equal [ support, support ], mobile["data"].values_at("path", "destination_path"),
       "the app hands the Support view to its link fallback instead of opening Updates"
     [ web.sole, expo.sole.to_json ].each { |payload| refute_match(/Ana|Cruz|Python Fundamentals|worrying/i, payload) }
@@ -697,6 +699,45 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     assert_equal 0, StudyHelper::AlertDelivery.reconcile_notices!
     assert run_tick!
     assert_empty Notification.where(notifiable_type: "StudyHelperFlag"), "no orphan notice"
+  end
+
+  test "a notice that can't be made never stops the due alerts, and is reported" do
+    ENV["PLATFORM_OWNER_USER_ID"] = ""
+    OpsAlerts.stub(:deliver, :sent) { 2.times { send_turn(WORRYING) } }
+    first, repeat = StudyHelperFlag.where(kind: "worrying").order(:id)
+    ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
+    original = StudyHelper::WorryingAlert.method(:notify_missing!)
+    broken = ->(flag_id, **options) { flag_id == repeat.id ? raise(IOError, "broken") : original.call(flag_id, **options) }
+
+    travel 1.hour
+    StudyHelper::WorryingAlert.stub(:notify_missing!, broken) { refute run_tick!, "the missing notice is reported" }
+
+    assert_equal "delivered", first.reload.alert_state
+    assert_equal [ first ], Notification.all.map(&:notifiable)
+    assert_equal [ "error", "StudyHelper::AlertDelivery::AlertDeliveryIncomplete" ],
+      ScheduledTaskRun.find_by!(name: "study_helper_alerts").last_result.values_at("status", "error")
+  end
+
+  test "a failed turn update after an unrecorded match still answers with the fixed text and reports it" do
+    ops = []
+    original = StudyHelperTurn.method(:where)
+    failing = lambda do |*args, **conditions|
+      relation = original.call(*args, **conditions)
+      if conditions[:status] == StudyHelper::TurnRecorder::WORRYING_FROM
+        relation.define_singleton_method(:update_all) { |*| raise ActiveRecord::LockWaitTimeout, "lock timeout" }
+      end
+      relation
+    end
+    gone = ->(*) { raise ActiveRecord::RecordNotFound }
+    body = OpsAlerts.stub(:deliver, ->(subject:, text:) { ops << [ subject, text ] && :sent }) do
+      StudyHelper::TurnRecorder.stub(:lock_cohort_and_block!, gone) { StudyHelperTurn.stub(:where, failing) { send_turn(WORRYING) } }
+    end
+
+    assert_equal [ "worrying", StudyHelper::WorryingText.text ], [ body.dig("turn", "status"), body["fixed_text"] ]
+    assert_empty @client.requests
+    subject, text = ops.sole
+    assert_equal "Hint helper: worrying message not recorded", subject
+    assert_match(/\Aturn_id=\d+ school_id=\d+ user_id=\d+ cohort_id=\d+ turn_update_error=ActiveRecord::LockWaitTimeout\z/, text)
   end
 
   private

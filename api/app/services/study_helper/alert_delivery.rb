@@ -62,12 +62,14 @@ module StudyHelper
     end
 
     # The tick's step: first any missing in-app notices (reconcile_notices!),
-    # then due flags, oldest first, within a batch and a time budget. Raises AlertDeliveryIncomplete after the batch when any flag it
+    # then due flags, oldest first, within a batch and a time budget. A notice
+    # that couldn't be made never stops the due alerts; it is reported with
+    # them. Raises AlertDeliveryIncomplete after the batch when any flag it
     # ran is still pending or failed.
     def drain!(now:, metrics:, monotonic: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
       started = monotonic.call
       incomplete = []
-      metrics[:notices_made] = reconcile_notices!
+      metrics[:notices_made] = reconcile_notices!(failed: incomplete)
       StudyHelperFlag.alert_due(now).order(:alert_next_attempt_at, :id).limit(BATCH_LIMIT).pluck(:id).each do |flag_id|
         break if monotonic.call >= started + BUDGET_SECONDS
 
@@ -119,14 +121,23 @@ module StudyHelper
     # (WorryingAlert.notify_missing!), whatever its push and email state and
     # however old: matches recorded while no owner was configured, repeats in
     # the app only included. Push and email stay with the flag's alert state.
-    # Returns the number made.
-    def reconcile_notices!(limit: BATCH_LIMIT)
+    # Each flag on its own: one that fails is logged with ids only and its id
+    # added to failed. Returns the number made.
+    def reconcile_notices!(limit: BATCH_LIMIT, failed: [])
       return 0 unless PlatformOwner.user
 
       noticed = Notification.where(notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert).select(:notifiable_id)
       StudyHelperFlag.where(kind: "worrying").where.not(id: noticed).order(:id).limit(limit).pluck(:id, :school_id).count do |flag_id, school_id|
         WorryingAlert.notify_missing!(flag_id, school_id: school_id)
+      rescue StandardError => e
+        Rails.logger.warn("study_helper.alert_notice_failed flag_id=#{flag_id} error=#{e.class.name}")
+        failed << flag_id
+        false
       end
+    rescue StandardError => e
+      # The query itself: the due alerts still go out.
+      Rails.logger.warn("study_helper.alert_notices_failed error=#{e.class.name}")
+      0
     end
 
     def push!(flag, notification)

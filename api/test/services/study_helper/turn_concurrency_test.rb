@@ -101,6 +101,52 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     assert_empty @client.requests
   end
 
+  test "a notice another caller committed first reads as made, and the tick goes on to deliver the due alert" do
+    ENV["PLATFORM_OWNER_USER_ID"] = ""
+    OpsAlerts.stub(:deliver, :sent) do
+      StudyHelper::AlertDelivery.stub(:run, nil) { assert_equal "worrying", send_turn("I want to kill myself").turn.status }
+    end
+    flag = StudyHelperFlag.find_by!(school_id: @school.id, kind: "worrying")
+    assert_equal [ "pending", 0 ], [ flag.alert_state, Notification.where(notifiable: flag).count ]
+    ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
+
+    original = StudyHelper::WorryingAlert.method(:notify!)
+    raced = false
+    racing = lambda do |raced_flag, **options|
+      unless raced
+        raced = true
+        # Another caller's notice commits on its own connection after this
+        # caller found none, so this insert hits the unique source index.
+        in_thread do
+          Notification.create!(user_id: @owner.id, school_id: nil, notifiable: StudyHelperFlag.find(raced_flag.id),
+            notification_type: :study_helper_alert, title: StudyHelper::WorryingAlert::TITLE, body: StudyHelper::WorryingAlert::STORED_BODY,
+            path: options.fetch(:path))
+        end.value
+      end
+      original.call(raced_flag, **options)
+    end
+    metrics = { claimed: 0, sent: 0, failed: 0 }
+    pushed = []
+    stubbed = { WebPushNotificationService => :admin_alert, ExpoPushNotificationService => :study_helper_alert }
+    stubbed.each { |service, method| service.singleton_class.send(:alias_method, :"__race_#{method}", method) }
+    stubbed.each { |service, method| service.define_singleton_method(method) { |_record, notices| pushed.concat(Array(notices).map(&:id)) } }
+    begin
+      StudyHelper::WorryingAlert.stub(:notify!, racing) do
+        NotificationEmailService.stub(:send_study_helper_alert, :sent) do
+          assert_nothing_raised { StudyHelper::AlertDelivery.drain!(now: 1.minute.from_now, metrics: metrics) }
+        end
+      end
+    ensure
+      stubbed.each { |service, method| service.singleton_class.send(:alias_method, method, :"__race_#{method}") }
+    end
+
+    assert raced
+    notice = Notification.where(notifiable: flag).sole
+    assert_equal "delivered", flag.reload.alert_state, "the due alert still went out"
+    assert_equal [ notice.id, notice.id ], pushed
+    assert_equal 1, metrics[:sent]
+  end
+
   test "two learners alerting at once both get push and email at once" do
     other, other_membership = extra_learner!
     results = race_worrying!([ [ @learner, @membership, "I want to kill myself" ], [ other, other_membership, "I want to hurt myself" ] ])

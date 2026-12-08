@@ -79,18 +79,21 @@ module StudyHelper
     # Leon's notice for a worrying flag recorded while no owner was
     # configured, made once there is one: for a repeat in the app only as
     # much as for a flag owed push and email. It takes the school row FOR
-    # SHARE first, the lock the operator purge holds FOR NO KEY UPDATE, and
-    # reads the flag again under it, so a purge that committed first leaves
-    # nothing to notify and one that comes later deletes the notice with the
-    # flag. A flag that already has a notice, for any owner, gets no other.
-    # Returns Leon's notice, or nil when there is no owner or no flag.
+    # SHARE first, the lock the operator purge holds FOR NO KEY UPDATE, then
+    # the flag FOR UPDATE, reread under it, so a purge that committed first
+    # leaves nothing to notify, one that comes later deletes the notice with
+    # the flag, and two callers at once make one notice. A flag that already
+    # has a notice, for any owner, gets no other; an insert another caller
+    # won anyway (the unique source index) reads as that notice. Its own
+    # savepoint, so a failure never aborts a caller's transaction. Returns
+    # Leon's notice, or nil when there is no owner or no flag.
     def notify_missing!(flag_id, school_id:)
       owner = PlatformOwner.user
       return nil unless owner
 
-      StudyHelperFlag.transaction do
+      StudyHelperFlag.transaction(requires_new: true) do
         School.lock("FOR SHARE").find(school_id)
-        flag = StudyHelperFlag.lock("FOR SHARE").find_by(id: flag_id, kind: "worrying")
+        flag = StudyHelperFlag.lock.find_by(id: flag_id, kind: "worrying")
         next nil unless flag
 
         existing = Notification.where(notifiable: flag, notification_type: :study_helper_alert)
@@ -99,6 +102,9 @@ module StudyHelper
         thread = flag.thread
         notify!(flag, owner: owner, path: path(school: thread.school, cohort_id: thread.cohort_id, user_id: thread.user_id))
       end
+    rescue ActiveRecord::RecordNotUnique
+      Notification.find_by(notifiable_type: "StudyHelperFlag", notifiable_id: flag_id, notification_type: :study_helper_alert,
+        user_id: owner.id, school_id: nil)
     end
 
     # One atomic statement, safe under concurrency: a row is returned only
