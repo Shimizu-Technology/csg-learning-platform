@@ -26,6 +26,11 @@ const focus = (hook: { result: { current: ReturnType<typeof useKeepInputAboveKey
   act(() => { hook.result.current.inputProps.onFocus(); jest.runOnlyPendingTimers(); });
 };
 
+// The text grows a line; the hook measures it on the next frame, once the new height is laid out.
+const grow = (hook: { result: { current: ReturnType<typeof useKeepInputAboveKeyboard> } }) => {
+  act(() => { hook.result.current.inputProps.onContentSizeChange(); jest.runOnlyPendingTimers(); });
+};
+
 beforeEach(() => {
   jest.useFakeTimers();
   setOs('ios');
@@ -80,12 +85,12 @@ it('follows the text as it grows a line, without animating mid-typing', () => {
   // Already clear of the keyboard: stay put.
   expect(scrollTo).not.toHaveBeenCalled();
   frame.height = 320;
-  act(() => hook.result.current.inputProps.onContentSizeChange());
+  grow(hook);
   expect(scrollTo).toHaveBeenLastCalledWith({ y: 300 + 320 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
   // The next line scrolls on from where the last one left off, even before a scroll event reports it.
   frame.height = 340;
   frame.y = 300 - (300 + 320 + INPUT_KEYBOARD_GAP - keyboardTop);
-  act(() => hook.result.current.inputProps.onContentSizeChange());
+  grow(hook);
   expect(scrollTo).toHaveBeenLastCalledWith({ y: 300 + 340 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
 });
 
@@ -103,7 +108,7 @@ it('ignores growth after the input loses focus', () => {
   focus(hook);
   scrollTo.mockClear();
   focused = null;
-  act(() => hook.result.current.inputProps.onContentSizeChange());
+  grow(hook);
   act(() => { didShow?.(); jest.runOnlyPendingTimers(); });
   expect(scrollTo).not.toHaveBeenCalled();
 });
@@ -138,29 +143,34 @@ it('hands the input props to child components, and none outside a provider', () 
 
 const changed = (text: string) => ({ nativeEvent: { text } }) as TextInputChangeEvent;
 
-it('keeps the top of a tall box in view while the user edits inside it, and follows typing at its end', () => {
+it('keeps the caret in place while the user edits inside a tall box, and follows typing at its end', () => {
   const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
   // 600pt tall: more than the 509pt between the scroll view's top and the keyboard.
   frame.y = 150;
   frame.height = 600;
   focus(hook);
-  expect(scrollTo).toHaveBeenLastCalledWith({ y: 150 - scrollTop.y - INPUT_KEYBOARD_GAP, animated: true });
+  const afterFocus = 150 - scrollTop.y - INPUT_KEYBOARD_GAP;
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterFocus, animated: true });
   scrollTo.mockClear();
   frame.y = scrollTop.y + INPUT_KEYBOARD_GAP;
-  // The first change after focus doesn't say where the caret is, and an edit before the end keeps it there: either
-  // way the box's top stays put rather than scrolling to its end.
+  // An edit before the end that wraps a line moves the caret down by that line: scroll by just that much, so the caret
+  // stays where it was, rather than to the box's end. The first change after focus doesn't say where the caret is
+  // either, so it does the same.
   act(() => hook.result.current.inputProps.onChange(changed('First line\nSecond line')));
   frame.height = 620;
-  act(() => hook.result.current.inputProps.onContentSizeChange());
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterFocus + 20, animated: false });
   act(() => hook.result.current.inputProps.onChange(changed('First line\nAdded\nSecond line')));
-  frame.height = 640;
-  act(() => hook.result.current.inputProps.onContentSizeChange());
-  expect(scrollTo).not.toHaveBeenCalled();
+  frame.y -= 20;
+  frame.height = 650;
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterFocus + 20 + 30, animated: false });
   // Typing at the end: its end, where the caret is, comes into view.
   act(() => hook.result.current.inputProps.onChange(changed('First line\nAdded\nSecond line\nThird')));
-  frame.height = 660;
-  act(() => hook.result.current.inputProps.onContentSizeChange());
-  expect(scrollTo).toHaveBeenLastCalledWith({ y: 150 - scrollTop.y - INPUT_KEYBOARD_GAP + frame.y + 660 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
+  frame.y -= 30;
+  frame.height = 670;
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterFocus + 20 + 30 + frame.y + 670 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
 });
 
 it('cancels a pending reveal when the screen unmounts', () => {
@@ -221,14 +231,14 @@ it('waits for a page sheet with no height yet instead of measuring from the bott
   expect(scrollTo).not.toHaveBeenCalled();
 });
 
-it('measures from the top of an iPad page sheet, which floats centered on the screen', () => {
+it('measures an iPad page sheet from the bottom-anchored top, which never leaves the input short', () => {
   setPad(true);
   const window = Dimensions.get('window').height;
-  // Centered: 200pt shorter than the window leaves 100pt above it.
-  const sheet = { current: { measureInWindow: ((callback) => callback(0, 0, 700, window - 200)) as Measure } as unknown as View };
+  // On an iPad in portrait the page sheet ends at the screen's bottom edge, 200pt below its top less its height.
+  const sheet = { current: { measureInWindow: ((callback) => callback(0, 0, 820, window - 200)) as Measure } as unknown as View };
   const hook = renderHook(() => useKeepInputAboveKeyboard(scroll, sheet));
   focus(hook);
-  expect(scrollTo).toHaveBeenCalledWith({ y: 500 + 140 + INPUT_KEYBOARD_GAP - (keyboardTop - 100), animated: true });
+  expect(scrollTo).toHaveBeenCalledWith({ y: 500 + 140 + INPUT_KEYBOARD_GAP - (keyboardTop - 200), animated: true });
 });
 
 it('places a page sheet on a phone and on an iPad, and none before it has a height', () => {
@@ -236,9 +246,8 @@ it('places a page sheet on a phone and on an iPad, and none before it has a heig
   expect(pageSheetTop(0)).toBeNull();
   expect(pageSheetTop(window - 54)).toBe(54);
   setPad(true);
-  expect(pageSheetTop(window - 200)).toBe(100);
-  setOs('android');
-  expect(pageSheetTop(window - 54)).toBe(54);
+  expect(pageSheetTop(window - 42)).toBe(42);
+  expect(pageSheetTop(window + 10)).toBe(0);
 });
 
 it('gives a page sheet keyboard avoiding view the sheet top as its offset', () => {

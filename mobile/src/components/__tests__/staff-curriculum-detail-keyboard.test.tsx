@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? true : () => null }));
@@ -19,4 +20,20 @@ it('keeps the curriculum search above the keyboard below a header that stops gro
   const scroll = expectKeptAboveKeyboard(search);
   expect({ insets: scroll.props.automaticallyAdjustKeyboardInsets, taps: scroll.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
   for (const text of ['CONTENT', 'STAFF TOOLS']) expect(screen.getByText(text).props.maxFontSizeMultiplier).toBeDefined();
+});
+
+it('stacks the staff tools pill and the curriculum status under their text at large text sizes', async () => {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, fontScale: 3 }, screen: { ...Dimensions.get('screen'), fontScale: 3 } });
+  try {
+    const screen = render(<QueryClientProvider client={client}><StaffCurriculumScreen /></QueryClientProvider>);
+    await screen.findByLabelText('Search curriculum');
+    // Beside the name, the pill squeezed the kicker and name to a few letters; beside the eyebrow, the status ran off the card.
+    const pill = StyleSheet.flatten(screen.getByText('STAFF TOOLS').parent?.parent?.props.style);
+    expect({ alignSelf: pill.alignSelf, marginTop: pill.marginTop }).toEqual({ alignSelf: 'flex-start', marginTop: 6 });
+    const hero = StyleSheet.flatten(screen.getByText('CURRICULUM').parent?.parent?.props.style);
+    expect(hero.flexDirection).toBeUndefined();
+  } finally {
+    Dimensions.set({ window, screen: Dimensions.get('screen') });
+  }
 });

@@ -11,14 +11,14 @@ type KeepInputProps = { onFocus: () => void; onContentSizeChange: () => void; on
 
 /**
  * Where a page sheet's top edge sits on screen, given its laid-out height. Views inside a page-sheet Modal measure from
- * that edge, not the screen's top. A phone's page sheet ends at the screen's bottom edge; an iPad's floats centered.
+ * that edge, not the screen's top, and nothing inside the sheet can measure the edge itself. A page sheet ends at the
+ * screen's bottom edge on a phone and on an iPad in portrait (checked on the simulator). Should one float above the
+ * bottom, this puts its top lower than it is, so inputs scroll a little further than needed, never too little.
  * Null until the sheet has a height.
  */
 export function pageSheetTop(sheetHeight: number) {
   if (!(sheetHeight > 0)) return null;
-  const window = Dimensions.get('window').height;
-  const top = Platform.OS === 'ios' && Platform.isPad ? (window - sheetHeight) / 2 : window - sheetHeight;
-  return Math.max(0, top);
+  return Math.max(0, Dimensions.get('window').height - sheetHeight);
 }
 
 /**
@@ -58,12 +58,16 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
   // The focused input's text as of its last change, and whether that change was at the end, where the caret then is.
   const text = useRef<string | null>(null);
   const typingAtEnd = useRef(false);
+  // The focused input's height when last measured, to tell how much a change grew it.
+  const inputHeight = useRef<number | null>(null);
   const frames = useRef(new Set<number>());
   const mounted = useRef(true);
 
-  // On focus, animated. As the text grows, instant, so quick typing never measures mid-scroll. Never past the input's
-  // top, so a box taller than the room above the keyboard keeps its first line (and an empty box's caret) in view,
-  // unless the user is typing at the end of the text: then its end, where the caret is, comes into view.
+  // On focus, animated, and never past the input's top: a box taller than the room above the keyboard keeps its first
+  // line (and an empty box's caret) in view. As the text grows, instant, so quick typing never measures mid-scroll:
+  // typing at the end brings the end, where the caret is, into view; an edit elsewhere scrolls only by what it grew, so
+  // the caret, which moved down with it, stays where it was on screen. Both wait a frame: the size event can arrive
+  // before the new height is laid out, and measuring then misses the new line.
   const reveal = useCallback((growing: boolean) => {
     const node = input.current;
     const keyboard = Keyboard.metrics();
@@ -71,12 +75,14 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
     const scrollView = () => mounted.current && node && node === TextInput.State.currentlyFocusedInput() ? scrollRef.current : null;
     if (Platform.OS !== 'ios' || !node || !keyboard || !scrollView()) return;
     const measure = (sheetTop: number) => node.measureInWindow((_x, y, _width, height) => {
+      const grown = inputHeight.current === null ? 0 : height - inputHeight.current;
+      inputHeight.current = height;
       const overlap = y + height + INPUT_KEYBOARD_GAP - (keyboard.screenY - sheetTop);
       const current = scrollView();
       if (overlap <= 0 || !current) return;
       current.getNativeScrollRef()?.measureInWindow((_scrollX, scrollTop) => {
         const scroll = scrollView();
-        const shift = growing && typingAtEnd.current ? overlap : Math.min(overlap, y - scrollTop - INPUT_KEYBOARD_GAP);
+        const shift = !growing ? Math.min(overlap, y - scrollTop - INPUT_KEYBOARD_GAP) : typingAtEnd.current ? overlap : Math.min(overlap, grown);
         if (!scroll || shift <= 0) return;
         offset.current += shift;
         scroll.scrollTo({ y: offset.current, animated: !growing });
@@ -90,15 +96,15 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
     });
   }, [scrollRef, sheetRef]);
 
-  const nextFrame = useCallback(() => {
-    const frame = requestAnimationFrame(() => { frames.current.delete(frame); reveal(false); });
+  const nextFrame = useCallback((growing: boolean) => {
+    const frame = requestAnimationFrame(() => { frames.current.delete(frame); reveal(growing); });
     frames.current.add(frame);
   }, [reveal]);
 
   useEffect(() => {
     mounted.current = true;
     const pending = frames.current;
-    const subscription = Keyboard.addListener('keyboardDidShow', nextFrame);
+    const subscription = Keyboard.addListener('keyboardDidShow', () => nextFrame(false));
     return () => {
       mounted.current = false;
       subscription.remove();
@@ -117,9 +123,10 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
         input.current = TextInput.State.currentlyFocusedInput();
         text.current = null;
         typingAtEnd.current = false;
-        nextFrame();
+        inputHeight.current = null;
+        nextFrame(false);
       },
-      onContentSizeChange: () => reveal(true),
+      onContentSizeChange: () => nextFrame(true),
       onChange: (event: TextInputChangeEvent) => {
         const next = event.nativeEvent.text;
         typingAtEnd.current = text.current !== null && editedAtEnd(text.current, next);
@@ -133,7 +140,7 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
       inputProps,
       bubbledProps,
     };
-  }, [reveal, nextFrame]);
+  }, [nextFrame]);
   useEffect(() => { keepInputScrollViews.set(props.inputProps.onFocus, scrollRef); }, [props, scrollRef]);
   return props;
 }
