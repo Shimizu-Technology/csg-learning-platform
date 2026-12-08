@@ -4,8 +4,10 @@ module StudyHelper
   # The structure every helper reply comes back in (design note 9.1): one
   # JSON object with exactly reply (non-blank text), worrying and
   # answer_request (true or false), with nothing before or after it but
-  # whitespace. Anything else is malformed: the turn fails as a provider
-  # failure and the raw reply is kept for staff only, never shown.
+  # whitespace. A reply flagged worrying may be blank: it is never shown, and
+  # the flag must still stop the turn. Anything else is malformed: the turn
+  # fails as a provider failure and the raw reply is kept for staff only,
+  # never shown.
   #
   # worrying is the model's signal that the student's message seems
   # worrying; answer_request that they asked for the answer. Both are stored
@@ -29,8 +31,8 @@ module StudyHelper
       return nil unless value.is_a?(Hash) && value.keys.sort == KEYS.sort
 
       reply, worrying, answer_request = value.values_at(*KEYS)
-      return nil unless reply.is_a?(String) && reply.strip.present?
       return nil unless [ worrying, answer_request ].all? { |flag| flag == true || flag == false }
+      return nil unless reply.is_a?(String) && (worrying || reply.strip.present?)
 
       Parsed.new(reply: reply, worrying: worrying, answer_request: answer_request)
     rescue JSON::ParserError, EncodingError

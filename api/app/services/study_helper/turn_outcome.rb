@@ -31,6 +31,10 @@ module StudyHelper
 
     def completed? = status == "completed"
 
+    # The turn's messages are already written: by its commit, or by the
+    # worrying record (WorryingAlert), which wrote its kept replies too.
+    def recorded? = completed? || status == "worrying"
+
     def keep_staff_only(kind, body, check_outcome: {})
       @kept << Kept.new(kind: kind, body: body, check_outcome: check_outcome)
     end

@@ -145,6 +145,20 @@ class ExpoPushNotificationService
     end
   end
 
+  # A worrying hint helper message for the platform owner. The app has no
+  # screen for the learner's Support view, so the web path itself goes as the
+  # destination path: the app hands it to the browser (its link fallback)
+  # instead of opening Updates. The path carries the learner's school
+  # (school_slug), but the payload doesn't: the owner may have no membership
+  # there, and the app drops a tap for a school it can't switch to.
+  def self.study_helper_alert(_record, notifications)
+    new.deliver_notifications(notifications, school_slug: false) do |notification|
+      { title: notification.title, body: notification.body.to_s,
+        data: { destination: nil, path: notification.path, destination_path: notification.path },
+        sound: "default", channelId: "announcements" }
+    end
+  end
+
   def self.mobile_help_path(help_request)
     return "/lesson/#{help_request.context_path.delete_prefix('/lessons/').split(/[?#]/, 2).first}" if help_request.context_path.start_with?("/lessons/")
 
@@ -163,7 +177,8 @@ class ExpoPushNotificationService
     "/staff/submission/#{submission.id}#{suffix}"
   end
 
-  def deliver_notifications(notifications, drain_receipts: true)
+  # school_slug: false leaves the school out of the payload's data.
+  def deliver_notifications(notifications, drain_receipts: true, school_slug: true)
     @attempt_failure = nil
     @failed_notification_ids = []
     @completed_notification_ids = []
@@ -183,6 +198,7 @@ class ExpoPushNotificationService
       payload = yield(notification)
       if scoped
         payload = notification.push_school_fields(payload, native: true, multi_school: multi_school_ids.include?(notification.user_id))
+        payload = payload.merge(data: payload.fetch(:data).except(:school_slug)) unless school_slug
       end
       payload = payload.merge(data: (payload[:data] || {}).merge(recipient_user_id: notification.user_id))
       tokens.map { |token| [ token, payload.merge(to: token.token), notification.id ] }

@@ -19,6 +19,8 @@ module Api
           .includes(:actor, :notifiable)
           .offset((page_param - 1) * per_page_param)
           .limit(per_page_param)
+          .to_a
+        preload_alert_flags(notifications)
 
         render json: {
           notifications: notifications.map { |notification| notification_json(notification) },
@@ -119,14 +121,31 @@ module Api
         { school_slug: current_school_context.school_slug }
       end
 
+      # Leon's worrying-message alerts name the learner and course from the
+      # live flag (StudyHelper::WorryingAlert.copy); the stored row doesn't.
+      def preload_alert_flags(notifications)
+        flags = notifications.select(&:study_helper_alert?).map(&:notifiable).grep(StudyHelperFlag)
+        ActiveRecord::Associations::Preloader.new(records: flags, associations: { thread: [ :user, :school, { cohort: :curriculum } ] }).call
+      end
+
+      # Only the platform owner, the one recipient, ever sees the learner's
+      # name and course on one.
+      def live_alert_copy(notification)
+        return unless notification.study_helper_alert? && notification.notifiable.is_a?(StudyHelperFlag)
+        return unless PlatformOwner.granted_to?(current_user)
+
+        ::StudyHelper::WorryingAlert.copy(notification.notifiable)
+      end
+
       def notification_json(notification)
         destination_path = notification.destination_path(staff_viewer: current_school_staff?)
+        live = live_alert_copy(notification)
         {
           id: notification.id,
           **(@notification_school_json ||= notification_school_json),
           notification_type: notification.notification_type,
           title: notification.title,
-          body: notification.body,
+          body: live&.body || notification.body,
           path: notification.legacy_path,
           destination_path: destination_path,
           destination: notification.destination(destination_path),

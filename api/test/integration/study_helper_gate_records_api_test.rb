@@ -50,6 +50,23 @@ class StudyHelperGateRecordsApiTest < ActionDispatch::IntegrationTest
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
+  test "while the worrying-message text holds its placeholder the listing names it, valid against the contract, and recording isn't held up" do
+    StudyHelper::WorryingText.text = nil
+    as_user(@owner, school: @csg) do
+      get path, headers: @headers
+      assert_response :success
+    end
+    assert_includes response.parsed_body.dig("readiness", "reasons"), "worrying_text_pending"
+    refute response.parsed_body.dig("readiness", "ok")
+
+    as_user(@owner, school: @csg) do
+      post path, params: gate_body, headers: @headers, as: :json
+      assert_response :created, "the gate record is made; the helper stays closed until the text is approved"
+    end
+    get_reasons = -> { as_user(@owner, school: @csg) { get path, headers: @headers } && response.parsed_body.dig("readiness", "reasons") }
+    assert_equal [ "worrying_text_pending" ], get_reasons.call
+  end
+
   test "only the owner reads or records gate records" do
     [ @admin, @instructor, @observer ].each do |user|
       as_user(user, school: @csg) do

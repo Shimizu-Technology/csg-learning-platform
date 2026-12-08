@@ -9,8 +9,8 @@ module StudyHelper
   #    is interrupted.
   # 2. Keep every model reply no learner sees for staff (TurnRecorder), each
   #    flagged, with the student's message once beside them. A committed
-  #    turn already wrote them with its reply. Turns without a model reply
-  #    store no messages.
+  #    turn already wrote them with its reply, and a worrying one with the
+  #    fixed text. Turns without a model reply store no messages.
   # 3. Release the turn's daily hold unless its commit used it, so a turn
   #    that showed no reply uses no message. A failed release is logged; the
   #    hold expires shortly after the turn's deadline, and the learner's next
@@ -25,8 +25,10 @@ module StudyHelper
 
     def finish!(turn, outcome:, subject:, thread_id:, now: Time.current)
       status, error_code = terminal_status(turn, outcome, now)
-      if outcome.staff_only? && !outcome.completed?
+      if outcome.staff_only? && !outcome.recorded?
         keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
+      elsif status == "worrying"
+        end_worrying_turn!(turn, error_code, now)
       else
         end_turn!(turn, status, error_code, now)
       end
@@ -73,6 +75,22 @@ module StudyHelper
       # Logs ids and the error class only, never text.
       Rails.logger.warn("study_helper.keep_for_staff_failed turn_id=#{turn.id} error=#{e.class.name}")
       end_turn!(turn, status, error_code, now)
+    end
+
+    # A worrying turn's learner always gets the fixed text, so ending its row
+    # is best effort: a failure is logged with ids and the error class, and
+    # reported to the ops list with them, unless the unrecorded match already
+    # sent that alert (TurnService#worrying_not_recorded). The daily hold and
+    # claims are still released (finish!'s ensure); a row left in progress
+    # expires at the learner's next send after its deadline.
+    def end_worrying_turn!(turn, error_code, now)
+      end_turn!(turn, "worrying", error_code, now)
+    rescue ActiveRecord::ActiveRecordError => e
+      Rails.logger.warn("study_helper.end_worrying_turn_failed turn_id=#{turn.id} error=#{e.class.name}")
+      return if error_code == TurnService::NOT_RECORDED
+
+      WorryingAlert.ops_alert!("worrying turn not ended", turn_id: turn.id, school_id: turn.school_id, user_id: turn.user_id,
+        turn_update_error: e.class.name)
     end
 
     def end_turn!(turn, status, error_code, now)

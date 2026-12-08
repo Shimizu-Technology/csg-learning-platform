@@ -120,6 +120,16 @@ class ScheduledTick
     ),
     Task.new(name: "db_backup_freshness", daily_hour: nil,
       call: ->(now, _last_date, metrics) { DbBackupFreshness.new.call(now: now, metrics: metrics) }),
+    # Hourly: send worrying-message alerts the request couldn't (a crash, an
+    # outage, a provider that never started). Push and email HTTP run outside
+    # the global advisory-lock transaction. A flag still undelivered after
+    # its run ends the task in error, which alerts the ops list.
+    Task.new(
+      name: "study_helper_alerts",
+      daily_hour: nil,
+      hold_lock: false,
+      call: ->(now, _last_date, metrics) { StudyHelper::AlertDelivery.drain!(now: now, metrics: metrics) }
+    ),
     # Hourly: sweep crashed AI dispatch claims, prune expired throttle buckets/holds,
     # run registered feature content purgers, and enforce metadata retention caps
     # while scrubbing (never deleting) expired unsettled financial holds.
@@ -281,6 +291,7 @@ class ScheduledTick
     when "github_reconciliation" then GithubReconciliationService.preview(@now)
     when "github_issue_deliveries" then GithubIssueDeliveryDrain.preview(@now)
     when "ai_retention_purge" then Ai::RetentionPurger.preview(@now)
+    when "study_helper_alerts" then { would_claim: StudyHelperFlag.alert_due(@now).limit(StudyHelper::AlertDelivery::BATCH_LIMIT).count }
     when "cohort_emails" then CohortEmails::TickRunner.preview(now: @now, live_clock: @live_clock, logger: @logger)
     else {}
     end

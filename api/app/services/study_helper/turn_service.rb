@@ -3,7 +3,7 @@ require "digest"
 module StudyHelper
   # One learner send, from the request to the reply the learner sees (design
   # note 5.2). This version runs: availability, the disclosure, the turn row,
-  # the worrying-message check (WorryingCheck), the payload screen (authored
+  # the worrying-message detector (WorryingCheck), the payload screen (authored
   # content, then the student's message and code), the fit check, the burst
   # limits, one turn at a time and the reply's ladder step, the daily hold,
   # the process slot, the spend envelope, the provider call and the reply
@@ -16,6 +16,14 @@ module StudyHelper
   # message. The payload and the reply check read one copy of the exercise
   # and learner (BlockSnapshot), whose digest the turn keeps;
   # dispatch and serve refuse once a fresh read differs from it.
+  #
+  # A worrying message stops the turn (WorryingAlert): on a phrase-list match
+  # before anything is screened, counted or spent, so it never reaches the
+  # provider, and on a reply the model flags worrying before the reply check
+  # and any corrective call, so its text is never shown. Either way the
+  # learner gets the fixed text (WorryingText), the turn ends worrying and
+  # uses no message, and Leon's alert is sent once the turn has released
+  # what it held. The learner's answer never waits on whether it arrived.
   #
   # No model text reaches the learner without the reply check: the first
   # reply and the corrective reply are each checked, and the learner is
@@ -31,6 +39,8 @@ module StudyHelper
   # provider's reply: logs carry ids, statuses and codes only.
   class TurnService
     MESSAGE_MAX = 1_500
+    # A worrying match the turn couldn't keep (worrying_not_recorded).
+    NOT_RECORDED = "not_recorded".freeze
     FEATURE_KEY = TurnEnvelope::FEATURE_KEY
 
     # What the screen found, named for the learner without quoting it.
@@ -213,7 +223,14 @@ module StudyHelper
       ensure
         TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id)
       end
-      finished(turn)
+      WorryingAlert.deliver(@worrying_flag)
+      result = worrying_read(turn, outcome)
+      # A worrying outcome is answered with the fixed text whatever became
+      # of the row: the cohort's deletion took it, or it was already
+      # interrupted by a later send when the match couldn't be recorded.
+      return worrying_answer(result.turn || turn) if outcome.status == "worrying" && result.turn&.status != "worrying"
+
+      result
     rescue ActiveRecord::RecordNotFound
       # An operator purge deleted the turn while it ran. Nothing was saved.
       raise if StudyHelperTurn.exists?(id: turn.id)
@@ -221,25 +238,43 @@ module StudyHelper
       turn_gone
     end
 
+    # The turn read back as the answer (finished). For a worrying outcome a
+    # database error reading the row falls back to the fixed text
+    # (worrying_answer), logged with ids and the error class only.
+    def worrying_read(turn, outcome)
+      finished(turn)
+    rescue ActiveRecord::ActiveRecordError => e
+      raise unless outcome.status == "worrying"
+
+      Rails.logger.warn("study_helper.worrying_read_failed turn_id=#{turn.id} error=#{e.class.name}")
+      worrying_answer(turn)
+    end
+
+    # A worrying turn's answer from the turn as this request last read it,
+    # when the row is gone or ended another way.
+    def worrying_answer(turn)
+      turn.status = "worrying"
+      Result.new(error: nil, http_status: :ok, turn: turn, screen_found: [], observed_at: Time.current)
+    end
+
     def drive(turn, outcome)
+      # First, before either screen and anything that counts a message or
+      # spends, so a worrying message is still caught at every limit, on text
+      # the screen would block, and when an authored-content edit or a
+      # screener error would end the turn.
+      return worrying!(turn, outcome) if WorryingCheck.match?(message: @message, code: @code)
+
       # Authored content the screen can't send closes the panel on the block
       # (Availability checks it on the request); this catches an edit since.
       screened, authored = AuthoredScreen.screen_fields(authored_fields, identifier_context: identifier_context)
       return outcome.end_as("unavailable", error_code: Availability::AUTHORED_CONTENT_BLOCKED) if screened.blocked?
-      # Before anything below counts a message or spends, so a worrying
-      # message is still caught at every limit.
-      return if WorryingCheck.stop_turn?(turn: turn, outcome: outcome, message: @message, code: @code)
 
       screen = screen_student
       # Every reason is kept on the turn, comma-separated. There are four
       # reasons in all, well inside the column.
       return outcome.end_as("screen_blocked", error_code: screen.block_reasons.uniq.join(",")) if screen.blocked?
 
-      redacted = screen.segments.to_h { |segment| [ segment[:id], segment[:redacted_text] ] }
-      message_redactions, code_redactions = screen.redactions.partition { |entry| entry[:segment_id] == "student_message" }
-      outcome.student_message = redacted.fetch("student_message")
-      outcome.redactions = message_redactions.map { |entry| entry.slice(:category, :start, :end).transform_keys(&:to_s) }
-      outcome.code_card = @code&.card(redacted, code_redactions.map { |entry| entry.slice(:segment_id, :category, :start, :end).transform_keys(&:to_s) })
+      keep_screened(screen, outcome)
       # The fit check: a turn that can't fit, even without its history and run
       # output, makes no call and isn't counted.
       @built = build_payload(turn, outcome, authored, step: Ladder::ASK)
@@ -261,6 +296,72 @@ module StudyHelper
 
       slot = Ai::ProcessSlot.with_slot(feature_key: FEATURE_KEY) { respond(turn, outcome) }
       outcome.end_as("busy") if slot.busy?
+    end
+
+    # The screened message and code card, with what was removed from each.
+    def keep_screened(screen, outcome)
+      redacted = screen.segments.to_h { |segment| [ segment[:id], segment[:redacted_text] ] }
+      message_redactions, code_redactions = screen.redactions.partition { |entry| entry[:segment_id] == "student_message" }
+      outcome.student_message = redacted.fetch("student_message")
+      outcome.redactions = message_redactions.map { |entry| entry.slice(:category, :start, :end).transform_keys(&:to_s) }
+      outcome.code_card = @code&.card(redacted, code_redactions.map { |entry| entry.slice(:segment_id, :category, :start, :end).transform_keys(&:to_s) })
+    end
+
+    # Ends the turn worrying (WorryingAlert.record!): the student's message,
+    # the fixed text, the flag and Leon's notification. A phrase-list match
+    # comes before the screen, so the message is screened here for the
+    # record only, as every stored message is; one the screen would block,
+    # or a screen that fails, keeps no text. model_reply: the reply the model
+    # flagged, kept for staff. The alert is sent after the turn finishes
+    # (run).
+    #
+    # When the match can't be recorded (the block or cohort left the course
+    # while the turn ran, so there is no thread to keep it on, or a purge
+    # deleted the turn), the learner still gets the fixed text, which needs
+    # no block (fixed_text in the answer), the turn still ends worrying
+    # (not_recorded), nothing reaches the provider, and the ops list is told
+    # with ids only.
+    def worrying!(turn, outcome, model_reply: nil)
+      screen_for_record(outcome) unless model_reply
+      @worrying_flag = WorryingAlert.record!(turn: turn, subject: @subject, thread_id: @thread_id, outcome: outcome, model_reply: model_reply)
+      return outcome.end_as("worrying") if @worrying_flag
+
+      worrying_not_recorded(turn, outcome, nil)
+    rescue ActiveRecord::ActiveRecordError => e
+      # The recording transaction rolled back (a missing block or cohort, a
+      # failed notification write, a lock timeout): nothing of it was kept.
+      worrying_not_recorded(turn, outcome, e)
+    end
+
+    # The outcome is worrying first, so the learner always gets the fixed
+    # text. The row, when it is still there, then ends worrying too, from any
+    # status a match can end it from, so a readback answers the same; that
+    # update is best effort, and a failure is logged and reported with ids
+    # and the error class only.
+    def worrying_not_recorded(turn, outcome, error)
+      outcome.end_as("worrying", error_code: NOT_RECORDED)
+      update_error = mark_not_recorded(turn)
+      Rails.logger.warn("study_helper.worrying_not_recorded turn_id=#{turn.id} error=#{error&.class&.name} update_error=#{update_error}")
+      ids = { turn_id: turn.id, school_id: @context.school_id, user_id: @user.id, cohort_id: @cohort.id }
+      ids[:turn_update_error] = update_error if update_error
+      WorryingAlert.ops_alert!("worrying message not recorded", **ids)
+    end
+
+    # nil, or the class of the error that stopped the update.
+    def mark_not_recorded(turn)
+      now = Time.current
+      StudyHelperTurn.where(id: turn.id, status: TurnRecorder::WORRYING_FROM)
+        .update_all(status: "worrying", error_code: NOT_RECORDED, completed_at: now, updated_at: now)
+      nil
+    rescue ActiveRecord::ActiveRecordError => e
+      e.class.name
+    end
+
+    def screen_for_record(outcome)
+      screen = screen_student
+      keep_screened(screen, outcome) unless screen.blocked?
+    rescue StandardError => e
+      Rails.logger.warn("study_helper.worrying_screen_failed error=#{e.class.name}")
     end
 
     def screen_student
@@ -385,7 +486,7 @@ module StudyHelper
       end
 
       @claims = reservation.claims
-      parsed, result = checked_reply(provider_call(turn, @claims.first, @built.request), outcome)
+      parsed, result = checked_reply(turn, provider_call(turn, @claims.first, @built.request), outcome)
       return unless result
 
       outcome.reply_flags = parsed.flags
@@ -435,17 +536,25 @@ module StudyHelper
     end
 
     # A settled call's reply, parsed and checked, as [parsed, result]; nil
-    # when the call ended the turn. A reply without its structure
+    # when the call ended the turn. A reply the model flags worrying is read
+    # first: it is never checked or shown, gets no corrective call, and ends
+    # the turn worrying with the fixed text (worrying!), with any reply the
+    # check blocked before it kept for staff. A reply without its structure
     # (ReplyFormat), or one that canonicalizes to nothing, is malformed:
     # kept for staff as it came (Canonical.readable: only its control
     # characters go), never shown, and the turn fails uncounted with no
     # corrective call. A call that didn't settle (refused, an
     # ambiguous or unbilled failure) ends the turn without a reply.
-    def checked_reply(call, outcome)
+    def checked_reply(turn, call, outcome)
       return end_call(call, outcome) unless call.status == :settled
 
       text = call.response.content_text
       parsed = ReplyFormat.parse(text)
+      if parsed&.worrying
+        worrying!(turn, outcome, model_reply: ReplyCheck::Canonical.readable(parsed.reply))
+        return nil
+      end
+
       result = parsed && reply_check(parsed.reply, outcome)
       return [ parsed, result ] if result && !result.canonical_text.strip.empty?
 
@@ -485,7 +594,7 @@ module StudyHelper
       return outcome.end_as("unavailable", error_code: closed) if closed
 
       request = @built.request.merge(system: Prompt.corrective_system(@built.request.fetch(:system)))
-      parsed, result = checked_reply(provider_call(turn, @claims.second, request), outcome)
+      parsed, result = checked_reply(turn, provider_call(turn, @claims.second, request), outcome)
       return unless result
 
       if result.allowed?

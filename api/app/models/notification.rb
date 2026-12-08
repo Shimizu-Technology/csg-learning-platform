@@ -18,7 +18,9 @@ class Notification < ApplicationRecord
     data_deletion_request: 10,
     course_purchase: 11,
     # Review requests, reviews and comments on files in a student's folder.
-    cohort_file: 12
+    cohort_file: 12,
+    # Leon's alert for a worrying message to the hint helper (unscoped, owner only).
+    study_helper_alert: 13
   }
 
   ADMIN_ONLY_TYPES = %w[content_report data_deletion_request course_purchase].freeze
@@ -82,6 +84,7 @@ class Notification < ApplicationRecord
     unscoped_alerts.where(notifiable_type: "DataDeletionRequest", notification_type: :data_deletion_request)
       .or(unscoped_alerts.where(notifiable_type: "CoursePurchase", notification_type: :course_purchase,
         notifiable_id: CoursePurchase.needs_fulfillment_attention.where(school_id: nil).select(:id)))
+      .or(unscoped_alerts.where(notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert))
   end
 
   def push_delivery_allowed?
@@ -168,6 +171,7 @@ class Notification < ApplicationRecord
         .or(scope.where(notifiable_type: "Intervention", notifiable_id: owned_case_ids))
       if PlatformOwner.granted_to?(user)
         scope = scope.or(where(school_id: nil, user_id: user.id, notifiable_type: "AiSpendLedger"))
+          .or(where(school_id: nil, user_id: user.id, notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert))
       end
       next scope
     end

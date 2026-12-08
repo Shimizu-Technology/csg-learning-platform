@@ -662,12 +662,14 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     refute thread.messages.last.answer_request?
 
     script(StudyHelperScriptedClient.structured(REPLY, worrying: true))
-    send_turn("Is my loop right?", thread_id: thread.id)
-    flagged = thread.messages.reload.last
+    body = send_turn("Is my loop right?", thread_id: thread.id)
+    assert_equal "worrying", body.dig("turn", "status")
+    assert_equal "worrying_fixed", body.dig("thread", "messages").last.fetch("kind"), "the learner sees the fixed text, not the reply"
+    flagged = thread.messages.reload.find_by!(kind: "discarded_worrying")
     assert flagged.worrying?
+    assert_equal "staff_only", flagged.visibility
     assert_nil thread.messages.find_by(role: "student").reply_flags
-    assert_equal 0, StudyHelperFlag.where(kind: "worrying").count, "acting on the flag (alerts and the fixed text) comes later"
-    assert_equal 0, Notification.count, "no alert is sent"
+    assert_equal 1, StudyHelperFlag.where(kind: "worrying").count
   end
 
   test "a blocked reply keeps its flags for staff, and the student's ask counts once on the thread" do
@@ -761,7 +763,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     freeze_time
     stuck = stuck_turn!(deadline_at: 1.minute.from_now)
     assert_equal({ "turn" => { "client_request_id" => stuck.client_request_id, "status" => "in_progress",
-      "deadline_at" => stuck.deadline_at.iso8601(3), "deadline_ms" => 60_000 }, "screen_found" => [], "thread" => nil },
+      "deadline_at" => stuck.deadline_at.iso8601(3), "deadline_ms" => 60_000 }, "screen_found" => [], "thread" => nil, "fixed_text" => nil },
       get_turn(stuck.client_request_id).except("limits"))
 
     stuck.update!(deadline_at: 1.second.ago)

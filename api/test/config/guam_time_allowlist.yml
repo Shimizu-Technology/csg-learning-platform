@@ -643,3 +643,11 @@ api/test/integration/study_helper_limits_test.rb:
   count: 1
   signature: 894cf9a83293f0695f558e787648c9458ffd0037997e5d0820fda0e36d95dde8
   reason: Test fixture for school-local time zone behavior in study helper tests (the daily reset at the school's midnight).
+api/test/integration/study_helper_worrying_test.rb:
+  count: 2
+  signature: aa35e8dc3fc299cad371b9de8339eb94ae64edf709a9584e9498a78441753100
+  reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/services/study_helper/support_line_test.rb:
+  count: 1
+  signature: 1cc00524a6b0899f6aa6d4293d89abd72ef2c908edfa099006d3f44b3cf83bfc
+  reason: Test fixture for school-local time zone behavior in study helper tests.

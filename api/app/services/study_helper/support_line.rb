@@ -21,7 +21,9 @@ module StudyHelper
       return Line.new(mode: UNAVAILABLE, instructor_first_name: nil, ended_on: nil) unless enrollment
       school = School.find(context.school_id)
 
-      if EnrollmentCapabilities.for(enrollment, context: context)[:support_mode] != "none"
+      # The context's school's switches, never the thread's current school.
+      features = FeatureSwitches.for(cohort: cohort, school: FeatureSwitches.for_school_id(context.school_id))
+      if EnrollmentCapabilities.for(enrollment, features: features, context: context)[:support_mode] != "none"
         instructor = LessonInstructor.for(cohort, context, learner_user_id: user.id)
         return Line.new(mode: AVAILABLE, instructor_first_name: instructor&.first_name.presence, ended_on: nil)
       end

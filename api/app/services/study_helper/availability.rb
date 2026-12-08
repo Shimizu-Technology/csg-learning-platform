@@ -14,6 +14,8 @@ module StudyHelper
   #   not an observer) with an active membership, and the block belongs to
   #   the cohort's course;
   # - the school switch, its own approval and the cohort opt-in (Switches);
+  # - the worrying-message text has no placeholder left to fill in
+  #   (WorryingText.pending?), so the placeholder never reaches a learner;
   # - a gate record for the running version set (StudyHelperGateRecord);
   # - an active enrollment in this cohort (paused, completed, dropped and
   #   access-expired enrollments are closed) that may read the lesson now
@@ -50,11 +52,12 @@ module StudyHelper
     BLOCK_CHANGED = "block_changed".freeze
     NO_BLOCK_CHECK = "no_block_check".freeze
     AUTHORED_CONTENT_BLOCKED = "authored_content_blocked".freeze
+    WORRYING_TEXT_PENDING = CourseReadiness::WORRYING_TEXT_PENDING
 
     # Every code, in the order the check reaches them.
     REASONS = [
       NO_SCHOOL_CONTEXT, OTHER_SCHOOL, OBSERVER, NOT_LEARNER,
-      Switches::SCHOOL_NOT_APPROVED, Switches::SCHOOL_NOT_ENABLED, Switches::COHORT_NOT_OPTED_IN,
+      Switches::SCHOOL_NOT_APPROVED, Switches::SCHOOL_NOT_ENABLED, Switches::COHORT_NOT_OPTED_IN, WORRYING_TEXT_PENDING,
       BLOCK_NOT_IN_COURSE, CourseReadiness::NO_GATE_RECORD, NOT_ENROLLED, ENROLLMENT_CLOSED,
       NOT_READY, EXCLUDED, LESSON_NOT_READABLE, NOT_EXERCISE, NOT_HINTS_ON, MISSING_SOLUTION, BLOCK_CHANGED,
       NO_BLOCK_CHECK, *CourseProtection::REASONS, AUTHORED_CONTENT_BLOCKED
@@ -154,7 +157,7 @@ module StudyHelper
       return OBSERVER if membership.observer?
       return NOT_LEARNER unless membership.student?
 
-      Switches.closed_reason(@cohort)
+      Switches.closed_reason(@cohort) || (WORRYING_TEXT_PENDING if WorryingText.pending?)
     end
 
     # The course parts: its gate record, and the learner's enrollment,

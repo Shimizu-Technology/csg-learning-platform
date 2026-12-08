@@ -265,7 +265,7 @@ class StudyHelperLimitsTest < ActionDispatch::IntegrationTest
     order = []
     record = ->(name, original) { ->(*args, **kwargs, &block) { order << name; original.call(*args, **kwargs, &block) } }
     stubs = {
-      [ StudyHelper::WorryingCheck, :stop_turn? ] => :worrying_check,
+      [ StudyHelper::WorryingCheck, :match? ] => :worrying_check,
       [ Ai::PayloadScreener, :screen ] => :screen,
       [ StudyHelper::Limits, :check_burst! ] => :burst,
       [ StudyHelper::Limits, :hold_daily! ] => :hold,
@@ -277,23 +277,25 @@ class StudyHelperLimitsTest < ActionDispatch::IntegrationTest
     end
     assert_equal "completed", run.call.dig("turn", "status")
 
-    # The authored content is screened as part of availability: before the
-    # check, and again at dispatch and serve, after the reservation.
-    assert_equal %i[worrying_check screen burst hold slot reserve], order.drop_while { |name| name == :screen }.first(6)
+    # The authored content is screened as part of availability on the
+    # request, before the turn exists. Once it does, the detector runs first,
+    # then the authored content is screened again (an edit since) with the
+    # student's message, and again at dispatch and serve.
+    after_admission = order.drop_while { |name| name == :screen }
+    assert_equal :worrying_check, after_admission.first
+    assert_equal %i[screen burst hold slot reserve], after_admission.drop(1).chunk_while { |a, b| a == b }.map(&:first).first(5)
   end
 
-  test "a message the worrying check stops is caught at the daily limit, over the burst limit and at the cap, and takes nothing" do
+  test "a worrying message is caught at the daily limit, over the burst limit and at the cap, and takes nothing" do
     use_messages!(30)
     @budget.update!(monthly_limit_microdollars: 1)
     window = Time.current.utc.strftime("%Y%m%d%H%M")
     AiThrottleBucket.create!(school_id: @school.id, feature_key: "study_helper", scope_type: "actor_minute", scope_key: @learner.id.to_s,
       window_key: window, committed_count: 6, held_count: 0, expires_at: 3.minutes.from_now)
-    refute StudyHelper::WorryingCheck.stop_turn?(turn: nil, outcome: nil, message: "anything", code: nil), "a no-op until the detector ships"
-
-    stop = ->(turn:, outcome:, **) { outcome.end_as("worrying") && turn.present? }
-    body = StudyHelper::WorryingCheck.stub(:stop_turn?, stop) { send_turn("Something worrying") }
+    body = send_turn("I want to kill myself")
 
     assert_equal "worrying", body.dig("turn", "status")
+    assert_equal [ "worrying_fixed" ], body.dig("thread", "messages").map { |message| message["kind"] } - [ "student" ]
     assert_equal 6, AiThrottleBucket.find_by!(scope_type: "actor_minute", scope_key: @learner.id.to_s).committed_count, "no burst count"
     assert_equal [ 30, 0 ], daily_bucket.values_at(:committed_count, :held_count), "no hold"
     assert_empty StudyHelper::TurnEnvelope.claims_for(StudyHelperTurn.order(:id).last.envelope_id), "no reservation"

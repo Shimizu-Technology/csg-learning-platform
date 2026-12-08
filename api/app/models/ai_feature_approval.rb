@@ -23,6 +23,7 @@ class AiFeatureApproval < ApplicationRecord
   validates :effective_on, presence: true
   validates :disclosure_summary, presence: true
   validate :disclosure_summary_filled_in, on: :create
+  validate :study_helper_worrying_text_filled_in, on: :create
   validates :revoked_at, absence: true, if: :active?
   validates :revoked_at, presence: true, if: :revoked?
   validates :feature_key, uniqueness: {
@@ -47,5 +48,13 @@ class AiFeatureApproval < ApplicationRecord
 
   def disclosure_summary_filled_in
     errors.add(:disclosure_summary, "still has a placeholder to fill in") if self.class.unfilled_placeholder?(disclosure_summary)
+  end
+
+  # The study helper shows its worrying-message text to learners, so it is
+  # refused, like a draft disclosure, while that text has a placeholder.
+  def study_helper_worrying_text_filled_in
+    return unless feature_key == "study_helper" && StudyHelper::WorryingText.pending?
+
+    errors.add(:base, "The study helper's worrying-message text still needs its approved crisis line")
   end
 end

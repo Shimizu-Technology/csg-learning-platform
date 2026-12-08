@@ -9,6 +9,9 @@ module StudyHelper
   # redirect, or waits for this commit and then moves the new rows with the
   # cohort's other threads and counters.
   #
+  # A worrying match is written here too (record_worrying!), with its flag,
+  # alert window claim and Leon's notification in the same transaction.
+  #
   # The school row comes first, as it does for turn admission and the
   # envelope reservation. The operator purge and a readiness change hold it
   # FOR NO KEY UPDATE for their whole transaction, so the recorder waits for
@@ -26,6 +29,8 @@ module StudyHelper
     # turn never took one), so the reply isn't saved: a reply never lands
     # uncounted.
     QUOTA_NOT_HELD = "quota_not_held".freeze
+    # The statuses a worrying match can end a turn from (record_worrying!).
+    WORRYING_FROM = %w[received in_progress interrupted].freeze
 
     module_function
 
@@ -182,6 +187,70 @@ module StudyHelper
           locked.update!(thread_id: thread.id)
         end
       end
+    end
+
+    # The turn a worrying message ended (design note G5, WorryingAlert): the
+    # student's message, any reply the reply check already blocked (kept,
+    # each flagged), the model's worrying reply staff-only as
+    # discarded_worrying (model_reply, on a model flag), and the fixed text
+    # the learner sees (WorryingText), with one worrying flag, the alert
+    # window claim and Leon's in-app notification (WorryingAlert.alert!).
+    # The turn becomes worrying and nothing is counted: no ladder step, no
+    # counter, no daily message.
+    #
+    # The turn may be received (the phrase list), in_progress (a model flag,
+    # even past its deadline) or interrupted (a model flag on a turn a later
+    # send expired while the call ran), because an alert matters more than a
+    # tidy turn. A turn already worrying returns its flag and writes nothing;
+    # any other status, or a turn a purge deleted, returns nil. The helper's
+    # availability isn't rechecked: the learner still gets the fixed text and
+    # Leon the alert. student_message: the screened message, or nil when the
+    # screen would block it, which keeps the student's row staff-only with no
+    # text. Returns the flag.
+    def record_worrying!(turn:, subject:, thread_id:, student_message:, redactions:, code_card:, kept:, model_reply:, ladder_step:)
+      flag = nil
+      StudyHelperThread.transaction do
+        school = lock_school!(subject)
+        cohort, block = lock_cohort_and_block!(subject)
+        locked = StudyHelperTurn.lock.find_by(id: turn.id)
+        next unless locked
+
+        if locked.status == "worrying"
+          flag = StudyHelperFlag.find_by(turn_id: locked.id, kind: "worrying")
+          next
+        end
+        next unless WORRYING_FROM.include?(locked.status)
+
+        now = Time.current
+        thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: now)
+        shown = !student_message.nil?
+        rows = [
+          message_row(thread, locked, role: "student", kind: "student", visibility: shown ? "student" : "staff_only", body: student_message,
+            redactions: redactions, code_card: code_card, now: now, ladder_step: ladder_step),
+          *kept_rows(thread, locked, kept, now: now, ladder_step: ladder_step)
+        ]
+        if model_reply
+          rows << message_row(thread, locked, role: "assistant", kind: "discarded_worrying", visibility: "staff_only", body: model_reply,
+            check_outcome: { "flags" => { "worrying" => true } }, now: now, ladder_step: ladder_step)
+        end
+        rows << message_row(thread, locked, role: "assistant", kind: "worrying_fixed", visibility: "student", body: WorryingText.text,
+          now: now, ladder_step: ladder_step)
+        _student, *kept_messages = StudyHelperMessage.create_quietly!(rows)
+        fixed = kept_messages.pop
+        discarded = kept_messages.pop if model_reply
+        flag_kept!(thread, locked, kept_messages, now)
+        flag = StudyHelperFlag.create!(
+          school_id: thread.school_id, thread_id: thread.id, kind: "worrying", turn_id: locked.id, message_id: (discarded || fixed).id,
+          alert_state: "in_app_only", created_at: now, metadata_expires_at: now + StudyHelperFlag::METADATA_RETENTION
+        )
+        WorryingAlert.alert!(flag, school: school, cohort: cohort, user_id: subject.user.id, now: now)
+        thread.update!(
+          learner_visible: true, message_count: thread.message_count + (shown ? 2 : 1), last_message_at: now,
+          metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION
+        )
+        locked.update!(status: "worrying", thread_id: thread.id, error_code: nil, completed_at: now)
+      end
+      flag
     end
 
     # Staff reset a learner's ladder and example budget on one exercise: every
