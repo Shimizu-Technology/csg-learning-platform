@@ -2,6 +2,7 @@ import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type SetStateAction } from 'react'
 import { CalendarClock, Lock, Megaphone, Save, Send } from 'lucide-react'
 import { LazyMarkdownEditor } from '../../components/shared/LazyMarkdownEditor'
+import { NO_EMAIL_CHOICE, UpdateEmailOption, type UpdateEmailChoice } from '../../components/admin/cohortEmails/UpdateEmailOption'
 import { Button } from '../../components/ui/Button'
 import { SegmentButton, SegmentedControl } from '../../components/ui/Choice'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -110,6 +111,8 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
   const ownRequest = useUpdateRequest()
   const { busy, setBusy, inFlight, clientRequestId } = heldRequest ?? ownRequest
   const [error, setError] = useState('')
+  // "Also email" (school admins, cohort email on): what the save sends about email.
+  const [emailChoice, setEmailChoice] = useState<UpdateEmailChoice>(NO_EMAIL_CHOICE)
   // The fields are locked while a save is pending, so nothing typed then is
   // lost when the saved update replaces the form.
   const locked = busy !== null
@@ -158,6 +161,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
     body: trimBlankLines(form.body),
     ...(posted ? {} : { audience: form.audience, cohort_id: form.audience === 'cohort' ? audienceCohort!.id : null }),
     pinned: form.pinned,
+    ...(emailChoice.request ? { cohort_email: emailChoice.request } : {}),
   })
 
   const run = async (kind: 'draft' | 'post', data: Parameters<typeof api.updateAnnouncement>[1], outcome: UpdateSaveOutcome) => {
@@ -177,6 +181,8 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           // so a replay with a different choice is reconciled too.
           const scheduledSave = data.status === 'draft' && Boolean(data.scheduled_for)
           const changed = Object.entries(data).some(([key, value]) => {
+            // Email is confirmed once; a replay already carried it.
+            if (key === 'cohort_email') return false
             if (key === 'send_push') return scheduledSave && Boolean(saved.scheduled_send_push) !== Boolean(value)
             if (key === 'scheduled_for') return (saved.scheduled_for ? Date.parse(saved.scheduled_for) : null) !== (value ? Date.parse(String(value)) : null)
             return saved[key as keyof Announcement] !== value
@@ -210,6 +216,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
     if (posted) {
       if (!form.title.trim()) return setError('Give the update a title.')
       if (!form.body.trim()) return setError('Write the update before saving it.')
+      if (emailChoice.problem) return setError(emailChoice.problem)
       return run('post', fields(), 'edited')
     }
     const action = scheduling ? 'scheduling' : 'posting'
@@ -217,6 +224,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
       || (scheduling && !form.schedule_date ? 'Choose the day to send it.' : '')
       || (scheduling && !scheduledIso ? `That time doesn't exist in ${schoolTimeDescription()}. Choose another hour.` : '')
       || (scheduling && scheduleHasPassed(scheduledIso!) ? 'Choose a time later than now.' : '')
+      || emailChoice.problem
     if (problem) return setError(problem)
     setError('')
     if (!await confirmAudience()) return
@@ -350,6 +358,17 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           )}
         </fieldset>
       )}
+      <UpdateEmailOption
+        key={`${editing?.id ?? 'new'}:${editing?.updated_at ?? ''}`}
+        cohortId={posted ? (editing?.audience === 'cohort' ? editing?.cohort_id ?? null : null) : (form.audience === 'cohort' ? audienceCohort?.id ?? null : null)}
+        title={form.title.trim()}
+        body={trimBlankLines(form.body)}
+        posted={posted}
+        scheduling={scheduling}
+        status={editing?.cohort_email}
+        disabled={locked}
+        onChange={setEmailChoice}
+      />
       {error && (
         <div role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger-ink">
           {error}
