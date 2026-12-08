@@ -8650,6 +8650,194 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/ask_leon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the instructor from the hint helper (guided cohorts)
+         * @description For learners in a cohort with the Support queue. With no open or acknowledged help request on the exercise, creates one with the exercise as its context; with one, adds the learner's follow-up to it instead. The named conversation (the learner's own on the same cohort and exercise) is linked to the request once, and gets one Ask Leon flag per request. Staff are notified as for any request or follow-up. A retried send with the same client_request_id returns what the first saved and notifies nobody again.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperAskLeonRequest"];
+                };
+            };
+            responses: {
+                /** @description The request created or followed up */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperAskLeonResponse"];
+                    };
+                };
+                /** @description Not a learner here, or the course doesn't take help requests from this learner now (self-paced, guided help ended, help requests off, or not an exercise) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The named conversation isn't the learner's on this cohort and exercise */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing or too-long message, or a missing or invalid request id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/help_request_links/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a hint helper conversation linked to a help request
+         * @description For staff who see the request and may read the conversation (school admins and staff assigned to its cohort): the same view as opening the conversation. Each open is logged with the reader and time (conversation_read, help_request_link).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperConversationResponse"];
+                    };
+                };
+                /** @description Not staff here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a link the viewer may open, or its conversation has expired */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/help_request_links/{id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Copy the transcript of a conversation linked to a help request
+         * @description For the same readers as the linked conversation: plain text of what the learner saw. Each copy is logged with the reader and time (conversation_read, transcript_copy).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The transcript */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTranscriptResponse"];
+                    };
+                };
+                /** @description Not staff here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a link the viewer may open, or its conversation has expired */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/study_helper/conversations": {
         parameters: {
             query?: never;
@@ -13492,6 +13680,8 @@ export interface components {
             replies: components["schemas"]["HelpRequestReply"][];
             /** @description Staff readers of one request (show, update, reply) only; null when no plan was started from it or the cohort has follow-up plans switched off. Never sent to learners or in lists. */
             follow_up?: components["schemas"]["HelpRequestFollowUp"] | null;
+            /** @description Staff readers of one request (show, update, reply) at a school: the hint helper conversations Ask Leon linked to it, oldest first. A conversation the reader can't open is left out. Never sent to learners or in lists. */
+            conversation_links?: components["schemas"]["HelpRequestConversationLink"][];
         };
         /** @enum {string} */
         HelpContextType: "lesson" | "recording" | "exercise";
@@ -18878,6 +19068,8 @@ export interface components {
         StudyHelperThread: {
             id: number;
             messages: components["schemas"]["StudyHelperMessage"][];
+            /** @description The conversation is at the hand-off step (step 4), where the panel makes Ask Leon prominent. */
+            at_handoff: boolean;
         };
         StudyHelperPanelResponse: {
             /** @description Whether the learner may send to the helper on this exercise now. The server rechecks on every send. */
@@ -18889,6 +19081,13 @@ export interface components {
             /** @description The learner's other conversations on this exercise, newest first. thread is the latest. */
             earlier_threads: components["schemas"]["StudyHelperThreadSummary"][];
             limits: components["schemas"]["StudyHelperLimits"];
+            /** @description What Ask Leon prefills and whether a send follows up an open request. */
+            ask_leon: {
+                /** @description The exercise's name, as the Support queue labels it. */
+                exercise_label: string;
+                /** @description The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request. */
+                open_help_request_id: number | null;
+            };
         };
         /** @description The learner's hint messages today and any limit reached, with the support line to show beside it. It never carries amounts: a learner never sees money. */
         StudyHelperLimits: {
@@ -18919,6 +19118,8 @@ export interface components {
                 instructor_first_name: string | null;
                 /** @description For ended: the day instructor support ended, in the school's time zone. Otherwise null. */
                 ended_on: string | null;
+                /** @description For available: where Ask Leon goes. help_request: a help request in the Support queue (guided help). course_question: a message to the support instructor (self-paced). Otherwise null. */
+                route: ("help_request" | "course_question") | null;
             };
         };
         StudyHelperDisclosureAckRequest: {
@@ -19077,6 +19278,41 @@ export interface components {
             answer_request_count: number;
             flags: components["schemas"]["StudyHelperConversationFlag"][];
             messages: components["schemas"]["StudyHelperConversationMessage"][];
+        };
+        /** @description A hint helper conversation linked to a help request by Ask Leon. */
+        HelpRequestConversationLink: {
+            /** @description The link's id: open the conversation at /api/v1/study_helper/help_request_links/{id}. */
+            id: number;
+            /** Format: date-time */
+            linked_at: string;
+            /** @description Linked by a later Ask Leon, which added the learner's follow-up, rather than by the one that created the request. */
+            from_follow_up: boolean;
+            /**
+             * @description available: the reader may open it. expired: the conversation has expired or been deleted; nothing of it is kept.
+             * @enum {string}
+             */
+            state: "available" | "expired";
+        };
+        StudyHelperAskLeonRequest: {
+            cohort_id: number;
+            /** @description The exercise the learner is stuck on. */
+            content_block_id: number;
+            /** @description The learner's conversation on the exercise to link. Omitted or null links none. */
+            thread_id?: number | null;
+            /** @description The learner's message, prefilled in the panel and editable. */
+            message: string;
+            /** @description One per send, reused on retry: a retry returns what the first send saved. */
+            client_request_id: string;
+        };
+        StudyHelperAskLeonResponse: {
+            help_request: components["schemas"]["HelpRequest"];
+            /**
+             * @description created: a new help request. followed_up: the learner's follow-up on their open or acknowledged request on the exercise.
+             * @enum {string}
+             */
+            outcome: "created" | "followed_up";
+            /** @description True when a retried send found what the first one saved; nothing new was sent. */
+            replayed: boolean;
         };
         StudyHelperConversationResponse: {
             conversation: components["schemas"]["StudyHelperConversation"];

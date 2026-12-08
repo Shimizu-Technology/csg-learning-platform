@@ -124,3 +124,27 @@ it('a learner lesson with no origin goes back to its module by name', async () =
   expect(backLink().textContent).toBe('Back to Week 10')
   expect(backLink().getAttribute('href')).toBe('/modules/7?cohort_id=3')
 })
+
+it('a help request lists the hint helper conversations Ask Leon linked, opens a live one and says when one expired', async () => {
+  mocks.getHelpRequest.mockResolvedValueOnce({ data: { help_request: { ...request, conversation_links: [
+    { id: 12, linked_at: '2026-11-12T09:00:00Z', from_follow_up: false, state: 'available' },
+    { id: 13, linked_at: '2026-11-13T09:00:00Z', from_follow_up: true, state: 'expired' },
+  ] } }, error: null })
+  const router = await render('/admin/help-requests/4')
+  const section = container.querySelector('[aria-labelledby="help-hint-conversations"]')!
+  expect(section.querySelector('h2')?.textContent).toBe('Hint helper conversations')
+  const rows = [...section.querySelectorAll('li')]
+  expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('/admin/hint-helper/help-request-links/12')
+  expect(rows[0].textContent).toContain('Linked with the request')
+  expect(rows[1].querySelector('a')).toBeNull()
+  expect(rows[1].querySelector('[data-hint-link-expired]')?.textContent).toBe('Conversation expired')
+  expect(rows[1].textContent).toContain('Linked by a follow-up')
+  await act(async () => rows[0].querySelector('a')!.click())
+  expect(router.state.location.pathname).toBe('/admin/hint-helper/help-request-links/12')
+  expect(router.state.location.state).toEqual({ returnTo: '/admin/help-requests/4', returnLabel: 'Help request · Alex Rivera' })
+})
+
+it('a help request with no linked conversations shows no such section', async () => {
+  await render('/admin/help-requests/4')
+  expect(container.querySelector('[aria-labelledby="help-hint-conversations"]')).toBeNull()
+})

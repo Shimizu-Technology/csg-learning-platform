@@ -3,15 +3,17 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AlertHintConversation, StaffHintConversation } from './HintConversationPage'
+import { AlertHintConversation, HelpRequestHintConversation, StaffHintConversation } from './HintConversationPage'
 
-const mocks = vi.hoisted(() => ({ conversation: vi.fn(), transcript: vi.fn(), alertConversation: vi.fn(), alertTranscript: vi.fn() }))
+const mocks = vi.hoisted(() => ({ conversation: vi.fn(), transcript: vi.fn(), alertConversation: vi.fn(), alertTranscript: vi.fn(), linkConversation: vi.fn(), linkTranscript: vi.fn() }))
 vi.mock('../../../lib/api', () => ({
   api: {
     getStudyHelperConversation: mocks.conversation,
     getStudyHelperTranscript: mocks.transcript,
     getStudyHelperAlertConversation: mocks.alertConversation,
     getStudyHelperAlertTranscript: mocks.alertTranscript,
+    getStudyHelperHelpRequestLink: mocks.linkConversation,
+    getStudyHelperHelpRequestLinkTranscript: mocks.linkTranscript,
   },
 }))
 
@@ -63,12 +65,13 @@ afterEach(async () => {
 
 const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)
 
-async function render(path = '/admin/hint-helper/conversations/41') {
+async function render(path: string | { pathname: string; state: unknown } = '/admin/hint-helper/conversations/41') {
   await act(async () => root.render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/admin/hint-helper/conversations/:id" element={<StaffHintConversation />} />
         <Route path="/hint-helper/alerts/:flagId" element={<AlertHintConversation />} />
+        <Route path="/admin/hint-helper/help-request-links/:id" element={<HelpRequestHintConversation />} />
       </Routes>
     </MemoryRouter>,
   ))
@@ -167,4 +170,26 @@ it('keeps a way back when the conversation fails to load', async () => {
   await render()
   expect(host.textContent).toContain('Could not load this view.')
   expect(host.querySelector('[data-back-link]')?.textContent).toContain('Cohorts')
+})
+
+it('opens a help request\'s linked conversation through the link, with its transcript, and back to the request', async () => {
+  mocks.linkConversation.mockResolvedValue({ data: { conversation }, error: null, status: 200 })
+  mocks.linkTranscript.mockResolvedValue({ data: { transcript: TRANSCRIPT }, error: null, status: 200 })
+  const writeText = vi.fn(async () => {})
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  await render({ pathname: '/admin/hint-helper/help-request-links/12', state: { returnTo: '/admin/help-requests/90', returnLabel: 'Help request · Ana Cruz' } })
+  expect(mocks.linkConversation).toHaveBeenCalledWith(12)
+  expect(mocks.conversation).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('My loop prints 0.')
+  expect(host.querySelector('[data-back-link]')?.textContent).toContain('Help request · Ana Cruz')
+  await act(async () => button('Copy transcript')!.click())
+  expect(mocks.linkTranscript).toHaveBeenCalledWith(12)
+  expect(writeText).toHaveBeenCalledWith(TRANSCRIPT)
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  mocks.linkConversation.mockResolvedValue({ data: null, error: 'Not found', status: 404 })
+  await render('/admin/hint-helper/help-request-links/13')
+  expect(host.textContent).toContain('Conversation unavailable')
+  expect(host.textContent).not.toContain('My loop prints 0.')
 })

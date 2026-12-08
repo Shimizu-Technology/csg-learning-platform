@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_010100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -2795,10 +2795,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_010100) do
     t.jsonb "expo_push_attempted_notification_ids", default: [], null: false
     t.datetime "alert_email_sent_at"
     t.datetime "alert_settled_at"
+    t.bigint "help_request_id"
     t.index ["alert_next_attempt_at", "id"], name: "idx_study_helper_flags_alert_due", where: "((alert_state)::text = 'pending'::text)"
+    t.index ["help_request_id"], name: "idx_study_helper_flags_help_request", where: "(help_request_id IS NOT NULL)"
     t.index ["message_id"], name: "idx_study_helper_flags_message", where: "(message_id IS NOT NULL)"
     t.index ["metadata_expires_at"], name: "idx_study_helper_flags_metadata_expiry"
     t.index ["school_id", "thread_id"], name: "idx_study_helper_flags_thread"
+    t.index ["thread_id", "help_request_id"], name: "idx_study_helper_flags_ask_leon_help_request", unique: true, where: "((kind)::text = 'ask_leon'::text)"
     t.index ["thread_id", "kind", "message_id"], name: "idx_study_helper_flags_reply_message", unique: true, where: "((kind)::text = 'blocked_reply'::text)"
     t.index ["thread_id", "kind"], name: "idx_study_helper_flags_once_per_thread", unique: true, where: "((kind)::text = ANY ((ARRAY['reached_step_4'::character varying, 'repeated_answer_requests'::character varying, 'many_new_threads'::character varying])::text[]))"
     t.index ["thread_id", "turn_id"], name: "idx_study_helper_flags_worrying_turn", unique: true, where: "((kind)::text = 'worrying'::text)"
@@ -2824,6 +2827,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_010100) do
     t.check_constraint "jsonb_typeof(report) = 'object'::text", name: "chk_study_helper_gate_records_report_object"
     t.check_constraint "jsonb_typeof(version_set) = 'object'::text", name: "chk_study_helper_gate_records_version_set_object"
     t.check_constraint "version_set_digest::text ~ '^[0-9a-f]{64}$'::text", name: "chk_study_helper_gate_records_digest_format"
+  end
+
+  create_table "study_helper_help_request_links", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "help_request_id", null: false
+    t.bigint "thread_id"
+    t.bigint "help_request_reply_id"
+    t.string "client_request_id", limit: 64
+    t.datetime "created_at", null: false
+    t.index ["help_request_id", "thread_id"], name: "idx_study_helper_help_request_links_request_thread", unique: true
+    t.index ["help_request_reply_id"], name: "idx_study_helper_help_request_links_reply", where: "(help_request_reply_id IS NOT NULL)"
+    t.index ["school_id", "help_request_id"], name: "idx_study_helper_help_request_links_school_request"
+    t.index ["thread_id", "client_request_id"], name: "idx_study_helper_help_request_links_thread", where: "(thread_id IS NOT NULL)"
   end
 
   create_table "study_helper_messages", force: :cascade do |t|
@@ -3658,6 +3674,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_010100) do
   add_foreign_key "study_helper_exercise_counters", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_study_helper_exercise_counters_block_school", on_delete: :cascade, deferrable: :immediate
   add_foreign_key "study_helper_exercise_counters", "schools", name: "fk_study_helper_exercise_counters_school"
   add_foreign_key "study_helper_exercise_counters", "users", name: "fk_study_helper_exercise_counters_user", on_delete: :cascade
+  add_foreign_key "study_helper_flags", "help_requests", name: "fk_study_helper_flags_help_request", on_delete: :nullify
   add_foreign_key "study_helper_flags", "schools", name: "fk_study_helper_flags_school"
   add_foreign_key "study_helper_flags", "study_helper_messages", column: "message_id", name: "fk_study_helper_flags_message", on_delete: :nullify
   add_foreign_key "study_helper_flags", "study_helper_threads", column: ["school_id", "thread_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_flags_thread_school", on_delete: :cascade
@@ -3665,6 +3682,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_010100) do
   add_foreign_key "study_helper_gate_records", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_gate_records_curriculum_school", on_delete: :cascade
   add_foreign_key "study_helper_gate_records", "schools", name: "fk_study_helper_gate_records_school"
   add_foreign_key "study_helper_gate_records", "users", column: "recorded_by_user_id", name: "fk_study_helper_gate_records_recorded_by", on_delete: :nullify
+  add_foreign_key "study_helper_help_request_links", "help_request_replies", name: "fk_study_helper_help_request_links_reply", on_delete: :nullify
+  add_foreign_key "study_helper_help_request_links", "help_requests", column: ["school_id", "help_request_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_help_request_links_request", on_delete: :cascade
+  add_foreign_key "study_helper_help_request_links", "schools", name: "fk_study_helper_help_request_links_school"
+  add_foreign_key "study_helper_help_request_links", "study_helper_threads", column: "thread_id", name: "fk_study_helper_help_request_links_thread", on_delete: :nullify
   add_foreign_key "study_helper_messages", "schools", name: "fk_study_helper_messages_school"
   add_foreign_key "study_helper_messages", "study_helper_threads", column: ["school_id", "thread_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_messages_thread_school", on_delete: :cascade
   add_foreign_key "study_helper_messages", "study_helper_turns", column: "turn_id", name: "fk_study_helper_messages_turn", on_delete: :nullify

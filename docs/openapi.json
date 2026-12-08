@@ -8562,6 +8562,117 @@
         }
       }
     },
+    "/api/v1/study_helper/ask_leon": {
+      "post": {
+        "summary": "Ask the instructor from the hint helper (guided cohorts)",
+        "description": "For learners in a cohort with the Support queue. With no open or acknowledged help request on the exercise, creates one with the exercise as its context; with one, adds the learner's follow-up to it instead. The named conversation (the learner's own on the same cohort and exercise) is linked to the request once, and gets one Ask Leon flag per request. Staff are notified as for any request or follow-up. A retried send with the same client_request_id returns what the first saved and notifies nobody again.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperAskLeonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The request created or followed up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperAskLeonResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a learner here, or the course doesn't take help requests from this learner now (self-paced, guided help ended, help requests off, or not an exercise)"
+          },
+          "404": {
+            "description": "The named conversation isn't the learner's on this cohort and exercise"
+          },
+          "422": {
+            "description": "Missing or too-long message, or a missing or invalid request id"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/help_request_links/{id}": {
+      "get": {
+        "summary": "Open a hint helper conversation linked to a help request",
+        "description": "For staff who see the request and may read the conversation (school admins and staff assigned to its cohort): the same view as opening the conversation. Each open is logged with the reader and time (conversation_read, help_request_link).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperConversationResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here"
+          },
+          "404": {
+            "description": "Not a link the viewer may open, or its conversation has expired"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/help_request_links/{id}/transcript": {
+      "get": {
+        "summary": "Copy the transcript of a conversation linked to a help request",
+        "description": "For the same readers as the linked conversation: plain text of what the learner saw. Each copy is logged with the reader and time (conversation_read, transcript_copy).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTranscriptResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here"
+          },
+          "404": {
+            "description": "Not a link the viewer may open, or its conversation has expired"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
+          }
+        }
+      }
+    },
     "/api/v1/study_helper/conversations": {
       "get": {
         "summary": "List a cohort's hint helper conversations",
@@ -15859,6 +15970,13 @@
               }
             ],
             "description": "Staff readers of one request (show, update, reply) only; null when no plan was started from it or the cohort has follow-up plans switched off. Never sent to learners or in lists."
+          },
+          "conversation_links": {
+            "type": "array",
+            "description": "Staff readers of one request (show, update, reply) at a school: the hint helper conversations Ask Leon linked to it, oldest first. A conversation the reader can't open is left out. Never sent to learners or in lists.",
+            "items": {
+              "$ref": "#/components/schemas/HelpRequestConversationLink"
+            }
           }
         },
         "required": [
@@ -40194,11 +40312,16 @@
             "items": {
               "$ref": "#/components/schemas/StudyHelperMessage"
             }
+          },
+          "at_handoff": {
+            "type": "boolean",
+            "description": "The conversation is at the hand-off step (step 4), where the panel makes Ask Leon prominent."
           }
         },
         "required": [
           "id",
-          "messages"
+          "messages",
+          "at_handoff"
         ],
         "additionalProperties": false
       },
@@ -40235,6 +40358,32 @@
           },
           "limits": {
             "$ref": "#/components/schemas/StudyHelperLimits"
+          },
+          "ask_leon": {
+            "type": "object",
+            "description": "What Ask Leon prefills and whether a send follows up an open request.",
+            "properties": {
+              "exercise_label": {
+                "type": "string",
+                "description": "The exercise's name, as the Support queue labels it."
+              },
+              "open_help_request_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request."
+              }
+            },
+            "required": [
+              "exercise_label",
+              "open_help_request_id"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -40243,7 +40392,8 @@
           "message_max",
           "thread",
           "earlier_threads",
-          "limits"
+          "limits",
+          "ask_leon"
         ],
         "additionalProperties": false
       },
@@ -40322,12 +40472,28 @@
                   }
                 ],
                 "description": "For ended: the day instructor support ended, in the school's time zone. Otherwise null."
+              },
+              "route": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "help_request",
+                      "course_question"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For available: where Ask Leon goes. help_request: a help request in the Support queue (guided help). course_question: a message to the support instructor (self-paced). Otherwise null."
               }
             },
             "required": [
               "mode",
               "instructor_first_name",
-              "ended_on"
+              "ended_on",
+              "route"
             ],
             "additionalProperties": false
           }
@@ -40988,6 +41154,105 @@
           "answer_request_count",
           "flags",
           "messages"
+        ],
+        "additionalProperties": false
+      },
+      "HelpRequestConversationLink": {
+        "type": "object",
+        "description": "A hint helper conversation linked to a help request by Ask Leon.",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The link's id: open the conversation at /api/v1/study_helper/help_request_links/{id}."
+          },
+          "linked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from_follow_up": {
+            "type": "boolean",
+            "description": "Linked by a later Ask Leon, which added the learner's follow-up, rather than by the one that created the request."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "available",
+              "expired"
+            ],
+            "description": "available: the reader may open it. expired: the conversation has expired or been deleted; nothing of it is kept."
+          }
+        },
+        "required": [
+          "id",
+          "linked_at",
+          "from_follow_up",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperAskLeonRequest": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "integer"
+          },
+          "content_block_id": {
+            "type": "integer",
+            "description": "The exercise the learner is stuck on."
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The learner's conversation on the exercise to link. Omitted or null links none."
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The learner's message, prefilled in the panel and editable."
+          },
+          "client_request_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "description": "One per send, reused on retry: a retry returns what the first send saved."
+          }
+        },
+        "required": [
+          "cohort_id",
+          "content_block_id",
+          "message",
+          "client_request_id"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperAskLeonResponse": {
+        "type": "object",
+        "properties": {
+          "help_request": {
+            "$ref": "#/components/schemas/HelpRequest"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "created",
+              "followed_up"
+            ],
+            "description": "created: a new help request. followed_up: the learner's follow-up on their open or acknowledged request on the exercise."
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when a retried send found what the first one saved; nothing new was sent."
+          }
+        },
+        "required": [
+          "help_request",
+          "outcome",
+          "replayed"
         ],
         "additionalProperties": false
       },

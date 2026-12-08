@@ -28,7 +28,21 @@ module Api
         def thread_json(thread)
           return nil unless thread
 
-          { id: thread.id, messages: ::StudyHelper::ConversationAccess.learner_messages(thread) }
+          {
+            id: thread.id, messages: ::StudyHelper::ConversationAccess.learner_messages(thread),
+            at_handoff: thread.ladder_step == ::StudyHelper::Ladder::HAND_OFF
+          }
+        end
+
+        # What Ask Leon prefills and whether a send follows up: the exercise's
+        # name as the Support queue labels it, and the learner's open or
+        # acknowledged request on it, if any.
+        def ask_leon_json(cohort, block)
+          request = HelpRequest.active_queue.where(
+            school_id: current_school_context.school_id, student_id: current_user.id, cohort_id: cohort.id,
+            context_type: "exercise", context_source: "primary", context_id: block.id
+          ).pick(:id)
+          { exercise_label: block.title.presence || block.lesson.title, open_help_request_id: request }
         end
 
         # The learner's conversations on one exercise, newest first: the
