@@ -145,6 +145,18 @@ class ExpoPushNotificationService
     end
   end
 
+  # A worrying hint helper message for the platform owner. The app has no
+  # screen for the learner's Support view, so the web path itself goes as the
+  # destination path: the app hands it to the browser (its link fallback)
+  # instead of opening Updates.
+  def self.study_helper_alert(_record, notifications)
+    new.deliver_notifications(notifications) do |notification|
+      { title: notification.title, body: notification.body.to_s,
+        data: { destination: nil, path: notification.path, destination_path: notification.path },
+        sound: "default", channelId: "announcements" }
+    end
+  end
+
   def self.mobile_help_path(help_request)
     return "/lesson/#{help_request.context_path.delete_prefix('/lessons/').split(/[?#]/, 2).first}" if help_request.context_path.start_with?("/lessons/")
 

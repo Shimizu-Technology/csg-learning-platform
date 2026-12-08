@@ -23,6 +23,9 @@ module StudyHelper
     WINDOW = 12.hours
     TITLE = "Hint helper: worrying message".freeze
     STORED_BODY = "Open the conversation to see who sent it.".freeze
+    # Push shows on a lock screen, so it names no learner, course or kind of
+    # alert; the in-app view and the email carry the detail.
+    PUSH_BODY = "A hint helper conversation needs your attention.".freeze
 
     Copy = Data.define(:title, :body, :path, :learner_name, :course_name)
 
@@ -64,14 +67,38 @@ module StudyHelper
       notify!(flag, owner: owner, path: path(school: school, cohort_id: cohort.id, user_id: user_id))
     end
 
-    # Leon's unscoped notification for the flag. AlertDelivery also makes it
-    # for a pending flag recorded while no owner was configured.
-    def notify!(flag, owner:, path: nil)
-      path ||= self.path(school: flag.school, cohort_id: flag.thread.cohort_id, user_id: flag.thread.user_id)
+    # Leon's unscoped notification for the flag, inside the recorder's
+    # transaction (path given) or on its own (notify_missing!).
+    def notify!(flag, owner:, path:)
       Notification.create!(
         user_id: owner.id, school_id: nil, actor_id: nil, notifiable: flag, notification_type: :study_helper_alert,
         title: TITLE, body: STORED_BODY, path: path
       )
+    end
+
+    # Leon's notice for a worrying flag recorded while no owner was
+    # configured, made once there is one: for a repeat in the app only as
+    # much as for a flag owed push and email. It takes the school row FOR
+    # SHARE first, the lock the operator purge holds FOR NO KEY UPDATE, and
+    # reads the flag again under it, so a purge that committed first leaves
+    # nothing to notify and one that comes later deletes the notice with the
+    # flag. A flag that already has a notice, for any owner, gets no other.
+    # Returns Leon's notice, or nil when there is no owner or no flag.
+    def notify_missing!(flag_id, school_id:)
+      owner = PlatformOwner.user
+      return nil unless owner
+
+      StudyHelperFlag.transaction do
+        School.lock("FOR SHARE").find(school_id)
+        flag = StudyHelperFlag.lock("FOR SHARE").find_by(id: flag_id, kind: "worrying")
+        next nil unless flag
+
+        existing = Notification.where(notifiable: flag, notification_type: :study_helper_alert)
+        next existing.find_by(user_id: owner.id, school_id: nil) if existing.exists?
+
+        thread = flag.thread
+        notify!(flag, owner: owner, path: path(school: thread.school, cohort_id: thread.cohort_id, user_id: thread.user_id))
+      end
     end
 
     # One atomic statement, safe under concurrency: a row is returned only
@@ -107,6 +134,18 @@ module StudyHelper
         title: TITLE, body: "#{learner} in #{course}. Open the conversation.",
         path: path(school: thread.school, cohort_id: thread.cohort_id, user_id: thread.user_id),
         learner_name: learner, course_name: course
+      )
+    end
+
+    # What a push says: the product's name and a line that names no one. The
+    # path still opens the conversation's Support view.
+    def push_copy(flag)
+      thread = flag&.thread
+      return nil unless thread
+
+      Copy.new(
+        title: SchoolBrand.current.product_name, body: PUSH_BODY,
+        path: path(school: thread.school, cohort_id: thread.cohort_id, user_id: thread.user_id), learner_name: nil, course_name: nil
       )
     end
 

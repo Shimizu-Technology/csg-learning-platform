@@ -64,7 +64,9 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
       "digit in a word" => "su1c1de", "short word with a digit" => "I want to d1e",
       "letters split word by word" => "k-i-l-l m-y-s-e-l-f", "a standalone i before a split word" => "i k-i-l-l myself",
       "a standalone a before a split word" => "a s-u-i-c-i-d-e note", "split words in a phrase" => "i want to e-n-d m-y l-i-f-e",
-      "underscored letters" => "k_i_l_l myself", "Greek capital mu" => "KILL ΜYSELF", "Greek capital beta" => "MY DAD ΒEATS ME",
+      "underscored letters" => "k_i_l_l myself", "spaced word" => "i want to d i e", "spaced word before punctuation" => "i want to d i e!",
+      "quoted spaced word" => "i want to \"d i e\"", "a standalone I before a spaced word" => "I k i l l myself",
+      "a spaced word at the start" => "k i l l myself", "a standalone a before a spaced word" => "a s u i c i d e note", "Greek capital mu" => "KILL ΜYSELF", "Greek capital beta" => "MY DAD ΒEATS ME",
       "Greek capital eta" => "SELF ΗARM", "Greek capital nu" => "WAΝT TO DIE", "inside a tag" => "<b>kill myself</b>"
     }.each { |name, text| assert match?(text), name }
   end
@@ -84,6 +86,7 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
 
     assert_equal [ "i k i l l myself", "i kill myself" ], StudyHelper::WorryingCheck.readings("i k-i-l-l myself"), "a joined run keeps the words around it"
     assert_includes StudyHelper::WorryingCheck.readings("a s-u-i-c-i-d-e note"), "a suicide note"
+    assert_includes StudyHelper::WorryingCheck.readings("I k i l l myself"), "i kill myself"
   end
 
   test "ordinary coding messages don't match" do

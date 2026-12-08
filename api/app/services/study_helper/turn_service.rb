@@ -225,9 +225,10 @@ module StudyHelper
       end
       WorryingAlert.deliver(@worrying_flag)
       result = finished(turn)
-      # The cohort's deletion took the turn with it: the learner is still
-      # answered with the fixed text.
-      return worrying_answer(turn) if result.error && outcome.status == "worrying"
+      # A worrying outcome is answered with the fixed text whatever became
+      # of the row: the cohort's deletion took it, or it was already
+      # interrupted by a later send when the match couldn't be recorded.
+      return worrying_answer(result.turn || turn) if outcome.status == "worrying" && result.turn&.status != "worrying"
 
       result
     rescue ActiveRecord::RecordNotFound
@@ -238,7 +239,7 @@ module StudyHelper
     end
 
     # A worrying turn's answer from the turn as this request last read it,
-    # when the row itself is gone.
+    # when the row is gone or ended another way.
     def worrying_answer(turn)
       turn.status = "worrying"
       Result.new(error: nil, http_status: :ok, turn: turn, screen_found: [], observed_at: Time.current)
@@ -314,14 +315,21 @@ module StudyHelper
       return outcome.end_as("worrying") if @worrying_flag
 
       worrying_not_recorded(turn, outcome, nil)
-    rescue ActiveRecord::RecordNotFound => e
+    rescue ActiveRecord::ActiveRecordError => e
+      # The recording transaction rolled back (a missing block or cohort, a
+      # failed notification write, a lock timeout): nothing of it was kept.
       worrying_not_recorded(turn, outcome, e)
     end
 
+    # The row, when it is still there, ends worrying too, from any status a
+    # match can end it from, so a readback answers with the fixed text.
     def worrying_not_recorded(turn, outcome, error)
       Rails.logger.warn("study_helper.worrying_not_recorded turn_id=#{turn.id} error=#{error&.class&.name}")
       WorryingAlert.ops_alert!("worrying message not recorded", turn_id: turn.id, school_id: @context.school_id, user_id: @user.id,
         cohort_id: @cohort.id)
+      now = Time.current
+      StudyHelperTurn.where(id: turn.id, status: TurnRecorder::WORRYING_FROM)
+        .update_all(status: "worrying", error_code: NOT_RECORDED, completed_at: now, updated_at: now)
       outcome.end_as("worrying", error_code: NOT_RECORDED)
     end
 

@@ -133,20 +133,21 @@ class PushNotificationJob < ApplicationJob
     when StudyHelperFlag
       # A worrying hint helper message (StudyHelper::AlertDelivery, its only
       # caller). Only the owner's unscoped alert, claimed per provider on the
-      # flag, like an announcement's push outbox. The learner's name and
-      # course are added to the outbound copy only, never stored, and the
-      # school's push budget and spam hold don't apply to the owner.
+      # flag, like an announcement's push outbox. A push shows on a lock
+      # screen, so its copy names no learner, course or kind of alert
+      # (WorryingAlert.push_copy); the school's push budget and spam hold
+      # don't apply to the owner.
       owner = PlatformOwner.user
       return unless owner && notifiable.worrying?
 
       notifications = notifications.where(user_id: owner.id, school_id: nil, notification_type: :study_helper_alert)
-      copy = StudyHelper::WorryingAlert.copy(notifiable)
+      copy = StudyHelper::WorryingAlert.push_copy(notifiable)
       return unless copy
 
       exempt = [ owner.id ]
       deliver_claimed_push(WebPushNotificationService, :admin_alert, :web_push_attempted_notification_ids, notifiable, notifications,
         exempt_user_ids: exempt, copy: copy)
-      deliver_claimed_push(ExpoPushNotificationService, :admin_alert, :expo_push_attempted_notification_ids, notifiable, notifications,
+      deliver_claimed_push(ExpoPushNotificationService, :study_helper_alert, :expo_push_attempted_notification_ids, notifiable, notifications,
         exempt_user_ids: exempt, copy: copy)
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.

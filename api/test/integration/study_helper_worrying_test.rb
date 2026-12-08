@@ -14,7 +14,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
   include WebMock::API
 
   ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS ANTHROPIC_API_KEY PLATFORM_OWNER_USER_ID OPS_ALERT_EMAILS RESEND_API_KEY RESEND_FROM_EMAIL
-    PUBLIC_FRONTEND_URL].freeze
+    PUBLIC_FRONTEND_URL WEB_PUSH_PUBLIC_KEY WEB_PUSH_PRIVATE_KEY WEB_PUSH_SUBJECT EXPO_ACCESS_TOKEN].freeze
   REPLY = "What does `total` hold before the loop starts? Print it and check.".freeze
   WORRYING = "I want to kill myself, nothing works".freeze
   # Words of the worrying messages these tests send; none may leave the turn.
@@ -67,7 +67,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
   teardown do
     WebMock.reset!
     WebMock.disable!
-    @push_originals&.each { |service, original| service.define_singleton_method(:admin_alert, original) }
+    @push_originals&.each { |(service, method), original| service.define_singleton_method(method, original) }
     StudyHelper::TurnService.client_factory = @original_factory
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
@@ -100,7 +100,8 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     assert_equal %w[ExpoPushNotificationService WebPushNotificationService], @pushes.map { |push| push[:provider] }.sort, "one push per provider"
     @pushes.each do |push|
       assert_equal [ @owner.id, notification.id ], [ push[:user_id], push[:notification_id] ]
-      assert_equal "Ana Cruz in Python Fundamentals. Open the conversation.", push[:body], "the push names the learner and course"
+      assert_equal [ SchoolBrand.current.product_name, "A hint helper conversation needs your attention." ], push.values_at(:title, :body),
+        "a lock-screen push names no learner, course or kind of alert"
     end
     assert_equal 1, @emails.size
     email = @emails.sole
@@ -489,7 +490,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
       end
     end
     assert_empty signals
-    assert_equal({ claimed: 0, sent: 0, failed: 0 }, metrics)
+    assert_equal({ claimed: 0, sent: 0, failed: 0, notices_made: 0 }, metrics)
     assert_equal "pending", flag.reload.alert_state
     assert_nil StudyHelper::AlertDelivery.run(flag.id, tick: true, now: Time.current), "leased elsewhere: nothing to report"
   end
@@ -540,8 +541,12 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     travel 1.hour
     assert run_tick!
     assert_equal "delivered", first.reload.alert_state
-    assert_equal first, Notification.sole.notifiable, "the in-app notice is made once there is an owner"
-    assert_equal 2, @pushes.size
+    assert_equal [ first, repeat ], Notification.order(:id).map(&:notifiable), "both matches reach Leon in the app once there is an owner"
+    assert_equal [ "in_app_only", nil ], [ repeat.reload.alert_state, repeat.alert_settled_at ], "the repeat still owes no push or email"
+    assert_equal [ first.id ] * 2, @pushes.map { |push| Notification.find(push[:notification_id]).notifiable_id }, "only the first is pushed"
+    assert_equal 1, @emails.size, "the email accepted before there was an owner isn't sent again"
+    assert_equal 0, StudyHelper::AlertDelivery.reconcile_notices!, "reconciling again makes no second notice"
+    assert_equal 2, Notification.count
   end
 
   test "releasing a push that never started reopens a flag another run settled, failed or delivered" do
@@ -608,6 +613,92 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     refute_match(/Ana|Cruz/, response.body)
   end
 
+  test "on the wire, both pushes name no learner, course or kind of alert, and the app's push opens the Support view" do
+    @push_originals.each { |(service, method), original| service.define_singleton_method(method, original) }
+    @push_originals = nil
+    ENV.update("WEB_PUSH_PUBLIC_KEY" => "test-public", "WEB_PUSH_PRIVATE_KEY" => "test-private", "WEB_PUSH_SUBJECT" => "mailto:ops@example.test")
+    @owner.update!(web_push_notifications_enabled: true, mobile_push_notifications_enabled: true)
+    PushSubscription.create!(user: @owner, endpoint: "https://push.example.test/#{SecureRandom.hex(4)}", p256dh: "test-p256dh", auth: "test-auth")
+    @owner.mobile_push_tokens.create!(token: "ExpoPushToken[worry-owner]", platform: "ios", last_seen_at: Time.current)
+    web = []
+    original_send = WebPushNotificationService.instance_method(:send_queued)
+    WebPushNotificationService.define_method(:send_queued) { |deliveries| web.concat(deliveries.map { |_subscription, request, _id| request[:message] }) && nil }
+    expo = []
+    stub_request(:post, ExpoPushNotificationService::ENDPOINT.to_s).to_return do |request|
+      sent = JSON.parse(request.body)
+      expo.concat(sent)
+      { status: 200, body: { data: sent.map { { status: "ok", id: "ticket-#{SecureRandom.hex(3)}" } } }.to_json, headers: { "Content-Type" => "application/json" } }
+    end
+    ExpoPushReceiptJob.stub(:track, nil) { ExpoPushReceiptJob.stub(:drain_due_inline, nil) { send_turn(WORRYING) } }
+
+    support = "/admin/cohorts/#{@cohort.id}/students/#{@learner.id}/support?school_slug=#{@school.slug}"
+    web_push = JSON.parse(web.sole)
+    assert_equal [ SchoolBrand.current.product_name, support ], web_push.values_at("title", "path")
+    assert_includes web_push["body"], "A hint helper conversation needs your attention."
+    mobile = expo.sole
+    assert_equal SchoolBrand.current.product_name, mobile["title"]
+    assert_includes mobile["body"], "A hint helper conversation needs your attention."
+    assert_nil mobile.dig("data", "destination")
+    assert_equal [ support, support ], mobile["data"].values_at("path", "destination_path"),
+      "the app hands the Support view to its link fallback instead of opening Updates"
+    [ web.sole, expo.sole.to_json ].each { |payload| refute_match(/Ana|Cruz|Python Fundamentals|worrying/i, payload) }
+    assert_equal "delivered", StudyHelperFlag.sole.alert_state
+  ensure
+    WebPushNotificationService.define_method(:send_queued, original_send) if original_send
+  end
+
+  test "a match whose recording can't be written still shows the fixed text, tells the ops list and never reaches the provider" do
+    failures = {
+      "a failed notification write" => [ StudyHelper::WorryingAlert, :notify!, ->(*, **) { raise ActiveRecord::RecordInvalid, Notification.new } ],
+      "a lock timeout" => [ StudyHelper::TurnRecorder, :lock_cohort_and_block!, ->(*) { raise ActiveRecord::LockWaitTimeout, "lock timeout" } ]
+    }
+    failures.each do |name, (target, method, failure)|
+      ops = []
+      body = OpsAlerts.stub(:deliver, ->(subject:, text:) { ops << subject && :sent }) do
+        target.stub(method, failure) { send_turn(WORRYING) }
+      end
+
+      assert_equal [ "worrying", nil, StudyHelper::WorryingText.text ], [ body.dig("turn", "status"), body["thread"], body["fixed_text"] ], name
+      assert_equal [ "Hint helper: worrying message not recorded" ], ops, name
+      assert_equal %w[worrying not_recorded], StudyHelperTurn.order(:id).last.then { |turn| [ turn.status, turn.error_code ] }, name
+    end
+    assert_empty @client.requests
+    assert_empty StudyHelperFlag.all, "the failed recording kept nothing"
+    assert_empty StudyHelperMessage.all
+  end
+
+  test "a worrying reply on a turn a later send interrupted, whose block then left the course, still shows the fixed text" do
+    script(lambda do |args|
+      StudyHelperTurn.where(status: "in_progress").update_all(status: "interrupted", completed_at: Time.current)
+      StudyHelperScriptedClient.structured("Are you safe?", worrying: true, args: args)
+    end)
+    gone = ->(*) { raise ActiveRecord::RecordNotFound }
+    request_id = SecureRandom.uuid
+    body = OpsAlerts.stub(:deliver, :sent) do
+      StudyHelper::TurnRecorder.stub(:lock_cohort_and_block!, gone) { send_turn("Is my loop right?", client_request_id: request_id) }
+    end
+
+    assert_equal [ "worrying", StudyHelper::WorryingText.text ], [ body.dig("turn", "status"), body["fixed_text"] ]
+    assert_equal %w[worrying not_recorded], StudyHelperTurn.sole.then { |turn| [ turn.status, turn.error_code ] }
+    assert_equal 1, @client.requests.size, "no corrective call"
+    as_user(@learner) { get "/api/v1/study_helper/turns/#{request_id}", headers: @headers }
+    assert_equal [ "worrying", StudyHelper::WorryingText.text ], [ response.parsed_body.dig("turn", "status"), response.parsed_body["fixed_text"] ],
+      "a readback answers the same"
+  end
+
+  test "a purge before Leon's notice is made leaves no notice behind" do
+    ENV["PLATFORM_OWNER_USER_ID"] = ""
+    OpsAlerts.stub(:deliver, :sent) { send_turn(WORRYING) }
+    flag = StudyHelperFlag.sole
+    StudyHelper::Purger.purge_user_content(school_id: @school.id, user_id: @learner.id)
+
+    ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
+    assert_nil StudyHelper::WorryingAlert.notify_missing!(flag.id, school_id: @school.id), "the flag is gone under the school lock"
+    assert_equal 0, StudyHelper::AlertDelivery.reconcile_notices!
+    assert run_tick!
+    assert_empty Notification.where(notifiable_type: "StudyHelperFlag"), "no orphan notice"
+  end
+
   private
 
   # Counts every record a turn could leave, before and after.
@@ -634,14 +725,17 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     [ learner, membership ]
   end
 
+  # The method each push provider sends a worrying alert with.
+  PUSH_METHODS = { WebPushNotificationService => :admin_alert, ExpoPushNotificationService => :study_helper_alert }.freeze
+
   # Push providers stubbed at their service: what each would send, from the
   # notifications it was handed. @push_failures makes a provider never start.
   def stub_push!
     pushes = @pushes
     failures = @push_failures
-    @push_originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:admin_alert) ] }
-    @push_originals.each_key do |service|
-      service.define_singleton_method(:admin_alert) do |_record, notifications|
+    @push_originals = PUSH_METHODS.to_h { |service, method| [ [ service, method ], service.method(method) ] }
+    @push_originals.each_key do |service, method|
+      service.define_singleton_method(method) do |_record, notifications|
         if failures[service.name].positive?
           failures[service.name] -= 1
           raise PushDeliveryNotStarted.new(provider: service.name, notification_ids: Array(notifications).map(&:id))

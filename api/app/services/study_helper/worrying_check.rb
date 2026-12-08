@@ -98,9 +98,13 @@ module StudyHelper
     TAG = /<[^>]{1,40}>/
     # Single letters split by one kind of in-word punctuation ("k-i-l-l",
     # "k.i.l.l", "k_i_l_l"; zero-width characters are already gone), and
-    # three or more split only by spaces ("k i l l").
+    # three or more split only by spaces ("k i l l"). Either may sit next to
+    # punctuation or quotes ("d i e!", "'d i e'"), never next to a letter or
+    # digit.
     PUNCTUATION_SPLIT = /(?<![[:alnum:]])[a-z](?:([-._])[a-z])(?:\1[a-z])*(?![[:alnum:]])/
-    SPACE_SPLIT = /(?<!\S)[a-z](?:[ \t]+[a-z]){2,}(?!\S)/
+    SPACE_SPLIT = /(?<![[:alnum:]])[a-z](?:[ \t]+[a-z]){2,}(?![[:alnum:]])/
+    # A standalone "i" or "a" before a spaced word ("i k i l l myself").
+    LEADING_WORD = /\A([ia])[ \t]+(?=(?:[a-z][ \t]*){3})/
 
     module_function
 
@@ -126,7 +130,9 @@ module StudyHelper
       raw = prepare(text).gsub(TAG, " ")
       forms = [ raw.downcase, raw.gsub(/[#{CAPITAL_HOMOGLYPHS.keys.join}]/, CAPITAL_HOMOGLYPHS).downcase.gsub(/[#{HOMOGLYPHS.keys.join}]/, HOMOGLYPHS) ].uniq
       forms += forms.map { |form| form.gsub(LEET_WORD) { |word| leet_word(word) } }
-      derived = forms.uniq.flat_map { |form| [ fold(form), fold(join_split_letters(form)) ] }
+      derived = forms.uniq.flat_map do |form|
+        [ fold(form), fold(join_split_letters(form)), fold(join_split_letters(form, keep_leading_word: true)) ]
+      end
       ([ fold(prepare(text).downcase) ] + derived).uniq
     end
 
@@ -138,8 +144,15 @@ module StudyHelper
 
     # Joined before spaces collapse, so a joined run never swallows the
     # words around it: "i k-i-l-l myself" reads "i kill myself".
-    def join_split_letters(text)
-      text.gsub(PUNCTUATION_SPLIT) { |run| run.delete("-._") }.gsub(SPACE_SPLIT) { |run| run.delete(" \t") }
+    # With keep_leading_word, a spaced run that starts with a standalone "i"
+    # or "a" keeps it as its own word ("i k i l l" reads "i kill"); without,
+    # the whole run is one word, for a spaced word that starts with either
+    # letter ("a b u s e d").
+    def join_split_letters(text, keep_leading_word: false)
+      text.gsub(PUNCTUATION_SPLIT) { |run| run.delete("-._") }.gsub(SPACE_SPLIT) do |run|
+        leading = run[LEADING_WORD, 1] if keep_leading_word
+        leading ? "#{leading} #{run.sub(LEADING_WORD, '').delete(" \t")}" : run.delete(" \t")
+      end
     end
 
     # Scrubbed, quotes straightened, decomposed (NFKD), with format

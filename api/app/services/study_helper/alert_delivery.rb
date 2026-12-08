@@ -55,18 +55,19 @@ module StudyHelper
       # The tick ended it at the claim: past the email replay window.
       return flag.alert_state unless flag.alert_state == "pending"
 
-      notification = owner_notification(flag, create: true)
+      notification = owner_notification(flag) || WorryingAlert.notify_missing!(flag.id, school_id: flag.school_id)
       push!(flag, notification) if notification && !flag.push_attempted?(notification.id)
       email = email!(flag) unless flag.alert_email_sent_at || PERMANENT_EMAIL.include?(flag.alert_last_error)
       settle!(flag.id, email: email, tick: tick, now: now)
     end
 
-    # The tick's step: due flags, oldest first, within a batch and a time
-    # budget. Raises AlertDeliveryIncomplete after the batch when any flag it
+    # The tick's step: first any missing in-app notices (reconcile_notices!),
+    # then due flags, oldest first, within a batch and a time budget. Raises AlertDeliveryIncomplete after the batch when any flag it
     # ran is still pending or failed.
     def drain!(now:, metrics:, monotonic: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
       started = monotonic.call
       incomplete = []
+      metrics[:notices_made] = reconcile_notices!
       StudyHelperFlag.alert_due(now).order(:alert_next_attempt_at, :id).limit(BATCH_LIMIT).pluck(:id).each do |flag_id|
         break if monotonic.call >= started + BUDGET_SECONDS
 
@@ -108,13 +109,24 @@ module StudyHelper
       end
     end
 
-    # Leon's notice for the flag; with create, made now when it is missing.
-    def owner_notification(flag, create: false)
+    # Leon's notice for the flag.
+    def owner_notification(flag)
       owner = PlatformOwner.user
-      return nil unless owner
+      owner && Notification.find_by(notifiable: flag, notification_type: :study_helper_alert, user_id: owner.id, school_id: nil)
+    end
 
-      Notification.find_by(notifiable: flag, notification_type: :study_helper_alert, user_id: owner.id, school_id: nil) ||
-        (WorryingAlert.notify!(flag, owner: owner) if create)
+    # Every worrying flag without a notice, oldest first, gets Leon's
+    # (WorryingAlert.notify_missing!), whatever its push and email state and
+    # however old: matches recorded while no owner was configured, repeats in
+    # the app only included. Push and email stay with the flag's alert state.
+    # Returns the number made.
+    def reconcile_notices!(limit: BATCH_LIMIT)
+      return 0 unless PlatformOwner.user
+
+      noticed = Notification.where(notifiable_type: "StudyHelperFlag", notification_type: :study_helper_alert).select(:notifiable_id)
+      StudyHelperFlag.where(kind: "worrying").where.not(id: noticed).order(:id).limit(limit).pluck(:id, :school_id).count do |flag_id, school_id|
+        WorryingAlert.notify_missing!(flag_id, school_id: school_id)
+      end
     end
 
     def push!(flag, notification)

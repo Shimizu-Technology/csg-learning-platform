@@ -435,9 +435,10 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
   # providers and the alert email counted. Returns the turn results.
   def race_worrying!(senders)
     sent = Queue.new
-    originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:admin_alert) ] }
-    originals.each_key do |service|
-      service.define_singleton_method(:admin_alert) { |_record, notices| Array(notices).each { |notice| sent << [ service.name, notice.user_id ] } }
+    originals = { WebPushNotificationService => :admin_alert, ExpoPushNotificationService => :study_helper_alert }
+      .to_h { |service, method| [ [ service, method ], service.method(method) ] }
+    originals.each_key do |service, method|
+      service.define_singleton_method(method) { |_record, notices| Array(notices).each { |notice| sent << [ service.name, notice.user_id ] } }
     end
     emails = Queue.new
     email = ->(flag:, **) { emails << flag.id && :sent }
@@ -459,7 +460,7 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     @emails = Array.new(emails.size) { emails.pop }
     results
   ensure
-    originals&.each { |service, original| service.define_singleton_method(:admin_alert, original) }
+    originals&.each { |(service, method), original| service.define_singleton_method(method, original) }
   end
 
   def extra_learner!

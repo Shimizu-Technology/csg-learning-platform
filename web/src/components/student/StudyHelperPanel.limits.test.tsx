@@ -113,6 +113,29 @@ it('a worrying turn whose conversation couldn\'t be kept still shows the fixed t
   expect(host.querySelector('textarea')!.value).toBe('')
 })
 
+it('announces a new worrying answer to screen readers in either shape, and never an earlier conversation', async () => {
+  const announced = () => host.querySelector('[data-study-helper-announcement]')
+  const fixed = { id: 8, role: 'assistant' as const, kind: 'worrying_fixed', created_at: '2026-12-07T01:00:01Z', body: 'Fixed text with the crisis line. Leon has been told about your message.', expired: false, redacted: [] }
+  const mine = { id: 7, role: 'student' as const, kind: 'student', created_at: '2026-12-07T01:00:00Z', body: 'Something worrying', expired: false, redacted: [] }
+  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: { id: 4, messages: [mine, fixed] }, earlier_threads: [], limits: open(30) }, error: null, status: 200 })
+  await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />))
+  expect(announced()?.getAttribute('aria-live')).toBe('polite')
+  expect(announced()?.textContent).toBe('')
+
+  mocks.send.mockResolvedValueOnce({ ...turn('worrying', open(30)), data: { ...turn('worrying', open(30)).data, thread: { id: 4, messages: [mine, fixed, mine, { ...fixed, id: 9 }] }, fixed_text: fixed.body } })
+  await send('Something worrying')
+  expect(announced()?.textContent).toBe(fixed.body)
+
+  mocks.send.mockResolvedValueOnce(turn('completed', open(29)))
+  await send('Another question')
+  expect(announced()?.textContent).toBe('')
+
+  mocks.send.mockResolvedValueOnce({ ...turn('worrying', open(29)), data: { ...turn('worrying', open(29)).data, fixed_text: 'Fixed text on its own.' } })
+  await send('Something worrying')
+  expect(announced()?.textContent).toBe('Fixed text on its own.')
+  expect(host.querySelectorAll('[aria-live="polite"] [data-study-helper-worrying]')).toHaveLength(0)
+})
+
 it('names no one when the instructor is unknown or blocked', async () => {
   await renderPanel(atLimit({ mode: 'available', instructor_first_name: null, ended_on: null }))
   expect(limitBox()?.textContent).toContain("If you're stuck now, ask your instructor.")

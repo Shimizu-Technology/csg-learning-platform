@@ -352,6 +352,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const [notice, setNotice] = useState<string | null>(null)
   // The fixed text of a worrying turn whose conversation couldn't be kept.
   const [worryingText, setWorryingText] = useState<string | null>(null)
+  // The fixed text of a new worrying answer, for screen readers, whether it
+  // came in the conversation or on its own. Earlier conversations are never
+  // announced again.
+  const [announcement, setAnnouncement] = useState('')
   // Today's messages and any limit reached, from the panel read and every
   // turn's answer. The message box stays usable at every limit.
   const [limits, setLimits] = useState<Limits | null>(null)
@@ -471,6 +475,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     readSeq.current += 1
     if (data.limits) setLimits(data.limits)
     setWorryingText(status === 'worrying' && !data.thread ? data.fixed_text : null)
+    if (status === 'worrying') {
+      const fixed = [...(data.thread?.messages ?? [])].reverse().find((message) => message.kind === 'worrying_fixed')?.body
+      setAnnouncement(fixed || data.fixed_text || '')
+    }
     if (status === 'limit_reached' || status === 'budget_stop') {
       // The limit box says what happened and when the helper is back.
       setNotice(null)
@@ -604,6 +612,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setSending(true)
     setNotice(null)
     setWorryingText(null)
+    setAnnouncement('')
     const pending = { id: createClientMessageId(), at: Date.now() }
     writePendingTurn(turnKey, pending)
     // The card's code and run go only here, in the body of the send.
@@ -792,16 +801,17 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           {thread.messages.map((message) => <MessageBubble key={message.id} message={message} />)}
         </ol>
       )}
+      {worryingText && (
+        <ol className="mb-3" aria-label="The hint helper's reply">
+          <WorryingNotice body={worryingText} />
+        </ol>
+      )}
+      <p data-study-helper-announcement role="status" aria-live="polite" className="sr-only">{announcement}</p>
       <div aria-live="polite">
         {sending && (
           <p className="mb-3 flex items-center gap-2 text-sm text-ink-secondary">
             <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Thinking…
           </p>
-        )}
-        {worryingText && (
-          <ol className="mb-3" aria-label="The hint helper's reply">
-            <WorryingNotice body={worryingText} />
-          </ol>
         )}
         {notice && (
           <p role="alert" className="mb-3 flex gap-2 rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-ink">
