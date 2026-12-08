@@ -189,6 +189,17 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
       patch_update(@admin, third.dig("announcement", "id"), status: "published", cohort_email: { enabled: false })
       assert_response :ok
       assert_nil update_occurrence(Announcement.find(third.dig("announcement", "id"))), "Turned off before posting"
+
+      # A stored confirmation from before cohort email was switched off and on again.
+      fourth_id = post_update(@admin, title: "Fourth", status: "draft",
+        cohort_email: confirmation(email_preview(@admin, title: "Fourth", signer_role_key: "school"))).dig("announcement", "id")
+      @setting.reload.update_columns(cohort_email_activation_version: @setting.cohort_email_activation_version + 1)
+      patch_update(@backup, fourth_id, status: "published")
+      assert_equal [ 409, "update_email_reconfirm" ], [ response.status, payload.fetch("code") ]
+      assert_equal "draft", Announcement.find(fourth_id).status, "Nothing posts until the admin confirms again or turns email off"
+      patch_update(@backup, fourth_id, status: "published", cohort_email: { enabled: false })
+      assert_response :ok
+      assert_nil update_occurrence(Announcement.find(fourth_id))
     end
   end
 
@@ -460,6 +471,21 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert Notification.exists?(notifiable: stale, user_id: ada.id), "The stale draft posts in app"
     assert_equal 1, CohortEmailOccurrence.where(school: @school).count
     assert_equal %w[planned], deliveries(occurrence).map(&:state).uniq, "The school's disable handler owns queued mail"
+  end
+
+  test "a switch turned off after the unlocked check refuses email under the locks and writes nothing" do
+    learner("Ada")
+    request = travel_to(NOW) { confirmation(email_preview(@admin)) }
+    @setting.reload.update!(features: { "cohort_emails" => false })
+    # The unlocked read still saw the switch on.
+    statements = capture_sql do
+      CohortEmails::UpdateEmail.stub(:enabled_for?, true) do
+        travel_to(NOW) { post_update(@admin, cohort_email: request) }
+      end
+    end
+    assert_equal [ 403, "cohort_email_unavailable" ], [ response.status, payload.fetch("code") ]
+    assert_empty statements.grep(EMAIL_WRITE)
+    assert_equal 0, Announcement.where(school_id: @school.id).count
   end
 
   test "posting with email takes the school, setting, people, cohort, Update and then cohort email locks in canonical order" do
