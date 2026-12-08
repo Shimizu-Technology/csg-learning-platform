@@ -117,9 +117,14 @@ it('keeps the private note and resolution summary inputs clear of the keyboard',
   // and its action stays one tap away while the keyboard is open.
   const notes = scrollAround('Add private staff note');
   expect({ insets: notes?.props.automaticallyAdjustKeyboardInsets, taps: notes?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  // useKeepInputAboveKeyboard scrolls the focused box above the keyboard as it opens and as the text grows.
+  expect(typeof notes?.props.onScroll).toBe('function');
+  expect(typeof screen.getByLabelText('Add private staff note').props.onContentSizeChange).toBe('function');
   expect(notes!.findByProps({ accessibilityLabel: 'Save private note' })).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'Resolve with outcome' }));
   const resolution = scrollAround('Resolution summary input');
   expect({ insets: resolution?.props.automaticallyAdjustKeyboardInsets, taps: resolution?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(typeof resolution?.props.onScroll).toBe('function');
+  expect(typeof screen.getByLabelText('Resolution summary input').props.onContentSizeChange).toBe('function');
   expect(resolution!.findByProps({ accessibilityLabel: 'Confirm resolve follow-up plan' })).toBeTruthy();
 });

@@ -11,7 +11,8 @@ import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorState, LoadingState } from '@/components/screen-states';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { analyticsAgeBucket, captureProductEvent } from '@/lib/analytics';
 import { demoDms } from '@/lib/demo-data';
 import { demoInterventions } from '@/lib/demo-staff';
@@ -40,6 +41,11 @@ export default function StaffInterventionScreen() {
   const [resolution, setResolution] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const noteRevisionRef = useRef(0);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
+  const resolveScrollRef = useRef<ScrollView>(null);
+  const resolveSheetRef = useRef<View>(null);
+  const resolveKeyboardSpace = useKeepInputAboveKeyboard(resolveScrollRef, resolveSheetRef);
   const queryKey = learningKeys.intervention(user?.id || 0, interventionId);
   const query = useQuery({
     queryKey,
@@ -129,8 +135,8 @@ export default function StaffInterventionScreen() {
   const active = !['resolved', 'canceled'].includes(intervention.status);
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
-    <View style={styles.header}><BackButton style={styles.iconButton} /><View style={styles.flex}><Text testID="follow-up-plan-screen" style={styles.kicker}>FOLLOW-UP PLAN</Text><Text numberOfLines={1} style={styles.headerTitle}>{intervention.enrollment.student.full_name}</Text></View><ShieldAlert color={intervention.severity === 'urgent' ? c.status.danger.fg : c.text.body} size={20} /></View>
-    <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+    <View style={styles.header}><BackButton style={styles.iconButton} /><View style={styles.flex}><Text testID="follow-up-plan-screen" maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.kicker}>FOLLOW-UP PLAN</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>{intervention.enrollment.student.full_name}</Text></View><ShieldAlert color={intervention.severity === 'urgent' ? c.status.danger.fg : c.text.body} size={20} /></View>
+    <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}>
       <View style={styles.pills}><Pill label={humanize(intervention.status, FOLLOW_UP_STATUS_LABELS).toUpperCase()} tone="ruby" /><Pill label={humanize(intervention.trigger_type, FOLLOW_UP_REASON_LABELS).toUpperCase()} tone="quiet" />{intervention.severity === 'urgent' && <Pill label="URGENT" tone="danger" />}</View>
       <Text style={styles.title}>{intervention.enrollment.student.full_name}</Text><Text style={styles.context}>{intervention.enrollment.cohort.name} · owner {intervention.owner.full_name}</Text>
       {active && intervention.owner_valid === false && <View accessibilityRole="alert" style={styles.ownerWarning}>
@@ -153,7 +159,9 @@ export default function StaffInterventionScreen() {
           <Text style={styles.label}>PRIVATE STAFF NOTES</Text>
         </View>
         <TextInput
+          {...keyboardSpace.inputProps}
           keyboardAppearance={scheme}
+          maxFontSizeMultiplier={fontScaleLimits.content}
           accessibilityLabel="Add private staff note"
           editable={!noteMutation.isPending}
           value={noteDraft}
@@ -191,7 +199,7 @@ export default function StaffInterventionScreen() {
       <Pressable accessibilityRole="button" onPress={() => void openAuthenticatedWebPage(api, `/admin/interventions/${intervention.id}`).catch((error) => Alert.alert('Could not open full history', (error as Error).message))} style={styles.handoff}><History color={c.status.warning.fg} size={19} /><View style={styles.flex}><Text style={styles.handoffTitle}>Open full history on the web</Text><Text style={styles.handoffCopy}>The return plan, follow-up history, evidence, and next steps</Text></View><ExternalLink color={c.text.muted} size={17} /></Pressable>
     </ScrollView>
 
-    <Modal visible={resolveOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!mutation.isPending) setResolveOpen(false); }}><SafeAreaView style={styles.safe}><View style={styles.modalHeader}><Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setResolveOpen(false)} style={styles.iconButton}><X color={c.text.body} size={21} /></Pressable><Text style={styles.modalTitle}>Resolve follow-up plan</Text><View style={styles.iconButton} /></View><ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalContent}><Text style={styles.label}>OUTCOME</Text><View accessibilityRole="radiogroup" accessibilityLabel="Follow-up plan outcome" style={styles.outcomes}>{outcomes.map((item) => <Pressable key={item.value} testID={`follow-up-outcome-${item.value}`} accessibilityRole="radio" accessibilityState={{ checked: outcome === item.value }} onPress={() => setOutcome(item.value)} style={[styles.outcome, styles.outcomeTouch, outcome === item.value && styles.outcomeSelected]}><Text style={[styles.outcomeText, outcome === item.value && styles.outcomeTextSelected]}>{item.label}</Text></Pressable>)}</View><Text style={styles.fieldLabel}>RESOLUTION SUMMARY</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Resolution summary input" value={resolution} onChangeText={setResolution} multiline maxLength={2000} placeholder="What changed, and what should staff know next?" placeholderTextColor={c.text.body} style={styles.input} /><Pressable accessibilityRole="button" accessibilityLabel="Confirm resolve follow-up plan" disabled={!resolution.trim() || mutation.isPending} onPress={resolve} style={[styles.resolveButton, (!resolution.trim() || mutation.isPending) && styles.disabled]}><CheckCircle2 color={c.text.strong} size={17} /><Text style={styles.primaryText}>{mutation.isPending ? 'Saving…' : 'Resolve follow-up plan'}</Text></Pressable></ScrollView></SafeAreaView></Modal>
+    <Modal visible={resolveOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!mutation.isPending) setResolveOpen(false); }}><SafeAreaView ref={resolveSheetRef} style={styles.safe}><View style={styles.modalHeader}><Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setResolveOpen(false)} style={styles.iconButton}><X color={c.text.body} size={21} /></Pressable><Text maxFontSizeMultiplier={fontScaleLimits.title} style={styles.modalTitle}>Resolve follow-up plan</Text><View style={styles.iconButton} /></View><ScrollView ref={resolveScrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...resolveKeyboardSpace.scrollProps} contentContainerStyle={styles.modalContent}><Text style={styles.label}>OUTCOME</Text><View accessibilityRole="radiogroup" accessibilityLabel="Follow-up plan outcome" style={styles.outcomes}>{outcomes.map((item) => <Pressable key={item.value} testID={`follow-up-outcome-${item.value}`} accessibilityRole="radio" accessibilityState={{ checked: outcome === item.value }} onPress={() => setOutcome(item.value)} style={[styles.outcome, styles.outcomeTouch, outcome === item.value && styles.outcomeSelected]}><Text style={[styles.outcomeText, outcome === item.value && styles.outcomeTextSelected]}>{item.label}</Text></Pressable>)}</View><Text style={styles.fieldLabel}>RESOLUTION SUMMARY</Text><TextInput {...resolveKeyboardSpace.inputProps} keyboardAppearance={scheme} maxFontSizeMultiplier={fontScaleLimits.content} accessibilityLabel="Resolution summary input" value={resolution} onChangeText={setResolution} multiline maxLength={2000} placeholder="What changed, and what should staff know next?" placeholderTextColor={c.text.body} style={styles.input} /><Pressable accessibilityRole="button" accessibilityLabel="Confirm resolve follow-up plan" disabled={!resolution.trim() || mutation.isPending} onPress={resolve} style={[styles.resolveButton, (!resolution.trim() || mutation.isPending) && styles.disabled]}><CheckCircle2 color={c.text.strong} size={17} /><Text style={styles.primaryText}>{mutation.isPending ? 'Saving…' : 'Resolve follow-up plan'}</Text></Pressable></ScrollView></SafeAreaView></Modal>
   </SafeAreaView>;
 }
 

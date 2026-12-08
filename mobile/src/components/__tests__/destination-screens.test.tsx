@@ -449,11 +449,13 @@ it('keeps the help-request reply box and its send actions clear of the keyboard'
   mockApi.helpRequest.mockResolvedValue({ help_request: { id: 41, cohort: { id: 2, name: 'Source cohort' }, context_type: 'lesson', context_id: 42, context_path: '/lessons/42?cohort_id=2', context_label: 'Loops', status: 'open', category: 'concept', urgency: 'normal', created_at: '2026-10-22', message: 'My loop never stops', replies: [] } });
   const screen = render(<SupportScreen />, { wrapper: Wrapper });
   const input = await screen.findByLabelText('Reply to the student');
-  // The same inset-adjusting scroll view the Support tab's reply sheet uses: it scrolls the focused box above the
-  // keyboard and leaves room to scroll Send reply and Reply & resolve into view, with one tap while it is open.
+  // The scroll view keeps room under the keyboard, scrolls the focused box above it as it opens and as the text
+  // grows (useKeepInputAboveKeyboard), and leaves Send reply and Reply & resolve one tap away while it is open.
   let scroll = input.parent;
   while (scroll && scroll.type !== ScrollView) scroll = scroll.parent;
   expect({ insets: scroll?.props.automaticallyAdjustKeyboardInsets, taps: scroll?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(typeof scroll?.props.onScroll).toBe('function');
+  expect(typeof input.props.onContentSizeChange).toBe('function');
   expect(scroll!.findByProps({ children: 'Send reply' })).toBeTruthy();
   expect(scroll!.findByProps({ children: 'Reply & resolve' })).toBeTruthy();
 });
@@ -509,6 +511,20 @@ it('uses the grading total and selected filter in the root tab without a back bu
   expect(screen.getByRole('button', { name: 'Redos', selected: true })).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'Waiting', selected: false }));
   expect(mockRouter.setParams).toHaveBeenCalledWith({ filter: 'ungraded', page: '1' });
+});
+
+it('keeps the Support tab reply sheet\'s box above the keyboard', async () => {
+  mockStaff = true;
+  mockApi.supportQueue.mockResolvedValue({ support_queue: demoSupportQueue });
+  const screen = render(<SupportTab />, { wrapper: Wrapper });
+  fireEvent.press((await screen.findAllByText('Reply'))[0]);
+  const input = await screen.findByLabelText('Reply to the student');
+  let scroll = input.parent;
+  while (scroll && scroll.type !== ScrollView) scroll = scroll.parent;
+  expect({ insets: scroll?.props.automaticallyAdjustKeyboardInsets, taps: scroll?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(typeof scroll?.props.onScroll).toBe('function');
+  expect(typeof input.props.onContentSizeChange).toBe('function');
+  expect(input.props.maxFontSizeMultiplier).toBe(2.2);
 });
 
 it('opens root Support without a back button', async () => {
