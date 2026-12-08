@@ -4,6 +4,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { demoLessonFor } from '@/lib/demo-learning';
 import { demoStaffCurriculum } from '@/lib/demo-staff';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 let mockSessionUser = { id: 7, is_admin: true, is_staff: true, role: 'admin' };
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ user: mockSessionUser }) }));
@@ -120,4 +121,17 @@ it('creates a lesson whose instructions are only a Markdown autolink', async () 
   fireEvent.changeText(screen.getByLabelText('New lesson instructions'), '<https://example.com>');
   fireEvent.press(screen.getByLabelText('Create and continue'));
   await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ instructions: '<https://example.com>' })));
+});
+
+it('keeps module and new lesson fields clear of the keyboard inside the page sheet', () => {
+  const module = demoStaffCurriculum.modules[0];
+  const moduleSheet = render(<ModuleEditorModal visible module={module} defaultPosition={2} onClose={jest.fn()} onSave={jest.fn()} />);
+  for (const label of ['Module name', 'Module description']) {
+    // The KeyboardAvoidingView makes the room; adding inset adjustment too scrolled fields under the header.
+    expect(expectKeptAboveKeyboard(moduleSheet.getByLabelText(label)).props.automaticallyAdjustKeyboardInsets).toBeUndefined();
+  }
+  moduleSheet.unmount();
+  const lessonSheet = render(<ExerciseEditorModal visible module={module} defaultWeek={2} onClose={jest.fn()} onSave={jest.fn()} />);
+  // The Markdown editor takes its props from the sheet through KeepInputAboveKeyboard.
+  for (const label of ['New lesson title', 'New lesson instructions']) expectKeptAboveKeyboard(lessonSheet.getByLabelText(label));
 });

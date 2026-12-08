@@ -15,6 +15,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
   }
 >
   <RCTScrollView
+    automaticallyAdjustKeyboardInsets={true}
     contentContainerStyle={
       {
         "paddingBottom": 40,
@@ -22,6 +23,8 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
         "paddingTop": 12,
       }
     }
+    onScroll={[Function]}
+    scrollEventThrottle={16}
   >
     <View>
       <Text
@@ -257,6 +260,8 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             editable={true}
             keyboardAppearance="light"
             onChangeText={[Function]}
+            onContentSizeChange={[Function]}
+            onFocus={[Function]}
             placeholder="your-handle"
             placeholderTextColor="#64748b"
             style={
@@ -1668,6 +1673,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
   }
 >
   <RCTScrollView
+    automaticallyAdjustKeyboardInsets={true}
     contentContainerStyle={
       {
         "paddingBottom": 40,
@@ -1675,6 +1681,8 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
         "paddingTop": 12,
       }
     }
+    onScroll={[Function]}
+    scrollEventThrottle={16}
   >
     <View>
       <Text
@@ -1910,6 +1918,8 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             editable={true}
             keyboardAppearance="light"
             onChangeText={[Function]}
+            onContentSizeChange={[Function]}
+            onFocus={[Function]}
             placeholder="your-handle"
             placeholderTextColor="#64748b"
             style={

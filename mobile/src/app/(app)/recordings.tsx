@@ -6,13 +6,14 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useQuery } from '@tanstack/react-query';
 import { Redirect, useRouter, type Href } from 'expo-router';
 import { Check, ChevronRight, Film, Link2, Play, Search, UploadCloud } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ProgressBar, StatusPill } from '@/components/learning-ui';
 import { ErrorState, LoadingState } from '@/components/screen-states';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { demoRecordings } from '@/lib/demo-learning';
 import { isAlumniOnlyEnrollment } from '@/lib/enrollments';
 import { learningKeys } from '@/lib/learning';
@@ -61,6 +62,8 @@ export default function RecordingsScreen() {
   const { api, user, enrollments } = useSession();
   const { selectedCohortId, selectedCohort } = useCohort();
   const [filter, setFilter] = useState('');
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const [statusFilter, setStatusFilter] = useState<WatchStatusFilter>('all');
   const isAlumniOnly = !user?.is_staff && (selectedCohort ? selectedCohort.cohort_type === 'alumni' : isAlumniOnlyEnrollment(enrollments));
   const query = useQuery({ queryKey: learningKeys.recordings(user?.id ?? 0), queryFn: ({ signal }) => auth.demo ? Promise.resolve({ recordings: [], s3_recordings: [], items: demoRecordings }) : api.recordings(signal), enabled: Boolean(user && !isAlumniOnly) });
@@ -104,7 +107,7 @@ export default function RecordingsScreen() {
 
   if (isAlumniOnly) return <Redirect href="/(app)/(tabs)/learn" />;
 
-  return <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton style={styles.back} /><View style={styles.flex}><Text style={styles.kicker}>LEARNING LIBRARY</Text><Text style={styles.headerTitle}>Recordings</Text></View>{user?.is_staff && <View style={styles.headerActions}><Pressable accessibilityRole="button" accessibilityLabel="Add recording link" onPress={() => router.push('/recordings/link' as Href)} style={styles.uploadButton}><Link2 color={c.text.body} size={19} /></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Upload class recording" onPress={() => router.push('/recordings/upload' as Href)} style={styles.uploadButton}><UploadCloud color={c.text.body} size={19} /></Pressable></View>}</View>{query.isPending && !query.data ? <LoadingState label="Loading class recordings" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <ScrollView refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
+  return <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton style={styles.back} /><View style={styles.flex}><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.kicker}>LEARNING LIBRARY</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>Recordings</Text></View>{user?.is_staff && <View style={styles.headerActions}><Pressable accessibilityRole="button" accessibilityLabel="Add recording link" onPress={() => router.push('/recordings/link' as Href)} style={styles.uploadButton}><Link2 color={c.text.body} size={19} /></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Upload class recording" onPress={() => router.push('/recordings/upload' as Href)} style={styles.uploadButton}><UploadCloud color={c.text.body} size={19} /></Pressable></View>}</View>{query.isPending && !query.data ? <LoadingState label="Loading class recordings" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
     <PausedLearningCard cohortId={selectedCohortId} />
     {query.isError && <View style={styles.offline}><Text style={styles.offlineText}>Showing saved recordings. Playback needs a connection.</Text></View>}
     {continueWatching ? (
@@ -131,7 +134,7 @@ export default function RecordingsScreen() {
     ) : (
       <View style={styles.hero}><View style={styles.heroIcon}><Film color={c.text.body} size={23} /></View><Text style={styles.heroKicker}>CLASS REPLAYS</Text><Text style={styles.heroTitle}>Pick up where you left off</Text><Text style={styles.heroCopy}>{selectedCohort ? `${selectedCohort.name} · ` : ''}{brand.schoolAbbreviation}-hosted videos play natively. Supported YouTube, Vimeo, and Loom recordings play here in the app, with the original always one tap away.</Text></View>
     )}
-    <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Search recordings" value={filter} onChangeText={setFilter} placeholder="Search class recordings" placeholderTextColor={c.text.body} style={styles.input} /></View>
+    <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Search recordings" value={filter} onChangeText={setFilter} placeholder="Search class recordings" placeholderTextColor={c.text.body} style={styles.input} /></View>
     {hasProgress && (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
         {STATUS_FILTERS.map((item) => {

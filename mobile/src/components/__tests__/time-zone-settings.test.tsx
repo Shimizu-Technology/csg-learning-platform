@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/re
 import { AppState, type AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { TimeZoneSettings } from '../time-zone-settings';
+import { KeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { LearnerLocalTime } from '../learner-local-time';
 import { configureViewerTime, resolveClassTimeZone } from '@/lib/school-time';
 import { useViewerTimeZone } from '@/lib/use-viewer-time-zone';
@@ -134,4 +135,12 @@ test('Leon sees the Chicago learner’s clock after the fall transition', () => 
   expect(screen.getByText("It's 10:30 PM for Maya Rivera")).toBeTruthy();
   screen.rerender(<LearnerLocalTime name="Maya Rivera" zone={mockGuam} />);
   expect(screen.queryByText(/Maya Rivera/)).toBeNull();
+});
+
+test('the time zone search takes the profile page’s keyboard props', async () => {
+  const keep = { onFocus: jest.fn(), onContentSizeChange: jest.fn() };
+  const profile = render(<KeepInputAboveKeyboard value={keep}><TimeZoneSettings /></KeepInputAboveKeyboard>);
+  await act(async () => {});
+  fireEvent.press(profile.getByText('Change time zone'));
+  expect(profile.getByLabelText('Search time zones').props).toEqual(expect.objectContaining(keep));
 });

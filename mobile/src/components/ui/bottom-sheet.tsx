@@ -1,10 +1,11 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { PressableScale } from '@/components/ui/pressable-scale';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
 const FALLBACK_INSETS_CONTEXT = createContext<{ bottom: number } | null>(null);
@@ -39,6 +40,8 @@ export function BottomSheet({
   const reducedMotion = useReducedMotion();
   const insets = useContext(SafeAreaInsetsContext ?? FALLBACK_INSETS_CONTEXT);
   const bottomPad = Math.max(insets?.bottom ?? 0, 16);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
 
   const handleClose = () => {
     if (!closeDisabled) onClose();
@@ -57,8 +60,8 @@ export function BottomSheet({
           {title ? (
             <View style={styles.header}>
               <View style={styles.headerCopy}>
-                <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>{title}</Text>
-                {subtitle ? <Text numberOfLines={2} style={styles.subtitle}>{subtitle}</Text> : null}
+                <Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>{title}</Text>
+                {subtitle ? <Text numberOfLines={2} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.subtitle}>{subtitle}</Text> : null}
               </View>
               <PressableScale
                 accessibilityRole="button"
@@ -72,10 +75,16 @@ export function BottomSheet({
             </View>
           ) : null}
           {scrollable ? (
+            // Callers own the inputs, so take focus as it bubbles up from any of them, and follow typing through the
+            // content's growth.
             <ScrollView
+              ref={scrollRef}
               style={styles.scroll}
               contentContainerStyle={styles.scrollContent}
               keyboardShouldPersistTaps="handled"
+              {...keyboardSpace.scrollProps}
+              onFocus={keyboardSpace.inputProps.onFocus}
+              onContentSizeChange={keyboardSpace.inputProps.onContentSizeChange}
             >
               {children}
             </ScrollView>

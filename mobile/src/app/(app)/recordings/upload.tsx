@@ -10,14 +10,15 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { useRouter } from 'expo-router';
 import { CalendarDays, Check, ChevronRight, Film, UploadCloud, X } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { StaffOnlyScreen } from '@/components/staff-only-screen';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { demoStaffDashboard } from '@/lib/demo-staff';
 import { learningKeys } from '@/lib/learning';
 import { MAX_RECORDING_SIZE, uploadRecording, type RecordingUploadAsset } from '@/lib/recording-upload';
@@ -39,6 +40,8 @@ export default function RecordingUploadScreen() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
   const maintenanceBannerHeight = useMaintenanceBannerHeight();
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const router = useRouter();
   const queryClient = useQueryClient();
   const auth = useCsgAuth();
@@ -131,16 +134,16 @@ export default function RecordingUploadScreen() {
   if (cohortsQuery.error) return <SafeAreaView style={styles.safe}><ErrorState message={(cohortsQuery.error as Error).message} retry={() => void cohortsQuery.refetch()} /></SafeAreaView>;
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
-    <View style={styles.header}><BackButton style={styles.back} /><View style={styles.flex}><Text style={styles.kicker}>STAFF PUBLISHING</Text><Text style={styles.headerTitle}>Upload recording</Text></View></View>
+    <View style={styles.header}><BackButton style={styles.back} /><View style={styles.flex}><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.kicker}>STAFF PUBLISHING</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>Upload recording</Text></View></View>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.flex}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}>
         <View style={styles.hero}><View style={styles.heroIcon}><UploadCloud color={c.text.body} size={24} /></View><Text style={styles.heroTitle}>Upload directly to {brand.schoolAbbreviation}</Text><Text style={styles.heroCopy}>Choose a class video from this device. Recordings stay private drafts by default, and large files upload in retryable parts.</Text></View>
 
         <View style={styles.section}><Text style={styles.label}>1 · CHOOSE CLASS</Text><View style={styles.stack}>{cohorts.map((cohort) => <Pressable key={cohort.id} accessibilityRole="radio" accessibilityState={{ checked: cohortId === cohort.id }} onPress={() => setCohortId(cohort.id)} style={[styles.choice, cohortId === cohort.id && styles.choiceSelected]}><View style={[styles.choiceIcon, cohortId === cohort.id && styles.choiceIconSelected]}>{cohortId === cohort.id ? <Check color={c.text.strong} size={17} /> : <Film color={c.text.body} size={17} />}</View><View style={styles.flex}><Text style={styles.choiceTitle}>{cohort.name}</Text><Text style={styles.choiceMeta}>Started {cohort.start_date}</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>)}</View>{!cohorts.length && <Text style={styles.help}>There are no active cohorts available for recording uploads.</Text>}</View>
 
         <View style={styles.section}><Text style={styles.label}>2 · CHOOSE VIDEO</Text>{asset ? <View style={styles.fileCard}><View style={styles.fileIcon}><Film color={c.text.body} size={21} /></View><View style={styles.flex}><Text numberOfLines={2} style={styles.fileName}>{asset.name}</Text><Text style={styles.fileMeta}>{readableSize(asset.size)} · {asset.mimeType}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Remove selected video" disabled={uploading} onPress={() => setAsset(null)} style={styles.remove}><X color={c.text.body} size={18} /></Pressable></View> : <Pressable accessibilityRole="button" accessibilityLabel="Choose video" onPress={pickVideo} style={styles.picker}><UploadCloud color={c.text.body} size={29} /><Text style={styles.pickerTitle}>Choose from Files or Photos</Text><Text style={styles.pickerCopy}>MP4, MOV, M4V, or WebM · up to 5 GB</Text></Pressable>}</View>
 
-        <View style={styles.section}><Text style={styles.label}>3 · RECORDING DETAILS</Text><Text style={styles.inputLabel}>Title</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Recording title" value={title} editable={!uploading} onChangeText={setTitle} placeholder="Week 1 class replay" placeholderTextColor={c.text.body} style={styles.input} /><Text style={styles.inputLabel}>Description (optional)</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Recording description" value={description} editable={!uploading} onChangeText={setDescription} placeholder="Topics covered in this class" placeholderTextColor={c.text.body} multiline style={[styles.input, styles.multiline]} /><Text style={styles.inputLabel}>Date recorded</Text><View style={styles.dateInput}><CalendarDays color={c.text.body} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Date recorded in year month day format" value={recordedDate} editable={!uploading} onChangeText={setRecordedDate} placeholder="YYYY-MM-DD" placeholderTextColor={c.text.body} style={styles.dateText} /></View></View>
+        <View style={styles.section}><Text style={styles.label}>3 · RECORDING DETAILS</Text><Text style={styles.inputLabel}>Title</Text><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Recording title" value={title} editable={!uploading} onChangeText={setTitle} placeholder="Week 1 class replay" placeholderTextColor={c.text.body} style={styles.input} /><Text style={styles.inputLabel}>Description (optional)</Text><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Recording description" value={description} editable={!uploading} onChangeText={setDescription} placeholder="Topics covered in this class" placeholderTextColor={c.text.body} multiline style={[styles.input, styles.multiline]} /><Text style={styles.inputLabel}>Date recorded</Text><View style={styles.dateInput}><CalendarDays color={c.text.body} size={18} /><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Date recorded in year month day format" value={recordedDate} editable={!uploading} onChangeText={setRecordedDate} placeholder="YYYY-MM-DD" placeholderTextColor={c.text.body} style={styles.dateText} /></View></View>
 
         <View style={styles.section}><Text style={styles.label}>4 · STUDENT ACCESS</Text><View style={styles.visibilityCard}><View style={styles.flex}><Text style={styles.visibilityTitle}>Publish immediately</Text><Text style={styles.visibilityCopy}>{publishImmediately ? 'Students get access as soon as the upload finishes.' : 'Recommended: save privately, review playback, then publish when ready.'}</Text></View><Switch accessibilityLabel="Publish immediately" disabled={uploading} value={publishImmediately} onValueChange={setPublishImmediately} {...switchColors(c, publishImmediately)} /></View></View>
 

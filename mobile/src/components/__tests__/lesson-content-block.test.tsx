@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import type { ReactElement, Ref } from 'react';
 
 import type { LessonContentBlock, LessonDetail, SubmissionBrief } from '@/lib/types';
+import { fontScaleLimits } from '@/constants/csg-theme';
 
 let mockIsStaff = false;
 let mockWritesPaused = false;
@@ -469,6 +470,18 @@ it('gives every submission input on a lesson its own keyboard bar', async () => 
   const accessoryIds = screen.UNSAFE_getAllByType(InputAccessoryView).map((view) => view.props.nativeID);
   expect([...accessoryIds].sort()).toEqual([...inputIds].sort());
   expect(screen.getAllByLabelText('Submit work, above keyboard')).toHaveLength(13);
+});
+
+it('keeps Submit on screen in the keyboard bar at the largest text', async () => {
+  const screen = renderWithQuery(<LessonContentBlockCard block={checkpoint({ id: 206, submission_type: 'text_submission' })} lesson={lesson} />);
+  await waitFor(() => expect(mockLoadDraft).toHaveBeenCalled());
+  await act(async () => {});
+  // One line each, capped, and allowed to shrink, so Hide keyboard gives way before Submit leaves the screen.
+  for (const text of ['Hide keyboard', 'Submit']) {
+    const label = screen.getByText(text);
+    expect({ lines: label.props.numberOfLines, scale: label.props.maxFontSizeMultiplier }).toEqual({ lines: 1, scale: fontScaleLimits.utility });
+  }
+  expect(screen.getByLabelText('Hide keyboard')).toBeTruthy();
 });
 
 it.each([true, false])('ignores selected seeks and saves natural section coverage (hosted=%s)', async (hosted) => {

@@ -12,7 +12,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthoredContent } from '@/components/authored-content';
 import { CourseSupportAction } from '@/components/course-support-action';
 import { VoiceDraftButton, VoiceDraftPanel } from '@/components/voice-draft-controls';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { useVoiceDraft } from '@/hooks/use-voice-draft';
 import { captureProductEvent } from '@/lib/analytics';
 import { learningKeys } from '@/lib/learning';
@@ -77,6 +78,9 @@ export function ContextualHelp({ cohortId, contextType, contextSource = 'primary
   const [saving, setSaving] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Partial<Record<number, string>>>({});
   const replyAttempts = useRef(new Map<number, { body: string; id: string }>());
+  const sheetRef = useRef<View>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
   const queryKey = learningKeys.helpRequests(user?.id || 0, cohortId, contextType);
   const query = useQuery({
     queryKey,
@@ -212,9 +216,9 @@ export function ContextualHelp({ cohortId, contextType, contextSource = 'primary
       <Text style={[styles.launcherText, active && styles.launcherTextActive]}>{!canAsk ? 'View previous help' : active ? status : 'Ask for help'}</Text>
     </Pressable>}
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => void close()}>
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.header}><View style={styles.headerIcon}><CircleHelp color={c.text.body} size={20} /></View><View style={styles.flex}><Text style={styles.kicker}>Lesson help</Text><Text numberOfLines={1} style={styles.headerTitle}>{contextLabel}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close help" onPress={() => void close()} style={styles.close}><X color={c.text.body} size={21} /></Pressable></View>
-        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <SafeAreaView ref={sheetRef} style={styles.safe}>
+        <View style={styles.header}><View style={styles.headerIcon}><CircleHelp color={c.text.body} size={20} /></View><View style={styles.flex}><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.kicker}>Lesson help</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>{contextLabel}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Close help" onPress={() => void close()} style={styles.close}><X color={c.text.body} size={21} /></Pressable></View>
+        <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}>
           {replyAuthor && <Button variant="secondary" label="Message your instructor about this" onPress={() => void followUp()} />}
           {query.isPending && !auth.demo ? <Text style={styles.loading}>Checking your requests…</Text> : active ? <View style={styles.stack}>
             <View style={styles.statusCard}><Clock3 color={c.status.warning.fg} size={20} /><View style={styles.flex}><Text style={styles.statusTitle}>{status}</Text><Text style={styles.statusCopy}>{awaitingInstructor ? 'Your instructor will see your reply here.' : active.status === 'acknowledged' ? `${active.owner?.full_name || 'An instructor'} acknowledged your request.` : 'Your instructor has your question.'}</Text></View></View>
@@ -224,6 +228,7 @@ export function ContextualHelp({ cohortId, contextType, contextSource = 'primary
               <Text style={styles.fieldLabel}>{staffReplied ? 'Reply to your instructor' : 'Add to your question'}</Text>
               <Text style={styles.statusCopy}>{staffReplied ? FOLLOW_UP_REPLIED_HINT : FOLLOW_UP_WAITING_HINT}</Text>
               <TextInput
+                {...keyboardSpace.inputProps}
                 accessibilityLabel={staffReplied ? 'Reply to your instructor' : 'Add to your question'}
                 accessibilityHint={staffReplied ? FOLLOW_UP_REPLIED_HINT : FOLLOW_UP_WAITING_HINT}
                 editable={!saving}
@@ -243,7 +248,7 @@ export function ContextualHelp({ cohortId, contextType, contextSource = 'primary
             {resolved && <View style={styles.resolvedCard}><CheckCircle2 color={c.status.success.fg} size={20} /><View style={styles.flex}><Text style={styles.resolvedTitle}>{helpReplies(resolved, user?.id).length > 1 ? 'Previous replies' : 'Previous response'}</Text>{helpReplies(resolved, user?.id).map((item) => <View key={item.key} style={styles.resolvedText}><Text style={styles.resolvedTitle}>{item.label}</Text><AuthoredContent body={item.body} compact written /></View>)}<Text style={styles.resolvedHint}>{canAsk ? 'You can ask again if you still need help.' : 'Your previous response remains available.'}</Text></View></View>}
             {canAsk && <>
             <View><Text style={styles.fieldLabel}>WHAT KIND OF HELP?</Text><View style={styles.choices}>{categories.map((item) => <Pressable key={item.value} accessibilityRole="radio" accessibilityState={{ checked: category === item.value }} onPress={() => setCategory(item.value)} style={[styles.choice, category === item.value && styles.choiceActive]}><Text style={[styles.choiceText, category === item.value && styles.choiceTextActive]}>{item.label}</Text></Pressable>)}</View></View>
-            <View><Text style={styles.fieldLabel}>WHAT HAVE YOU TRIED?</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Describe where you are stuck" value={message} selection={selection} onSelectionChange={(event) => setSelection(event.nativeEvent.selection)} onChangeText={setMessage} maxLength={2000} multiline placeholder="Share the step you reached, what you expected, and what happened instead." placeholderTextColor={c.text.body} style={styles.messageInput} />{voiceDraft.enabled && <View style={styles.voiceRow}><VoiceDraftButton enabled={voiceDraft.enabled} state={voiceDraft.state} disabled={saving} onPress={() => void voiceDraft.start()} /><Text style={styles.voiceHint}>Speak a draft, then review and edit it before sending.</Text></View>}<VoiceDraftPanel enabled={voiceDraft.enabled} state={voiceDraft.state} durationMillis={voiceDraft.durationMillis} maxDurationSeconds={voiceDraft.maxDurationSeconds} metering={voiceDraft.metering} error={voiceDraft.error} notice={voiceDraft.notice} hasReview={Boolean(voiceDraft.review)} hasRecording={voiceDraft.hasRecording} onStop={() => void voiceDraft.stop()} onCancel={() => void voiceDraft.cancel()} onRetry={voiceDraft.retry} onRecordAgain={() => void voiceDraft.recordAgain()} onRestore={voiceDraft.restore} onDismiss={voiceDraft.dismissReview} /><Text style={styles.counter}>{message.length}/2,000</Text></View>
+            <View><Text style={styles.fieldLabel}>WHAT HAVE YOU TRIED?</Text><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Describe where you are stuck" value={message} selection={selection} onSelectionChange={(event) => setSelection(event.nativeEvent.selection)} onChangeText={setMessage} maxLength={2000} multiline placeholder="Share the step you reached, what you expected, and what happened instead." placeholderTextColor={c.text.body} style={styles.messageInput} />{voiceDraft.enabled && <View style={styles.voiceRow}><VoiceDraftButton enabled={voiceDraft.enabled} state={voiceDraft.state} disabled={saving} onPress={() => void voiceDraft.start()} /><Text style={styles.voiceHint}>Speak a draft, then review and edit it before sending.</Text></View>}<VoiceDraftPanel enabled={voiceDraft.enabled} state={voiceDraft.state} durationMillis={voiceDraft.durationMillis} maxDurationSeconds={voiceDraft.maxDurationSeconds} metering={voiceDraft.metering} error={voiceDraft.error} notice={voiceDraft.notice} hasReview={Boolean(voiceDraft.review)} hasRecording={voiceDraft.hasRecording} onStop={() => void voiceDraft.stop()} onCancel={() => void voiceDraft.cancel()} onRetry={voiceDraft.retry} onRecordAgain={() => void voiceDraft.recordAgain()} onRestore={voiceDraft.restore} onDismiss={voiceDraft.dismissReview} /><Text style={styles.counter}>{message.length}/2,000</Text></View>
             <Pressable accessibilityRole="checkbox" accessibilityLabel="I am fully blocked" accessibilityState={{ checked: urgency === 'urgent' }} onPress={() => setUrgency(urgency === 'urgent' ? 'normal' : 'urgent')} style={[styles.urgentChoice, urgency === 'urgent' && styles.urgentChoiceActive]}><ShieldAlert color={urgency === 'urgent' ? c.status.danger.fg : c.text.body} size={20} /><View style={styles.flex}><Text style={styles.urgentTitle}>I am fully blocked</Text><Text style={styles.urgentCopy}>Use urgent only when you cannot continue and need attention before the next class.</Text></View></Pressable>
             <Button variant="primary" accessibilityRole="button" disabled={saving || !message.trim()} onPress={() => void submit()} style={[styles.sendButton, (saving || !message.trim()) && styles.disabled]}><Send color={c.text.strong} size={17} /><Text style={styles.sendText}>{saving ? 'Sending…' : 'Send to my instructor'}</Text></Button>
             </>}

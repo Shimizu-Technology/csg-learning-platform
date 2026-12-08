@@ -8,6 +8,7 @@ import { themedAlert } from '@/lib/alerts';
 import { ApiError } from '@/lib/api';
 import { uploadToMyFolder } from '@/lib/cohort-files';
 import { openExternalPage } from '@/lib/external-links';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? true : () => null }));
 jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({ cohort_id: '4' }), usePathname: () => '/', useRouter: () => ({ canGoBack: () => false, back: jest.fn(), replace: jest.fn() }) }));
@@ -217,4 +218,17 @@ test('a saved link to a private address never opens', async () => {
   expect(screen.getByRole('link', { name: 'Open Router admin' }).props.accessibilityState.disabled).toBe(true);
   fireEvent.press(screen.getByRole('link', { name: 'Open Router admin' }));
   expect(Linking.openURL).not.toHaveBeenCalled();
+});
+
+test('staff class file search and the class link form stay clear of the keyboard', async () => {
+  jest.mocked(useSession).mockReturnValue({ user: { id: 2, is_staff: true }, api } as unknown as ReturnType<typeof useSession>);
+  api.cohorts.mockResolvedValue({ cohorts: [{ id: 4, name: 'Prework Demo' }] });
+  api.cohortFiles.mockResolvedValue({ class_files: [file({})], student_folders: [], folders: ['Slides'], storage_configured: false, can_upload_personal: false });
+  const screen = mount(<StaffCohortFilesScreen />);
+  await screen.findByText('Week 1 Ruby Slides');
+  const page = expectKeptAboveKeyboard(screen.getByLabelText('Search class files'));
+  expect(page.props.automaticallyAdjustKeyboardInsets).toBe(true);
+  fireEvent.press(screen.getByRole('button', { name: 'Add a class link' }));
+  // The link form takes the page's props through KeepInputAboveKeyboard.
+  for (const label of ['Link', 'Title (optional)']) expect(expectKeptAboveKeyboard(screen.getByLabelText(label))).toBe(page);
 });

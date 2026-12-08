@@ -3,6 +3,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { learningKeys } from '@/lib/learning';
 import { ContextualHelp } from '../contextual-help';
 import type { EnrollmentCapabilities, HelpRequest } from '@/lib/types';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 
@@ -158,4 +159,16 @@ it('lets the learner add details to an open request before any instructor reply'
   fireEvent.changeText(screen.getByLabelText('Add to your question'), 'TypeError: undefined');
   await act(async () => { fireEvent.press(screen.getByRole('button', { name: 'Add details' })); });
   expect(mockReply).toHaveBeenCalledWith(5, expect.objectContaining({ body: 'TypeError: undefined', resolve: false }));
+});
+
+it('keeps the question and follow-up reply boxes clear of the keyboard in the page sheet', async () => {
+  const screen = show();
+  fireEvent.press(screen.getByLabelText('Ask for help with Loops'));
+  await waitFor(() => expect(screen.getByText('Start with the loop condition.')).toBeTruthy());
+  expect(expectKeptAboveKeyboard(screen.getByLabelText('Describe where you are stuck')).props.automaticallyAdjustKeyboardInsets).toBe(true);
+  screen.unmount();
+  mockHelpRequests.mockResolvedValue({ help_requests: [{ ...resolved, id: 5, status: 'open', staff_response: null, replies: [] }] });
+  const waiting = show();
+  fireEvent.press(await waiting.findByLabelText('Help request status: Sent to your instructor'));
+  expectKeptAboveKeyboard(waiting.getByLabelText('Add to your question'));
 });

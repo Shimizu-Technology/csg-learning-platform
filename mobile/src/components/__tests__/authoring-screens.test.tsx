@@ -4,6 +4,7 @@ import { demoStaffCurriculum } from '@/lib/demo-staff';
 import { demoLesson } from '@/lib/demo-learning';
 import { demoUser, demoWorkspaces } from '@/lib/demo-data';
 import type { WorkspaceDetail } from '@/lib/types';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 import { useSession } from '@/providers/session-provider';
 import { useWorkspace } from '@/providers/workspace-provider';
 import { useCohort } from '@/providers/cohort-provider';
@@ -89,6 +90,15 @@ it('preserves assigned instructor cohort channels with workspace can_manage fals
   expect(screen.getByText('Archive group chat')).toBeTruthy();
   expect(screen.queryByText('New community')).toBeNull();
   expect(screen.queryByText('Add')).toBeNull();
+});
+
+it('keeps the group chat editor fields clear of the keyboard', async () => {
+  workspace = { ...community, workspace_type: 'cohort', cohort_id: 4, can_manage: false };
+  const screen = render(<ManageCommunicationsScreen />);
+  await waitFor(() => expect(screen.getByText('New group chat')).toBeTruthy());
+  fireEvent.press(screen.getByLabelText('Edit teaching'));
+  // The editors own their inputs, so their focus bubbles up to the sheet's scroll view.
+  for (const placeholder of ['help-desk', 'What belongs in this group chat?']) expectKeptAboveKeyboard(screen.getByPlaceholderText(placeholder));
 });
 
 it('hides cohort writes for an unassigned instructor', async () => {

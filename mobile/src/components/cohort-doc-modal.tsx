@@ -7,7 +7,8 @@ import { AuthoredContent } from '@/components/authored-content';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
-import { fonts, monoFont } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts, monoFont } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard, useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { ApiError } from '@/lib/api';
 import { MAX_COMMENT_LENGTH, MAX_DOC_LENGTH, REVIEW_LABELS, isStudentFolderItem, type CohortDoc, type CohortFile, type CohortFileComment, type ReviewStatus } from '@/lib/cohort-files';
@@ -35,6 +36,7 @@ export function ReviewBadge({ status }: { status: ReviewStatus }) {
 export function CohortFileReviewSection({ cohortId, file, access, onChanged }: { cohortId: number; file: CohortFile; access: ReviewAccess; onChanged?: (file: CohortFile) => void }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keepInput = useKeepInputProps();
   const { api } = useSession();
   const [current, setCurrent] = useState(file);
   const [saving, setSaving] = useState<ReviewStatus | null>(null);
@@ -120,7 +122,7 @@ export function CohortFileReviewSection({ cohortId, file, access, onChanged }: {
       {comment.can_delete && <Pressable accessibilityRole="button" accessibilityLabel={`Delete comment from ${comment.author_name}`} onPress={() => remove(comment)} style={styles.link}><Text style={styles.linkText}>Delete</Text></Pressable>}
     </View>)}
     {canComment && <>
-      <TextInput keyboardAppearance={scheme} accessibilityLabel="Add a comment" value={draft} onChangeText={setDraft} placeholder="Add a comment" placeholderTextColor={c.text.body}
+      <TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel="Add a comment" value={draft} onChangeText={setDraft} placeholder="Add a comment" placeholderTextColor={c.text.body}
         multiline maxLength={MAX_COMMENT_LENGTH} editable={!posting} style={[styles.input, styles.commentInput]} />
       <Button label={posting ? 'Posting…' : 'Post comment'} loading={posting} disabled={posting || !draft.trim()} onPress={() => void post()} />
     </>}
@@ -131,11 +133,14 @@ export function CohortFileReviewSection({ cohortId, file, access, onChanged }: {
 /** Review and comments alone, for items that open outside the app (links, PDFs, Office files). */
 export function CohortFileReviewModal({ cohortId, file, access, visible, onClose, onChanged }: { cohortId: number; file: CohortFile; access: ReviewAccess; visible: boolean; onClose: () => void; onChanged?: (file: CohortFile) => void }) {
   const styles = useStyles();
+  const sheetRef = useRef<View>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
   return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-    <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
+    <SafeAreaView ref={sheetRef} edges={['top', 'bottom']} style={styles.safe}>
       <SheetHeader title={file.title} subtitle="Review and comments" onClose={onClose} />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>{visible && <CohortFileReviewSection cohortId={cohortId} file={file} access={access} onChanged={onChanged} />}</ScrollView>
+        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>{visible && <CohortFileReviewSection cohortId={cohortId} file={file} access={access} onChanged={onChanged} />}</KeepInputAboveKeyboard></ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   </Modal>;
@@ -145,7 +150,7 @@ function SheetHeader({ title, subtitle, onClose }: { title: string; subtitle?: s
   const styles = useStyles();
   const { colors: c } = useTheme();
   return <View style={styles.header}>
-    <View style={styles.flex}><Text accessibilityRole="header" numberOfLines={2} style={styles.title}>{title}</Text>{subtitle ? <Text style={styles.meta}>{subtitle}</Text> : null}</View>
+    <View style={styles.flex}><Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>{title}</Text>{subtitle ? <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.meta}>{subtitle}</Text> : null}</View>
     <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} style={styles.close}><X color={c.text.body} size={20} /></Pressable>
   </View>;
 }
@@ -166,6 +171,9 @@ export function CohortDocModal({ cohortId, file, visible, onClose, onChanged, on
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
   const { api } = useSession();
+  const sheetRef = useRef<View>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
   const [doc, setDoc] = useState<CohortDoc | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [title, setTitle] = useState(file.title);
@@ -261,18 +269,18 @@ export function CohortDocModal({ cohortId, file, visible, onClose, onChanged, on
   };
 
   return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
-    <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
+    <SafeAreaView ref={sheetRef} edges={['top', 'bottom']} style={styles.safe}>
       <SheetHeader title={title.trim() || file.title} subtitle={!doc ? 'Learn Doc' : canEdit ? (dirty ? 'Learn Doc · Unsaved changes' : 'Learn Doc · Saved') : 'Learn Doc · Read only'} onClose={close} />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>
           {loadError ? <View style={styles.section}><Text accessibilityRole="alert" style={styles.error}>{loadError}</Text><Button variant="secondary" label="Try again" onPress={() => void load()} /></View>
             : !doc ? <Text style={styles.meta}>Opening {file.title}…</Text> : <>
               {conflict && <View accessibilityRole="alert" style={styles.notice}><Text style={styles.noticeText}>Someone else updated this doc. Load the latest version to keep editing; copy your text first if you want to keep it.</Text><Button variant="secondary" label="Load latest" onPress={() => void load()} /></View>}
               {canEdit && <View style={styles.segment} accessibilityRole="tablist">{(['read', 'edit'] as const).map((value) => <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: mode === value }} onPress={() => setMode(value)} style={[styles.segmentItem, mode === value && styles.segmentSelected]}><Text style={styles.segmentText}>{value === 'read' ? 'Read' : 'Edit'}</Text></Pressable>)}</View>}
               {canEdit && mode === 'edit' ? <>
-                <TextInput keyboardAppearance={scheme} accessibilityLabel="Title" value={title} onChangeText={setTitle} maxLength={160} editable={titleEditable && !saving && !conflict} style={[styles.input, !titleEditable && styles.readOnly]} />
+                <TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Title" value={title} onChangeText={setTitle} maxLength={160} editable={titleEditable && !saving && !conflict} style={[styles.input, !titleEditable && styles.readOnly]} />
                 {!titleEditable && <Text style={styles.meta}>Your instructor named this doc, so its title stays the same.</Text>}
-                <TextInput keyboardAppearance={scheme} accessibilityLabel="Doc content" value={content} onChangeText={setContent} placeholder="Write in Markdown: # headings, - [ ] tasks, | tables |" placeholderTextColor={c.text.body}
+                <TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Doc content" value={content} onChangeText={setContent} placeholder="Write in Markdown: # headings, - [ ] tasks, | tables |" placeholderTextColor={c.text.body}
                   multiline textAlignVertical="top" autoCapitalize="sentences" editable={!saving && !conflict} style={[styles.input, styles.editor]} />
                 <Text style={styles.meta}>{content.length.toLocaleString()}/{MAX_DOC_LENGTH.toLocaleString()} characters</Text>
               </> : content.trim() ? <AuthoredContent body={content} written /> : <Text style={styles.meta}>This doc is empty.</Text>}
@@ -281,7 +289,7 @@ export function CohortDocModal({ cohortId, file, visible, onClose, onChanged, on
               {canEdit && <Button label={saving ? 'Saving…' : dirty ? 'Save' : 'Saved'} loading={saving} disabled={saving || conflict || !dirty} onPress={() => void save()} />}
               {showReview && reviewAccess && <CohortFileReviewSection cohortId={cohortId} file={doc.file} access={reviewAccess} onChanged={(next) => { setDoc((current) => current && { ...current, file: next }); onChanged?.(next); }} />}
             </>}
-        </ScrollView>
+        </KeepInputAboveKeyboard></ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   </Modal>;
@@ -291,6 +299,7 @@ export function CohortDocModal({ cohortId, file, visible, onClose, onChanged, on
 export function CohortDocForm({ cohortId, folders, studentId, onCreated, onCancel }: { cohortId: number; folders: string[]; studentId?: number; onCreated: (file: CohortFile) => void; onCancel: () => void }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keepInput = useKeepInputProps();
   const { api } = useSession();
   const [title, setTitle] = useState('');
   const [folder, setFolder] = useState(folders[0] || 'General');
@@ -312,7 +321,7 @@ export function CohortDocForm({ cohortId, folders, studentId, onCreated, onCance
   return <View style={styles.form}>
     <Text accessibilityRole="header" style={styles.label}>New doc</Text>
     <Text style={styles.meta}>Notes, a plan or a checklist written right here.</Text>
-    <TextInput keyboardAppearance={scheme} accessibilityLabel="Doc title" value={title} onChangeText={setTitle} placeholder="Job search plan" placeholderTextColor={c.text.body} maxLength={160} editable={!saving} style={styles.input} />
+    <TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel="Doc title" value={title} onChangeText={setTitle} placeholder="Job search plan" placeholderTextColor={c.text.body} maxLength={160} editable={!saving} style={styles.input} />
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
       {folders.map((preset) => <Pressable key={preset} accessibilityRole="button" accessibilityLabel={`Save to ${preset}`} accessibilityState={{ selected: folder === preset }} onPress={() => setFolder(preset)} style={[styles.chip, folder === preset && styles.selectedChip]}><Text style={[styles.chipText, folder === preset && styles.selectedChipText]}>{preset}</Text></Pressable>)}
     </ScrollView>

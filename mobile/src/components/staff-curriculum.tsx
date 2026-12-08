@@ -11,12 +11,14 @@ import { LearningCard, SectionHeading, StatusPill } from '@/components/learning-
 import { fontScaleLimits, fonts, typography } from '@/constants/csg-theme';
 import { curriculumDayNames, scheduledDayIndices, curriculumDayFor, curriculumWeekFor, curriculumWeeks, lessonsForWeek, searchStaffCurricula } from '@/lib/curriculum';
 import type { StaffCurriculum, StaffCurriculumModule, StaffLessonSummary } from '@/lib/types';
+import { useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { humanize } from '@/lib/display-labels';
 
 export function CurriculumSearch({ value, onChangeText, placeholder = 'Find any module or lesson' }: { value: string; onChangeText: (value: string) => void; placeholder?: string }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
-  return <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Search curriculum" autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={c.text.body} style={styles.input} /></View>;
+  const keepInput = useKeepInputProps();
+  return <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel="Search curriculum" autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={c.text.body} style={styles.input} /></View>;
 }
 
 export function StaffCurriculumLibrary({ curricula, filter, onFilterChange, onOpenCurriculum, onOpenLesson }: { curricula: StaffCurriculum[]; filter: string; onFilterChange: (value: string) => void; onOpenCurriculum: (id: number) => void; onOpenLesson: (id: number) => void }) {

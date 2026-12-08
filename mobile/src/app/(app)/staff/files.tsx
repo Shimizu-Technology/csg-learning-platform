@@ -19,6 +19,7 @@ import { StaffOnlyScreen } from '@/components/staff-only-screen';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button } from '@/components/ui/button';
 import { fonts } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { themedAlert as Alert } from '@/lib/alerts';
 import {
   CLASS_FOLDER_PRESETS,
@@ -64,6 +65,8 @@ export default function StaffCohortFilesScreen() {
   const [studentId, setStudentId] = useState<number | null>(Number(student) || null);
   const [search, setSearch] = useState('');
   const [classSearch, setClassSearch] = useState('');
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const [classFolder, setClassFolder] = useState('All');
   const [studentSubfolder, setStudentSubfolder] = useState('All');
   const [typeFilter, setTypeFilter] = useState<DriveTypeFilter>('all');
@@ -340,11 +343,14 @@ export default function StaffCohortFilesScreen() {
   return shell(
     <>
     <ScrollView
+      ref={scrollRef}
+      automaticallyAdjustKeyboardInsets
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
+      {...keyboardSpace.scrollProps}
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={filesQuery.isRefetching} onRefresh={() => void filesQuery.refetch()} tintColor={c.text.body} />}
-    >
+    ><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>
       <ScrollView horizontal style={styles.strip} contentContainerStyle={styles.chips} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {cohorts.map((cohort) => (
           <Pressable
@@ -370,7 +376,7 @@ export default function StaffCohortFilesScreen() {
       {filesQuery.isPending ? <LoadingState label="Loading files" /> : filesQuery.error ? <ErrorState message={(filesQuery.error as Error).message} retry={() => void filesQuery.refetch()} /> : data === null ? <EmptyState title="No access to these files" copy="You are no longer on this cohort's teaching team. Choose another cohort." /> : view === 'class' ? <>
         <View style={styles.search}>
           <Search color={c.text.body} size={18} />
-          <TextInput keyboardAppearance={scheme} accessibilityLabel="Search class files" value={classSearch} onChangeText={setClassSearch} placeholder="Search class files" placeholderTextColor={c.text.body} returnKeyType="done" onSubmitEditing={Keyboard.dismiss} style={styles.input} />
+          <TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Search class files" value={classSearch} onChangeText={setClassSearch} placeholder="Search class files" placeholderTextColor={c.text.body} returnKeyType="done" onSubmitEditing={Keyboard.dismiss} style={styles.input} />
         </View>
         {adding === 'link'
           ? <CohortLinkForm cohortId={selectedCohortId} folders={classFolderOptions} onCancel={() => setAdding(null)} onSaved={() => { setAdding(null); void filesQuery.refetch(); }} />
@@ -524,13 +530,13 @@ export default function StaffCohortFilesScreen() {
           <Text style={styles.copy}>No files match this filter.</Text>
         ) : null}
       </> : <>
-        <View style={styles.search}><Search color={c.text.body} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Search students" value={search} onChangeText={setSearch} placeholder="Search students" placeholderTextColor={c.text.body} returnKeyType="done" onSubmitEditing={Keyboard.dismiss} style={styles.input} /></View>
+        <View style={styles.search}><Search color={c.text.body} size={18} /><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Search students" value={search} onChangeText={setSearch} placeholder="Search students" placeholderTextColor={c.text.body} returnKeyType="done" onSubmitEditing={Keyboard.dismiss} style={styles.input} /></View>
         <View style={styles.buttonRow}>{([[false, 'All students'], [true, `Needs review (${waiting})`]] as const).map(([value, label]) => <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: needsReviewOnly === value }} onPress={() => setNeedsReviewOnly(value)} style={[styles.chip, needsReviewOnly === value && styles.selected]}><Text style={[styles.chipText, needsReviewOnly === value && styles.selectedText]}>{label}</Text></Pressable>)}</View>
         {folders.filter((folder) => (!needsReviewOnly || folder.needs_review_count > 0) && `${folder.student_name} ${folder.student_email}`.toLowerCase().includes(needle)).map((folder) => <Pressable key={folder.student_id} accessibilityRole="button" accessibilityLabel={`Open ${folder.student_name}'s folder, ${folder.file_count} file${folder.file_count === 1 ? '' : 's'}${folder.needs_review_count ? `, ${folder.needs_review_count} waiting for review` : ''}`} onPress={() => { setStudentId(folder.student_id); setStudentSubfolder('All'); setOpenFileId(null); }} style={styles.person}><FolderLock color={c.text.body} size={20} /><View style={styles.flex}><Text style={styles.name}>{folder.student_name}</Text><Text style={styles.copy}>{folder.file_count} file{folder.file_count === 1 ? '' : 's'}{folder.needs_review_count ? ` · ${folder.needs_review_count} need${folder.needs_review_count === 1 ? 's' : ''} review` : ''}{STATUS[folder.enrollment_status] ? ` · ${STATUS[folder.enrollment_status]}` : ''}</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>)}
         {needsReviewOnly && !waiting && <Text style={styles.copy}>Nothing is waiting for review.</Text>}
         {!folders.length && <EmptyState title="No student folders yet" copy="Every enrolled student gets a private folder automatically." />}
       </>}
-    </ScrollView>
+    </KeepInputAboveKeyboard></ScrollView>
     <BottomSheet
       visible={Boolean(activeRename)}
       onClose={() => { if (!savingRename) setRenamingFolder(null); }}

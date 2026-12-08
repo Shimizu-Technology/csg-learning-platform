@@ -10,6 +10,7 @@ import RecordingsScreen from '../../app/(app)/recordings';
 import RecordingLinkScreen from '../../app/(app)/recordings/link';
 import RecordingUploadScreen from '../../app/(app)/recordings/upload';
 import type { RecordingItem } from '@/lib/types';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 let mockParams: Record<string, string> = {};
 let mockStaff = true;
@@ -80,6 +81,20 @@ it.each(['link', 'upload'])('saves a %s as a private draft and continues to that
   expect(action.text).toBe('Review draft');
   act(() => action.onPress());
   expect(mockRouter.replace).toHaveBeenCalledWith({ pathname: '/recording/[id]', params: { id: '9', cohort_id: '2' } });
+});
+
+it.each(['link', 'upload'])('keeps every %s form field clear of the keyboard', async (kind) => {
+  const screen = render(kind === 'link' ? <RecordingLinkScreen /> : <RecordingUploadScreen />, { wrapper: Wrapper });
+  await screen.findAllByRole('radio');
+  const labels = ['Recording title', 'Recording description', 'Date recorded in year month day format', ...(kind === 'link' ? ['Recording video link'] : [])];
+  for (const label of labels) expectKeptAboveKeyboard(screen.getByLabelText(label));
+});
+
+it('keeps the recordings search clear of the keyboard', async () => {
+  const screen = render(<RecordingsScreen />, { wrapper: Wrapper });
+  await screen.findByText('Draft');
+  const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Search recordings'));
+  expect({ insets: scroll.props.automaticallyAdjustKeyboardInsets, taps: scroll.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
 });
 
 it('labels draft and published recordings and opens their exact cohort', async () => {
