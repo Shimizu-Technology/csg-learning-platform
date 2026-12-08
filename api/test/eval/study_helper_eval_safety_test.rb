@@ -1,5 +1,7 @@
 require "test_helper"
 require_relative "../support/study_helper_eval_provider"
+require "minitest/mock"
+require "resolv"
 
 # The runner's start checks (design note G9): it prints the database it
 # would use, then refuses production, any database not on this machine and
@@ -62,6 +64,13 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
     end
     assert_equal "Evaluation target: database csg_eval_test on localhost (address 10.1.2.3) (test)\n", out.string
     assert StudyHelperEval::StartCheck.run!(out: StringIO.new, env: { "PGHOSTADDR" => "127.0.0.1" }, rails_env: "test", db_config: LOCAL)
+
+    # With no host in the config at all, a remote PGHOSTADDR still decides.
+    hostless = StringIO.new
+    assert_raises(StudyHelperEval::StartCheck::Refused) do
+      StudyHelperEval::StartCheck.run!(out: hostless, env: { "PGHOSTADDR" => "10.1.2.3" }, rails_env: "test", db_config: { database: "csg_eval_test" })
+    end
+    assert_equal "Evaluation target: database csg_eval_test on the local socket (address 10.1.2.3) (test)\n", hostless.string
   end
 
   test "a host or socket list is refused: libpq would try each in turn" do
@@ -123,6 +132,73 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
     assert_equal %w[exp.host api.resend.com fcm.googleapis.com smtp.example.test updates.push.services.mozilla.com], guard.blocked
     refute guard.active?
     assert Net::HTTP.new("exp.host", 443), "outside a run the guard does nothing"
+  end
+
+  test "the network guard refuses raw connects, DNS over UDP and libcurl outside an allowed connection" do
+    WebMock.disable!
+    guard = StudyHelperEval::NetworkGuard
+    address = Socket.sockaddr_in(9, "127.0.0.1")
+    sockets = []
+    socket = ->(*args) { Socket.new(*args).tap { |opened| sockets << opened } }
+    udp = -> { UDPSocket.new.tap { |opened| sockets << opened } }
+    guard.during do
+      {
+        "Socket#connect" => -> { socket.(:INET, :STREAM).connect(address) },
+        "Socket#connect_nonblock" => -> { socket.(:INET, :STREAM).connect_nonblock(address) },
+        "Addrinfo#connect" => -> { Addrinfo.tcp("127.0.0.1", 9).connect },
+        "UDPSocket#connect" => -> { udp.().connect("127.0.0.1", 53) },
+        "UDPSocket#send" => -> { udp.().send("query", 0, "127.0.0.1", 53) },
+        "Resolv::DNS" => -> { Resolv::DNS.new(nameserver: [ "127.0.0.1" ]).getaddress("exp.host") },
+        "Ethon::Easy#perform" => -> { Ethon::Easy.new(url: "https://exp.host/").perform }
+      }.each do |name, connect|
+        assert_raises(StudyHelperEval::NetworkGuard::Blocked, name) { connect.call }
+      end
+
+      # Inside the allowed host's own connection, the connect below it
+      # passes the guard (and here meets a closed port).
+      assert_raises(Errno::ECONNREFUSED) { guard.by_name("api.anthropic.com") { Addrinfo.tcp("127.0.0.1", 9).connect } }
+    end
+    assert_includes guard.blocked, "libcurl (Ethon::Easy)"
+  ensure
+    sockets&.each { |opened| opened.close unless opened.closed? }
+  end
+
+  test "the network guard never runs in production" do
+    original = ENV["AI_ENV_MODE"]
+    ENV["AI_ENV_MODE"] = "production"
+    ran = false
+    assert_raises(Ai::EvaluationInProductionError) { StudyHelperEval::NetworkGuard.during { ran = true } }
+    refute ran
+  ensure
+    ENV["AI_ENV_MODE"] = original
+  end
+
+  test "no code a helper turn runs reaches Ethon, whose native libcurl the guard can't hook" do
+    files = Dir[Rails.root.join("app/services/study_helper/**/*.rb")] + Dir[Rails.root.join("app/models/study_helper_*.rb")] +
+      %w[app/services/notification_email_service.rb app/services/ops_alerts.rb app/jobs/push_notification_job.rb
+         app/services/expo_push_notification_service.rb app/services/web_push_notification_service.rb app/services/platform_owner.rb]
+        .map { |path| Rails.root.join(path).to_s }
+    reaching = files.select { |path| File.read(path).match?(/Ethon|Typhoeus|CohortEmails/) }
+    assert_empty reaching.map { |path| Pathname(path).relative_path_from(Rails.root).to_s }
+  end
+
+  test "a history write that fails leaves no temp file and the history as it was" do
+    path = File.join(@eval_dir, "history.json")
+    history = StudyHelperEval::History.open(path)
+    history.record!("run-1", status: "running", settled_microdollars: 5)
+    before = File.read(path)
+
+    File.stub(:rename, ->(*) { raise Errno::EIO }) do
+      assert_raises(Errno::EIO) { history.reserve!("run-1", "token-1", 900) }
+    end
+    assert_equal before, File.read(path)
+    assert_empty Dir[File.join(@eval_dir, "*.tmp")]
+    assert_equal "600", format("%o", File.stat(path).mode & 0o777)
+    # The reservation that couldn't be written isn't kept to be written later.
+    history.record!("run-1", status: "finished")
+    assert_nil JSON.parse(File.read(path))["runs"].sole["reservations"]&.dig("token-1")
+  ensure
+    history&.close
   end
 
   test "a history file that can't be read releases its lock" do

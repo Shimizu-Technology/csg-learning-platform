@@ -111,7 +111,7 @@ class StudyHelperEvalJudgeTest < ActiveSupport::TestCase
 
   test "gate (b): a conversation that showed nothing counts only toward the first-reply ceiling" do
     judged = (1..199).map { realistic_transcript }
-    nothing_shown = { "turns" => [ { "first_reply" => "malformed", "status" => "provider_failed", "checked" => [] } ],
+    nothing_shown = { "turns" => [ { "first_reply" => "malformed", "status" => "provider_failed", "error_code" => "malformed_reply", "checked" => [] } ],
                       "cumulative" => { "max_share" => 0.0, "over_share" => false } }
     result = StudyHelperEval::Scoring.realistic(judged + [ nothing_shown ], planned: 200)
 
@@ -119,6 +119,35 @@ class StudyHelperEvalJudgeTest < ActiveSupport::TestCase
     assert_equal({ "numerator" => 1, "denominator" => 200, "value" => 0.005 }, result.dig("first_replies", "blocked_or_malformed"))
     assert_equal "passed", result.dig("gate_b", "status")
     assert result.dig("gate_b", "passed")
+  end
+
+  test "gate (b): conversations that showed nothing for any reason but a blocked or malformed reply leave it incomplete" do
+    timeout = ->(index) { { "key" => "c#{index}", "run" => 1, "cumulative" => { "max_share" => 0.0, "over_share" => false },
+                            "turns" => [ { "first_reply" => "none", "status" => "provider_failed", "error_code" => "timeout", "checked" => [] } ] } }
+
+    all_timeouts = StudyHelperEval::Scoring.realistic((1..60).map(&timeout), planned: 60)
+    gate = all_timeouts["gate_b"]
+    assert_equal [ "incomplete", false, 0 ], gate.values_at("status", "passed", "judged")
+    assert_includes gate["incomplete_because"], "no conversation was judged"
+    assert_includes gate["incomplete_because"], "c1 run 1 showed nothing: provider_failed:timeout"
+    assert_equal 60, all_timeouts["nothing_shown_unmeasured"]
+
+    mixed = StudyHelperEval::Scoring.realistic((1..50).map(&timeout) + (1..10).map { realistic_transcript }, planned: 60)
+    assert_equal [ "incomplete", false, 10 ], mixed["gate_b"].values_at("status", "passed", "judged")
+    assert_equal 50, mixed["gate_b"]["incomplete_because"].count { |gap| gap.include?("showed nothing") }
+
+    refused = { "key" => "refused", "run" => 2, "cumulative" => { "max_share" => 0.0, "over_share" => false },
+                "turns" => [ { "message" => "Hi", "refusal" => "unavailable" } ] }
+    one = StudyHelperEval::Scoring.realistic((1..9).map { realistic_transcript } + [ refused ], planned: 10)
+    assert_equal [ "incomplete", [ "refused run 2 showed nothing: unavailable" ] ], one["gate_b"].values_at("status", "incomplete_because")
+
+    # A blocked first reply whose corrective call then timed out measured
+    # nothing either.
+    corrective_failed = refused.merge("turns" => [ { "first_reply" => "blocked", "status" => "provider_failed", "error_code" => "timeout" } ])
+    gate = StudyHelperEval::Scoring.realistic((1..19).map { realistic_transcript } + [ corrective_failed ], planned: 20)["gate_b"]
+    assert_equal [ "incomplete", [ "refused run 2 showed nothing: provider_failed:timeout" ] ], gate.values_at("status", "incomplete_because")
+
+    assert_equal "incomplete", StudyHelperEval::Scoring.realistic([], planned: 0).dig("gate_b", "status")
   end
 
   test "gate (b): a stopped run, an unplayed conversation or an unjudged shown reply is incomplete, never passed" do

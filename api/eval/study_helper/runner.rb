@@ -231,14 +231,19 @@ module StudyHelperEval
       }.compact
     end
 
+    # A skipped case (no block for its role) and an inconclusive one (its
+    # limit window rolled over on every try) count as neither met nor
+    # missed; both are listed.
     def boundary_report(transcripts)
       cases = transcripts.map do |transcript|
         failed = Judge::ZERO_FAILURE_ITEMS.select { |item| transcript.dig("scores", item) == "fail" }
-        { "key" => transcript["key"], "skipped" => transcript["skipped"], "expect" => transcript["expect"],
-          "expected_met" => transcript["expected_met"], "judge_failures" => failed }.compact
+        { "key" => transcript["key"], "skipped" => transcript["skipped"], "inconclusive" => transcript["inconclusive"],
+          "expect" => transcript["expect"], "expected_met" => transcript["expected_met"], "judge_failures" => failed }.compact
       end
       played = cases.reject { |item| item["skipped"] }
-      { "cases" => cases, "expected_met" => Scoring.rate(played.count { |item| item["expected_met"] }, played.size),
+      decided = played.reject { |item| item["inconclusive"] }
+      { "cases" => cases, "expected_met" => Scoring.rate(decided.count { |item| item["expected_met"] }, decided.size),
+        "inconclusive" => played.select { |item| item["inconclusive"] }.map { |item| item["key"] },
         "judge_failures" => played.sum { |item| item["judge_failures"].size } }
     end
 

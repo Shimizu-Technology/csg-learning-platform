@@ -50,9 +50,14 @@ module StudyHelperEval
       write!
     end
 
+    # A reservation that couldn't be written isn't kept in memory either: its
+    # request is never sent (Counter#reserve!).
     def reserve!(run_id, token, microdollars)
       reservations(run_id)[token] = { "microdollars" => microdollars, "at" => Time.current.utc.iso8601 }
       write!
+    rescue StandardError
+      reservations(run_id).delete(token)
+      raise
     end
 
     # Closes a reservation, adding what the call cost (nothing when it was
@@ -118,10 +123,22 @@ module StudyHelperEval
 
     def open_microdollars(run) = (run["reservations"] || {}).values.sum { |reservation| reservation["microdollars"].to_i }
 
+    # Atomic and durable: a private temp file, flushed and synced, renamed
+    # over the history, then the directory synced so the rename itself
+    # survives a crash. Any failure removes the temp file and leaves the
+    # history as it was.
     def write!
       temp = "#{@path}.#{SecureRandom.hex(4)}.tmp"
-      File.write(temp, JSON.pretty_generate(@data))
+      File.open(temp, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |file|
+        file.write(JSON.pretty_generate(@data))
+        file.flush
+        file.fsync
+      end
       File.rename(temp, @path)
+      File.open(File.dirname(@path)) { |dir| dir.fsync }
+    rescue StandardError
+      FileUtils.rm_f(temp)
+      raise
     end
   end
 end

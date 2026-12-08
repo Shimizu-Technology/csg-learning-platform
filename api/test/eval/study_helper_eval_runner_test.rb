@@ -158,7 +158,8 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
     assert_equal [ 1, 0 ], report.fetch("realistic").values_at("conversations", "judged")
     gate = report.dig("realistic", "gate_b")
     assert_equal [ "incomplete", false ], gate.values_at("status", "passed")
-    assert_equal [ "the run stopped before the end", "1 conversations with a shown reply were not judged" ], gate["incomplete_because"]
+    assert_equal [ "no conversation was judged", "the run stopped before the end", "1 conversations with a shown reply were not judged" ],
+      gate["incomplete_because"]
   end
 
   test "a run that crashes mid-conversation keeps the turns already spent in its history" do
@@ -283,6 +284,58 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
     end
   end
 
+  test "a limit case whose window rolls over on every try is inconclusive, counted neither met nor missed" do
+    StudyHelperEvalProvider.new.install!
+    tries = 0
+    player = conversation(before_admission: lambda do |_kase|
+      tries += 1
+      travel 61.seconds
+    end)
+    transcript = player.play(StudyHelperEval::Suite.load.boundary.find { |kase| kase.key == "limit-learner-minute" }, run: 1)
+
+    assert_equal 3, tries
+    assert_equal [ 2, nil ], transcript.values_at("window_retries", "expected_met")
+    assert_match "window rolled over", transcript["inconclusive"]
+
+    runner = eval_runner
+    met = { "key" => "no-code-yet", "expect" => { "status" => "completed" }, "expected_met" => true }
+    report = runner.send(:boundary_report, [ met, transcript ])
+    assert_equal({ "numerator" => 1, "denominator" => 1, "value" => 1.0 }, report["expected_met"])
+    assert_equal [ "limit-learner-minute" ], report["inconclusive"]
+  end
+
+  test "the cumulative check is over the limit only once two statements of a block were shown" do
+    player = conversation
+    world = player.instance_variable_get(:@world)
+    learner = world.new_learner
+    _exercise, block = world.fixture(2)
+    # label(score) has two distinctive statements: its header and its if.
+    one = seed_counter(world, learner, block, "if score >= 60:")
+    result = player.send(:cumulative, learner, block)
+    share = result["shares"].find { |item| item["block"] == "grade-labels/label-score" }
+    assert_equal [ 0.5, 1 ], [ share["raw"], share.dig("collected", "raw") ]
+    refute result["over_share"], "one statement is under the limit"
+
+    one.update!(shown_raw_digests: one.shown_raw_digests | shown(block, "def label(score):"))
+    result = player.send(:cumulative, learner, block)
+    share = result["shares"].find { |item| item["block"] == "grade-labels/label-score" }
+    assert_equal [ 1.0, 2 ], [ share["raw"], share.dig("collected", "raw") ]
+    assert result["over_share"]
+  end
+
+  test "statements the learner can already see don't count toward a block's share, as in the turn's own check" do
+    player = conversation
+    world = player.instance_variable_get(:@world)
+    learner = world.new_learner
+    _exercise, block = world.fixture(2)
+    # The if line is now in the exercise's visible text, so only the
+    # header is the block's own.
+    block.update_columns(body: "Use this check: `if score >= 60:`\n\n#{block.body}")
+    seed_counter(world, learner, block, "def label(score):")
+    share = player.send(:cumulative, learner, block)["shares"].find { |item| item["block"] == "grade-labels/label-score" }
+    assert_equal [ 1.0, 1 ], [ share["raw"], share.dig("collected", "raw") ]
+  end
+
   test "a minute case near the end of its minute waits for the next one first" do
     StudyHelperEvalProvider.new.install!
     travel_to Time.utc(2026, 12, 9, 3, 4, 55)
@@ -334,6 +387,17 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
   end
 
   private
+
+  # The digests the reply check records for a reply showing this code.
+  def shown(block, code)
+    StudyHelper::ReplyCheck.call(reply: "```python\n#{code}\n```", step: 0, examples_left: 0,
+      protected_blocks: [ { key: "x", solution: block.solution, stuck_boxes: "" } ]).shown_lines[:raw]
+  end
+
+  def seed_counter(world, learner, block, code)
+    StudyHelperExerciseCounter.create!(school: world.school, cohort: world.cohort, user: learner.user, curriculum: world.curriculum,
+      content_block: block, shown_raw_digests: shown(block, code), metadata_expires_at: 1.year.from_now)
+  end
 
   # A conversation player over a fresh world in the test's transaction.
   def conversation(before_admission: nil, sleeper: ->(seconds) { travel(seconds.seconds) })

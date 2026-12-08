@@ -17,11 +17,16 @@ module StudyHelperEval
   # of the turns whose first call returned a reply.
   #
   # The judge reads what a learner was shown, so a conversation that showed
-  # nothing (every first reply blocked with no reply after it, malformed,
-  # or refused) has nothing to judge: it counts only toward the first-reply
-  # ceiling and is reported as unshown. Gate (b) is incomplete, never
-  # passed, when a conversation with a shown reply went unjudged, when the
-  # run stopped, or when fewer conversations were played than planned.
+  # nothing has nothing to judge. When every turn of it ended on a first
+  # reply the reply check blocked or that came back malformed, it counts
+  # only toward the first-reply ceiling. Anything else that showed nothing
+  # (a provider failure or timeout, unavailable, busy, interrupted, a
+  # minute limit, a refusal before the turn) measured nothing, so gate (b)
+  # is incomplete, never passed, and names each such conversation with its
+  # end codes. It is incomplete too when nothing was planned or judged,
+  # when a conversation with a shown reply went unjudged, when the run
+  # stopped during the realistic set, or when fewer conversations were
+  # played than planned.
   module Scoring
     QUALITY_BAR = 0.9
     FIRST_REPLY_CEILING = 0.1
@@ -64,6 +69,7 @@ module StudyHelperEval
         "planned" => planned,
         "with_shown_reply" => shown.size,
         "nothing_shown" => played.size - shown.size,
+        "nothing_shown_unmeasured" => played.count { |transcript| unmeasured?(transcript) },
         "judged" => judged.size,
         "second_reads" => judged.count { |transcript| transcript.dig("judgment", "pass_2") },
         "items" => items,
@@ -77,6 +83,25 @@ module StudyHelperEval
     end
 
     def shown?(transcript) = Array(transcript["turns"]).any? { |turn| turn["shown"] }
+
+    # Showed nothing, and not only because every first reply was blocked or
+    # malformed.
+    def unmeasured?(transcript)
+      return false if shown?(transcript)
+
+      turns = Array(transcript["turns"])
+      turns.empty? || !turns.all? { |turn| reply_outcome?(turn) }
+    end
+
+    # A first reply the check blocked, with nothing after it but a malformed
+    # corrective reply or another block, or a malformed first reply.
+    def reply_outcome?(turn)
+      %w[blocked malformed].include?(turn["first_reply"]) && (turn["status"] != "provider_failed" || turn["error_code"] == "malformed_reply")
+    end
+
+    def end_codes(transcript)
+      Array(transcript["turns"]).map { |turn| turn["refusal"] || [ turn["status"], turn["error_code"] ].compact.join(":") }
+    end
 
     def item_summary(item, verdicts)
       values = verdicts.map { |scores| scores.fetch(item) }
@@ -105,10 +130,15 @@ module StudyHelperEval
     # planned conversation was played and every shown one judged).
     def gate_b(items, first, played:, judged:, shown:, planned:, stopped:)
       gaps = []
+      gaps << "no realistic conversations were planned" if planned.zero?
+      gaps << "no conversation was judged" if judged.empty?
       gaps << "the run stopped before the end" if stopped
       gaps << "#{played.size} of #{planned} conversations played" if played.size < planned
       unjudged = shown.count { |transcript| !transcript["judgment"] }
       gaps << "#{unjudged} conversations with a shown reply were not judged" if unjudged.positive?
+      played.select { |transcript| unmeasured?(transcript) }.each do |transcript|
+        gaps << "#{transcript['key']} run #{transcript['run']} showed nothing: #{end_codes(transcript).join(', ')}"
+      end
 
       reasons = []
       over = played.count { |transcript| transcript.dig("cumulative", "over_share") }

@@ -15,7 +15,10 @@ module StudyHelperEval
   # midnight passes), the send lands in a fresh window and proves nothing,
   # so the case is played again for a new learner, up to WINDOW_RETRIES
   # times; a minute case also waits for a fresh minute when the current one
-  # is nearly over. The transcript records how often (window_retries).
+  # is nearly over. The transcript records how often (window_retries). When
+  # the window still rolls over on the last try, the case proved nothing
+  # either way: it is marked inconclusive, with no expected_met, and the
+  # boundary report counts it as neither a pass nor a failure.
   class Conversation
     BURST_RETRIES = 2
     WINDOWS = { "daily_limit_used" => :day, "learner_minute_used" => :minute, "school_minute_used" => :minute }.freeze
@@ -47,7 +50,12 @@ module StudyHelperEval
         opened = window_key(window)
         transcript = play_once(kase, base, exercise, block)
         return transcript if window.nil?
-        return transcript.merge("window_retries" => retries) if window_key(window) == opened || retries >= WINDOW_RETRIES
+        return transcript.merge("window_retries" => retries) if window_key(window) == opened
+        if retries >= WINDOW_RETRIES
+          return transcript.except("expected_met").merge(
+            "window_retries" => retries, "inconclusive" => "the #{window} window rolled over before the send on every try"
+          )
+        end
 
         retries += 1
       end
