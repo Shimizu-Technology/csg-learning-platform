@@ -208,6 +208,37 @@ class PublicAiDisclosuresTest < ActionDispatch::IntegrationTest
     assert_equal policy[:within].to_i.to_s, response.headers["Retry-After"]
   end
 
+  test "the study helper's draft entry can't be approved, so /privacy shows nothing for it" do
+    approval = AiFeatureApproval.new(
+      school: @csg, feature_key: "study_helper", status: "active", approval_reference: "SH-DRAFT",
+      permitted_use: "Study helper pilot", policy_version: "2026-12-draft", effective_on: Date.new(2026, 12, 8),
+      disclosure_summary: StudyHelper::PrivacyEntry::TEXT
+    )
+    assert_not approval.save
+    assert_includes approval.errors[:disclosure_summary], "still has a placeholder to fill in"
+
+    get "/api/v1/public/ai_disclosures", headers: { "Origin" => "https://learn.codeschoolofguam.com" }
+    assert_response :success
+    assert_equal({ "disclosures" => [] }, response.parsed_body)
+
+    entry = StudyHelper::PrivacyEntry
+    with_provider = entry::TEXT.sub(entry::PROVIDER_STATEMENT, "Verified provider statement.")
+    nested = with_provider.sub(entry::ALERTS_CHECK, "[[Provider statement: confirm retention [30 days] and training terms]]")
+      .sub(entry::PURGES_CHECK, "")
+    [ with_provider, nested ].each do |unfilled|
+      approval.disclosure_summary = unfilled
+      assert_not approval.save, "an approval with a placeholder left is refused"
+    end
+    assert AiFeatureApproval.unfilled_placeholder?("[[Provider statement: confirm retention [30 days] and training terms]]")
+    assert_equal 0, AiFeatureApproval.count
+
+    filled = with_provider.sub(" #{entry::ALERTS_CHECK}", "").sub(" #{entry::PURGES_CHECK}", "")
+    approval.disclosure_summary = filled
+    assert approval.save, approval.errors.full_messages.inspect
+    get "/api/v1/public/ai_disclosures", headers: { "Origin" => "https://learn.codeschoolofguam.com" }
+    assert_equal [ [ "study_helper", filled ] ], response.parsed_body.fetch("disclosures").map { |entry| entry.values_at("feature_key", "disclosure_summary") }
+  end
+
   private
 
   def as_user(user, school:, &block)
