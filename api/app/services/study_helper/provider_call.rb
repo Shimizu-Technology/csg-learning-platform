@@ -12,22 +12,25 @@ module StudyHelper
   # required: transport authorization reruns the availability check just
   # before the call, and a closed check refuses it (:permission_revoked) and
   # releases the claim. A caller's own permission_check runs after it.
+  #
+  # `spend` is the claim side (SpendClaims, the school's ledger, in
+  # production).
   class ProviderCall
     Outcome = Data.define(:status, :claim, :error_code, :response) do
       def settled? = status == :settled
     end
 
     def self.run(claim:, school:, request:, availability:, permission_check: nil, freshness_check: nil, switches_check: nil,
-                 school_context: nil, client: Ai::AnthropicClient.new)
+                 school_context: nil, client: Ai::AnthropicClient.new, spend: SpendClaims)
       new(
         claim: claim, school: school, request: request, availability: availability, permission_check: permission_check,
         freshness_check: freshness_check, switches_check: switches_check,
-        school_context: school_context, client: client
+        school_context: school_context, client: client, spend: spend
       ).run
     end
 
     def initialize(claim:, school:, request:, availability:, permission_check:, freshness_check:, switches_check:,
-                   school_context:, client:)
+                   school_context:, client:, spend: SpendClaims)
       raise ArgumentError, "availability must be a StudyHelper::Availability::Subject" unless availability.is_a?(Availability::Subject)
 
       @claim = claim
@@ -39,6 +42,7 @@ module StudyHelper
       @switches_check = switches_check
       @school_context = school_context
       @client = client
+      @spend = spend
     end
 
     def run
@@ -46,12 +50,12 @@ module StudyHelper
         raise ArgumentError, "StudyHelper::ProviderCall only runs #{TurnEnvelope::FEATURE_KEY} claims"
       end
       # A corrective call runs only after the first call of its envelope settled.
-      return outcome(:corrective_not_allowed) unless TurnEnvelope.allocation_allowed?(@claim)
+      return outcome(:corrective_not_allowed) unless @spend.allocation_allowed?(@claim)
 
       preflight = @client.preflight_check(**@request)
       return outcome(:preflight_refused, error_code: preflight.error_code) unless preflight.ok?
 
-      authorization = Ai::SpendLedger.authorize_transport!(
+      authorization = @spend.authorize_transport!(
         claim: @claim,
         school: @school,
         school_context: @school_context,
@@ -67,7 +71,7 @@ module StudyHelper
         # An exception from the client can't tell whether the request left, and
         # one while closing the claim leaves it dispatched; either way the full
         # hold stays. A no-op on a claim that already settled or was released.
-        Ai::SpendLedger.mark_ambiguous_hold!(claim: @claim)
+        @spend.mark_ambiguous_hold!(claim: @claim)
         raise
       end
     end
@@ -87,7 +91,7 @@ module StudyHelper
 
     def close_claim!(response)
       if response.ok?
-        settlement = Ai::SpendLedger.settle!(
+        settlement = @spend.settle!(
           claim: @claim, usage: response.usage, provider_request_id: response.provider_request_id
         )
         return outcome(:settled, response: response) if settlement.ok?
@@ -98,7 +102,7 @@ module StudyHelper
         hold_ambiguous!(response)
         outcome(:ambiguous, error_code: response.error_code, response: response)
       else
-        release = Ai::SpendLedger.release_unbilled_dispatch!(
+        release = @spend.release_unbilled_dispatch!(
           claim: @claim, reason: "#{response.error_code}:#{response.http_status || 'none'}"
         )
         if release.ok?
@@ -111,11 +115,11 @@ module StudyHelper
     end
 
     def hold_ambiguous!(response)
-      Ai::SpendLedger.mark_ambiguous_hold!(claim: @claim, provider_request_id: response.provider_request_id)
+      @spend.mark_ambiguous_hold!(claim: @claim, provider_request_id: response.provider_request_id)
     end
 
     def outcome(status, error_code: nil, response: nil)
-      Outcome.new(status: status, claim: @claim.reload, error_code: error_code, response: response)
+      Outcome.new(status: status, claim: @spend.reload(@claim), error_code: error_code, response: response)
     end
   end
 end

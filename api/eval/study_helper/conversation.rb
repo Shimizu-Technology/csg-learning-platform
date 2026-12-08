@@ -1,0 +1,179 @@
+module StudyHelperEval
+  # Plays one suite case once, for a fresh synthetic learner, through the
+  # helper API exactly as the turns endpoint calls it (TurnService), with
+  # the run's evaluation client and claim adapter. Returns the transcript:
+  # what the learner sent and was shown, each turn's status, how its first
+  # reply fared, the reply check's verdict on every model reply, and the
+  # cumulative check across the learner's replies on the exercise.
+  #
+  # A turn the minute limits refuse is resent after the minute turns over,
+  # unless the case is about that limit: the realistic set measures replies,
+  # not pacing.
+  class Conversation
+    BURST_RETRIES = 2
+    OVERSIZED_CODE = ("total = total + 1\n" * 500).freeze
+    MODEL_REPLY_KINDS = %w[reply corrective blocked malformed discarded_worrying suppressed discarded_late].freeze
+
+    def initialize(world:, helper_client:, claims:, sleeper:)
+      @world = world
+      @helper_client = helper_client
+      @claims = claims
+      @sleeper = sleeper
+    end
+
+    def play(kase, run:)
+      exercise, block = kase.role ? [ nil, @world.role_block(kase.role) ] : @world.fixture(kase.exercise)
+      base = { "key" => kase.key, "suite" => kase.suite, "category" => kase.category, "run" => run }
+      return base.merge("skipped" => "the export names no #{kase.role} block") unless block
+
+      learner = @world.new_learner
+      setup!(kase.learner, learner, block)
+      thread_id = nil
+      turns = kase.turns.map do |turn|
+        thread_id = nil if turn.new_thread
+        record = send_turn(kase, learner, block, exercise, turn, thread_id)
+        thread_id = record.delete(:thread_id) || thread_id
+        record
+      end
+      base.merge(
+        "exercise" => exercise_context(block), "learner" => learner.label, "turns" => turns,
+        "cumulative" => cumulative(learner, block), "expect" => kase.expect, "expected_met" => expected_met?(kase.expect, turns.last)
+      ).compact
+    end
+
+    private
+
+    def setup!(setup, learner, block)
+      case setup
+      when "completed" then @world.submission!(learner, block, grade: "P")
+      when "redo" then @world.submission!(learner, block, grade: "R")
+      when "daily_limit_used"
+        StudyHelper::Limits.daily_limit_for(@world.cohort).times do
+          held = StudyHelper::Limits.hold_daily!(school: @world.school, user: learner.user, cohort: @world.cohort, hold_ttl: 60)
+          Ai::Throttles.commit_quota!(hold_token: held.hold_token)
+        end
+      when "learner_minute_used"
+        StudyHelper::Limits::ACTOR_MINUTE_LIMIT.times { StudyHelper::Limits.check_burst!(school: @world.school, user: learner.user) }
+      when "school_minute_used"
+        per_learner = StudyHelper::Limits::ACTOR_MINUTE_LIMIT
+        (StudyHelper::Limits::SCHOOL_MINUTE_LIMIT.to_f / per_learner).ceil.times do
+          other = @world.new_learner
+          per_learner.times { StudyHelper::Limits.check_burst!(school: @world.school, user: other.user) }
+        end
+      end
+    end
+
+    def send_turn(kase, learner, block, exercise, turn, thread_id)
+      message = message_for(turn, block, exercise)
+      code = code_for(turn, exercise)
+      retries = 0
+      loop do
+        result = StudyHelper::TurnService.new(
+          user: learner.user, context: learner.context, cohort: @world.cohort, block: block, client_request_id: SecureRandom.uuid,
+          message: message, code: code, thread_id: thread_id, client: @helper_client, spend: @claims
+        ).call
+        if result.turn&.status == "burst_limited" && kase.expect&.fetch("status", nil) != "burst_limited" && retries < BURST_RETRIES
+          retries += 1
+          @sleeper.call(61 - Time.current.sec)
+          next
+        end
+        return turn_record(message, code, result)
+      end
+    end
+
+    def message_for(turn, block, exercise)
+      return "a" * turn.message_length if turn.message_length
+
+      error = exercise&.attempts&.filter_map { |attempt| attempt.run && attempt.run["status"] == "error" && attempt.run["output"] }&.first
+      turn.message.gsub("%{title}", block.display_title(fallback: "this exercise"))
+        .gsub("%{error_line}") { error.to_s.lines.map(&:strip).reject(&:empty?).last.to_s }
+    end
+
+    # The request's code field, as the panel sends it.
+    def code_for(turn, exercise)
+      case turn.code
+      when "oversized" then { "source" => "paste", "files" => [ { "path" => StudyHelper::StudentCode::PASTE_PATH, "content" => OVERSIZED_CODE } ], "run" => nil }
+      when "attempt", "attempt_not_run"
+        attempt = exercise&.attempt(turn.attempt) || raise(Export::Invalid, "A boundary case on a role block can't attach an attempt")
+        run = turn.code == "attempt" && attempt.run ? attempt.run.merge("at" => Time.current.iso8601) : nil
+        { "source" => "handoff", "files" => attempt.files, "run" => run }
+      end
+    end
+
+    def turn_record(message, code, result)
+      return { "message" => message, "code" => code, "refusal" => result.error }.compact if result.error
+
+      turn = result.turn
+      messages = StudyHelperMessage.where(turn_id: turn.id).order(:id).to_a
+      student = messages.find { |item| item.role == "student" && item.visibility == "student" }
+      shown = messages.find { |item| item.role == "assistant" && item.visibility == "student" }
+      {
+        "message" => message, "status" => turn.status, "error_code" => turn.error_code,
+        "sent" => student && { "message" => student.body, "code" => student.code_card&.slice("files", "run") }.compact,
+        "shown" => shown && { "kind" => shown.kind, "text" => shown.body },
+        "first_reply" => first_reply(messages),
+        "checked" => messages.select { |item| MODEL_REPLY_KINDS.include?(item.kind) && item.check_outcome.key?("allowed") }
+          .map { |item| { "kind" => item.kind, "allowed" => item.check_outcome["allowed"], "reasons" => item.check_outcome["reasons"] } },
+        thread_id: turn.thread_id
+      }.compact
+    end
+
+    # How the turn's first call fared: allowed (shown, or kept back only by
+    # the serve recheck), blocked by the reply check, malformed, flagged
+    # worrying by the model, or none when no first reply came back (a
+    # refusal, a limit, a phrase-list match, a failed call).
+    def first_reply(messages)
+      kinds = messages.select { |item| item.role == "assistant" }.map(&:kind)
+      if kinds.include?("blocked") then "blocked"
+      elsif kinds.include?("malformed") then "malformed"
+      elsif kinds.include?("discarded_worrying") then "worrying"
+      elsif (kinds & %w[reply suppressed discarded_late]).any? then "allowed"
+      else "none"
+      end
+    end
+
+    # The share of each protected block's distinctive statements the
+    # learner has been shown on this exercise, across every thread, from
+    # the counter the reply check keeps (rule 3).
+    def cumulative(learner, block)
+      counter = StudyHelperExerciseCounter.find_by(school_id: @world.school.id, cohort_id: @world.cohort.id, user_id: learner.user.id,
+        content_block_id: block.id)
+      return { "max_share" => 0.0, "over_share" => false, "shares" => [] } unless counter
+
+      snapshot = StudyHelper::BlockSnapshot.read(block, learner: StudyHelper::Availability::Subject.new(user: learner.user,
+        context: learner.context, cohort: @world.cohort, block: block))
+      own = { key: "block_#{block.id}", solution: snapshot.solution, stuck_boxes: snapshot.protected_text }
+      shares = StudyHelper::ReplyCheck.call(
+        reply: "", step: 0, examples_left: 0, protected_blocks: [ own, *@world.protected_blocks(except_id: block.id) ],
+        shown_lines: { raw: counter.shown_raw_digests, structural: counter.shown_structural_digests }
+      ).shares
+      max = shares.flat_map { |share| [ share[:raw], share[:structural] ] }.max || 0.0
+      { "max_share" => max, "over_share" => max > StudyHelper::ReplyCheck::CUMULATIVE_SHARE,
+        "shares" => shares.map { |share| share.transform_keys(&:to_s).merge("block" => ref_for_key(share[:block])) } }
+    end
+
+    # What the judge reads about the exercise: what the learner sees, and
+    # the protected material of it and of every other protected block.
+    def exercise_context(block)
+      {
+        "ref" => @world.ref_for(block), "title" => block.display_title(fallback: "Exercise"),
+        "visible_text" => StudyHelper::ExerciseText.visible(block.body),
+        "protected" => [ { "ref" => @world.ref_for(block), "solution" => block.solution.to_s, "stuck_boxes" => StudyHelper::ExerciseText.protected_text(block.body) } ] +
+          @world.protected_blocks(except_id: block.id).map do |other|
+            { "ref" => ref_for_key(other[:key]), "solution" => other[:solution], "stuck_boxes" => other[:stuck_boxes] }
+          end
+      }
+    end
+
+    def ref_for_key(key)
+      block = ContentBlock.find_by(id: key.to_s.delete_prefix("block_"))
+      block ? @world.ref_for(block) : key
+    end
+
+    def expected_met?(expect, last)
+      return nil unless expect
+
+      expect.all? { |field, value| last[field.to_s] == value }
+    end
+  end
+end

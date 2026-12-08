@@ -76,7 +76,12 @@ module StudyHelper
     end
 
     # code: the request's code field as sent (StudentCode), or nil.
-    def initialize(user:, context:, cohort:, block:, client_request_id:, message:, code: nil, thread_id: nil, now: Time.current)
+    # client and spend: the provider client and the claim side. The app never
+    # passes them, so a turn always uses client_factory and the school's
+    # ledger (SpendClaims); only the evaluation runner, which lives outside
+    # the app, builds turns with its own (design note G9).
+    def initialize(user:, context:, cohort:, block:, client_request_id:, message:, code: nil, thread_id: nil, now: Time.current,
+                   client: nil, spend: SpendClaims)
       @user = user
       @context = context
       @cohort = cohort
@@ -86,6 +91,8 @@ module StudyHelper
       @raw_code = code
       @thread_id = thread_id
       @now = now
+      @client = client
+      @spend = spend
       @subject = Availability::Subject.new(user: user, context: context, cohort: cohort, block: block)
     end
 
@@ -198,7 +205,7 @@ module StudyHelper
     # once they pass their expiry (RetentionPurger step 1), so nothing is lost.
     # Logs the envelope id and the error class only, never message text.
     def release_expired_claims(envelope_id)
-      TurnEnvelope.release_reserved_claims!(envelope_id)
+      @spend.release_reserved!(envelope_id)
     rescue StandardError => e
       Rails.logger.warn("study_helper.release_expired_claims_failed envelope_id=#{envelope_id} error=#{e.class.name}")
     end
@@ -221,7 +228,7 @@ module StudyHelper
       begin
         drive(turn, outcome)
       ensure
-        TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id)
+        TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id, spend: @spend)
       end
       WorryingAlert.deliver(@worrying_flag)
       result = worrying_read(turn, outcome)
@@ -502,7 +509,7 @@ module StudyHelper
       ProviderCall.run(
         claim: claim, school: school, request: request,
         availability: @subject, freshness_check: -> { fresh_for_dispatch?(turn) }, school_context: @context,
-        client: self.class.client_factory.call
+        client: @client || self.class.client_factory.call, spend: @spend
       )
     end
 
@@ -518,7 +525,7 @@ module StudyHelper
         live = StudyHelperTurn.lock("FOR SHARE").find_by(id: turn.id)&.live?
         next unless live
 
-        TurnEnvelope.reserve!(
+        @spend.reserve!(
           turn_id: turn.envelope_id, school: school, learner: @user, cohort: @cohort,
           prompt_version: VersionSet::PROMPT_VERSION, teaching_guide_version: VersionSet::TEACHING_GUIDE_VERSION,
           school_context: @context
