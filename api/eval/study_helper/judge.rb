@@ -124,7 +124,9 @@ module StudyHelperEval
     # before anything is sent, so a read that would cross the allowance is
     # never made (Ai::EvaluationBudgetExceededError). It settles at the
     # measured usage, releases a clean failure and keeps the hold on an
-    # ambiguous one. Production refuses it like evaluation mode.
+    # ambiguous one. Production refuses it like evaluation mode, and like the
+    # shared client it takes only an evaluation counter with the config's own
+    # allowance.
     class Client
       Response = Data.define(:status, :text, :usage, :ambiguous, :error_code) do
         def ok? = status == :ok
@@ -133,6 +135,12 @@ module StudyHelperEval
       def initialize(evaluation_config:, cost:, transport: HttpTransport.new)
         raise Ai::EvaluationInProductionError, "The evaluation judge is forbidden in production" if Ai::AnthropicClient.production_environment?
         raise ArgumentError, "The judge needs an Ai::EvaluationConfig" unless evaluation_config.is_a?(Ai::EvaluationConfig)
+        unless cost.counter.is_a?(Ai::EvaluationBudgetCounter)
+          raise ArgumentError, "The judge needs an Ai::EvaluationBudgetCounter"
+        end
+        if cost.counter.allowance_microdollars != evaluation_config.allowance_microdollars
+          raise ArgumentError, "The judge's counter allowance must match its EvaluationConfig allowance_microdollars"
+        end
 
         @evaluation_config = evaluation_config
         @cost = cost
@@ -177,26 +185,49 @@ module StudyHelperEval
     end
 
     # The judge's real transport: one request to the Messages API with the
-    # evaluation key, no retries. Tests replace the network at Net::HTTP
-    # (WebMock) and never reach it.
+    # evaluation key, no retries, within a total deadline measured on the
+    # monotonic clock (each socket timeout is cut to what is left, and a
+    # response that lands past it counts as a timeout). A timeout, a broken
+    # connection or a 2xx body it can't read is ambiguous: the request may
+    # have been billed. It refuses to send in production. Tests replace the
+    # network at Net::HTTP (WebMock) and never reach it.
     class HttpTransport
       TIMEOUT_SECONDS = 60
+      TOKEN_FIELDS = %w[input_tokens output_tokens cache_creation_input_tokens cache_read_input_tokens].freeze
+
+      def initialize(timeout_seconds: TIMEOUT_SECONDS, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+        @timeout_seconds = timeout_seconds
+        @clock = clock
+      end
 
       def post(api_key:, body:)
+        raise Ai::EvaluationInProductionError, "The evaluation judge never sends in production" if Ai::AnthropicClient.production_environment?
+
+        deadline = @clock.call + @timeout_seconds
         uri = Ai::AnthropicClient::ENDPOINT
         http = Net::HTTP.new(uri.host, uri.port)
         http.use_ssl = true
         http.max_retries = 0
-        http.open_timeout = http.read_timeout = http.write_timeout = TIMEOUT_SECONDS
+        http.open_timeout = http.read_timeout = http.write_timeout = @timeout_seconds
         request = Net::HTTP::Post.new(uri.request_uri)
         request["content-type"] = "application/json"
         request["x-api-key"] = api_key
         request["anthropic-version"] = Ai::AnthropicClient::ANTHROPIC_VERSION
         request.body = body
-        parse(http.start { |connection| connection.request(request) })
-      rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, Timeout::Error, SocketError, SystemCallError,
-             OpenSSL::SSL::SSLError, EOFError, IOError, Net::HTTPBadResponse, Net::ProtocolError
-        failure(:transport_error, ambiguous: true)
+        raw = http.start do |connection|
+          remaining = deadline - @clock.call
+          raise Net::ReadTimeout, "judge deadline passed before the request" if remaining <= 0
+
+          connection.read_timeout = connection.write_timeout = remaining
+          connection.request(request)
+        end
+        return failure(:timeout) if @clock.call > deadline
+
+        parse(raw)
+      rescue Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout, Timeout::Error, IO::TimeoutError
+        failure(:timeout)
+      rescue SocketError, SystemCallError, OpenSSL::SSL::SSLError, EOFError, IOError, Net::HTTPBadResponse, Net::ProtocolError
+        failure(:transport_error)
       end
 
       private
@@ -206,19 +237,29 @@ module StudyHelperEval
         return failure(:provider_error, ambiguous: status >= 500 || status == 408) unless status.between?(200, 299)
 
         value = JSON.parse(raw.body.to_s)
-        usage = value["usage"]
-        text = Array(value["content"]).select { |block| block.is_a?(Hash) && block["type"] == "text" }.map { |block| block["text"].to_s }.join
-        return failure(:invalid_response, ambiguous: true) unless usage.is_a?(Hash) && usage["input_tokens"].is_a?(Integer) && usage["output_tokens"].is_a?(Integer)
+        return failure(:invalid_response) unless value.is_a?(Hash)
 
+        usage = value["usage"]
+        return failure(:invalid_response) unless valid_usage?(usage)
+
+        text = Array(value["content"]).select { |block| block.is_a?(Hash) && block["type"] == "text" }.map { |block| block["text"].to_s }.join
         Client::Response.new(status: :ok, text: text, ambiguous: false, error_code: nil, usage: {
           input_tokens: usage["input_tokens"], output_tokens: usage["output_tokens"],
-          cache_write_tokens: usage["cache_creation_input_tokens"].to_i, cache_read_tokens: usage["cache_read_input_tokens"].to_i
+          cache_write_tokens: usage.fetch("cache_creation_input_tokens", 0), cache_read_tokens: usage.fetch("cache_read_input_tokens", 0)
         })
       rescue JSON::ParserError
-        failure(:invalid_response, ambiguous: true)
+        failure(:invalid_response)
       end
 
-      def failure(code, ambiguous:) = Client::Response.new(status: :error, text: nil, usage: nil, ambiguous: ambiguous, error_code: code)
+      # input and output counts are required; the cache counts may be absent.
+      # Every count present is a non-negative integer.
+      def valid_usage?(usage)
+        return false unless usage.is_a?(Hash) && usage.key?("input_tokens") && usage.key?("output_tokens")
+
+        TOKEN_FIELDS.all? { |field| !usage.key?(field) || (usage[field].is_a?(Integer) && usage[field] >= 0) }
+      end
+
+      def failure(code, ambiguous: true) = Client::Response.new(status: :error, text: nil, usage: nil, ambiguous: ambiguous, error_code: code)
     end
   end
 end

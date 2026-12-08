@@ -8,8 +8,6 @@ module StudyHelperEval
   # made up ("Eval Learner 7", learner-7-<hex>@example.test) and have no
   # other data.
   class World
-    TIME_ZONE = "Pacific/Guam".freeze
-
     Learner = Data.define(:user, :membership, :enrollment, :context, :label)
 
     attr_reader :school, :curriculum, :cohort, :owner
@@ -29,7 +27,7 @@ module StudyHelperEval
     end
 
     def build!
-      @school = School.create!(slug: slug, name: "Evaluation School", time_zone: TIME_ZONE)
+      @school = School.create!(slug: slug, name: "Evaluation School", time_zone: Rails.application.config.x.school.time_zone)
       @owner = synthetic_user("owner", role: :admin)
       @curriculum = Curriculum.find(CoursePackageImporter.new(@export.package, school: @school).call.fetch(:curriculum_id))
       @cohort = Cohort.create!(name: "Evaluation Cohort", curriculum: @curriculum, school_id: @school.id, start_date: start_date, status: :active)

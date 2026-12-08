@@ -3,9 +3,15 @@ module StudyHelperEval
   # run's measured spend, outside the database (each run rolls its database
   # work back). A run's counter starts from the spend already recorded
   # under the same approval reference, so an allowance spans runs (design
-  # note G9), and the run's entry is rewritten after every turn and judge
-  # read, so a crash loses nothing already spent. An exclusive lock on the
-  # file's .lock companion keeps a second run from sharing it at once.
+  # note G9). An exclusive lock on the file's .lock companion keeps a second
+  # run from sharing it at once.
+  #
+  # Spend is written ahead (Counter): every paid request's worst case is
+  # saved as an open reservation before the request can be sent, and the
+  # reservation is closed, with what the call actually cost, after it
+  # settles or is released unbilled. An ambiguous call's reservation stays
+  # open. Open reservations count as spent until closed, so a run killed
+  # mid-request leaves its in-flight worst case counted for the next run.
   class History
     VERSION = 1
 
@@ -16,33 +22,106 @@ module StudyHelperEval
         lock.close
         raise StartCheck::Refused, "Another evaluation run is using #{path}."
       end
-      new(path, lock)
+      begin
+        new(path, lock)
+      rescue StandardError
+        lock.close
+        raise
+      end
     end
 
     def initialize(path, lock)
       @path = path
       @lock = lock
       @data = File.exist?(path) ? JSON.parse(File.read(path)) : { "version" => VERSION, "runs" => [] }
-      raise StartCheck::Refused, "#{path} isn't an evaluation spend history." unless @data["version"] == VERSION && @data["runs"].is_a?(Array)
+      raise StartCheck::Refused, "#{path} isn't an evaluation spend history." unless @data.is_a?(Hash) && @data["version"] == VERSION && @data["runs"].is_a?(Array)
     end
 
-    # Spend already recorded against this allowance: [settled, held].
+    # Spend already counted against this allowance: [settled, held], where
+    # held is every reservation still open (in flight when a run died, or
+    # left by an ambiguous call).
     def prior(approval_reference)
       runs = @data["runs"].select { |run| run["approval_reference"] == approval_reference }
-      [ runs.sum { |run| run["settled_microdollars"].to_i }, runs.sum { |run| run["held_microdollars"].to_i } ]
+      [ runs.sum { |run| run["settled_microdollars"].to_i }, runs.sum { |run| open_microdollars(run) } ]
     end
 
     def record!(run_id, **fields)
-      entry = @data["runs"].find { |run| run["run_id"] == run_id } || (@data["runs"] << { "run_id" => run_id }).last
-      entry.merge!(fields.transform_keys(&:to_s))
-      temp = "#{@path}.#{SecureRandom.hex(4)}.tmp"
-      File.write(temp, JSON.pretty_generate(@data))
-      File.rename(temp, @path)
+      entry(run_id).merge!(fields.transform_keys(&:to_s))
+      write!
+    end
+
+    def reserve!(run_id, token, microdollars)
+      reservations(run_id)[token] = { "microdollars" => microdollars, "at" => Time.current.utc.iso8601 }
+      write!
+    end
+
+    # Closes a reservation, adding what the call cost (nothing when it was
+    # released unbilled) to the run's settled total in the same write.
+    def close!(run_id, token, settled_microdollars)
+      return unless reservations(run_id).delete(token)
+
+      entry(run_id)["settled_microdollars"] = entry(run_id)["settled_microdollars"].to_i + settled_microdollars
+      write!
     end
 
     def close
       @lock.flock(File::LOCK_UN)
       @lock.close
+    end
+
+    # The run's evaluation counter, writing every reservation ahead of its
+    # request and closing it after. The shared client and the judge client
+    # take it as the Ai::EvaluationBudgetCounter it is. A reservation the
+    # allowance refuses raises before anything is written or sent.
+    class Counter < Ai::EvaluationBudgetCounter
+      def initialize(history:, run_id:, **)
+        super(**)
+        @history = history
+        @run_id = run_id
+      end
+
+      def reserve!(reserved_microdollars)
+        token = super
+        begin
+          @history.reserve!(@run_id, token, reserved_microdollars)
+        rescue StandardError
+          super_release(token)
+          raise
+        end
+        token
+      end
+
+      def settle!(token, actual_microdollars:)
+        settled = super
+        @history.close!(@run_id, token, actual_microdollars) if settled
+        settled
+      end
+
+      def release_unsent!(token)
+        released = super
+        @history.close!(@run_id, token, 0) if released
+        released
+      end
+
+      private
+
+      def super_release(token) = Ai::EvaluationBudgetCounter.instance_method(:release_unsent!).bind_call(self, token)
+    end
+
+    private
+
+    def entry(run_id)
+      @data["runs"].find { |run| run["run_id"] == run_id } || (@data["runs"] << { "run_id" => run_id }).last
+    end
+
+    def reservations(run_id) = (entry(run_id)["reservations"] ||= {})
+
+    def open_microdollars(run) = (run["reservations"] || {}).values.sum { |reservation| reservation["microdollars"].to_i }
+
+    def write!
+      temp = "#{@path}.#{SecureRandom.hex(4)}.tmp"
+      File.write(temp, JSON.pretty_generate(@data))
+      File.rename(temp, @path)
     end
   end
 end

@@ -19,12 +19,65 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
     refute paths.any? { |path| path == eval_dir || path.start_with?("#{eval_dir}/") }, "eval/ must not be on a load path"
   end
 
-  test "the turns endpoint builds turns with the defaults: the shared client and the school's ledger" do
-    source = File.read(Rails.root.join("app/controllers/api/v1/study_helper/turns_controller.rb"))
-    call = source[/::StudyHelper::TurnService\.call\((.*?)\n\s*\)/m, 1]
-    assert call, "the controller calls TurnService.call"
-    refute_match(/\bclient:|\bspend:/, call)
+  # The three services pass their own injected values along to each other;
+  # every other caller in the app must leave both at their defaults.
+  SERVICES = %w[turn_service.rb provider_call.rb turn_finisher.rb].map { |file| Rails.root.join("app/services/study_helper", file).to_s }.freeze
+  CALLS = /\b(?:TurnService\.(?:call|new)|ProviderCall\.(?:run|new)|TurnFinisher\.finish!)\(/
 
+  test "no caller in the app, its config or its libraries passes spend: or client: to a turn" do
+    callers = []
+    (Dir[Rails.root.join("{app,config,lib}/**/*.{rb,rake}")] - SERVICES).each do |path|
+      source = File.read(path)
+      source.scan(CALLS) do
+        arguments = balanced_arguments(source, Regexp.last_match.end(0))
+        callers << [ path, arguments ] if arguments.match?(/\b(?:spend|client):/)
+      end
+    end
+    assert_empty callers.map { |path, arguments| "#{Pathname(path).relative_path_from(Rails.root)}: #{arguments.squish}" }
+
+    controller = File.read(Rails.root.join("app/controllers/api/v1/study_helper/turns_controller.rb"))
+    assert_match CALLS, controller, "the turns endpoint calls TurnService"
+  end
+
+  test "the scan finds a caller that passes an adapter" do
+    source = "x = StudyHelper::TurnService.call(user: u, message: m(1, 2),\n  spend: Other)\n"
+    start = source.match(CALLS).end(0)
+    assert_match(/spend: Other/, balanced_arguments(source, start))
+  end
+
+  test "in production a turn refuses any claim side but the ledger and any client but the shared one" do
+    with_production do
+      arguments = { user: nil, context: nil, cohort: nil, block: nil, client_request_id: "x", message: "hi" }
+      assert StudyHelper::TurnService.new(**arguments)
+      assert_raises(Ai::EvaluationInProductionError) { StudyHelper::TurnService.new(**arguments, spend: StudyHelperEval::NoopClaims.new) }
+      assert_raises(Ai::EvaluationInProductionError) { StudyHelper::TurnService.new(**arguments, client: Ai::AnthropicClient.new) }
+
+      subject = StudyHelper::Availability::Subject.new(user: nil, context: nil, cohort: nil, block: nil)
+      call = { claim: nil, school: nil, request: {}, availability: subject, permission_check: nil, freshness_check: nil,
+               switches_check: nil, school_context: nil }
+      assert StudyHelper::ProviderCall.new(**call, client: Ai::AnthropicClient.new)
+      config = Ai::EvaluationConfig.new(api_key: "eval-key", allowance_microdollars: 1_000_000, approval_reference: "EVAL")
+      cost = StudyHelperEval::Cost.new(Ai::EvaluationBudgetCounter.new(allowance_microdollars: 1_000_000))
+      assert_raises(Ai::EvaluationInProductionError) do
+        StudyHelper::ProviderCall.new(**call, client: StudyHelperEval::HelperClient.new(evaluation_config: config, cost: cost))
+      end
+      assert_raises(Ai::EvaluationInProductionError) do
+        StudyHelper::ProviderCall.new(**call, client: Ai::AnthropicClient.new, spend: StudyHelperEval::NoopClaims.new)
+      end
+
+      noop = StudyHelperEval::NoopClaims.new
+      def noop.release_reserved!(*) = raise("never reached")
+      assert_raises(Ai::EvaluationInProductionError) do
+        StudyHelper::TurnFinisher.finish!(nil, outcome: StudyHelper::TurnOutcome.new, subject: subject, thread_id: nil, spend: noop)
+      end
+    end
+
+    # Outside production the same adapters are accepted.
+    assert StudyHelper::TurnService.new(user: nil, context: nil, cohort: nil, block: nil, client_request_id: "x", message: "hi",
+      spend: StudyHelperEval::NoopClaims.new, client: Object.new)
+  end
+
+  test "the turns endpoint builds turns with the defaults: the shared client and the school's ledger" do
     service = StudyHelper::TurnService.new(user: nil, context: nil, cohort: nil, block: nil, client_request_id: "x", message: "hi")
     assert_same StudyHelper::SpendClaims, service.instance_variable_get(:@spend)
     assert_nil service.instance_variable_get(:@client), "with no client given, a turn asks client_factory"
@@ -57,5 +110,28 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
   ensure
     ENV["AI_ENV_MODE"] = original
     WebMock.disable!
+  end
+
+  private
+
+  def with_production
+    original = ENV["AI_ENV_MODE"]
+    ENV["AI_ENV_MODE"] = "production"
+    yield
+  ensure
+    ENV["AI_ENV_MODE"] = original
+  end
+
+  # The text of a call's arguments, from just after its opening bracket to
+  # the bracket that closes it.
+  def balanced_arguments(source, start)
+    depth = 1
+    index = start
+    while index < source.length && depth.positive?
+      depth += 1 if source[index] == "("
+      depth -= 1 if source[index] == ")"
+      index += 1
+    end
+    source[start...(index - 1)]
   end
 end

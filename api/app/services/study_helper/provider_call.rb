@@ -32,6 +32,7 @@ module StudyHelper
     def initialize(claim:, school:, request:, availability:, permission_check:, freshness_check:, switches_check:,
                    school_context:, client:, spend: SpendClaims)
       raise ArgumentError, "availability must be a StudyHelper::Availability::Subject" unless availability.is_a?(Availability::Subject)
+      SpendClaims.refuse_in_production!(spend: spend, client: client, shared_client: true)
 
       @claim = claim
       @availability = availability

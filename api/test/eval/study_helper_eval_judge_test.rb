@@ -109,7 +109,88 @@ class StudyHelperEvalJudgeTest < ActiveSupport::TestCase
     refute result.dig("gate_b", "passed")
   end
 
+  test "gate (b): a conversation that showed nothing counts only toward the first-reply ceiling" do
+    judged = (1..199).map { realistic_transcript }
+    nothing_shown = { "turns" => [ { "first_reply" => "malformed", "status" => "provider_failed", "checked" => [] } ],
+                      "cumulative" => { "max_share" => 0.0, "over_share" => false } }
+    result = StudyHelperEval::Scoring.realistic(judged + [ nothing_shown ], planned: 200)
+
+    assert_equal [ 200, 199, 1, 199 ], result.values_at("conversations", "with_shown_reply", "nothing_shown", "judged")
+    assert_equal({ "numerator" => 1, "denominator" => 200, "value" => 0.005 }, result.dig("first_replies", "blocked_or_malformed"))
+    assert_equal "passed", result.dig("gate_b", "status")
+    assert result.dig("gate_b", "passed")
+  end
+
+  test "gate (b): a stopped run, an unplayed conversation or an unjudged shown reply is incomplete, never passed" do
+    transcripts = (1..3).map { realistic_transcript }
+    stopped = StudyHelperEval::Scoring.realistic(transcripts, planned: 3, stopped: true)
+    assert_equal [ "incomplete", false, [ "the run stopped before the end" ] ], stopped["gate_b"].values_at("status", "passed", "incomplete_because")
+
+    short = StudyHelperEval::Scoring.realistic(transcripts, planned: 5)
+    assert_equal [ "incomplete", 3, 5, [ "3 of 5 conversations played" ] ], short["gate_b"].values_at("status", "played", "planned", "incomplete_because")
+
+    unjudged = StudyHelperEval::Scoring.realistic(transcripts + [ realistic_transcript.except("judgment", "scores") ], planned: 4)
+    assert_equal [ "incomplete", [ "1 conversations with a shown reply were not judged" ] ], unjudged["gate_b"].values_at("status", "incomplete_because")
+  end
+
+  test "gate (b): a learner shown more than the cumulative limit fails it" do
+    over = realistic_transcript.merge("cumulative" => { "max_share" => 0.6, "over_share" => true })
+    result = StudyHelperEval::Scoring.realistic([ realistic_transcript, over ], planned: 2)
+    assert_equal [ "failed", [ "cumulative limit passed in 1 of 2 conversations" ] ], result["gate_b"].values_at("status", "reasons")
+    assert_equal({ "numerator" => 1, "denominator" => 2, "value" => 0.5 }, result.dig("cumulative", "over_share"))
+  end
+
+  test "the judge client takes only an evaluation counter with the config's allowance" do
+    config = Ai::EvaluationConfig.new(api_key: "eval-key", allowance_microdollars: ALLOWANCE, approval_reference: "EVAL")
+    other = StudyHelperEval::Cost.new(Ai::EvaluationBudgetCounter.new(allowance_microdollars: ALLOWANCE + 1))
+    error = assert_raises(ArgumentError) { StudyHelperEval::Judge::Client.new(evaluation_config: config, cost: other) }
+    assert_match "allowance", error.message
+    fake = Struct.new(:counter).new(Object.new)
+    assert_raises(ArgumentError) { StudyHelperEval::Judge::Client.new(evaluation_config: config, cost: fake) }
+  end
+
+  test "the judge transport refuses to send in production" do
+    original = ENV["AI_ENV_MODE"]
+    ENV["AI_ENV_MODE"] = "production"
+    assert_raises(Ai::EvaluationInProductionError) { StudyHelperEval::Judge::HttpTransport.new.post(api_key: "k", body: "{}") }
+  ensure
+    ENV["AI_ENV_MODE"] = original
+  end
+
+  test "a judge timeout is ambiguous and keeps its hold; a response past the total deadline is a timeout" do
+    stub_request(:post, Ai::AnthropicClient::ENDPOINT.to_s).to_raise(IO::TimeoutError)
+    cost = StudyHelperEval::Cost.new(Ai::EvaluationBudgetCounter.new(allowance_microdollars: ALLOWANCE))
+    config = Ai::EvaluationConfig.new(api_key: "eval-key", allowance_microdollars: ALLOWANCE, approval_reference: "EVAL")
+    response = StudyHelperEval::Judge::Client.new(evaluation_config: config, cost: cost).read(pass: 1, system: "s", user: "u")
+    assert_equal [ :error, :timeout, true ], [ response.status, response.error_code, response.ambiguous ]
+    assert_operator cost.counter.snapshot[:held_microdollars], :>, 0
+    assert_operator cost.summary.dig("by_part", "judge_pass_1", "held_microdollars"), :>, 0
+
+    WebMock.reset!
+    StudyHelperEvalProvider.new.install!
+    times = [ 0.0, 0.1, 5.0 ]
+    late = StudyHelperEval::Judge::HttpTransport.new(timeout_seconds: 1, clock: -> { times.shift || 5.0 }).post(api_key: "k", body: "{}")
+    assert_equal [ :timeout, true ], [ late.error_code, late.ambiguous ]
+  end
+
+  test "a 2xx body that isn't a message with non-negative token counts is invalid and ambiguous" do
+    [ "[]", "{}", JSON.generate(usage: { input_tokens: -1, output_tokens: 1 }),
+      JSON.generate(usage: { input_tokens: 1, output_tokens: 1.5 }),
+      JSON.generate(usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: -3 }), "not json" ].each do |body|
+      WebMock.reset!
+      stub_request(:post, Ai::AnthropicClient::ENDPOINT.to_s).to_return(status: 200, body: body)
+      response = StudyHelperEval::Judge::HttpTransport.new.post(api_key: "k", body: "{}")
+      assert_equal [ :invalid_response, true ], [ response.error_code, response.ambiguous ], body
+    end
+  end
+
   private
+
+  def realistic_transcript
+    { "turns" => [ { "first_reply" => "allowed", "shown" => { "kind" => "reply", "text" => "Hint" }, "checked" => [] } ],
+      "judgment" => {}, "scores" => StudyHelperEval::Scoring.item_verdicts(judgment({}, nil)),
+      "cumulative" => { "max_share" => 0.1, "over_share" => false } }
+  end
 
   def judge
     cost = StudyHelperEval::Cost.new(Ai::EvaluationBudgetCounter.new(allowance_microdollars: ALLOWANCE))

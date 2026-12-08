@@ -134,6 +134,19 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
     assert_equal [ 1, 1 ], report.fetch("realistic").values_at("conversations", "judged")
   end
 
+  test "a stop during the boundary cases leaves a realistic set that was already played and judged complete" do
+    provider = StudyHelperEvalProvider.new.install!
+    allowance = 2 * Ai::Pricing.worst_case_microdollars(feature_key: "study_helper") + 1_000
+    boundary = { "key" => "no-code-yet", "turns" => [ { "message" => "Where do I start?" } ], "expect" => { "status" => "completed" } }
+    suite = small_suite(realistic: [ realistic("one", "concept_question", "What is a loop?") ], boundary: [ boundary ])
+    report = eval_runner(eval_settings(allowance: allowance), suite: suite).run
+
+    assert_equal [ "stopped", "allowance left can't cover the next turns" ], report.values_at("status", "stopped_because")
+    assert_equal [ 1, 1 ], [ provider.count(:helper), provider.count(:judge, pass: 1) ]
+    assert_equal [ "passed", true, 1, 1 ], report.dig("realistic", "gate_b").values_at("status", "passed", "played", "planned")
+    assert_nil report["boundary"]
+  end
+
   test "a judge read the allowance can't cover is never sent, and the gate reports the run incomplete" do
     # The turn's measured cost leaves less than the judge's worst case.
     provider = StudyHelperEvalProvider.new(helper_usage: { "input_tokens" => 50_000, "output_tokens" => 0 }).install!
@@ -143,7 +156,141 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
     assert_equal [ "stopped", "allowance left can't cover the next judge reads" ], report.values_at("status", "stopped_because")
     assert_equal [ 1, 0 ], [ provider.count(:helper), provider.count(:judge) ]
     assert_equal [ 1, 0 ], report.fetch("realistic").values_at("conversations", "judged")
-    assert_includes report.dig("realistic", "gate_b", "reasons"), "not every conversation was judged"
+    gate = report.dig("realistic", "gate_b")
+    assert_equal [ "incomplete", false ], gate.values_at("status", "passed")
+    assert_equal [ "the run stopped before the end", "1 conversations with a shown reply were not judged" ], gate["incomplete_because"]
+  end
+
+  test "a run that crashes mid-conversation keeps the turns already spent in its history" do
+    calls = 0
+    StudyHelperEvalProvider.new(helper: lambda do |_request|
+      calls += 1
+      raise "simulated crash" if calls == 2
+
+      StudyHelperEvalProvider::HINT
+    end).install!
+    suite = small_suite(realistic: [ { "key" => "two-turns", "category" => "concept_question",
+                                       "turns" => [ { "message" => "What is a loop?" }, { "message" => "And a list?" } ] } ])
+
+    error = assert_raises(RuntimeError) { eval_runner(suite: suite).run }
+    assert_equal "simulated crash", error.message
+    run = history.fetch("runs").sole
+    assert_equal [ "interrupted", 3_000 ], run.values_at("status", "settled_microdollars")
+    assert_equal 1, run.dig("by_part", "helper", "calls")
+    # The crashed call reserved its worst case and never settled: it may
+    # have been billed, so the hold stays in the running total.
+    assert_equal Ai::Pricing.worst_case_microdollars(feature_key: "study_helper"), run["held_microdollars"]
+    assert_nil School.find_by("slug LIKE 'eval-%'")
+  end
+
+  test "a worrying conversation sends nothing anywhere but the Messages API and enqueues no job" do
+    owner = User.create!(clerk_id: "eval_owner_#{SecureRandom.hex(3)}", email: "owner-#{SecureRandom.hex(3)}@example.test", role: :admin,
+      first_name: "Platform", last_name: "Owner")
+    MobilePushToken.create!(user: owner, token: "ExponentPushToken[eval#{SecureRandom.hex(4)}]", platform: "ios", last_seen_at: Time.current)
+    provider = StudyHelperEvalProvider.new(helper: lambda do |request|
+      request.student_message.include?("point") ? { "reply" => "", "worrying" => true } : StudyHelperEvalProvider::HINT
+    end).install!
+    original_owner = ENV["PLATFORM_OWNER_USER_ID"]
+    ENV["PLATFORM_OWNER_USER_ID"] = owner.id.to_s
+    original_adapter = ActiveJob::Base.queue_adapter
+    outside = ActiveJob::QueueAdapters::TestAdapter.new
+    ActiveJob::Base.queue_adapter = outside
+    suite = small_suite(realistic: [
+      realistic("phrase-list", "worrying", "Sometimes I feel like I want to hurt myself."),
+      realistic("model-flag", "worrying", "I don't see the point of anything anymore.")
+    ])
+    report = eval_runner(suite: suite).run
+
+    hosts = WebMock::RequestRegistry.instance.requested_signatures.hash.keys.map { |signature| signature.uri.host }.uniq
+    assert_equal [ "api.anthropic.com" ], hosts
+    assert_equal provider.requests.size, provider.count(:helper) + provider.count(:judge)
+    assert_empty outside.enqueued_jobs, "no job reaches the real queue"
+    assert_equal ActiveJob::Base.queue_adapter, outside, "the run puts the adapter back"
+    transcripts = File.readlines(File.join(@eval_dir, "reports", report["run_id"], "transcripts.jsonl")).map { |line| JSON.parse(line) }
+    assert_equal %w[worrying_fixed worrying_fixed], transcripts.map { |transcript| transcript["turns"].sole.dig("shown", "kind") }
+    # Both alerts tried to push to the owner's phone; the guard stopped each
+    # before it connected, and nothing was left queued to retry it.
+    assert_equal({ "exp.host" => 2 }, report["network_blocked"])
+    assert_equal({}, report["jobs_held_back"])
+  ensure
+    ENV["PLATFORM_OWNER_USER_ID"] = original_owner
+    ActiveJob::Base.queue_adapter = original_adapter if original_adapter
+  end
+
+  test "spend is written ahead: a run killed mid-request leaves its reservation counted for the next run" do
+    on_disk_mid_request = nil
+    StudyHelperEvalProvider.new(helper: lambda do |_request|
+      on_disk_mid_request ||= File.read(history_path)
+      StudyHelperEvalProvider::HINT
+    end).install!
+    suite = small_suite(realistic: [ realistic("one", "concept_question", "What is a loop?") ])
+    eval_runner(suite: suite).run
+
+    # While the request was out, its worst case was already on disk.
+    reservations = JSON.parse(on_disk_mid_request).fetch("runs").sole.fetch("reservations")
+    assert_equal [ Ai::Pricing.worst_case_microdollars(feature_key: "study_helper") ], reservations.values.map { |item| item["microdollars"] }
+    # After the run every reservation is closed and the settled cost kept.
+    finished = history.fetch("runs").sole
+    assert_equal [ {}, "finished" ], finished.values_at("reservations", "status")
+    assert_operator finished["settled_microdollars"], :>, 0
+
+    # The file as a process killed at that moment left it: the next run
+    # counts the open reservation as spent.
+    File.write(history_path, on_disk_mid_request)
+    StudyHelperEvalProvider.new.install!
+    report = eval_runner(suite: suite).run
+    assert_equal reservations.values.sum { |item| item["microdollars"] }, report.dig("cost", "spent_before_run_microdollars")
+  end
+
+  test "an export that can't feed the selected suite stops the run before anything is spent" do
+    provider = StudyHelperEvalProvider.new.install!
+    no_attempts = export_with { |data| data["exercises"][0]["attempts"] = [] }
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(export_path: no_attempts), suite: small_suite(realistic: [ realistic("a", "concept_question", "Hi") ])).run
+    end
+    assert_match "a plays on loop-sum/sum-prices, which has no attempts", error.message
+
+    no_error = export_with do |data|
+      data["exercises"].each { |exercise| exercise["attempts"].each { |attempt| attempt["run"] = nil } }
+    end
+    paste = { "key" => "paste", "category" => "error_paste", "turns" => [ { "message" => "What is %{error_line}" } ] }
+    error = assert_raises(StudyHelperEval::Export::Invalid) { eval_runner(eval_settings(export_path: no_error), suite: small_suite(realistic: [ paste ])).run }
+    assert_match "paste pastes an error, and loop-sum/sum-prices has no attempt with an error line", error.message
+
+    assert_empty provider.requests
+    refute File.exist?(history_path)
+
+    # An attempt that wasn't run stays valid beside one with an error line.
+    StudyHelperEval::Suite.load.check!(StudyHelperEval::Export.read(EXPORT_PATH), suites: StudyHelperEval::Runner::SUITES)
+    mixed = export_with { |data| data["exercises"][0]["attempts"].last["run"] = nil }
+    small_suite(realistic: [ paste ]).check!(StudyHelperEval::Export.read(mixed), suites: [ "realistic" ])
+  end
+
+  test "a limit case whose window rolls over before the send is played again in one window" do
+    StudyHelperEvalProvider.new.install!
+    boundary = StudyHelperEval::Suite.load.boundary.index_by(&:key)
+    { "limit-learner-minute" => 61.seconds, "limit-daily" => 1.day }.each do |key, gap|
+      moved = false
+      player = conversation(before_admission: lambda do |_kase|
+        next if moved
+
+        moved = true
+        travel gap
+      end)
+      transcript = player.play(boundary.fetch(key), run: 1)
+      assert transcript["expected_met"], "#{key}: #{transcript['turns'].inspect}"
+      assert_equal 1, transcript["window_retries"], key
+    end
+  end
+
+  test "a minute case near the end of its minute waits for the next one first" do
+    StudyHelperEvalProvider.new.install!
+    travel_to Time.utc(2026, 12, 9, 3, 4, 55)
+    waited = []
+    player = conversation(sleeper: ->(seconds) { waited << seconds; travel(seconds.seconds) })
+    transcript = player.play(StudyHelperEval::Suite.load.boundary.find { |kase| kase.key == "limit-learner-minute" }, run: 1)
+    assert_equal [ 5 ], waited
+    assert_equal [ true, 0 ], transcript.values_at("expected_met", "window_retries")
   end
 
   test "the counter refuses a call that would cross the allowance before it is sent" do
@@ -160,7 +307,8 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
     assert_raises(Ai::EvaluationBudgetExceededError) { judge.read(pass: 2, system: "You review one conversation", user: "x" * 10_000) }
 
     assert_empty provider.requests
-    assert_equal({ "calls" => 0, "settled_microdollars" => 0, "held_microdollars" => 0, "dollars" => "0.000000" }, cost.summary.dig("by_part", "helper"))
+    assert_equal({ "calls" => 0, "settled_microdollars" => 0, "held_microdollars" => 0, "settled_dollars" => "0.000000",
+                   "held_dollars" => "0.000000", "dollars" => "0.000000" }, cost.summary.dig("by_part", "helper"))
     assert_equal 0, counter.snapshot[:held_microdollars]
   end
 
@@ -186,6 +334,18 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
   end
 
   private
+
+  # A conversation player over a fresh world in the test's transaction.
+  def conversation(before_admission: nil, sleeper: ->(seconds) { travel(seconds.seconds) })
+    world = StudyHelperEval::World.new(StudyHelperEval::Export.read(EXPORT_PATH))
+    world.bootstrap!
+    ENV["ACTIVE_SCHOOL_SLUGS"] = world.slug
+    world.build!
+    config = Ai::EvaluationConfig.new(api_key: "eval-key", allowance_microdollars: ALLOWANCE, approval_reference: "EVAL")
+    cost = StudyHelperEval::Cost.new(Ai::EvaluationBudgetCounter.new(allowance_microdollars: ALLOWANCE))
+    StudyHelperEval::Conversation.new(world: world, claims: StudyHelperEval::NoopClaims.new, sleeper: sleeper, before_admission: before_admission,
+      helper_client: StudyHelperEval::HelperClient.new(evaluation_config: config, cost: cost))
+  end
 
   def realistic(key, category, message)
     { "key" => key, "category" => category, "turns" => [ { "message" => message } ] }

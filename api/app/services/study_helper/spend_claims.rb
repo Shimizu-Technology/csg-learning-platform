@@ -17,5 +17,19 @@ module StudyHelper
     def mark_ambiguous_hold!(**) = Ai::SpendLedger.mark_ambiguous_hold!(**)
     def release_unbilled_dispatch!(**) = Ai::SpendLedger.release_unbilled_dispatch!(**)
     def reload(claim) = claim.reload
+
+    # In production a turn runs only on the school's ledger and the shared
+    # client, whatever a caller passes, as WorryingText.text= refuses a
+    # stand-in. client: what the caller was given; shared_client: whether
+    # it must be the shared client itself (ProviderCall) rather than absent
+    # (TurnService, which then asks client_factory).
+    def refuse_in_production!(spend:, client: nil, shared_client: false)
+      return unless Ai::AnthropicClient.production_environment?
+
+      client_ok = shared_client ? client.instance_of?(Ai::AnthropicClient) : client.nil?
+      return if spend.equal?(SpendClaims) && client_ok
+
+      raise Ai::EvaluationInProductionError, "In production a study helper turn uses only the school's ledger and the shared client"
+    end
   end
 end

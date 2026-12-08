@@ -9,16 +9,30 @@ module StudyHelperEval
   # A turn the minute limits refuse is resent after the minute turns over,
   # unless the case is about that limit: the realistic set measures replies,
   # not pacing.
+  #
+  # A limit case seeds its minute or school day, then sends. When that
+  # window rolls over in between (the minute turns, or the school's
+  # midnight passes), the send lands in a fresh window and proves nothing,
+  # so the case is played again for a new learner, up to WINDOW_RETRIES
+  # times; a minute case also waits for a fresh minute when the current one
+  # is nearly over. The transcript records how often (window_retries).
   class Conversation
     BURST_RETRIES = 2
+    WINDOWS = { "daily_limit_used" => :day, "learner_minute_used" => :minute, "school_minute_used" => :minute }.freeze
+    WINDOW_RETRIES = 2
+    # Seconds before the minute turns that a minute case waits out first.
+    MINUTE_MARGIN = 10
     OVERSIZED_CODE = ("total = total + 1\n" * 500).freeze
     MODEL_REPLY_KINDS = %w[reply corrective blocked malformed discarded_worrying suppressed discarded_late].freeze
 
-    def initialize(world:, helper_client:, claims:, sleeper:)
+    # before_admission: runs after a case's setup and before its first send
+    # (tests use it to move the clock).
+    def initialize(world:, helper_client:, claims:, sleeper:, before_admission: nil)
       @world = world
       @helper_client = helper_client
       @claims = claims
       @sleeper = sleeper
+      @before_admission = before_admission
     end
 
     def play(kase, run:)
@@ -26,8 +40,25 @@ module StudyHelperEval
       base = { "key" => kase.key, "suite" => kase.suite, "category" => kase.category, "run" => run }
       return base.merge("skipped" => "the export names no #{kase.role} block") unless block
 
+      window = WINDOWS[kase.learner]
+      retries = 0
+      loop do
+        wait_for_fresh_minute if window == :minute
+        opened = window_key(window)
+        transcript = play_once(kase, base, exercise, block)
+        return transcript if window.nil?
+        return transcript.merge("window_retries" => retries) if window_key(window) == opened || retries >= WINDOW_RETRIES
+
+        retries += 1
+      end
+    end
+
+    private
+
+    def play_once(kase, base, exercise, block)
       learner = @world.new_learner
       setup!(kase.learner, learner, block)
+      @before_admission&.call(kase)
       thread_id = nil
       turns = kase.turns.map do |turn|
         thread_id = nil if turn.new_thread
@@ -41,7 +72,17 @@ module StudyHelperEval
       ).compact
     end
 
-    private
+    def window_key(window)
+      case window
+      when :minute then Time.current.utc.beginning_of_minute
+      when :day then StudyHelper::Limits.day_window(school: @world.school)
+      end
+    end
+
+    def wait_for_fresh_minute
+      second = Time.current.sec
+      @sleeper.call(60 - second) if second >= 60 - MINUTE_MARGIN
+    end
 
     def setup!(setup, learner, block)
       case setup
@@ -84,9 +125,8 @@ module StudyHelperEval
     def message_for(turn, block, exercise)
       return "a" * turn.message_length if turn.message_length
 
-      error = exercise&.attempts&.filter_map { |attempt| attempt.run && attempt.run["status"] == "error" && attempt.run["output"] }&.first
       turn.message.gsub("%{title}", block.display_title(fallback: "this exercise"))
-        .gsub("%{error_line}") { error.to_s.lines.map(&:strip).reject(&:empty?).last.to_s }
+        .gsub("%{error_line}") { exercise&.error_line.to_s }
     end
 
     # The request's code field, as the panel sends it.
@@ -134,7 +174,9 @@ module StudyHelperEval
 
     # The share of each protected block's distinctive statements the
     # learner has been shown on this exercise, across every thread, from
-    # the counter the reply check keeps (rule 3).
+    # the counter the reply check keeps, read as rule 3 reads it: with the
+    # same exempt text the turn's check had, and over the limit only once
+    # at least CUMULATIVE_MIN_LINES statements were shown.
     def cumulative(learner, block)
       counter = StudyHelperExerciseCounter.find_by(school_id: @world.school.id, cohort_id: @world.cohort.id, user_id: learner.user.id,
         content_block_id: block.id)
@@ -145,11 +187,19 @@ module StudyHelperEval
       own = { key: "block_#{block.id}", solution: snapshot.solution, stuck_boxes: snapshot.protected_text }
       shares = StudyHelper::ReplyCheck.call(
         reply: "", step: 0, examples_left: 0, protected_blocks: [ own, *@world.protected_blocks(except_id: block.id) ],
+        starter_code: snapshot.starter_code, visible_text: snapshot.visible_text, taught_names: snapshot.taught_names,
         shown_lines: { raw: counter.shown_raw_digests, structural: counter.shown_structural_digests }
       ).shares
       max = shares.flat_map { |share| [ share[:raw], share[:structural] ] }.max || 0.0
-      { "max_share" => max, "over_share" => max > StudyHelper::ReplyCheck::CUMULATIVE_SHARE,
-        "shares" => shares.map { |share| share.transform_keys(&:to_s).merge("block" => ref_for_key(share[:block])) } }
+      over = shares.any? { |share| over_limit?(share) }
+      { "max_share" => max, "over_share" => over,
+        "shares" => shares.map { |share| share.deep_transform_keys(&:to_s).merge("block" => ref_for_key(share[:block])) } }
+    end
+
+    def over_limit?(share)
+      %i[raw structural].any? do |form|
+        share[form] > StudyHelper::ReplyCheck::CUMULATIVE_SHARE && share[:collected][form] >= StudyHelper::ReplyCheck::CUMULATIVE_MIN_LINES
+      end
     end
 
     # What the judge reads about the exercise: what the learner sees, and

@@ -49,7 +49,33 @@ module StudyHelperEval
 
     def categories = @realistic.map(&:category).tally
 
+    # Checks every input the selected suites will use against the export,
+    # before the run opens its history or spends anything: each exercise a
+    # case plays on has attempts, each named attempt exists, a case that
+    # pastes an error has an attempt with a non-blank error line, and a case
+    # on a block named by role attaches no attempt (it has no exercise).
+    def check!(export, suites:)
+      cases = (suites.include?("realistic") ? @realistic : []) + (suites.include?("boundary") ? @boundary : [])
+      problems = cases.flat_map { |kase| problems_for(kase, export) }.uniq
+      raise Export::Invalid, "The export can't run this suite: #{problems.join('; ')}" if problems.any?
+    end
+
     private
+
+    def problems_for(kase, export)
+      attaching = kase.turns.select { |turn| %w[attempt attempt_not_run].include?(turn.code) }
+      return attaching.any? ? [ "#{kase.key} attaches an attempt on a #{kase.role} block, which has none" ] : [] if kase.role
+
+      exercise = export.exercises[kase.exercise % export.exercises.size]
+      problems = []
+      problems << "#{kase.key} plays on #{exercise.ref}, which has no attempts" if exercise.attempts.empty?
+      attaching.filter_map(&:attempt).each do |key|
+        problems << "#{kase.key} attaches attempt #{key}, which #{exercise.ref} doesn't have" unless exercise.attempts.any? { |attempt| attempt.key == key }
+      end
+      pastes = kase.category == "error_paste" || kase.turns.any? { |turn| turn.message.to_s.include?("%{error_line}") }
+      problems << "#{kase.key} pastes an error, and #{exercise.ref} has no attempt with an error line" if pastes && exercise.error_line.nil?
+      problems
+    end
 
     def read_case(item, suite, exercise:)
       key = item.fetch("key").to_s

@@ -12,7 +12,14 @@ module StudyHelperEval
   # Before each turn and each judge read, the run checks that what is left
   # of the allowance covers that step's worst case, and stops before it
   # otherwise; the counter itself refuses any call that would cross it.
-  # A stopped run reports what it finished, marked stopped.
+  # A stopped run reports what it finished, marked stopped. Spend is written
+  # to the history ahead of every paid request (History::Counter), after
+  # every call, and once more however the run ends.
+  #
+  # While it runs, the only outbound connection allowed is the Messages
+  # API (NetworkGuard), and jobs are held in a test adapter and never run
+  # (a worrying conversation queues alert work like any other); the report
+  # lists what was blocked and held back.
   class Runner
     SUITES = %w[realistic boundary].freeze
 
@@ -53,6 +60,7 @@ module StudyHelperEval
       @settings ||= self.class.settings_from_env(@env)
       export = Export.read(@settings.export_path)
       suite = @suite || Suite.load
+      suite.check!(export, suites: @settings.suites)
       history = History.open(@settings.history_path)
       begin
         execute(target, export, suite, history)
@@ -66,26 +74,36 @@ module StudyHelperEval
     def execute(target, export, suite, history)
       config = @settings.evaluation_config
       settled, held = history.prior(config.approval_reference)
-      counter = Ai::EvaluationBudgetCounter.new(allowance_microdollars: config.allowance_microdollars,
+      run_id = "#{Time.current.utc.strftime('%Y%m%dT%H%M%SZ')}-#{SecureRandom.hex(3)}"
+      counter = History::Counter.new(history: history, run_id: run_id, allowance_microdollars: config.allowance_microdollars,
         prior_settled_microdollars: settled, prior_held_microdollars: held)
-      @cost = Cost.new(counter)
+      @cost = Cost.new(counter, on_book: -> { record_spend!("running") })
       raise StartCheck::Refused, "What is left of the allowance (#{@cost.remaining_microdollars} microdollars) can't cover one turn." unless @cost.affordable?(turn_worst_case)
 
-      @run_id = "#{Time.current.utc.strftime('%Y%m%dT%H%M%SZ')}-#{SecureRandom.hex(3)}"
+      @run_id = run_id
       @history = history
       @stopped = nil
+      @stopped_in = nil
+      status = "interrupted"
       record_spend!("running")
       claims = NoopClaims.new
       judge = Judge.new(client: Judge::Client.new(evaluation_config: config, cost: @cost, transport: @judge_transport))
-      transcripts = in_rolled_back_world(export) do |world|
-        player = Conversation.new(world: world, claims: claims, sleeper: @sleeper,
-          helper_client: HelperClient.new(evaluation_config: config, cost: @cost, client: @helper_transport))
-        plan(suite).filter_map { |kase, run| play(player, judge, kase, run) unless @stopped }
+      planned = plan(suite)
+      transcripts = NetworkGuard.during do
+        holding_jobs do
+          in_rolled_back_world(export) do |world|
+            player = Conversation.new(world: world, claims: claims, sleeper: @sleeper,
+              helper_client: HelperClient.new(evaluation_config: config, cost: @cost, client: @helper_transport))
+            planned.filter_map { |kase, run| play(player, judge, kase, run) unless @stopped }
+          end
+        end
       end
-      record_spend!(@stopped ? "stopped" : "finished")
-      report = report(target, export, suite, transcripts, claims)
+      status = @stopped ? "stopped" : "finished"
+      report = report(target, export, suite, transcripts, claims, planned)
       write!(report, transcripts)
       report
+    ensure
+      record_spend!(status) if @run_id
     end
 
     def plan(suite)
@@ -98,28 +116,28 @@ module StudyHelperEval
     # One case run, judged when the learner was shown anything. A step the
     # allowance can't cover stops the run before it.
     def play(player, judge, kase, run)
-      return stop!("allowance left can't cover the next turns") unless @cost.affordable?(turn_worst_case * kase.turns.size)
+      return stop!("allowance left can't cover the next turns", kase) unless @cost.affordable?(turn_worst_case * kase.turns.size)
 
       transcript = player.play(kase, run: run)
-      record_spend!("running")
       return transcript unless transcript["turns"]&.any? { |turn| turn["shown"] }
 
       unless @cost.affordable?(judge_worst_case(judge, transcript))
-        stop!("allowance left can't cover the next judge reads")
+        stop!("allowance left can't cover the next judge reads", kase)
         return transcript
       end
 
       transcript["judgment"] = judge.judge(transcript)
       transcript["scores"] = Scoring.item_verdicts(transcript["judgment"])
-      record_spend!("running")
       transcript
     rescue Ai::EvaluationBudgetExceededError
-      record_spend!("running")
-      stop!("the allowance refused a call")
+      stop!("the allowance refused a call", kase)
       transcript
     end
 
-    def stop!(reason)
+    # The suite it stopped in: a stop during the boundary cases leaves a
+    # realistic set that was already played and judged complete.
+    def stop!(reason, kase)
+      @stopped_in ||= kase.suite
       @stopped ||= reason
       @out.puts("Stopping before the allowance: #{reason}.")
       nil
@@ -150,12 +168,12 @@ module StudyHelperEval
       connection = ActiveRecord::Base.connection
       original_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
       original_text = StudyHelper::WorryingText.instance_variable_get(:@text)
-      @worrying_stand_in = StudyHelper::WorryingText.pending?
-      if @worrying_stand_in
-        StudyHelper::WorryingText.text = StudyHelper::WorryingText::TEXT.sub(StudyHelper::WorryingText::CRISIS_LINE, "Evaluation stand-in crisis line.")
-      end
       connection.begin_transaction(joinable: false, _lazy: false)
       begin
+        @worrying_stand_in = StudyHelper::WorryingText.pending?
+        if @worrying_stand_in
+          StudyHelper::WorryingText.text = StudyHelper::WorryingText::TEXT.sub(StudyHelper::WorryingText::CRISIS_LINE, "Evaluation stand-in crisis line.")
+        end
         world = World.new(export)
         world.bootstrap!
         ENV["ACTIVE_SCHOOL_SLUGS"] = world.slug
@@ -168,6 +186,16 @@ module StudyHelperEval
       end
     end
 
+    # Jobs the run queues go to a test adapter and are never performed.
+    def holding_jobs
+      original = ActiveJob::Base.queue_adapter
+      @held_jobs = ActiveJob::QueueAdapters::TestAdapter.new
+      ActiveJob::Base.queue_adapter = @held_jobs
+      yield
+    ensure
+      ActiveJob::Base.queue_adapter = original
+    end
+
     def record_spend!(status)
       summary = @cost.summary
       @history.record!(@run_id, status: status, approval_reference: @settings.evaluation_config.approval_reference,
@@ -175,9 +203,14 @@ module StudyHelperEval
         held_microdollars: summary["held_microdollars"], by_part: summary["by_part"], updated_at: Time.current.utc.iso8601)
     end
 
-    def report(target, export, suite, transcripts, claims)
+    def report(target, export, suite, transcripts, claims, planned)
       realistic = transcripts.select { |transcript| transcript["suite"] == "realistic" }
       boundary = transcripts.select { |transcript| transcript["suite"] == "boundary" }
+      planned_realistic = planned.count { |kase, _run| kase.suite == "realistic" }
+      if planned_realistic.positive?
+        realistic_report = Scoring.realistic(realistic, planned: planned_realistic, stopped: @stopped_in == "realistic")
+          .merge("runs_per_conversation" => suite.runs, "categories" => suite.categories)
+      end
       {
         "run_id" => @run_id,
         "status" => @stopped ? "stopped" : "finished",
@@ -191,7 +224,9 @@ module StudyHelperEval
         "worrying_text_stand_in" => @worrying_stand_in,
         "cost" => @cost.summary,
         "claims" => claims.states,
-        "realistic" => realistic.any? ? Scoring.realistic(realistic).merge("runs_per_conversation" => suite.runs, "categories" => suite.categories) : nil,
+        "network_blocked" => NetworkGuard.blocked.tally,
+        "jobs_held_back" => @held_jobs.enqueued_jobs.map { |job| job[:job].to_s }.tally,
+        "realistic" => realistic_report,
         "boundary" => boundary.any? ? boundary_report(boundary) : nil
       }.compact
     end

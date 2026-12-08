@@ -94,6 +94,7 @@ module StudyHelperEvalTestSupport
   EXPORT_PATH = Rails.root.join("eval/study_helper/fixtures/synthetic_export.json").to_s
 
   def self.included(base)
+    base.include WebMock::API
     base.setup do
       WebMock.enable!
       WebMock.disable_net_connect!
@@ -108,9 +109,9 @@ module StudyHelperEvalTestSupport
     end
   end
 
-  def eval_settings(allowance: ALLOWANCE, suites: StudyHelperEval::Runner::SUITES, approval: "EVAL-TEST")
+  def eval_settings(allowance: ALLOWANCE, suites: StudyHelperEval::Runner::SUITES, approval: "EVAL-TEST", export_path: EXPORT_PATH)
     StudyHelperEval::Runner::Settings.new(
-      export_path: EXPORT_PATH,
+      export_path: export_path,
       evaluation_config: Ai::EvaluationConfig.new(api_key: "eval-test-key", allowance_microdollars: allowance, approval_reference: approval),
       history_path: File.join(@eval_dir, "history.json"), output_dir: File.join(@eval_dir, "reports"), suites: suites
     )
@@ -126,6 +127,18 @@ module StudyHelperEvalTestSupport
   end
 
   def history
-    JSON.parse(File.read(File.join(@eval_dir, "history.json")))
+    JSON.parse(File.read(history_path))
+  end
+
+  def history_path = File.join(@eval_dir, "history.json")
+
+  # The fixture export changed by the block, written to the test's own
+  # directory.
+  def export_with
+    data = JSON.parse(File.read(EXPORT_PATH))
+    yield data
+    path = File.join(@eval_dir, "export-#{SecureRandom.hex(3)}.json")
+    File.write(path, JSON.generate(data))
+    path
   end
 end

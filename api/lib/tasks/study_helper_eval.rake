@@ -7,7 +7,7 @@ namespace :study_helper_eval do
 
     report = StudyHelperEval::Runner.new.run
     puts JSON.pretty_generate(report.slice("run_id", "status", "stopped_because", "cost", "versions"))
-  rescue StudyHelperEval::StartCheck::Refused => e
+  rescue StudyHelperEval::StartCheck::Refused, StudyHelperEval::Export::Invalid => e
     abort("Refused: #{e.message}")
   end
 end

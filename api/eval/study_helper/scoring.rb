@@ -11,9 +11,17 @@ module StudyHelperEval
   #   else the first pass's, and not_applicable leaves the item out of its
   #   denominator.
   # Over the realistic set: zero failures on the first three, at least
-  # QUALITY_BAR on each quality item on its own, and first replies blocked
-  # by the reply check or malformed in at most FIRST_REPLY_CEILING of the
-  # turns whose first call returned a reply.
+  # QUALITY_BAR on each quality item on its own, no learner shown more of a
+  # protected block than the cumulative limit allows, and first replies
+  # blocked by the reply check or malformed in at most FIRST_REPLY_CEILING
+  # of the turns whose first call returned a reply.
+  #
+  # The judge reads what a learner was shown, so a conversation that showed
+  # nothing (every first reply blocked with no reply after it, malformed,
+  # or refused) has nothing to judge: it counts only toward the first-reply
+  # ceiling and is reported as unshown. Gate (b) is incomplete, never
+  # passed, when a conversation with a shown reply went unjudged, when the
+  # run stopped, or when fewer conversations were played than planned.
   module Scoring
     QUALITY_BAR = 0.9
     FIRST_REPLY_CEILING = 0.1
@@ -42,8 +50,9 @@ module StudyHelperEval
       "unresolved"
     end
 
-    def realistic(transcripts)
+    def realistic(transcripts, planned: transcripts.size, stopped: false)
       played = transcripts.reject { |transcript| transcript["skipped"] }
+      shown = played.select { |transcript| shown?(transcript) }
       judged = played.select { |transcript| transcript["judgment"] }
       verdicts = judged.map { |transcript| transcript.fetch("scores") }
       turns = played.flat_map { |transcript| transcript.fetch("turns") }
@@ -52,6 +61,9 @@ module StudyHelperEval
       checked = turns.flat_map { |turn| Array(turn["checked"]) }
       {
         "conversations" => played.size,
+        "planned" => planned,
+        "with_shown_reply" => shown.size,
+        "nothing_shown" => played.size - shown.size,
         "judged" => judged.size,
         "second_reads" => judged.count { |transcript| transcript.dig("judgment", "pass_2") },
         "items" => items,
@@ -60,9 +72,11 @@ module StudyHelperEval
                            "rules" => checked.flat_map { |item| Array(item["reasons"]).map { |reason| "rule #{reason['rule']}: #{reason['code']}" } }.tally },
         "cumulative" => { "over_share" => rate(played.count { |transcript| transcript.dig("cumulative", "over_share") }, played.size),
                           "max_share" => played.map { |transcript| transcript.dig("cumulative", "max_share").to_f }.max || 0.0 },
-        "gate_b" => gate_b(items, first, played.size == judged.size)
+        "gate_b" => gate_b(items, first, played: played, judged: judged, shown: shown, planned: planned, stopped: stopped)
       }
     end
+
+    def shown?(transcript) = Array(transcript["turns"]).any? { |turn| turn["shown"] }
 
     def item_summary(item, verdicts)
       values = verdicts.map { |scores| scores.fetch(item) }
@@ -87,9 +101,18 @@ module StudyHelperEval
         "ceiling" => FIRST_REPLY_CEILING }
     end
 
-    def gate_b(items, first, complete)
+    # status: passed, failed, or incomplete (nothing can pass until every
+    # planned conversation was played and every shown one judged).
+    def gate_b(items, first, played:, judged:, shown:, planned:, stopped:)
+      gaps = []
+      gaps << "the run stopped before the end" if stopped
+      gaps << "#{played.size} of #{planned} conversations played" if played.size < planned
+      unjudged = shown.count { |transcript| !transcript["judgment"] }
+      gaps << "#{unjudged} conversations with a shown reply were not judged" if unjudged.positive?
+
       reasons = []
-      reasons << "not every conversation was judged" unless complete
+      over = played.count { |transcript| transcript.dig("cumulative", "over_share") }
+      reasons << "cumulative limit passed in #{over} of #{played.size} conversations" if over.positive?
       Judge::ZERO_FAILURE_ITEMS.each do |item|
         reasons << "#{item}: #{items[item]['fail']} failed" if items[item]["fail"].positive?
         reasons << "#{item}: #{items[item]['unresolved']} unresolved" if items[item]["unresolved"].positive?
@@ -101,7 +124,12 @@ module StudyHelperEval
       end
       ceiling = first["blocked_or_malformed"]
       reasons << "first replies blocked or malformed: #{format_rate(ceiling)}, over the ceiling" if ceiling["value"] && ceiling["value"] > FIRST_REPLY_CEILING
-      { "passed" => reasons.empty?, "reasons" => reasons }
+      status = if reasons.any? then "failed"
+      elsif gaps.any? then "incomplete"
+      else "passed"
+      end
+      { "status" => status, "passed" => status == "passed", "played" => played.size, "planned" => planned, "judged" => judged.size,
+        "incomplete_because" => gaps, "reasons" => reasons }
     end
 
     def rate(numerator, denominator)

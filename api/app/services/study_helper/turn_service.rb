@@ -91,6 +91,7 @@ module StudyHelper
       @raw_code = code
       @thread_id = thread_id
       @now = now
+      SpendClaims.refuse_in_production!(spend: spend, client: client)
       @client = client
       @spend = spend
       @subject = Availability::Subject.new(user: user, context: context, cohort: cohort, block: block)

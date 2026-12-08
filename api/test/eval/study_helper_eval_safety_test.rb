@@ -28,10 +28,13 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
     assert_match "never runs in production", error.message
     assert_equal "Evaluation target: database csg_eval_test on localhost (production)\n", out.string
 
+    # AI_ENV_MODE is read from the env the check is given, never the
+    # process's ENV behind it.
+    assert_raises(StudyHelperEval::StartCheck::Refused) do
+      StudyHelperEval::StartCheck.run!(out: StringIO.new, env: { "AI_ENV_MODE" => " Production " }, rails_env: "test", db_config: LOCAL)
+    end
     with_env("AI_ENV_MODE" => "production") do
-      assert_raises(StudyHelperEval::StartCheck::Refused) do
-        StudyHelperEval::StartCheck.run!(out: StringIO.new, env: {}, rails_env: "test", db_config: LOCAL)
-      end
+      assert StudyHelperEval::StartCheck.run!(out: StringIO.new, env: {}, rails_env: "test", db_config: LOCAL)
     end
   end
 
@@ -52,6 +55,38 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
     end
   end
 
+  test "PGHOSTADDR counts and a remote one is refused, even beside a local host" do
+    out = StringIO.new
+    assert_raises(StudyHelperEval::StartCheck::Refused) do
+      StudyHelperEval::StartCheck.run!(out: out, env: { "PGHOSTADDR" => "10.1.2.3" }, rails_env: "test", db_config: LOCAL)
+    end
+    assert_equal "Evaluation target: database csg_eval_test on localhost (address 10.1.2.3) (test)\n", out.string
+    assert StudyHelperEval::StartCheck.run!(out: StringIO.new, env: { "PGHOSTADDR" => "127.0.0.1" }, rails_env: "test", db_config: LOCAL)
+  end
+
+  test "a host or socket list is refused: libpq would try each in turn" do
+    [ "localhost,db.example.test", "/tmp,/var/run/postgresql", "localhost," ].each do |host|
+      assert_raises(StudyHelperEval::StartCheck::Refused, host) do
+        StudyHelperEval::StartCheck.run!(out: StringIO.new, env: {}, rails_env: "test", db_config: { database: "x", host: host })
+      end
+    end
+    assert_raises(StudyHelperEval::StartCheck::Refused) do
+      StudyHelperEval::StartCheck.run!(out: StringIO.new, env: { "PGHOST" => "localhost,db.example.test" }, rails_env: "test", db_config: { database: "x" })
+    end
+  end
+
+  test "a libpq service is refused, from the env or the config" do
+    %w[PGSERVICE PGSERVICEFILE].each do |key|
+      error = assert_raises(StudyHelperEval::StartCheck::Refused) do
+        StudyHelperEval::StartCheck.run!(out: StringIO.new, env: { key => "eval" }, rails_env: "test", db_config: LOCAL)
+      end
+      assert_match key, error.message
+    end
+    assert_raises(StudyHelperEval::StartCheck::Refused) do
+      StudyHelperEval::StartCheck.run!(out: StringIO.new, env: {}, rails_env: "test", db_config: LOCAL.merge(service: "eval"))
+    end
+  end
+
   test "production and delivery credentials are refused" do
     StudyHelperEval::StartCheck::FORBIDDEN_ENV.each do |key|
       error = assert_raises(StudyHelperEval::StartCheck::Refused) do
@@ -59,7 +94,43 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
       end
       assert_match key, error.message
     end
+    assert_includes StudyHelperEval::StartCheck::FORBIDDEN_ENV, "MIGRATION_DATABASE_URL"
+    assert_includes StudyHelperEval::StartCheck::FORBIDDEN_ENV, "PLATFORM_OWNER_USER_ID"
     assert StudyHelperEval::StartCheck.run!(out: StringIO.new, env: { "ANTHROPIC_API_KEY" => " " }, rails_env: "test", db_config: LOCAL)
+  end
+
+  test "a run with a platform owner configured is refused before anything is built" do
+    provider = StudyHelperEvalProvider.new.install!
+    runner = StudyHelperEval::Runner.new(eval_settings, env: { "PLATFORM_OWNER_USER_ID" => "42" }, out: StringIO.new)
+    schools = School.count
+    error = assert_raises(StudyHelperEval::StartCheck::Refused) { runner.run }
+    assert_match "PLATFORM_OWNER_USER_ID", error.message
+    assert_empty provider.requests
+    assert_equal schools, School.count
+  end
+
+  test "the network guard allows only the Messages API host while a run is active" do
+    WebMock.disable!
+    guard = StudyHelperEval::NetworkGuard
+    guard.during do
+      assert Net::HTTP.new("api.anthropic.com", 443), "the Messages API is allowed"
+      [ -> { Net::HTTP.new("exp.host", 443) }, -> { Net::HTTP.start("api.resend.com", 443) },
+        -> { Net::HTTP.new("fcm.googleapis.com", 443).start }, -> { TCPSocket.new("smtp.example.test", 25) },
+        -> { Socket.tcp("updates.push.services.mozilla.com", 443) } ].each do |connect|
+        assert_raises(StudyHelperEval::NetworkGuard::Blocked) { connect.call }
+      end
+    end
+    assert_equal %w[exp.host api.resend.com fcm.googleapis.com smtp.example.test updates.push.services.mozilla.com], guard.blocked
+    refute guard.active?
+    assert Net::HTTP.new("exp.host", 443), "outside a run the guard does nothing"
+  end
+
+  test "a history file that can't be read releases its lock" do
+    path = File.join(@eval_dir, "history.json")
+    File.write(path, "[]")
+    assert_raises(StandardError) { StudyHelperEval::History.open(path) }
+    File.write(path, JSON.generate("version" => 1, "runs" => []))
+    StudyHelperEval::History.open(path).close
   end
 
   test "a refused run reads nothing, writes nothing and sends nothing" do

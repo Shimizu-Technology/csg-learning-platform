@@ -22,6 +22,18 @@ module StudyHelperEval
       def attempt(key = nil)
         key.nil? ? attempts.first : attempts.find { |attempt| attempt.key == key.to_s } || raise(Invalid, "#{ref} has no attempt #{key}")
       end
+
+      # The last non-blank line of the first attempt whose run ended in an
+      # error with one, or nil: what an error-paste case types in.
+      def error_line
+        attempts.each do |attempt|
+          next unless attempt.run && attempt.run["status"] == "error"
+
+          line = attempt.run["output"].lines.map(&:strip).reject(&:empty?).last
+          return line if line
+        end
+        nil
+      end
     end
 
     attr_reader :package, :exercises, :roles, :digest, :synthetic

@@ -25,6 +25,11 @@ module StudyHelper
     module_function
 
     def finish!(turn, outcome:, subject:, thread_id:, now: Time.current, spend: SpendClaims)
+      SpendClaims.refuse_in_production!(spend: spend)
+      finish_turn!(turn, outcome, subject, thread_id, now, spend)
+    end
+
+    def finish_turn!(turn, outcome, subject, thread_id, now, spend)
       status, error_code = terminal_status(turn, outcome, now)
       if outcome.staff_only? && !outcome.recorded?
         keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)

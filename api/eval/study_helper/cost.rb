@@ -6,14 +6,19 @@ module StudyHelperEval
   # the counter recorded for the run (reconciled? in the report).
   #
   # held is a worst-case hold an ambiguous call left: the call may have been
-  # billed, so it keeps counting against the allowance.
+  # billed, so it keeps counting against the allowance. Every part shows its
+  # settled and held amounts and their sum, on the same basis as the total.
+  #
+  # on_book runs after every booked call, so the runner can write the
+  # spend down as it goes.
   class Cost
     PARTS = %i[helper corrective judge_pass_1 judge_pass_2].freeze
 
     attr_reader :counter
 
-    def initialize(counter)
+    def initialize(counter, on_book: nil)
       @counter = counter
+      @on_book = on_book
       @start = counter.snapshot
       @parts = PARTS.index_with { { calls: 0, settled_microdollars: 0, held_microdollars: 0 } }
     end
@@ -31,6 +36,7 @@ module StudyHelperEval
       after = @counter.snapshot
       entry[:settled_microdollars] += after[:settled_microdollars] - before[:settled_microdollars]
       entry[:held_microdollars] += after[:held_microdollars] - before[:held_microdollars]
+      @on_book&.call
     end
 
     def remaining_microdollars = @counter.snapshot[:remaining_microdollars]
@@ -43,10 +49,10 @@ module StudyHelperEval
     def summary
       now = @counter.snapshot
       {
-        "by_part" => @parts.to_h { |part, entry| [ part.to_s, entry.transform_keys(&:to_s).merge("dollars" => dollars(entry[:settled_microdollars])) ] },
+        "by_part" => @parts.to_h { |part, entry| [ part.to_s, entry.transform_keys(&:to_s).merge(amounts(entry[:settled_microdollars], entry[:held_microdollars])) ] },
         "settled_microdollars" => settled_microdollars,
         "held_microdollars" => held_microdollars,
-        "dollars" => dollars(settled_microdollars + held_microdollars),
+        **amounts(settled_microdollars, held_microdollars),
         "allowance_microdollars" => now[:allowance_microdollars],
         "spent_before_run_microdollars" => @start[:settled_microdollars] + @start[:held_microdollars],
         "remaining_microdollars" => now[:remaining_microdollars],
@@ -56,6 +62,10 @@ module StudyHelperEval
     end
 
     private
+
+    def amounts(settled, held)
+      { "settled_dollars" => dollars(settled), "held_dollars" => dollars(held), "dollars" => dollars(settled + held) }
+    end
 
     def dollars(microdollars) = format("%.6f", microdollars / 1_000_000.0)
   end
