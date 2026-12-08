@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { AccessibilityInfo, Keyboard, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
 import { fontScaleLimits, fonts, typography } from '@/constants/csg-theme';
+import { useKeyboardOpen } from '@/hooks/use-keyboard-open';
 import { useOtaUpdates } from '@/hooks/use-ota-updates';
 import * as Updates from 'expo-updates';
 import { themedAlert as Alert } from '@/lib/alerts';
@@ -52,9 +53,6 @@ export function OtaRestartRow() {
 export function OtaUpdateNotice({ bottomOffset, inline = false }: { bottomOffset?: number; inline?: boolean }) {
   const ota = useContext(OtaReady);
   const keyboardOpen = useKeyboardOpen();
-  const styles = useStyles();
-  const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   // The app switcher shows the installed app's name, not the school's product name.
   const restartCopy = Platform.OS === 'ios' ? `Swipe ${platformBrand.productName} away in the app switcher, then reopen it.` : `Close ${platformBrand.productName} from recent apps, then reopen it.`;
   const copy = `Finish any message, upload or submission first. ${restartCopy}`;
@@ -67,30 +65,25 @@ export function OtaUpdateNotice({ bottomOffset, inline = false }: { bottomOffset
 
   // Hidden, not collapsed, while the keyboard is up: the student is typing and every point of the screen is in use.
   if (!ota || !visible) return null;
+  return <NoticeCard copy={copy} onLater={ota.dismiss} bottomOffset={bottomOffset} inline={inline} />;
+}
 
+function NoticeCard({ copy, onLater, bottomOffset, inline }: { copy: string; onLater: () => void; bottomOffset?: number; inline: boolean }) {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const placement = inline ? styles.inline : [styles.overlay, { bottom: bottomOffset ?? insets.bottom + 12, left: insets.left + 12, right: insets.right + 12, maxHeight: Math.round(height * OTA_NOTICE_MAX_HEIGHT_RATIO) }];
   return <View testID="ota-update-overlay" style={placement}>
     <View accessibilityLiveRegion="polite" style={styles.content}>
       <View style={styles.titleRow}>
         <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>Update ready</Text>
-        <Button label="Later" size="sm" variant="quiet" onPress={ota.dismiss} style={styles.later} />
+        <Button label="Later" size="sm" variant="quiet" onPress={onLater} style={styles.later} />
       </View>
       <ScrollView style={styles.copyScroll} bounces={false} showsVerticalScrollIndicator>
         <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.copy}>{copy}</Text>
       </ScrollView>
     </View>
   </View>;
-}
-
-function useKeyboardOpen() {
-  const [open, setOpen] = useState(() => Keyboard.isVisible());
-  useEffect(() => {
-    // iOS "will" events hide the notice before the keyboard animates over it.
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setOpen(true));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setOpen(false));
-    return () => { show.remove(); hide.remove(); };
-  }, []);
-  return open;
 }
 
 const useStyles = makeStyles(({ colors: c, shadow }) => StyleSheet.create({

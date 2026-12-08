@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useTheme } from '@/providers/theme-provider';
-import { useCohort } from '@/providers/cohort-provider';
+import { useCohort, useCohortNoticeClearance } from '@/providers/cohort-provider';
 import { Tabs } from 'expo-router';
 import { Bell, BookOpen, CalendarDays, ClipboardCheck, LifeBuoy, MessagesSquare, UserRound } from 'lucide-react-native';
 import { AppState, StyleSheet, View, type ColorValue } from 'react-native';
@@ -20,6 +20,7 @@ export default function TabsLayout() {
   const insets = useContext(SafeAreaInsetsContext);
   const bottomInset = Math.max(insets?.bottom ?? 16, 10);
   const tabBarHeight = 54 + bottomInset;
+  const cohortNoticeClearance = useCohortNoticeClearance();
   const auth = useCsgAuth();
   const { user } = useSession();
   const { selectedCohort } = useCohort();
@@ -61,7 +62,7 @@ export default function TabsLayout() {
     </View>
   );
 
-  // The update notice floats over the tab roots, just above the tab bar: no tab root pins controls there.
+  // The update notice floats over the tab roots, just above the tab bar (and any cohort notice): no tab root pins controls there.
   return (
     <View style={styles.root}>
     <Tabs
@@ -91,7 +92,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="updates" options={{ href: user?.role === 'student' && selectedCohort?.features?.announcements === false ? null : undefined, title: 'Updates', tabBarAccessibilityLabel: updatesAccessibilityLabel, tabBarIcon: ({ color, focused }) => renderTabIcon(Bell, color, focused), tabBarBadge: updatesBadge, tabBarBadgeStyle: badgeStyle }} />
       <Tabs.Screen name="profile" options={{ title: 'You', tabBarIcon: ({ color, focused }) => renderTabIcon(UserRound, color, focused) }} />
     </Tabs>
-    <OtaUpdateNotice bottomOffset={tabBarHeight + 8} />
+    <OtaUpdateNotice bottomOffset={Math.max(tabBarHeight, cohortNoticeClearance) + 8} />
     </View>
   );
 }

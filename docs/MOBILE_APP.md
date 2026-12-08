@@ -164,8 +164,10 @@ cannot handle every boundary-caught render failure. See the
 Downloads, including rollback-to-embedded directives, are staged for the next
 **cold start**. A nonmodal **Update ready** overlay offers **Later**, asks the
 learner to finish any message/upload/submission, then says: **Swipe CSG Learn
-away in the app switcher, then reopen it.** The overlay uses the safe inset
-without adding top padding to screens. Backgrounding alone is not a cold start.
+away in the app switcher, then reopen it.** The overlay floats above the tab
+bar on the tab roots (and inline on the error fallback); it never takes layout
+space and never appears on screens with a composer or form. It hides while the
+keyboard is open and comes back when it closes. Backgrounding alone is not a cold start.
 There is deliberately no
 programmatic reload or restart button: drafts, voice recording, uploads, and
 pending submissions stay mounted. Existing user-scoped composer/submission
