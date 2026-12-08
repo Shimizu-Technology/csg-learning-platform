@@ -339,6 +339,38 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
     assert_equal [ [ "review_required", "reapproval_required" ] ], deliveries(edited).map { |row| row.values_at(:state, :reason_code) }
   end
 
+  test "an admin whose deletion completed cannot confirm or reconfirm while their membership stays active" do
+    learner("Ada")
+    # A one-off held for a current admin: its confirming admin was revoked.
+    former = person("Fern-Former", @school, :admin)
+    travel_to(NOW) { queue(draft(signer_role_key: "school", subject: "Held notice"), as: former) }
+    held = one_off(subject: "Held notice")
+    SchoolDirectory.new(admin_context(@backup)).revoke(former.id)
+    assert_equal "review_required", held.reload.state
+    fresh = draft(signer_role_key: "school", subject: "After completion")
+    digest = travel_to(NOW) { preview(@admin, fresh).fetch("preview_digest") }
+
+    complete_deletion(@admin)
+    assert SchoolMembership.find_by!(school: @school, user: @admin).active?
+    travel_to(NOW + 5.minutes) do
+      confirm(@admin, fresh, SecureRandom.uuid, digest)
+      assert_equal [ 403, "forbidden" ], [ response.status, payload["code"] ], "A new one-off is refused"
+      reconfirm(@admin, held.id, "school")
+      assert_equal [ 403, "forbidden" ], [ response.status, payload["code"] ], "Confirming held mail again is refused"
+    end
+    assert_equal [ held.id ], CohortEmails::AdHocIntent.occurrences(CohortEmailOccurrence.where(school: @school)).ids
+    assert_equal [ "review_required", former.id ], held.reload.values_at(:state, :created_by_id)
+    assert_equal %w[review_required], deliveries(held).map(&:state).uniq
+    assert CohortEmailAttentionItem.open.exists?(occurrence_id: held.id, reason_code: "signer_needs_reassignment")
+    assert_empty attributed_to(@admin)
+    dispatch(TICK, [], transport: refusing_transport)
+
+    # A current admin still confirms the held mail.
+    travel_to(NOW + 10.minutes) { reconfirm(@backup, held.id, "school") }
+    assert_response :ok
+    assert_equal [ "active", @backup.id ], held.reload.values_at(:state, :created_by_id)
+  end
+
   test "with cohort email off everywhere the composer is refused and nothing is written or sent" do
     learner("Ada")
     travel_to(NOW) { queue(draft) }
@@ -475,6 +507,7 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
           assert_equal 201, status, label
           assert_equal "review_required", occurrence.state, label
           assert_equal [ [ "review_required", "signer_needs_reassignment" ] ], deliveries(occurrence).map { |row| row.values_at(:state, :reason_code) }.uniq, label
+          assert_empty attributed_to(confirmer), "#{label}: completion cleared the confirming admin" if name == :deletion
         when [ :pause, :change_first ], [ :pause, :confirmation_first ]
           assert_equal 201, status, label
           assert CohortEmailDispatchControl.find_by!(cohort: @cohort).paused_at, label
@@ -491,6 +524,66 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
           assert_equal 1, sent.size, "#{label}: sends once after resuming"
         end
       end
+    end
+  end
+
+  # A held one-off confirmed again by an admin whose deletion completes at the
+  # same moment, in both orders, with the test holding the configuration as
+  # the barrier. The admin's id is never left on a cohort email row, and no
+  # deadlock or lock timeout occurs.
+  def test_deleted_admin_reconfirmation_races_completion_in_both_orders
+    learner("Ada")
+    %i[completion_first reconfirmation_first].each do |order|
+      reset_race_fixture
+      former = person("Fern-#{order}", @school, :admin)
+      travel_to(NOW) { queue(draft(signer_role_key: "school", subject: "Held #{order}"), as: former) }
+      held = one_off(subject: "Held #{order}")
+      SchoolDirectory.new(admin_context(@backup)).revoke(former.id)
+      assert_equal "review_required", held.reload.state, order
+      confirmer = person("Cory-#{order}", @school, :admin)
+      request = DataDeletionRequest.create!(user: confirmer).tap { |row| row.update!(status: :processing) }
+      completing = -> { complete_deletion(confirmer, request:) }
+
+      status, = as(confirmer) do |headers|
+        reconfirming = -> { travel_to(NOW + 5.minutes) { reconfirm_in_session(held.id, "school", headers) } }
+        if order == :completion_first
+          worker = nil
+          race_transaction do
+            completing.call
+            worker = in_thread { reconfirming.call }
+            wait_until_blocked_or_done(worker)
+            assert worker.alive?, "#{order}: the reconfirmation waits for completion"
+          end
+          Timeout.timeout(20) { worker.value }
+        else
+          reconfirmed = writer = nil
+          race_transaction do
+            # The barrier: the reconfirmation holds L1-L7, the admin's users row
+            # among them, and waits at the configuration.
+            CohortEmailConfiguration.lock("FOR UPDATE").find_by!(cohort: @cohort)
+            reconfirmed = in_thread { reconfirming.call }
+            wait_until_blocked_or_done(reconfirmed)
+            writer = in_thread { race_transaction { completing.call } }
+            wait_until_blocked_or_done(writer)
+            assert writer.alive?, "#{order}: completion waits for the reconfirmation"
+          end
+          Timeout.timeout(20) { writer.value }
+          Timeout.timeout(20) { reconfirmed.value }
+        end
+      end
+
+      assert DataDeletionRequest.find(request.id).status_completed?, order
+      if order == :completion_first
+        assert_equal 403, status, "#{order}: refused under the users row lock"
+        assert_equal [ "review_required", former.id ], held.reload.values_at(:state, :created_by_id), order
+      else
+        assert_equal 200, status, order
+        assert_equal [ "review_required", nil ], held.reload.values_at(:state, :created_by_id), "#{order}: completion withdrew it"
+      end
+      assert_equal [ [ "review_required", "signer_needs_reassignment" ] ], deliveries(held).map { |row| row.values_at(:state, :reason_code) }.uniq, order
+      assert CohortEmailAttentionItem.open.exists?(occurrence_id: held.id, reason_code: "signer_needs_reassignment"), order
+      assert_empty attributed_to(confirmer), "#{order}: no cohort email row names the deleted admin"
+      dispatch(TICK, [], transport: refusing_transport)
     end
   end
 
@@ -615,6 +708,29 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
     session.post path, headers:, as: :json, params: body.merge(client_request_id: request_id,
       activation_version: SchoolSetting.find_by!(school_id: @school.id).cohort_email_activation_version, preview_digest: digest)
     [ session.response.status, session.response.parsed_body ]
+  end
+
+  def reconfirm_in_session(id, signer_role_key, headers)
+    session = open_session
+    session.post path("/#{id}/confirm"), headers:, as: :json, params: { signer_role_key:,
+      activation_version: SchoolSetting.find_by!(school_id: @school.id).cohort_email_activation_version }
+    [ session.response.status, session.response.parsed_body ]
+  end
+
+  def complete_deletion(user, request: nil)
+    request ||= DataDeletionRequest.create!(user:).tap { |row| row.update!(status: :processing) }
+    DataDeletionRequest.find(request.id).update!(status: :completed, resolved_by: @instructor, resolved_at: Time.current,
+      retention_note: "Synthetic deletion")
+  end
+
+  # Cohort email rows that still name the person as an actor or signer.
+  def attributed_to(user)
+    {
+      confirmed: CohortEmailOccurrence.where(created_by_id: user.id).ids,
+      signed: CohortEmailOccurrence.where("message_snapshot -> 'signer_inputs' @> CAST(? AS jsonb)", [ { staff_user_id: user.id } ].to_json).ids,
+      resolved: CohortEmailAttentionItem.where(resolved_by_id: user.id).ids,
+      paused: CohortEmailDispatchControl.where(paused_by_id: user.id).ids
+    }.reject { |_, ids| ids.empty? }
   end
 
   def one_off(subject: nil)
