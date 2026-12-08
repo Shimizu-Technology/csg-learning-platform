@@ -30,7 +30,7 @@ Each time your child sends the helper a message, Hafa Class sends Anthropic:
 - Where your child is on the exercise and which hint step they're on, with a random reference in place of their name or account.
 <!-- whats-sent:end -->
 
-That's all. We don't send their email, account details, grades, submissions or anything from other learners. Before anything goes out, the app takes out things like passwords, email addresses, web links and names where it spots them. It can miss things, so we ask learners not to type personal details.
+That's all. We don't send their email, account details, grades, submissions or anything from other learners. Before anything goes out, the app takes out passwords, email addresses, web links, and your child's own name and username, where it spots them. It can miss things, so we ask learners not to type personal details.
 
 **Who can read the conversations**
 

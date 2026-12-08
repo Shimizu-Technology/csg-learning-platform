@@ -31,8 +31,9 @@ module StudyHelper
 
     SENT_AFTER = "The helper's own instructions, which are the same for every learner, go with them. Nothing else " \
       "about the learner is sent: no email, account ID, grade, submission, feedback, staff note or other learner's " \
-      "work. Before sending, a screen takes out passwords and keys, email addresses, web links, IDs, usernames and " \
-      "names where it spots them. It can miss things, so learners shouldn't include personal details.".freeze
+      "work. Before sending, a screen takes out passwords and keys, email addresses, web links, and the learner's " \
+      "own account ID, username and full name, where it spots them. It can miss things, so learners shouldn't " \
+      "include personal details.".freeze
 
     WHO_READS = "Who can read the conversations: the learner, the staff assigned to the learner's class, and the " \
       "school's admins. A parent or guardian of a learner aged 13 to 17 can ask to read their child's " \

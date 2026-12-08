@@ -10,26 +10,30 @@ class StudyHelper::WhatsSentTest < ActiveSupport::TestCase
   CONTENT_RETENTION = "up to #{StudyHelperMessage::CONTENT_RETENTION.inspect}".freeze
   METADATA_RETENTION = "up to #{StudyHelperThread::METADATA_RETENTION.inspect}".freeze
 
-  test "the payload builder sends exactly the listed sections, with only the listed attributes" do
+  # A tag token: exactly a lowercase tag name, then attributes as
+  # name="value" pairs. Anything else between < and > fails.
+  TOKEN = /\A<(\/)?([a-z_]+)((?: [a-z_]+="[^"<>]*")*)>\z/
+
+  test "the payload builder sends exactly the listed sections, with exactly the listed attributes" do
     assert_equal StudyHelper::Payload::TAGS.sort, StudyHelper::WhatsSent.payload_tags.sort,
       "every section the payload escapes belongs to one item"
     assert_equal StudyHelper::WhatsSent.payload_tags.uniq, StudyHelper::WhatsSent.payload_tags, "no section belongs to two items"
 
-    request = full_request
-    assert_equal StudyHelper::Payload::SYSTEM, request[:system], "the rules are the same for every learner"
-    assert_equal [ "user" ], request[:messages].map { |message| message[:role] }
-    content = request[:messages].sole[:content]
+    whole = full_request
+    trimmed = full_request(output: long_output)
+    assert_includes content(trimmed), 'trimmed="start"', "the second request trims its run output"
 
-    sections = Hash.new { |hash, tag| hash[tag] = [] }
-    content.scan(/<([a-z_]+)((?:\s+[a-z_]+="[^"]*")*)\s*>/) do |tag, attributes|
-      sections[tag] |= attributes.scan(/([a-z_]+)="/).flatten
-    end
-    assert_equal StudyHelper::WhatsSent.payload_tags.sort, sections.keys.sort, "the full request has every section and no other"
     declared = ITEMS.map(&:payload).reduce(:merge)
-    sections.each do |tag, attributes|
-      assert_empty attributes - declared.fetch(tag), "<#{tag}> sends an attribute no item lists"
+    emitted = Hash.new { |hash, tag| hash[tag] = [] }
+    [ whole, trimmed ].each do |request|
+      assert_equal StudyHelper::Payload::SYSTEM, request[:system], "the rules are the same for every learner"
+      assert_equal [ "user" ], request[:messages].map { |message| message[:role] }
+      sections(content(request), declared).each { |tag, attributes| emitted[tag] |= attributes }
     end
-    assert_equal content.scan(/<\/?([a-z_]+)/).flatten.uniq.sort, sections.keys.sort, "no tag outside the listed sections"
+    assert_equal declared.keys.sort, emitted.keys.sort, "the requests have every listed section and no other"
+    declared.each do |tag, attributes|
+      assert_equal attributes.sort, emitted[tag].sort, "<#{tag}> sends exactly the attributes its item lists"
+    end
   end
 
   test "the disclosure lists exactly the items, in order, and is unchanged" do
@@ -80,17 +84,53 @@ class StudyHelper::WhatsSentTest < ActiveSupport::TestCase
 
   private
 
+  # Every tag in the content, read strictly: each "<" starts a token that is
+  # exactly a listed open or close tag, attributes only on open tags, and the
+  # tags nest. Returns each tag's attribute names.
+  def sections(content, declared)
+    tokens = content.scan(/<[^>]*>/)
+    assert_equal content.count("<"), tokens.size, "every < starts a whole tag"
+    found = Hash.new { |hash, tag| hash[tag] = [] }
+    open = []
+    tokens.each do |token|
+      match = TOKEN.match(token)
+      assert match, "#{token} isn't a well-formed tag"
+      closing, tag, attributes = match.captures
+      assert declared.key?(tag), "<#{tag}> isn't a listed section"
+      if closing
+        assert_empty attributes, "#{token} closes with attributes"
+        assert_equal tag, open.pop, "#{token} closes the open tag"
+      else
+        open << tag
+        names = attributes.scan(/ ([a-z_]+)="/).flatten
+        assert_equal names.uniq, names, "#{token} repeats an attribute"
+        found[tag] |= names
+      end
+    end
+    assert_empty open, "every tag closes"
+    found
+  end
+
+  def content(request) = request[:messages].sole[:content]
+
+  # A run output too long for the helper's input ceiling, so its start is
+  # trimmed.
+  def long_output
+    (1..4_000).map { |line| "line #{line} of the run output, value #{line * 7}" }.join("\n") + "\nNameError: name 'total' is not defined"
+  end
+
   # A turn with every section: lessons with goals, Stuck? boxes, history,
-  # and code with a run. Its texts hold no tags of their own.
-  def full_request
+  # and code in two files with a run. Its texts hold no tags of their own.
+  def full_request(output: "NameError: name 'total' is not defined")
     authored = {
       title: "Sum a list", visible_text: "Add up the items into total.", protected_text: [ "Stuck? Start total at zero." ],
       solution: "total = sum(items)", lesson_title: "Loops", lesson_goals: [ "Use a for loop" ], course_name: "Synthetic Python Lab",
-      course_lessons: [ { "title" => "Loops", "goals" => [ "Use a for loop" ] } ]
+      course_lessons: [ { "title" => "Loops", "goals" => [ "Use a for loop" ] }, { "title" => "Lists", "goals" => [ "Index a list" ] } ]
     }
     card = {
-      "source" => "handoff", "files" => [ { "path" => "main.py", "content" => "print(total)" } ],
-      "run" => { "at" => "2026-12-07T10:00:00Z", "status" => "error", "output" => "NameError: name 'total' is not defined" }
+      "source" => "handoff",
+      "files" => [ { "path" => "main.py", "content" => "print(total)" }, { "path" => "helpers.py", "content" => "items = []" } ],
+      "run" => { "at" => "2026-12-07T10:00:00Z", "status" => "error", "output" => output }
     }
     built = StudyHelper::Payload.build(
       authored: authored, learner_state: "in_progress", reference: "ref-1", message: "Why does it fail?",

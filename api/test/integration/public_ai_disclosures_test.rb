@@ -208,17 +208,6 @@ class PublicAiDisclosuresTest < ActionDispatch::IntegrationTest
     assert_equal policy[:within].to_i.to_s, response.headers["Retry-After"]
   end
 
-  private
-
-  def as_user(user, school:, &block)
-    original = ClerkAuth.method(:verify)
-    ClerkAuth.define_singleton_method(:verify) { |_token| { "sub" => user.clerk_id, "email" => user.email, "iss" => "https://test.clerk.invalid" } }
-    @headers = { "Authorization" => "Bearer test_token", "X-School-Slug" => school.slug }
-    block.call
-  ensure
-    ClerkAuth.define_singleton_method(:verify, original)
-  end
-
   test "the study helper's draft entry can't be approved, so /privacy shows nothing for it" do
     approval = AiFeatureApproval.new(
       school: @csg, feature_key: "study_helper", status: "active", approval_reference: "SH-DRAFT",
@@ -237,5 +226,16 @@ class PublicAiDisclosuresTest < ActionDispatch::IntegrationTest
     assert approval.save, approval.errors.full_messages.inspect
     get "/api/v1/public/ai_disclosures", headers: { "Origin" => "https://learn.codeschoolofguam.com" }
     assert_equal [ [ "study_helper", filled ] ], response.parsed_body.fetch("disclosures").map { |entry| entry.values_at("feature_key", "disclosure_summary") }
+  end
+
+  private
+
+  def as_user(user, school:, &block)
+    original = ClerkAuth.method(:verify)
+    ClerkAuth.define_singleton_method(:verify) { |_token| { "sub" => user.clerk_id, "email" => user.email, "iss" => "https://test.clerk.invalid" } }
+    @headers = { "Authorization" => "Bearer test_token", "X-School-Slug" => school.slug }
+    block.call
+  ensure
+    ClerkAuth.define_singleton_method(:verify, original)
   end
 end
