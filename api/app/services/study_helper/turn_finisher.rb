@@ -11,7 +11,11 @@ module StudyHelper
   #    flagged, with the student's message once beside them. A committed
   #    turn already wrote them with its reply. Turns without a model reply
   #    store no messages.
-  # 3. Release every claim of the turn's envelope still reserved. Outside any
+  # 3. Release the turn's daily hold unless its commit used it, so a turn
+  #    that showed no reply uses no message. A failed release is logged; the
+  #    hold expires shortly after the turn's deadline, and the learner's next
+  #    send releases it at once.
+  # 4. Release every claim of the turn's envelope still reserved. Outside any
   #    transaction, because it locks the school's ledger row. A failed release
   #    never replaces the turn's answer (a committed reply stays the answer)
   #    or an error from the parts above: it is logged with ids only, and the
@@ -27,7 +31,15 @@ module StudyHelper
         end_turn!(turn, status, error_code, now)
       end
     ensure
+      release_hold(turn)
       release_claims(turn)
+    end
+
+    def release_hold(turn)
+      token = StudyHelperTurn.where(id: turn.id).pick(:quota_hold_token)
+      Ai::Throttles.release_quota!(hold_token: token) if token
+    rescue StandardError => e
+      Rails.logger.warn("study_helper.release_hold_failed turn_id=#{turn.id} error=#{e.class.name}")
     end
 
     def release_claims(turn)

@@ -452,6 +452,9 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
   end
 
   def send_turn(message, as: @learner, thread_id: nil, code: nil)
+    # These tests send more than 6 messages a minute; the burst limits have
+    # their own tests (StudyHelperLimitsTest).
+    AiThrottleBucket.where(school_id: @school.id, scope_type: "actor_minute").delete_all
     params = { cohort_id: @cohort.id, content_block_id: @block.id, client_request_id: SecureRandom.uuid, message: message, thread_id: thread_id, code: code }
     as_user(as) { post "/api/v1/study_helper/turns", params: params.compact, headers: @headers, as: :json }
     assert_response :success

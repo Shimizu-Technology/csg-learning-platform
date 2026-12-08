@@ -8533,7 +8533,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message to the hint helper
-         * @description Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served. One message per learner is in progress at a time: a resent client_request_id returns the same turn (in_progress while it runs, then its outcome) and never starts a second one, and a different message sent meanwhile ends as another_in_flight.
+         * @description Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served. One message per learner is in progress at a time: a resent client_request_id returns the same turn (in_progress while it runs, then its outcome) and never starts a second one, and a different message sent meanwhile ends as another_in_flight. A turn uses one of the learner's daily messages only when its reply or the fallback is saved; busy, budget and provider failures don't use one. Over the per-minute limits (6 per learner, 30 per school) a turn ends burst_limited, at the daily limit limit_reached, and at the school's monthly cap budget_stop, each before any provider call.
          */
         post: {
             parameters: {
@@ -18598,6 +18598,38 @@ export interface components {
             thread: components["schemas"]["StudyHelperThread"] | null;
             /** @description The learner's other conversations on this exercise, newest first. thread is the latest. */
             earlier_threads: components["schemas"]["StudyHelperThreadSummary"][];
+            limits: components["schemas"]["StudyHelperLimits"];
+        };
+        /** @description The learner's hint messages today and any limit reached, with the support line to show beside it. It never carries amounts: a learner never sees money. */
+        StudyHelperLimits: {
+            /**
+             * @description open: the learner may send. daily_limit: today's messages are used; they come back at resets_at. budget_stop: the school's monthly cap is reached; the helper is back on resumes_on. The message box stays usable in every state.
+             * @enum {string}
+             */
+            state: "open" | "daily_limit" | "budget_stop";
+            /** @description Today's messages at the cohort's effective limit: 30, or a test cohort's lower limit. */
+            daily_limit: number;
+            /** @description Messages left today. The panel shows the count when 5 or fewer are left. */
+            remaining_today: number;
+            /**
+             * Format: date-time
+             * @description The next midnight in the school's time zone, when today's messages reset.
+             */
+            resets_at: string;
+            /** @description For budget_stop: the first day of the school's next month, when the helper is back. Otherwise null. */
+            resumes_on: string | null;
+            /** @description The support line for the learner's enrollment. */
+            support: {
+                /**
+                 * @description available: ask the instructor. ended: instructor support ended on ended_on, with no promise of a reply. unavailable: instructor help isn't available for this course right now.
+                 * @enum {string}
+                 */
+                mode: "available" | "ended" | "unavailable";
+                /** @description For available: who to ask, by the lesson page's instructor rule. Null means your instructor. */
+                instructor_first_name: string | null;
+                /** @description For ended: the day instructor support ended, in the school's time zone. Otherwise null. */
+                ended_on: string | null;
+            };
         };
         StudyHelperDisclosureAckRequest: {
             version: string;
@@ -18693,7 +18725,7 @@ export interface components {
             turn: {
                 client_request_id: string;
                 /**
-                 * @description completed: the reply is in thread. Any other status shows no reply and doesn't count.
+                 * @description completed: the reply is in thread and used one of today's messages. Any other status shows no reply and doesn't count. limits says when a limit_reached or budget_stop turn's helper is back.
                  * @enum {string}
                  */
                 status: "received" | "in_progress" | "completed" | "worrying" | "screen_blocked" | "too_long" | "burst_limited" | "another_in_flight" | "limit_reached" | "busy" | "budget_stop" | "unavailable" | "provider_failed" | "interrupted" | "discarded_late";
@@ -18708,6 +18740,7 @@ export interface components {
             /** @description For screen_blocked: what the screen found, named without quoting it. */
             screen_found: string[];
             thread: components["schemas"]["StudyHelperThread"] | null;
+            limits: components["schemas"]["StudyHelperLimits"];
         };
         StudyHelperTurnRefusal: {
             error: string;

@@ -48,7 +48,7 @@ module Api
           )
           return render_refusal(result.error, result.http_status) if result.error
 
-          render json: turn_json(result.turn, result.screen_found, result.observed_at)
+          render json: turn_json(result.turn, result.screen_found, result.observed_at, cohort)
         end
 
         # GET /api/v1/study_helper/turns/:client_request_id
@@ -63,7 +63,7 @@ module Api
           turn = turn&.settled_for_read(now)
           return render_refusal("turn_not_found", :not_found) unless turn
 
-          render json: turn_json(turn, ::StudyHelper::TurnService.screen_found(turn), now)
+          render json: turn_json(turn, ::StudyHelper::TurnService.screen_found(turn), now, turn.cohort)
         end
 
         private
@@ -74,8 +74,9 @@ module Api
 
         # deadline_at is the server's deadline for the turn; deadline_ms is the
         # time left until it when the turn was read, which a client measures
-        # on its own clock.
-        def turn_json(turn, screen_found, now)
+        # on its own clock. limits are read after the turn ended, so a reply
+        # that used the day's last message already reports the daily limit.
+        def turn_json(turn, screen_found, now, cohort)
           thread = turn.status == "completed" ? ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id) : nil
           {
             turn: {
@@ -83,7 +84,8 @@ module Api
               deadline_at: turn.deadline_at.iso8601(3), deadline_ms: [ ((turn.deadline_at - now) * 1000).ceil, 0 ].max
             },
             screen_found: screen_found,
-            thread: thread_json(thread)
+            thread: thread_json(thread),
+            limits: limits_json(cohort, turn_status: turn.learner_status(now))
           }
         end
       end

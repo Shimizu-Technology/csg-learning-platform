@@ -22,6 +22,10 @@ module StudyHelper
     # Another protected block's solution or Stuck? boxes changed after the
     # reply was checked against them.
     PROTECTION_CHANGED = "protection_changed".freeze
+    # The turn's daily hold couldn't be committed (it was released, or the
+    # turn never took one), so the reply isn't saved: a reply never lands
+    # uncounted.
+    QUOTA_NOT_HELD = "quota_not_held".freeze
 
     module_function
 
@@ -49,6 +53,10 @@ module StudyHelper
     # reply was checked against (ProtectedText); when it no longer matches,
     # the reply is refused like one whose own block changed. Nil for the
     # fallback, which is server text.
+    #
+    # The turn's daily hold is committed last, in the same transaction (lock
+    # order: counter, then the quota bucket and hold), so the reply and the
+    # message it uses land together, once per turn whichever kind it is.
     def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, ladder:, example_used: false,
                 code_card: nil, answer_request: false, kind: "reply", kept: [], shown_lines: {}, other_protection: nil)
       result = nil
@@ -129,6 +137,10 @@ module StudyHelper
         flag!(thread, "reached_step_4", turn: locked, message: reply_message, now: now) if step == Ladder::HAND_OFF
         if newly_visible && new_threads_today(thread, school, now) >= MANY_NEW_THREADS
           flag!(thread, "many_new_threads", turn: locked, message: reply_message, now: now)
+        end
+        unless Ai::Throttles.commit_quota!(hold_token: locked.quota_hold_token, now: now).ok?
+          result = Committed.new(status: :unavailable, reason: QUOTA_NOT_HELD)
+          raise ActiveRecord::Rollback
         end
         locked.update!(status: "completed", thread_id: thread.id, error_code: nil, completed_at: now)
         result = Committed.new(status: :completed, reason: nil)

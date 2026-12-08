@@ -12,6 +12,14 @@ module StudyHelper
     DAILY_LIMIT = 30
     ACTOR_MINUTE_LIMIT = 6
     SCHOOL_MINUTE_LIMIT = 30
+    # The panel shows the count once this many messages or fewer are left.
+    FEW_LEFT = 5
+    # A daily hold outlives its turn's deadline by this much, so only a turn
+    # that crashed leaves one behind, and the learner's next send releases it.
+    HOLD_GRACE = 30.seconds
+
+    # The learner's day at the effective limit, read without taking a hold.
+    Daily = Data.define(:limit, :remaining, :resets_at)
 
     module_function
 
@@ -52,6 +60,37 @@ module StudyHelper
         now: now
       )
       result.reset_at ? result.with(reset_at: reset_at) : result
+    end
+
+    # What is left of today's messages: the effective limit less every
+    # committed message and every hold still live. A hold past its expiry is
+    # a crashed turn's and no longer counts.
+    def daily_status(school:, user:, cohort:, now: Time.current)
+      limit = daily_limit_for(cohort)
+      bucket = AiThrottleBucket.find_by(
+        school_id: school.id, feature_key: FEATURE_KEY, scope_type: DAILY_SCOPE_TYPE,
+        scope_key: user.id.to_s, window_key: day_window(school: school, now: now)
+      )
+      used = bucket ? bucket.committed_count + AiThrottleHold.where(bucket_id: bucket.id, status: "held").where("expires_at > ?", now).count : 0
+      Daily.new(limit: limit, remaining: [ limit - used, 0 ].max, resets_at: resets_at(school: school, now: now))
+    end
+
+    # Whether the school's month has no room left for a turn's envelope, read
+    # without reserving. The reservation itself is the check that counts.
+    def budget_reached?(school:, now: Time.current)
+      budget = AiFeatureBudget.for_school_feature(school.id, FEATURE_KEY).first
+      return false unless budget
+
+      ledger = AiSpendLedger.find_by(school_id: school.id, feature_key: FEATURE_KEY, billing_month: Ai::SpendLedger.billing_month_for(school, at: now))
+      spent = ledger ? ledger.settled_microdollars + ledger.held_microdollars : 0
+      spent + (2 * TurnEnvelope.allocation_microdollars) > budget.monthly_limit_microdollars
+    rescue Ai::PricingUnavailableError
+      false
+    end
+
+    # The first day of the school's next month, when a stopped budget opens.
+    def budget_resumes_on(school:, now: Time.current)
+      Ai::SpendLedger.next_billing_month_reset_at(school, at: now).to_date
     end
 
     # Counts the learner and school minute buckets together; either refusal
