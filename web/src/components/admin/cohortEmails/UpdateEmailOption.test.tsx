@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { act, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { components } from '../../../types/api.generated'
+import type { Announcement, CohortSummary } from '../../../types/api'
+
+const mocks = vi.hoisted(() => ({
+  user: { is_admin: true, is_staff: true } as { is_admin: boolean; is_staff: boolean },
+  options: vi.fn(), preview: vi.fn(), create: vi.fn(), update: vi.fn(), confirm: vi.fn(async () => true),
+}))
+vi.mock('../../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: mocks.user }) }))
+vi.mock('../../../lib/api', () => ({
+  api: { getCohortUpdateEmail: mocks.options, previewCohortUpdateEmail: mocks.preview, createAnnouncement: mocks.create, updateAnnouncement: mocks.update },
+}))
+vi.mock('../../../contexts/ConfirmContext', () => ({ useConfirm: () => mocks.confirm }))
+vi.mock('../../shared/LazyMarkdownEditor', () => ({ LazyMarkdownEditor: () => null }))
+import { UpdateEmailOption, type UpdateEmailChoice } from './UpdateEmailOption'
+import { EMPTY_UPDATE_FORM, UpdateComposer, type UpdateForm } from '../../../pages/shared/UpdateComposer'
+
+;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+type Status = components['schemas']['CohortUpdateEmailStatus']
+const signers = [
+  { role_key: 'school', label: 'School', name: 'Harbor Demo School', title: null },
+  { role_key: 'program_lead', label: 'Program lead', name: 'Avery Demo', title: 'Program director' },
+]
+const options: components['schemas']['CohortUpdateEmailOptions'] = {
+  activation_version: 3, archived: false, signers, audience: { students: 12 },
+  send_window: { weekdays: ['monday', 'tuesday'], start_minute: 540, end_minute: 720 }, validity_days: 7,
+}
+const preview: components['schemas']['CohortUpdateEmailPreview'] = {
+  preview: {
+    subject: 'Room change', body: 'Class meets in room 4.', signature: { name: 'Avery Demo', title: 'Program director' },
+    footer: '<p>This is essential class information.</p>', category: 'required_logistics', signer: signers[0],
+  },
+  audience: { students: 12 }, send_window: options.send_window, activation_version: 3, preview_digest: 'digest-1',
+}
+const status = (fields: Partial<Status>): Status => ({
+  state: 'confirmed', consent: true, category: 'required_logistics', signer_role_key: 'school', confirmed_by: 'Avery Demo',
+  confirmed_at: '2027-03-15T08:30:00Z', cleared_reason: null, counts: null, ...fields,
+})
+
+let host: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+let choice: UpdateEmailChoice
+const onChange = (next: UpdateEmailChoice) => { choice = next }
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  mocks.user.is_admin = true
+  mocks.options.mockResolvedValue({ data: options })
+  mocks.preview.mockResolvedValue({ data: preview })
+  choice = { request: undefined, problem: 'unset' }
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.clearAllMocks()
+})
+
+const render = (props: Partial<Parameters<typeof UpdateEmailOption>[0]> = {}) => act(async () => root.render(
+  <UpdateEmailOption cohortId={9} title="Room change" body="Class meets in room 4." posted={false} scheduling={false}
+    disabled={false} onChange={onChange} {...props} />,
+))
+const checkbox = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+const button = (label: string) => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === label)
+
+it('renders nothing for instructors and asks nothing of the server', async () => {
+  mocks.user.is_admin = false
+  await render()
+  expect(host.innerHTML).toBe('')
+  expect(mocks.options).not.toHaveBeenCalled()
+  expect(choice).toEqual({ request: undefined, problem: '' })
+})
+
+it('renders nothing when the school has cohort email off', async () => {
+  mocks.options.mockResolvedValue({ data: null, error: 'Cohort email is off or unavailable', errorCode: 'cohort_email_unavailable', status: 403 })
+  await render()
+  expect(host.innerHTML).toBe('')
+  expect(choice).toEqual({ request: undefined, problem: '' })
+})
+
+it('starts unchecked, needs a confirmed preview, and asks again after the words change', async () => {
+  await render()
+  expect(checkbox().checked).toBe(false)
+  expect(host.textContent).toContain('Also email')
+  expect(host.textContent).toContain('to 12 learners in this cohort')
+  expect(choice).toEqual({ request: undefined, problem: '' })
+
+  await act(async () => checkbox().click())
+  expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
+  await act(async () => button('Preview email')!.click())
+  expect(mocks.preview).toHaveBeenCalledWith(9, { title: 'Room change', body: 'Class meets in room 4.', category: 'required_logistics', signer_role_key: 'school' }, expect.anything())
+  expect(host.textContent).toContain('Required class information to 12 learners, signed by School · Harbor Demo School.')
+  expect(host.textContent).toContain('Mon, Tue')
+  await act(async () => button('Confirm email')!.click())
+  expect(choice).toEqual({ request: { enabled: true, category: 'required_logistics', signer_role_key: 'school', preview_digest: 'digest-1', activation_version: 3 }, problem: '' })
+  expect(host.textContent).toContain('Email confirmed. It’s queued when you post.')
+
+  await render({ body: 'Class meets in room 5.' })
+  expect(choice.request).toBeUndefined()
+  expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
+})
+
+it('hides for everyone and staff Updates and while scheduling', async () => {
+  await render({ cohortId: null })
+  expect(host.innerHTML).toBe('')
+  await render({ scheduling: true })
+  expect(host.innerHTML).toBe('')
+  expect(choice).toEqual({ request: undefined, problem: '' })
+})
+
+it('keeps a stored confirmation while the words are unchanged and turns it off when unchecked', async () => {
+  await render({ status: status({}) })
+  expect(checkbox().checked).toBe(true)
+  expect(host.textContent).toContain('Email confirmed by Avery Demo · queued when posted')
+  expect(choice).toEqual({ request: undefined, problem: '' })
+  await act(async () => checkbox().click())
+  expect(choice).toEqual({ request: { enabled: false }, problem: '' })
+})
+
+it('shows a posted Update’s email and asks to confirm new words again', async () => {
+  await render({ posted: true, status: status({ state: 'queued', counts: { queued: 12, sent: 3, needs_review: 0, not_sent: 0 } }) })
+  expect(host.textContent).toContain('Email queued · 12 waiting · 3 sent')
+  expect(choice).toEqual({ request: undefined, problem: '' })
+  await render({ posted: true, body: 'Class meets in room 5.', status: status({ state: 'queued', counts: { queued: 12, sent: 3, needs_review: 0, not_sent: 0 } }) })
+  expect(choice.problem).toContain('Preview and confirm the email again, or turn email off.')
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await render({ posted: true, status: status({ state: 'sent', consent: false, counts: { queued: 0, sent: 12, needs_review: 0, not_sent: 0 } }) })
+  expect(host.textContent).toBe('Email sent to 12 learners')
+  expect(host.querySelector('input')).toBeNull()
+})
+
+it('lets the composer post with the confirmed email', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  mocks.create.mockImplementation(async (data) => ({ data: { announcement: { ...data, id: 31, status: 'published' } as unknown as Announcement }, error: null }))
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={vi.fn()} />
+  }
+  await act(async () => root.render(<Harness />))
+  const post = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Post update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  await act(async () => emailBox().click())
+  await act(async () => post().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Preview and confirm the email, or turn off “Also email”.')
+  expect(mocks.create).not.toHaveBeenCalled()
+
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => post().click())
+  expect(mocks.create).toHaveBeenCalledTimes(1)
+  expect(mocks.create.mock.calls[0][0]).toMatchObject({
+    title: 'Room change', status: 'published',
+    cohort_email: { enabled: true, category: 'required_logistics', signer_role_key: 'school', preview_digest: 'digest-1', activation_version: 3 },
+  })
+})
