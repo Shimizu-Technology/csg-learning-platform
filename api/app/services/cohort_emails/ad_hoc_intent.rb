@@ -91,11 +91,13 @@ module CohortEmails
 
     # The stored copy. The confirming admin is the occurrence's created_by_id,
     # never the snapshot, so deletion clears them with the column.
-    def snapshot(draft, signer:, school_zone:, send_window:, now:)
+    # recipient_local: learners get their copy in their own time zone's send
+    # window (scheduled Update email) rather than the school's.
+    def snapshot(draft, signer:, school_zone:, send_window:, now:, recipient_local: false)
       local_date = now.in_time_zone(school_zone).to_date
       rules = TemplateRules.normalize({ "category" => draft.category, "signer_role_key" => draft.signer_role_key,
         "audience" => draft.audience, "trigger" => { "kind" => "manual" }, "fields" => {}, "variants" => [],
-        "recipient_local_send_window" => false })
+        "recipient_local_send_window" => recipient_local })
       copy = { "ad_hoc" => true, "name" => draft.subject.truncate(120), "subject" => draft.subject, "body" => draft.body,
         "rules" => rules, "signer_inputs" => [ signer.except(:issue, :label).deep_stringify_keys ],
         "school_time_zone" => school_zone, "send_window" => send_window, "target_date" => nil,

@@ -12778,6 +12778,11 @@ export interface components {
             /** @enum {string} */
             category: "required_logistics" | "optional";
             signer_role_key: string;
+            /**
+             * @description Defaults to school.
+             * @enum {string}
+             */
+            send_time?: "learner_local" | "school";
         };
         CohortUpdateEmailPreview: {
             preview: {
@@ -12800,9 +12805,14 @@ export interface components {
             };
             send_window: components["schemas"]["CohortEmailSendWindow"];
             activation_version: number;
+            /**
+             * @description The send time this preview's digest covers.
+             * @enum {string}
+             */
+            send_time: "learner_local" | "school";
             preview_digest: string;
         };
-        /** @description "Also email" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience and cohort are unchanged. */
+        /** @description "Also email" for a cohort Update, school admins only. `enabled: true` confirms the previewed email (all fields required); posting now then queues one email occasion. `enabled: false` turns it off, and stops unsent email of a posted Update. Omitted keeps a stored confirmation while the title, body, audience and cohort are unchanged. A scheduled Update keeps it until the hourly run posts it and queues the email; an instructor posting or scheduling clears it. */
         CohortUpdateEmailRequest: {
             enabled: boolean;
             /** @enum {string} */
@@ -12810,6 +12820,11 @@ export interface components {
             signer_role_key?: string;
             preview_digest?: string;
             activation_version?: number;
+            /**
+             * @description When each learner's copy goes: the send window in the learner's own time zone, or the school's. Defaults to school; must match the preview.
+             * @enum {string}
+             */
+            send_time?: "learner_local" | "school";
         };
         /** @description Shown to school admins while cohort email is on, for Updates with email options. */
         CohortUpdateEmailStatus: {
@@ -12817,6 +12832,11 @@ export interface components {
             state: "off" | "confirmed" | "needs_confirmation" | "queued" | "sent" | "stopped";
             consent: boolean;
             category: string | null;
+            /**
+             * @description The confirmed send time (school when none was chosen).
+             * @enum {string}
+             */
+            send_time: "learner_local" | "school";
             signer_role_key: string | null;
             confirmed_by: string | null;
             confirmed_at: string | null;
@@ -21191,6 +21211,12 @@ export interface components {
             can_resolve_separately: boolean;
             can_record_replacement: boolean;
             outcome_version: string | null;
+            /** @description Set when the item is about a cohort Update's email. A current school admin confirms it again from that Update. */
+            update_email: {
+                update_id: number;
+                /** @description The email signs as the school, so only the confirming admin's authority was lost. */
+                school_signed: boolean;
+            } | null;
         };
         CohortEmailAttention: {
             actionable: boolean;

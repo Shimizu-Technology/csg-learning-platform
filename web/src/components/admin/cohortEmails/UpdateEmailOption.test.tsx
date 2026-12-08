@@ -34,10 +34,10 @@ const preview: components['schemas']['CohortUpdateEmailPreview'] = {
     subject: 'Room change', body: 'Class meets in room 4.', signature: { name: 'Avery Demo', title: 'Program director' },
     footer: '<p>This is essential class information.</p>', category: 'required_logistics', signer: signers[0],
   },
-  audience: { students: 12 }, send_window: options.send_window, activation_version: 3, preview_digest: 'digest-1',
+  audience: { students: 12 }, send_window: options.send_window, send_time: 'school', activation_version: 3, preview_digest: 'digest-1',
 }
 const status = (fields: Partial<Status>): Status => ({
-  state: 'confirmed', consent: true, category: 'required_logistics', signer_role_key: 'school', confirmed_by: 'Avery Demo',
+  state: 'confirmed', consent: true, category: 'required_logistics', signer_role_key: 'school', send_time: 'school', confirmed_by: 'Avery Demo',
   confirmed_at: '2027-03-15T08:30:00Z', cleared_reason: null, counts: null, ...fields,
 })
 
@@ -104,12 +104,57 @@ it('starts unchecked, needs a confirmed preview, and asks again after the words 
   expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
 })
 
-it('hides for everyone and staff Updates and while scheduling', async () => {
+it('hides for everyone and staff Updates', async () => {
   await render({ cohortId: null })
   expect(host.innerHTML).toBe('')
-  await render({ scheduling: true })
-  expect(host.innerHTML).toBe('')
   expect(choice).toEqual({ request: undefined, problem: '' })
+})
+
+it('while scheduling, sends in each learner’s time zone by default and offers the school’s', async () => {
+  mocks.preview.mockImplementation(async (_id, draft) => ({ data: { ...preview, send_time: draft.send_time ?? 'school', preview_digest: `digest-${draft.send_time}` } }))
+  await render({ scheduling: true })
+  await act(async () => checkbox().click())
+  const timing = () => host.querySelectorAll('select')[2] as HTMLSelectElement
+  expect(timing().value).toBe('learner_local')
+  expect(Array.from(timing().options).map((option) => option.textContent)).toEqual(['In each learner’s time zone', 'In the school’s time zone'])
+  await act(async () => button('Preview email')!.click())
+  expect(mocks.preview).toHaveBeenLastCalledWith(9, expect.objectContaining({ send_time: 'learner_local' }), expect.anything())
+  expect(host.textContent).toContain('after the update posts, Mon, Tue, 9:00 AM–12:00 PM in their own time zone')
+  await act(async () => button('Confirm email')!.click())
+  expect(choice.request).toEqual({ enabled: true, category: 'required_logistics', signer_role_key: 'school', preview_digest: 'digest-learner_local', activation_version: 3, send_time: 'learner_local' })
+  expect(host.textContent).toContain('Email confirmed. It’s queued when the update posts.')
+
+  // Choosing the school's time zone asks for a new preview.
+  await act(async () => {
+    timing().value = 'school'
+    timing().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
+  await act(async () => button('Preview email')!.click())
+  expect(mocks.preview).toHaveBeenLastCalledWith(9, expect.objectContaining({ send_time: 'school' }), expect.anything())
+  expect(host.textContent).toContain('in the school’s time zone')
+  await act(async () => button('Confirm email')!.click())
+  expect(choice.request).toEqual({ enabled: true, category: 'required_logistics', signer_role_key: 'school', preview_digest: 'digest-school', activation_version: 3 })
+})
+
+it('asks a current admin to confirm again when the confirming admin lost authority before the update posted', async () => {
+  await render({ scheduling: true, status: status({ state: 'needs_confirmation', consent: false, confirmed_by: null, cleared_reason: 'authority_lost', send_time: 'learner_local' }) })
+  expect(checkbox().checked).toBe(true)
+  expect(host.textContent).toContain('Email needs a current admin to confirm it again')
+  expect(choice).toEqual({ request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' })
+  await act(async () => checkbox().click())
+  expect(choice).toEqual({ request: { enabled: false }, problem: '' })
+})
+
+it('keeps a posted update’s learner-local email time when an admin confirms it again', async () => {
+  mocks.preview.mockResolvedValue({ data: { ...preview, send_time: 'learner_local' } })
+  await render({ posted: true, status: status({ state: 'needs_confirmation', consent: false, send_time: 'learner_local', counts: { queued: 0, sent: 0, needs_review: 12, not_sent: 0 } }) })
+  expect(host.textContent).toContain('Email held · confirm it again to send')
+  expect(host.querySelectorAll('select')).toHaveLength(2)
+  await act(async () => button('Preview email')!.click())
+  expect(mocks.preview).toHaveBeenLastCalledWith(9, expect.objectContaining({ send_time: 'learner_local' }), expect.anything())
+  await act(async () => button('Confirm email')!.click())
+  expect(choice.request).toMatchObject({ enabled: true, send_time: 'learner_local' })
 })
 
 it('keeps a stored confirmation while the words are unchanged and turns it off when unchecked', async () => {
@@ -301,4 +346,28 @@ it('keeps the email choice and asks for a new confirmation after a confirmed dra
   await act(async () => post().click())
   expect(mocks.update).toHaveBeenCalledTimes(1)
   expect(host.querySelector('[role="alert"]')!.textContent).toBe('Preview and confirm the email again, or turn off “Also email”.')
+})
+
+it('lets the composer schedule an update with its confirmed email', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  mocks.preview.mockImplementation(async (_id, draft) => ({ data: { ...preview, send_time: draft.send_time ?? 'school', preview_digest: 'digest-local' } }))
+  mocks.create.mockImplementation(async (data) => ({ data: { announcement: { ...data, id: 32, status: 'draft', scheduled_send_push: data.send_push } as unknown as Announcement }, error: null }))
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9',
+      when: 'schedule', schedule_date: '2099-03-16', schedule_hour: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={vi.fn()} />
+  }
+  await act(async () => root.render(<Harness />))
+  const schedule = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Schedule update')!
+  await act(async () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!.click())
+  await act(async () => schedule().click())
+  expect(mocks.create).not.toHaveBeenCalled()
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => schedule().click())
+  expect(mocks.create).toHaveBeenCalledTimes(1)
+  expect(mocks.create.mock.calls[0][0]).toMatchObject({
+    status: 'draft', scheduled_for: expect.any(String),
+    cohort_email: { enabled: true, preview_digest: 'digest-local', send_time: 'learner_local' },
+  })
 })

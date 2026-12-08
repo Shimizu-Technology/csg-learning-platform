@@ -13,6 +13,7 @@ it('shows the in-progress count and requires review and duplicate-risk confirmat
     id: 9, reason_code: 'required_mail_uncertain', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'uncertain', recipient_name: 'Sample Learner', template_name: 'Class access',
     requires_duplicate_ack: true, can_reapprove: false, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'prior-outcome',
+    update_email: null,
   }
   const scheduleReview = {
     ...item, id: 10, reason_code: 'reapproval_required', delivery_id: null, prior_state: null,
@@ -84,6 +85,7 @@ it('keeps the committed pause across a stale read and reports an outside resolut
     id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
     requires_duplicate_ack: false, can_reapprove: false, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'prior-outcome',
+    update_email: null,
   }
   const unpaused = { actionable: true, paused_at: null, items: [item] }
   const paused_at = '2027-03-15T09:00:00Z'
@@ -124,4 +126,30 @@ it('keeps the committed pause across a stale read and reports an outside resolut
     host.remove()
     vi.restoreAllMocks()
   }
+})
+
+it('says an update’s held email is confirmed again from the update, and when the school still signs', async () => {
+  const base: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 21, reason_code: 'signer_needs_reassignment', cutoff_at: null, resolved_at: null, resolution_code: null,
+    delivery_id: 5, prior_state: 'review_required', recipient_name: 'Sample Learner', template_name: 'Room change',
+    requires_duplicate_ack: false, can_reapprove: true, can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v1',
+    update_email: { update_id: 31, school_signed: true },
+  }
+  const items = [base, { ...base, id: 22, update_email: { update_id: 32, school_signed: false } }, { ...base, id: 23, update_email: null }]
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items }, error: null })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+  const [school, role, schedule] = Array.from(host.querySelectorAll('li'))
+  expect(school.querySelector('h3')!.textContent).toBe('Update email needs a current admin')
+  expect(school.textContent).toContain('It still signs as the school. A current admin confirms it again from the update.')
+  expect(school.querySelector('a')!.getAttribute('href')).toBe('/announcements/31?scope=manage&edit=1')
+  expect(school.textContent).not.toContain('Review schedule')
+  expect(role.textContent).toContain('can no longer send or sign it')
+  expect(role.querySelector('a')!.textContent).toBe('Open the update')
+  expect(schedule.querySelector('h3')!.textContent).toBe('Signer needs reassignment')
+  expect(schedule.querySelector('a')!.textContent).toBe('Review schedule')
+  await act(async () => root.unmount())
+  host.remove()
 })

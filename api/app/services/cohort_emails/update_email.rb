@@ -7,14 +7,22 @@ module CohortEmails
   # never queues a second one.
   #
   # The confirmation covers the title, body, audience and cohort (the
-  # fingerprint), the category, the signer and the activation version. Saving
-  # different text without confirming again clears it, an instructor posting
-  # clears it, and scheduling clears it (scheduled Updates post in-app only).
-  # A posted Update whose words change without a fresh confirmation holds its
-  # unsent email for review; a fresh confirmation sends the new words instead.
-  # Archiving the Update (DELETE, or PATCH to archived) stops unsent email. An
-  # admin whose account deletion completed cannot confirm, and posting a
-  # draft another admin confirmed posts it in the app only.
+  # fingerprint), the category, the signer, the send time and the activation
+  # version. Saving different text without confirming again clears it, and an
+  # instructor posting or scheduling clears it. A posted Update whose words
+  # change without a fresh confirmation holds its unsent email for review; a
+  # fresh confirmation sends the new words instead. Archiving the Update
+  # (DELETE, or PATCH to archived) stops unsent email. An admin whose account
+  # deletion completed cannot confirm, and posting or scheduling a draft
+  # another admin confirmed posts it in the app only.
+  #
+  # A scheduled Update keeps its confirmation until the hourly tick posts it
+  # (ScheduledAnnouncementPublisher). The tick queues the email in the posting
+  # transaction when the confirmation still covers the Update, the activation
+  # is current and the confirming admin can still confirm. When that admin
+  # lost their authority, the occasion is queued held for the ordinary
+  # "Signer needs reassignment" review until a current admin confirms it
+  # again. The in-app post follows the scheduler's own permission either way.
   #
   # With the school's cohort email off, nothing here runs: no locks, no
   # writes, and Updates post exactly as before.
@@ -36,8 +44,14 @@ module CohortEmails
     AUDIENCE = { "students" => true, "staff" => false }.freeze
     # Who still has a stake in a stored confirmation: DeletionHandler scrubs these.
     PERSON_KEYS = %w[actor_id signer_user_id].freeze
+    # When each learner's copy goes: in the learner's own time zone, or the school's.
+    SEND_TIMES = %w[learner_local school].freeze
+    DEFAULT_SEND_TIME = "school".freeze
+    # Cleared confirmations that a current admin can confirm again: the tick
+    # queues their email held for review.
+    HELD_AT_PUBLICATION = %w[authority_lost].freeze
 
-    Request = Data.define(:enabled, :category, :signer_role_key, :preview_digest, :activation_version)
+    Request = Data.define(:enabled, :category, :signer_role_key, :preview_digest, :activation_version, :send_time)
 
     class Unavailable < ScheduleApprover::Unavailable; end
     class Conflict < ScheduleApprover::Conflict; end
@@ -57,15 +71,20 @@ module CohortEmails
       invalid.call unless raw.is_a?(Hash)
       raw = raw.stringify_keys
       invalid.call unless [ true, false ].include?(raw["enabled"])
-      return Request.new(enabled: false, category: nil, signer_role_key: nil, preview_digest: nil, activation_version: nil) unless raw["enabled"]
+      unless raw["enabled"]
+        return Request.new(enabled: false, category: nil, signer_role_key: nil, preview_digest: nil, activation_version: nil, send_time: nil)
+      end
 
       category, signer, digest, version = raw.values_at("category", "signer_role_key", "preview_digest", "activation_version")
+      send_time = raw["send_time"].nil? ? DEFAULT_SEND_TIME : raw["send_time"]
       unless AdHocIntent::CATEGORIES.include?(category) && signer.is_a?(String) && PhaseBindingValidator.key?(signer) &&
-          digest.is_a?(String) && version.is_a?(Integer)
+          digest.is_a?(String) && version.is_a?(Integer) && SEND_TIMES.include?(send_time)
         invalid.call
       end
-      Request.new(enabled: true, category:, signer_role_key: signer, preview_digest: digest, activation_version: version)
+      Request.new(enabled: true, category:, signer_role_key: signer, preview_digest: digest, activation_version: version, send_time:)
     end
+
+    def self.send_time_of(options) = SEND_TIMES.include?(options["send_time"]) ? options["send_time"] : DEFAULT_SEND_TIME
 
     # The school's cohort email switch, read without locks. Off (or schools
     # off) means the Update takes the ordinary path.
@@ -89,12 +108,21 @@ module CohortEmails
       fingerprint(title: announcement.title, body: announcement.body, audience: announcement.audience, cohort_id: announcement.cohort_id)
     end
 
-    # What the admin reviewed: the Update's fingerprint, the category and the signer.
-    def self.confirmation_digest(fingerprint, category, signer)
-      ApprovedInputs.digest([ fingerprint, category, signer.except(:issue, :label).deep_stringify_keys ])
+    # What the admin reviewed: the Update's fingerprint, the category, the
+    # signer and, when it isn't the school's, the send time.
+    def self.confirmation_digest(fingerprint, category, signer, send_time = DEFAULT_SEND_TIME)
+      parts = [ fingerprint, category, signer.except(:issue, :label).deep_stringify_keys ]
+      parts << send_time unless send_time == DEFAULT_SEND_TIME
+      ApprovedInputs.digest(parts)
     end
 
     def self.consented?(options) = options.is_a?(Hash) && options["consent"] == true
+
+    # A stored confirmation the tick may act on: one still given, or one held
+    # for a current admin. Anything else posts in-app without the email locks.
+    def self.publication_candidate?(options)
+      consented?(options) || (options.is_a?(Hash) && HELD_AT_PUBLICATION.include?(options["cleared_reason"]) && options["occurrence_id"].nil?)
+    end
 
     def initialize(context:, actor:, request: nil, clock: -> { Time.current })
       @context, @actor, @request, @clock = context, actor, request, clock
@@ -131,19 +159,22 @@ module CohortEmails
       title = params["title"].is_a?(String) ? params["title"] : ""
       body = params["body"].is_a?(String) ? Announcement.normalize_value_for(:body, params["body"]) : ""
       draft = draft_for(title, body, params["category"], params["signer_role_key"])
+      send_time = params["send_time"].nil? ? DEFAULT_SEND_TIME : params["send_time"]
+      raise Unavailable.new("invalid_send_time", "Choose when each learner gets the email.") unless SEND_TIMES.include?(send_time)
+
       now = @clock.call
       assignments = SignerResolver.assignments_for(cohort).order(:id).to_a
       signer = choose_signer!(cohort, school, setting, assignments, draft.signer_role_key, @actor.id)
       inputs = inputs_for(cohort, school, setting, nil, now)
-      snapshot = AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now:)
+      snapshot = snapshot_for(draft, signer, inputs, send_time, now)
       copy = render!(cohort, school, setting, inputs, snapshot, signer, now)
       learners, = AdHocIntent.estimate(cohort, context: @context, now:, students: true, staff: false)
       fingerprint = self.class.fingerprint(title:, body:, audience: "cohort", cohort_id: cohort.id)
       {
         preview: copy.merge(category: draft.category, signer: signer_json(signer)),
-        audience: { students: learners.size }, send_window: send_window(inputs),
+        audience: { students: learners.size }, send_window: send_window(inputs), send_time:,
         activation_version: setting.cohort_email_activation_version,
-        preview_digest: self.class.confirmation_digest(fingerprint, draft.category, signer)
+        preview_digest: self.class.confirmation_digest(fingerprint, draft.category, signer, send_time)
       }
     end
 
@@ -186,10 +217,20 @@ module CohortEmails
       if recipient_cohort && @enabled
         recipients, = AdHocIntent.candidate_ids(recipient_cohort, context: @context, now: @now, students: true, staff: false)
       end
-      ids = ([ @actor.id ] + stored.values_at(*PERSON_KEYS).compact.map(&:to_i) + recipients).uniq
+      ids = ([ @actor&.id ] + stored.values_at(*PERSON_KEYS) + recipients).compact.map(&:to_i).uniq
       @users = User.where(id: ids).order(:id).lock("FOR SHARE").to_a # L4
       @memberships = @context.memberships.where(user_id: @users.map(&:id)).order(:id).lock("FOR SHARE").to_a # L5
       @cohorts = @context.cohorts.where(id: cohort_ids.compact.uniq).order(:id).lock("FOR SHARE").to_a # L6
+      @prefix_key = self.class.prefix_key(announcement)
+    end
+
+    # The Update, now locked, still has the cohort and people the prefix locked.
+    def covers?(announcement) = @prefix_key == self.class.prefix_key(announcement)
+
+    # The cohort and the people a stored confirmation names.
+    def self.prefix_key(announcement)
+      options = announcement.cohort_email_options || {}
+      [ announcement.cohort_id, options.values_at(*PERSON_KEYS).compact.map(&:to_i) ]
     end
 
     # L7, L8, after the Update's row lock.
@@ -228,9 +269,6 @@ module CohortEmails
         unless announcement.cohort? && announcement.cohort_id
           raise Unavailable.new("cohort_only", "Email goes only with an Update for one cohort.")
         end
-        if announcement.draft? && announcement.scheduled_for.present?
-          raise Unavailable.new("schedule_without_email", "Post now to email this Update. Scheduled Updates post in the app only.")
-        end
         if posted_before && occurrence.nil?
           raise Unavailable.new("already_posted", "This Update was posted without email. Post a new Update to email it.")
         end
@@ -243,11 +281,12 @@ module CohortEmails
         options = cleared(stored, "turned_off")
         @plan = :stop if posted_before && occurrence
       elsif self.class.consented?(stored)
+        scheduling = announcement.draft? && announcement.scheduled_for.present? && announcement.will_save_change_to_scheduled_for?
         reason = if !admin && posting then "instructor_post"
-        # The admin posting someone else's confirmation must still be one.
-        elsif posting && actor_lost? then "authority_lost"
+        elsif !admin && scheduling then "instructor_schedule"
+        # The admin posting or scheduling someone else's confirmation must still be one.
+        elsif (posting || scheduling) && actor_lost? then "authority_lost"
         elsif material then "material_edit"
-        elsif announcement.draft? && announcement.scheduled_for.present? then "scheduled"
         end
         options = reason ? cleared(stored, reason) : stored
         if posting && !reason
@@ -269,10 +308,55 @@ module CohortEmails
 
       case @plan
       when :queue then queue!(announcement)
+      when :queue_held then queue!(announcement, held: true)
       when :reconfirm then reconfirm!(announcement)
       when :hold then hold!(announcement)
       when :stop then stop!(announcement)
       end
+    end
+
+    # The tick posting a scheduled Update, under every lock and before the
+    # save. The email follows the stored confirmation alone: the publisher
+    # checks the scheduler's in-app permission separately, and nothing here
+    # refuses the post. A confirmation that no longer covers the Update, or
+    # predates the current activation, is cleared and the Update posts in-app
+    # only. One whose confirming admin lost authority queues held for review.
+    def prepare_publication!(announcement)
+      @announcement, @posting, @plan = announcement, true, nil
+      return unless @enabled
+
+      stored = announcement.cohort_email_options.presence || {}
+      return if stored.empty? || stored["occurrence_id"]
+
+      cohort = @cohorts.find { |row| row.id == announcement.cohort_id } if announcement.cohort? && announcement.cohort_id
+      reason = publication_problem(announcement, stored, cohort)
+      options = stored
+      if self.class.consented?(stored)
+        if reason
+          options = cleared(stored, reason)
+        elsif publication_consent!(announcement, stored, cohort)
+          @plan = :queue
+        else
+          options = cleared(stored, "authority_lost")
+          @plan = :queue_held
+        end
+      elsif reason.nil? && HELD_AT_PUBLICATION.include?(stored["cleared_reason"])
+        @plan = :queue_held
+      end
+      held_copy!(announcement, stored, cohort) if @plan == :queue_held
+      announcement.cohort_email_options = options unless options == stored
+    rescue ScheduleApprover::Conflict => error
+      # The copy or its settings can't be emailed any more; the Update still posts.
+      @plan = nil
+      announcement.cohort_email_options = cleared(stored, error.code) if self.class.consented?(stored)
+    end
+
+    # The tick's email could not be queued (nobody to email). The caller rolled
+    # back to before the occasion; the Update posts in-app only.
+    def abandon!(announcement, reason)
+      options = (announcement.cohort_email_options || {}).merge("consent" => false, "actor_id" => nil, "signer_user_id" => nil,
+        "cleared_reason" => reason, "cleared_at" => @now.utc.iso8601(6))
+      announcement.update_columns(cohort_email_options: options)
     end
 
     # Archiving a posted Update stops its unsent email.
@@ -316,10 +400,12 @@ module CohortEmails
     def self.status_json(options, occurrence, counts, actor_name, fingerprint, now)
       state = if occurrence then delivery_state(occurrence, counts, now)
       elsif consented?(options) then options["fingerprint"] == fingerprint ? "confirmed" : "needs_confirmation"
+      elsif HELD_AT_PUBLICATION.include?(options["cleared_reason"]) && options["fingerprint"] == fingerprint then "needs_confirmation"
       else "off"
       end
       {
         state:, consent: consented?(options), category: options["category"], signer_role_key: options["signer_role_key"],
+        send_time: send_time_of(options),
         confirmed_by: (actor_name if consented?(options)), confirmed_at: (options["confirmed_at"] if consented?(options)),
         cleared_reason: options["cleared_reason"], counts:
       }
@@ -422,21 +508,22 @@ module CohortEmails
 
       draft = draft_for(announcement.title, announcement.body, @request.category, @request.signer_role_key)
       signer = choose_signer!(cohort, @school, @setting, @assignments, draft.signer_role_key, @actor.id, locked_users: @users)
-      digest = self.class.confirmation_digest(fingerprint, draft.category, signer)
+      send_time = @request.send_time
+      digest = self.class.confirmation_digest(fingerprint, draft.category, signer, send_time)
       unless ActiveSupport::SecurityUtils.secure_compare(@request.preview_digest, digest)
         raise Conflict.new("preview_changed", "The Update, its email or its signer changed since the preview. Preview it again.")
       end
 
       inputs = inputs_for(cohort, @school, @setting, @configuration, @now)
-      snapshot = AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now: @now)
+      snapshot = snapshot_for(draft, signer, inputs, send_time, @now)
       render!(cohort, @school, @setting, inputs, snapshot, signer, @now)
       @draft, @signer, @snapshot, @inputs = draft, signer, snapshot, inputs
       stored = announcement.cohort_email_options.presence || {}
       stored.slice("occurrence_id", "queued_at").merge(
         "consent" => true, "fingerprint" => fingerprint, "digest" => digest, "actor_id" => @actor.id,
         "signer_role_key" => signer[:role_key], "signer_user_id" => signer[:staff_user_id], "category" => draft.category,
-        "send_window" => send_window(inputs), "activation_version" => @setting.cohort_email_activation_version,
-        "confirmed_at" => @now.utc.iso8601(6)
+        "send_window" => send_window(inputs), "send_time" => send_time,
+        "activation_version" => @setting.cohort_email_activation_version, "confirmed_at" => @now.utc.iso8601(6)
       )
     end
 
@@ -444,23 +531,62 @@ module CohortEmails
     # covered changed; otherwise the admin posting confirms again or turns
     # email off.
     def check_consent!(announcement, stored, fingerprint)
-      stale = lambda do
+      unless stored["activation_version"] == @setting.cohort_email_activation_version && stored["fingerprint"] == fingerprint &&
+          publication_consent!(announcement, stored, cohort_for(announcement))
         raise Conflict.new("update_email_reconfirm", "Confirm the email again, or turn it off, before posting.")
       end
-      stale.call unless stored["activation_version"] == @setting.cohort_email_activation_version && stored["fingerprint"] == fingerprint
+    end
+
+    # Why a stored confirmation can't email this Update at all, or nil.
+    def publication_problem(announcement, stored, cohort)
+      if cohort.nil? then "cohort_only"
+      elsif cohort.archived? then "archived_cohort"
+      elsif stored["fingerprint"] != self.class.fingerprint_of(announcement) then "material_edit"
+      elsif stored["activation_version"] != @setting.cohort_email_activation_version then "activation_changed"
+      elsif !(AdHocIntent::CATEGORIES.include?(stored["category"]) && stored["signer_role_key"].is_a?(String)) then "invalid_request"
+      end
+    end
+
+    # The stored confirmation still stands: the confirming admin can still
+    # confirm here, their signer is still theirs (or the school), and the
+    # digest matches. Prepares the copy and returns true, or returns false.
+    def publication_consent!(announcement, stored, cohort)
       actor_id = stored["actor_id"]
-      stale.call if actor_id.nil? || AdHocIntent.confirmer_lost?(actor_id, users: @users, memberships: @memberships)
-      cohort = cohort_for(announcement)
+      return false if actor_id.nil? || AdHocIntent.confirmer_lost?(actor_id, users: @users, memberships: @memberships)
+
+      fingerprint = self.class.fingerprint_of(announcement)
+      send_time = self.class.send_time_of(stored)
       draft = draft_for(announcement.title, announcement.body, stored["category"], stored["signer_role_key"])
       signer = AdHocIntent.signer_options(cohort, admin_id: actor_id, school: @school, setting: @setting, assignments: @assignments,
         locked_users: @users).find { |option| option[:role_key] == draft.signer_role_key }
-      stale.call unless signer && stored["digest"].is_a?(String) &&
-        ActiveSupport::SecurityUtils.secure_compare(stored["digest"], self.class.confirmation_digest(fingerprint, draft.category, signer))
+      return false unless signer && stored["digest"].is_a?(String) && ActiveSupport::SecurityUtils.secure_compare(stored["digest"],
+        self.class.confirmation_digest(fingerprint, draft.category, signer, send_time))
 
       inputs = inputs_for(cohort, @school, @setting, @configuration, @now)
-      snapshot = AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now: @now)
+      snapshot = snapshot_for(draft, signer, inputs, send_time, @now)
       render!(cohort, @school, @setting, inputs, snapshot, signer, @now)
       @draft, @signer, @snapshot, @inputs, @confirmer_id = draft, signer, snapshot, inputs, actor_id
+      true
+    end
+
+    # The copy of an occasion held for a current admin's confirmation. It
+    # names nobody: a school signature, or the role with no one signing yet.
+    # Confirming it again replaces the copy.
+    def held_copy!(announcement, stored, cohort)
+      draft = draft_for(announcement.title, announcement.body, stored["category"], stored["signer_role_key"])
+      school = if draft.signer_role_key == AdHocIntent::SCHOOL_ROLE
+        AdHocIntent.signer_options(cohort, admin_id: nil, school: @school, setting: @setting, assignments: @assignments,
+          locked_users: @users).find { |option| option[:role_key] == AdHocIntent::SCHOOL_ROLE }
+      end
+      signer = school || { role_key: draft.signer_role_key, staff_user_id: nil, title_override: nil, signature: nil }
+      inputs = inputs_for(cohort, @school, @setting, @configuration, @now)
+      @draft, @signer, @inputs, @confirmer_id = draft, signer, inputs, nil
+      @snapshot = snapshot_for(draft, signer, inputs, self.class.send_time_of(stored), @now)
+    end
+
+    def snapshot_for(draft, signer, inputs, send_time, now)
+      AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now:,
+        recipient_local: send_time == "learner_local")
     end
 
     def cleared(stored, reason)
@@ -480,10 +606,12 @@ module CohortEmails
     end
 
     # Posting with email: one occasion per Update, whatever happens next.
-    def queue!(announcement)
+    # Held (the tick, after the confirming admin lost authority): its copies
+    # wait in the ordinary reassignment review until a current admin confirms.
+    def queue!(announcement, held: false)
       cohort = cohort_for(announcement)
       key = self.class.occurrence_key(announcement.id)
-      confirmer = @confirmer_id || @actor.id
+      confirmer = held ? nil : (@confirmer_id || @actor.id)
       cutoff = EnrollmentPolicy.new(@snapshot, cohort:, now: @now).cutoff_at
       inserted = CohortEmailOccurrence.insert({ school_id: cohort.school_id, cohort_id: cohort.id,
         template_key: AdHocIntent::TEMPLATE_KEY, occurrence_key: key, schedule_revision_id: nil, template_version_id: nil,
@@ -497,10 +625,24 @@ module CohortEmails
         raise Unavailable.new("no_recipients", "Nobody in this cohort can get email in the next week. Turn email off to post.")
       end
 
+      hold_for_reassignment!(occurrence, cohort) if held
       announcement.update_columns(cohort_email_options: announcement.cohort_email_options.merge("occurrence_id" => occurrence.id,
         "queued_at" => @now.utc.iso8601(6)))
-      audit("cohort_email.update_email_queued", occurrence, details: { announcement_id: announcement.id, category: @draft.category,
-        signer_role_key: @draft.signer_role_key, recipients: })
+      details = { announcement_id: announcement.id, category: @draft.category, signer_role_key: @draft.signer_role_key, recipients: }
+      details[:held] = true if held
+      audit("cohort_email.update_email_queued", occurrence, details:)
+    end
+
+    def hold_for_reassignment!(occurrence, cohort)
+      deliveries = unsent(occurrence).to_a # L11
+      deliveries.each do |delivery|
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: AdHocIntent::REVIEW, settled_at: nil)
+      end
+      occurrence.update!(state: "review_required")
+      deliveries.each do |delivery| # L12
+        CohortEmailAttentionItem.create_or_find_open!(cohort:, dedupe_key: "#{AdHocIntent::REVIEW}:delivery:#{delivery.id}",
+          reason_code: AdHocIntent::REVIEW, occurrence_id: occurrence.id, recipient_delivery_id: delivery.id, cohort_locked: true)
+      end
     end
 
     # A fresh confirmation for a posted Update's email: the new words and
@@ -525,8 +667,12 @@ module CohortEmails
       policy = EnrollmentPolicy.new(@snapshot, cohort:, now: @now)
       occurrence.update!(message_snapshot: @snapshot, created_by_id: @actor.id, state: "active", scheduled_at: @now,
         expires_at: policy.cutoff_at)
+      # Learner-local copies go by each learner's own zone, read as the planner reads it.
+      local = @snapshot.dig("rules", "recipient_local_send_window") == true
+      zones = local ? User.where(id: deliveries.map(&:recipient_user_id).compact).index_by(&:id) : {}
       replanned = deliveries.filter_map do |delivery|
-        timing = policy.timing(user: nil, learner: false, joined_at: @now, approved_at: @now, catch_up: false)
+        user = zones[delivery.recipient_user_id]
+        timing = policy.timing(user:, learner: !user.nil?, joined_at: @now, approved_at: @now, catch_up: false)
         next unless timing
 
         delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
