@@ -113,6 +113,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
   const [error, setError] = useState('')
   // "Also email" (school admins, cohort email on): what the save sends about email.
   const [emailChoice, setEmailChoice] = useState<UpdateEmailChoice>(NO_EMAIL_CHOICE)
+  const [emailReload, setEmailReload] = useState(0)
   // The fields are locked while a save is pending, so nothing typed then is
   // lost when the saved update replaces the form.
   const locked = busy !== null
@@ -199,6 +200,8 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
       if (res.error || !res.data) {
         // Retain the id even if reconciliation fails: retry the same record.
         setError(res.error || 'Could not save this update. Try again.')
+        // The email confirmation is stale: it asks for a new preview with the current settings.
+        if (res.errorCode === 'activation_changed' || res.errorCode === 'preview_changed') setEmailReload((value) => value + 1)
         return
       }
       setError('')
@@ -367,6 +370,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
         scheduling={scheduling}
         status={editing?.cohort_email}
         disabled={locked}
+        reload={emailReload}
         onChange={setEmailChoice}
       />
       {error && (

@@ -160,3 +160,37 @@ it('lets the composer post with the confirmed email', async () => {
     cohort_email: { enabled: true, category: 'required_logistics', signer_role_key: 'school', preview_digest: 'digest-1', activation_version: 3 },
   })
 })
+
+it('asks for a new preview with the current settings when a save is refused because activation changed', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  mocks.create
+    .mockResolvedValueOnce({ data: null, error: 'Cohort email activation changed. Preview the email again.', errorCode: 'activation_changed', status: 409 })
+    .mockImplementation(async (data) => ({ data: { announcement: { ...data, id: 31, status: 'published' } as unknown as Announcement }, error: null }))
+  mocks.options.mockResolvedValueOnce({ data: options }).mockResolvedValue({ data: { ...options, activation_version: 4 } })
+  mocks.preview.mockResolvedValueOnce({ data: preview }).mockResolvedValue({ data: { ...preview, activation_version: 4, preview_digest: 'digest-2' } })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={vi.fn()} />
+  }
+  await act(async () => root.render(<Harness />))
+  const post = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Post update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => post().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Cohort email activation changed. Preview the email again.')
+  expect(mocks.options).toHaveBeenCalledTimes(2)
+  expect(emailBox().checked).toBe(true)
+
+  // The stale confirmation is gone: posting again asks for a new preview instead of repeating the refusal.
+  await act(async () => post().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Preview and confirm the email, or turn off “Also email”.')
+  expect(mocks.create).toHaveBeenCalledTimes(1)
+
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => post().click())
+  expect(mocks.create.mock.calls.map(([data]) => data.cohort_email.activation_version)).toEqual([3, 4])
+})

@@ -359,6 +359,50 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal 1, SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.update_email_reconfirmed").count
   end
 
+  test "learners with a pending or processing deletion request are left out of the estimates and the send alike" do
+    learners = %w[Ada Grace].map { |name| learner(name) }
+    DataDeletionRequest.create!(user: learner("Lee"))
+    DataDeletionRequest.create!(user: learner("Mo")).update!(status: :processing)
+    travel_to(NOW) do
+      assert_equal({ "students" => 2 }, email_options(@admin).fetch("audience"))
+      preview = email_preview(@admin)
+      assert_equal({ "students" => 2 }, preview.fetch("audience"))
+      created = post_update(@admin, cohort_email: confirmation(preview))
+      assert_equal 2, created.dig("announcement", "cohort_email", "counts", "queued")
+      @update = Announcement.find(created.dig("announcement", "id"))
+    end
+    assert_equal learners.map(&:id).sort, deliveries(update_occurrence(@update)).map(&:recipient_user_id)
+  end
+
+  test "confirming held Update email again is refused when no waiting copy can go out before it expires" do
+    learner("Ada")
+    travel_to(NOW) do
+      @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+      patch_update(@backup, @update.id, title: TITLE, body: "Class meets in room 5 tonight.")
+      assert_response :ok
+    end
+    occurrence = update_occurrence(@update)
+    assert_equal "review_required", occurrence.reload.state
+    snapshot = occurrence.message_snapshot
+
+    build = CohortEmails::EnrollmentPolicy.method(:new)
+    untimed = lambda do |*args, **kwargs|
+      build.call(*args, **kwargs).tap { |policy| policy.define_singleton_method(:timing) { |**| nil } }
+    end
+    travel_to(NOW + 10.minutes) do
+      request = confirmation(email_preview(@backup, body: "Class meets in room 5 tonight.", signer_role_key: "school"), user: @backup)
+      CohortEmails::EnrollmentPolicy.stub(:new, untimed) do
+        patch_update(@backup, @update.id, title: TITLE, body: "Class meets in room 5 tonight.", cohort_email: request)
+      end
+      assert_equal [ 422, "update_email_closed" ], [ response.status, payload.fetch("code") ]
+    end
+    assert_equal [ "review_required", @admin.id, snapshot ], occurrence.reload.values_at(:state, :created_by_id, :message_snapshot)
+    assert_equal [ [ "review_required", "reapproval_required" ] ], deliveries(occurrence).map { |row| row.values_at(:state, :reason_code) }
+    assert CohortEmailAttentionItem.open.exists?(occurrence_id: occurrence.id, reason_code: "reapproval_required")
+    assert_equal [ false, "material_edit" ], @update.reload.cohort_email_options.values_at("consent", "cleared_reason")
+    assert_empty SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.update_email_reconfirmed")
+  end
+
   test "pending and processing deletion keep authority; revocation, demotion and completion scrub the confirmation" do
     learners = %w[Ada Grace].map { |name| learner(name) }
     other_cohort = Cohort.create!(school_id: @other.id, curriculum: Curriculum.create!(school_id: @other.id, name: "West course"),
