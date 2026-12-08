@@ -729,7 +729,7 @@ const FIELD_SCROLL_MARGIN = 'scroll-mb-24 max-lg:scroll-mt-16 max-lg:scroll-mb-[
 // above a phone keyboard. While the learner writes here on a phone, the Send
 // row sticks above the bottom tab bar (or the keyboard, which hides the tab
 // bar), so Send stays in reach from either box. Desktop is unchanged.
-const SEND_ROW_STICKY = 'max-lg:[[data-helper-engaged]_&]:sticky max-lg:[[data-helper-engaged]_&]:z-10 max-lg:[[data-helper-engaged]_&]:bg-surface-raised max-lg:[[data-helper-engaged]_&]:bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))] max-lg:[html[data-keyboard=open]_[data-helper-engaged]_&]:bottom-[var(--keyboard-inset,0px)]'
+const SEND_ROW_STICKY = 'max-lg:[[data-helper-engaged]_&]:sticky max-lg:[[data-helper-engaged]_&]:z-10 max-lg:[[data-helper-engaged]_&]:bg-surface-raised max-lg:[[data-helper-engaged]_&]:bottom-[calc(4.75rem+1px+env(safe-area-inset-bottom,0px))] max-lg:[html[data-keyboard=open]_[data-helper-engaged]_&]:bottom-[calc(var(--keyboard-inset,0px)+0.5rem)]'
 
 function cutOffNote(max: number) {
   return `That was longer than ${max.toLocaleString()} characters, so the end was cut off.`

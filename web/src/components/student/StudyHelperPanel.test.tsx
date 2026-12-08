@@ -728,7 +728,7 @@ it('makes the Send row stick above the tab bar or keyboard only while the helper
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
   const row = host.querySelector('[data-study-helper-send-row]')!
   expect(row.contains(host.querySelector('button[type="submit"]'))).toBe(true)
-  for (const name of ['max-lg:[[data-helper-engaged]_&]:sticky', 'max-lg:[[data-helper-engaged]_&]:bg-surface-raised', 'max-lg:[[data-helper-engaged]_&]:bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))]', 'max-lg:[html[data-keyboard=open]_[data-helper-engaged]_&]:bottom-[var(--keyboard-inset,0px)]'])
+  for (const name of ['max-lg:[[data-helper-engaged]_&]:sticky', 'max-lg:[[data-helper-engaged]_&]:bg-surface-raised', 'max-lg:[[data-helper-engaged]_&]:bottom-[calc(4.75rem+1px+env(safe-area-inset-bottom,0px))]', 'max-lg:[html[data-keyboard=open]_[data-helper-engaged]_&]:bottom-[calc(var(--keyboard-inset,0px)+0.5rem)]'])
     expect(row.classList).toContain(name)
   expect([...row.classList].filter((name) => /sticky|bottom-/.test(name)).every((name) => name.startsWith('max-lg:['))).toBe(true)
 })
