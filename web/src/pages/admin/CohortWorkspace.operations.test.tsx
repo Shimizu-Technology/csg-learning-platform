@@ -16,6 +16,7 @@ vi.mock('../../lib/api', () => ({ api: {
   getCohortEmailAttention: vi.fn(async () => ({ data: { actionable: false, paused_at: null, items: [] }, error: null })),
   getCohortEmailTimeline: vi.fn(async () => ({ data: null, error: 'Timeline unavailable' })),
   getCohortEmailConfiguration: vi.fn(async () => ({ data: null, error: 'Configuration unavailable' })),
+  getCohortEmailOneOffs: vi.fn(async () => ({ data: null, error: 'Composer unavailable' })),
   resolveCohortEmailAttention: vi.fn(),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
   getCohortQuietWindow: async () => ({ data: { time_zone: 'America/Chicago', quiet_window: null } }),

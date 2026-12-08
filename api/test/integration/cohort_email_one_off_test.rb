@@ -306,22 +306,37 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
 
   test "dispatch rechecks the confirming admin and the signer before every send" do
     learner("Ada")
+    completed = person("Cass-Completed", @school, :admin)
     travel_to(NOW) do
       queue(draft)
       queue(draft(subject: "School signed", signer_role_key: "school"), as: @backup)
+      queue(draft(subject: "Completed confirmer", signer_role_key: "school"), as: completed)
+      queue(draft(subject: "Edited copy", signer_role_key: "school"))
     end
-    own_role, school_signed = CohortEmails::AdHocIntent.occurrences(CohortEmailOccurrence.where(school: @school)).order(:id).to_a
+    own_role, school_signed, after_completion, edited =
+      CohortEmails::AdHocIntent.occurrences(CohortEmailOccurrence.where(school: @school)).order(:id).to_a
+    sent = []
+    # School-signed email locks and rechecks its confirming admin, who is not a signer.
+    dispatch(TICK, sent)
+    assert_equal [ "Completed confirmer", "Edited copy", "Room change for Synthetic cohort", "School signed" ], sent.pluck("subject").sort
+    assert sent.find { |mail| mail["subject"] == "School signed" }.fetch("html").include?("North School")
+    CohortEmailRecipientDelivery.where(occurrence_id: [ own_role, school_signed, after_completion, edited ].map(&:id))
+      .update_all(state: "planned", reason_code: nil, settled_at: nil, first_attempted_at: nil, attempt_number: 0, replay_body: nil,
+        replay_deadline_at: nil, attempt_token: nil, attempt_approval_digest: nil, attempt_required_logistics: nil, provider_id: nil)
 
-    # The role moves to someone else, and the backup admin becomes an
-    # instructor, without either change touching these rows.
+    # The role moves to someone else, the backup admin becomes an instructor,
+    # a completed deletion is recorded and the stored copy is edited, without
+    # any cleanup touching these rows.
     @mapping.update_columns(staff_user_id: @instructor.id)
     SchoolMembership.find_by!(school: @school, user: @backup).update_columns(role: SchoolMembership.roles.fetch("instructor"))
-    sent = []
-    dispatch(TICK, sent, transport: refusing_transport)
-    [ own_role, school_signed ].each do |occurrence|
+    DataDeletionRequest.create!(user: completed).update_columns(status: DataDeletionRequest.statuses.fetch("completed"))
+    edited.update_columns(message_snapshot: edited.message_snapshot.merge("body" => "Changed after confirmation."))
+    dispatch(TICK + 1.hour, sent, transport: refusing_transport)
+    [ own_role, school_signed, after_completion ].each do |occurrence|
       assert_equal [ [ "review_required", "signer_needs_reassignment" ] ], deliveries(occurrence).map { |row| row.values_at(:state, :reason_code) }
       assert CohortEmailAttentionItem.open.exists?(occurrence:, reason_code: "signer_needs_reassignment")
     end
+    assert_equal [ [ "review_required", "reapproval_required" ] ], deliveries(edited).map { |row| row.values_at(:state, :reason_code) }
   end
 
   test "with cohort email off everywhere the composer is refused and nothing is written or sent" do
