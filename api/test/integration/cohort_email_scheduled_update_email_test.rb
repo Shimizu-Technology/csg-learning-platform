@@ -321,6 +321,85 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal 1, CohortEmailOccurrence.where(school: @school, occurrence_key: "announcement:#{school_signed.id}").count
   end
 
+  test "turning email off, archiving, instructor or admin posting, edits and a stale tick all clear a held confirmation" do
+    ada = learner("Ada")
+    titles = [ "Turned off", "Archived", "Instructor moved", "Instructor posted", "Admin posted", "Admin edited", "Stale activation" ]
+    updates = travel_to(NOW) do
+      titles.to_h do |title|
+        # The stale one posts last, after the activation changes.
+        id = schedule_update(@instructor, title:, at: title == "Stale activation" ? AT + 2.hours : AT).dig("announcement", "id")
+        patch_update(@admin, id, cohort_email: confirmation(email_preview(@admin, title:, signer_role_key: "school")))
+        assert_equal "confirmed", payload.dig("announcement", "cohort_email", "state"), title
+        [ title, Announcement.find(id) ]
+      end
+    end
+    # Revoking the confirming admin leaves every one held for a current admin.
+    SchoolDirectory.new(admin_context(@backup)).revoke(@admin.id)
+    updates.each_value do |update|
+      assert_equal [ false, nil, "authority_lost" ], update.reload.cohort_email_options.values_at("consent", "actor_id", "cleared_reason"), update.title
+    end
+
+    travel_to(NOW + 5.minutes) do
+      patch_update(@backup, updates["Turned off"].id, cohort_email: { enabled: false })
+      assert_response :ok
+      assert_equal "off", payload.dig("announcement", "cohort_email", "state")
+      patch_update(@backup, updates["Archived"].id, status: "archived")
+      assert_response :ok
+      patch_update(@instructor, updates["Instructor moved"].id, scheduled_for: (AT + 1.hour).iso8601)
+      assert_response :ok
+      patch_update(@instructor, updates["Instructor posted"].id, status: "published")
+      assert_response :ok
+      patch_update(@backup, updates["Admin posted"].id, status: "published")
+      assert_response :ok
+      assert_equal "off", payload.dig("announcement", "cohort_email", "state"), "Posted without email: nothing to confirm"
+      patch_update(@backup, updates["Admin edited"].id, body: "#{BODY} Edited.")
+      assert_response :ok
+    end
+    expected = { "Turned off" => "turned_off", "Archived" => "archived", "Instructor moved" => "instructor_schedule",
+      "Instructor posted" => "instructor_post", "Admin posted" => "authority_lost", "Admin edited" => "material_edit",
+      "Stale activation" => "authority_lost" }
+    expected.each do |title, reason|
+      assert_equal [ false, nil, nil, reason ],
+        updates[title].reload.cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason"), title
+    end
+
+    tick(AT)
+    tick(AT + 1.hour)
+    assert_equal 0, CohortEmailOccurrence.where(school: @school).count, "The tick queues nothing for a cleared one, held or otherwise"
+    assert_empty CohortEmailAttentionItem.where(school_id: @school.id)
+    @setting.reload.update_columns(cohort_email_activation_version: @setting.cohort_email_activation_version + 1)
+    tick(AT + 2.hours)
+    assert_equal [ false, "activation_changed" ], updates["Stale activation"].reload.cohort_email_options.values_at("consent", "cleared_reason"),
+      "A tick that can't hold it clears it"
+    assert_nil update_occurrence(updates["Stale activation"])
+    updates.except("Archived").each_value do |update|
+      assert_equal "published", update.reload.status, update.title
+      assert Notification.exists?(notifiable: update, user_id: ada.id), "#{update.title}: posted in app"
+      assert_equal "off", get_update(@backup, update.id).dig("announcement", "cohort_email", "state"), update.title
+    end
+  end
+
+  test "a posted Update without an occasion reports its email off whatever its options say" do
+    learner("Ada")
+    update = travel_to(NOW) do
+      id = schedule_update(@instructor).dig("announcement", "id")
+      patch_update(@admin, id, cohort_email: confirmation(email_preview(@admin, signer_role_key: "school")))
+      Announcement.find(id)
+    end
+    held = update.cohort_email_options.merge("consent" => false, "actor_id" => nil, "signer_user_id" => nil, "cleared_reason" => "authority_lost")
+    update.update_columns(cohort_email_options: held)
+    assert_equal "needs_confirmation", get_update(@backup, update.id).dig("announcement", "cohort_email", "state"), "A held draft asks for a confirmation"
+    [ held, held.merge("consent" => true, "actor_id" => @admin.id, "cleared_reason" => nil) ].each do |options|
+      update.update_columns(status: Announcement.statuses.fetch("published"), published_at: NOW, scheduled_for: nil, cohort_email_options: options)
+      status = get_update(@backup, update.id).dig("announcement", "cohort_email")
+      assert_equal "off", status.fetch("state"), options.to_s
+    end
+    travel_to(NOW + 5.minutes) do
+      patch_update(@backup, update.id, cohort_email: confirmation(email_preview(@backup, signer_role_key: "school"), user: @backup))
+      assert_equal [ 422, "already_posted" ], [ response.status, payload["code"] ], "Posted without email: it can't be confirmed"
+    end
+  end
+
   test "pending and processing deletion keep a scheduled confirmation, and dispatch rechecks authority and recipients" do
     ada = learner("Ada")
     grace = learner("Grace")
