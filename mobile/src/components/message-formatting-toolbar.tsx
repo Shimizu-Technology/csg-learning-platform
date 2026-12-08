@@ -3,9 +3,9 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { Button } from '@/components/ui/button';
 import { CircleHelp, ALargeSmall, AtSign, Bold, Braces, Code2, Eye, EyeOff, Italic, Link2, List, ListOrdered, Quote, Strikethrough, Underline, type LucideIcon } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import { applyMessageFormat, applyMessageLink, messageFormatIsActive, type ComposerSelection, type MessageFormatAction } from '@/lib/message-formatting';
 import { messageBodyWithinLimit } from '@/lib/message-compose';
 import { messageBodyForSend } from '@/lib/code-paste';
@@ -133,12 +133,14 @@ export function MessageFormattingToolbar({ value, selection, visible, disabled, 
         </View>
       )}
       <Modal visible={visible && linkOpen} transparent animationType="fade" onRequestClose={() => setLinkOpen(false)}>
-        <View style={styles.modalRoot}>
+        {/* The card centers in the room above the keyboard, so the address stays in view as it opens. */}
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalRoot}>
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel adding link" style={StyleSheet.absoluteFill} onPress={() => setLinkOpen(false)} />
           <View style={styles.linkCard}>
-            <Text accessibilityRole="header" style={styles.linkTitle}>Add a link</Text>
-            <Text style={styles.linkCopy}>{selection.start === selection.end ? 'Enter the address, then replace the selected “link text”.' : 'The selected text will be used as the link label.'}</Text>
+            <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.title} style={styles.linkTitle}>Add a link</Text>
+            <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.linkCopy}>{selection.start === selection.end ? 'Enter the address, then replace the selected “link text”.' : 'The selected text will be used as the link label.'}</Text>
             <TextInput keyboardAppearance={scheme}
+              maxFontSizeMultiplier={fontScaleLimits.content}
               accessibilityLabel="Link address"
               autoCapitalize="none"
               autoCorrect={false}
@@ -154,11 +156,11 @@ export function MessageFormattingToolbar({ value, selection, visible, disabled, 
               value={url}
             />
             <View style={styles.linkActions}>
-              <Button accessibilityRole="button" onPress={() => setLinkOpen(false)} style={styles.cancel} variant="quiet" label="Cancel" textStyle={styles.cancelText} />
-              <Pressable accessibilityRole="button" disabled={!/^https?:\/\/\S+$/i.test(url.trim())} onPress={applyLink} style={[styles.add, !/^https?:\/\/\S+$/i.test(url.trim()) && styles.disabled]}><Text style={styles.addText}>Add link</Text></Pressable>
+              <Button accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => setLinkOpen(false)} style={styles.cancel} variant="quiet" textStyle={styles.cancelText}><Text maxFontSizeMultiplier={fontScaleLimits.utility}>Cancel</Text></Button>
+              <Pressable accessibilityRole="button" disabled={!/^https?:\/\/\S+$/i.test(url.trim())} onPress={applyLink} style={[styles.add, !/^https?:\/\/\S+$/i.test(url.trim()) && styles.disabled]}><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.addText}>Add link</Text></Pressable>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </>
   );
