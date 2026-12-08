@@ -10,16 +10,16 @@ const CANARY = 'CANARY7f3a'
 const state = vi.hoisted(() => ({ getLesson: vi.fn(), staff: false, arrivals: new Map<number, unknown>(), closers: new Map<number, (blockId: number) => void>() }))
 // The learner's cohorts, which a test can resolve after the page mounts.
 const cohorts = vi.hoisted(() => {
+  type Cohorts = { selectedCohortId: number | null; ready: boolean; selectedCohort: unknown }
   const listeners = new Set<() => void>()
-  const ready = { selectedCohortId: 2, ready: true, selectedCohort: { id: 2, features: { student_experience_v2: false } } }
-  const store = {
-    value: ready as { selectedCohortId: number | null; ready: boolean; selectedCohort: unknown },
+  const ready: Cohorts = { selectedCohortId: 2, ready: true, selectedCohort: { id: 2, features: { student_experience_v2: false } } }
+  let value = ready
+  return {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
-    get: () => store.value,
-    set: (value: typeof store.value) => { store.value = value; listeners.forEach((listener) => listener()) },
-    reset: () => { store.value = ready },
+    get: () => value,
+    set: (next: Cohorts) => { value = next; listeners.forEach((listener) => listener()) },
+    reset: () => { value = ready },
   }
-  return store
 })
 vi.mock('../../lib/api', () => ({ api: { getLesson: state.getLesson, getHelpRequests: vi.fn().mockResolvedValue({ data: { help_requests: [] } }) } }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 9, is_staff: state.staff } }) }))
