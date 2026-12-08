@@ -83,7 +83,7 @@ it('keeps the message box in view without smooth scrolling under reduced motion'
   vi.useFakeTimers()
   try {
     const original = window.matchMedia
-    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' })) as unknown as typeof window.matchMedia
     act(() => host.querySelector('textarea')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })))
     act(() => { vi.advanceTimersByTime(300) })
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: 'center', behavior: 'auto' })
@@ -91,6 +91,28 @@ it('keeps the message box in view without smooth scrolling under reduced motion'
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('gives both fields phone scroll room for Send and the tab bar, inside the form the lesson bar steps aside for', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => [...host.querySelectorAll('button')].find((node) => node.textContent === 'Add code or an error')!.click())
+  const form = host.querySelector('form')!
+  expect(form.hasAttribute('data-study-helper-form')).toBe(true)
+  const fields = [...form.querySelectorAll('textarea')]
+  expect(fields.map((field) => field.id)).toEqual(['hint-helper-message-7', expect.stringMatching(/./)])
+  for (const field of fields) {
+    expect(field.classList).toContain('max-lg:scroll-mb-[calc(10rem+var(--keyboard-inset,0px)+env(safe-area-inset-bottom,0px))]')
+    expect(field.classList).toContain('max-lg:scroll-mt-16')
+    expect(field.classList).toContain('scroll-mb-24')
+  }
+  expect(form.querySelector('button[type="submit"]')!.textContent).toBe('Send')
+})
+
+it('focuses the new code box inside the tap, with no timer, so mobile Safari opens the keyboard', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  act(() => [...host.querySelectorAll('button')].find((node) => node.textContent === 'Add code or an error')!.click())
+  expect(document.activeElement).toBe(host.querySelector('#hint-helper-code-7'))
 })
 
 it('says so when accepting the notice fails, and clears it on the next try', async () => {
@@ -623,6 +645,44 @@ it('holds a paste to the code bound in characters', async () => {
   expect(host.textContent).toContain('8,000/8,000')
 })
 
+it('says when a long paste was cut at the limit, and the note goes once an edit fits', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  const note = () => host.querySelector('[data-study-helper-cut="paste"]')!
+  expect(note().getAttribute('role')).toBe('status')
+  expect(note().textContent).toBe('')
+  // Mounted before any cut and never display:none, so screen readers announce what appears in it.
+  expect(note().className).not.toMatch(/hidden/)
+  expect(getComputedStyle(note()).display).not.toBe('none')
+  const trace = `${'File "main.py", line 3\n'.repeat(400)}TypeError: unsupported operand`
+  expect(Array.from(trace).length).toBeGreaterThan(PASTE_MAX)
+  await type(trace, pasteBox()!)
+  expect(Array.from(pasteBox()!.value)).toHaveLength(PASTE_MAX)
+  expect(note().textContent).toBe('That was longer than 8,000 characters, so the end was cut off. If the error is at the end, paste just that part.')
+  expect(host.querySelector('[data-study-helper-cut="message"]')!.textContent).toBe('')
+  await type('TypeError: unsupported operand', pasteBox()!)
+  expect(note().textContent).toBe('')
+})
+
+it('says when the message was cut at its limit', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const note = () => host.querySelector('[data-study-helper-cut="message"]')!
+  await type('x'.repeat(1501))
+  expect(note().textContent).toBe('That was longer than 1,500 characters, so the end was cut off.')
+  await type('Shorter now')
+  expect(note().textContent).toBe('')
+})
+
+it('Remove clears only the code box note, not the message note', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await type('x'.repeat(1501))
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  await type('y'.repeat(PASTE_MAX + 1), pasteBox()!)
+  expect(host.querySelector('[data-study-helper-cut="paste"]')!.textContent).not.toBe('')
+  await act(async () => buttonNamed('Remove')!.click())
+  expect(host.querySelector('[data-study-helper-cut="message"]')!.textContent).toBe('That was longer than 1,500 characters, so the end was cut off.')
+})
+
 it('cuts a paste into the code field at the cursor, even when it repeats the code\'s first characters', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
   await act(async () => buttonNamed('Add code or an error')!.click())
@@ -657,6 +717,187 @@ it('names the message or code when the screen blocks a send with pasted code, an
 })
 
 const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.includes(label))
+
+it('New question clears the pasted code, so it does not go with a different problem', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  await type('x'.repeat(PASTE_MAX + 1), pasteBox()!)
+  expect(host.querySelector('[data-study-helper-cut="paste"]')!.textContent).not.toBe('')
+  await act(async () => {
+    button('New question')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(pasteBox()).toBeNull()
+  expect(buttonNamed('Add code or an error')).toBeDefined()
+  expect(host.querySelector('[data-study-helper-cut="paste"]')).toBeNull()
+
+  mocks.send.mockImplementation(async (request: { client_request_id: string }) => completed(request.client_request_id))
+  await type('A different problem now')
+  await submit()
+  expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('code')
+})
+
+it('on a phone, keeps the focused box with its counter above the keyboard, and Send too when it fits', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const original = { matchMedia: window.matchMedia, viewport: window.visualViewport, scrollBy: window.scrollBy }
+  const scrollBy = vi.fn()
+  const listeners: Record<string, () => void> = {}
+  const viewport = { offsetTop: 0, height: 380, addEventListener: (type: string, fn: () => void) => { listeners[type] = fn }, removeEventListener: vi.fn() }
+  window.matchMedia = vi.fn((query: string) => ({ matches: query === '(max-width: 1023.98px)' })) as unknown as typeof window.matchMedia
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+  const box = host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!
+  const group = box.closest('[data-study-helper-field]')!
+  expect(group.contains(host.querySelector('[data-study-helper-cut="message"]'))).toBe(true)
+  const send = host.querySelector('button[type="submit"]')!
+  const place = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect
+  vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(place(500, 620))
+  vi.spyOn(send, 'getBoundingClientRect').mockReturnValue(place(636, 680))
+  vi.useFakeTimers()
+  try {
+    act(() => box.focus())
+    act(() => { vi.advanceTimersByTime(300) })
+    // Box and Send fit in 380px: Send's bottom lands 8px above the keyboard line.
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 680 - (380 - 8), behavior: 'smooth' })
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+
+    // A shorter visible area (the keyboard grew): the box wins over Send.
+    viewport.height = 200
+    vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(place(150, 300))
+    vi.spyOn(send, 'getBoundingClientRect').mockReturnValue(place(316, 360))
+    act(() => { listeners.resize(); vi.advanceTimersByTime(20) })
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 300 - (200 - 8), behavior: 'smooth' })
+
+    // After the box loses focus nothing moves the page.
+    scrollBy.mockClear()
+    act(() => box.blur())
+    act(() => { listeners.resize(); vi.advanceTimersByTime(20) })
+    expect(scrollBy).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    window.matchMedia = original.matchMedia
+    window.scrollBy = original.scrollBy
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: original.viewport })
+  }
+})
+
+// A phone layout with a 380px visible area, a ResizeObserver the test can fire,
+// and counts of the listeners left attached.
+function phoneStage() {
+  const original = { matchMedia: window.matchMedia, viewport: window.visualViewport, scrollBy: window.scrollBy, ResizeObserver: globalThis.ResizeObserver }
+  const resizeListeners = new Set<() => void>()
+  const viewport = {
+    offsetTop: 0, height: 380,
+    addEventListener: (_type: string, fn: () => void) => { resizeListeners.add(fn) },
+    removeEventListener: (_type: string, fn: () => void) => { resizeListeners.delete(fn) },
+  }
+  const observers: { callback: () => void; targets: Element[]; connected: boolean }[] = []
+  class FakeResizeObserver {
+    entry: { callback: () => void; targets: Element[]; connected: boolean }
+    constructor(callback: () => void) { this.entry = { callback, targets: [], connected: true }; observers.push(this.entry) }
+    observe(target: Element) { this.entry.targets.push(target) }
+    disconnect() { this.entry.connected = false }
+  }
+  const scrollBy = vi.fn()
+  window.matchMedia = vi.fn((query: string) => ({ matches: query === '(max-width: 1023.98px)' })) as unknown as typeof window.matchMedia
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+  globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver
+  return {
+    scrollBy, resizeListeners, observers,
+    restore() {
+      window.matchMedia = original.matchMedia
+      window.scrollBy = original.scrollBy
+      globalThis.ResizeObserver = original.ResizeObserver
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: original.viewport })
+    },
+  }
+}
+const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect
+
+it('reveals a cut-off note that appears while the box has focus, and never moves the page for the learner scrolling', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const stage = phoneStage()
+  vi.useFakeTimers()
+  try {
+    const box = host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!
+    const group = box.closest('[data-study-helper-field]')!
+    const send = host.querySelector('button[type="submit"]')!
+    const groupRect = vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(rect(250, 364))
+    // Send doesn't fit with the box, so the box sits just above the keyboard line (380 - 8).
+    vi.spyOn(send, 'getBoundingClientRect').mockReturnValue(rect(580, 624))
+    act(() => box.focus())
+    act(() => { vi.advanceTimersByTime(300) })
+    expect(stage.scrollBy).not.toHaveBeenCalled()
+    expect(stage.observers).toHaveLength(1)
+    expect(stage.observers[0].targets).toEqual([group])
+
+    // An overlong message: the note mounts under the counter, 40px of it below the line.
+    await type('x'.repeat(1501), box)
+    expect(group.querySelector('[data-study-helper-cut="message"]')!.textContent).not.toBe('')
+    groupRect.mockReturnValue(rect(250, 404))
+    act(() => { stage.observers[0].callback(); vi.advanceTimersByTime(20) })
+    expect(stage.scrollBy).toHaveBeenLastCalledWith({ top: 404 - (380 - 8), behavior: 'smooth' })
+
+    // The learner scrolls: the group moves but doesn't grow, so nothing follows.
+    stage.scrollBy.mockClear()
+    groupRect.mockReturnValue(rect(400, 554))
+    act(() => { stage.observers[0].callback(); vi.advanceTimersByTime(20) })
+    expect(stage.scrollBy).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    stage.restore()
+  }
+})
+
+it('keeps one keep-in-view at a time, and leaves no timer or listener behind after unmount', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const stage = phoneStage()
+  vi.useFakeTimers()
+  try {
+    const box = host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!
+    expect(vi.getTimerCount()).toBe(0)
+    act(() => box.focus())
+    act(() => { box.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    act(() => { vi.advanceTimersByTime(0) }) // React's own scheduler tick, not ours
+    expect(stage.resizeListeners.size).toBe(1)
+    expect(stage.observers.filter((observer) => observer.connected)).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(1)
+
+    // Unmounted while focused, with no blur and no wait.
+    await act(async () => root.unmount())
+    expect(vi.getTimerCount()).toBe(0)
+    expect(stage.resizeListeners.size).toBe(0)
+    expect(stage.observers.filter((observer) => observer.connected)).toHaveLength(0)
+  } finally {
+    root = createRoot(host)
+    vi.useRealTimers()
+    stage.restore()
+  }
+})
+
+it('cancels the desktop centring when the box goes away first', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  try {
+    act(() => host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!.focus())
+    act(() => { vi.advanceTimersByTime(0) }) // React's own scheduler tick, not ours
+    expect(vi.getTimerCount()).toBe(1)
+    await act(async () => root.unmount())
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(300)
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  } finally {
+    root = createRoot(host)
+    vi.useRealTimers()
+  }
+})
+
+it('keeps Send in normal flow: no sticky row', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const row = host.querySelector('button[type="submit"]')!.parentElement!
+  expect(row.className).not.toMatch(/sticky|bottom-/)
+})
 
 it('New question sends the next message without the current thread, and lists the current one under earlier questions', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })

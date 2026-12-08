@@ -1,0 +1,92 @@
+/** Space kept between a revealed field and the edge of what's visible. */
+export const REVEAL_GAP_PX = 8
+/** Wait for the on-screen keyboard to finish opening before the first reveal. */
+export const REVEAL_DELAY_MS = 300
+
+export interface Span { top: number; bottom: number }
+
+/**
+ * How far to scroll (positive is down) so `field` sits fully inside `area`
+ * with `gap` to spare. `extraBottom` (the bottom of a control under the field,
+ * such as Send) is brought into view too when field and control fit together;
+ * when they don't, the field wins. A field taller than the area keeps its top
+ * in view.
+ */
+export function revealDelta(field: Span, area: Span, extraBottom?: number | null, gap = REVEAL_GAP_PX): number {
+  const top = area.top + gap
+  const bottom = area.bottom - gap
+  const room = bottom - top
+  const wanted = extraBottom != null && extraBottom > field.bottom && extraBottom - field.top <= room ? extraBottom : field.bottom
+  if (wanted - field.top > room || field.top < top) return Math.round(field.top - top)
+  if (wanted > bottom) return Math.round(wanted - bottom)
+  return 0
+}
+
+/**
+ * What a learner can see, in viewport coordinates. Uses the visual viewport
+ * when the browser has one (it shrinks above an on-screen keyboard), else the
+ * window less the `--keyboard-inset` the keyboard-aware viewport publishes.
+ * Sticky or fixed chrome that steps aside with the keyboard (`.hide-with-keyboard`:
+ * the app header and the bottom tab bar) narrows it while it's showing.
+ */
+export function visibleArea(): Span {
+  const root = document.documentElement
+  const viewport = window.visualViewport
+  const inset = Number.parseFloat(getComputedStyle(root).getPropertyValue('--keyboard-inset')) || 0
+  let top = viewport ? viewport.offsetTop : 0
+  let bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight - inset
+  for (const chrome of document.querySelectorAll<HTMLElement>('.hide-with-keyboard')) {
+    const style = getComputedStyle(chrome)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
+    if (style.position !== 'fixed' && style.position !== 'sticky') continue
+    const rect = chrome.getBoundingClientRect()
+    if (!rect.height) continue
+    if (rect.top <= top + 1 && rect.bottom > top) top = rect.bottom
+    else if (rect.bottom >= bottom - 1 && rect.top < bottom) bottom = rect.top
+  }
+  return { top, bottom }
+}
+
+/**
+ * While `field` keeps focus, keeps `group` (the field with its counter and
+ * notes) fully above the on-screen keyboard, and `extra` too when it fits.
+ * Runs once the keyboard has had time to open, again whenever the visual
+ * viewport resizes, and again when the group grows (a cut-off note appearing
+ * under the counter). The learner's own scrolling never triggers it. Stops on
+ * blur; the caller also runs the returned stop when the field goes away
+ * without a blur (unmount, disabled while sending).
+ */
+export function keepFieldAboveKeyboard(field: HTMLElement, group: HTMLElement, extra: HTMLElement | null, behavior: ScrollBehavior) {
+  const viewport = window.visualViewport
+  let frame = 0
+  let height = group.getBoundingClientRect().height
+  const reveal = () => {
+    if (document.activeElement !== field || !group.isConnected) return stop()
+    const rect = group.getBoundingClientRect()
+    const delta = revealDelta({ top: rect.top, bottom: rect.bottom }, visibleArea(), extra?.isConnected ? extra.getBoundingClientRect().bottom : null)
+    if (delta) window.scrollBy({ top: delta, behavior })
+  }
+  const onResize = () => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(reveal)
+  }
+  // Only growth counts: the observer also reports the first size and shrinking.
+  const growth = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    const next = group.getBoundingClientRect().height
+    const grew = next > height
+    height = next
+    if (grew) onResize()
+  })
+  const timer = window.setTimeout(reveal, REVEAL_DELAY_MS)
+  function stop() {
+    window.clearTimeout(timer)
+    cancelAnimationFrame(frame)
+    growth?.disconnect()
+    viewport?.removeEventListener('resize', onResize)
+    field.removeEventListener('blur', stop)
+  }
+  viewport?.addEventListener('resize', onResize)
+  growth?.observe(group)
+  field.addEventListener('blur', stop)
+  return stop
+}
