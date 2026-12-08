@@ -24,6 +24,7 @@ test('only public https hosts open or save, like the API', () => {
     expect(linkUrlProblem(url)).toBeNull();
     expect(safeExternalFileUrl(url)).toBe(url);
   }
+  expect(safeExternalFileUrl(' https://Code.Shimizu-Technology.Com/#project=x&return=y&helper=1 ')).toBe('https://Code.Shimizu-Technology.Com/#project=x&return=y');
 });
 
 test('IPv6 addresses expand the same way in every spelling', () => {

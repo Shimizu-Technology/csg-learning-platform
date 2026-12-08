@@ -1,4 +1,4 @@
-import { openAuthenticatedWebLesson, onWebHandoffClosed, openWebTask } from '../external-links';
+import { openAuthenticatedWebLesson, onWebHandoffClosed, openExternalPage, openWebTask } from '../external-links';
 import { ApiError, type CsgApi } from '../api';
 import { brand } from '../brand';
 const mockOpen = jest.fn();
@@ -24,4 +24,11 @@ it('requests the exact lesson editor handoff and preserves the route if the serv
   await openWebTask({ webHandoff } as unknown as CsgApi, '/admin/lessons/42/edit');
   expect(webHandoff).toHaveBeenCalledWith('/admin/lessons/42/edit');
   expect(mockOpen).toHaveBeenLastCalledWith(`${brand.appUrl}/admin/lessons/42/edit`, expect.anything());
+});
+
+it('opens a link without its helper flag unless it is a starter link Learn flagged', async () => {
+  await openExternalPage('https://Code.Shimizu-Technology.Com/#project=x&return=y&helper=1');
+  expect(mockOpen).toHaveBeenLastCalledWith('https://code.shimizu-technology.com/#project=x&return=y', expect.anything());
+  await openExternalPage('https://code.shimizu-technology.com/#project=x&helper=1', { keepHelper: true });
+  expect(mockOpen).toHaveBeenLastCalledWith('https://code.shimizu-technology.com/#project=x&helper=1', expect.anything());
 });

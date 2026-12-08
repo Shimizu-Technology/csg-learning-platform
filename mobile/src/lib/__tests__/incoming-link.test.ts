@@ -96,3 +96,70 @@ it('restores a securely stored grant in a new app process and removes it after s
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('csg-school-invitation');
   });
 });
+
+describe('Hafa Code hand-off links', () => {
+  const CANARY = 'CANARY-CODE-7f3';
+  const payload = `z.${Buffer.from(JSON.stringify({ v: 1, files: [{ path: 'main.py', content: `print("${CANARY}")` }] })).toString('base64url')}`;
+  const expectNoHandoffData = (path: string) => {
+    expect(path).not.toContain(CANARY);
+    expect(path).not.toContain(payload);
+    expect(path).not.toMatch(/handoff|hint/i);
+  };
+
+  it.each([
+    'https://learn.codeschoolofguam.com/hint-handoff?lesson=42&block=8&cohort_id=2',
+    'https://learn.codeschoolofguam.com/hint-handoff/?lesson=42&block=8&cohort_id=2',
+    'https://learn.codeschoolofguam.com/HINT-HANDOFF?lesson=42&block=8&cohort_id=2',
+    'csglearn://hint-handoff?lesson=42&block=8&cohort_id=2',
+    'hafaclass://Hint-Handoff/?lesson=42&block=8&cohort_id=2',
+    '/hint-handoff?lesson=42&block=8&cohort_id=2&hint=1&school_slug=actualize&extra=x',
+  ])('opens a hand-off forced into the app at the lesson block with nothing kept: %s', link => {
+    for (const fragment of [`#handoff=${payload}`, `#HANDOFF=${payload}`, '']) {
+      queueIncomingLink(link + fragment);
+      expect(peekIncomingTarget()).toEqual({ path: '/lesson/42?cohort_id=2&block_id=8', schoolSlug: null });
+      expectNoHandoffData(takeIncomingLink()!);
+    }
+  });
+
+  it('drops an invalid cohort or block and refuses an invalid lesson', () => {
+    expect(incomingPath(`/hint-handoff?lesson=42&block=x&cohort_id=0#handoff=${payload}`)).toBe('/lesson/42');
+    for (const query of ['lesson=abc&block=8', 'lesson=042&block=8', 'block=8', 'lesson=1&lesson=2&block=8']) {
+      expect(incomingPath(`https://learn.codeschoolofguam.com/hint-handoff?${query}#handoff=${payload}`)).toBe('/link-unavailable');
+    }
+  });
+
+  it.each([
+    [`/lessons/42?cohort_id=2&hint=1#handoff=${payload}`, '/lesson/42?cohort_id=2'],
+    [`https://learn.codeschoolofguam.com/lessons/42?hint=paste#HANDOFF=${payload}`, '/lesson/42'],
+    ['/lessons/42?cohort_id=2&hint=1#block-8', '/lesson/42?cohort_id=2&block_id=8'],
+    [`/lessons/42?cohort_id=2#block-8#handoff=${payload}`, '/lesson/42?cohort_id=2'],
+  ])('opens a lesson link carrying hand-off data with only the block anchor: %s', (link, expected) => {
+    expect(incomingPath(link)).toBe(expected);
+    expectNoHandoffData(incomingPath(link));
+  });
+
+  it.each([
+    `https://learn.codeschoolofguam.com/admin/cohorts/1/settings#handoff=${payload}`,
+    `csglearn://admin/cohorts/1/settings#HANDOFF=${payload}`,
+    `/messages/7?hint=1#handoff=${payload}`,
+    `/admin/cohorts/1/settings#intro#handoff=${payload}`,
+    `/admin/cohorts/1/settings?note=handoff=${payload}`,
+  ])('keeps hand-off data out of every other destination, including the web fallback: %s', link => {
+    const path = incomingPath(link);
+    expectNoHandoffData(path);
+    expectNoHandoffData(decodeURIComponent(path));
+  });
+
+  it('keeps an ordinary fallback path once the hand-off fragment is gone', () => {
+    expect(incomingPath(`/admin/cohorts/1/settings#handoff=${payload}`)).toBe('/link-unavailable?path=%2Fadmin%2Fcohorts%2F1%2Fsettings');
+  });
+});
+
+it.each([
+  'https://learn.codeschoolofguam.com/lessons/42?school_slug=handoff=z.CANARY',
+  '/lessons/42?cohort_id=2&school_slug=x%23HANDOFF%3Dz.CANARY',
+])('drops a link whose school slug carries hand-off data: %s', link => {
+  queueIncomingLink(link);
+  expect(peekIncomingTarget()).toEqual({ path: '/link-unavailable', schoolSlug: null });
+  takeIncomingLink();
+});

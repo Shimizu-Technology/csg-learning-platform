@@ -182,7 +182,7 @@ describe('MessageBubble', () => {
 
     fireEvent.press(screen.getByRole('link'));
 
-    expect(openUrl).toHaveBeenCalledWith('https://example.com/docs');
+    expect(openUrl).toHaveBeenCalledWith('https://example.com/docs', undefined);
   });
 
   it('opens the complete destination when a markdown link URL contains parentheses', () => {
@@ -193,7 +193,7 @@ describe('MessageBubble', () => {
 
     fireEvent.press(screen.getByRole('link'));
 
-    expect(openUrl).toHaveBeenCalledWith(href);
+    expect(openUrl).toHaveBeenCalledWith(href, undefined);
     expect(screen.queryByText(').')).toBeNull();
   });
 });

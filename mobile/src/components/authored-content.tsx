@@ -10,7 +10,7 @@ import { fonts, monoFont } from '@/constants/csg-theme';
 import { authoredContentSource, CODE_TAG, extractCodeBlocks, markStarterLinks, STARTER_TAG } from '@/lib/authored-content';
 import { brand } from '@/lib/brand';
 import { openContentLink } from '@/lib/content-links';
-import { DEFAULT_STARTER_LABEL, isHafaStarterLink, STARTER_HINTS, withLessonReturn, type LessonReturn, type StarterHint } from '@/lib/hafa-starter-links';
+import { DEFAULT_STARTER_LABEL, isHafaStarterLink, STARTER_HINTS, starterTarget, type LessonReturn, type StarterHint } from '@/lib/hafa-starter-links';
 import { safeExternalUrl } from '@/lib/learning';
 import { MessageCodeBlock } from './message-code-block';
 
@@ -50,8 +50,9 @@ function starterLabel(tnode: TNode, href: string) {
 }
 
 function openLink(href: string, starterLinks?: StarterLinkContext) {
-  const target = starterLinks && isHafaStarterLink(href) ? withLessonReturn(href, starterLinks.lessonReturn) : href;
-  void openContentLink(target).catch((error) => Alert.alert('Could not open link', (error as Error).message));
+  // Only Learn's own flag survives: openContentLink drops `helper` from every other link.
+  const target = starterTarget(href, starterLinks?.lessonReturn);
+  void openContentLink(target.href, { keepHelper: target.keepHelper }).catch((error) => Alert.alert('Could not open link', (error as Error).message));
 }
 
 const AUTHORED_SYSTEM_FONTS = [...new Set([

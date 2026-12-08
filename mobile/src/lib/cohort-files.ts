@@ -1,6 +1,7 @@
 import type { CsgApi } from './api';
 import type { components } from './api.generated';
 import { formatFileSize } from './attachments';
+import { withoutHelperParams } from './hafa-starter-links';
 
 export { cohortFileNotificationPath } from './notification-path';
 
@@ -168,7 +169,7 @@ export function linkUrlProblem(url: string) {
 
 /** A saved link, only if it is a public https address. */
 export function safeExternalFileUrl(url: string | null | undefined) {
-  return url && !publicHttpsProblem(url) ? url.trim() : null;
+  return url && !publicHttpsProblem(url) ? withoutHelperParams(url.trim()) : null;
 }
 
 /** Review loop: any item in a student's folder that students can see. */

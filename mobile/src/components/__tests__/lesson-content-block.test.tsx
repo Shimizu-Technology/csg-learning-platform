@@ -674,3 +674,40 @@ it('shows non-interactive section timestamps and manual completion for Google Dr
   expect(screen.queryByRole('button', { name: /^Play Setup/ })).toBeNull();
   expect(screen.getByRole('button', { name: 'Mark complete' })).toBeTruthy();
 });
+
+describe('Hafa Code starter links', () => {
+  const STARTER = 'https://code.shimizu-technology.com/?lang=python#project=z.abc-_';
+  const exercise = (overrides: Partial<LessonContentBlock> = {}) => checkpoint({ id: 9, block_type: 'exercise', title: 'Expense summary', body: `[Open starter in Hafa Code](${STARTER})`, submission_type: null, effective_submission_type: null, ...overrides });
+  const openedStarter = (block: LessonContentBlock, props: { lessonFromServer?: boolean; lessonWritesPaused?: boolean } = {}) => {
+    const { openExternalPage } = jest.requireMock<{ openExternalPage: jest.Mock }>('@/lib/external-links');
+    openExternalPage.mockClear();
+    const screen = renderWithQuery(<LessonContentBlockCard block={block} lesson={lesson} {...props} />);
+    fireEvent.press(screen.getByRole('link', { name: 'Open starter in Hafa Code' }));
+    const opened = openExternalPage.mock.calls[0][0] as string;
+    screen.unmount();
+    expect(opened.startsWith(`${STARTER}&return=`)).toBe(true);
+    return new URLSearchParams(opened.split('#')[1]);
+  };
+
+  it('returns to the web lesson block with the helper flag when the server says the helper is available', () => {
+    const hash = openedStarter(exercise({ study_helper_panel: 'available' }), { lessonFromServer: true });
+    expect(hash.get('return')).toBe('https://learn.codeschoolofguam.com/lessons/138?cohort_id=2#block-9');
+    expect(hash.get('helper')).toBe('1');
+  });
+
+  it.each([
+    ['unavailable', exercise({ study_helper_panel: 'unavailable' }), { lessonFromServer: true }],
+    ['helper off for the cohort', exercise(), { lessonFromServer: true }],
+    ['a saved lesson', exercise({ study_helper_panel: 'available' }), { lessonFromServer: false }],
+    ['offline', exercise({ study_helper_panel: 'available' }), { lessonFromServer: true, lessonWritesPaused: true }],
+  ] as const)('keeps the block anchor but no helper flag when %s', (_case, block, props) => {
+    const hash = openedStarter(block, props);
+    expect(hash.get('return')).toBe('https://learn.codeschoolofguam.com/lessons/138?cohort_id=2#block-9');
+    expect(hash.has('helper')).toBe(false);
+  });
+
+  it('gives staff previews no helper flag', () => {
+    mockIsStaff = true;
+    expect(openedStarter(exercise({ study_helper_panel: 'available' }), { lessonFromServer: true }).has('helper')).toBe(false);
+  });
+});

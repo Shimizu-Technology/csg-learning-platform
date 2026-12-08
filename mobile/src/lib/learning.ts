@@ -1,3 +1,4 @@
+import { withoutHelperParams } from './hafa-starter-links';
 import { effectiveSubmissionType } from './submission-type';
 import { resolveSchoolScope, type SchoolScope } from './school-context';
 import type { HelpRequest, Intervention, LessonContentBlock, StaffDashboard, StudentDashboard, StudentProgressDetail, Submission, SubmissionBrief, SubmissionInput, SupportQueue } from './types';
@@ -194,11 +195,16 @@ export function buildSubmissionInput(contentBlockId: number, type: string, value
   };
 }
 
-export function safeExternalUrl(value: string | null | undefined) {
+/**
+ * An http(s) link the app may open outside itself, without any `helper` parameter
+ * unless it is a starter link Learn flagged (`keepHelper`, see starterTarget).
+ */
+export function safeExternalUrl(value: string | null | undefined, { keepHelper = false }: { keepHelper?: boolean } = {}) {
   if (!value) return null;
+  const strip = (link: string) => (keepHelper ? link : withoutHelperParams(link));
   try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
+    const url = new URL(strip(value));
+    return url.protocol === 'https:' || url.protocol === 'http:' ? strip(url.toString()) : null;
   } catch {
     return null;
   }
