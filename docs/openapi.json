@@ -8730,9 +8730,6 @@
           },
           "404": {
             "description": "Not the platform owner, or not a worrying flag"
-          },
-          "503": {
-            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
           }
         }
       }
@@ -8765,9 +8762,6 @@
           },
           "404": {
             "description": "Not the platform owner, or not a worrying flag"
-          },
-          "503": {
-            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
           }
         }
       }

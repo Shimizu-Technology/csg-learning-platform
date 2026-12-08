@@ -16,7 +16,10 @@ module Api
         include AuthenticatedRateLimits
         include AiFoundationBoundary
         before_action { response.headers["Cache-Control"] = "private, no-store" }
-        # Each read writes its audit event; maintenance allows no writes.
+        # Each read writes its audit event, and maintenance allows no writes.
+        # The owner, the only caller, is exempt from maintenance, so this is a
+        # defensive check that never fires today, and the route documents no
+        # 503; it keeps a read from going unlogged if that ever changes.
         before_action { render_maintenance_mode if maintenance_read_only_request? }
 
         # GET /api/v1/study_helper/alert_conversations/:flag_id

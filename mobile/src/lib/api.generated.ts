@@ -8879,13 +8879,6 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
             };
         };
         put?: never;
@@ -8930,13 +8923,6 @@ export interface paths {
                 };
                 /** @description Not the platform owner, or not a worrying flag */
                 404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
-                503: {
                     headers: {
                         [name: string]: unknown;
                     };
