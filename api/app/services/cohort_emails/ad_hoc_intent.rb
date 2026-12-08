@@ -144,10 +144,8 @@ module CohortEmails
     # learners are left out. Returns the number inserted.
     def fan_out!(occurrence, cohort:, users:, memberships:, now:, key_ring: RecipientKey.from_env)
       snapshot = occurrence.message_snapshot
-      audience = PlanningAudience.new(cohort, users: users.index_by(&:id), memberships: memberships.index_by(&:user_id), now:)
-      ids = users.map(&:id)
-      learners = snapshot.dig("rules", "audience", "students") ? ids.select { |id| audience.learner(id)&.pending == false } : []
-      staff = snapshot.dig("rules", "audience", "staff") ? audience.staff(ids) - learners : []
+      learners, staff = recipients(cohort, users:, memberships:, now:, students: snapshot.dig("rules", "audience", "students"),
+        staff: snapshot.dig("rules", "audience", "staff"))
       policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
       by_id = users.index_by(&:id)
       rows = (learners.map { |id| [ id, true ] } + staff.map { |id| [ id, false ] }).sort.filter_map do |id, learner|
@@ -161,12 +159,35 @@ module CohortEmails
       rows.size
     end
 
-    # Learners and staff who would be addressed now, before any lock. Callers
-    # lock these users and fan out from the locked rows.
+    # Among these users, the learners and staff fan-out addresses: no pending
+    # learners, and nobody archived, without an email address, or with a
+    # pending, processing or completed deletion request. Staff who are also
+    # learners count once, as learners.
+    def recipients(cohort, users:, memberships:, now:, students:, staff:)
+      audience = PlanningAudience.new(cohort, users: users.index_by(&:id), memberships: memberships.index_by(&:user_id), now:)
+      ids = users.map(&:id)
+      learners = students ? ids.select { |id| audience.learner(id)&.pending == false } : []
+      team = staff ? audience.staff(ids) - learners : []
+      [ learners, team ]
+    end
+
+    # Learners and staff who might be addressed now, before any lock. Callers
+    # lock these users and fan out from the locked rows, which filters them
+    # again. A superset: use estimate for anything shown to an admin.
     def candidate_ids(cohort, context:, now:, students:, staff:)
       learners = students ? PreviewRecipients.new(cohort, context:, now:).each.reject(&:pending).map { |item| item.enrollment.user_id } : []
       team = staff ? SignerResolver.staff_for(cohort).where("BTRIM(users.email) <> ''").pluck(:id) : []
       [ learners, team ]
+    end
+
+    # The people a confirmation now would address, read without locks and
+    # filtered exactly as fan-out filters, so a count never includes someone
+    # fan-out leaves out (or reveals a deletion request by a later drop).
+    def estimate(cohort, context:, now:, students:, staff:)
+      ids = candidate_ids(cohort, context:, now:, students:, staff:).flatten.uniq
+      users = User.where(id: ids).order(:id).to_a
+      memberships = context.memberships.where(user_id: ids).order(:id).to_a
+      recipients(cohort, users:, memberships:, now:, students:, staff:)
     end
 
     # Display counts for the composer and its list.

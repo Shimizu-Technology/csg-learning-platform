@@ -26,12 +26,12 @@ module CohortEmails
       now = @clock.call
       assignments = SignerResolver.assignments_for(cohort).order(:id).to_a
       signers = AdHocIntent.signer_options(cohort, admin_id: @actor.id, school:, setting:, assignments:)
-      learners, staff = AdHocIntent.candidate_ids(cohort, context: @context, now:, students: true, staff: true)
+      learners, staff = AdHocIntent.estimate(cohort, context: @context, now:, students: true, staff: true)
       inputs = inputs_for(cohort, school, setting, nil, now)
       {
         activation_version: setting.cohort_email_activation_version, archived: cohort.archived?,
         signers: signers.map { |signer| signer_json(signer) },
-        audience: { students: learners.size, staff: (staff - learners).size },
+        audience: { students: learners.size, staff: staff.size },
         fields: AdHocIntent::FIELDS, send_window: send_window(inputs), validity_days: AdHocIntent::VALIDITY_DAYS,
         one_offs: recent(cohort, now)
       }
@@ -50,10 +50,10 @@ module CohortEmails
       inputs = inputs_for(cohort, school, setting, nil, now)
       snapshot = snapshot_for(draft, signer, inputs, now)
       copy = render!(cohort, school, setting, inputs, snapshot, signer, now)
-      learners, staff = AdHocIntent.candidate_ids(cohort, context: @context, now:, students: draft.students, staff: draft.staff)
+      learners, staff = AdHocIntent.estimate(cohort, context: @context, now:, students: draft.students, staff: draft.staff)
       {
         preview: copy.merge(category: draft.category, signer: signer_json(signer)),
-        audience: { students: learners.size, staff: (staff - learners).size },
+        audience: { students: learners.size, staff: staff.size },
         send_window: send_window(inputs), preview_digest: AdHocIntent.content_digest(draft, signer)
       }
     end
@@ -173,6 +173,11 @@ module CohortEmails
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
           delivery.id
         end
+        # Mail is waiting but none of it can go before the email expires: keep
+        # the hold rather than report it confirmed. The transaction rolls back.
+        if deliveries.any? && replanned.empty?
+          raise ScheduleApprover::Unavailable.new("one_off_closed", "No waiting copy can go out before this email expires. Write a new one.")
+        end
         resolve_reviews(cohort, occurrence, replanned, now) # L12
         audit("cohort_email.one_off_reconfirmed", occurrence, details: { signer_role_key:, recipients: replanned.size })
         { one_off: as_json(occurrence, now), replayed: false }
@@ -240,7 +245,8 @@ module CohortEmails
       stored = occurrence.message_snapshot
       same = AdHocIntent.occurrence?(occurrence) && occurrence.source_kind == "manual" &&
         stored.values_at("subject", "body") == [ draft.subject, draft.body ] &&
-        stored.dig("rules", "category") == draft.category && stored.dig("rules", "audience") == draft.audience
+        stored.dig("rules", "category") == draft.category && stored.dig("rules", "audience") == draft.audience &&
+        stored.dig("rules", "signer_role_key") == draft.signer_role_key
       raise ScheduleApprover::Conflict.new("request_reused", "This confirmation was already used for another email. Preview it again.") unless same
 
       { one_off: as_json(occurrence, now), replayed: true }

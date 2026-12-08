@@ -47,7 +47,7 @@ function audienceLabel(audience: { students: number; staff: number }, draft: Dra
 
 function statusLabel(item: OneOff) {
   const { queued, sent, needs_review: review, not_sent: notSent } = item.counts
-  if (item.needs_confirmation) return `Held · ${people(review || queued, 'email needs', 'emails need')} a current signer`
+  if (item.needs_confirmation) return `Held · ${people(review || queued, 'email needs', 'emails need')} confirming again`
   return [
     queued > 0 && `${queued} waiting`,
     sent > 0 && `${sent} sent`,
@@ -66,14 +66,16 @@ function ReconfirmControls({ item, signers, disabled, onConfirm }: {
   disabled: boolean
   onConfirm: (signerRoleKey: string) => void
 }) {
-  const [signer, setSigner] = useState(signers[0]?.role_key ?? '')
+  const [choice, setChoice] = useState(signers[0]?.role_key ?? '')
+  // The signer list reloads (for example after activation changes): fall back to its first choice.
+  const signer = signers.some(({ role_key }) => role_key === choice) ? choice : signers[0]?.role_key ?? ''
   return (
     <div className="space-y-2 rounded-xl border border-line bg-surface-sunken p-3" role="group" aria-label={`Confirm ${item.subject ?? 'this email'} again`}>
-      <p className="text-ink-secondary">The signer or the admin who confirmed this email can no longer send it. Confirm the same copy again to send what is still waiting.</p>
+      <p className="text-ink-secondary">Unsent copies of this email are on hold until a current admin confirms it again. Confirm the same copy to send what is still waiting.</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <label className={`${configLabel} sm:flex-1`}>
           Sign as
-          <select className={configControl} value={signer} disabled={disabled} onChange={(event) => setSigner(event.target.value)}>
+          <select className={configControl} value={signer} disabled={disabled} onChange={(event) => setChoice(event.target.value)}>
             {signers.map((option) => <option key={option.role_key} value={option.role_key}>{signerLabel(option)}</option>)}
           </select>
         </label>
@@ -117,6 +119,13 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
 
   useEffect(() => () => previewRequest.current?.abort(), [])
 
+  // Activation changed since the composer loaded: reload its settings so the next try uses the current ones.
+  function refreshAfter(errorCode: string | undefined, message: string) {
+    if (errorCode !== 'activation_changed') return message
+    setLoad((value) => value + 1)
+    return `${message} The composer now has the current settings.`
+  }
+
   function change(fields: Partial<Draft>) {
     previewRequest.current?.abort()
     setDraft((current) => ({ ...current, ...fields }))
@@ -153,7 +162,7 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
     })
     setWorking(false)
     if (!result.data) {
-      setError(result.error || 'Could not queue the email.')
+      setError(refreshAfter(result.errorCode, result.error || 'Could not queue the email.'))
       // Keep the id unless the server refused it for good, so a retry after a lost response reuses the queued email.
       if (definitelyRefused(result.status, result.errorCode)) attempts.current.delete(attemptKey)
       if (result.status === 409) setPreview(null)
@@ -178,7 +187,7 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
     })
     setWorking(false)
     if (!result.data) {
-      setError(result.error || 'Could not confirm the email again.')
+      setError(refreshAfter(result.errorCode, result.error || 'Could not confirm the email again.'))
       return
     }
     const updated = result.data.one_off
