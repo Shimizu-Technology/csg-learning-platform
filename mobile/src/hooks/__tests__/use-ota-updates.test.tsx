@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Alert, AppState, Platform, Text, TextInput, type AppStateStatus } from 'react-native';
 
 import { OTA_CHECK_INTERVAL_MS, useOtaUpdates } from '../use-ota-updates';
-import { OtaUpdateNotice } from '@/components/ota-update-notice';
+import { OtaUpdateNotice, OtaUpdateProvider } from '@/components/ota-update-notice';
 import { AppRecovery } from '@/components/app-recovery';
 import { loadSubmissionDraft, saveSubmissionDraft } from '@/lib/submission-storage';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -177,12 +177,12 @@ it('offers a dismissible restart notice without interrupting a draft or pending 
   function Task() {
     const [draft, setDraft] = useState('');
     const [submitted, setSubmitted] = useState(false);
-    return <>
+    return <OtaUpdateProvider>
       <OtaUpdateNotice />
       <TextInput accessibilityLabel="Draft" value={draft} onChangeText={value => { setDraft(value); void saveSubmissionDraft(42, 17, value, null, null, 3); }} />
       <Text onPress={() => void submission.then(() => setSubmitted(true))}>Submit</Text>
       <Text>{submitted ? 'Submitted' : 'Not submitted'}</Text>
-    </>;
+    </OtaUpdateProvider>;
   }
   const ui = render(<Task />);
   await act(async () => {});
@@ -226,13 +226,13 @@ it('keeps checking and stages rollback while a throwing screen is caught by the 
   expect(Updates.reloadAsync).not.toHaveBeenCalled();
 });
 
-it('uses the safe inset and places the update in layout before the screen', async () => {
+it('keeps a ready update out of the screen layout and floats it where a screen mounts it', async () => {
   check.mockResolvedValue(available);
-  const ui = render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 3, right: 4, bottom: 34 } }}><AppRecovery><Text>Current screen</Text></AppRecovery></SafeAreaProvider>);
+  const ui = render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 3, right: 4, bottom: 34 } }}><AppRecovery><Text>Current screen</Text><OtaUpdateNotice /></AppRecovery></SafeAreaProvider>);
   await act(async () => {});
   expect(ui.getByText('Current screen')).toBeTruthy();
   const overlay = ui.getByTestId('ota-update-overlay');
-  expect(overlay).toHaveStyle({ marginTop: 55, marginLeft: 15, marginRight: 16 });
+  expect(overlay).toHaveStyle({ position: 'absolute', bottom: 46, left: 15, right: 16 });
   fireEvent.press(ui.getByRole('button', { name: 'Later' }));
   expect(ui.queryByTestId('ota-update-overlay')).toBeNull();
   expect(ui.getByText('Current screen')).toBeTruthy();

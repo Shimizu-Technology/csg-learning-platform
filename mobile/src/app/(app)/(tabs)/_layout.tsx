@@ -13,11 +13,13 @@ import { haptic } from '@/lib/haptics';
 import { inboxUnreadCount, tabBadgeLabel, useInboxQuery } from '@/hooks/use-inbox';
 import { notificationsUnreadCount, useNotificationsQuery } from '@/hooks/use-notifications';
 import { updatesKeys } from '@/lib/updates-cache';
+import { OtaUpdateNotice } from '@/components/ota-update-notice';
 
 export default function TabsLayout() {
   const { colors: c } = useTheme();
   const insets = useContext(SafeAreaInsetsContext);
   const bottomInset = Math.max(insets?.bottom ?? 16, 10);
+  const tabBarHeight = 54 + bottomInset;
   const auth = useCsgAuth();
   const { user } = useSession();
   const { selectedCohort } = useCohort();
@@ -59,7 +61,9 @@ export default function TabsLayout() {
     </View>
   );
 
+  // The update notice floats over the tab roots, just above the tab bar: no tab root pins controls there.
   return (
+    <View style={styles.root}>
     <Tabs
       screenListeners={{ tabPress: () => haptic('selection') }}
       screenOptions={{
@@ -70,7 +74,7 @@ export default function TabsLayout() {
           backgroundColor: c.surface.raised,
           borderTopColor: c.border.subtle,
           borderTopWidth: StyleSheet.hairlineWidth,
-          height: 54 + bottomInset,
+          height: tabBarHeight,
           paddingTop: 6,
           paddingBottom: bottomInset,
         },
@@ -87,5 +91,9 @@ export default function TabsLayout() {
       <Tabs.Screen name="updates" options={{ href: user?.role === 'student' && selectedCohort?.features?.announcements === false ? null : undefined, title: 'Updates', tabBarAccessibilityLabel: updatesAccessibilityLabel, tabBarIcon: ({ color, focused }) => renderTabIcon(Bell, color, focused), tabBarBadge: updatesBadge, tabBarBadgeStyle: badgeStyle }} />
       <Tabs.Screen name="profile" options={{ title: 'You', tabBarIcon: ({ color, focused }) => renderTabIcon(UserRound, color, focused) }} />
     </Tabs>
+    <OtaUpdateNotice bottomOffset={tabBarHeight + 8} />
+    </View>
   );
 }
+
+const styles = StyleSheet.create({ root: { flex: 1 } });

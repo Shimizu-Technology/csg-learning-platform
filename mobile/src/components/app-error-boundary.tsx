@@ -1,10 +1,11 @@
 import { makeStyles } from '@/providers/theme-provider';
 import { Button } from './ui/button';
 import { Component, type ErrorInfo, type PropsWithChildren } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text } from 'react-native';
 
 import { fonts } from '@/constants/csg-theme';
 import { analyticsClient } from '@/lib/analytics';
+import { OtaUpdateNotice } from './ota-update-notice';
 
 type State = { error: Error | null };
 
@@ -30,15 +31,18 @@ export class AppErrorBoundary extends Component<PropsWithChildren, State> {
 }
 function ErrorFallback({ onRetry }: { onRetry: () => void }) {
   const styles = useStyles();
-  return <View accessibilityRole="alert" style={styles.root}>
+  // A rollback may be the fix for this crash, so the update notice stays on the fallback.
+  return <ScrollView accessibilityRole="alert" style={styles.scroll} contentContainerStyle={styles.root}>
     <Text style={styles.title}>Let’s get you back on track.</Text>
     <Text style={styles.copy}>Something unexpected interrupted this screen. Your saved work and message drafts are still safe.</Text>
     <Button onPress={onRetry} label="Try this screen again" />
-  </View>;
+    <OtaUpdateNotice inline />
+  </ScrollView>;
 }
 
 const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
-  root: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 30, backgroundColor: c.surface.page },
+  scroll: { flex: 1, backgroundColor: c.surface.page },
+  root: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 30, backgroundColor: c.surface.page },
   badge: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: c.action.primary },
   badgeText: { color: c.text.strong, fontFamily: fonts.bold, fontSize: 14, letterSpacing: 1 },
   title: { color: c.text.strong, fontFamily: fonts.bold, fontSize: 22, textAlign: 'center' },

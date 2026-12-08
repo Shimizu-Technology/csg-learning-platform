@@ -6,6 +6,7 @@ import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { OtaUpdateNotice } from '@/components/ota-update-notice';
 import { ApiError } from '@/lib/api';
 import { ENROLLMENT_STATUS_LABELS, gradeLabel, humanize } from '@/lib/display-labels';
 import { useSchoolBrand } from '@/lib/school-brand';
@@ -55,6 +56,7 @@ export default function ObserverScreen() {
       {path === 'profile' && showProfile && <Page title="Profile" back="school" backLabel="Back to school"><TimeZoneSettings /></Page>}
       {(path !== 'profile' || !showProfile) && <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />}
       </ScrollView>
+      <OtaUpdateNotice />
     </SafeAreaView>
   );
 }
