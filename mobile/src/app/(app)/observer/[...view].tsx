@@ -57,6 +57,7 @@ export default function ObserverScreen() {
       {path === 'profile' && showProfile && <Page title="Profile" back="school" backLabel="Back to school"><TimeZoneSettings /></Page>}
       {(path !== 'profile' || !showProfile) && <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />}
       </ScrollView>
+      {/* Docked under the ScrollView, which ends above it; this screen has no composer. */}
       <OtaUpdateNotice active={focused} />
     </SafeAreaView>
   );

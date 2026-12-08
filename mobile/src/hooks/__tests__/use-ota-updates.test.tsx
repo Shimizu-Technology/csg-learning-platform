@@ -226,14 +226,14 @@ it('keeps checking and stages rollback while a throwing screen is caught by the 
   expect(Updates.reloadAsync).not.toHaveBeenCalled();
 });
 
-it('keeps a ready update out of the screen layout and floats it where a screen mounts it', async () => {
+it('keeps a ready update out of the screen layout and docks it where a screen mounts it', async () => {
   check.mockResolvedValue(available);
   const ui = render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 3, right: 4, bottom: 34 } }}><AppRecovery><Text>Current screen</Text><OtaUpdateNotice /></AppRecovery></SafeAreaProvider>);
   await act(async () => {});
   expect(ui.getByText('Current screen')).toBeTruthy();
-  const overlay = ui.getByTestId('ota-update-overlay');
-  expect(overlay).toHaveStyle({ position: 'absolute', bottom: 46, left: 15, right: 16 });
+  const notice = ui.getByTestId('ota-update-notice');
+  expect(notice).toHaveStyle({ marginBottom: 12, marginLeft: 15, marginRight: 16 });
   fireEvent.press(ui.getByRole('button', { name: 'Later' }));
-  expect(ui.queryByTestId('ota-update-overlay')).toBeNull();
+  expect(ui.queryByTestId('ota-update-notice')).toBeNull();
   expect(ui.getByText('Current screen')).toBeTruthy();
 });

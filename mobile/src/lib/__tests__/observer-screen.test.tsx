@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { ScrollView } from 'react-native';
 import { Directory, Paths } from 'expo-file-system';
 import { resolveClassTimeZone } from '@/lib/school-time';
 import ObserverScreen from '../../app/(app)/observer/[...view]';
@@ -62,6 +63,10 @@ jest.mock('@/components/ui/button', () => {
   const { Text, Pressable } = jest.requireActual('react-native');
   return { Button: ({ label, onPress }: { label: string; onPress: () => void }) =>
     <Pressable onPress={onPress} accessibilityRole="button"><Text>{label}</Text></Pressable> };
+});
+jest.mock('@/components/ota-update-notice', () => {
+  const { View } = jest.requireActual('react-native');
+  return { OtaUpdateNotice: (props: object) => <View testID="ota-update-notice" {...props} /> };
 });
 jest.mock('@/components/time-zone-settings', () => {
   const { Text } = jest.requireActual('react-native');
@@ -182,4 +187,16 @@ it('offers Profile and an in-screen return to school when activation is on', () 
   expect(screen.getByText('Time zone')).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'Back to school' }));
   expect(mockPush).toHaveBeenCalledWith('/observer/school');
+});
+
+it('docks the update notice under the ScrollView, so the last roster or grading row scrolls clear of it', async () => {
+  mockView = ['cohorts', '11', 'roster'];
+  render(<ObserverScreen />);
+  expect(await screen.findByText('Demo Learner · Active')).toBeTruthy();
+  const notice = screen.getByTestId('ota-update-notice');
+  expect(notice.props).toMatchObject({ active: true });
+  expect(notice.props.inline).toBeUndefined();
+  // Outside the ScrollView: the scroll area ends above the card instead of running under it.
+  const [scroll] = screen.UNSAFE_getAllByType(ScrollView);
+  expect(scroll.findAll((node) => node === notice)).toHaveLength(0);
 });

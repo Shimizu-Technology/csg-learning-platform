@@ -162,12 +162,14 @@ cannot handle every boundary-caught render failure. See the
 [SDK 57 startup configuration](https://docs.expo.dev/versions/v57.0.0/config/app/#checkautomatically).
 
 Downloads, including rollback-to-embedded directives, are staged for the next
-**cold start**. A nonmodal **Update ready** overlay offers **Later**, asks the
+**cold start**. A nonmodal **Update ready** notice offers **Later**, asks the
 learner to finish any message/upload/submission, then says: **Swipe CSG Learn
-away in the app switcher, then reopen it.** The overlay floats above the tab
-bar on the tab roots (and inline on the error fallback); it never takes layout
-space and never appears on screens with a composer or form. It hides while the
-keyboard is open and comes back when it closes. Backgrounding alone is not a cold start.
+away in the app switcher, then reopen it.** On the tab roots the card docks
+inside the tab bar, so each tab root ends above it and its last row scrolls
+clear; on the observer screen it docks under the scroll area, and on the error
+fallback it flows inline. It never appears on screens with a composer or form,
+and it hides while the keyboard is open or when stacked bottom notices leave too
+little room below a screen's header. Backgrounding alone is not a cold start.
 There is deliberately no
 programmatic reload or restart button: drafts, voice recording, uploads, and
 pending submissions stay mounted. Existing user-scoped composer/submission

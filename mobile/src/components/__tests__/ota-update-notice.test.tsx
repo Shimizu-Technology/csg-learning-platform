@@ -2,7 +2,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Dimensions, Keyboard, Platform, StyleSheet, Text, TextInput, type EmitterSubscription, type KeyboardEventName } from 'react-native';
 import appConfig from '../../../app.json';
 import { AppRecovery } from '../app-recovery';
-import { OTA_NOTICE_HEADER_CLEARANCE, OTA_NOTICE_MAX_HEIGHT_RATIO, OtaRestartRow, OtaUpdateNotice, OtaUpdateProvider, otaNoticeMaxHeight } from '../ota-update-notice';
+import { OTA_NOTICE_HEADER_CLEARANCE, OTA_NOTICE_MAX_HEIGHT_RATIO, OTA_NOTICE_MIN_HEIGHT, OtaRestartRow, OtaUpdateNotice, OtaUpdateProvider, otaNoticeMaxHeight } from '../ota-update-notice';
 
 const nativeAppName = appConfig.expo.name;
 const mockBrand = { productName: 'CSG Learn' };
@@ -78,39 +78,57 @@ describe('OtaUpdateNotice layout', () => {
     expect(render(screen()).toJSON()).toEqual(shown);
   });
 
-  it('floats above the given bottom chrome without covering the header', () => {
-    const screen = render(<OtaUpdateProvider><Text>Tab root</Text><OtaUpdateNotice bottomOffset={96} /></OtaUpdateProvider>);
-    const style = StyleSheet.flatten(screen.getByTestId('ota-update-overlay').props.style);
-    expect(style).toMatchObject({ position: 'absolute', bottom: 96, left: 15, right: 16 });
+  it('docks in the layout above the given bottom chrome, so the screen ends above it', () => {
+    // The tab bar is 88pt tall and a cohort notice needs the 8pt above it.
+    const screen = render(<OtaUpdateProvider><Text>Tab root</Text><OtaUpdateNotice hostBottom={88} bottomOffset={96} /></OtaUpdateProvider>);
+    const style = StyleSheet.flatten(screen.getByTestId('ota-update-notice').props.style);
+    expect(style.position).toBeUndefined();
+    expect(style).toMatchObject({ paddingTop: 8, marginBottom: 8, marginLeft: 15, marginRight: 16 });
     // Capped well short of the window, so even the largest text scrolls inside the card instead of reaching the header.
     expect(OTA_NOTICE_MAX_HEIGHT_RATIO).toBeLessThanOrEqual(0.4);
-    expect(style.maxHeight).toBeGreaterThan(0);
+    expect(style.maxHeight).toBe(otaNoticeMaxHeight(Dimensions.get('window').height, 96, 47));
     expect(screen.getByText('Tab root')).toBeTruthy();
   });
 
   it('stops short of the header when other bottom chrome pushes it up on a small screen', () => {
     // iPhone SE window (667pt, 20pt status bar) with a tall cohort notice stacked under the card.
     expect(otaNoticeMaxHeight(667, 420, 20)).toBe(667 - 420 - 20 - OTA_NOTICE_HEADER_CLEARANCE);
-    expect(otaNoticeMaxHeight(667, 420, 20) + 420 + 20 + OTA_NOTICE_HEADER_CLEARANCE).toBeLessThanOrEqual(667);
     // With room to spare, the ratio still caps it.
     expect(otaNoticeMaxHeight(667, 96, 20)).toBe(Math.round(667 * OTA_NOTICE_MAX_HEIGHT_RATIO));
-    // Never so short that "Later" and a line of copy stop fitting; the copy scrolls instead.
-    expect(otaNoticeMaxHeight(568, 500, 20)).toBe(120);
+    // Exactly the minimum still fits.
+    expect(otaNoticeMaxHeight(667, 667 - 20 - OTA_NOTICE_HEADER_CLEARANCE - OTA_NOTICE_MIN_HEIGHT, 20)).toBe(OTA_NOTICE_MIN_HEIGHT);
+    // The card's top edge never passes the header row, at any bottom offset on any window.
+    for (const [height, top] of [[568, 20], [667, 20], [844, 47], [956, 62]]) {
+      for (let bottom = 0; bottom <= height; bottom += 4) {
+        const cap = otaNoticeMaxHeight(height, bottom, top);
+        if (cap !== null) expect(bottom + cap).toBeLessThanOrEqual(height - top - OTA_NOTICE_HEADER_CLEARANCE);
+      }
+    }
+  });
 
+  it('hides instead of reaching the header when the room left is under the minimum', () => {
+    // A 568pt window, 20pt status bar and 500pt of bottom chrome would put a 120pt card's top at -52pt.
+    expect(otaNoticeMaxHeight(568, 500, 20)).toBeNull();
+    setOs('ios');
     const { height } = Dimensions.get('window');
-    const bottomOffset = height - 300;
-    const screen = render(<OtaUpdateProvider><OtaUpdateNotice bottomOffset={bottomOffset} /></OtaUpdateProvider>);
-    const style = StyleSheet.flatten(screen.getByTestId('ota-update-overlay').props.style);
-    expect(style.maxHeight).toBe(otaNoticeMaxHeight(height, bottomOffset, 47));
-    expect(style.maxHeight).toBeLessThan(Math.round(height * OTA_NOTICE_MAX_HEIGHT_RATIO));
+    const tooHigh = height - 47 - OTA_NOTICE_HEADER_CLEARANCE - OTA_NOTICE_MIN_HEIGHT + 1;
+    const screen = render(<OtaUpdateProvider><OtaUpdateNotice hostBottom={88} bottomOffset={tooHigh} /></OtaUpdateProvider>);
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
+    // Hidden for lack of room is not shown: the one iOS announcement waits for the card.
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+    screen.rerender(<OtaUpdateProvider><OtaUpdateNotice hostBottom={88} bottomOffset={96} /></OtaUpdateProvider>);
+    expect(screen.getByText('Update ready')).toBeTruthy();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledTimes(1);
   });
 
   it('sits above the home indicator by default and flows inline on the error fallback', () => {
-    const floating = render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
-    expect(StyleSheet.flatten(floating.getByTestId('ota-update-overlay').props.style)).toMatchObject({ position: 'absolute', bottom: 46 });
-    floating.unmount();
+    const docked = render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
+    expect(StyleSheet.flatten(docked.getByTestId('ota-update-notice').props.style)).toMatchObject({ marginBottom: 12 });
+    docked.unmount();
     const inline = render(<OtaUpdateProvider><OtaUpdateNotice inline /></OtaUpdateProvider>);
-    expect(StyleSheet.flatten(inline.getByTestId('ota-update-overlay').props.style).position).toBeUndefined();
+    const inlineStyle = StyleSheet.flatten(inline.getByTestId('ota-update-notice').props.style);
+    expect(inlineStyle.position).toBeUndefined();
+    expect(inlineStyle.maxHeight).toBeUndefined();
   });
 
   it.each([['ios', 'keyboardWillShow', 'keyboardWillHide'], ['android', 'keyboardDidShow', 'keyboardDidHide']] as const)('hides on %s while the keyboard is open and returns after it closes', (os, showEvent, hideEvent) => {
@@ -118,7 +136,7 @@ describe('OtaUpdateNotice layout', () => {
     const screen = render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
     expect(screen.getByText('Update ready')).toBeTruthy();
     emitKeyboard(showEvent);
-    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
     emitKeyboard(hideEvent);
     expect(screen.getByText('Update ready')).toBeTruthy();
   });
@@ -128,14 +146,14 @@ describe('OtaUpdateNotice layout', () => {
     const screen = render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
     // Mounted mid-animation: only the did event arrives.
     emitKeyboard('keyboardDidShow');
-    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
     emitKeyboard('keyboardDidHide');
     expect(screen.getByText('Update ready')).toBeTruthy();
     // An interactive drag-to-dismiss that springs back reports the keyboard as shown again.
     emitKeyboard('keyboardWillShow');
     emitKeyboard('keyboardWillHide');
     emitKeyboard('keyboardDidShow');
-    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
     screen.unmount();
     expect([...keyboardListeners.values()].every((listeners) => listeners.size === 0)).toBe(true);
   });
@@ -143,7 +161,7 @@ describe('OtaUpdateNotice layout', () => {
   it('starts hidden when it mounts while the keyboard is already open', () => {
     jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
     const screen = render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
-    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
   });
 });
 
@@ -162,7 +180,7 @@ describe('OtaUpdateNotice dismissal and announcement', () => {
   it('stays out of the way until an update is ready', () => {
     mockReady = false;
     const screen = render(<OtaUpdateProvider><OtaUpdateNotice /><OtaRestartRow /></OtaUpdateProvider>);
-    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
     expect(screen.queryByText('Update ready — tap to restart')).toBeNull();
   });
 
@@ -188,7 +206,7 @@ describe('OtaUpdateNotice dismissal and announcement', () => {
     setOs('ios');
     // A pushed screen covers the tab roots without unmounting them.
     const screen = render(<OtaUpdateProvider><OtaUpdateNotice active={false} /></OtaUpdateProvider>);
-    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
     expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
     screen.rerender(<OtaUpdateProvider><OtaUpdateNotice active /></OtaUpdateProvider>);
     expect(screen.getByText('Update ready')).toBeTruthy();

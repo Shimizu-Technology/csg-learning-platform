@@ -19,9 +19,17 @@ export const OTA_NOTICE_MAX_HEIGHT_RATIO = 0.4;
 /** Room kept clear below the safe area for a tab root's header row (Updates: 12 + 44 control + 14). */
 export const OTA_NOTICE_HEADER_CLEARANCE = 72;
 
-/** Card height cap: the ratio, but never past the header when the notice is pushed up by other bottom chrome. */
+/** Shortest card that still fits the title, "Later" and a few lines of copy; the copy scrolls below that. */
+export const OTA_NOTICE_MIN_HEIGHT = 120;
+
+/**
+ * Card height cap for a card whose lower edge sits `bottom` above the window bottom: the ratio, but never
+ * into the header. Null when even the minimum would reach the header, so the card hides instead.
+ */
 export function otaNoticeMaxHeight(windowHeight: number, bottom: number, topInset: number) {
-  return Math.min(Math.round(windowHeight * OTA_NOTICE_MAX_HEIGHT_RATIO), Math.max(120, windowHeight - bottom - topInset - OTA_NOTICE_HEADER_CLEARANCE));
+  const room = windowHeight - bottom - topInset - OTA_NOTICE_HEADER_CLEARANCE;
+  if (room < OTA_NOTICE_MIN_HEIGHT) return null;
+  return Math.min(Math.round(windowHeight * OTA_NOTICE_MAX_HEIGHT_RATIO), room);
 }
 
 /** Owns the download check and the dismissal. It renders nothing itself, so it never changes screen layout. */
@@ -52,41 +60,49 @@ export function OtaRestartRow() {
 }
 
 /**
- * Nonmodal floating notice; dismissing it never restarts or navigates away from work.
- * Mount it only where the strip above `bottomOffset` holds no controls (above the tab bar),
- * never on a screen with a composer or a bottom action bar. `inline` flows it into a screen
- * that has no inputs at all, such as the error fallback. Pass `active={false}` while the host
- * screen is covered (a pushed screen keeps the tab roots mounted) so it neither shows nor announces there.
+ * Nonmodal notice; dismissing it never restarts or navigates away from work. It takes real layout
+ * space, so nothing scrolls under it: dock it at the bottom of a flex column (inside the tab bar, or
+ * under the observer screen's ScrollView) so the screen ends above it. `hostBottom` is how far that
+ * column ends above the window bottom and `bottomOffset` where the card's lower edge sits; the gap
+ * between them is left for other bottom chrome, such as the cohort notice. Never dock it on a screen
+ * with a composer or a bottom action bar. `inline` flows it into scrolling content with no inputs at
+ * all, such as the error fallback. Pass `active={false}` while the host screen is covered (a pushed
+ * screen keeps the tab roots mounted) so it neither shows nor announces there.
  */
-export function OtaUpdateNotice({ bottomOffset, inline = false, active = true }: { bottomOffset?: number; inline?: boolean; active?: boolean }) {
+export function OtaUpdateNotice({ bottomOffset, hostBottom, inline = false, active = true }: { bottomOffset?: number; hostBottom?: number; inline?: boolean; active?: boolean }) {
   const ota = useContext(OtaReady);
   const keyboardOpen = useKeyboardOpen();
   // The app switcher shows the installed app's name, not the school's product name.
   const restartCopy = Platform.OS === 'ios' ? `Swipe ${platformBrand.productName} away in the app switcher, then reopen it.` : `Close ${platformBrand.productName} from recent apps, then reopen it.`;
   const copy = `Finish any message, upload or submission first. ${restartCopy}`;
-  const visible = Boolean(active && ota?.ready && !ota.dismissed && !keyboardOpen);
-
-  useEffect(() => {
-    // Android reads the polite live region below; iOS has no live regions, so queue one announcement.
-    if (visible && Platform.OS === 'ios' && ota?.claimAnnouncement()) AccessibilityInfo.announceForAccessibilityWithOptions(`Update ready. ${copy}`, { queue: true });
-  }, [copy, ota, visible]);
 
   // Hidden, not collapsed, while the keyboard is up: the student is typing and every point of the screen is in use.
-  if (!ota || !visible) return null;
-  return <NoticeCard copy={copy} onLater={ota.dismiss} bottomOffset={bottomOffset} inline={inline} />;
+  if (!ota || !active || !ota.ready || ota.dismissed || keyboardOpen) return null;
+  return <NoticeCard copy={copy} ota={ota} bottomOffset={bottomOffset} hostBottom={hostBottom} inline={inline} />;
 }
 
-function NoticeCard({ copy, onLater, bottomOffset, inline }: { copy: string; onLater: () => void; bottomOffset?: number; inline: boolean }) {
+function NoticeCard({ copy, ota, bottomOffset, hostBottom, inline }: { copy: string; ota: OtaNoticeState; bottomOffset?: number; hostBottom?: number; inline: boolean }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const bottom = bottomOffset ?? insets.bottom + 12;
-  const placement = inline ? styles.inline : [styles.overlay, { bottom, left: insets.left + 12, right: insets.right + 12, maxHeight: otaNoticeMaxHeight(height, bottom, insets.top) }];
-  return <View testID="ota-update-overlay" style={placement}>
+  const host = hostBottom ?? insets.bottom;
+  const bottom = Math.max(bottomOffset ?? insets.bottom + 12, host);
+  // Docked, it hides rather than reach the header when other bottom chrome leaves too little room.
+  const maxHeight = inline ? undefined : otaNoticeMaxHeight(height, bottom, insets.top);
+  const shown = maxHeight !== null;
+
+  useEffect(() => {
+    // Android reads the polite live region below; iOS has no live regions, so queue one announcement.
+    if (shown && Platform.OS === 'ios' && ota.claimAnnouncement()) AccessibilityInfo.announceForAccessibilityWithOptions(`Update ready. ${copy}`, { queue: true });
+  }, [copy, ota, shown]);
+
+  if (maxHeight === null) return null;
+  const placement = maxHeight === undefined ? styles.inline : [styles.docked, { marginLeft: insets.left + 12, marginRight: insets.right + 12, marginBottom: bottom - host, maxHeight }];
+  return <View testID="ota-update-notice" style={placement}>
     <View accessibilityLiveRegion="polite" style={styles.content}>
       <View style={styles.titleRow}>
         <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>Update ready</Text>
-        <Button label="Later" size="sm" variant="quiet" onPress={onLater} style={styles.later} />
+        <Button label="Later" size="sm" variant="quiet" onPress={ota.dismiss} style={styles.later} />
       </View>
       <ScrollView style={styles.copyScroll} bounces={false} showsVerticalScrollIndicator>
         <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.copy}>{copy}</Text>
@@ -96,7 +112,8 @@ function NoticeCard({ copy, onLater, bottomOffset, inline }: { copy: string; onL
 }
 
 const useStyles = makeStyles(({ colors: c, shadow }) => StyleSheet.create({
-  overlay: { position: 'absolute', zIndex: 10 },
+  // The top padding counts toward maxHeight, so the gap above the card stays inside the cap.
+  docked: { paddingTop: 8 },
   inline: { alignSelf: 'stretch' },
   content: { flexShrink: 1, backgroundColor: c.surface.raised, paddingLeft: 16, paddingRight: 4, paddingTop: 4, paddingBottom: 12, borderWidth: 1, borderColor: c.border.subtle, borderRadius: 16, ...shadow.overlay },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

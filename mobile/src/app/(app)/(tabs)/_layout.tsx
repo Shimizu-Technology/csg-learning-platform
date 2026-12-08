@@ -5,6 +5,7 @@ import { useSession } from '@/providers/session-provider';
 import { useTheme } from '@/providers/theme-provider';
 import { useCohort, useCohortNoticeClearance } from '@/providers/cohort-provider';
 import { Tabs, useIsFocused } from 'expo-router';
+import { BottomTabBar, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { Bell, BookOpen, CalendarDays, ClipboardCheck, LifeBuoy, MessagesSquare, UserRound } from 'lucide-react-native';
 import { AppState, StyleSheet, View, type ColorValue } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
@@ -64,39 +65,43 @@ export default function TabsLayout() {
     </View>
   );
 
-  // The update notice floats over the tab roots, just above the tab bar (and any cohort notice): no tab root pins controls there.
-  return (
-    <View style={styles.root}>
-      <Tabs
-        screenListeners={{ tabPress: () => haptic('selection') }}
-        screenOptions={{
-          headerShown: false,
-          animation: 'none',
-          sceneStyle: { backgroundColor: c.surface.page },
-          tabBarStyle: {
-            backgroundColor: c.surface.raised,
-            borderTopColor: c.border.subtle,
-            borderTopWidth: StyleSheet.hairlineWidth,
-            height: tabBarHeight,
-            paddingTop: 6,
-            paddingBottom: bottomInset,
-          },
-          tabBarActiveTintColor: c.text.strong,
-          tabBarInactiveTintColor: c.text.muted,
-          tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 12, marginTop: 1 },
-        }}
-      >
-        <Tabs.Screen name="index" options={{ title: 'Today', tabBarIcon: ({ color, focused }) => renderTabIcon(CalendarDays, color, focused) }} />
-        <Tabs.Screen name="learn" options={{ href: staff ? null : undefined, title: 'Learn', tabBarIcon: ({ color, focused }) => renderTabIcon(BookOpen, color, focused) }} />
-        <Tabs.Screen name="grading" options={{ href: staff ? undefined : null, title: 'Grading', tabBarIcon: ({ color, focused }) => renderTabIcon(ClipboardCheck, color, focused) }} />
-        <Tabs.Screen name="support" options={{ href: staff ? undefined : null, title: 'Support', tabBarIcon: ({ color, focused }) => renderTabIcon(LifeBuoy, color, focused) }} />
-        <Tabs.Screen name="messages" options={{ title: 'Messages', tabBarIcon: ({ color, focused }) => renderTabIcon(MessagesSquare, color, focused), tabBarBadge: unreadBadge, tabBarBadgeStyle: badgeStyle }} />
-        <Tabs.Screen name="updates" options={{ href: user?.role === 'student' && selectedCohort?.features?.announcements === false ? null : undefined, title: 'Updates', tabBarAccessibilityLabel: updatesAccessibilityLabel, tabBarIcon: ({ color, focused }) => renderTabIcon(Bell, color, focused), tabBarBadge: updatesBadge, tabBarBadgeStyle: badgeStyle }} />
-        <Tabs.Screen name="profile" options={{ title: 'You', tabBarIcon: ({ color, focused }) => renderTabIcon(UserRound, color, focused) }} />
-      </Tabs>
-      <OtaUpdateNotice active={tabsFocused} bottomOffset={Math.max(tabBarHeight, cohortNoticeClearance) + 8} />
+  // The update notice docks inside the tab bar, so React Navigation ends every tab root above it and a list's last row
+  // scrolls clear of it. The card leaves room for the cohort notice, which floats just above the bar.
+  const renderTabBar = (props: BottomTabBarProps) => (
+    <View style={{ backgroundColor: c.surface.page }}>
+      <OtaUpdateNotice active={tabsFocused} hostBottom={tabBarHeight} bottomOffset={Math.max(tabBarHeight, cohortNoticeClearance) + 8} />
+      <BottomTabBar {...props} />
     </View>
   );
-}
 
-const styles = StyleSheet.create({ root: { flex: 1 } });
+  return (
+    <Tabs
+      tabBar={renderTabBar}
+      screenListeners={{ tabPress: () => haptic('selection') }}
+      screenOptions={{
+        headerShown: false,
+        animation: 'none',
+        sceneStyle: { backgroundColor: c.surface.page },
+        tabBarStyle: {
+          backgroundColor: c.surface.raised,
+          borderTopColor: c.border.subtle,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          height: tabBarHeight,
+          paddingTop: 6,
+          paddingBottom: bottomInset,
+        },
+        tabBarActiveTintColor: c.text.strong,
+        tabBarInactiveTintColor: c.text.muted,
+        tabBarLabelStyle: { fontFamily: fonts.semibold, fontSize: 12, marginTop: 1 },
+      }}
+    >
+      <Tabs.Screen name="index" options={{ title: 'Today', tabBarIcon: ({ color, focused }) => renderTabIcon(CalendarDays, color, focused) }} />
+      <Tabs.Screen name="learn" options={{ href: staff ? null : undefined, title: 'Learn', tabBarIcon: ({ color, focused }) => renderTabIcon(BookOpen, color, focused) }} />
+      <Tabs.Screen name="grading" options={{ href: staff ? undefined : null, title: 'Grading', tabBarIcon: ({ color, focused }) => renderTabIcon(ClipboardCheck, color, focused) }} />
+      <Tabs.Screen name="support" options={{ href: staff ? undefined : null, title: 'Support', tabBarIcon: ({ color, focused }) => renderTabIcon(LifeBuoy, color, focused) }} />
+      <Tabs.Screen name="messages" options={{ title: 'Messages', tabBarIcon: ({ color, focused }) => renderTabIcon(MessagesSquare, color, focused), tabBarBadge: unreadBadge, tabBarBadgeStyle: badgeStyle }} />
+      <Tabs.Screen name="updates" options={{ href: user?.role === 'student' && selectedCohort?.features?.announcements === false ? null : undefined, title: 'Updates', tabBarAccessibilityLabel: updatesAccessibilityLabel, tabBarIcon: ({ color, focused }) => renderTabIcon(Bell, color, focused), tabBarBadge: updatesBadge, tabBarBadgeStyle: badgeStyle }} />
+      <Tabs.Screen name="profile" options={{ title: 'You', tabBarIcon: ({ color, focused }) => renderTabIcon(UserRound, color, focused) }} />
+    </Tabs>
+  );
+}
