@@ -35,21 +35,27 @@ module StudyHelperEval
       end
     end
 
-    # Creates each missing directory above the history, top down, syncing
-    # its parent after each, so a new directory's entry is on disk before
-    # any reservation is written into it.
+    # Creates each missing directory above the history, top down, and syncs
+    # the parent of every component of the path on every open, whether this
+    # open made it or an earlier one did (an earlier sync may have failed
+    # after its mkdir). Each directory's entry is on disk before any
+    # reservation is written into it.
     def self.make_directories!(dir)
-      missing = []
+      components = []
       current = File.expand_path(dir)
-      until File.directory?(current)
-        missing.unshift(current)
+      loop do
+        components.unshift(current)
         parent = File.dirname(current)
         break if parent == current
 
         current = parent
       end
-      missing.each do |directory|
-        Dir.mkdir(directory, 0o700)
+      components.drop(1).each do |directory|
+        begin
+          Dir.mkdir(directory, 0o700) unless File.directory?(directory)
+        rescue Errno::EEXIST
+          nil
+        end
         sync_directory(File.dirname(directory))
       end
     end

@@ -286,10 +286,36 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
     end
     parent = File.realpath(@eval_dir)
     expected = [ File.join(parent, "spend"), File.join(parent, "spend", "phase-1") ]
-    assert_equal [ parent, expected.first, expected.last ], synced.first(3).map { |directory| File.realpath(directory) },
-      "each new directory's parent is synced as it is made, before any write"
+    before_write = synced[0...-1].map { |directory| File.realpath(directory) }
+    assert_equal [ parent, expected.first ], before_write.last(2), "each new directory's parent is synced as it is made, before any write"
+    assert_equal "/", before_write.first, "every component's parent is synced, from the root down"
     assert_equal expected.last, File.realpath(synced.last), "and the history's directory after the write"
     assert expected.all? { |directory| File.directory?(directory) }
+  end
+
+  test "a directory whose parent sync failed is synced on the next open before any reservation is written" do
+    path = File.join(@eval_dir, "spend", "history.json")
+    parent = File.realpath(@eval_dir)
+    original = StudyHelperEval::History.method(:sync_directory)
+    failing = ->(directory) { File.realpath(directory) == parent ? raise(Errno::EIO) : original.call(directory) }
+    StudyHelperEval::History.stub(:sync_directory, failing) do
+      assert_raises(Errno::EIO) { StudyHelperEval::History.open(path) }
+    end
+    assert File.directory?(File.join(@eval_dir, "spend")), "the mkdir succeeded before the sync failed"
+
+    events = []
+    original_rename = File.method(:rename)
+    StudyHelperEval::History.stub(:sync_directory, ->(directory) { events << [ :sync, File.realpath(directory) ]; original.call(directory) }) do
+      File.stub(:rename, ->(from, to) { events << [ :write, to ]; original_rename.call(from, to) }) do
+        history = StudyHelperEval::History.open(path)
+        counter = StudyHelperEval::History::Counter.new(history: history, run_id: "run-1", allowance_microdollars: 1_000_000)
+        counter.reserve!(700)
+        history.close
+      end
+    end
+    first_write = events.index { |kind, _| kind == :write }
+    assert first_write, "the reservation was written"
+    assert_operator events.index([ :sync, parent ]), :<, first_write, "the existing directory's parent is synced before the first reservation"
   end
 
   test "a history write that fails leaves no temp file and the history as it was" do
