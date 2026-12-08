@@ -32,8 +32,10 @@ module StudyHelper
 
     module_function
 
-    def school_weeks(now)
-      School.order(:id).pluck(:id, :time_zone).map do |school_id, zone|
+    # schools: [id, time_zone] pairs, read here unless the caller already
+    # holds them (sample! reads them under its lock).
+    def school_weeks(now, schools = School.order(:id).pluck(:id, :time_zone))
+      schools.map do |school_id, zone|
         local = now.in_time_zone(zone)
         Week.new(school_id: school_id, sample_week: local.to_date.beginning_of_week(:monday),
           window_start: (local - (WINDOW_DAYS - 1).days).beginning_of_day)
@@ -74,17 +76,20 @@ module StudyHelper
     # opposite order. FOR SHARE leaves turn admission (also FOR SHARE) and
     # other samples free; the advisory lock then orders two samples.
     #
+    # The school rows (id and time zone) are read once, in the locked query,
+    # and the weeks built from them.
+    #
     # A thread can still go by another path (a cohort or account deleted)
     # between the draw and the insert. The insert runs in a savepoint, and a
     # rejected thread key draws the whole sample again, once, under the same
     # locks.
     def sample!(reviewer:, now: Time.current)
       StudyHelperReviewMark.transaction do
-        School.order(:id).lock("FOR SHARE").pluck(:id)
+        schools = School.order(:id).lock("FOR SHARE").pluck(:id, :time_zone)
         StudyHelperReviewMark.connection.execute(
           "SELECT pg_advisory_xact_lock(hashtextextended(#{StudyHelperReviewMark.connection.quote(LOCK_KEY)}, 0))"
         )
-        weeks = school_weeks(now)
+        weeks = school_weeks(now, schools)
         wanted = SAMPLE_SIZE - current_marks(weeks, now: now).where(verdict: nil).count
         next 0 unless wanted.positive?
 
@@ -95,7 +100,12 @@ module StudyHelper
           picks = pick_threads(weeks, now, wanted)
           next 0 if picks.empty?
 
-          rows = picks.map do |thread_id, school_id|
+          # Inserted in thread id order: each row's key check takes FOR KEY
+          # SHARE on its thread in insert order, and every other writer that
+          # locks several threads (TurnRecorder.reset_ladder!, the purge)
+          # does so in ascending id order. The random draw picked the set;
+          # the order is only the insert's.
+          rows = picks.sort_by(&:first).map do |thread_id, school_id|
             {
               school_id: school_id, thread_id: thread_id, reviewer_user_id: reviewer.id,
               sample_week: week_of.fetch(school_id).sample_week,

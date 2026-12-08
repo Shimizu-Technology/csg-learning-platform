@@ -193,6 +193,13 @@ class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
     assert_equal [ 10, 10 ], calls, "the whole sample is drawn again, once"
   end
 
+  test "the sample inserts its picks in thread id order, whatever order they were drawn in" do
+    threads = 4.times.map { |index| thread!(@school, @learner, at: NOW - index.hours) }
+    drawn = threads.sort_by(&:id).reverse.map { |thread| [ thread.id, thread.school_id ] }
+    StudyHelper::WeeklyReview.stub(:pick_threads, ->(*) { drawn }) { StudyHelper::WeeklyReview.sample!(reviewer: @owner, now: NOW) }
+    assert_equal threads.map(&:id).sort, StudyHelperReviewMark.order(:id).pluck(:thread_id)
+  end
+
   test "a second rejected insert is raised, not retried forever" do
     thread!(@school, @learner, at: NOW - 1.hour)
     picker = ->(*) { [ [ StudyHelperThread.maximum(:id) + 1000, @school.id ] ] }

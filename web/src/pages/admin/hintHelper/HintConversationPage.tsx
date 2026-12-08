@@ -23,8 +23,8 @@ type Message = components['schemas']['StudyHelperConversationMessage']
 type CodeCard = components['schemas']['StudyHelperConversationCodeCard']
 type VersionSet = components['schemas']['StudyHelperVersionSet']
 
-interface Source {
-  load: () => Promise<{ data?: { conversation: Conversation } | null; error?: string | null; status?: number }>
+interface Source<T extends { conversation: Conversation } = { conversation: Conversation }> {
+  load: () => Promise<{ data?: T | null; error?: string | null; status?: number }>
   transcript: () => ReturnType<typeof api.getStudyHelperTranscript>
 }
 
@@ -75,12 +75,10 @@ function ReviewConversation({ markId }: { markId: number }) {
       back={back}
       alert
       source={{
-        load: () => api.getStudyHelperReviewConversation(markId).then((result) => {
-          if (result.data && result.data.mark.id === markId) setMark(result.data.mark)
-          return result
-        }),
+        load: () => api.getStudyHelperReviewConversation(markId),
         transcript: () => api.getStudyHelperReviewTranscript(markId),
       }}
+      onLoaded={(data) => { if (data.mark.id === markId) setMark(data.mark) }}
       extra={mark && (
         <section className="app-surface p-4 sm:p-6" aria-labelledby="review-mark-heading">
           <h2 id="review-mark-heading" className="text-lg font-bold text-ink">Weekly review</h2>
@@ -92,7 +90,17 @@ function ReviewConversation({ markId }: { markId: number }) {
   )
 }
 
-function HintConversation({ back, source, alert = false, extra }: { back: BackLink; source: Source; alert?: boolean; extra?: ReactNode }) {
+/**
+ * onLoaded gets the whole answer, after the cancellation check, so a page
+ * that keeps more of it (the review's mark) never takes a stale one.
+ */
+function HintConversation<T extends { conversation: Conversation }>({ back, source, alert = false, extra, onLoaded }: {
+  back: BackLink
+  source: Source<T>
+  alert?: boolean
+  extra?: ReactNode
+  onLoaded?: (data: T) => void
+}) {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [error, setError] = useState<{ message: string; missing: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -106,6 +114,7 @@ function HintConversation({ back, source, alert = false, extra }: { back: BackLi
       if (result.data) {
         setConversation(result.data.conversation)
         setError(null)
+        onLoaded?.(result.data)
       } else {
         setError({ message: result.error || 'The conversation could not be loaded.', missing: result.status === 404 || result.status === 403 })
       }

@@ -38,19 +38,24 @@ export function WeeklyReview() {
   const [attempt, setAttempt] = useState(0)
   const [sampling, setSampling] = useState(false)
   const [sampleStatus, setSampleStatus] = useState('')
-  // The backlog refresh after a save: which mark's editor waits for it, and
-  // whether it failed. A refresh answers only the view, page and generation
-  // it was asked for; a newer refresh or page load makes it stale.
-  const [reconciling, setReconciling] = useState<number | null>(null)
+  // The backlog refresh after a save: every saved mark whose editor waits for
+  // it, and whether it failed. A refresh answers only the view, page and
+  // generation it was asked for; a newer refresh or page load makes it
+  // stale, and the latest one to land frees every waiting editor.
+  const [reconciling, setReconciling] = useState<ReadonlySet<number>>(() => new Set())
   const [refreshFailed, setRefreshFailed] = useState(false)
   const refreshGeneration = useRef(0)
+  // The weekly counts after a save: only the latest request's answer is
+  // applied, and a page load or a sample makes an earlier one stale.
+  const weeksGeneration = useRef(0)
   const shown = useRef({ view, page })
   shown.current = { view, page }
 
   const load = useCallback(async (signal: { cancelled: boolean }) => {
     setError(null)
     refreshGeneration.current += 1
-    setReconciling(null)
+    weeksGeneration.current += 1
+    setReconciling(new Set())
     setRefreshFailed(false)
     const [week, backlog] = await Promise.all([
       api.getStudyHelperReview(),
@@ -86,6 +91,7 @@ export function WeeklyReview() {
   async function sample() {
     setSampling(true)
     setSampleStatus('')
+    weeksGeneration.current += 1
     const result = await api.sampleStudyHelperReview()
     setSampling(false)
     if (!result.data) {
@@ -104,8 +110,11 @@ export function WeeklyReview() {
   function saved(mark: ReviewMark) {
     setReview((current) => current && { ...current, sample: current.sample.map((row) => (row.id === mark.id ? mark : row)) })
     setProblems((current) => current && { ...current, marks: current.marks.map((row) => (row.id === mark.id ? mark : row)) })
+    const generation = ++weeksGeneration.current
     void api.getStudyHelperReview().then((result) => {
-      if (result.data) setReview((current) => current && { ...current, weeks: result.data!.review.weeks })
+      if (generation !== weeksGeneration.current || !result.data) return
+      const weeks = result.data.review.weeks
+      setReview((current) => current && { ...current, weeks })
     })
     if (view === 'problems') refreshProblems(mark.id)
   }
@@ -119,12 +128,12 @@ export function WeeklyReview() {
   function refreshProblems(markId: number | null) {
     const generation = ++refreshGeneration.current
     const asked = { view, page }
-    setReconciling(markId)
+    if (markId !== null) setReconciling((current) => new Set(current).add(markId))
     setRefreshFailed(false)
     void api.getStudyHelperReviewProblems(asked.page).then((result) => {
       const current = shown.current
       if (generation !== refreshGeneration.current || current.view !== asked.view || current.page !== asked.page) return
-      setReconciling(null)
+      setReconciling(new Set())
       if (!result.data) {
         setRefreshFailed(true)
         return
@@ -207,7 +216,7 @@ export function WeeklyReview() {
           {problems.marks.length === 0 ? (
             <EmptyState icon={ClipboardCheck} title="No problems marked" description="Conversations you mark as a problem appear here." />
           ) : (
-            <ReviewList marks={problems.marks} linkState={linkState} onSaved={saved} busyMarkId={reconciling} showWeek />
+            <ReviewList marks={problems.marks} linkState={linkState} onSaved={saved} busyMarkIds={reconciling} showWeek />
           )}
           <Pages page={page} total={problems.total_count} perPage={problems.per_page} onPage={(next) => choose({ page: next })} />
         </section>
@@ -225,12 +234,12 @@ function sampleMessage(added: number, review: Review) {
   return 'No more conversations from the past week.'
 }
 
-function ReviewList({ marks, linkState, onSaved, busyMarkId = null, showWeek = false }: {
+function ReviewList({ marks, linkState, onSaved, busyMarkIds, showWeek = false }: {
   marks: ReviewMark[]
   linkState: ReturnType<typeof listLinkState>
   onSaved: (mark: ReviewMark) => void
-  /** A mark whose row may leave the list once the refresh lands: its editor waits. */
-  busyMarkId?: number | null
+  /** Marks whose rows may leave the list once the refresh lands: their editors wait. */
+  busyMarkIds?: ReadonlySet<number>
   showWeek?: boolean
 }) {
   return (
@@ -263,7 +272,7 @@ function ReviewList({ marks, linkState, onSaved, busyMarkId = null, showWeek = f
                 ))}
               </div>
             </div>
-            <ReviewMarkEditor mark={mark} learnerName={conversation.learner.full_name} onSaved={onSaved} busy={busyMarkId === mark.id} />
+            <ReviewMarkEditor mark={mark} learnerName={conversation.learner.full_name} onSaved={onSaved} busy={busyMarkIds?.has(mark.id) ?? false} />
           </li>
         )
       })}

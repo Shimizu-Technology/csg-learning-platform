@@ -338,3 +338,49 @@ it('keeps the saved mark\'s editor locked until the backlog refresh lands, so a 
   expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
   expect(button('Fine', host.querySelector('[data-review-mark="4"]')!)!.disabled).toBe(false)
 })
+
+it('keeps every saved mark\'s editor locked until the latest backlog refresh lands, when two saves overlap', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Three'), mark(4, 'problem', 'Four'), mark(5, 'problem', 'Five')]))
+  await render('/hint-helper/review?view=problems')
+  const refreshes: Array<(value: unknown) => void> = []
+  mocks.problems.mockImplementation(() => new Promise((resolve) => { refreshes.push(resolve) }))
+
+  for (const id of [3, 4]) {
+    const row = host.querySelector(`[data-review-mark="${id}"]`)!
+    await act(async () => button('Fine', row)!.click())
+    mocks.mark.mockResolvedValueOnce({ data: { mark: mark(id, 'fine', null) }, error: null, status: 200 })
+    await act(async () => button('Save as fine', row)!.click())
+  }
+  const locked = (id: number) => button('Problem', host.querySelector(`[data-review-mark="${id}"]`)!)!.disabled
+  expect([locked(3), locked(4), locked(5)]).toEqual([true, true, false])
+
+  await act(async () => refreshes[0](problemsPage([mark(4, 'problem', 'Four'), mark(5, 'problem', 'Five')])))
+  expect([locked(3), locked(4)], 'the stale first refresh frees no one').toEqual([true, true])
+
+  await act(async () => refreshes[1](problemsPage([mark(5, 'problem', 'Five')])))
+  expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
+  expect(host.querySelector('[data-review-mark="4"]')).toBeNull()
+  expect(locked(5)).toBe(false)
+})
+
+it('drops a weekly-counts answer from before a newer sample', async () => {
+  mocks.review.mockResolvedValueOnce(review())
+  await render()
+  let finishCounts: (value: unknown) => void = () => {}
+  mocks.review.mockReturnValueOnce(new Promise((resolve) => { finishCounts = resolve }))
+  const row = host.querySelector('[data-review-mark="1"]')!
+  await act(async () => button('Fine', row)!.click())
+  mocks.mark.mockResolvedValue({ data: { mark: mark(1, 'fine', null) }, error: null, status: 200 })
+  await act(async () => button('Save as fine', row)!.click())
+
+  const newer = { ...review().data.review, weeks: [{ sample_week: '2026-12-07', sampled_count: 12, reviewed_count: 2, problem_count: 0 }] }
+  mocks.sample.mockResolvedValue({ data: { added: 2, review: newer }, error: null, status: 200 })
+  await act(async () => button('Sample 10')!.click())
+  const counts = () => host.querySelector('[aria-labelledby="review-weeks-heading"] tbody')!.textContent
+  expect(counts()).toContain('2 of 12')
+
+  const older = { ...review().data.review, weeks: [{ sample_week: '2026-12-07', sampled_count: 2, reviewed_count: 2, problem_count: 0 }] }
+  await act(async () => finishCounts({ data: { review: older }, error: null, status: 200 }))
+  expect(counts(), 'the stale answer is dropped').toContain('2 of 12')
+})

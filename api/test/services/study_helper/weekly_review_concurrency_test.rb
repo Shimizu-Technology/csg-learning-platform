@@ -44,15 +44,17 @@ class StudyHelper::WeeklyReviewConcurrencyTest < ActiveSupport::TestCase
       school_id = @school.id
       StudyHelperReviewMark.where(school_id: school_id).delete_all
       StudyHelperThread.where(school_id: school_id).delete_all
+      StudyHelperExerciseCounter.where(school_id: school_id).delete_all
       [ AiAuditEvent, AiLearnerExclusion, SchoolAuditEvent ].each { |model| model.where(school_id: school_id).delete_all }
       Cohort.where(id: @cohort.id).delete_all
       ContentBlock.where(id: @block.id).delete_all
       Lesson.where(id: @lesson.id).delete_all
       CurriculumModule.where(id: @module.id).delete_all
       Curriculum.where(id: @curriculum.id).delete_all
+      SchoolMembership.where(school_id: school_id).delete_all
       School.where(id: school_id).delete_all
     end
-    delete_test_users(@owner, @learner, @classmate)
+    delete_test_users(@owner, @learner, @classmate, *Array(@extra_users))
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
@@ -102,6 +104,45 @@ class StudyHelper::WeeklyReviewConcurrencyTest < ActiveSupport::TestCase
 
     assert_equal 0, StudyHelperThread.where(id: @learner_threads.map(&:id)).count
     assert_equal @classmate_threads.map(&:id).sort, StudyHelperReviewMark.where(school_id: @school.id).pluck(:thread_id).sort
+  end
+
+  test "a ladder reset holding the learner's threads and a sample drawn in reverse id order both finish, without a deadlock" do
+    admin = User.create!(clerk_id: "shrevrace_admin_#{SecureRandom.hex(3)}", email: "rev-race-admin-#{SecureRandom.hex(3)}@example.test", role: :admin)
+    @extra_users = [ admin ]
+    membership = @school.school_memberships.create!(user: admin, role: :admin, state: :active)
+    a, b = @learner_threads.sort_by(&:id).first(2)
+    locked = Queue.new
+    go = Queue.new
+    original_counter = StudyHelper::TurnRecorder.method(:lock_or_create_counter_for!)
+    # reset_ladder! pauses once it holds the learner's threads FOR UPDATE.
+    pause = lambda do |**args|
+      locked << true
+      go.pop(timeout: 30)
+      original_counter.call(**args)
+    end
+    reversed = ->(*) { [ [ b.id, @school.id ], [ a.id, @school.id ] ] }
+
+    StudyHelper::TurnRecorder.stub(:lock_or_create_counter_for!, pause) do
+      StudyHelper::WeeklyReview.stub(:pick_threads, reversed) do
+        reset = in_thread do
+          StudyHelper::TurnRecorder.reset_ladder!(context: SchoolContext.from_membership(SchoolMembership.find(membership.id)),
+            cohort: Cohort.find(@cohort.id), user: User.find(@learner.id), block: ContentBlock.find(@block.id), actor: User.find(admin.id))
+        end
+        locked.pop(timeout: 30)
+
+        sampler = in_thread { StudyHelper::WeeklyReview.sample!(reviewer: User.find(@owner.id)) }
+        wait_until_blocked_or_done(sampler)
+        assert sampler.alive?, "the sample's key checks wait for the reset's thread locks"
+
+        go << true
+        assert Timeout.timeout(60) { reset.value }
+        assert_equal 2, Timeout.timeout(60) { sampler.value }
+      end
+    end
+
+    assert_equal [ a.id, b.id ], StudyHelperReviewMark.where(school_id: @school.id).order(:id).pluck(:thread_id)
+  ensure
+    StudyHelperExerciseCounter.where(school_id: @school.id).delete_all if @school
   end
 
   private
