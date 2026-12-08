@@ -18741,6 +18741,7 @@ export interface components {
             screen_found: string[];
             thread: components["schemas"]["StudyHelperThread"] | null;
             limits: components["schemas"]["StudyHelperLimits"];
+            fixed_text: string | null;
         };
         StudyHelperTurnRefusal: {
             error: string;

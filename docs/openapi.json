@@ -40551,13 +40551,25 @@
           },
           "limits": {
             "$ref": "#/components/schemas/StudyHelperLimits"
+          },
+          "fixed_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "For worrying: the fixed text with a crisis line, shown in place of a hint. It is also in thread when the conversation could be kept, and shows on its own when it couldn't."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "turn",
           "screen_found",
           "thread",
-          "limits"
+          "limits",
+          "fixed_text"
         ],
         "additionalProperties": false
       },

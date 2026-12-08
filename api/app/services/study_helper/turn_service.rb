@@ -39,6 +39,8 @@ module StudyHelper
   # provider's reply: logs carry ids, statuses and codes only.
   class TurnService
     MESSAGE_MAX = 1_500
+    # A worrying match the turn couldn't keep (worrying_not_recorded).
+    NOT_RECORDED = "not_recorded".freeze
     FEATURE_KEY = TurnEnvelope::FEATURE_KEY
 
     # What the screen found, named for the learner without quoting it.
@@ -222,7 +224,12 @@ module StudyHelper
         TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id)
       end
       WorryingAlert.deliver(@worrying_flag)
-      finished(turn)
+      result = finished(turn)
+      # The cohort's deletion took the turn with it: the learner is still
+      # answered with the fixed text.
+      return worrying_answer(turn) if result.error && outcome.status == "worrying"
+
+      result
     rescue ActiveRecord::RecordNotFound
       # An operator purge deleted the turn while it ran. Nothing was saved.
       raise if StudyHelperTurn.exists?(id: turn.id)
@@ -230,15 +237,24 @@ module StudyHelper
       turn_gone
     end
 
+    # A worrying turn's answer from the turn as this request last read it,
+    # when the row itself is gone.
+    def worrying_answer(turn)
+      turn.status = "worrying"
+      Result.new(error: nil, http_status: :ok, turn: turn, screen_found: [], observed_at: Time.current)
+    end
+
     def drive(turn, outcome)
+      # First, before either screen and anything that counts a message or
+      # spends, so a worrying message is still caught at every limit, on text
+      # the screen would block, and when an authored-content edit or a
+      # screener error would end the turn.
+      return worrying!(turn, outcome) if WorryingCheck.match?(message: @message, code: @code)
+
       # Authored content the screen can't send closes the panel on the block
       # (Availability checks it on the request); this catches an edit since.
       screened, authored = AuthoredScreen.screen_fields(authored_fields, identifier_context: identifier_context)
       return outcome.end_as("unavailable", error_code: Availability::AUTHORED_CONTENT_BLOCKED) if screened.blocked?
-      # Before the screen and anything that counts a message or spends, so a
-      # worrying message is still caught at every limit and on text the
-      # screen would block.
-      return worrying!(turn, outcome) if WorryingCheck.match?(message: @message, code: @code)
 
       screen = screen_student
       # Every reason is kept on the turn, comma-separated. There are four
@@ -284,18 +300,29 @@ module StudyHelper
     # record only, as every stored message is; one the screen would block,
     # or a screen that fails, keeps no text. model_reply: the reply the model
     # flagged, kept for staff. The alert is sent after the turn finishes
-    # (run). A turn a purge deleted, or a block or cohort gone from the
-    # course, records nothing; ids and error classes are logged.
+    # (run).
+    #
+    # When the match can't be recorded (the block or cohort left the course
+    # while the turn ran, so there is no thread to keep it on, or a purge
+    # deleted the turn), the learner still gets the fixed text, which needs
+    # no block (fixed_text in the answer), the turn still ends worrying
+    # (not_recorded), nothing reaches the provider, and the ops list is told
+    # with ids only.
     def worrying!(turn, outcome, model_reply: nil)
       screen_for_record(outcome) unless model_reply
       @worrying_flag = WorryingAlert.record!(turn: turn, subject: @subject, thread_id: @thread_id, outcome: outcome, model_reply: model_reply)
       return outcome.end_as("worrying") if @worrying_flag
 
-      Rails.logger.warn("study_helper.worrying_not_recorded turn_id=#{turn.id}")
-      outcome.end_as("unavailable", error_code: "turn_gone")
+      worrying_not_recorded(turn, outcome, nil)
     rescue ActiveRecord::RecordNotFound => e
-      Rails.logger.warn("study_helper.worrying_not_recorded turn_id=#{turn.id} error=#{e.class.name}")
-      outcome.end_as("unavailable", error_code: Availability::BLOCK_NOT_IN_COURSE)
+      worrying_not_recorded(turn, outcome, e)
+    end
+
+    def worrying_not_recorded(turn, outcome, error)
+      Rails.logger.warn("study_helper.worrying_not_recorded turn_id=#{turn.id} error=#{error&.class&.name}")
+      WorryingAlert.ops_alert!("worrying message not recorded", turn_id: turn.id, school_id: @context.school_id, user_id: @user.id,
+        cohort_id: @cohort.id)
+      outcome.end_as("worrying", error_code: NOT_RECORDED)
     end
 
     def screen_for_record(outcome)

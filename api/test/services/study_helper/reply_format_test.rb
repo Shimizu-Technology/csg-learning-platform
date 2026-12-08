@@ -33,4 +33,14 @@ class StudyHelper::ReplyFormatTest < ActiveSupport::TestCase
   private
 
   def parse(value) = StudyHelper::ReplyFormat.parse(value.to_json)
+
+  test "a reply flagged worrying may be blank, and one that isn't flagged may not" do
+    [ "", "   ", "\n\t" ].each do |blank|
+      parsed = StudyHelper::ReplyFormat.parse(JSON.generate(reply: blank, worrying: true, answer_request: false))
+      assert parsed&.worrying, blank.inspect
+      assert_nil StudyHelper::ReplyFormat.parse(JSON.generate(reply: blank, worrying: false, answer_request: false)), blank.inspect
+    end
+    assert_nil StudyHelper::ReplyFormat.parse(JSON.generate(reply: nil, worrying: true, answer_request: false)), "the reply is still text"
+    assert_nil StudyHelper::ReplyFormat.parse(JSON.generate(reply: "", worrying: "yes", answer_request: false)), "the flag is still a boolean"
+  end
 end

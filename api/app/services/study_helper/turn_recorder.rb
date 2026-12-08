@@ -233,7 +233,7 @@ module StudyHelper
           rows << message_row(thread, locked, role: "assistant", kind: "discarded_worrying", visibility: "staff_only", body: model_reply,
             check_outcome: { "flags" => { "worrying" => true } }, now: now, ladder_step: ladder_step)
         end
-        rows << message_row(thread, locked, role: "assistant", kind: "worrying_fixed", visibility: "student", body: WorryingText::TEXT,
+        rows << message_row(thread, locked, role: "assistant", kind: "worrying_fixed", visibility: "student", body: WorryingText.text,
           now: now, ladder_step: ladder_step)
         _student, *kept_messages = StudyHelperMessage.create_quietly!(rows)
         fixed = kept_messages.pop

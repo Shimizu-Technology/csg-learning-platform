@@ -8,6 +8,8 @@ module StudyHelper
   #    attempt is counted and the next attempt moved LEASE out, so the
   #    request and the tick never send one flag at once. On the tick, a flag
   #    past the email replay window fails (idempotency_window_expired).
+  #    Leon's in-app notice is made here if it is missing (no owner was
+  #    configured when the match was recorded).
   # 2. Push, outside any transaction, unless both providers were already
   #    attempted for Leon's notification: PushNotificationJob claims the
   #    notification id on the flag per provider, so each provider pushes at
@@ -18,10 +20,12 @@ module StudyHelper
   #    idempotency key per flag, so a retry after a crash sends it once. The
   #    school's email budget and send hold don't apply.
   # 4. Settle, under the row lock: delivered once both providers were
-  #    attempted and the email was accepted (the worrying_alert_sent audit
-  #    event, once per flag). Only the tick marks a flag failed: past the
-  #    replay window, or when the email was refused for good and push is
-  #    done. Anything else stays pending and due, for the next tick.
+  #    attempted for Leon's notice and the email was accepted (the
+  #    worrying_alert_sent audit event, once per flag). With no platform owner
+  #    there is no one to push to, so it is never delivered (no_owner). Only
+  #    the tick marks a flag failed: past the replay window, or when the
+  #    email was refused for good and push is done. Anything else stays
+  #    pending and due, for the next tick.
   #
   # Nothing here reads or sends what the learner wrote. Errors are stored and
   # logged as codes and classes.
@@ -42,15 +46,19 @@ module StudyHelper
 
     module_function
 
-    # Returns the flag's alert_state after the run, or nil when it wasn't due.
+    # Returns the flag's alert_state after the run, or nil when this run
+    # didn't claim it: not due, settled, gone, or leased by another run (the
+    # request still sending it), which the tick skips rather than counts.
     def run(flag_id, tick: false, now: Time.current)
       flag = claim!(flag_id, tick: tick, now: now)
-      return StudyHelperFlag.where(id: flag_id).pick(:alert_state) if flag.nil? || flag.alert_state != "pending"
+      return nil unless flag
+      # The tick ended it at the claim: past the email replay window.
+      return flag.alert_state unless flag.alert_state == "pending"
 
-      notification = owner_notification(flag)
+      notification = owner_notification(flag, create: true)
       push!(flag, notification) if notification && !flag.push_attempted?(notification.id)
       email = email!(flag) unless flag.alert_email_sent_at || PERMANENT_EMAIL.include?(flag.alert_last_error)
-      settle!(flag.id, email: email, tick: tick)
+      settle!(flag.id, email: email, tick: tick, now: now)
     end
 
     # The tick's step: due flags, oldest first, within a batch and a time
@@ -62,13 +70,16 @@ module StudyHelper
       StudyHelperFlag.alert_due(now).order(:alert_next_attempt_at, :id).limit(BATCH_LIMIT).pluck(:id).each do |flag_id|
         break if monotonic.call >= started + BUDGET_SECONDS
 
-        metrics[:claimed] += 1
         state = begin
           run(flag_id, tick: true, now: now)
         rescue StandardError => e
           Rails.logger.warn("study_helper.alert_delivery_failed flag_id=#{flag_id} error=#{e.class.name}")
           "pending"
         end
+        # Another run holds it (the request still sending it): its own.
+        next unless state
+
+        metrics[:claimed] += 1
         if state == "delivered" then metrics[:sent] += 1
         elsif %w[pending failed].include?(state)
           metrics[:failed] += 1
@@ -97,9 +108,13 @@ module StudyHelper
       end
     end
 
-    def owner_notification(flag)
+    # Leon's notice for the flag; with create, made now when it is missing.
+    def owner_notification(flag, create: false)
       owner = PlatformOwner.user
-      owner && Notification.find_by(notifiable: flag, notification_type: :study_helper_alert, user_id: owner.id, school_id: nil)
+      return nil unless owner
+
+      Notification.find_by(notifiable: flag, notification_type: :study_helper_alert, user_id: owner.id, school_id: nil) ||
+        (WorryingAlert.notify!(flag, owner: owner) if create)
     end
 
     def push!(flag, notification)
@@ -116,21 +131,22 @@ module StudyHelper
       ).to_s
     end
 
-    def settle!(flag_id, email:, tick:)
+    # now: the run's clock, the same one its claim used.
+    def settle!(flag_id, email:, tick:, now:)
       StudyHelperFlag.transaction do
         flag = StudyHelperFlag.lock.find_by(id: flag_id)
         next nil unless flag
         next flag.alert_state unless flag.alert_state == "pending"
 
-        now = Time.current
+        now = [ now, Time.current ].max
         email_sent_at = flag.alert_email_sent_at || (now if email == "sent")
         notification = owner_notification(flag)
-        push_done = notification.nil? || flag.push_attempted?(notification.id)
+        push_done = notification.present? && flag.push_attempted?(notification.id)
         # A permanent email refusal is kept, so later runs skip the email.
         error = flag.alert_last_error
         unless PERMANENT_EMAIL.include?(error)
           error = email if email && email != "sent"
-          error = "push_not_started" unless push_done || PERMANENT_EMAIL.include?(error)
+          error = (notification ? "push_not_started" : "no_owner") unless push_done || PERMANENT_EMAIL.include?(error)
         end
         changes = { alert_email_sent_at: email_sent_at, alert_last_error: error }
 

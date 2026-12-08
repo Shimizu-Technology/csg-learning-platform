@@ -763,7 +763,7 @@ class StudyHelperFirstTurnTest < ActionDispatch::IntegrationTest
     freeze_time
     stuck = stuck_turn!(deadline_at: 1.minute.from_now)
     assert_equal({ "turn" => { "client_request_id" => stuck.client_request_id, "status" => "in_progress",
-      "deadline_at" => stuck.deadline_at.iso8601(3), "deadline_ms" => 60_000 }, "screen_found" => [], "thread" => nil },
+      "deadline_at" => stuck.deadline_at.iso8601(3), "deadline_ms" => 60_000 }, "screen_found" => [], "thread" => nil, "fixed_text" => nil },
       get_turn(stuck.client_request_id).except("limits"))
 
     stuck.update!(deadline_at: 1.second.ago)

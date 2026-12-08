@@ -337,9 +337,10 @@ class PushNotificationJob < ApplicationJob
       # sending (every recipient was claimed then). Unsettle it under the same
       # lock, so the tick re-requests the released recipients (#299 re-check).
       changes[:push_settled_at] = nil if record.is_a?(Announcement) || record.is_a?(LearnerNudge)
-      # A worrying alert another run settled meanwhile is owed this push
-      # again: back to pending and due now.
-      if record.is_a?(StudyHelperFlag) && record.alert_state == "delivered"
+      # A worrying alert another run settled meanwhile (delivered, or failed
+      # by a tick that overtook this run's lease) is owed this push again:
+      # back to pending and due now.
+      if record.is_a?(StudyHelperFlag) && %w[delivered failed].include?(record.alert_state)
         changes.merge!(alert_state: "pending", alert_settled_at: nil, alert_next_attempt_at: Time.current)
       end
       record.update_columns(changes)

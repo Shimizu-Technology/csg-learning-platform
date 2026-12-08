@@ -104,6 +104,15 @@ it('a worrying message at the daily limit shows the fixed text, and the box stay
   expect(host.querySelector('textarea')!.disabled).toBe(false)
 })
 
+it('a worrying turn whose conversation couldn\'t be kept still shows the fixed text on its own', async () => {
+  await renderPanel(open(30))
+  mocks.send.mockResolvedValue({ ...turn('worrying', open(30)), data: { ...turn('worrying', open(30)).data, fixed_text: 'Fixed text. Leon has been told about your message.' } })
+  await send('Something worrying')
+  expect(host.querySelector('[data-study-helper-worrying]')?.textContent).toContain('Leon has been told about your message.')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(host.querySelector('textarea')!.value).toBe('')
+})
+
 it('names no one when the instructor is unknown or blocked', async () => {
   await renderPanel(atLimit({ mode: 'available', instructor_first_name: null, ended_on: null }))
   expect(limitBox()?.textContent).toContain("If you're stuck now, ask your instructor.")

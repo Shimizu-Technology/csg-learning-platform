@@ -277,9 +277,13 @@ class StudyHelperLimitsTest < ActionDispatch::IntegrationTest
     end
     assert_equal "completed", run.call.dig("turn", "status")
 
-    # The authored content is screened as part of availability: before the
-    # check, and again at dispatch and serve, after the reservation.
-    assert_equal %i[worrying_check screen burst hold slot reserve], order.drop_while { |name| name == :screen }.first(6)
+    # The authored content is screened as part of availability on the
+    # request, before the turn exists. Once it does, the detector runs first,
+    # then the authored content is screened again (an edit since) with the
+    # student's message, and again at dispatch and serve.
+    after_admission = order.drop_while { |name| name == :screen }
+    assert_equal :worrying_check, after_admission.first
+    assert_equal %i[screen burst hold slot reserve], after_admission.drop(1).chunk_while { |a, b| a == b }.map(&:first).first(5)
   end
 
   test "a worrying message is caught at the daily limit, over the burst limit and at the cap, and takes nothing" do

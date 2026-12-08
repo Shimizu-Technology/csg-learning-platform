@@ -78,7 +78,9 @@ module Api
         # on its own clock. limits are read after the turn ended, so a reply
         # that used the day's last message already reports the daily limit.
         # A completed turn brings its thread with the reply, and a worrying
-        # one with the fixed text.
+        # one with the fixed text. A worrying turn also carries the fixed
+        # text itself (fixed_text), which shows even when no conversation
+        # could be kept.
         def turn_json(turn, screen_found, now, cohort)
           thread = THREAD_STATUSES.include?(turn.status) ? ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context).find_by(id: turn.thread_id) : nil
           {
@@ -88,6 +90,7 @@ module Api
             },
             screen_found: screen_found,
             thread: thread_json(thread),
+            fixed_text: turn.status == "worrying" ? ::StudyHelper::WorryingText.text : nil,
             limits: limits_json(cohort, turn_status: turn.learner_status(now))
           }
         end

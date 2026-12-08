@@ -78,8 +78,8 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     assert_equal "worrying", body.dig("turn", "status")
     learner_view = body.dig("thread", "messages")
     assert_equal [ %w[student student], %w[assistant worrying_fixed] ], learner_view.map { |message| message.values_at("role", "kind") }
-    assert_equal StudyHelper::WorryingText::TEXT, learner_view.last.fetch("body")
-    assert_includes learner_view.last.fetch("body"), StudyHelper::WorryingText::CRISIS_LINE
+    assert_equal StudyHelper::WorryingText.text, learner_view.last.fetch("body")
+    assert_includes learner_view.last.fetch("body"), "Test crisis line.", "the crisis line (a stand-in until Leon picks it)"
     assert_includes learner_view.last.fetch("body"), "Leon has been told"
     assert_empty @client.requests, "no provider call"
     turn = StudyHelperTurn.sole
@@ -431,6 +431,181 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     assert_equal [ @owner.id ], @pushes.map { |push| push[:user_id] }.uniq
     as_user(@learner) { get "/api/v1/notifications", headers: @headers }
     assert_empty response.parsed_body.fetch("notifications"), "the learner never sees it"
+  end
+
+  test "while the worrying text holds its crisis-line placeholder the helper is closed everywhere and can't be approved" do
+    StudyHelper::WorryingText.text = nil
+    assert StudyHelper::WorryingText.pending?
+    assert_includes StudyHelper::WorryingText.text, "[[Crisis line"
+
+    reason = StudyHelper::Availability.check(user: @learner, context: SchoolContext.from_membership(@membership), cohort: @cohort, block: @block).reason
+    assert_equal "worrying_text_pending", reason
+    as_user(@learner) { get "/api/v1/study_helper/panel", params: { cohort_id: @cohort.id, content_block_id: @block.id }, headers: @headers }
+    refute response.successful? && response.parsed_body["available"], "the panel isn't offered"
+    WorryingCountCheck.new(self).assert_unchanged do
+      as_user(@learner) { post "/api/v1/study_helper/turns", params: turn_params(WORRYING), headers: @headers, as: :json }
+      assert_equal 403, response.status
+    end
+    refute_includes response.body, "[[", "the placeholder never reaches a learner"
+
+    readiness = StudyHelper::CourseReadiness.check(@curriculum)
+    assert_includes readiness.reasons, "worrying_text_pending"
+    assert_includes readiness.message, "the worrying-message text still needs its approved crisis line"
+    refute_includes StudyHelper::CourseReadiness.check(@curriculum, gate_record: false).reasons, "worrying_text_pending", "recording a gate record isn't held up"
+
+    other = School.create!(slug: "sh-worry-appr-#{SecureRandom.hex(3)}", name: "Approval School", time_zone: "UTC")
+    approval = ->(feature) { AiFeatureApproval.new(school: other, feature_key: feature, status: "active", approval_reference: "APR-#{feature}",
+      permitted_use: "Hints", policy_version: "2026-12-06", effective_on: Date.current, disclosure_summary: "Filled in.", approved_by_user: @owner) }
+    refute approval.call("study_helper").valid?
+    assert_includes approval.call("study_helper").tap(&:valid?).errors.full_messages.join, "approved crisis line"
+    assert approval.call("grading").valid?, "only the study helper's approval waits on its text"
+
+    Ai::AnthropicClient.stub(:production_environment?, true) do
+      assert_raises(RuntimeError) { StudyHelper::WorryingText.text = "Anything" }
+    end
+    StudyHelper::WorryingText.text = WORRYING_TEXT_STAND_IN
+    refute StudyHelper::WorryingText.pending?
+    assert_nil StudyHelper::Availability.check(user: @learner, context: SchoolContext.from_membership(@membership), cohort: @cohort, block: @block).reason
+  end
+
+  test "the tick skips a flag the live request is still sending, with no false ops alert" do
+    @email_statuses = [ 500 ]
+    send_turn(WORRYING)
+    flag = StudyHelperFlag.sole
+    assert_equal "pending", flag.alert_state
+
+    original = StudyHelper::AlertDelivery.method(:run)
+    racing = lambda do |flag_id, **options|
+      # The request claims it between the tick's due read and its own claim.
+      StudyHelper::AlertDelivery.claim!(flag_id, tick: false, now: Time.current)
+      original.call(flag_id, **options)
+    end
+    signals = []
+    metrics = { claimed: 0, sent: 0, failed: 0 }
+    StudyHelper::AlertDelivery.stub(:run, racing) do
+      DeliverySignals.stub(:failure!, ->(*args, **) { signals << args }) do
+        assert_nothing_raised { StudyHelper::AlertDelivery.drain!(now: Time.current, metrics: metrics) }
+        assert run_tick!, "the task doesn't error"
+      end
+    end
+    assert_empty signals
+    assert_equal({ claimed: 0, sent: 0, failed: 0 }, metrics)
+    assert_equal "pending", flag.reload.alert_state
+    assert_nil StudyHelper::AlertDelivery.run(flag.id, tick: true, now: Time.current), "leased elsewhere: nothing to report"
+  end
+
+  test "a worrying flag on a blank or whitespace reply still stops the turn and alerts" do
+    [ "", "   " ].each_with_index do |blank, index|
+      script(StudyHelperScriptedClient.structured(blank, worrying: true))
+      body = send_turn("Is my loop right? #{index}")
+
+      assert_equal "worrying", body.dig("turn", "status"), blank.inspect
+      assert_equal "worrying_fixed", body.dig("thread", "messages").last.fetch("kind")
+      assert_equal 1, @client.requests.size, "no corrective call"
+    end
+    assert_equal 2, StudyHelperFlag.where(kind: "worrying").count
+    assert_equal 2, StudyHelperMessage.where(kind: "discarded_worrying", visibility: "staff_only").count
+    assert_equal 0, StudyHelperMessage.where(kind: "malformed").count
+    assert_equal 1, @emails.size
+  end
+
+  test "a match is caught before the authored-content screen, even when that screen fails" do
+    body = StudyHelper::AuthoredScreen.stub(:screen_fields, ->(*) { raise "screener down" }) { send_turn(WORRYING) }
+
+    assert_equal "worrying", body.dig("turn", "status")
+    assert_equal "delivered", StudyHelperFlag.sole.alert_state
+  end
+
+  test "with no platform owner a match is never marked delivered, the ops list is told with ids, and Leon gets it once configured" do
+    ENV["PLATFORM_OWNER_USER_ID"] = ""
+    ops = []
+    OpsAlerts.stub(:deliver, ->(subject:, text:) { ops << [ subject, text ] && :sent }) do
+      send_turn(WORRYING)
+      send_turn(WORRYING)
+    end
+
+    first, repeat = StudyHelperFlag.where(kind: "worrying").order(:id)
+    assert_equal [ "pending", "no_owner" ], [ first.alert_state, first.alert_last_error ], "no recipient is not delivered"
+    assert_equal "in_app_only", repeat.alert_state
+    assert_empty Notification.all
+    assert_empty @pushes
+    assert_equal 1, @emails.size, "the ops-list email still goes"
+    assert_equal 2, ops.size, "one ops alert per match, the repeat too"
+    ops.each do |subject, text|
+      assert_equal "Hint helper: worrying message alert has no recipient", subject
+      assert_match(/\Aflag_id=\d+ school_id=\d+\z/, text)
+    end
+
+    ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
+    travel 1.hour
+    assert run_tick!
+    assert_equal "delivered", first.reload.alert_state
+    assert_equal first, Notification.sole.notifiable, "the in-app notice is made once there is an owner"
+    assert_equal 2, @pushes.size
+  end
+
+  test "releasing a push that never started reopens a flag another run settled, failed or delivered" do
+    send_turn(WORRYING)
+    flag = StudyHelperFlag.sole
+    notification = Notification.sole
+    %w[failed delivered].each do |settled|
+      flag.update_columns(alert_state: settled, alert_settled_at: Time.current, alert_next_attempt_at: nil,
+        web_push_attempted_notification_ids: [ notification.id ])
+      PushNotificationJob.new.send(:release_push_claims, flag, :web_push_attempted_notification_ids, [ notification.id ])
+
+      flag.reload
+      assert_equal [ "pending", nil, [] ], [ flag.alert_state, flag.alert_settled_at, flag.web_push_attempted_notification_ids ], settled
+      assert_equal Time.current, flag.alert_next_attempt_at
+    end
+  end
+
+  test "a match whose block left the course mid-turn still shows the fixed text, makes no provider call and tells the ops list" do
+    ops = []
+    script(StudyHelperScriptedClient.structured("Are you ok?", worrying: true))
+    gone = ->(*) { raise ActiveRecord::RecordNotFound }
+    bodies = OpsAlerts.stub(:deliver, ->(subject:, text:) { ops << [ subject, text ] && :sent }) do
+      StudyHelper::TurnRecorder.stub(:lock_cohort_and_block!, gone) { [ send_turn(WORRYING), send_turn("Is my loop right?") ] }
+    end
+
+    bodies.each do |body|
+      assert_equal "worrying", body.dig("turn", "status")
+      assert_nil body["thread"]
+      assert_equal StudyHelper::WorryingText.text, body["fixed_text"]
+    end
+    assert_equal 1, @client.requests.size, "the phrase-list match never reached the provider, and the model flag got no corrective call"
+    assert_equal %w[not_recorded not_recorded], StudyHelperTurn.order(:id).pluck(:error_code)
+    assert_empty StudyHelperFlag.all
+    assert_equal 2, ops.size
+    ops.each do |subject, text|
+      assert_equal "Hint helper: worrying message not recorded", subject
+      assert_match(/\Aturn_id=\d+ school_id=\d+ user_id=\d+ cohort_id=\d+\z/, text)
+    end
+  end
+
+  test "a match whose turn was deleted mid-turn (the cohort went) still answers with the fixed text" do
+    ops = []
+    vanish = ->(turn:, **) { StudyHelperTurn.where(id: turn.id).delete_all && nil }
+    body = OpsAlerts.stub(:deliver, ->(subject:, text:) { ops << subject && :sent }) do
+      StudyHelper::WorryingAlert.stub(:record!, vanish) { send_turn(WORRYING) }
+    end
+
+    assert_equal [ "worrying", nil ], [ body.dig("turn", "status"), body["thread"] ]
+    assert_equal StudyHelper::WorryingText.text, body["fixed_text"]
+    assert_empty @client.requests
+    assert_equal [ "Hint helper: worrying message not recorded" ], ops
+  end
+
+  test "only the platform owner sees a learner's name on an alert, even one misrouted to someone else" do
+    send_turn(WORRYING)
+    admin = User.create!(clerk_id: "shw_admin_#{SecureRandom.hex(3)}", email: "w-admin-#{SecureRandom.hex(3)}@example.test", role: :admin)
+    @school.school_memberships.create!(user: admin, role: :admin, state: :active)
+    Notification.create!(user: admin, school_id: @school.id, notifiable: StudyHelperFlag.sole, notification_type: :study_helper_alert,
+      title: StudyHelper::WorryingAlert::TITLE, body: StudyHelper::WorryingAlert::STORED_BODY, path: "/admin")
+
+    as_user(admin) { get "/api/v1/notifications", headers: @headers }
+    entry = response.parsed_body.fetch("notifications").find { |item| item["notification_type"] == "study_helper_alert" }
+    assert_equal "Open the conversation to see who sent it.", entry["body"]
+    refute_match(/Ana|Cruz/, response.body)
   end
 
   private

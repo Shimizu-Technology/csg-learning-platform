@@ -32,12 +32,23 @@ module StudyHelper
     # returns its flag, or nil when the turn is gone. model_reply: the reply
     # the model flagged (nil for a phrase-list match), kept staff-only; the
     # flag points at it, which is how the audit event tells the sources apart.
+    # With no platform owner configured there is no one to tell in the app
+    # or by push, so the ops list is told, with ids only, once the match is
+    # saved; AlertDelivery keeps a pending alert open until an owner exists.
     def record!(turn:, subject:, thread_id:, outcome:, model_reply: nil)
-      TurnRecorder.record_worrying!(
+      flag = TurnRecorder.record_worrying!(
         turn: turn, subject: subject, thread_id: thread_id, student_message: outcome.student_message,
         redactions: outcome.redactions, code_card: outcome.code_card, kept: outcome.kept, model_reply: model_reply,
         ladder_step: outcome.ladder&.step || Ladder::ASK
       )
+      ops_alert!("worrying message alert has no recipient", flag_id: flag.id, school_id: flag.school_id) if flag && PlatformOwner.user.nil?
+      flag
+    end
+
+    # An ids-only alert to the platform ops list (OpsAlerts) for a match Leon
+    # may not have been told about. Never raises.
+    def ops_alert!(subject, **ids)
+      OpsAlerts.deliver(subject: "Hint helper: #{subject}", text: ids.map { |key, value| "#{key}=#{value}" }.join(" "))
     end
 
     # Inside the recorder's transaction: the window claim, which decides
@@ -50,9 +61,16 @@ module StudyHelper
         Rails.logger.warn("study_helper.worrying_alert_no_owner flag_id=#{flag.id}")
         return
       end
+      notify!(flag, owner: owner, path: path(school: school, cohort_id: cohort.id, user_id: user_id))
+    end
+
+    # Leon's unscoped notification for the flag. AlertDelivery also makes it
+    # for a pending flag recorded while no owner was configured.
+    def notify!(flag, owner:, path: nil)
+      path ||= self.path(school: flag.school, cohort_id: flag.thread.cohort_id, user_id: flag.thread.user_id)
       Notification.create!(
         user_id: owner.id, school_id: nil, actor_id: nil, notifiable: flag, notification_type: :study_helper_alert,
-        title: TITLE, body: STORED_BODY, path: path(school: school, cohort_id: cohort.id, user_id: user_id)
+        title: TITLE, body: STORED_BODY, path: path
       )
     end
 

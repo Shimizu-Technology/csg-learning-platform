@@ -128,9 +128,18 @@ module Api
         ActiveRecord::Associations::Preloader.new(records: flags, associations: { thread: [ :user, :school, { cohort: :curriculum } ] }).call
       end
 
+      # Only the platform owner, the one recipient, ever sees the learner's
+      # name and course on one.
+      def live_alert_copy(notification)
+        return unless notification.study_helper_alert? && notification.notifiable.is_a?(StudyHelperFlag)
+        return unless PlatformOwner.granted_to?(current_user)
+
+        ::StudyHelper::WorryingAlert.copy(notification.notifiable)
+      end
+
       def notification_json(notification)
         destination_path = notification.destination_path(staff_viewer: current_school_staff?)
-        live = ::StudyHelper::WorryingAlert.copy(notification.notifiable) if notification.study_helper_alert? && notification.notifiable.is_a?(StudyHelperFlag)
+        live = live_alert_copy(notification)
         {
           id: notification.id,
           **(@notification_school_json ||= notification_school_json),

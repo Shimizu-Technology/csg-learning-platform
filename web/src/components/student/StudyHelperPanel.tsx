@@ -270,16 +270,16 @@ export function redactionNote(kinds: Message['redacted']) {
 
 // The fixed text a worrying message gets in place of a hint: server text with
 // a crisis line, set apart from hints so it reads as a person's message.
-function WorryingNotice({ message }: { message: Message }) {
+function WorryingNotice({ body, expired = false }: { body: string | null; expired?: boolean }) {
   return (
     <li className="flex flex-col items-start">
       <div data-study-helper-worrying className="flex min-w-0 max-w-[90%] items-start gap-2 rounded-2xl border border-action-primary/30 bg-action-primary/5 px-3 py-2 text-sm leading-6 text-ink">
         <LifeBuoy aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-action-primary" />
         <div className="min-w-0">
           <span className="sr-only">Hint helper:</span>
-          {message.expired || message.body == null
+          {expired || body == null
             ? <p className="italic text-ink-muted">This message has expired.</p>
-            : <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.body}</p>}
+            : <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{body}</p>}
         </div>
       </div>
     </li>
@@ -287,7 +287,7 @@ function WorryingNotice({ message }: { message: Message }) {
 }
 
 function MessageBubble({ message }: { message: Message }) {
-  if (message.kind === 'worrying_fixed') return <WorryingNotice message={message} />
+  if (message.kind === 'worrying_fixed') return <WorryingNotice body={message.body} expired={message.expired} />
   const mine = message.role === 'student'
   const note = mine && !message.expired && message.body != null ? redactionNote(message.redacted ?? []) : null
   return (
@@ -350,6 +350,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  // The fixed text of a worrying turn whose conversation couldn't be kept.
+  const [worryingText, setWorryingText] = useState<string | null>(null)
   // Today's messages and any limit reached, from the panel read and every
   // turn's answer. The message box stays usable at every limit.
   const [limits, setLimits] = useState<Limits | null>(null)
@@ -468,6 +470,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     const status = data.turn.status
     readSeq.current += 1
     if (data.limits) setLimits(data.limits)
+    setWorryingText(status === 'worrying' && !data.thread ? data.fixed_text : null)
     if (status === 'limit_reached' || status === 'budget_stop') {
       // The limit box says what happened and when the helper is back.
       setNotice(null)
@@ -485,6 +488,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       setThread(next)
       setDraft('')
       setCutOff((current) => ({ ...current, message: false }))
+    } else if (status === 'worrying') {
+      // No conversation could be kept: the fixed text shows on its own.
+      setNotice(null)
+      setDraft('')
     } else if (status === 'unavailable') {
       onUnavailable()
     } else if (status === 'screen_blocked') {
@@ -596,6 +603,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     turnBusy.current = true
     setSending(true)
     setNotice(null)
+    setWorryingText(null)
     const pending = { id: createClientMessageId(), at: Date.now() }
     writePendingTurn(turnKey, pending)
     // The card's code and run go only here, in the body of the send.
@@ -789,6 +797,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           <p className="mb-3 flex items-center gap-2 text-sm text-ink-secondary">
             <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Thinking…
           </p>
+        )}
+        {worryingText && (
+          <ol className="mb-3" aria-label="The hint helper's reply">
+            <WorryingNotice body={worryingText} />
+          </ol>
         )}
         {notice && (
           <p role="alert" className="mb-3 flex gap-2 rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-ink">

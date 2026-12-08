@@ -12,7 +12,13 @@ class ActiveSupport::TestCase
   # Each example models an independent rate-limit window and warm maintenance state cache
   # so the first request in a test does not pay a one-off cache miss that skews query-count assertions.
   # Skip warming in DDL migration tests so setup does not register a prepared statement before clear_cache!.
+  # The study helper is closed while its worrying-message text holds a
+  # placeholder (StudyHelper::WorryingText.pending?). Tests run with a filled
+  # stand-in; the tests of that gate clear it.
+  WORRYING_TEXT_STAND_IN = StudyHelper::WorryingText::TEXT.sub(StudyHelper::WorryingText::CRISIS_LINE, "Test crisis line.")
+
   setup do
+    StudyHelper::WorryingText.text = WORRYING_TEXT_STAND_IN
     ApiRateLimits::STORE.clear
     MaintenanceMode.reset_cache!
     MaintenanceMode.current unless @migration_test
