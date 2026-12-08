@@ -2,6 +2,7 @@ import { makeStyles } from '@/providers/theme-provider';
 import { Button } from './ui/button';
 import { Component, type ErrorInfo, type PropsWithChildren } from 'react';
 import { ScrollView, StyleSheet, Text } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts } from '@/constants/csg-theme';
 import { analyticsClient } from '@/lib/analytics';
@@ -31,8 +32,9 @@ export class AppErrorBoundary extends Component<PropsWithChildren, State> {
 }
 function ErrorFallback({ onRetry }: { onRetry: () => void }) {
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   // A rollback may be the fix for this crash, so the update notice stays on the fallback.
-  return <ScrollView accessibilityRole="alert" style={styles.scroll} contentContainerStyle={styles.root}>
+  return <ScrollView accessibilityRole="alert" style={styles.scroll} contentContainerStyle={[styles.root, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
     <Text style={styles.title}>Let’s get you back on track.</Text>
     <Text style={styles.copy}>Something unexpected interrupted this screen. Your saved work and message drafts are still safe.</Text>
     <Button onPress={onRetry} label="Try this screen again" />

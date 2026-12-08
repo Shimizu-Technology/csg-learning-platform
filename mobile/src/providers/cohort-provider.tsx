@@ -7,7 +7,7 @@ import { useTheme } from './theme-provider';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import { useKeyboardOpen } from '@/hooks/use-keyboard-open';
 import { demoDashboard } from '@/lib/demo-learning';
 import { demoStaffDashboard } from '@/lib/demo-staff';
@@ -297,7 +297,7 @@ export function CohortProvider({ children }: PropsWithChildren) {
   // Hidden while typing: with Android's resize mode it would otherwise ride up over the composer (iOS already keeps it behind the keyboard).
   const showNotice = contextKey === contextIdentity && Boolean(needsRevalidation || accessNotice || switchNotice) && !keyboardOpen;
   const noticeClearance = showNotice && noticeHeight > 0 ? COHORT_NOTICE_BOTTOM + noticeHeight : 0;
-  return <CohortContext.Provider value={value}><CohortNoticeClearance.Provider value={noticeClearance}>{children}</CohortNoticeClearance.Provider>{showNotice && <View testID="cohort-notice" onLayout={(event) => setNoticeHeight(event.nativeEvent.layout.height)} pointerEvents="none" accessibilityRole={needsRevalidation || accessNotice ? 'alert' : undefined} style={{ position: 'absolute', bottom: COHORT_NOTICE_BOTTOM, left: 20, right: 20, padding: 14, borderRadius: 12, backgroundColor: needsRevalidation || accessNotice ? c.status.warning.bg : c.status.info.bg }}><Text accessibilityLiveRegion="polite" style={{ color: needsRevalidation || accessNotice ? c.status.warning.fg : c.status.info.fg, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }}>{accessNotice ?? switchNotice}{needsRevalidation ? `${accessNotice || switchNotice ? ' ' : ''}Offline — changes paused. ${stale ? 'Saved cohort · read-only. ' : ''}Reconnect to refresh access and save changes.` : ''}</Text></View>}</CohortContext.Provider>;
+  return <CohortContext.Provider value={value}><CohortNoticeClearance.Provider value={noticeClearance}>{children}</CohortNoticeClearance.Provider>{showNotice && <View testID="cohort-notice" onLayout={(event) => setNoticeHeight(event.nativeEvent.layout.height)} pointerEvents="none" accessibilityRole={needsRevalidation || accessNotice ? 'alert' : undefined} style={{ position: 'absolute', bottom: COHORT_NOTICE_BOTTOM, left: 20, right: 20, padding: 14, borderRadius: 12, backgroundColor: needsRevalidation || accessNotice ? c.status.warning.bg : c.status.info.bg }}><Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={fontScaleLimits.content} style={{ color: needsRevalidation || accessNotice ? c.status.warning.fg : c.status.info.fg, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }}>{accessNotice ?? switchNotice}{needsRevalidation ? `${accessNotice || switchNotice ? ' ' : ''}Offline — changes paused. ${stale ? 'Saved cohort · read-only. ' : ''}Reconnect to refresh access and save changes.` : ''}</Text></View>}</CohortContext.Provider>;
 }
 
 /** Distance from the bottom edge that the floating cohort notice covers, or 0 while it is hidden. */

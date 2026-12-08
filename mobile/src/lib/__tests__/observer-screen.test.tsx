@@ -24,6 +24,7 @@ let mockView: string[];
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ view: mockView, cohort_id: '11' }),
   useRouter: () => ({ push: mockPush }),
+  useIsFocused: () => true,
 }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => mockSession }));
 jest.mock('@/lib/school-brand', () => ({ useSchoolBrand: () => ({ schoolName: 'Bay Lab School' }) }));

@@ -24,7 +24,7 @@ jest.mock('expo-router', () => {
     return null;
   }
   Tabs.Screen = TabsScreen;
-  return { Tabs };
+  return { Tabs, useIsFocused: () => true };
 });
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: mockState.demo }) }));

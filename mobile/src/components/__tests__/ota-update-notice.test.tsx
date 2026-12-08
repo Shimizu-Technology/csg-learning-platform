@@ -1,8 +1,8 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { AccessibilityInfo, Keyboard, Platform, StyleSheet, Text, TextInput, type EmitterSubscription, type KeyboardEventName } from 'react-native';
+import { AccessibilityInfo, Dimensions, Keyboard, Platform, StyleSheet, Text, TextInput, type EmitterSubscription, type KeyboardEventName } from 'react-native';
 import appConfig from '../../../app.json';
 import { AppRecovery } from '../app-recovery';
-import { OTA_NOTICE_MAX_HEIGHT_RATIO, OtaRestartRow, OtaUpdateNotice, OtaUpdateProvider } from '../ota-update-notice';
+import { OTA_NOTICE_HEADER_CLEARANCE, OTA_NOTICE_MAX_HEIGHT_RATIO, OtaRestartRow, OtaUpdateNotice, OtaUpdateProvider, otaNoticeMaxHeight } from '../ota-update-notice';
 
 const nativeAppName = appConfig.expo.name;
 const mockBrand = { productName: 'CSG Learn' };
@@ -88,6 +88,23 @@ describe('OtaUpdateNotice layout', () => {
     expect(screen.getByText('Tab root')).toBeTruthy();
   });
 
+  it('stops short of the header when other bottom chrome pushes it up on a small screen', () => {
+    // iPhone SE window (667pt, 20pt status bar) with a tall cohort notice stacked under the card.
+    expect(otaNoticeMaxHeight(667, 420, 20)).toBe(667 - 420 - 20 - OTA_NOTICE_HEADER_CLEARANCE);
+    expect(otaNoticeMaxHeight(667, 420, 20) + 420 + 20 + OTA_NOTICE_HEADER_CLEARANCE).toBeLessThanOrEqual(667);
+    // With room to spare, the ratio still caps it.
+    expect(otaNoticeMaxHeight(667, 96, 20)).toBe(Math.round(667 * OTA_NOTICE_MAX_HEIGHT_RATIO));
+    // Never so short that "Later" and a line of copy stop fitting; the copy scrolls instead.
+    expect(otaNoticeMaxHeight(568, 500, 20)).toBe(120);
+
+    const { height } = Dimensions.get('window');
+    const bottomOffset = height - 300;
+    const screen = render(<OtaUpdateProvider><OtaUpdateNotice bottomOffset={bottomOffset} /></OtaUpdateProvider>);
+    const style = StyleSheet.flatten(screen.getByTestId('ota-update-overlay').props.style);
+    expect(style.maxHeight).toBe(otaNoticeMaxHeight(height, bottomOffset, 47));
+    expect(style.maxHeight).toBeLessThan(Math.round(height * OTA_NOTICE_MAX_HEIGHT_RATIO));
+  });
+
   it('sits above the home indicator by default and flows inline on the error fallback', () => {
     const floating = render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
     expect(StyleSheet.flatten(floating.getByTestId('ota-update-overlay').props.style)).toMatchObject({ position: 'absolute', bottom: 46 });
@@ -104,6 +121,23 @@ describe('OtaUpdateNotice layout', () => {
     expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
     emitKeyboard(hideEvent);
     expect(screen.getByText('Update ready')).toBeTruthy();
+  });
+
+  it('settles on iOS did-show and did-hide events when the will events are missed', () => {
+    setOs('ios');
+    const screen = render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
+    // Mounted mid-animation: only the did event arrives.
+    emitKeyboard('keyboardDidShow');
+    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    emitKeyboard('keyboardDidHide');
+    expect(screen.getByText('Update ready')).toBeTruthy();
+    // An interactive drag-to-dismiss that springs back reports the keyboard as shown again.
+    emitKeyboard('keyboardWillShow');
+    emitKeyboard('keyboardWillHide');
+    emitKeyboard('keyboardDidShow');
+    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    screen.unmount();
+    expect([...keyboardListeners.values()].every((listeners) => listeners.size === 0)).toBe(true);
   });
 
   it('starts hidden when it mounts while the keyboard is already open', () => {
@@ -147,6 +181,20 @@ describe('OtaUpdateNotice dismissal and announcement', () => {
     emitKeyboard('keyboardWillShow');
     emitKeyboard('keyboardWillHide');
     expect(screen.getByText('Update ready')).toBeTruthy();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for its screen to be focused before showing or announcing', () => {
+    setOs('ios');
+    // A pushed screen covers the tab roots without unmounting them.
+    const screen = render(<OtaUpdateProvider><OtaUpdateNotice active={false} /></OtaUpdateProvider>);
+    expect(screen.queryByTestId('ota-update-overlay')).toBeNull();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+    screen.rerender(<OtaUpdateProvider><OtaUpdateNotice active /></OtaUpdateProvider>);
+    expect(screen.getByText('Update ready')).toBeTruthy();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledTimes(1);
+    screen.rerender(<OtaUpdateProvider><OtaUpdateNotice active={false} /></OtaUpdateProvider>);
+    screen.rerender(<OtaUpdateProvider><OtaUpdateNotice active /></OtaUpdateProvider>);
     expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledTimes(1);
   });
 

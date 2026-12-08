@@ -16,6 +16,13 @@ const OtaReady = createContext<OtaNoticeState | null>(null);
 
 /** Tallest share of the window the notice may take, so it never reaches a screen's header. */
 export const OTA_NOTICE_MAX_HEIGHT_RATIO = 0.4;
+/** Room kept clear below the safe area for a tab root's header row (Updates: 12 + 44 control + 14). */
+export const OTA_NOTICE_HEADER_CLEARANCE = 72;
+
+/** Card height cap: the ratio, but never past the header when the notice is pushed up by other bottom chrome. */
+export function otaNoticeMaxHeight(windowHeight: number, bottom: number, topInset: number) {
+  return Math.min(Math.round(windowHeight * OTA_NOTICE_MAX_HEIGHT_RATIO), Math.max(120, windowHeight - bottom - topInset - OTA_NOTICE_HEADER_CLEARANCE));
+}
 
 /** Owns the download check and the dismissal. It renders nothing itself, so it never changes screen layout. */
 export function OtaUpdateProvider({ children }: PropsWithChildren) {
@@ -48,15 +55,16 @@ export function OtaRestartRow() {
  * Nonmodal floating notice; dismissing it never restarts or navigates away from work.
  * Mount it only where the strip above `bottomOffset` holds no controls (above the tab bar),
  * never on a screen with a composer or a bottom action bar. `inline` flows it into a screen
- * that has no inputs at all, such as the error fallback.
+ * that has no inputs at all, such as the error fallback. Pass `active={false}` while the host
+ * screen is covered (a pushed screen keeps the tab roots mounted) so it neither shows nor announces there.
  */
-export function OtaUpdateNotice({ bottomOffset, inline = false }: { bottomOffset?: number; inline?: boolean }) {
+export function OtaUpdateNotice({ bottomOffset, inline = false, active = true }: { bottomOffset?: number; inline?: boolean; active?: boolean }) {
   const ota = useContext(OtaReady);
   const keyboardOpen = useKeyboardOpen();
   // The app switcher shows the installed app's name, not the school's product name.
   const restartCopy = Platform.OS === 'ios' ? `Swipe ${platformBrand.productName} away in the app switcher, then reopen it.` : `Close ${platformBrand.productName} from recent apps, then reopen it.`;
   const copy = `Finish any message, upload or submission first. ${restartCopy}`;
-  const visible = Boolean(ota?.ready && !ota.dismissed && !keyboardOpen);
+  const visible = Boolean(active && ota?.ready && !ota.dismissed && !keyboardOpen);
 
   useEffect(() => {
     // Android reads the polite live region below; iOS has no live regions, so queue one announcement.
@@ -72,7 +80,8 @@ function NoticeCard({ copy, onLater, bottomOffset, inline }: { copy: string; onL
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const placement = inline ? styles.inline : [styles.overlay, { bottom: bottomOffset ?? insets.bottom + 12, left: insets.left + 12, right: insets.right + 12, maxHeight: Math.round(height * OTA_NOTICE_MAX_HEIGHT_RATIO) }];
+  const bottom = bottomOffset ?? insets.bottom + 12;
+  const placement = inline ? styles.inline : [styles.overlay, { bottom, left: insets.left + 12, right: insets.right + 12, maxHeight: otaNoticeMaxHeight(height, bottom, insets.top) }];
   return <View testID="ota-update-overlay" style={placement}>
     <View accessibilityLiveRegion="polite" style={styles.content}>
       <View style={styles.titleRow}>

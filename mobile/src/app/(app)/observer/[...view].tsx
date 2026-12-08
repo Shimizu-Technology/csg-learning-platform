@@ -2,7 +2,7 @@ import { showsTimeZoneSettings } from '@/lib/school-time';
 import { TimeZoneSettings } from '@/components/time-zone-settings';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -36,6 +36,7 @@ export default function ObserverScreen() {
   const { user, schoolScope, requestSchoolSelection, availableSchools, signOut, schoolActivationOn, deviceZone, updateTimeZone } = useSession();
   const brand = useSchoolBrand();
   const styles = useStyles();
+  const focused = useIsFocused();
   const view = Array.isArray(params.view) ? params.view : [params.view];
   const path = view.filter(Boolean).join('/');
   const cohortId = path.match(/^cohorts\/(\d+)(?:\/|$)/)?.[1] ?? params.cohort_id?.match(/^\d+$/)?.[0];
@@ -56,7 +57,7 @@ export default function ObserverScreen() {
       {path === 'profile' && showProfile && <Page title="Profile" back="school" backLabel="Back to school"><TimeZoneSettings /></Page>}
       {(path !== 'profile' || !showProfile) && <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />}
       </ScrollView>
-      <OtaUpdateNotice />
+      <OtaUpdateNotice active={focused} />
     </SafeAreaView>
   );
 }
