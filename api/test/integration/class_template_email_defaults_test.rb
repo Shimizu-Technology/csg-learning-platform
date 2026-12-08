@@ -300,6 +300,15 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     assert_equal before, staying.reload.class_setup_snapshot
   end
 
+  test "a template with no emails selected adds no cohort email line to the new cohort's setup summary" do
+    template = create_template(live_defaults(sequence: []))
+    assert_equal [], template.dig("defaults", "cohort_email", "sequence")
+    assert_no_email_writes do
+      create_cohort(template, name: "No email cohort")
+    end
+    assert_nil response.parsed_body.dig("clone", "class_setup", "email")
+  end
+
   test "with cohort email off in every school, template setup and cohort creation and copying match main" do
     template = create_template(live_defaults(sequence: [ entry("kickoff", @kickoff) ]))
     plain = create_template(base_defaults)

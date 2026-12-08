@@ -54,9 +54,19 @@ function usesCohortDates(trigger: Trigger) {
 }
 
 function phaseKeyFor(name: string, taken: Record<string, unknown>) {
-  const stem = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 68) || 'phase'
+  const stem = name.toLowerCase().replace(/[^a-z0-9_]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 68) || 'phase'
   let key = stem
   for (let n = 2; Object.hasOwn(taken, key); n++) key = `${stem}-${n}`
+  return key
+}
+
+// Entry keys identify a slot in the sequence and must stay distinct, even after an
+// email is replaced in place and the original email is added again.
+export function entryKeyFor(templateKey: string, sequence: EmailDefaults['sequence'], skip?: number) {
+  const taken = new Set(sequence.filter((_, i) => i !== skip).map(entry => entry.key))
+  const stem = templateKey.slice(0, 76)
+  let key = templateKey
+  for (let n = 2; taken.has(key); n++) key = `${stem}-${n}`
   return key
 }
 
@@ -89,7 +99,10 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
     const option = options.templates.find(row => row.id === Number(versionId))
     if (!option) return
     const existing = index === undefined ? undefined : email.sequence[index]
-    const entry = { key: existing?.key ?? option.template_key, template_key: option.template_key, template_version_id: option.id, variant_overrides: {} }
+    const key = existing && existing.template_key === option.template_key
+      ? existing.key
+      : entryKeyFor(option.template_key, email.sequence, index)
+    const entry = { key, template_key: option.template_key, template_version_id: option.id, variant_overrides: {} }
     if (index === undefined) {
       setSequence([...email.sequence, entry])
       setToAdd('')
@@ -236,7 +249,7 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
               <input className={control} required maxLength={120} value={name} onChange={event => setRole(key, { label: event.target.value, ...(role?.title ? { title: role.title } : {}) })} />
             </label>}
             <label className={label}>Title on emails
-              <input className={control} maxLength={120} value={role?.title ?? ''} placeholder={school?.title ?? ''} onChange={event => {
+              <input className={control} maxLength={120} aria-label={`Title on emails for ${name || key}`} value={role?.title ?? ''} placeholder={school?.title ?? ''} onChange={event => {
                 const title = event.target.value
                 if (!title && school) setRole(key, null)
                 else setRole(key, { label: name || key, ...(title ? { title } : {}) })
@@ -285,6 +298,7 @@ function AnchorField({ name, value, phases, modules, onChange }: {
       {value.relative_to?.startsWith('phase_') && <label className={label}>Reference phase
         <select className={control} value={value.phase_key ?? ''} onChange={event => onChange({ ...value, phase_key: event.target.value || null })}>
           <option value="">Choose a phase</option>
+          {value.phase_key && !phases[value.phase_key] && <option value={value.phase_key}>Phase unavailable</option>}
           {Object.entries(phases).map(([key, phase]) => <option key={key} value={key}>{phase.label}</option>)}
         </select>
       </label>}

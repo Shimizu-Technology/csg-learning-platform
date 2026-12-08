@@ -41,7 +41,8 @@ class ClassTemplateCohortSetup
     end
 
     email = snapshot.dig("applied_defaults", "cohort_email")
-    email = nil unless email.is_a?(Hash) && ClassTemplateEmailDefaults.enabled?(cohort.school_id)
+    email = nil unless email.is_a?(Hash) && Array(email["sequence"]).any? &&
+      ClassTemplateEmailDefaults.enabled?(cohort.school_id)
 
     {
       source: snapshot.fetch("source"), time_zone: snapshot.fetch("time_zone"),
