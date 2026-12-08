@@ -236,11 +236,14 @@ module Api
           return render json: { message: "User already archived", action: "archived", user: user_json(@user) }
         end
 
-        if @user.safe_to_hard_delete?
-          @user.destroy!
+        # Cohort email writers lock the user row before adding a reference, so
+        # the check and the delete see the same history.
+        deleted = @user.with_lock do
+          @user.safe_to_hard_delete?.tap { |safe| safe ? @user.destroy! : @user.archive! }
+        end
+        if deleted
           render json: { message: "Pending invite deleted", action: "deleted" }
         else
-          @user.archive!
           render json: { message: "User archived", action: "archived", user: user_json(@user) }
         end
       rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotDestroyed, ActiveRecord::RecordNotSaved => error
