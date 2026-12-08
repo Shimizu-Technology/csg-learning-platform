@@ -1478,7 +1478,7 @@ export const api = {
       method: 'POST', body: JSON.stringify(data),
     }),
 
-  getCohortEmailRoleAssignments:(cohortId: number, signal?: AbortSignal) =>
+  getCohortEmailRoleAssignments: (cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortEmailRoleAssignments']>(`/api/v1/cohorts/${cohortId}/email_role_assignments`, {
       cache: 'no-store', signal,
     }),

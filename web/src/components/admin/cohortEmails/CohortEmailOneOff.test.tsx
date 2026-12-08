@@ -128,9 +128,60 @@ it('offers a held email to a current admin to confirm again', async () => {
   })
   await mount()
   const group = host.querySelector('[aria-label="Confirm Room change again"]')!
-  expect(host.textContent).toContain('Held · 2 emails need a current signer')
+  expect(host.textContent).toContain('Held · 2 emails need confirming again')
+  expect(group.textContent).toContain('on hold until a current admin confirms it again')
   await act(async () => (group.querySelector('button') as HTMLButtonElement).click())
   expect(reconfirming).toHaveBeenCalledWith(9, 41, { signer_role_key: 'school', activation_version: 3 })
   expect(host.textContent).toContain('2 waiting · 3 sent')
   expect(host.querySelector('[aria-label="Confirm Room change again"]')).toBeNull()
+})
+
+it('reloads the composer after activation changes, so confirming again uses the current settings', async () => {
+  vi.spyOn(api, 'getCohortEmailOneOffs')
+    .mockResolvedValueOnce({ data: options, error: null })
+    .mockResolvedValueOnce({ data: { ...options, activation_version: 4 }, error: null })
+  vi.spyOn(api, 'previewCohortEmailOneOff').mockResolvedValue({ data: preview, error: null })
+  const confirming = vi.spyOn(api, 'confirmCohortEmailOneOff')
+    .mockResolvedValueOnce({ data: null, error: 'Cohort email activation changed. Preview the email again.', errorCode: 'activation_changed', status: 409 })
+    .mockResolvedValueOnce({ data: { one_off: queued, replayed: false }, error: null })
+  await mount()
+  await compose()
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm and queue')!.click())
+  expect(api.getCohortEmailOneOffs).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('[role="alert"]')?.textContent)
+    .toContain('Cohort email activation changed. Preview the email again. The composer now has the current settings.')
+  expect(button('Confirm and queue')).toBeUndefined()
+
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm and queue')!.click())
+  expect(confirming.mock.calls.map(([, body]) => body.activation_version)).toEqual([3, 4])
+  expect(host.textContent).toContain('Queued for 12 people.')
+})
+
+it('confirms held mail again with the reloaded activation and signer list after activation changes', async () => {
+  const held: OneOff = { ...queued, counts: { queued: 0, sent: 0, needs_review: 2, not_sent: 0 }, state: 'review_required', needs_confirmation: true }
+  vi.spyOn(api, 'getCohortEmailOneOffs')
+    .mockResolvedValueOnce({ data: { ...options, one_offs: [held] }, error: null })
+    .mockResolvedValueOnce({ data: { ...options, activation_version: 4, signers: [signers[1]], one_offs: [held] }, error: null })
+  const reconfirming = vi.spyOn(api, 'reconfirmCohortEmailOneOff')
+    .mockResolvedValueOnce({ data: null, error: 'Cohort email activation changed. Review the email again.', errorCode: 'activation_changed', status: 409 })
+    .mockResolvedValueOnce({
+      data: { one_off: { ...held, state: 'active', needs_confirmation: false, counts: { queued: 2, sent: 0, needs_review: 0, not_sent: 0 } }, replayed: false },
+      error: null,
+    })
+  await mount()
+  const again = () => host.querySelector('[aria-label="Confirm Room change again"] button') as HTMLButtonElement
+  await act(async () => again().click())
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('The composer now has the current settings.')
+  expect(api.getCohortEmailOneOffs).toHaveBeenCalledTimes(2)
+  expect(Array.from(host.querySelectorAll('[aria-label="Confirm Room change again"] option'), (option) => option.textContent))
+    .toEqual(['Program lead · Avery Admin · Director'])
+
+  await act(async () => again().click())
+  expect(reconfirming.mock.calls.map(([, , body]) => body)).toEqual([
+    { signer_role_key: 'school', activation_version: 3 },
+    { signer_role_key: 'program_lead', activation_version: 4 },
+  ])
+  expect(host.textContent).toContain('2 waiting')
 })

@@ -106,6 +106,10 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
       confirm(@admin, draft, request_id, preview.fetch("preview_digest"))
       assert_response :ok
       assert_equal [ true, first.fetch("id") ], [ payload.fetch("replayed"), payload.dig("one_off", "id") ]
+
+      # The same request id with another signer is another email, not a retry.
+      confirm(@admin, draft(signer_role_key: "school"), request_id, preview.fetch("preview_digest"))
+      assert_equal [ 409, "request_reused" ], [ response.status, payload.fetch("code") ]
     end
 
     occurrence = one_off
@@ -302,6 +306,54 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
     assert_equal [ "review_required", nil ], third.reload.values_at(:state, :created_by_id)
     assert_equal %w[review_required], deliveries(third).map(&:state).uniq
     dispatch(Time.utc(2027, 3, 17, 9), sent, transport: refusing_transport)
+  end
+
+  test "staff with a pending or processing deletion request are left out of the estimates and the send alike" do
+    learners = %w[Ada Grace].map { |name| learner(name) }
+    leaving = learner("Lee")
+    DataDeletionRequest.create!(user: leaving)
+    DataDeletionRequest.create!(user: @backup)
+    DataDeletionRequest.create!(user: @instructor).update!(status: :processing)
+    both = draft(signer_role_key: "school", audience: { students: true, staff: true })
+    staff_only = draft(signer_role_key: "school", audience: { students: false, staff: true })
+    travel_to(NOW) do
+      assert_equal({ "students" => 2, "staff" => 1 }, index(@admin).fetch("audience"))
+      assert_equal({ "students" => 0, "staff" => 1 }, preview(@admin, staff_only).fetch("audience"))
+      estimate = preview(@admin, both)
+      assert_equal({ "students" => 2, "staff" => 1 }, estimate.fetch("audience"))
+      confirm(@admin, both, SecureRandom.uuid, estimate.fetch("preview_digest"))
+      assert_response :created
+      assert_equal 3, payload.dig("one_off", "counts", "queued")
+    end
+    assert_equal [ *learners.map(&:id), @admin.id ].sort, deliveries(one_off).map(&:recipient_user_id)
+  end
+
+  test "confirming held mail again is refused when no waiting copy can go out before it expires" do
+    learner("Ada")
+    former = person("Fern-Former", @school, :admin)
+    travel_to(NOW) { queue(draft(signer_role_key: "school"), as: former) }
+    held = one_off
+    SchoolDirectory.new(admin_context(@backup)).revoke(former.id)
+    assert_equal "review_required", held.reload.state
+    snapshot = held.message_snapshot
+
+    build = CohortEmails::EnrollmentPolicy.method(:new)
+    untimed = lambda do |*args, **kwargs|
+      build.call(*args, **kwargs).tap { |policy| policy.define_singleton_method(:timing) { |**| nil } }
+    end
+    travel_to(NOW + 10.minutes) do
+      CohortEmails::EnrollmentPolicy.stub(:new, untimed) { reconfirm(@backup, held.id, "school") }
+      assert_equal [ 422, "one_off_closed" ], [ response.status, payload.fetch("code") ]
+    end
+    assert_equal [ "review_required", former.id, snapshot ], held.reload.values_at(:state, :created_by_id, :message_snapshot)
+    assert_equal [ [ "review_required", "signer_needs_reassignment" ] ], deliveries(held).map { |row| row.values_at(:state, :reason_code) }
+    assert CohortEmailAttentionItem.open.exists?(occurrence_id: held.id, reason_code: "signer_needs_reassignment")
+    assert_empty SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.one_off_reconfirmed")
+
+    travel_to(NOW + 15.minutes) { reconfirm(@backup, held.id, "school") }
+    assert_response :ok
+    assert_equal [ "active", @backup.id ], held.reload.values_at(:state, :created_by_id)
+    assert_equal %w[planned], deliveries(held).map(&:state).uniq
   end
 
   test "dispatch rechecks the confirming admin and the signer before every send" do
