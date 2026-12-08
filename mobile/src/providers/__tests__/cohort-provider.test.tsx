@@ -4,9 +4,9 @@ import { openAuthenticatedWebPage } from '@/lib/external-links';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as WebBrowser from 'expo-web-browser';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { AccessibilityInfo, AppState, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, Keyboard, Platform, Text, View, type EmitterSubscription } from 'react-native';
 import { useEffect, useState } from 'react';
-import { CohortProvider, selectedCohortStorageKey, useCohort } from '../cohort-provider';
+import { CohortProvider, selectedCohortStorageKey, useCohort, useCohortNoticeClearance } from '../cohort-provider';
 
 let mockParams: Record<string, string> = {};
 let mockPath = '/';
@@ -174,6 +174,35 @@ it('excludes expired enrollment context during a transient outage', async () => 
   await screen.findByText(/Offline — changes paused/);
   expect(screen.getByTestId('selection').props.children).toBe('Loading');
   screen.unmount();
+});
+
+it('keeps the offline notice off the composer while the keyboard is open and reports its clearance', async () => {
+  mockParams = {}; mockPath = '/learn';
+  await AsyncStorage.clear();
+  await AsyncStorage.setItem(selectedCohortStorageKey(9), '2');
+  mockEnrollments = [{ ...savedEnrollment, access_expires_at: new Date(Date.now() - 1000).toISOString() }];
+  mockApi.accessibleCohorts.mockRejectedValue(new ApiError('Offline'));
+  const keyboard: Record<string, () => void> = {};
+  const listen = jest.spyOn(Keyboard, 'addListener').mockImplementation((event, listener) => {
+    keyboard[event] = listener as () => void;
+    return { remove: jest.fn() } as unknown as EmitterSubscription;
+  });
+  function Clearance() { return <Text testID="clearance">{useCohortNoticeClearance()}</Text>; }
+  const screen = render(<CohortProvider><Surface /><Clearance /></CohortProvider>);
+  try {
+    await screen.findByText(/Offline — changes paused/);
+    await act(async () => screen.getByTestId('cohort-notice').props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 350, height: 46 } } }));
+    expect(screen.getByTestId('clearance').props.children).toBe(136);
+    const show = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hide = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    await act(async () => keyboard[show]());
+    expect(screen.queryByText(/Offline — changes paused/)).toBeNull();
+    expect(screen.getByTestId('clearance').props.children).toBe(0);
+    await act(async () => keyboard[hide]());
+    expect(screen.getByText(/Offline — changes paused/)).toBeTruthy();
+  } finally {
+    screen.unmount(); listen.mockRestore();
+  }
 });
 
 it.each([

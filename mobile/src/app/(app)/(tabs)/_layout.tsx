@@ -3,8 +3,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useTheme } from '@/providers/theme-provider';
-import { useCohort } from '@/providers/cohort-provider';
-import { Tabs } from 'expo-router';
+import { useCohort, useCohortNoticeClearance } from '@/providers/cohort-provider';
+import { Tabs, useIsFocused } from 'expo-router';
+import { BottomTabBar, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { Bell, BookOpen, CalendarDays, ClipboardCheck, LifeBuoy, MessagesSquare, UserRound } from 'lucide-react-native';
 import { AppState, StyleSheet, View, type ColorValue } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
@@ -13,11 +14,16 @@ import { haptic } from '@/lib/haptics';
 import { inboxUnreadCount, tabBadgeLabel, useInboxQuery } from '@/hooks/use-inbox';
 import { notificationsUnreadCount, useNotificationsQuery } from '@/hooks/use-notifications';
 import { updatesKeys } from '@/lib/updates-cache';
+import { OtaUpdateNotice } from '@/components/ota-update-notice';
 
 export default function TabsLayout() {
   const { colors: c } = useTheme();
   const insets = useContext(SafeAreaInsetsContext);
   const bottomInset = Math.max(insets?.bottom ?? 16, 10);
+  const tabBarHeight = 54 + bottomInset;
+  const cohortNoticeClearance = useCohortNoticeClearance();
+  // Pushed screens cover the tab roots without unmounting them; the notice belongs only to a visible tab root.
+  const tabsFocused = useIsFocused();
   const auth = useCsgAuth();
   const { user } = useSession();
   const { selectedCohort } = useCohort();
@@ -59,8 +65,18 @@ export default function TabsLayout() {
     </View>
   );
 
+  // The update notice docks inside the tab bar, so React Navigation ends every tab root above it and a list's last row
+  // scrolls clear of it. The card leaves room for the cohort notice, which floats just above the bar.
+  const renderTabBar = (props: BottomTabBarProps) => (
+    <View style={{ backgroundColor: c.surface.page }}>
+      <OtaUpdateNotice active={tabsFocused} hostBottom={tabBarHeight} bottomOffset={Math.max(tabBarHeight, cohortNoticeClearance) + 8} />
+      <BottomTabBar {...props} />
+    </View>
+  );
+
   return (
     <Tabs
+      tabBar={renderTabBar}
       screenListeners={{ tabPress: () => haptic('selection') }}
       screenOptions={{
         headerShown: false,
@@ -70,7 +86,7 @@ export default function TabsLayout() {
           backgroundColor: c.surface.raised,
           borderTopColor: c.border.subtle,
           borderTopWidth: StyleSheet.hairlineWidth,
-          height: 54 + bottomInset,
+          height: tabBarHeight,
           paddingTop: 6,
           paddingBottom: bottomInset,
         },

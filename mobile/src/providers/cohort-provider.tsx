@@ -7,7 +7,8 @@ import { useTheme } from './theme-provider';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeyboardOpen } from '@/hooks/use-keyboard-open';
 import { demoDashboard } from '@/lib/demo-learning';
 import { demoStaffDashboard } from '@/lib/demo-staff';
 import { onWebHandoffClosed } from '@/lib/external-links';
@@ -60,6 +61,8 @@ function accessEndedNotice(enrollments: SessionEnrollment[], cohortId: number | 
 }
 
 const CohortContext = createContext<CohortContextState | null>(null);
+const CohortNoticeClearance = createContext(0);
+const COHORT_NOTICE_BOTTOM = 90;
 // A link that changes the learner's cohort must never do so silently.
 const SWITCH_NOTICE_MS = 7000;
 export const legacySelectedCohortStorageKey = (userId: number) => legacyStorageKey('cohort.active', String(userId));
@@ -95,6 +98,8 @@ export function CohortProvider({ children }: PropsWithChildren) {
   const explicitId = typeof explicitValue === 'string' && /^[1-9]\d*$/.test(explicitValue) ? Number(explicitValue) : null;
   const [switchNotice, setSwitchNotice] = useState<string | null>(null);
   const [switchNoticeShownAt, setSwitchNoticeShownAt] = useState<number | null>(null);
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  const keyboardOpen = useKeyboardOpen();
   // Only the latest link switch may start the notice clock; an older one can finish late.
   const switchSequenceRef = useRef(0);
   const { api, user, enrollments, schoolScope: sessionSchoolScope, refresh: refreshSession } = useSession();
@@ -289,7 +294,15 @@ export function CohortProvider({ children }: PropsWithChildren) {
     ? { cohorts, selectedCohortId, cachedEnrollments: isStaff ? null : enrollments, stale, loading, error, refresh, selectCohort }
     : { cohorts: [], selectedCohortId: null, cachedEnrollments: null, stale: false, loading: Boolean(userId), error: null, refresh, selectCohort };
   const accessNotice = isStaff ? null : accessEndedNotice(enrollments, selectedCohortId);
-  return <CohortContext.Provider value={value}>{children}{contextKey === contextIdentity && (needsRevalidation || accessNotice || switchNotice) && <View pointerEvents="none" accessibilityRole={needsRevalidation || accessNotice ? 'alert' : undefined} style={{ position: 'absolute', bottom: 90, left: 20, right: 20, padding: 14, borderRadius: 12, backgroundColor: needsRevalidation || accessNotice ? c.status.warning.bg : c.status.info.bg }}><Text accessibilityLiveRegion="polite" style={{ color: needsRevalidation || accessNotice ? c.status.warning.fg : c.status.info.fg, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }}>{accessNotice ?? switchNotice}{needsRevalidation ? `${accessNotice || switchNotice ? ' ' : ''}Offline — changes paused. ${stale ? 'Saved cohort · read-only. ' : ''}Reconnect to refresh access and save changes.` : ''}</Text></View>}</CohortContext.Provider>;
+  // Hidden while typing: with Android's resize mode it would otherwise ride up over the composer (iOS already keeps it behind the keyboard).
+  const showNotice = contextKey === contextIdentity && Boolean(needsRevalidation || accessNotice || switchNotice) && !keyboardOpen;
+  const noticeClearance = showNotice && noticeHeight > 0 ? COHORT_NOTICE_BOTTOM + noticeHeight : 0;
+  return <CohortContext.Provider value={value}><CohortNoticeClearance.Provider value={noticeClearance}>{children}</CohortNoticeClearance.Provider>{showNotice && <View testID="cohort-notice" onLayout={(event) => setNoticeHeight(event.nativeEvent.layout.height)} pointerEvents="none" accessibilityRole={needsRevalidation || accessNotice ? 'alert' : undefined} style={{ position: 'absolute', bottom: COHORT_NOTICE_BOTTOM, left: 20, right: 20, padding: 14, borderRadius: 12, backgroundColor: needsRevalidation || accessNotice ? c.status.warning.bg : c.status.info.bg }}><Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={fontScaleLimits.content} style={{ color: needsRevalidation || accessNotice ? c.status.warning.fg : c.status.info.fg, fontFamily: fonts.medium, fontSize: 12, lineHeight: 18 }}>{accessNotice ?? switchNotice}{needsRevalidation ? `${accessNotice || switchNotice ? ' ' : ''}Offline — changes paused. ${stale ? 'Saved cohort · read-only. ' : ''}Reconnect to refresh access and save changes.` : ''}</Text></View>}</CohortContext.Provider>;
+}
+
+/** Distance from the bottom edge that the floating cohort notice covers, or 0 while it is hidden. */
+export function useCohortNoticeClearance() {
+  return useContext(CohortNoticeClearance);
 }
 
 export function useCohort(): CohortContextValue {

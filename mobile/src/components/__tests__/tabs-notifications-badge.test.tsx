@@ -24,12 +24,12 @@ jest.mock('expo-router', () => {
     return null;
   }
   Tabs.Screen = TabsScreen;
-  return { Tabs };
+  return { Tabs, useIsFocused: () => true };
 });
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => (name === '__esModule' ? false : () => null) }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: mockState.demo }) }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ api: mockApi, user: mockState.user }) }));
-jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohort: mockState.selectedCohort }) }));
+jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohort: mockState.selectedCohort }), useCohortNoticeClearance: () => 0 }));
 
 function notificationsPage(unreadCount: number): NotificationListPayload {
   return {
