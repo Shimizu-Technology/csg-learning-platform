@@ -88,17 +88,107 @@ afterEach(() => {
 })
 
 describe('CalendarSubscriptionCard', () => {
-  it('stays hidden and skips API calls when the school switch is off or user is staff', async () => {
+  it('stays hidden while the school switch is off and no link is paused, and skips staff on the learner card', async () => {
     mockAuth.schoolFeatures = {}
+    mockApi.getCalendarSubscription.mockResolvedValue({
+      data: { available: false, active: false, generation: null },
+      error: null,
+      status: 200,
+    })
     await act(async () => root.render(<CalendarSubscriptionCard />))
+    await flush()
     expect(host.textContent).toBe('')
-    expect(mockApi.getCalendarSubscription).not.toHaveBeenCalled()
+    expect(mockApi.getCalendarSubscription).toHaveBeenCalledTimes(1)
 
+    mockApi.getCalendarSubscription.mockReset().mockResolvedValue({ data: null, error: 'Server error', status: 500 })
+    act(() => root.unmount())
+    root = createRoot(host)
+    await act(async () => root.render(<CalendarSubscriptionCard />))
+    await flush()
+    expect(host.textContent).toBe('')
+
+    mockApi.getCalendarSubscription.mockReset()
     mockAuth.schoolFeatures = { calendar_subscriptions: true }
     mockAuth.user = { id: 42, role: 'instructor', full_name: 'Staff Example' }
     await act(async () => root.render(<CalendarSubscriptionCard />))
     expect(host.textContent).toBe('')
     expect(mockApi.getCalendarSubscription).not.toHaveBeenCalled()
+  })
+
+  it('shows a paused link with only Revoke while the school switch is off', async () => {
+    mockAuth.schoolFeatures = {}
+    mockApi.getCalendarSubscription.mockResolvedValue({
+      data: { available: false, active: true, paused: true, generation: 'paused-gen' },
+      error: null,
+      status: 200,
+    })
+    mockApi.revokeCalendarSubscription.mockResolvedValue({
+      data: { available: false, active: false, generation: null },
+      error: null,
+      status: 200,
+    })
+
+    await act(async () => root.render(<CalendarSubscriptionCard />))
+    await flush()
+
+    expect(host.textContent).toContain('Private calendar')
+    expect(host.textContent).toContain('Paused')
+    expect(host.textContent).toContain('Private calendars are paused for Harbor Academy')
+    expect(host.textContent).toContain('may start working again')
+    expect(findButton('Subscribe')).toBeUndefined()
+    expect(findButton('Replace link')).toBeUndefined()
+    expect(host.querySelector('input[readonly]')).toBeNull()
+
+    await act(async () => {
+      findButton('Revoke link')!.click()
+    })
+    await flush()
+
+    expect(mockConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Revoke calendar link?',
+        description: expect.stringContaining('even if calendars are turned back on'),
+        tone: 'danger',
+      }),
+    )
+    expect(mockApi.revokeCalendarSubscription).toHaveBeenCalledWith('paused-gen', expect.any(AbortSignal), undefined)
+    expect(mockApi.issueCalendarSubscription).not.toHaveBeenCalled()
+    expect(mockApi.rotateCalendarSubscription).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('Calendar link revoked.')
+    expect(host.textContent).toContain('You can subscribe again when they’re turned back on.')
+    expect(host.textContent).not.toContain('Paused')
+    expect(findButton('Revoke link')).toBeUndefined()
+    expect(findButton('Subscribe')).toBeUndefined()
+  })
+
+  it('shows a paused teaching link to staff with only Revoke', async () => {
+    mockAuth.schoolFeatures = {}
+    mockAuth.user = { id: 42, role: 'instructor', full_name: 'Staff Example' }
+    mockApi.getCalendarSubscription.mockResolvedValue({
+      data: { available: false, active: true, paused: true, generation: 'staff-paused' },
+      error: null,
+      status: 200,
+    })
+    mockApi.revokeCalendarSubscription.mockResolvedValue({
+      data: { available: false, active: false, generation: null },
+      error: null,
+      status: 200,
+    })
+
+    await act(async () => root.render(<CalendarSubscriptionCard cohort={{ id: 7, name: 'Cohort 7' }} />))
+    await flush()
+
+    expect(mockApi.getCalendarSubscription).toHaveBeenCalledWith(expect.any(AbortSignal), 7)
+    expect(host.textContent).toContain('Teaching calendar')
+    expect(host.textContent).toContain('Private calendars are paused for Cohort 7')
+    expect(findButton('Replace link')).toBeUndefined()
+
+    await act(async () => {
+      findButton('Revoke link')!.click()
+    })
+    await flush()
+    expect(mockApi.revokeCalendarSubscription).toHaveBeenCalledWith('staff-paused', expect.any(AbortSignal), 7)
+    expect(host.textContent).toContain('Calendar link revoked.')
   })
 
   it('scopes the teaching link to the selected cohort and hides controls for observers', async () => {

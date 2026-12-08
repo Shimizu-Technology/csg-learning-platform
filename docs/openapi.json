@@ -3575,6 +3575,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Turning calendar_subscriptions back on while private calendar links are paused, without paused_calendar_links set to restore or revoke. Nothing is saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PausedCalendarLinksChoiceRequiredError"
+                }
+              }
+            }
           }
         }
       }
@@ -13553,6 +13563,11 @@
             ],
             "pattern": "^[0-9a-f]{64}$",
             "description": "Opaque generation from the current status or write response."
+          },
+          "paused": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present only when the school has paused calendar subscriptions while this link is active. The link can be revoked but not issued or replaced, and its feed is closed until the school turns subscriptions back on."
           }
         }
       },
@@ -22399,9 +22414,36 @@
         ],
         "additionalProperties": false
       },
+      "PausedCalendarLinksChoiceRequiredError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "code",
+          "paused_calendar_links"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "const": "paused_calendar_links_choice_required"
+          },
+          "paused_calendar_links": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
       "FeatureSettingsData": {
         "type": "object",
         "properties": {
+          "paused_calendar_links": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "School settings only, while calendar_subscriptions is off: how many private calendar links are paused. Turning the switch back on then requires paused_calendar_links set to restore or revoke."
+          },
           "features": {
             "type": "object",
             "description": "Resolved boolean switches (including default-Off cohort opt-in switches github_app, github_webhooks, github_reconciliation, github_issue_delivery_v2, github_grade_suggestions, self_paced_peer_space, learner_nudges, and certificates).",

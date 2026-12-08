@@ -22,6 +22,13 @@ class CalendarSubscription < ApplicationRecord
     revoke!(active.where(user_id: user_id, school_id: school_id, cohort_id: cohort_id))
   end
 
+  # Revokes every active link in a school when the platform owner turns
+  # calendar subscriptions back on and chooses not to restore paused links.
+  # Same fields as an individual revoke. Returns the number revoked.
+  def self.revoke_paused_for_school!(school_id)
+    revoke!(active.where(school_id: school_id))
+  end
+
   def self.revoke!(relation)
     now = Time.current
     relation.update_all(revoked_at: now, updated_at: now)

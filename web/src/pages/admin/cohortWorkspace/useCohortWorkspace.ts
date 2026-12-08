@@ -213,7 +213,6 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
     showCohortEmailHistory,
     retryCohortEmailHistory,
     scheduleSetupEnabled,
-    calendarEnabled,
     scheduleContentEnabled,
     skipDatesEnabled,
     visibleTabs,

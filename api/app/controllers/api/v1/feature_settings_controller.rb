@@ -4,6 +4,20 @@ module Api
       class RolloutRestricted < StandardError; end
       private_constant :RolloutRestricted
 
+      # Turning calendar subscriptions back on while links are paused needs an
+      # explicit choice: restore them or revoke them all.
+      class PausedCalendarLinksChoiceRequired < StandardError
+        attr_reader :count
+
+        def initialize(count)
+          @count = count
+          super("#{count} private calendar #{count == 1 ? 'link was' : 'links were'} paused. Choose whether to restore them or revoke them all.")
+        end
+      end
+      private_constant :PausedCalendarLinksChoiceRequired
+
+      PAUSED_CALENDAR_LINK_CHOICES = %w[restore revoke].freeze
+
       self.school_access = :required
 
       before_action :authenticate_user!
@@ -12,7 +26,7 @@ module Api
       before_action :require_school_settings_storage!
 
       def show
-        render json: payload
+        render json: with_paused_calendar_links(payload)
       end
 
       def changes
@@ -85,6 +99,7 @@ module Api
               validate_ai_cohort_opt_in!(features, before: before, context: context)
             else
               validate_ai_school_enable!(features, before: before, context: context)
+              resolve_paused_calendar_links!(features, before: before, context: context)
             end
             record.review_response_time = params[:review_response_time].presence if params.key?(:review_response_time)
             if cohort
@@ -120,7 +135,10 @@ module Api
             after
           end
         end
-        render json: result
+        render json: with_paused_calendar_links(result)
+      rescue PausedCalendarLinksChoiceRequired => e
+        render json: { error: e.message, code: "paused_calendar_links_choice_required", paused_calendar_links: e.count },
+          status: :conflict
       rescue RolloutRestricted
         render_forbidden("Not available for schools yet.", code: "feature_rollout_restricted")
       rescue Ai::CohortOptInGate::RejectedError => e
@@ -156,6 +174,34 @@ module Api
         return false if cohort
 
         ai_keys.any? { |key| features[key] == true && current_school_features[key] != true }
+      end
+
+      # Runs under the school setting lock, before the switch is saved. Links
+      # cannot be issued while the switch is off, so the count cannot grow here.
+      def resolve_paused_calendar_links!(features, before:, context:)
+        return unless context && features["calendar_subscriptions"] == true && before[:features]["calendar_subscriptions"] != true
+
+        paused = CalendarSubscription.active.where(school_id: context.school_id).count
+        return if paused.zero?
+
+        choice = params[:paused_calendar_links]
+        raise PausedCalendarLinksChoiceRequired.new(paused) unless PAUSED_CALENDAR_LINK_CHOICES.include?(choice)
+        return if choice == "restore"
+
+        revoked = CalendarSubscription.revoke_paused_for_school!(context.school_id)
+        return if revoked.zero?
+
+        SchoolAuditLedger.record!(school_id: context.school_id, action: "calendar_subscriptions.paused_links_revoked",
+          subject_type: "School", subject_id: context.school_id, details: { "count" => revoked })
+      end
+
+      # The owner needs the paused link count before turning the switch back on.
+      def with_paused_calendar_links(data)
+        context = current_school_context
+        return data if cohort || !context || data.dig(:features, "calendar_subscriptions") == true
+
+        paused = CalendarSubscription.active.where(school_id: context.school_id).count
+        paused.zero? ? data : data.merge(paused_calendar_links: paused)
       end
 
       def validate_ai_school_enable!(features, before:, context:)

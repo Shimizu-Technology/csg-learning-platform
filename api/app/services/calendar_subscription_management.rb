@@ -9,9 +9,10 @@ class CalendarSubscriptionManagement
   end
 
   def status
-    return unavailable_status unless feed_origin && eligible?
+    return unavailable_status unless feed_origin
+    return subscription_status(latest) if eligible?
 
-    subscription_status(latest)
+    paused_status
   end
 
   def issue(generation:)
@@ -31,10 +32,12 @@ class CalendarSubscriptionManagement
     end
   end
 
+  # Revoking works while the school has paused calendar subscriptions, so a
+  # holder can stop a paused link from coming back when the school resumes.
   def revoke(generation:)
-    mutate(generation, allow_revoked_retry: true) do |link|
+    mutate(generation, allow_revoked_retry: true, require_feature: false) do |link|
       link.update!(revoked_at: Time.current) if link && !link.revoked_at
-      feed_origin ? subscription_status(link) : unavailable_status
+      feed_origin && eligible? ? subscription_status(link) : unavailable_status
     end
   end
 
@@ -48,16 +51,17 @@ class CalendarSubscriptionManagement
     scope.order(id: :desc).first
   end
 
-  def eligible?
+  def eligible?(require_feature: true)
     return false unless @school_id
 
-    access = CalendarSubscriptionAccess.find(user_id: @user.id, school_id: @school_id, cohort_id: @cohort_id)
+    access = CalendarSubscriptionAccess.find(user_id: @user.id, school_id: @school_id, cohort_id: @cohort_id,
+      require_feature: require_feature)
     access && (@cohort_id || access.enrollments.exists?)
   end
 
-  def mutate(generation, allow_revoked_retry: false)
+  def mutate(generation, allow_revoked_retry: false, require_feature: true)
     @user.with_lock("FOR NO KEY UPDATE", requires_new: true) do
-      raise Unavailable unless eligible?
+      raise Unavailable unless eligible?(require_feature: require_feature)
 
       link = latest
       current = generation == version(link)
@@ -73,6 +77,15 @@ class CalendarSubscriptionManagement
     scope = [ "calendar-subscription", @user.id, @school_id, link&.id, revoked ]
     scope << @cohort_id if @cohort_id
     OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, scope.join(":"))
+  end
+
+  # The school turned calendar subscriptions off while this holder's link was
+  # active. The link can be revoked but not replaced, and its feed stays closed.
+  def paused_status
+    link = latest
+    return unavailable_status unless link && !link.revoked_at && eligible?(require_feature: false)
+
+    { available: false, active: true, paused: true, generation: version(link) }
   end
 
   def unavailable_status

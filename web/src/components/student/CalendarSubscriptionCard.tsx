@@ -21,17 +21,29 @@ export function CalendarSubscriptionCard({ cohort }: { cohort?: CohortCalendar }
 
   const { schoolName: fallbackSchoolName } = useSchoolBrand()
   const allowedRole = cohort ? user?.role === 'instructor' || user?.role === 'admin' : user?.role === 'student'
-  if (!user || !schoolSlug || !allowedRole || schoolFeatures?.calendar_subscriptions !== true) return null
+  if (!user || !schoolSlug || !allowedRole) return null
 
+  // While the school has calendars switched off, the card appears only for a
+  // paused link, so its holder can still revoke it.
+  const pausedOnly = schoolFeatures?.calendar_subscriptions !== true
   const scopeKey = `${user.id}:${schoolSlug}:${cohort?.id ?? 'learner'}`
   const scopeName = cohort?.name ?? schools?.find((item) => item.slug === schoolSlug)?.name ?? fallbackSchoolName
-  return <CalendarSubscriptionControls key={scopeKey} scopeKey={scopeKey} scopeName={scopeName} cohortId={cohort?.id} />
+  return (
+    <CalendarSubscriptionControls
+      key={`${scopeKey}:${pausedOnly ? 'paused' : 'on'}`}
+      scopeKey={scopeKey}
+      scopeName={scopeName}
+      cohortId={cohort?.id}
+      pausedOnly={pausedOnly}
+    />
+  )
 }
 
-function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId }: {
+function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId, pausedOnly }: {
   scopeKey: string
   scopeName: string
   cohortId?: number
+  pausedOnly: boolean
 }) {
   const confirmAction = useConfirm()
   const isTeachingCalendar = cohortId !== undefined
@@ -321,7 +333,7 @@ function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId }: {
   }
 
   const handleRevoke = async () => {
-    if (mutationPendingRef.current || !status?.available || !status.active || !status.generation) return
+    if (mutationPendingRef.current || !status || !(status.available || status.paused) || !status.active || !status.generation) return
     const expectedScope = scopeKey
     const expectedVersion = scopeVersionRef.current
     const generation = status.generation
@@ -329,7 +341,9 @@ function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId }: {
 
     const confirmed = await confirmAction({
       title: 'Revoke calendar link?',
-      description: `Your private calendar link for ${scopeName} will stop updating immediately.`,
+      description: status.paused
+        ? `Your paused calendar link for ${scopeName} will stop working for good, even if calendars are turned back on.`
+        : `Your private calendar link for ${scopeName} will stop updating immediately.`,
       note: DIALOG_PROVIDER_NOTE,
       confirmLabel: 'Revoke link',
       tone: 'danger',
@@ -394,6 +408,8 @@ function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId }: {
     setFeedback('Automatic copy is unavailable here. Select and copy the link above.')
   }
 
+  if (pausedOnly && !status?.paused && !feedback) return null
+
   return (
     <section
       id="calendar-subscription"
@@ -413,7 +429,9 @@ function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId }: {
               {heading}
             </h2>
           </div>
-          {status?.available && (
+          {status?.paused ? (
+            <Badge tone="warning">Paused</Badge>
+          ) : status?.available && (
             <Badge tone={status.active ? 'success' : 'neutral'}>
               {status.active ? 'Active' : 'Not connected'}
             </Badge>
@@ -443,9 +461,29 @@ function CalendarSubscriptionControls({ scopeKey, scopeName, cohortId }: {
               Try again
             </Button>
           </div>
+        ) : status?.paused ? (
+          <div className="space-y-4">
+            <p className="text-sm leading-6 text-ink-secondary">
+              Private calendars are paused for {scopeName}, so your calendar app isn’t getting updates. If calendars are turned back on, this link may start working again. Revoke it if you don’t want that.
+            </p>
+            <div>
+              <Button
+                variant="danger"
+                onClick={() => void handleRevoke()}
+                disabled={mutating !== null}
+                aria-busy={mutating === 'revoke'}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                {mutating === 'revoke' ? 'Revoking link…' : 'Revoke link'}
+              </Button>
+            </div>
+            <p className="text-xs leading-5 text-ink-muted">{DIALOG_PROVIDER_NOTE}</p>
+          </div>
         ) : !status?.available ? (
           <p className="text-sm leading-6 text-ink-secondary">
-            Private calendar subscriptions aren’t available for {scopeName} right now.
+            {pausedOnly
+              ? `Private calendars are paused for ${scopeName}. You can subscribe again when they’re turned back on.`
+              : `Private calendar subscriptions aren’t available for ${scopeName} right now.`}
           </p>
         ) : !status.active ? (
           <div className="space-y-4">
