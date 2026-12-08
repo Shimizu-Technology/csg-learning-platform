@@ -20,6 +20,7 @@ vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => auth }))
 vi.mock('../../lib/api', { spy: true })
 import { api } from '../../lib/api'
 import ProtectedRoute from './ProtectedRoute'
+import { HINT_HANDOFF_GLOBAL, handoffMemory, takeHintHandoff } from '../../lib/hintHandoff'
 import { SignInPage } from '../../pages/SignIn'
 vi.mock('@clerk/clerk-react', () => ({
   SignIn: () => null, SignUp: () => null, useClerk: () => ({ signOut: clerkSignOut }), useUser: () => ({}), ClerkLoading: () => null, ClerkFailed: () => null,
@@ -169,4 +170,35 @@ it('opens a school-tagged link in a flag-off session and retains the target anch
     act(() => root.unmount())
     auth.isSignedIn = false
   }
+})
+
+it('sends a signed-out learner from Get a hint to sign in without the code, then back to the exercise', async () => {
+  ;(window as unknown as Record<string, unknown>)[HINT_HANDOFF_GLOBAL] = { lesson: '42', block: '8', payload: 'z.CANARY7f3a', loadedAt: Date.now() }
+  takeHintHandoff()
+  const container = document.createElement('div'); const root = createRoot(container)
+  const router = createMemoryRouter([
+    { path: '/lessons/:id', element: <ProtectedRoute><p>Exercise</p></ProtectedRoute> },
+    { path: '/sign-in', element: <SignInPage /> },
+  ], { initialEntries: ['/lessons/42?cohort_id=2&hint=1#block-8'] })
+  try {
+    auth.isSignedIn = false
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(router.state.location.pathname).toBe('/sign-in')
+    expect(new URLSearchParams(router.state.location.search).get('redirect_url')).toBe('/lessons/42?cohort_id=2&hint=signin#block-8')
+    expect(router.state.location.search + router.state.location.hash).not.toContain('CANARY')
+    expect(handoffMemory.holding()).toBe(false)
+  } finally { act(() => root.unmount()); container.remove() }
+})
+it('drops held code for an observer, who never reaches an exercise', async () => {
+  const prevUser = auth.user
+  auth.isSignedIn = true
+  auth.user = { role: 'observer', email: 'observer@example.com', is_staff: false, is_admin: false, community_policy: null, observer_acknowledgement: { accepted: true } as never }
+  ;(window as unknown as Record<string, unknown>)[HINT_HANDOFF_GLOBAL] = { lesson: '42', block: '8', payload: 'z.CANARY7f3a', loadedAt: Date.now() }
+  takeHintHandoff()
+  const container = document.createElement('div'); const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/lessons/:id', element: <ProtectedRoute><p>Exercise</p></ProtectedRoute> }], { initialEntries: ['/lessons/42?cohort_id=2&hint=1#block-8'] })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(handoffMemory.holding()).toBe(false)
+  } finally { act(() => root.unmount()); container.remove(); auth.user = prevUser; auth.isSignedIn = false }
 })

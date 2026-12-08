@@ -73,6 +73,7 @@ import {
 } from './lib/routePreload'
 import { AccountDeletionPage, PrivacyPolicyPage, TermsPage } from './pages/Legal'
 import { SupportPage } from './pages/Support'
+import { handoffMemory } from './lib/hintHandoff'
 import { CohortHomeRoute, LearnRoute, ModuleRoute, MyWorkRoute, TodayRoute } from './pages/student/StudentExperienceRoutes'
 import { CourseCatalog } from './pages/CourseCatalog'
 const TakeAttendance = lazy(() => import('./pages/admin/TakeAttendance').then((module) => ({ default: module.TakeAttendance })))
@@ -133,6 +134,16 @@ export function HomeRoute() {
   return <HomePage />
 }
 
+/**
+ * index.html's first script swaps /hint-handoff for the exercise before the
+ * app loads. Reaching this route means it didn't run, so nothing attached is
+ * kept and the visitor goes to Today.
+ */
+export function HintHandoffFallback() {
+  handoffMemory.discard()
+  return <Navigate to="/dashboard" replace />
+}
+
 function AppRoutes() {
   const { user, schoolSlug } = useAuthContext()
   const canOpenSettingsAsPlatformOwner = schoolSlug && user?.is_platform_owner && user.role !== 'observer'
@@ -152,6 +163,7 @@ function AppRoutes() {
         <Route path="/terms" element={<><MaintenanceBanner /><TermsPage /></>} />
         <Route path="/account-deletion" element={<><MaintenanceBanner /><AccountDeletionPage /></>} />
         <Route path="/support" caseSensitive element={<><MaintenanceBanner /><SupportPage /></>} />
+        <Route path="/hint-handoff" element={<HintHandoffFallback />} />
 
         {user?.role === 'observer' ? (
           <Route path="*" element={<ProtectedRoute><><MaintenanceBanner /><SuspendedRoute><ObserverWorkspace /></SuspendedRoute></></ProtectedRoute>} />

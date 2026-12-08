@@ -138,3 +138,32 @@ for (const schoolSlug of [undefined, 'csg']) {
 }
 
 console.log('Service worker notification and host branding checks passed.')
+
+// A Get a hint hand-off page names a lesson and block: its navigation is never cached.
+{
+  const cached = []
+  const fetchContext = {
+    URL,
+    self: { location: { origin: 'https://learn.codeschoolofguam.com' }, addEventListener: (name, listener) => fetchListeners.set(name, listener) },
+    caches: { open: async () => ({ put: async (request) => { cached.push(request.url) } }) },
+    fetch: async () => ({ ok: true, clone() { return this } }),
+    console,
+  }
+  const fetchListeners = new Map()
+  runInNewContext(worker, fetchContext)
+  const navigate = async (url) => {
+    const waits = []
+    let responded
+    fetchListeners.get('fetch')({
+      request: { method: 'GET', mode: 'navigate', url },
+      respondWith: (promise) => { responded = promise },
+      waitUntil: (promise) => { waits.push(promise) },
+    })
+    await responded
+    await Promise.all(waits)
+  }
+  for (const path of ['/hint-handoff?lesson=42&block=8', '/HINT-HANDOFF/?lesson=42&block=8']) await navigate(`https://learn.codeschoolofguam.com${path}`)
+  assert.deepEqual(cached, [])
+  await navigate('https://learn.codeschoolofguam.com/lessons/42?cohort_id=2')
+  assert.deepEqual(cached, ['https://learn.codeschoolofguam.com/lessons/42?cohort_id=2'])
+}

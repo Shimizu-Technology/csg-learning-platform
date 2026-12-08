@@ -4,6 +4,49 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
+    <!-- Get a hint from Hafa Code. Must stay the first script: it clears the
+         learner's code from the address before analytics, error reporting,
+         Clerk or the router can read it. Keep in sync with src/lib/hintHandoff.ts. -->
+    <script>
+      (function () {
+        var handoffHash = /^#handoff=/i;
+        try {
+          var path = location.pathname.toLowerCase();
+          var hash = location.hash;
+          if (path !== '/hint-handoff' && path !== '/hint-handoff/') {
+            if (handoffHash.test(hash)) history.replaceState(history.state, '', location.pathname + location.search);
+            return;
+          }
+          var id = /^[1-9][0-9]{0,17}$/;
+          var query = new URLSearchParams(location.search);
+          var lesson = query.get('lesson');
+          var block = query.get('block');
+          var cohort = query.get('cohort_id');
+          if (!id.test(lesson || '') || !id.test(block || '') || (cohort !== null && !id.test(cohort))) {
+            history.replaceState(null, '', '/dashboard');
+            return;
+          }
+          var attached = handoffHash.test(hash) && hash.length > 9 && location.href.length <= 32000;
+          var payload = attached ? hash.slice(9) : null;
+          hash = null;
+          history.replaceState(null, '', '/lessons/' + lesson + '?' + (cohort ? 'cohort_id=' + cohort + '&' : '') + 'hint=' + (attached ? '1' : 'paste') + '#block-' + block);
+          if (!attached) return;
+          var held = { lesson: lesson, block: block, payload: payload, loadedAt: Date.now() };
+          payload = null;
+          Object.defineProperty(window, '__csgHintHandoff', {
+            configurable: true,
+            get: function () {
+              delete window.__csgHintHandoff;
+              var value = held;
+              held = null;
+              return value;
+            },
+          });
+        } catch (e) {
+          try { history.replaceState(null, '', '/dashboard'); } catch (ignored) {}
+        }
+      })();
+    </script>
     <script>
       if ('%%neutralHosts%%'.split(',').includes(location.hostname.toLowerCase())) {
         document.documentElement.dataset.publicBrand = 'hafa-class';

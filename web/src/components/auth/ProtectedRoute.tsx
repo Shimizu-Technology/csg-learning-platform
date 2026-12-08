@@ -2,6 +2,7 @@ import { mailtoHref } from '../../lib/mailto'
 import { NoAccess } from '../shared/NoAccess'
 import { brand } from '../../lib/brand'
 import { requiresObserverAcknowledgement } from '../../lib/observerAcknowledgement'
+import { handoffMemory, signInRedirectTarget } from '../../lib/hintHandoff'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Loader2, LogOut, Mail, RefreshCw, WifiOff } from 'lucide-react'
@@ -46,6 +47,10 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
       if (!switched) setFailedLocation(location.key)
     }).catch(() => setFailedLocation(location.key)).finally(() => { switching.current = false })
   }, [isSignedIn, isLoading, accessDenied, requestedSchool, destinationMatches, canSwitch, selectSchool, failedLocation, location, navigate])
+  // Hafa Code's attached code is for a learner's exercise. An account that
+  // didn't load or an observer never reaches one, so it is dropped unread.
+  const handoffUnusable = !isLoading && isSignedIn && !accessDenied && ((!user && !schoolSelectionRequired) || user?.role === 'observer')
+  useEffect(() => { if (handoffUnusable) handoffMemory.discard() }, [handoffUnusable])
   const [retrying, setRetrying] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
 
@@ -76,12 +81,8 @@ export default function ProtectedRoute({ children, requiredRole, noAccessElement
     return <LoadingSpinner message="Loading..." fullScreen={false} />
   }
 
-  if (!isSignedIn) {
-    return <Navigate to={`/sign-in?${new URLSearchParams({ redirect_url: location.pathname + location.search + location.hash })}`} replace />
-  }
-
-  if (accessDenied) {
-    return <Navigate to={`/sign-in?${new URLSearchParams({ redirect_url: location.pathname + location.search + location.hash })}`} replace />
+  if (!isSignedIn || accessDenied) {
+    return <Navigate to={`/sign-in?${new URLSearchParams({ redirect_url: signInRedirectTarget(location) })}`} replace />
   }
 
   if (requestedSchool && destinationMatches) return <LoadingSpinner message="Opening notification..." fullScreen={false} />

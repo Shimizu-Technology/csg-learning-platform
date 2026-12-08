@@ -56,11 +56,15 @@ self.addEventListener('fetch', (event) => {
   const sameOrigin = requestUrl.origin === self.location.origin;
 
   if (event.request.mode === 'navigate') {
+    // A Get a hint hand-off page names a lesson and block; it isn't kept offline.
+    const hintHandoff = ['/hint-handoff', '/hint-handoff/'].includes(requestUrl.pathname.toLowerCase());
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          const copy = response.clone();
-          event.waitUntil(safeCachePut(RUNTIME_CACHE, event.request, copy));
+          if (!hintHandoff) {
+            const copy = response.clone();
+            event.waitUntil(safeCachePut(RUNTIME_CACHE, event.request, copy));
+          }
           return response;
         })
         .catch(async () => {
