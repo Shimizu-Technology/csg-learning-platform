@@ -36,7 +36,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
 
     assert result.ok?
     assert_equal [ "study_helper" ], result.feature_keys
-    assert_equal 6, result.counts[:user_content_purged], "three messages (one staff-only), a turn, a thread and an acknowledgement"
+    assert_equal 8, result.counts[:user_content_purged], "three messages (one staff-only), a flag, a turn, a thread, an exercise counter and an acknowledgement"
     assert_purged @mine
     assert_untouched @classmates
     assert_untouched @elsewhere
@@ -110,15 +110,21 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
       { school_id: school.id, thread_id: thread.id, turn_id: turn.id, role: role, kind: kind, visibility: visibility,
         body: "#{SECRET} #{kind}", content_expires_at: now + 90.days, created_at: now, **StudyHelper::VersionSet.current.transform_keys(&:to_sym) }
     end
-    StudyHelperMessage.create_quietly!(rows)
+    messages = StudyHelperMessage.create_quietly!(rows)
+    flag = StudyHelperFlag.create!(school: school, thread: thread, kind: "reached_step_4", turn: turn, message: messages[1], created_at: now,
+      metadata_expires_at: now + 1.year)
+    counter = StudyHelperExerciseCounter.create!(school: school, cohort: cohort, user: user, curriculum: curriculum, content_block: block,
+      examples_used: 1, read_error_digests: [ "c" * 64 ], metadata_expires_at: now + 1.year)
     ack = StudyHelperDisclosureAck.acknowledge!(school_id: school.id, user_id: user.id)
-    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id) }
+    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter }
   end
 
   def assert_purged(records)
     assert_nil StudyHelperThread.find_by(id: records[:thread].id)
     assert_nil StudyHelperTurn.find_by(id: records[:turn].id)
     assert_nil StudyHelperDisclosureAck.find_by(id: records[:ack].id)
+    assert_nil StudyHelperFlag.find_by(id: records[:flag].id)
+    assert_nil StudyHelperExerciseCounter.find_by(id: records[:counter].id)
     assert_empty StudyHelperMessage.where(id: records[:message_ids])
   end
 
@@ -126,6 +132,8 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert StudyHelperThread.exists?(records[:thread].id)
     assert StudyHelperTurn.exists?(records[:turn].id)
     assert StudyHelperDisclosureAck.exists?(records[:ack].id)
+    assert StudyHelperFlag.exists?(records[:flag].id)
+    assert StudyHelperExerciseCounter.exists?(records[:counter].id)
     assert_equal records[:message_ids].sort, StudyHelperMessage.where(id: records[:message_ids]).pluck(:id).sort
     assert_equal 3, StudyHelperMessage.where(id: records[:message_ids]).where("body LIKE ?", "#{SECRET}%").count, "message content is intact"
   end

@@ -31,6 +31,18 @@ module Api
           { id: thread.id, messages: ::StudyHelper::ConversationAccess.learner_messages(thread) }
         end
 
+        # The learner's conversations on one exercise, newest first: the
+        # latest is the panel's thread, the rest are earlier questions they
+        # can open and reread.
+        def learner_threads(cohort, block)
+          ::StudyHelper::ConversationAccess.owner_scope(current_user, current_school_context)
+            .where(cohort_id: cohort.id, content_block_id: block.id).order(last_message_at: :desc, id: :desc).to_a
+        end
+
+        def thread_summary_json(thread)
+          { id: thread.id, started_at: thread.created_at.iso8601, last_message_at: thread.last_message_at.iso8601, message_count: thread.message_count }
+        end
+
         def render_unavailable
           render json: { error: "The hint helper isn't available for this exercise.", code: "unavailable" }, status: :forbidden
         end

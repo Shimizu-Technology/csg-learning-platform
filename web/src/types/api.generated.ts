@@ -8533,7 +8533,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message to the hint helper
-         * @description Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served.
+         * @description Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served. One message per learner is in progress at a time: a resent client_request_id returns the same turn (in_progress while it runs, then its outcome) and never starts a second one, and a different message sent meanwhile ends as another_in_flight.
          */
         post: {
             parameters: {
@@ -8580,7 +8580,7 @@ export interface paths {
                         "application/json": components["schemas"]["StudyHelperTurnRefusal"];
                     };
                 };
-                /** @description Missing or too-long message, or an invalid request id */
+                /** @description Missing or too-long message, code that is malformed or over its bounds (code_too_long), or an invalid request id */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -8589,6 +8589,233 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reread one of the learner's hint helper conversations
+         * @description For the signed-in learner: one of their own conversations at this school, such as an earlier question on an exercise, with only the messages they saw. Staff and observers are refused.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperThreadResponse"];
+                    };
+                };
+                /** @description Not a learner here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not one of the learner's conversations here */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/ladders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a learner's hint ladder per exercise in a cohort
+         * @description For school admins and staff who teach the cohort: each exercise where the learner has a hint helper conversation in this cohort, with the step the latest conversation is on, the highest step reached, the example budget used and the last reset. Counts and steps only, never conversation text.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description The cohort, at this school */
+                    cohort_id: number;
+                    /** @description A learner on the cohort's roster */
+                    user_id: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The learner's ladders, latest conversation first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperLaddersResponse"];
+                    };
+                };
+                /** @description Not staff here, or not assigned to teach the cohort */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown cohort, or the learner isn't on its roster */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/ladder_resets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset a learner's hint ladder on one exercise
+         * @description For school admins and staff who teach the cohort. Every conversation of the learner's on the exercise in this cohort goes back to the first step, and their example budget there is restored. Errors already read and the code already shown still count. A reply already being written still arrives but leaves the reset alone. Audited as ladder_reset.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperLadderResetRequest"];
+                };
+            };
+            responses: {
+                /** @description The exercise's ladder after the reset */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperLadderResetResponse"];
+                    };
+                };
+                /** @description Not staff here, or not assigned to teach the cohort */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown cohort or exercise, or the learner isn't on its roster */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/turns/{client_request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read back one of the learner's hint helper turns
+         * @description For a panel whose send lost its answer (a dropped connection or a reload mid-turn): the learner's own turn at this school, with the same body a send answers with. Read only. A turn still in progress past its deadline reads as interrupted.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    client_request_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The turn's status, and its conversation once completed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTurnResponse"];
+                    };
+                };
+                /** @description Not a learner here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description No turn of the learner's has this id here: the send never arrived, or a purge deleted it */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTurnRefusal"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -18355,6 +18582,8 @@ export interface components {
             body: string | null;
             /** @description True once the content has passed its retention; body is then null. */
             expired: boolean;
+            /** @description On the learner's own message: the kinds of thing the screen removed from the message or its code before sending, never the text. Empty otherwise. */
+            redacted: ("secret" | "url" | "email" | "raw_id" | "handle" | "full_name")[];
         };
         StudyHelperThread: {
             id: number;
@@ -18367,6 +18596,8 @@ export interface components {
             /** @description The longest message, in characters. */
             message_max: number;
             thread: components["schemas"]["StudyHelperThread"] | null;
+            /** @description The learner's other conversations on this exercise, newest first. thread is the latest. */
+            earlier_threads: components["schemas"]["StudyHelperThreadSummary"][];
         };
         StudyHelperDisclosureAckRequest: {
             version: string;
@@ -18380,6 +18611,50 @@ export interface components {
             code: "disclosure_changed";
             disclosure: components["schemas"]["StudyHelperDisclosure"];
         };
+        /** @description One of the learner's earlier conversations on the exercise, to reopen. */
+        StudyHelperThreadSummary: {
+            id: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            last_message_at: string;
+            /** @description Messages the learner saw, theirs and the helper's. */
+            message_count: number;
+        };
+        StudyHelperThreadResponse: {
+            thread: components["schemas"]["StudyHelperThread"];
+        };
+        /** @description A learner's hint ladder on one exercise in a cohort. Steps: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off. */
+        StudyHelperLadder: {
+            content_block_id: number;
+            exercise_title: string;
+            lesson_id: number;
+            lesson_title: string;
+            /** @description The learner's conversations on the exercise. */
+            thread_count: number;
+            /** @description The step the latest conversation is on. */
+            ladder_step: number;
+            /** @description The highest step any conversation reached. */
+            highest_step: number;
+            examples_used: number;
+            /** @description Tiny examples per learner and exercise, across every conversation. */
+            example_budget: number;
+            last_message_at: string | null;
+            ladder_reset_at: string | null;
+        };
+        StudyHelperLaddersResponse: {
+            ladders: components["schemas"]["StudyHelperLadder"][];
+        };
+        StudyHelperLadderResetRequest: {
+            cohort_id: number;
+            /** @description A learner on the cohort's roster. */
+            user_id: number;
+            /** @description An exercise on the cohort's curriculum. */
+            content_block_id: number;
+        };
+        StudyHelperLadderResetResponse: {
+            ladder: components["schemas"]["StudyHelperLadder"];
+        };
         StudyHelperTurnRequest: {
             cohort_id: number;
             content_block_id: number;
@@ -18388,6 +18663,30 @@ export interface components {
             message: string;
             /** @description Continue this conversation. Omit to start a new one. */
             thread_id?: number;
+            /** @description The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. The latest code in a conversation goes to the model once, never again while it's unchanged. */
+            code?: components["schemas"]["StudyHelperTurnCode"] | null;
+        };
+        /** @description Code the learner sends with a message. Lengths count characters (code points). At most 8,000 characters of code in all; over that the send is refused with code_too_long. */
+        StudyHelperTurnCode: {
+            /**
+             * @description paste: one file whose path is "pasted", with no run. handoff: the project's files from Hafa Code.
+             * @enum {string}
+             */
+            source: "paste" | "handoff";
+            files: components["schemas"]["StudyHelperTurnCodeFile"][];
+            /** @description The last run's output, or null when the code hasn't run. */
+            run: components["schemas"]["StudyHelperTurnCodeRun"] | null;
+        };
+        StudyHelperTurnCodeFile: {
+            path: string;
+            content: string;
+        };
+        StudyHelperTurnCodeRun: {
+            at: string | null;
+            /** @enum {string} */
+            status: "ok" | "error";
+            /** @description The end of the run's output. */
+            output: string;
         };
         StudyHelperTurnResponse: {
             turn: {
@@ -18397,6 +18696,13 @@ export interface components {
                  * @enum {string}
                  */
                 status: "received" | "in_progress" | "completed" | "worrying" | "screen_blocked" | "too_long" | "burst_limited" | "another_in_flight" | "limit_reached" | "busy" | "budget_stop" | "unavailable" | "provider_failed" | "interrupted" | "discarded_late";
+                /**
+                 * Format: date-time
+                 * @description The server's deadline for the turn: an admitted turn ends by it, with or without a reply.
+                 */
+                deadline_at: string;
+                /** @description Milliseconds left until deadline_at when the turn was read (0 once it has passed). A client measures it on its own clock, from when the response arrived, so recovery doesn't depend on the device clock agreeing with the server's. */
+                deadline_ms: number;
             };
             /** @description For screen_blocked: what the screen found, named without quoting it. */
             screen_found: string[];
@@ -18405,7 +18711,7 @@ export interface components {
         StudyHelperTurnRefusal: {
             error: string;
             /** @enum {string} */
-            code: "disclosure_required" | "turn_conflict";
+            code: "disclosure_required" | "turn_conflict" | "turn_not_found";
         };
         CoursePackagePreviewResponse: {
             preview: components["schemas"]["CoursePackagePreview"];

@@ -65,7 +65,14 @@ Rails.application.routes.draw do
       namespace :study_helper do
         get "panel", to: "panel#show", as: :panel
         resources :disclosure_acks, only: [ :create ]
-        resources :turns, only: [ :create ]
+        resources :turns, only: [ :create, :show ], param: :client_request_id
+        resources :threads, only: [ :show ]
+      end
+
+      # Staff: a learner's hint ladder per exercise in a cohort, and its reset
+      namespace :study_helper do
+        get "ladders", to: "ladders#index", as: :ladders
+        post "ladder_resets", to: "ladders#reset", as: :ladder_resets
       end
 
       namespace :public do

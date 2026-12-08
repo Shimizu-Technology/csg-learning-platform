@@ -61,7 +61,7 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
   end
 
   test "allocations are priced at the helper ceilings and claims outlive the turn" do
-    assert_equal 32_000, @w
+    assert_equal 69_500, @w
     assert_equal 65.0, StudyHelper::TurnEnvelope.turn_seconds
     assert_equal 95.0, StudyHelper::TurnEnvelope.claim_ttl_seconds
 
@@ -288,7 +288,7 @@ class StudyHelper::ProviderCallTest < ActiveSupport::TestCase
     turn_id = SecureRandom.uuid
     claim_one, = reserve!(turn_id: turn_id).claims
 
-    too_long = call_provider(claim_one, request: @request.merge(messages: [ { role: "user", content: "word " * 6_000 } ]))
+    too_long = call_provider(claim_one, request: @request.merge(messages: [ { role: "user", content: "word " * Ai::Features.token_limits_for("study_helper")[:max_input_tokens] } ]))
     assert_equal :preflight_refused, too_long.status
     assert_equal :input_bound_exceeded, too_long.error_code
     assert_equal "reserved", too_long.claim.status

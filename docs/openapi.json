@@ -8484,7 +8484,7 @@
     "/api/v1/study_helper/turns": {
       "post": {
         "summary": "Send a message to the hint helper",
-        "description": "Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served.",
+        "description": "Screens the message, sends it to the provider and answers with the whole checked reply (never streamed), saved in the learner's conversation. Every outcome after the turn exists answers 200 with its status. The availability check runs on the request, again before the provider call and again before the reply is served. One message per learner is in progress at a time: a resent client_request_id returns the same turn (in_progress while it runs, then its outcome) and never starts a second one, and a different message sent meanwhile ends as another_in_flight.",
         "requestBody": {
           "required": true,
           "content": {
@@ -8523,7 +8523,161 @@
             }
           },
           "422": {
-            "description": "Missing or too-long message, or an invalid request id"
+            "description": "Missing or too-long message, code that is malformed or over its bounds (code_too_long), or an invalid request id"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/threads/{id}": {
+      "get": {
+        "summary": "Reread one of the learner's hint helper conversations",
+        "description": "For the signed-in learner: one of their own conversations at this school, such as an earlier question on an exercise, with only the messages they saw. Staff and observers are refused.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperThreadResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a learner here"
+          },
+          "404": {
+            "description": "Not one of the learner's conversations here"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/ladders": {
+      "get": {
+        "summary": "List a learner's hint ladder per exercise in a cohort",
+        "description": "For school admins and staff who teach the cohort: each exercise where the learner has a hint helper conversation in this cohort, with the step the latest conversation is on, the highest step reached, the example budget used and the last reset. Counts and steps only, never conversation text.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "query",
+            "required": true,
+            "description": "The cohort, at this school",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "description": "A learner on the cohort's roster",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The learner's ladders, latest conversation first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperLaddersResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here, or not assigned to teach the cohort"
+          },
+          "404": {
+            "description": "Unknown cohort, or the learner isn't on its roster"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/ladder_resets": {
+      "post": {
+        "summary": "Reset a learner's hint ladder on one exercise",
+        "description": "For school admins and staff who teach the cohort. Every conversation of the learner's on the exercise in this cohort goes back to the first step, and their example budget there is restored. Errors already read and the code already shown still count. A reply already being written still arrives but leaves the reset alone. Audited as ladder_reset.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperLadderResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The exercise's ladder after the reset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperLadderResetResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here, or not assigned to teach the cohort"
+          },
+          "404": {
+            "description": "Unknown cohort or exercise, or the learner isn't on its roster"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/turns/{client_request_id}": {
+      "get": {
+        "summary": "Read back one of the learner's hint helper turns",
+        "description": "For a panel whose send lost its answer (a dropped connection or a reload mid-turn): the learner's own turn at this school, with the same body a send answers with. Read only. A turn still in progress past its deadline reads as interrupted.",
+        "parameters": [
+          {
+            "name": "client_request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The turn's status, and its conversation once completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTurnResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a learner here"
+          },
+          "404": {
+            "description": "No turn of the learner's has this id here: the send never arrived, or a purge deleted it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTurnRefusal"
+                }
+              }
+            }
           }
         }
       }
@@ -39792,6 +39946,21 @@
           "expired": {
             "type": "boolean",
             "description": "True once the content has passed its retention; body is then null."
+          },
+          "redacted": {
+            "type": "array",
+            "description": "On the learner's own message: the kinds of thing the screen removed from the message or its code before sending, never the text. Empty otherwise.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "secret",
+                "url",
+                "email",
+                "raw_id",
+                "handle",
+                "full_name"
+              ]
+            }
           }
         },
         "required": [
@@ -39800,7 +39969,8 @@
           "kind",
           "created_at",
           "body",
-          "expired"
+          "expired",
+          "redacted"
         ],
         "additionalProperties": false
       },
@@ -39846,13 +40016,21 @@
                 "type": "null"
               }
             ]
+          },
+          "earlier_threads": {
+            "type": "array",
+            "description": "The learner's other conversations on this exercise, newest first. thread is the latest.",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperThreadSummary"
+            }
           }
         },
         "required": [
           "available",
           "disclosure",
           "message_max",
-          "thread"
+          "thread",
+          "earlier_threads"
         ],
         "additionalProperties": false
       },
@@ -39903,6 +40081,174 @@
         ],
         "additionalProperties": false
       },
+      "StudyHelperThreadSummary": {
+        "type": "object",
+        "description": "One of the learner's earlier conversations on the exercise, to reopen.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_message_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message_count": {
+            "type": "integer",
+            "description": "Messages the learner saw, theirs and the helper's."
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "last_message_at",
+          "message_count"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperThreadResponse": {
+        "type": "object",
+        "properties": {
+          "thread": {
+            "$ref": "#/components/schemas/StudyHelperThread"
+          }
+        },
+        "required": [
+          "thread"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLadder": {
+        "type": "object",
+        "description": "A learner's hint ladder on one exercise in a cohort. Steps: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off.",
+        "properties": {
+          "content_block_id": {
+            "type": "integer"
+          },
+          "exercise_title": {
+            "type": "string"
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "lesson_title": {
+            "type": "string"
+          },
+          "thread_count": {
+            "type": "integer",
+            "description": "The learner's conversations on the exercise."
+          },
+          "ladder_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "The step the latest conversation is on."
+          },
+          "highest_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "The highest step any conversation reached."
+          },
+          "examples_used": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "example_budget": {
+            "type": "integer",
+            "description": "Tiny examples per learner and exercise, across every conversation."
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ladder_reset_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "content_block_id",
+          "exercise_title",
+          "lesson_id",
+          "lesson_title",
+          "thread_count",
+          "ladder_step",
+          "highest_step",
+          "examples_used",
+          "example_budget",
+          "last_message_at",
+          "ladder_reset_at"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLaddersResponse": {
+        "type": "object",
+        "properties": {
+          "ladders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperLadder"
+            }
+          }
+        },
+        "required": [
+          "ladders"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLadderResetRequest": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "integer"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "A learner on the cohort's roster."
+          },
+          "content_block_id": {
+            "type": "integer",
+            "description": "An exercise on the cohort's curriculum."
+          }
+        },
+        "required": [
+          "cohort_id",
+          "user_id",
+          "content_block_id"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperLadderResetResponse": {
+        "type": "object",
+        "properties": {
+          "ladder": {
+            "$ref": "#/components/schemas/StudyHelperLadder"
+          }
+        },
+        "required": [
+          "ladder"
+        ],
+        "additionalProperties": false
+      },
       "StudyHelperTurnRequest": {
         "type": "object",
         "properties": {
@@ -39924,7 +40270,18 @@
           "thread_id": {
             "type": "integer",
             "description": "Continue this conversation. Omit to start a new one."
-          }
+          },
+            "code": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StudyHelperTurnCode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The student's code, sent with the message: pasted into the panel, or attached from Hafa Code with its last run. Omit or null for none. The latest code in a conversation goes to the model once, never again while it's unchanged."
+            }
         },
         "required": [
           "cohort_id",
@@ -39934,6 +40291,98 @@
         ],
         "additionalProperties": false
       },
+        "StudyHelperTurnCode": {
+          "type": "object",
+          "description": "Code the learner sends with a message. Lengths count characters (code points). At most 8,000 characters of code in all; over that the send is refused with code_too_long.",
+          "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "paste",
+                "handoff"
+              ],
+              "description": "paste: one file whose path is \"pasted\", with no run. handoff: the project's files from Hafa Code."
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/components/schemas/StudyHelperTurnCodeFile"
+              }
+            },
+            "run": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StudyHelperTurnCodeRun"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The last run's output, or null when the code hasn't run."
+            }
+          },
+          "required": [
+            "source",
+            "files",
+            "run"
+          ],
+          "additionalProperties": false
+        },
+        "StudyHelperTurnCodeFile": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "content": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "additionalProperties": false
+        },
+        "StudyHelperTurnCodeRun": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "error"
+              ]
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 3000,
+              "description": "The end of the run's output."
+            }
+          },
+          "required": [
+            "at",
+            "status",
+            "output"
+          ],
+          "additionalProperties": false
+        },
       "StudyHelperTurnResponse": {
         "type": "object",
         "properties": {
@@ -39963,11 +40412,23 @@
                   "discarded_late"
                 ],
                 "description": "completed: the reply is in thread. Any other status shows no reply and doesn't count."
+              },
+              "deadline_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "The server's deadline for the turn: an admitted turn ends by it, with or without a reply."
+              },
+              "deadline_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Milliseconds left until deadline_at when the turn was read (0 once it has passed). A client measures it on its own clock, from when the response arrived, so recovery doesn't depend on the device clock agreeing with the server's."
               }
             },
             "required": [
               "client_request_id",
-              "status"
+              "status",
+              "deadline_at",
+              "deadline_ms"
             ],
             "additionalProperties": false
           },
@@ -40006,7 +40467,8 @@
             "type": "string",
             "enum": [
               "disclosure_required",
-              "turn_conflict"
+              "turn_conflict",
+              "turn_not_found"
             ]
           }
         },

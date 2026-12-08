@@ -195,3 +195,16 @@ describe('CodeBlock copy and accessibility', () => {
     vi.doUnmock('../../lib/highlight')
   })
 })
+
+describe('CodeBlock language guard', () => {
+  it('renders a language named after an inherited Object property, or one that is not a string, as plain code', async () => {
+    for (const language of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', {} as unknown as string, 7 as unknown as string]) {
+      const host = await render(<CodeBlock code="print(1)" language={language} />)
+      expect(host.querySelector('pre code')?.textContent).toBe('print(1)')
+      await act(async () => root!.unmount())
+      host.remove()
+      root = null
+      container = null
+    }
+  })
+})

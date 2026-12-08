@@ -12,6 +12,7 @@ import { markdownExcerpt } from '../../../lib/plainText'
 import { cohortStudentPath, helpRequestPath, interventionPath, recoveryPlanPath } from '../../../lib/routes'
 import { SectionBoundary, type Section } from '../../../lib/useSection'
 import type { HelpRequest, Intervention, RecoveryPlan } from '../../../types/api'
+import { HintLadders } from './HintLadders'
 
 export function SupportTab({
   sections,
@@ -42,17 +43,20 @@ export function SupportTab({
     !recoveryPlans.length
   )
     return (
-      <EmptyState
-        icon={LifeBuoy}
-        title="No support history"
-        description="Help requests, follow-up plans and return plans for this student in this cohort will appear here."
-        action={
-          <LinkButton to={`/admin/support?cohort_id=${cohortId}`} variant="secondary">
-            <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-            Open Support
-          </LinkButton>
-        }
-      />
+      <div className="space-y-6">
+        <EmptyState
+          icon={LifeBuoy}
+          title="No support history"
+          description="Help requests, follow-up plans and return plans for this student in this cohort will appear here."
+          action={
+            <LinkButton to={`/admin/support?cohort_id=${cohortId}`} variant="secondary">
+              <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+              Open Support
+            </LinkButton>
+          }
+        />
+        <HintLadders cohortId={cohortId} studentId={studentId} />
+      </div>
     )
   return (
     <div className="space-y-6">
@@ -220,6 +224,7 @@ export function SupportTab({
           )}
         </section>
       </SectionBoundary>
+      <HintLadders cohortId={cohortId} studentId={studentId} />
     </div>
   )
 }

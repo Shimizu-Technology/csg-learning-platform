@@ -11,7 +11,10 @@ module StudyHelper
   #    the student's message beside it. Turns without a model reply store
   #    no messages.
   # 3. Release every claim of the turn's envelope still reserved. Outside any
-  #    transaction, because it locks the school's ledger row.
+  #    transaction, because it locks the school's ledger row. A failed release
+  #    never replaces the turn's answer (a committed reply stays the answer)
+  #    or an error from the parts above: it is logged with ids only, and the
+  #    ledger's stale sweep releases the claims once they expire.
   module TurnFinisher
     module_function
 
@@ -23,7 +26,13 @@ module StudyHelper
         end_turn!(turn, status, error_code, now)
       end
     ensure
+      release_claims(turn)
+    end
+
+    def release_claims(turn)
       TurnEnvelope.release_reserved_claims!(turn.envelope_id)
+    rescue StandardError => e
+      Rails.logger.warn("study_helper.release_claims_failed envelope_id=#{turn.envelope_id} error=#{e.class.name}")
     end
 
     def terminal_status(turn, outcome, now)
@@ -38,8 +47,8 @@ module StudyHelper
     def keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
       TurnRecorder.record_staff_only!(
         turn: turn, subject: subject, thread_id: thread_id, student_message: outcome.student_message,
-        redactions: outcome.redactions, kind: outcome.staff_only_kind, body: outcome.staff_only_body,
-        check_outcome: outcome.check_outcome, status: status, error_code: error_code, now: now
+        redactions: outcome.redactions, code_card: outcome.code_card, kind: outcome.staff_only_kind, body: outcome.staff_only_body,
+        check_outcome: outcome.check_outcome, status: status, error_code: error_code, ladder_step: outcome.ladder&.step || Ladder::ASK, now: now
       )
     rescue ActiveRecord::RecordNotFound
       # The block or cohort is gone; there is nowhere to keep the reply.

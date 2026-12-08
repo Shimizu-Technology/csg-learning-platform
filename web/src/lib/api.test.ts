@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, clearApiCache, setApiCacheScope, setApiSchoolSlug, setAuthTokenGetter } from './api'
+import { STUDY_HELPER_TURN_TIMEOUT_MS, api, clearApiCache, setApiCacheScope, setApiSchoolSlug, setAuthTokenGetter } from './api'
 
 function successfulFetch() {
   return vi.fn().mockResolvedValue({
@@ -416,4 +416,74 @@ it('keeps a late read from restoring the departed school cache', async () => {
   await pending
   expect(storage[schoolKey]).toBeUndefined()
   expect(storage[legacyKey]).toBe('CSG')
+})
+
+describe('a response whose body stalls after its headers arrive', () => {
+  // Headers arrive at once; the body never does, and its read fails only
+  // when the request's own signal aborts, as fetch's body streams do.
+  function stalledBodyFetch(status = 200) {
+    const stalled = (signal?: AbortSignal | null) => new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), { once: true })
+    })
+    return vi.fn((_url: string, options: RequestInit) => Promise.resolve({
+      ok: status < 300,
+      status,
+      headers: new Headers(),
+      text: () => stalled(options.signal),
+      json: () => stalled(options.signal),
+    }))
+  }
+
+  it("is canceled by the caller's signal while the body is still being read", async () => {
+    const fetchMock = stalledBodyFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+
+    const request = api.getStudyHelperTurn('turn-1', controller.signal)
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    await Promise.resolve()
+    controller.abort()
+
+    await expect(request).resolves.toMatchObject({ data: null, error: 'Request canceled' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true)
+  })
+
+  it.each([403, 409])("is canceled by the caller's signal while a %i body is still being read", async (status) => {
+    const fetchMock = stalledBodyFetch(status)
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+
+    const request = api.sendStudyHelperMessage({ cohort_id: 1, content_block_id: 2, client_request_id: 'turn-3', message: 'Help?' }, controller.signal)
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    await Promise.resolve()
+    controller.abort()
+
+    await expect(request).resolves.toMatchObject({ data: null, error: 'Request canceled' })
+    await expect(request).resolves.not.toHaveProperty('status')
+  })
+
+  it('times out when a non-2xx body never arrives, instead of answering with an empty error', async () => {
+    vi.useFakeTimers()
+    const fetchMock = stalledBodyFetch(409)
+    vi.stubGlobal('fetch', fetchMock)
+
+    const request = api.sendStudyHelperMessage({ cohort_id: 1, content_block_id: 2, client_request_id: 'turn-4', message: 'Help?' })
+    await vi.advanceTimersByTimeAsync(STUDY_HELPER_TURN_TIMEOUT_MS + 1)
+
+    await expect(request).resolves.toMatchObject({ data: null, errorKind: 'timeout' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('times out when the body never arrives', async () => {
+    vi.useFakeTimers()
+    const fetchMock = stalledBodyFetch()
+    vi.stubGlobal('fetch', fetchMock)
+
+    const request = api.sendStudyHelperMessage({ cohort_id: 1, content_block_id: 2, client_request_id: 'turn-2', message: 'Help?' })
+    await vi.advanceTimersByTimeAsync(STUDY_HELPER_TURN_TIMEOUT_MS + 1)
+
+    await expect(request).resolves.toMatchObject({ data: null, errorKind: 'timeout' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
 })

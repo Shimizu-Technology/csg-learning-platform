@@ -2,10 +2,11 @@ module StudyHelper
   # The helper's user-content purger for Ai::OperatorPurger: one learner's
   # study helper records at one school (design note section 12). It deletes
   # the turns, then the threads, whose deletion cascades to their messages (the
-  # student's text and every reply, staff-only ones too), then the learner's
-  # disclosure acknowledgements. Nothing is written back, so no message text
-  # reaches a log. The order matches TurnRecorder's (turn, then thread), so a
-  # send in flight can't deadlock with it. Ai::OperatorPurger already holds the
+  # student's text and every reply, staff-only ones too) and flags, then the
+  # learner's exercise counters and disclosure acknowledgements. Nothing is
+  # written back, so no message text reaches a log. The order matches
+  # TurnRecorder's (turn, thread, then counter), so a send in flight or a
+  # staff ladder reset can't deadlock with it. Ai::OperatorPurger already holds the
   # school row FOR NO KEY UPDATE, which turn admission (FOR SHARE) waits on, so
   # no new turn appears after the purge selects the learner's turns. Other schools' rows, and other
   # learners' at this school, are never touched.
@@ -27,8 +28,12 @@ module StudyHelper
       thread_ids = StudyHelperThread.where(school_id: school_id, user_id: user_id).order(:id).lock.pluck(:id)
       if thread_ids.any?
         total += StudyHelperMessage.where(school_id: school_id, thread_id: thread_ids).count
+        total += StudyHelperFlag.where(school_id: school_id, thread_id: thread_ids).count
         total += StudyHelperThread.where(id: thread_ids).delete_all
       end
+
+      counter_ids = StudyHelperExerciseCounter.where(school_id: school_id, user_id: user_id).order(:id).lock.pluck(:id)
+      total += StudyHelperExerciseCounter.where(id: counter_ids).delete_all if counter_ids.any?
 
       total + StudyHelperDisclosureAck.where(school_id: school_id, user_id: user_id).delete_all
     end

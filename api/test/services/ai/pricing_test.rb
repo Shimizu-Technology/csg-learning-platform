@@ -32,7 +32,9 @@ class Ai::PricingTest < ActiveSupport::TestCase
 
   test "computes worst-case reservation microdollars for grading and study_helper" do
     assert_equal 26_000, Ai::Pricing.worst_case_microdollars(feature_key: "grading")
-    assert_equal 27_000, Ai::Pricing.worst_case_microdollars(feature_key: "study_helper")
+    # study_helper at its input ceiling (Ai::Features::TOKEN_LIMITS, 25,000 estimate units, spec S4) and 700 output:
+    # 25,000*2 + 700*10 = 50,000 + 7,000 = 57,000
+    assert_equal 57_000, Ai::Pricing.worst_case_microdollars(feature_key: "study_helper")
 
     # With 2,000 cache-write prefix tokens on grading: 6,000*2 + 2,000*2.5 + 1,000*10 = 12,000 + 5,000 + 10,000 = 27,000
     assert_equal 27_000, Ai::Pricing.worst_case_microdollars(feature_key: "grading", cache_write_tokens: 2_000)

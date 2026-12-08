@@ -160,6 +160,7 @@ class CurriculumCopyForCohort
     fk_lesson_recordings_cohort_school
     fk_lesson_recordings_lesson_school
     fk_study_helper_threads_block_school
+    fk_study_helper_exercise_counters_block_school
   ].freeze
 
   # Every table with a foreign key or polymorphic/JSON reference to curriculum
@@ -184,8 +185,10 @@ class CurriculumCopyForCohort
     "messages" => :remap, "notifications" => :remap, "activity_events" => :remap,
     "cohort_email_configurations" => :remap, "cohort_learning_date_adjustments" => :remap,
     # The cohort's study helper conversations move with its learners'
-    # progress; their messages hang off the thread, whose id doesn't change.
-    "study_helper_threads" => :remap,
+    # progress; their messages and flags hang off the thread, whose id doesn't
+    # change. Each learner's per-exercise counters (example budget, errors
+    # read, code shown) move with the threads and are never reset.
+    "study_helper_threads" => :remap, "study_helper_exercise_counters" => :remap,
     # Kept as they are
     "submission_audit_reviews" => :keep, # staff decision stays on the original; copies need their own review
     "github_check_runs" => :keep,      # keyed by submission, whose id doesn't change
@@ -610,6 +613,7 @@ class CurriculumCopyForCohort
     @counts["submission_criterion_results"] = remap_column(criterion_results_scope, :rubric_criterion_id, @criterion_map, rubric_map: @rubric_map)
     @counts["knowledge_check_attempts"] = remap_column(learner_rows(KnowledgeCheckAttempt), :knowledge_check_id, @check_map, curriculum_id: @copy.id)
     @counts["study_helper_threads"] = remap_column(StudyHelperThread.where(cohort_id: @locked_cohort.id), :content_block_id, @block_map, curriculum_id: @copy.id)
+    @counts["study_helper_exercise_counters"] = remap_column(StudyHelperExerciseCounter.where(cohort_id: @locked_cohort.id), :content_block_id, @block_map, curriculum_id: @copy.id)
     @counts["learner_extensions"] = 0
     LearnerExtension.where(enrollment_id: @enrollment_ids).find_each do |extension|
       target_moved = @lesson_map.key?(extension.lesson_id) || @module_map.key?(extension.module_id)
@@ -1421,6 +1425,7 @@ class CurriculumCopyForCohort
       "submission_criterion_results" => SubmissionCriterionResult.where(submission_id: submission_ids, rubric_criterion_id: criterion_ids).count,
       "knowledge_check_attempts" => rows.call(KnowledgeCheckAttempt, :knowledge_check_id, check_ids).count,
       "study_helper_threads" => StudyHelperThread.where(cohort_id: cohort.id, content_block_id: block_ids).count,
+      "study_helper_exercise_counters" => StudyHelperExerciseCounter.where(cohort_id: cohort.id, content_block_id: block_ids).count,
       "learner_extensions" => LearnerExtension.where(enrollment_id: enrollment_ids).where(lesson_id: lesson_ids).or(LearnerExtension.where(enrollment_id: enrollment_ids, module_id: module_ids)).count,
       "learning_plans" => plans.count { |plan| plan_touches.call(plan.snapshot) },
       "learning_plan_revisions" => LearningPlanRevision.where(learning_plan_id: plans.map(&:id)).to_a.count { |revision| plan_touches.call(revision.snapshot) },
