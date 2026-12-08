@@ -83,6 +83,10 @@ api/test/integration/bulk_optional_extras_test.rb:
   count: 1
   signature: b85079f3aecf1b39a245680ccf67d4b525f9f8249064cfeb7f7078ec04ceab41
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+api/test/integration/cohort_email_manual_certificate_test.rb:
+  count: 1
+  signature: 960b7998988b5a6e5ff619a17c8c4dbbfb6d1c6a9d0f75b22c5ae6db367698f5
+  reason: Creates the CSG school fixture with its configured zone when the test database has none.
 api/test/integration/cohort_email_personal_start_test.rb:
   count: 1
   signature: 960b7998988b5a6e5ff619a17c8c4dbbfb6d1c6a9d0f75b22c5ae6db367698f5

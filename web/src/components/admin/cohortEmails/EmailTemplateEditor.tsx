@@ -251,12 +251,13 @@ function IssueList({ issues, warning = false }: { issues: TemplateIssue[]; warni
   )
 }
 
-export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }: {
-  version?: TemplateVersion; fields: MergeFields; roles: SchoolDefaults['roles'];
-  onSaved: (version: TemplateVersion) => void; onClose: () => void
+export function EmailTemplateEditor({ version, starter, fields, roles, onSaved, onClose, onDirtyChange }: {
+  version?: TemplateVersion; starter?: ReturnType<typeof initialTemplate>; fields: MergeFields; roles: SchoolDefaults['roles'];
+  onSaved: (version: TemplateVersion) => void; onClose: () => void; onDirtyChange?: (dirty: boolean) => void
 }) {
   const heading = useId()
-  const [entry, setEntry] = useState(() => initialTemplate(version))
+  const [entry, setEntry] = useState(() => version || !starter ? initialTemplate(version) : starter)
+  const [pristine] = useState(entry)
   const [editedCopyFields, setEditedCopyFields] = useState(new Set<string>())
   const [validation, setValidation] = useState<{
     entry: typeof entry; feedback: Pick<TemplateVersion, 'validation_errors' | 'warnings'> | null
@@ -279,6 +280,8 @@ export function EmailTemplateEditor({ version, fields, roles, onSaved, onClose }
       cancellation.abort()
     }
   }, [entry, roles])
+
+  useEffect(() => onDirtyChange?.(entry !== pristine), [entry, pristine, onDirtyChange])
 
   const patchRules = (patch: Partial<TemplateRules>) => setEntry(current => ({ ...current, rules: { ...current.rules, ...patch } }))
 

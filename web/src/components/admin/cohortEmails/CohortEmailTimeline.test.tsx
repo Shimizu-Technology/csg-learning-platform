@@ -332,3 +332,169 @@ it('keeps the existing surface for a school with the feature off', async () => {
   await mount()
   expect(host.textContent).toBe('')
 })
+
+const manualTimeline: Timeline = {
+  ...baseline,
+  can_approve: false,
+  last_approval: { revision: 4, approved_by_id: 6, approved_at: '2027-03-10T12:00:00Z', active: true },
+  entries: [{
+    key: 'blockers', template: { id: 21, name: 'Blockers follow-up', version: 1 }, newer_template: null,
+    date: null, cutoff: null, trigger: { kind: 'manual' }, recipient_local: true, warnings: [],
+    audience: { students: 18, pending_students: 0, staff: 2 },
+    signer: { role_key: 'lead_instructor', label: 'Lead instructor', name: 'Instructor Synthetic', title: 'Instructor' },
+  }],
+  manual_sends: [],
+}
+
+function buttonContaining(label: string) {
+  return Array.from(host.querySelectorAll('button')).find((control) => control.textContent?.trim() === label)
+}
+
+it('confirms a manual send with its signer and audience and retries with the same request id', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: manualTimeline, error: null })
+  const queued = { id: 91, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const,
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }
+  const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
+    .mockResolvedValueOnce({ data: null, error: 'The server did not respond.', status: 503 })
+    .mockResolvedValueOnce({ data: { manual_send: queued, replayed: false }, error: null })
+  await mount()
+  expect(host.textContent).toContain('Signed by Instructor Synthetic · Instructor · Lead instructor')
+  expect(host.textContent).not.toContain('Lead instructor · Lead instructor')
+  await act(async () => buttonContaining('Review and send')!.click())
+  expect(host.textContent).toContain('About 18 learners and 2 staff, including learners already enrolled')
+  expect(confirm).not.toHaveBeenCalled()
+
+  await click('Confirm send')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('The server did not respond.')
+  await click('Confirm send')
+  expect(confirm).toHaveBeenCalledTimes(2)
+  const [first, second] = confirm.mock.calls.map(([, data]) => data)
+  expect(first).toMatchObject({ entry_key: 'blockers', revision: 4, activation_version: 3 })
+  expect(first.client_request_id).toMatch(/^[A-Za-z0-9_-]{16,64}$/)
+  expect(second.client_request_id).toBe(first.client_request_id)
+  expect(host.textContent).toContain('Blockers follow-up queued.')
+  expect(host.textContent).toContain('Addressed at the next email run')
+  expect(button('Confirm send')).toBeUndefined()
+})
+
+it('reports a replayed confirmation and starts a new request after a refusal', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: manualTimeline, error: null })
+  const queued = { id: 92, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const,
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 18 }
+  const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
+    .mockResolvedValueOnce({ data: null, error: 'Choose a current staff member for Lead instructor.', status: 422, errorCode: 'unavailable_signer' })
+    .mockResolvedValueOnce({ data: { manual_send: queued, replayed: true }, error: null })
+  await mount()
+  await act(async () => buttonContaining('Review and send')!.click())
+  await click('Confirm send')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Choose a current staff member')
+  await click('Confirm send')
+  const [first, second] = confirm.mock.calls.map(([, data]) => data)
+  expect(second.client_request_id).not.toBe(first.client_request_id)
+  expect(host.textContent).toContain('was already queued. No second send was created.')
+  expect(host.textContent).toContain('18 recipients addressed')
+})
+
+it('hides manual send controls from read-only staff and for an entry changed since approval', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline')
+    .mockResolvedValueOnce({ data: manualTimeline, error: null })
+    .mockResolvedValueOnce({ data: { ...manualTimeline, changes: [{ key: 'blockers', name: 'Blockers follow-up', kind: 'changed',
+      previous_date: null, date: null, previous_version: 1, version: 2 }] }, error: null })
+  await mount(false)
+  expect(host.textContent).toContain('Signed by Instructor Synthetic')
+  expect(buttonContaining('Review and send')).toBeUndefined()
+  await mount(true, 1)
+  expect(buttonContaining('Review and send')).toBeUndefined()
+})
+
+const twoManual: Timeline = {
+  ...manualTimeline,
+  entries: [
+    manualTimeline.entries[0],
+    { ...manualTimeline.entries[0], key: 'reminder', template: { id: 22, name: 'Project reminder', version: 1 } },
+  ],
+}
+
+function reviewButtons() {
+  return Array.from(host.querySelectorAll('button')).filter((control) => control.textContent?.trim() === 'Review and send')
+}
+
+it('keeps an unresolved request id per entry, so retrying one after confirming another reuses it', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: twoManual, error: null })
+  const queued = (entry_key: string, id: number) => ({ data: { manual_send: { id, entry_key, name: entry_key, state: 'active' as const,
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: false }, error: null })
+  const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
+    .mockResolvedValueOnce({ data: null, error: 'The server did not respond.', status: 503 })
+    .mockResolvedValueOnce(queued('reminder', 2))
+    .mockResolvedValueOnce(queued('blockers', 1))
+  await mount()
+  await act(async () => reviewButtons()[0].click())
+  await click('Confirm send')
+  await click('Cancel')
+  await act(async () => reviewButtons()[1].click())
+  await click('Confirm send')
+  await act(async () => reviewButtons()[0].click())
+  await click('Confirm send')
+  const [blockersFirst, reminder, blockersRetry] = confirm.mock.calls.map(([, data]) => data)
+  expect(blockersFirst.entry_key).toBe('blockers')
+  expect(reminder.entry_key).toBe('reminder')
+  expect(reminder.client_request_id).not.toBe(blockersFirst.client_request_id)
+  expect(blockersRetry.client_request_id).toBe(blockersFirst.client_request_id)
+})
+
+it('keeps the request id across a changed schedule so a lost confirmation replays after review', async () => {
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: manualTimeline, error: null })
+  const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
+    .mockResolvedValueOnce({ data: null, error: 'The approved schedule changed.', status: 409, errorCode: 'draft_changed' })
+    .mockResolvedValueOnce({ data: { manual_send: { id: 93, entry_key: 'blockers', name: 'Blockers follow-up', state: 'cancelled',
+      confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: true }, error: null })
+  await mount()
+  await act(async () => buttonContaining('Review and send')!.click())
+  await click('Confirm send')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('The approved schedule changed.')
+  await click('Review latest timeline')
+  await act(async () => buttonContaining('Review and send')!.click())
+  await click('Confirm send')
+  const [first, second] = confirm.mock.calls.map(([, data]) => data)
+  expect(second.client_request_id).toBe(first.client_request_id)
+  expect(host.textContent).toContain('was already confirmed, and that send was stopped.')
+  expect(host.textContent).not.toContain('was already queued')
+  expect(host.textContent).toContain('Stopped')
+})
+
+it('keeps a confirmed send when an older timeline load finishes afterwards', async () => {
+  let finishStale: (value: Awaited<ReturnType<typeof api.getCohortEmailTimeline>>) => void = () => {}
+  vi.spyOn(api, 'getCohortEmailTimeline')
+    .mockResolvedValueOnce({ data: manualTimeline, error: null })
+    .mockImplementationOnce(() => new Promise((resolve) => { finishStale = resolve }))
+  vi.spyOn(api, 'confirmCohortEmailManualSend').mockResolvedValue({ data: { manual_send: { id: 94, entry_key: 'blockers',
+    name: 'Blockers follow-up', state: 'active', confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: false }, error: null })
+  await mount()
+  await mount(true, 1)
+  await act(async () => buttonContaining('Review and send')!.click())
+  await click('Confirm send')
+  expect(host.textContent).toContain('Addressed at the next email run')
+  await act(async () => finishStale({ data: manualTimeline, error: null }))
+  expect(host.textContent).toContain('Addressed at the next email run')
+})
+
+it('hides manual sending on a superseded approval and keeps recent sends after approving again', async () => {
+  const queued = { id: 95, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const,
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }
+  const superseded: Timeline = { ...manualTimeline, needs_reapproval: true, can_approve: true, manual_sends: [queued],
+    last_approval: { ...manualTimeline.last_approval!, active: false } }
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: superseded, error: null })
+  const approvedWithoutSends: Timeline = { ...manualTimeline }
+  delete approvedWithoutSends.manual_sends
+  vi.spyOn(api, 'approveCohortEmailSchedule').mockResolvedValue({ error: null, data: { ...approvedWithoutSends,
+    last_approval: { revision: 5, approved_by_id: 6, approved_at: '2027-03-17T12:00:00Z', active: true } } })
+  await mount()
+  expect(host.textContent).toContain('Needs reapproval')
+  expect(host.textContent).toContain('Addressed at the next email run')
+  expect(buttonContaining('Review and send')).toBeUndefined()
+
+  await click('Approve reviewed schedule')
+  expect(host.textContent).toContain('Revision 5 approved.')
+  expect(host.textContent).toContain('Addressed at the next email run')
+  expect(buttonContaining('Review and send')).toBeDefined()
+})

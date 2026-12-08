@@ -11,15 +11,44 @@ class CohortEmailTemplateValidatorTest < ActiveSupport::TestCase
   test "scans variant copy only while the variant is enabled" do
     variant = { "key" => "started", "enabled" => false, "progress_filter" => "started", "category" => "optional",
       "subject" => "TODO", "body" => "{missing_field} {completed_lessons_count}" }
-    audience = { "students" => false, "staff" => true, "include_pending_students" => false }
+    students = { "students" => true, "staff" => false, "include_pending_students" => false }
 
-    assert_empty validate("Welcome.", "variants" => [ variant ], "audience" => audience)
-    errors = validate("Welcome.", "variants" => [ variant.merge("enabled" => true) ], "audience" => audience)
+    assert_empty validate("Welcome.", "variants" => [ variant ], "audience" => students)
+    errors = validate("Welcome.", "variants" => [ variant.merge("enabled" => true) ], "audience" => students)
     assert_equal [
       [ "variants.started.subject", "draft_placeholder" ],
-      [ "variants.started.body", "unknown_field" ],
-      [ "rules.audience", "progress_requires_students" ]
+      [ "variants.started.body", "unknown_field" ]
     ], errors.map { |error| error.values_at(:path, :code) }
+
+    # A turned-off variant still skips its group, so it needs a student audience too.
+    staff_only = students.merge("students" => false, "staff" => true)
+    assert_equal [ [ "rules.audience", "progress_requires_students" ] ],
+      validate("Welcome.", "variants" => [ variant ], "audience" => staff_only).map { |error| error.values_at(:path, :code) }
+  end
+
+  test "staff in a progress-chosen audience are an incompatible option, not a silent skip" do
+    variant = { "key" => "great_start", "enabled" => false, "progress_filter" => "started", "category" => "optional",
+      "subject" => "Great start", "body" => "Keep going." }
+    both = { "students" => true, "staff" => true, "include_pending_students" => false }
+    [ { "variants" => [ variant ] }, { "audience" => both.merge("progress_filter" => "not_started") } ].each do |rules|
+      errors = validate("Welcome.", { "audience" => both }.merge(rules))
+      assert_equal [ [ "rules.audience", "progress_excludes_staff" ] ], errors.map { |error| error.values_at(:path, :code) }
+    end
+    assert_empty validate("Welcome.", "audience" => both)
+    assert_empty validate("Released {released_lessons_count}.", "audience" => both, "fields" => { "released_lessons_count" => "some" })
+  end
+
+  test "progress follow-up access help warns when it waits for the first course open" do
+    rules = {
+      "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 3 },
+      "audience" => { "students" => true, "staff" => false, "include_pending_students" => false },
+      "variants" => [ { "key" => "great_start", "enabled" => true, "progress_filter" => "started", "category" => "optional",
+        "subject" => "Great start", "body" => "Keep going." } ]
+    }
+    assert_equal [ "first_open_access_help" ], validate_result("We have not seen your first lesson yet.", rules).fetch(:warnings).pluck(:code)
+
+    encouragement_only = rules.merge("audience" => rules.fetch("audience").merge("progress_filter" => "started"))
+    assert_empty validate_result("Keep going.", encouragement_only).fetch(:warnings)
   end
 
   test "meeting destinations are blocked by the validator, resources and class-template copy" do

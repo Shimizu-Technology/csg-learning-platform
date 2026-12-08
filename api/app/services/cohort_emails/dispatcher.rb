@@ -45,6 +45,8 @@ module CohortEmails
       handled_in_pass = 0
       transport_failures = 0
       stopped_early = false
+      # After the counters, so a failed read still releases this pass's claims.
+      @progress = prefetch_progress(candidates, school_id)
       on_transport_error = ->(_outcome) { transport_failures += 1 }
       candidates.each_with_index do |candidate, index|
         if @monotonic.call + (index.zero? ? 0 : PACE_SECONDS) >= deadline
@@ -92,7 +94,7 @@ module CohortEmails
       )
       receipts
     ensure
-      @preloaded_templates = nil
+      @preloaded_templates = @progress = nil
       begin
         drain_acceptances(accepted_provider_ids) if !drained && accepted_provider_ids&.any?
       ensure
@@ -101,6 +103,20 @@ module CohortEmails
     end
 
     private
+
+    # First attempts that choose copy from progress read it for the whole
+    # pass at once. Authorization still decides with its own locked rows.
+    def prefetch_progress(candidates, school_id)
+      pairs = candidates.filter_map do |candidate|
+        occurrence = candidate.occurrence
+        rules = occurrence&.message_snapshot&.fetch("rules", nil)
+        next unless candidate.recipient_user_id && candidate.first_attempted_at.nil? && rules.is_a?(Hash) &&
+          needs_full_enrollment?(occurrence.template_version, rules, replay: false)
+
+        [ occurrence.cohort_id, candidate.recipient_user_id ]
+      end
+      AudienceEvaluator::Prefetch.new(school_id, pairs.uniq, now: @clock.call)
+    end
 
     def dispatch(candidate, token, deadline, assignments, on_handled:, on_transport_error: nil)
       ids = signer_ids(candidate.occurrence, assignments)
@@ -164,7 +180,7 @@ module CohortEmails
 
     def prepare(delivery, locks, approved_signers)
       occurrence = locks.occurrence
-      return unless occurrence.source_kind.in?(DueWorkSelector::SCHEDULED_SOURCE_KINDS) && occurrence.schedule_revision_id
+      return unless DueWorkSelector.scheduled?(occurrence) && occurrence.schedule_revision_id
 
       now = @clock.call
       user = locks.users.find { |record| record.id == delivery.recipient_user_id }
@@ -214,8 +230,9 @@ module CohortEmails
 
       preview = Preview.new(locks.cohort, school: locks.school, context:, setting: locks.setting,
         template_key: nil, entry_key: nil, now:, approved_occurrence: occurrence, approved_inputs: inputs, approved_signers: signers)
+      projection = @progress&.projection(learner.enrollment.id, now:, school_features: inputs.school_features) if learner && !replay
       copy = preview.dispatch(recipient: learner, user:, variant_key: delivery.variant_key, replay:,
-        dispatch_timing: delivery.dispatch_timing)
+        dispatch_timing: delivery.dispatch_timing, projection:)
       return exclude(delivery, now) unless copy
       return exclude(delivery, now, reason: "optional_opt_out") if copy[:category] == "optional" && !membership.effective_optional_cohort_email_enabled?(user)
 
@@ -233,7 +250,11 @@ module CohortEmails
       delivery.variant_key = copy[:variant_key]
       payload(user, locks, copy)
     rescue Preview::Unavailable => error
-      review(delivery, now, error.code == "reapproval_required" ? error.code : "missing_required_field")
+      reason = case error.code
+      when "reapproval_required", "progress_unavailable" then error.code
+      else error.field == "progress_scope" ? "progress_unavailable" : "missing_required_field"
+      end
+      review(delivery, now, reason)
     rescue JSON::ParserError
       review(delivery, now, "reapproval_required")
     end
@@ -276,7 +297,9 @@ module CohortEmails
     end
 
     def resolve_learner(delivery, locks, user, membership, context, now, template:, rules:, replay:)
-      if delivery.has_attribute?(:active_enrollment_id) && !needs_full_enrollment?(template, rules, replay:)
+      full = delivery.has_attribute?(:active_enrollment_id) && needs_full_enrollment?(template, rules, replay:)
+      prefetched = @progress&.enrollment(delivery[:active_enrollment_id]) if full
+      if delivery.has_attribute?(:active_enrollment_id) && (!full || prefetched)
         enrollment_id = delivery[:active_enrollment_id]
         return nil unless enrollment_id
 
@@ -293,7 +316,7 @@ module CohortEmails
         )
         return nil unless eligible_membership
 
-        enrollment = Enrollment.new(
+        enrollment = prefetched || Enrollment.new(
           id: enrollment_id, school_id: locks.school.id, cohort_id: locks.cohort.id,
           curriculum_id: locks.cohort.curriculum_id, user_id: user.id, status: :active,
           access_expires_at: expires_at
@@ -307,8 +330,7 @@ module CohortEmails
 
     def needs_full_enrollment?(template, rules, replay:)
       return false unless rules.is_a?(Hash) && template
-      return true if !replay && rules.dig("audience", "progress_filter").present?
-      return true if !replay && rules.fetch("variants", []).any? { |variant| variant["enabled"] }
+      return true if !replay && AudienceEvaluator.progress_rules?(rules)
 
       texts = [ template.subject, template.body ]
       enrollment_fields = MergeFieldCatalog::PROGRESS_FIELDS.keys + [ "first_lesson_link" ]

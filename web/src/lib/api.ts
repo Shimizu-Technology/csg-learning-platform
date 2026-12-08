@@ -1452,6 +1452,10 @@ export const api = {
     fetchApi<components['schemas']['CohortEmailTimeline']>(`/api/v1/cohorts/${cohortId}/email_schedule/template`, {
       method: 'PATCH', body: JSON.stringify(data),
     }),
+  confirmCohortEmailManualSend: (cohortId: number, data: components['schemas']['CohortEmailManualSendRequest']) =>
+    fetchApi<components['schemas']['CohortEmailManualSendResult']>(`/api/v1/cohorts/${cohortId}/email_schedule/manual_sends`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
 
   getCohortEmailRoleAssignments: (cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortEmailRoleAssignments']>(`/api/v1/cohorts/${cohortId}/email_role_assignments`, {

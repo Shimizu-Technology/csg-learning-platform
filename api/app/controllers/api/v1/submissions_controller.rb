@@ -111,7 +111,7 @@ module Api
 
         return unless validate_submission_content!(submission)
 
-        with_learning_write_guard(@learning_write_enrollment) do
+        with_learning_write_guard(@learning_write_enrollment, prelock_completion_actors: []) do |prelocked|
           return unless scoped_recheck_content_block_write!(content_block, @learning_write_enrollment)
           scoped_authorize_submission_window_open!(content_block, enrollment: @learning_write_enrollment, fresh: true)
           return if performed?
@@ -130,7 +130,7 @@ module Api
             progress.update!(status: :completed)
             ActivityEvent.record!(event_type: "submission_created", actor: current_user,
               cohort: @learning_write_enrollment&.cohort, record: submission)
-            CourseCompletion.evaluate!(@learning_write_enrollment)
+            CourseCompletion.evaluate!(@learning_write_enrollment, locked: true, prelocked:)
             if current_school_context
               SubmissionNotificationJob.perform_later("created", submission.id, submission.created_at.iso8601(6), school_id: submission.school_id)
             else
@@ -255,7 +255,7 @@ module Api
         Submission.transaction do
           Curriculum.lock_for_content!(curriculum_id, "FOR SHARE")
           locked_scale = school_curricula.where(id: curriculum_id).pick(:grading_scale)
-          with_learning_write_guard(enrollment) do
+          with_learning_write_guard(enrollment, prelock_completion_actors: [ current_user.id ]) do
             @submission.lock!
             raise SupersededAttempt unless @submission.latest_attempt&.id == @submission.id
             raise StaleGradingWrite unless @submission.updated_at == base_updated_at

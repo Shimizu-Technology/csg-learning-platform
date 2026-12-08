@@ -107,7 +107,7 @@ class GithubSyncService
       [ file, block ] if block
     end
 
-    enrollment.with_learning_write_guard(request_started_at: request_started_at) do
+    enrollment.with_learning_write_guard(request_started_at: request_started_at, prelock_completion_actors: []) do |prelocked|
       enrollment.association(:learner_extensions).reset
       enrollment.association(:learning_plan).reset
       enrollment.association(:cohort).reset
@@ -180,7 +180,7 @@ class GithubSyncService
           synced_count += 1
         end
       end
-      CourseCompletion.evaluate!(enrollment) if synced_count.positive?
+      CourseCompletion.evaluate!(enrollment, locked: true, prelocked:) if synced_count.positive?
     end
 
     { synced: synced_count, errors: errors }

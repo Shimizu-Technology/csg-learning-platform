@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CalendarClock } from 'lucide-react'
+import { CalendarClock, Send } from 'lucide-react'
 import { api } from '../../../lib/api'
 import { COHORT_EMAIL_PROGRESS_FILTER_LABELS, humanize } from '../../../lib/glossary'
 import type { components } from '../../../types/api.generated'
@@ -11,6 +11,7 @@ type Entry = Timeline['entries'][number]
 type Template = NonNullable<Entry['template']>
 type Rule = NonNullable<Entry['trigger']>
 type Phase = Timeline['phases'][number]
+type ManualSend = NonNullable<Timeline['manual_sends']>[number]
 
 const fixedDateRules = new Set<Rule['kind']>(['date_offset', 'previous_weekday', 'next_weekday', 'phase_weekday'])
 const reviewableTimingWarningCodes = new Set<Entry['warnings'][number]['code']>([
@@ -23,6 +24,10 @@ const reviewableTimingWarningCodes = new Set<Entry['warnings'][number]['code']>(
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
 const approvalFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+// One id per confirmation, reused when the same confirmation is retried, so a lost response never queues a second send.
+const newManualRequestId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+  ? crypto.randomUUID()
+  : `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`)
 
 function dateLabel(date: string | null | undefined) {
   return date ? dateFormat.format(new Date(`${date}T00:00:00Z`)) : '—'
@@ -95,6 +100,45 @@ function warningLabel(warning: Entry['warnings'][number], schoolZone: string) {
   }
 }
 
+function signerLabel(signer: Entry['signer']) {
+  if (!signer?.name) return `${signer?.label ?? 'Signer'} · not assigned`
+  // A title often repeats the role label (or a school's name its School label): show each once.
+  return [...new Set([signer.name, signer.title, signer.label].filter(Boolean))].join(' · ')
+}
+
+function manualSendLabel(send: ManualSend) {
+  const when = approvalFormat.format(new Date(send.confirmed_at))
+  const recipients = `${send.recipients} ${send.recipients === 1 ? 'recipient' : 'recipients'}`
+  switch (send.state) {
+    case 'planned':
+    case 'active': return `Queued ${when}${send.recipients ? ` · ${recipients} addressed` : ' · Addressed at the next email run'}`
+    case 'completed': return `Confirmed ${when} · ${recipients}`
+    case 'review_required': return `Confirmed ${when} · Needs review`
+    case 'expired': return `Confirmed ${when} · Expired`
+    case 'cancelled': return `Confirmed ${when} · Stopped`
+  }
+}
+
+// What a confirmation produced. A replay reports the existing send's current state.
+function manualSendNotice(name: string | undefined, send: ManualSend, replayed: boolean) {
+  const email = name ?? 'This email'
+  if (!replayed) return `${email} queued. Each eligible person gets their own email at the next email run in the send window.`
+  switch (send.state) {
+    case 'planned':
+    case 'active': return `${email} was already queued. No second send was created.`
+    case 'completed': return `${email} was already confirmed and sent. No second send was created.`
+    case 'review_required': return `${email} was already confirmed and needs review before it sends. No second send was created.`
+    case 'expired': return `${email} was already confirmed, and its send time has passed. No second send was created.`
+    case 'cancelled': return `${email} was already confirmed, and that send was stopped. Confirm again to send the approved version.`
+  }
+}
+
+// The server refused this request id for good, so the next confirmation needs a new one.
+function definitelyRefused(status: number | undefined, code: string | undefined) {
+  if (!status || status >= 500) return false
+  return status !== 409 || code === 'request_reused'
+}
+
 function windowLabel(window: Timeline['send_window']) {
   const { weekdays, start_minute, end_minute } = window
   if (!weekdays || start_minute == null || end_minute == null) return 'Any day or time, subject to quiet hours'
@@ -123,6 +167,43 @@ function TemplateVersion({ version, phases, current }: { version: Template; phas
   )
 }
 
+function ManualSendControls({ entry, sends, sendable, reviewing, disabled, onReview, onConfirm }: {
+  entry: Entry
+  sends: ManualSend[]
+  sendable: boolean
+  reviewing: boolean
+  disabled: boolean
+  onReview: (open: boolean) => void
+  onConfirm: () => void
+}) {
+  const audience = entry.audience
+  return (
+    <div className="space-y-3 text-sm">
+      {entry.signer && <p className="break-words text-ink-secondary">Signed by {signerLabel(entry.signer)}</p>}
+      {sendable && !reviewing && <Button variant="secondary" disabled={disabled} onClick={() => onReview(true)}>
+        <Send className="size-4" aria-hidden="true" /> Review and send
+      </Button>}
+      {sendable && reviewing && <div className="space-y-3 rounded-xl border border-line bg-surface-sunken p-3" role="group" aria-label={`Confirm ${entry.template?.name ?? 'manual email'}`}>
+        <p className="font-bold text-ink">Send {entry.template?.name ?? 'this email'} now?</p>
+        <ul className="list-disc space-y-1 pl-5 text-ink-secondary">
+          <li className="break-words">Signed by {signerLabel(entry.signer)}</li>
+          <li>{audience
+            ? `About ${audience.students} learners and ${audience.staff} staff, including learners already enrolled`
+            : 'Everyone eligible in this email’s audience, including learners already enrolled'}</li>
+          <li>Each person gets their own copy of the approved email at the next email run in the send window.</li>
+        </ul>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button disabled={disabled} onClick={onConfirm}>Confirm send</Button>
+          <Button variant="secondary" disabled={disabled} onClick={() => onReview(false)}>Cancel</Button>
+        </div>
+      </div>}
+      {sends.length > 0 && <ul className="space-y-1 text-ink-secondary" aria-label="Confirmed sends">
+        {sends.map((send) => <li key={send.id}>{manualSendLabel(send)}</li>)}
+      </ul>}
+    </div>
+  )
+}
+
 export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTemplateAdopted, onApproved }: {
   cohortId: number
   canEdit: boolean
@@ -139,6 +220,8 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
   const [needsReload, setNeedsReload] = useState(false)
   const [acknowledged, setAcknowledged] = useState<string | null>(null)
   const [comparison, setComparison] = useState<string | null>(null)
+  const [manualReview, setManualReview] = useState<string | null>(null)
+  const manualAttempts = useRef(new Map<string, string>())
   const requestGeneration = useRef(0)
 
   useEffect(() => {
@@ -156,9 +239,44 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
       setNeedsReload(false)
       setAcknowledged(null)
       setComparison(null)
+      setManualReview(null)
     })
     return () => request.abort()
   }, [cohortId, load, refreshKey])
+
+  async function confirmManualSend(entry: Entry) {
+    const revision = timeline?.last_approval?.revision
+    if (!timeline || revision === undefined || working || needsReload || !canEdit) return
+    // Each entry keeps its own unresolved confirmation, so retrying one after confirming another reuses its id.
+    const attemptKey = `${cohortId}:${entry.key}`
+    const requestId = manualAttempts.current.get(attemptKey) ?? newManualRequestId()
+    manualAttempts.current.set(attemptKey, requestId)
+
+    setWorking(true)
+    setError('')
+    setNotice(null)
+    const result = await api.confirmCohortEmailManualSend(cohortId, {
+      entry_key: entry.key, client_request_id: requestId, revision, activation_version: timeline.activation_version,
+    })
+    setWorking(false)
+    if (!result.data) {
+      setError(result.error || 'Could not queue the email.')
+      // Keep the id unless the server definitively refused it. A changed schedule (409 draft_changed) can
+      // follow a confirmation whose response was lost, and the server replays that one for the same id.
+      if (definitelyRefused(result.status, result.errorCode)) manualAttempts.current.delete(attemptKey)
+      if (result.status === 409 || result.errorCode === 'cohort_email_unavailable') setNeedsReload(true)
+      return
+    }
+    manualAttempts.current.delete(attemptKey)
+    const send = result.data.manual_send
+    // An older load still in flight must not replace the confirmed history.
+    requestGeneration.current += 1
+    setManualReview(null)
+    setTimeline((current) => current && {
+      ...current, manual_sends: [send, ...(current.manual_sends ?? []).filter(({ id }) => id !== send.id)],
+    })
+    setNotice({ message: manualSendNotice(entry.template?.name, send, result.data.replayed) })
+  }
 
   async function updateSchedule(entry?: Entry) {
     if (!timeline?.draft_fingerprint || working || needsReload || !canEdit) return
@@ -178,7 +296,8 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
       return
     }
     requestGeneration.current += 1
-    setTimeline(result.data)
+    const updated = result.data
+    setTimeline((current) => ({ ...updated, manual_sends: updated.manual_sends ?? current?.manual_sends }))
     setError('')
     setHidden(false)
     setNeedsReload(false)
@@ -312,6 +431,14 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
               {entry.warnings.map((warning, index) => <p key={`${warning.code}:${warning.zone ?? index}`} className="rounded-xl bg-surface-sunken p-3 text-sm text-ink-secondary">
                 {warningLabel(warning, timeline.school_time_zone)}
               </p>)}
+              {entry.template && entry.trigger?.kind === 'manual' && <ManualSendControls entry={entry}
+                sends={(timeline.manual_sends ?? []).filter(({ entry_key }) => entry_key === entry.key)}
+                sendable={canEdit && Boolean(approval?.active) && !timeline.changes.some(({ key }) => key === entry.key)}
+                reviewing={manualReview === entry.key} disabled={working || needsReload}
+                onReview={(open) => {
+                  setManualReview(open ? entry.key : null)
+                }}
+                onConfirm={() => void confirmManualSend(entry)} />}
               {canEdit && entry.template && entry.newer_template && <>
                 <Button variant="secondary" aria-expanded={comparison === entry.key} disabled={working || needsReload}
                   onClick={() => setComparison(comparison === entry.key ? null : entry.key)}>

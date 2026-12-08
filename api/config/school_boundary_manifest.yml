@@ -6063,6 +6063,16 @@ api/v1/cohort_email_schedules#adopt_template:
   tests: ["test/integration/cohort_email_schedules_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
 
+api/v1/cohort_email_schedules#confirm_manual:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only. Rechecks activation, the approved revision, signer authority and the approved copy inside the cohort fence. A repeated request id reuses its occasion."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_schedule/manual_sends(.:format)"
+  tests: ["test/integration/cohort_email_manual_certificate_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
 api/v1/cohort_email_schedules#pause:
   observer: deny
   scope: school_scoped

@@ -85,13 +85,15 @@ function WeekdayInput({ weekday, onChange }: { weekday: Weekday; onChange: (valu
   )
 }
 
-function initialTrigger(kind: Trigger['kind']): Trigger {
+// Switching between a dated start and a personal start keeps the chosen day offset.
+function initialTrigger(kind: Trigger['kind'], current?: Trigger): Trigger {
+  const offset = current?.offset_days
   switch (kind) {
-    case 'date_offset': return { kind, anchor: 'cohort_start', offset_days: 0 }
+    case 'date_offset': return { kind, anchor: 'cohort_start', offset_days: offset ?? 0 }
     case 'previous_weekday':
     case 'next_weekday': return { kind, anchor: 'cohort_start', weekday: 'monday' }
     case 'phase_weekday': return { kind, phase_key: '', week: 1, weekday: 'monday' }
-    case 'personal_start': return { kind, event: 'purchase_fulfillment', offset_days: 3 }
+    case 'personal_start': return { kind, event: 'purchase_fulfillment', offset_days: offset !== undefined && offset >= 0 ? offset : 3 }
     default: return { kind }
   }
 }
@@ -103,7 +105,7 @@ function TriggerFields({ trigger, onChange }: { trigger: Trigger; onChange: (tri
       <label className={LABEL}>
         <span>Trigger</span>
         <select className={CONTROL} value={trigger.kind}
-          onChange={event => onChange(initialTrigger(event.target.value as Trigger['kind']))}>
+          onChange={event => onChange(initialTrigger(event.target.value as Trigger['kind'], trigger))}>
           <Options values={TRIGGERS} />
         </select>
       </label>
