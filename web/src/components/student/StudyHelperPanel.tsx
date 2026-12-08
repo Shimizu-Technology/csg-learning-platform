@@ -273,6 +273,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // only once.
   const [pasted, setPasted] = useState('')
   const [pasteOpen, setPasteOpen] = useState(false)
+  // Which box last cut an edit at its limit, so the learner knows the end is gone.
+  const [cutOff, setCutOff] = useState<'message' | 'paste' | null>(null)
   const [sending, setSending] = useState(false)
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
@@ -360,6 +362,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       })
       setThread(next)
       setDraft('')
+      setCutOff(null)
     } else if (status === 'unavailable') {
       onUnavailable()
     } else if (status === 'screen_blocked') {
@@ -504,6 +507,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const removePaste = () => {
     setPasted('')
     setPasteOpen(false)
+    setCutOff(null)
+  }
+
+  // Shown when an edit was cut at the limit; cleared by the next edit that fits.
+  const noteCut = (box: 'message' | 'paste', cut: boolean) => {
+    setCutOff((current) => (cut ? box : current === box ? null : current))
   }
 
   // New question: the next send starts a new conversation, whose hints start
@@ -517,6 +526,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setOpenThreads((open) => ({ ...open, [current.id]: current }))
     setThread(null)
     setNotice(null)
+    // A new question is a different problem: the code from the last one stays behind.
+    removePaste()
     window.setTimeout(() => boxRef.current?.focus(), 0)
   }
 
@@ -646,6 +657,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
             const edit = clampEdit(event.target.value, draft, panel.message_max, replaced)
             setCaret(edit.caret === null ? null : { at: edit.caret })
             setDraft(edit.text)
+            noteCut('message', edit.text !== event.target.value)
           }}
           onFocus={(event) => keepInView(event.currentTarget)}
           rows={3}
@@ -654,6 +666,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           className={`app-control mt-2 block w-full leading-6 ${FIELD_SCROLL_MARGIN}`}
         />
         <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
+        <p role="status" data-study-helper-cut="message" className="mt-1 text-xs leading-5 text-ink-secondary empty:hidden">{cutOff === 'message' ? cutOffNote(panel.message_max) : ''}</p>
         {pasteOpen || pasted ? (
           <div className="mt-3">
             <div className="flex items-center justify-between gap-2">
@@ -672,6 +685,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
                 const edit = clampEdit(event.target.value, pasted, PASTE_MAX, replaced)
                 setPasteCaret(edit.caret === null ? null : { at: edit.caret })
                 setPasted(edit.text)
+                noteCut('paste', edit.text !== event.target.value)
               }}
               onFocus={(event) => keepInView(event.currentTarget)}
               rows={6}
@@ -687,9 +701,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
               <p>Sent with your message.</p>
               <p className="tabular-nums">{messageCharacterCount(pasted).toLocaleString()}/{PASTE_MAX.toLocaleString()}</p>
             </div>
+            <p role="status" data-study-helper-cut="paste" className="mt-1 text-xs leading-5 text-ink-secondary empty:hidden">{cutOff === 'paste' ? `${cutOffNote(PASTE_MAX)} If the error is at the end, paste just that part.` : ''}</p>
           </div>
         ) : null}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div data-study-helper-send-row className={`mt-3 flex flex-wrap items-center gap-2 ${SEND_ROW_STICKY}`}>
           {!pasteOpen && !pasted && (
             <Button variant="secondary" onClick={openPaste} disabled={sending}>
               <Code2 className="h-4 w-4" aria-hidden="true" />Add code or an error
@@ -709,6 +724,16 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
 // steps aside while the learner writes here (`data-study-helper-form`, see
 // lib/useHelperEngagement). Desktop keeps its original margin.
 const FIELD_SCROLL_MARGIN = 'scroll-mb-24 max-lg:scroll-mt-16 max-lg:scroll-mb-[calc(10rem+env(safe-area-inset-bottom,0px))]'
+
+// With the code box open, the message box, the code box and Send don't all fit
+// above a phone keyboard. While the learner writes here on a phone, the Send
+// row sticks above the bottom tab bar (or the keyboard, which hides the tab
+// bar), so Send stays in reach from either box. Desktop is unchanged.
+const SEND_ROW_STICKY = 'max-lg:[[data-helper-engaged]_&]:sticky max-lg:[[data-helper-engaged]_&]:z-10 max-lg:[[data-helper-engaged]_&]:bg-surface-raised max-lg:[[data-helper-engaged]_&]:bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))] max-lg:[html[data-keyboard=open]_[data-helper-engaged]_&]:bottom-[var(--keyboard-inset,0px)]'
+
+function cutOffNote(max: number) {
+  return `That was longer than ${max.toLocaleString()} characters, so the end was cut off.`
+}
 
 function PanelFrame({ headingId, arrivalNote, children }: { headingId: string; arrivalNote?: ReactNode; children: ReactNode }) {
   return (

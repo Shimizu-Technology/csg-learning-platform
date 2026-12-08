@@ -645,6 +645,31 @@ it('holds a paste to the code bound in characters', async () => {
   expect(host.textContent).toContain('8,000/8,000')
 })
 
+it('says when a long paste was cut at the limit, and the note goes once an edit fits', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  const note = () => host.querySelector('[data-study-helper-cut="paste"]')!
+  expect(note().getAttribute('role')).toBe('status')
+  expect(note().textContent).toBe('')
+  const trace = `${'File "main.py", line 3\n'.repeat(400)}TypeError: unsupported operand`
+  expect(Array.from(trace).length).toBeGreaterThan(PASTE_MAX)
+  await type(trace, pasteBox()!)
+  expect(Array.from(pasteBox()!.value)).toHaveLength(PASTE_MAX)
+  expect(note().textContent).toBe('That was longer than 8,000 characters, so the end was cut off. If the error is at the end, paste just that part.')
+  expect(host.querySelector('[data-study-helper-cut="message"]')!.textContent).toBe('')
+  await type('TypeError: unsupported operand', pasteBox()!)
+  expect(note().textContent).toBe('')
+})
+
+it('says when the message was cut at its limit', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const note = () => host.querySelector('[data-study-helper-cut="message"]')!
+  await type('x'.repeat(1501))
+  expect(note().textContent).toBe('That was longer than 1,500 characters, so the end was cut off.')
+  await type('Shorter now')
+  expect(note().textContent).toBe('')
+})
+
 it('cuts a paste into the code field at the cursor, even when it repeats the code\'s first characters', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
   await act(async () => buttonNamed('Add code or an error')!.click())
@@ -679,6 +704,34 @@ it('names the message or code when the screen blocks a send with pasted code, an
 })
 
 const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.includes(label))
+
+it('New question clears the pasted code, so it does not go with a different problem', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  await type('x'.repeat(PASTE_MAX + 1), pasteBox()!)
+  expect(host.querySelector('[data-study-helper-cut="paste"]')!.textContent).not.toBe('')
+  await act(async () => {
+    button('New question')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(pasteBox()).toBeNull()
+  expect(buttonNamed('Add code or an error')).toBeDefined()
+  expect(host.querySelector('[data-study-helper-cut="paste"]')).toBeNull()
+
+  mocks.send.mockImplementation(async (request: { client_request_id: string }) => completed(request.client_request_id))
+  await type('A different problem now')
+  await submit()
+  expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('code')
+})
+
+it('makes the Send row stick above the tab bar or keyboard only while the helper is engaged on a phone', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const row = host.querySelector('[data-study-helper-send-row]')!
+  expect(row.contains(host.querySelector('button[type="submit"]'))).toBe(true)
+  for (const name of ['max-lg:[[data-helper-engaged]_&]:sticky', 'max-lg:[[data-helper-engaged]_&]:bg-surface-raised', 'max-lg:[[data-helper-engaged]_&]:bottom-[calc(4.25rem+1px+env(safe-area-inset-bottom,0px))]', 'max-lg:[html[data-keyboard=open]_[data-helper-engaged]_&]:bottom-[var(--keyboard-inset,0px)]'])
+    expect(row.classList).toContain(name)
+  expect([...row.classList].filter((name) => /sticky|bottom-/.test(name)).every((name) => name.startsWith('max-lg:['))).toBe(true)
+})
 
 it('New question sends the next message without the current thread, and lists the current one under earlier questions', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })
