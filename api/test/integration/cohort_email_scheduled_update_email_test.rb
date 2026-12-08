@@ -395,6 +395,59 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_empty attributed_to(@admin)
   end
 
+  test "an admin whose deletion completed rescheduling another admin's confirmed Update leaves no email under their name" do
+    learner("Ada")
+    id = travel_to(NOW) do
+      schedule_update(@backup, title: "Backup schedule",
+        cohort_email: confirmation(email_preview(@backup, title: "Backup schedule", signer_role_key: "school"), user: @backup)).dig("announcement", "id")
+    end
+    complete_deletion(@admin)
+    assert SchoolMembership.find_by!(school: @school, user: @admin).active?
+    travel_to(NOW + 5.minutes) do
+      patch_update(@admin, id, scheduled_for: (AT + 1.hour).iso8601)
+      assert_response :ok
+    end
+    update = Announcement.find(id)
+    assert_equal [ false, nil, nil, "authority_lost" ],
+      update.cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason")
+
+    # The tick holds the email for a current admin; nothing sends on the deleted admin's schedule.
+    tick(AT + 1.hour)
+    occurrence = update_occurrence(update.reload)
+    assert_equal "published", update.status
+    assert_equal [ "review_required", nil ], occurrence.values_at(:state, :created_by_id)
+    assert_equal [ [ "review_required", "signer_needs_reassignment" ] ], deliveries(occurrence).map { |row| row.values_at(:state, :reason_code) }.uniq
+    assert_empty attributed_to(@admin)
+    assert_empty SchoolAuditEvent.where(school_id: @school.id, actor_id: @admin.id).where("action LIKE 'cohort_email.%'")
+    dispatch(AT + 2.hours, [], transport: refusing_transport)
+  end
+
+  test "archiving a scheduled or tick-posted Update with a PATCH stops its email" do
+    learner("Ada")
+    scheduled_id, posted_id = travel_to(NOW) do
+      %w[Archived\ before Archived\ after].map do |title|
+        schedule_update(@admin, title:, cohort_email: confirmation(email_preview(@admin, title:))).dig("announcement", "id")
+      end
+    end
+    travel_to(NOW + 5.minutes) do
+      patch_update(@admin, scheduled_id, status: "archived")
+      assert_response :ok
+    end
+    assert_equal [ false, "archived" ], Announcement.find(scheduled_id).cohort_email_options.values_at("consent", "cleared_reason")
+    tick(AT)
+    assert_nil update_occurrence(Announcement.find(scheduled_id)), "The archived Update never queues email"
+    occurrence = update_occurrence(Announcement.find(posted_id))
+    assert_equal "active", occurrence.state
+
+    travel_to(AT + 5.minutes) do
+      patch_update(@backup, posted_id, status: "archived")
+      assert_response :ok
+    end
+    assert_equal [ "cancelled", [ [ "cancelled", "update_archived" ] ] ],
+      [ occurrence.reload.state, deliveries(occurrence).map { |row| row.values_at(:state, :reason_code) }.uniq ]
+    dispatch(AT + 1.hour, [], transport: refusing_transport)
+  end
+
   test "a scheduled confirmation whose admin's deletion completed without the hook is held at the tick" do
     learner("Ada")
     update = travel_to(NOW) do
