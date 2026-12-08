@@ -406,6 +406,10 @@ class Ai::Grading::SuggestionGeneratorTest < ActiveSupport::TestCase
   end
 
   test "attempt dispatch throttle blocks 4th dispatch on same attempt and actor_minute blocks 6th in 1 minute" do
+    # actor_minute buckets are keyed by the UTC minute, so freeze mid-minute to keep all six calls in one window.
+    # Freeze ahead of setup so sub_b is still created after @submission and stays the latest attempt.
+    travel_to(Time.current.utc.beginning_of_minute + 1.minute + 30.seconds)
+
     # Trigger 3 interrupted dispatches on the same attempt (so they don't coalesce as ready) -> 4th is throttled!
     timeout_client = FakeClient.new do
       Ai::AnthropicClient::Response.new(
