@@ -320,10 +320,29 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const pasteId = `hint-helper-code-${blockId}`
   const turnKey = pendingKey(cohortId, blockId)
 
+  // Stops the focused box's keep-in-view (its listeners and timers). A box
+  // can go away or be disabled without a blur, so it also runs on the next
+  // focus, on blur, while sending and on unmount.
+  const stopKeepInView = useRef<(() => void) | null>(null)
+  const endKeepInView = () => {
+    stopKeepInView.current?.()
+    stopKeepInView.current = null
+  }
+
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => {
+      mounted.current = false
+      stopKeepInView.current?.()
+      stopKeepInView.current = null
+    }
   }, [])
+  useEffect(() => {
+    if (sending) {
+      stopKeepInView.current?.()
+      stopKeepInView.current = null
+    }
+  }, [sending])
   useEffect(() => { threadRef.current = thread }, [thread])
 
   // Decoding runs in its own chunk, loaded only when code arrived. Any
@@ -537,13 +556,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // its counter and any note above it while the box has focus, and Send too
   // when it fits (it can be scrolled to otherwise). Desktop centres the box.
   const keepInView = (box: HTMLTextAreaElement) => {
+    endKeepInView()
     const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
     const group = box.closest<HTMLElement>('[data-study-helper-field]')
     if (group && window.matchMedia?.(PHONE_LAYOUT_QUERY).matches) {
-      keepFieldAboveKeyboard(box, group, box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null, behavior)
+      stopKeepInView.current = keepFieldAboveKeyboard(box, group, box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null, behavior)
       return
     }
-    window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior }), 300)
+    const timer = window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior }), 300)
+    stopKeepInView.current = () => window.clearTimeout(timer)
   }
 
   // Focus the new code box inside the tap itself: mobile Safari ignores a
@@ -725,6 +746,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
               noteCut('message', edit.text !== event.target.value)
             }}
             onFocus={(event) => keepInView(event.currentTarget)}
+            onBlur={endKeepInView}
             rows={3}
             disabled={sending}
             placeholder="What are you stuck on? Say what you tried and what happened."
@@ -757,6 +779,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
                   noteCut('paste', edit.text !== event.target.value)
                 }}
                 onFocus={(event) => keepInView(event.currentTarget)}
+                onBlur={endKeepInView}
                 rows={6}
                 disabled={sending}
                 spellCheck={false}

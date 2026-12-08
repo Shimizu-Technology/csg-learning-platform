@@ -781,6 +781,118 @@ it('on a phone, keeps the focused box with its counter above the keyboard, and S
   }
 })
 
+// A phone layout with a 380px visible area, a ResizeObserver the test can fire,
+// and counts of the listeners left attached.
+function phoneStage() {
+  const original = { matchMedia: window.matchMedia, viewport: window.visualViewport, scrollBy: window.scrollBy, ResizeObserver: globalThis.ResizeObserver }
+  const resizeListeners = new Set<() => void>()
+  const viewport = {
+    offsetTop: 0, height: 380,
+    addEventListener: (_type: string, fn: () => void) => { resizeListeners.add(fn) },
+    removeEventListener: (_type: string, fn: () => void) => { resizeListeners.delete(fn) },
+  }
+  const observers: { callback: () => void; targets: Element[]; connected: boolean }[] = []
+  class FakeResizeObserver {
+    entry: { callback: () => void; targets: Element[]; connected: boolean }
+    constructor(callback: () => void) { this.entry = { callback, targets: [], connected: true }; observers.push(this.entry) }
+    observe(target: Element) { this.entry.targets.push(target) }
+    disconnect() { this.entry.connected = false }
+  }
+  const scrollBy = vi.fn()
+  window.matchMedia = vi.fn((query: string) => ({ matches: query === '(max-width: 1023.98px)' })) as unknown as typeof window.matchMedia
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+  globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver
+  return {
+    scrollBy, resizeListeners, observers,
+    restore() {
+      window.matchMedia = original.matchMedia
+      window.scrollBy = original.scrollBy
+      globalThis.ResizeObserver = original.ResizeObserver
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: original.viewport })
+    },
+  }
+}
+const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect
+
+it('reveals a cut-off note that appears while the box has focus, and never moves the page for the learner scrolling', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const stage = phoneStage()
+  vi.useFakeTimers()
+  try {
+    const box = host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!
+    const group = box.closest('[data-study-helper-field]')!
+    const send = host.querySelector('button[type="submit"]')!
+    const groupRect = vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(rect(250, 364))
+    // Send doesn't fit with the box, so the box sits just above the keyboard line (380 - 8).
+    vi.spyOn(send, 'getBoundingClientRect').mockReturnValue(rect(580, 624))
+    act(() => box.focus())
+    act(() => { vi.advanceTimersByTime(300) })
+    expect(stage.scrollBy).not.toHaveBeenCalled()
+    expect(stage.observers).toHaveLength(1)
+    expect(stage.observers[0].targets).toEqual([group])
+
+    // An overlong message: the note mounts under the counter, 40px of it below the line.
+    await type('x'.repeat(1501), box)
+    expect(group.querySelector('[data-study-helper-cut="message"]')!.textContent).not.toBe('')
+    groupRect.mockReturnValue(rect(250, 404))
+    act(() => { stage.observers[0].callback(); vi.advanceTimersByTime(20) })
+    expect(stage.scrollBy).toHaveBeenLastCalledWith({ top: 404 - (380 - 8), behavior: 'smooth' })
+
+    // The learner scrolls: the group moves but doesn't grow, so nothing follows.
+    stage.scrollBy.mockClear()
+    groupRect.mockReturnValue(rect(400, 554))
+    act(() => { stage.observers[0].callback(); vi.advanceTimersByTime(20) })
+    expect(stage.scrollBy).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    stage.restore()
+  }
+})
+
+it('keeps one keep-in-view at a time, and leaves no timer or listener behind after unmount', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const stage = phoneStage()
+  vi.useFakeTimers()
+  try {
+    const box = host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!
+    expect(vi.getTimerCount()).toBe(0)
+    act(() => box.focus())
+    act(() => { box.dispatchEvent(new FocusEvent('focusin', { bubbles: true })) })
+    act(() => { vi.advanceTimersByTime(0) }) // React's own scheduler tick, not ours
+    expect(stage.resizeListeners.size).toBe(1)
+    expect(stage.observers.filter((observer) => observer.connected)).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(1)
+
+    // Unmounted while focused, with no blur and no wait.
+    await act(async () => root.unmount())
+    expect(vi.getTimerCount()).toBe(0)
+    expect(stage.resizeListeners.size).toBe(0)
+    expect(stage.observers.filter((observer) => observer.connected)).toHaveLength(0)
+  } finally {
+    root = createRoot(host)
+    vi.useRealTimers()
+    stage.restore()
+  }
+})
+
+it('cancels the desktop centring when the box goes away first', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  try {
+    act(() => host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!.focus())
+    act(() => { vi.advanceTimersByTime(0) }) // React's own scheduler tick, not ours
+    expect(vi.getTimerCount()).toBe(1)
+    await act(async () => root.unmount())
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(300)
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled()
+  } finally {
+    root = createRoot(host)
+    vi.useRealTimers()
+  }
+})
+
 it('keeps Send in normal flow: no sticky row', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
   const row = host.querySelector('button[type="submit"]')!.parentElement!

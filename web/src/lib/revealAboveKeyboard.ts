@@ -50,12 +50,16 @@ export function visibleArea(): Span {
 /**
  * While `field` keeps focus, keeps `group` (the field with its counter and
  * notes) fully above the on-screen keyboard, and `extra` too when it fits.
- * Runs once the keyboard has had time to open and again whenever the visual
- * viewport resizes; stops when the field loses focus.
+ * Runs once the keyboard has had time to open, again whenever the visual
+ * viewport resizes, and again when the group grows (a cut-off note appearing
+ * under the counter). The learner's own scrolling never triggers it. Stops on
+ * blur; the caller also runs the returned stop when the field goes away
+ * without a blur (unmount, disabled while sending).
  */
 export function keepFieldAboveKeyboard(field: HTMLElement, group: HTMLElement, extra: HTMLElement | null, behavior: ScrollBehavior) {
   const viewport = window.visualViewport
   let frame = 0
+  let height = group.getBoundingClientRect().height
   const reveal = () => {
     if (document.activeElement !== field || !group.isConnected) return stop()
     const rect = group.getBoundingClientRect()
@@ -66,14 +70,23 @@ export function keepFieldAboveKeyboard(field: HTMLElement, group: HTMLElement, e
     cancelAnimationFrame(frame)
     frame = requestAnimationFrame(reveal)
   }
+  // Only growth counts: the observer also reports the first size and shrinking.
+  const growth = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    const next = group.getBoundingClientRect().height
+    const grew = next > height
+    height = next
+    if (grew) onResize()
+  })
   const timer = window.setTimeout(reveal, REVEAL_DELAY_MS)
   function stop() {
     window.clearTimeout(timer)
     cancelAnimationFrame(frame)
+    growth?.disconnect()
     viewport?.removeEventListener('resize', onResize)
     field.removeEventListener('blur', stop)
   }
   viewport?.addEventListener('resize', onResize)
+  growth?.observe(group)
   field.addEventListener('blur', stop)
   return stop
 }
