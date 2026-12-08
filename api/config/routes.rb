@@ -75,6 +75,16 @@ Rails.application.routes.draw do
         post "ladder_resets", to: "ladders#reset", as: :ladder_resets
       end
 
+      # Staff: a cohort's hint helper conversations, one conversation and its
+      # transcript; the platform owner: the conversation behind an alert
+      namespace :study_helper do
+        resources :conversations, only: [ :index, :show ] do
+          member { get :transcript }
+        end
+        get "alert_conversations/:flag_id", to: "alert_conversations#show", as: :alert_conversation
+        get "alert_conversations/:flag_id/transcript", to: "alert_conversations#transcript", as: :alert_conversation_transcript
+      end
+
       namespace :public do
         resources :ai_disclosures, only: [ :index ]
       end

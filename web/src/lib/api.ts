@@ -890,6 +890,7 @@ export type OptionalExtrasFilter = OptionalExtrasResult['filter'];
 export type FeatureSettingsData = components['schemas']['FeatureSettingsData'];
 export type FeatureSwitchChangesResponse = components['schemas']['FeatureSwitchChangesResponse'];
 export type SchoolIdentityResponse = components['schemas']['SchoolIdentityResponse'];
+export type StudyHelperConversationFilter = 'flagged' | components['schemas']['StudyHelperConversationFlagKind'];
 export type SchoolBrandRecord = components['schemas']['SchoolBrandRecord'];
 export type SchoolBrandUpdate = components['schemas']['SchoolBrandUpdateRequest']['school'];
 export type CohortGithubSyncHealthResponse = components['schemas']['CohortGithubSyncHealthResponse'];
@@ -1844,6 +1845,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  // Hint helper conversations are never kept in the offline cache: each
+  // open and each transcript copy is a logged read.
+  getStudyHelperConversations: (cohortId: number, params: { flag?: StudyHelperConversationFilter | null; page?: number } = {}) =>
+    fetchApi<components['schemas']['StudyHelperConversationsResponse']>(
+      `/api/v1/study_helper/conversations?${new URLSearchParams({
+        cohort_id: String(cohortId),
+        ...(params.flag ? { flag: params.flag } : {}),
+        ...(params.page && params.page > 1 ? { page: String(params.page) } : {}),
+      })}`,
+      { cache: 'no-store' },
+    ),
+  getStudyHelperConversation: (id: number) =>
+    fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/conversations/${id}`, { cache: 'no-store' }),
+  getStudyHelperTranscript: (id: number) =>
+    fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/conversations/${id}/transcript`, { cache: 'no-store' }),
+  getStudyHelperAlertConversation: (flagId: number) =>
+    fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/alert_conversations/${flagId}`, { cache: 'no-store' }),
+  getStudyHelperAlertTranscript: (flagId: number) =>
+    fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/alert_conversations/${flagId}/transcript`, { cache: 'no-store' }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

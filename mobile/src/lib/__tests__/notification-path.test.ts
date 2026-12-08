@@ -94,6 +94,10 @@ it('keeps unsupported pages explicit and preserves the web destination', () => {
   expect(mobileNotificationPath('/admin/cohorts/4/bulk')).toBe('/link-unavailable?path=%2Fadmin%2Fcohorts%2F4%2Fbulk');
 });
 
+it('hands a worrying-message alert to the web, where the owner opens the conversation at any school', () => {
+  expect(mobileNotificationPath('/hint-helper/alerts/12')).toBe('/link-unavailable?path=%2Fhint-helper%2Falerts%2F12');
+});
+
 it('opens the native Profile from the learner archive notification', () => {
   expect(mobileNotificationPath(null, undefined, '/profile#download-my-work')).toBe('/profile');
   expect(isAllowedNotificationPath('/profile')).toBe(true);

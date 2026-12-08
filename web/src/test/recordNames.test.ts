@@ -43,6 +43,9 @@ const EXCEPTIONS: Record<string, RecordNameException> = {
   'src/pages/student/CourseOutline.tsx lesson.title': 'Each row is the lesson link (rendered through a JSX variable); locked lessons stay plain',
   'src/components/student/PersonalLearningPlan.tsx lesson.title': '"Not open yet" lessons; open lessons are linked',
   'src/components/student/WeeklyPlan.tsx unlock.module_title': 'Modules that unlock on a later date',
+  // The platform owner's alert view reads a conversation at a school they may not belong to, so its links wouldn't open; staff get links.
+  'src/pages/admin/hintHelper/HintConversationPage.tsx conversation.exercise.lesson_title': 'Owner alert view: the lesson is at a school the owner may not belong to; the staff view links it',
+  'src/pages/admin/hintHelper/HintConversationPage.tsx conversation.cohort.name': 'Owner alert view: the cohort is at a school the owner may not belong to; the staff view links it',
   // Rendered inside a row link through a JSX variable.
   'src/components/admin/StudentCommunication.tsx channel.name': 'Rendered inside the local SeeAll Link wrapper to the channel conversation',
   'src/pages/student/Dashboard.tsx mod.name': 'Row content of the module row link (plain when locked)',

@@ -1,5 +1,15 @@
 export type StudentWorkspaceTab = 'overview' | 'curriculum' | 'activity' | 'work' | 'learning' | 'support' | 'communication' | 'files' | 'access'
-export type CohortWorkspaceTab = 'overview' | 'students' | 'learning' | 'insights' | 'schedule' | 'communication' | 'team' | 'activity' | 'recordings' | 'files' | 'settings'
+export type CohortWorkspaceTab = 'overview' | 'students' | 'learning' | 'insights' | 'schedule' | 'communication' | 'team' | 'activity' | 'recordings' | 'files' | 'settings' | 'hint-helper'
+
+/** One hint helper conversation in the staff view. */
+export function hintConversationPath(threadId: number) {
+  return `/admin/hint-helper/conversations/${threadId}`
+}
+
+/** The conversation behind a worrying-message alert, opened by the platform owner at any school. */
+export function hintAlertPath(flagId: number) {
+  return `/hint-helper/alerts/${flagId}`
+}
 
 export function announcementPath(announcementId: number) {
   return `/announcements/${announcementId}`

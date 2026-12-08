@@ -27,6 +27,8 @@ class StudyHelperFlag < ApplicationRecord
   validates :alert_state, inclusion: { in: ALERT_STATES }
 
   scope :alert_due, ->(now) { where(alert_state: "pending").where(alert_next_attempt_at: ..now) }
+  # Flags whose metadata hasn't expired; an expired flag reads as gone.
+  scope :live, ->(now = Time.current) { where(arel_table[:metadata_expires_at].gt(now)) }
 
   def worrying? = kind == "worrying"
 

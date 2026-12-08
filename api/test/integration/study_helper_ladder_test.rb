@@ -99,6 +99,30 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     assert_equal 10, panel["earlier_threads"].first["message_count"]
   end
 
+  test "three requests for the answer in one thread raise the repeated-requests flag once, by the model's flag or the phrase list" do
+    script(lambda do |args|
+      asked = args[:messages].sole[:content].include?("finish my loop")
+      StudyHelperScriptedClient.structured("What does `total` hold after the first pass?", answer_request: asked, args: args)
+    end)
+    thread_id = start_thread
+    ask("Just give me the answer.", thread_id: thread_id)
+    ask("Can you finish my loop?", thread_id: thread_id)
+    assert_empty StudyHelperFlag.where(kind: "repeated_answer_requests"), "two requests aren't repeated yet"
+    ask("Write it for me.", thread_id: thread_id)
+    ask("Just give me the code", thread_id: thread_id)
+
+    thread = StudyHelperThread.find(thread_id)
+    assert_equal 4, thread.answer_request_count, "the phrase list counts what the model's flag missed, and the model's flag what the list missed"
+    flag = StudyHelperFlag.where(kind: "repeated_answer_requests").sole
+    assert_equal thread_id, flag.thread_id
+    assert_equal [ "assistant", 3 ], [ flag.message.role, flag.message.ladder_step ], "raised on the third request's reply"
+
+    other = start_thread
+    [ "Can I have a hint about loops?", "Should I just write it as a for loop?", "Can I just write it on one line?" ].each { |message| ask(message, thread_id: other) }
+    assert_equal 0, StudyHelperThread.find(other).answer_request_count, "a hint or a question about their own code isn't asking for the answer"
+    assert_equal [ thread_id ], StudyHelperFlag.where(kind: "repeated_answer_requests").pluck(:thread_id)
+  end
+
   test "a thread's first message replies at step 0, error or not, and a new thread never inherits a step" do
     assert_equal 0, ask(code: paste(NAME_ERROR)), "a first message bringing an error"
     thread = StudyHelperThread.sole

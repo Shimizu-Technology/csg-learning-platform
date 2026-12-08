@@ -16,4 +16,7 @@ class StudyHelperThread < ApplicationRecord
   has_many :flags, class_name: "StudyHelperFlag", foreign_key: :thread_id, inverse_of: :thread
 
   scope :learner_visible, -> { where(learner_visible: true) }
+  # Threads whose metadata hasn't expired: an expired thread reads as gone
+  # before the purge deletes it.
+  scope :live, ->(now = Time.current) { where(arel_table[:metadata_expires_at].gt(now)) }
 end

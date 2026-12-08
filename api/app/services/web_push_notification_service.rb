@@ -79,6 +79,12 @@ class WebPushNotificationService
     new.batched { |service| service.admin_alert(record, notifications) }
   end
 
+  def self.study_helper_alert(record, notifications)
+    return false unless configured?
+
+    new.batched { |service| service.study_helper_alert(record, notifications) }
+  end
+
   def announcement_published(announcement, notifications)
     if SchoolContext.enabled? && announcement.respond_to?(:school_id) && announcement.school_id.nil?
       return false
@@ -190,6 +196,22 @@ class WebPushNotificationService
         tag: "#{record.class.name.underscore.dasherize}-#{record.id}"
       }
       deliver_to_user(notification.user_id, push_payload_json(notification, payload))
+    end
+  end
+
+  # A worrying hint helper message for the platform owner. The path opens the
+  # owner's alert route, which works at any school, so the payload carries no
+  # school_slug: the service worker would add it to the link, and the app
+  # would ask for a school the owner may not belong to. Expo leaves it out the
+  # same way (ExpoPushNotificationService.study_helper_alert).
+  def study_helper_alert(record, notifications)
+    each_notification(notifications) do |notification|
+      payload = {
+        title: notification.title, body: notification.body.to_s, path: notification.path, destination: nil,
+        destination_path: notification.path, tag: "#{record.class.name.underscore.dasherize}-#{record.id}"
+      }
+      fields = SchoolContext.enabled? ? notification.push_school_fields(payload, multi_school: @multi_school_notification_ids.include?(notification.user_id)) : payload
+      deliver_to_user(notification.user_id, fields.except(:school_slug).to_json)
     end
   end
 

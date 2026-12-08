@@ -8650,6 +8650,294 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a cohort's hint helper conversations
+         * @description For school admins and staff assigned to the cohort: the cohort's conversations, most recent first, 25 to a page, with the learner, exercise, dates, message count, highest step and flags. Filter by flag. No message text.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description The cohort, at this school */
+                    cohort_id: number;
+                    /** @description flagged for any flag, or one flag kind */
+                    flag?: "flagged" | "blocked_reply" | "reached_step_4" | "repeated_answer_requests" | "many_new_threads" | "worrying" | "ask_leon";
+                    page?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of conversations */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperConversationsResponse"];
+                    };
+                };
+                /** @description Not staff here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown cohort, or one the viewer doesn't teach */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown filter, or a page outside 1 to 10,000 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open one hint helper conversation
+         * @description For school admins and staff assigned to the conversation's cohort: every message in order, blocked replies included and marked, the learner's code as sent, steps, error turns and the version set. Each open is logged with the reader and time (conversation_read).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperConversationResponse"];
+                    };
+                };
+                /** @description Not staff here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a conversation the viewer may read */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/conversations/{id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Copy a hint helper conversation's transcript
+         * @description For the same readers as the conversation: plain text of what the learner saw, without blocked replies or any other staff-only message. Each copy is logged with the reader and time (conversation_read, transcript_copy).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The transcript */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTranscriptResponse"];
+                    };
+                };
+                /** @description Not staff here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a conversation the viewer may read */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/alert_conversations/{flag_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open the conversation behind a worrying-message alert
+         * @description For the platform owner only, at any school and without a membership there: the staff view of the worrying flag's conversation, read-only. Logged like any read (conversation_read, alert_link). Anyone else gets 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A worrying flag */
+                    flag_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperConversationResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or not a worrying flag */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/alert_conversations/{flag_id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Copy the transcript of the conversation behind a worrying-message alert
+         * @description For the platform owner only: plain text of what the learner saw, without staff-only messages. Logged (conversation_read, transcript_copy). Anyone else gets 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A worrying flag */
+                    flag_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The transcript */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTranscriptResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or not a worrying flag */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/study_helper/ladders": {
         parameters: {
             query?: never;
@@ -16605,6 +16893,8 @@ export interface components {
                 };
                 /** @description Whether this staff cohort can use the class-template setup checklist. */
                 class_setup_available?: boolean;
+                /** @description Present and true when this viewer may read the cohort's hint helper conversations and the cohort has the helper on or has conversations. */
+                study_helper_conversations_available?: boolean;
                 /** @description Whether this viewer can download the cohort's grades and progress. */
                 grade_progress_csv_available?: boolean;
                 name: string;
@@ -18655,6 +18945,145 @@ export interface components {
         };
         StudyHelperThreadResponse: {
             thread: components["schemas"]["StudyHelperThread"];
+        };
+        /**
+         * @description blocked_reply: a model reply the learner never saw (blocked, malformed, discarded); reached_step_4: the conversation reached the hand-off step; repeated_answer_requests: three or more requests for the answer in the conversation; many_new_threads: the learner's third or later new conversation on the exercise that day; worrying: a worrying message, which alerts the platform owner; ask_leon: the learner asked for a person.
+         * @enum {string}
+         */
+        StudyHelperConversationFlagKind: "blocked_reply" | "reached_step_4" | "repeated_answer_requests" | "many_new_threads" | "worrying" | "ask_leon";
+        StudyHelperConversationLearner: {
+            id: number;
+            full_name: string;
+        };
+        StudyHelperConversationExercise: {
+            content_block_id: number;
+            title: string;
+            lesson_id: number;
+            lesson_title: string;
+        };
+        /** @description One row of a cohort's hint helper conversations list. */
+        StudyHelperConversationSummary: {
+            id: number;
+            learner: components["schemas"]["StudyHelperConversationLearner"];
+            exercise: components["schemas"]["StudyHelperConversationExercise"];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            last_message_at: string;
+            /** @description Every message in the conversation, including those kept for staff. */
+            message_count: number;
+            /** @description The highest hint step reached: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off. */
+            highest_step: number;
+            /** @description Each kind of flag the conversation has, once. */
+            flags: components["schemas"]["StudyHelperConversationFlagKind"][];
+        };
+        /** @description How many of the cohort's conversations each filter shows. */
+        StudyHelperConversationFilterCounts: {
+            flagged: number;
+            blocked_reply: number;
+            reached_step_4: number;
+            repeated_answer_requests: number;
+            many_new_threads: number;
+            worrying: number;
+            ask_leon: number;
+        };
+        StudyHelperConversationsResponse: {
+            conversations: components["schemas"]["StudyHelperConversationSummary"][];
+            page: number;
+            per_page: number;
+            /** @description Conversations matching the filter. */
+            total_count: number;
+            filter_counts: components["schemas"]["StudyHelperConversationFilterCounts"];
+        };
+        StudyHelperConversationCodeFile: {
+            path: string;
+            content: string;
+        };
+        StudyHelperConversationCodeRun: {
+            at: string | null;
+            /** @enum {string} */
+            status: "ok" | "error";
+            output: string;
+        };
+        /** @description The learner's code as it was sent, after the screen. */
+        StudyHelperConversationCodeCard: {
+            /** @enum {string} */
+            source: "paste" | "handoff";
+            files: components["schemas"]["StudyHelperConversationCodeFile"][];
+            run: components["schemas"]["StudyHelperConversationCodeRun"] | null;
+        };
+        /** @description One message in the staff view of a conversation. Staff-only messages are included and marked. */
+        StudyHelperConversationMessage: {
+            id: number;
+            /** @enum {string} */
+            role: "student" | "assistant";
+            /** @enum {string} */
+            kind: "student" | "reply" | "corrective" | "fallback" | "worrying_fixed" | "blocked" | "malformed" | "discarded_worrying" | "suppressed" | "discarded_late";
+            /**
+             * @description staff_only: the learner never saw it.
+             * @enum {string}
+             */
+            visibility: "student" | "staff_only";
+            staff_label: string | null;
+            /** Format: date-time */
+            created_at: string;
+            body: string | null;
+            /** @description True once the content has passed its retention; body and code_card are then null. */
+            expired: boolean;
+            ladder_step: number;
+            /** @description The learner's message brought an error the helper hadn't read on this exercise. */
+            error_turn: boolean;
+            turn_status: string | null;
+            /** @description On the learner's message: the kinds of thing the screen removed before sending, never the text. */
+            redacted: ("secret" | "url" | "email" | "raw_id" | "handle" | "full_name")[];
+            code_card: components["schemas"]["StudyHelperConversationCodeCard"] | null;
+            version_set: components["schemas"]["StudyHelperVersionSet"];
+        };
+        /** @description Where the platform owner's alert for a worrying flag is. */
+        StudyHelperConversationAlert: {
+            /**
+             * @description in_app_only: inside the learner's 12-hour alert limit; pending: retrying push and email; delivered; failed: not delivered.
+             * @enum {string}
+             */
+            state: "in_app_only" | "pending" | "delivered" | "failed";
+            attempts: number;
+            last_error: string | null;
+        };
+        StudyHelperConversationFlag: {
+            id: number;
+            kind: components["schemas"]["StudyHelperConversationFlagKind"];
+            message_id: number | null;
+            /** Format: date-time */
+            created_at: string;
+            alert: components["schemas"]["StudyHelperConversationAlert"] | null;
+        };
+        /** @description The staff view of one hint helper conversation: every turn in order. */
+        StudyHelperConversation: {
+            id: number;
+            cohort: {
+                id: number;
+                name: string;
+            };
+            learner: components["schemas"]["StudyHelperConversationLearner"];
+            exercise: components["schemas"]["StudyHelperConversationExercise"];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            last_message_at: string;
+            /** @description False until the conversation holds a message the learner saw. */
+            learner_visible: boolean;
+            ladder_step: number;
+            highest_step: number;
+            answer_request_count: number;
+            flags: components["schemas"]["StudyHelperConversationFlag"][];
+            messages: components["schemas"]["StudyHelperConversationMessage"][];
+        };
+        StudyHelperConversationResponse: {
+            conversation: components["schemas"]["StudyHelperConversation"];
+        };
+        StudyHelperTranscriptResponse: {
+            /** @description Plain text of what the learner saw, with no message kept for staff. */
+            transcript: string;
         };
         /** @description A learner's hint ladder on one exercise in a cohort. Steps: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off. */
         StudyHelperLadder: {

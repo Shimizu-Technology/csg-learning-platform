@@ -58,3 +58,14 @@ it.each(['/admin/cohorts/4/settings#handoff=z.CANARY', '/admin/cohorts/4/setting
   expect(screen.queryByLabelText('Open on the web')).toBeNull();
   expect(mockHandoff).not.toHaveBeenCalled();
 });
+
+it('hands off a worrying-message alert for the platform owner only, and only that exact path', () => {
+  const owner = { is_staff: true, is_admin: true, is_platform_owner: true };
+  expect(canHandoff('/hint-helper/alerts/12', owner)).toBe(true);
+  expect(canHandoff('/hint-helper/alerts/12', { is_staff: true, is_admin: true, is_platform_owner: false })).toBe(false);
+  expect(canHandoff('/hint-helper/alerts/12', { is_staff: true, is_admin: true })).toBe(false);
+  expect(canHandoff('/hint-helper/alerts/12', { is_staff: false, is_admin: false })).toBe(false);
+  for (const path of ['/hint-helper/alerts/12?school_slug=csg', '/hint-helper/alerts/12#top', '/hint-helper/alerts/0', '/hint-helper/conversations/12']) {
+    expect(canHandoff(path, owner)).toBe(false);
+  }
+});

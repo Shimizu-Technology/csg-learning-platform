@@ -94,7 +94,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     notification = Notification.sole
     assert_equal [ @owner.id, nil, nil, "study_helper_alert", flag ], [ notification.user_id, notification.school_id, notification.actor_id,
       notification.notification_type, notification.notifiable ]
-    assert_equal "/admin/cohorts/#{@cohort.id}/students/#{@learner.id}/support?school_slug=#{@school.slug}", notification.path
+    assert_equal "/hint-helper/alerts/#{flag.id}", notification.path, "the owner's alert route, which opens at any school"
     assert_equal [ "Hint helper: worrying message", "Open the conversation to see who sent it." ], [ notification.title, notification.body ]
 
     assert_equal %w[ExpoPushNotificationService WebPushNotificationService], @pushes.map { |push| push[:provider] }.sort, "one push per provider"
@@ -109,7 +109,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     assert_equal "study-helper-alert/#{@school.id}/#{flag.id}", email[:headers]["Idempotency-Key"]
     assert_includes email[:body]["text"], "Learner: Ana Cruz"
     assert_includes email[:body]["text"], "Course: Python Fundamentals"
-    assert_includes email[:body]["text"], "https://learn.example.test/admin/cohorts/#{@cohort.id}/students/#{@learner.id}/support"
+    assert_includes email[:body]["text"], "https://learn.example.test/hint-helper/alerts/#{flag.id}"
 
     event = AiAuditEvent.find_by!(event_type: "worrying_alert_sent")
     assert_equal({ "conversation_id" => flag.thread_id, "alert_id" => flag.id, "category" => "phrase_list" }, event.payload_meta)
@@ -613,7 +613,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     refute_match(/Ana|Cruz/, response.body)
   end
 
-  test "on the wire, both pushes name no learner, course or kind of alert, and the app's push opens the Support view" do
+  test "on the wire, both pushes name no learner, course or kind of alert, and the app's push opens the conversation" do
     @push_originals.each { |(service, method), original| service.define_singleton_method(method, original) }
     @push_originals = nil
     ENV.update("WEB_PUSH_PUBLIC_KEY" => "test-public", "WEB_PUSH_PRIVATE_KEY" => "test-private", "WEB_PUSH_SUBJECT" => "mailto:ops@example.test")
@@ -631,10 +631,11 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     end
     ExpoPushReceiptJob.stub(:track, nil) { ExpoPushReceiptJob.stub(:drain_due_inline, nil) { send_turn(WORRYING) } }
 
-    support = "/admin/cohorts/#{@cohort.id}/students/#{@learner.id}/support?school_slug=#{@school.slug}"
+    support = "/hint-helper/alerts/#{StudyHelperFlag.sole.id}"
     web_push = JSON.parse(web.sole)
     assert_equal [ SchoolBrand.current.product_name, support ], web_push.values_at("title", "path")
     assert_includes web_push["body"], "A hint helper conversation needs your attention."
+    refute web_push.key?("school_slug"), "the service worker would add it to the link, and the owner may not belong to that school"
     mobile = expo.sole
     assert_equal SchoolBrand.current.product_name, mobile["title"]
     assert_includes mobile["body"], "A hint helper conversation needs your attention."
@@ -642,7 +643,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     refute SchoolMembership.exists?(school_id: @school.id, user_id: @owner.id), "Leon has no membership in the learner's school"
     refute mobile["data"].key?("school_slug"), "the app would drop a tap for a school it can't switch to"
     assert_equal [ support, support ], mobile["data"].values_at("path", "destination_path"),
-      "the app hands the Support view to its link fallback instead of opening Updates"
+      "the app hands the conversation to its link fallback instead of opening Updates"
     [ web.sole, expo.sole.to_json ].each { |payload| refute_match(/Ana|Cruz|Python Fundamentals|worrying/i, payload) }
     assert_equal "delivered", StudyHelperFlag.sole.alert_state
   ensure
@@ -843,7 +844,7 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
   end
 
   # The method each push provider sends a worrying alert with.
-  PUSH_METHODS = { WebPushNotificationService => :admin_alert, ExpoPushNotificationService => :study_helper_alert }.freeze
+  PUSH_METHODS = { WebPushNotificationService => :study_helper_alert, ExpoPushNotificationService => :study_helper_alert }.freeze
 
   # Push providers stubbed at their service: what each would send, from the
   # notifications it was handed. @push_failures makes a provider never start.

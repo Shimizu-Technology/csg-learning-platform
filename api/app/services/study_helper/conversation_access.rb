@@ -1,16 +1,63 @@
 module StudyHelper
-  # Who may read a study helper conversation (design note G6). This first
-  # version has the owner's read only: the learner who owns a thread reads it
-  # at the thread's school, once it holds a message they see, and sees only
-  # the messages meant for them. An observer never reads one, even their own
-  # learner's. Staff reads come with the conversations view.
+  # Who may read a study helper conversation (design note G6), in one place:
+  # - the learner who owns a thread reads it at the thread's school, once it
+  #   holds a message they see, and sees only the messages meant for them;
+  # - staff read every conversation in the cohorts they may teach at the
+  #   context's school (school admins: every cohort there; instructors: the
+  #   cohorts they're assigned to), blocked replies included;
+  # - the platform owner reads the conversation behind a worrying flag they were
+  #   alerted to, at any school, read-only (owner_alert_thread). That path
+  #   takes a flag id, not a thread id, and widens no one else's access.
+  # An observer never reads one, even their own learner's. A thread past its
+  # metadata expiry reads as gone to everyone, before the purge deletes it.
+  # Every staff or owner read is logged (log_read!); a learner rereading
+  # their own isn't.
   module ConversationAccess
+    # How a read reached the conversation, kept in the audit event.
+    ACCESS_PATHS = %w[thread transcript_copy alert_link].freeze
+
     module_function
 
     def owner_scope(viewer, context)
       return StudyHelperThread.none unless viewer && context&.for_user?(viewer) && !context.observer?
 
-      StudyHelperThread.learner_visible.where(school_id: context.school_id, user_id: viewer.id)
+      StudyHelperThread.live.learner_visible.where(school_id: context.school_id, user_id: viewer.id)
+    end
+
+    # The conversations staff may read: the same rule as can_teach_cohort?,
+    # as a query. None for learners, observers and anyone outside the school.
+    def staff_scope(viewer, context)
+      return StudyHelperThread.none unless viewer && context&.for_user?(viewer) && context.staff?
+
+      StudyHelperThread.live.where(school_id: context.school_id, cohort_id: context.accessible_cohorts(viewer).select(:id))
+    end
+
+    # The thread of a worrying flag, for the platform owner only. Nil for
+    # anyone else, and for a flag that isn't worrying, or a flag or thread
+    # that is gone or past its metadata expiry.
+    def owner_alert_thread(viewer, flag_id)
+      return nil unless flag_id && PlatformOwner.granted_to?(viewer)
+
+      flag = StudyHelperFlag.live.where(kind: "worrying").find_by(id: flag_id)
+      flag && StudyHelperThread.live.find_by(id: flag.thread_id)
+    end
+
+    # One conversation_read audit event for one read, at the thread's school:
+    # the reader, the learner and the cohort in the row, ids and the access
+    # path in payload_meta, never message text. A read is served only after
+    # its event is written.
+    def log_read!(viewer:, thread:, access_path:, now: Time.current)
+      raise ArgumentError, "unknown access path" unless ACCESS_PATHS.include?(access_path)
+
+      AiAuditEvent.create!(
+        school_id: thread.school_id, feature_key: TurnEnvelope::FEATURE_KEY, event_type: "conversation_read",
+        actor_user_id: viewer.id, subject_user_id: thread.user_id, cohort_id: thread.cohort_id,
+        payload_meta: {
+          "conversation_id" => thread.id, "lesson_id" => thread.content_block&.lesson_id,
+          "content_block_id" => thread.content_block_id, "access_path" => access_path
+        },
+        expires_at: now + AiAuditEvent::DEFAULT_RETENTION, created_at: now
+      )
     end
 
     # What the screen removed, in the order the panel names them.

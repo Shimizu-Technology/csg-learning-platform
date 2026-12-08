@@ -96,6 +96,23 @@ listeners.get('notificationclick')({
 await pending
 assert.equal(opened, 'https://learn.codeschoolofguam.com/lessons/42?cohort_id=2&school_slug=actualize#block-8')
 
+// The owner's worrying-message alert carries no school, so its link opens the
+// owner's alert route as sent, at any school.
+const lessonShown = shown
+listeners.get('push')({
+  data: { json: () => ({ title: 'CSG Learn', body: 'A hint helper conversation needs your attention.', path: '/hint-helper/alerts/12', destination_path: '/hint-helper/alerts/12', tag: 'study-helper-flag-12' }) },
+  waitUntil: (promise) => { pending = promise },
+})
+await pending
+assert.equal(shown.data.school_slug, undefined)
+listeners.get('notificationclick')({
+  notification: { data: shown.data, close: () => {} },
+  waitUntil: (promise) => { pending = promise },
+})
+await pending
+assert.equal(opened, 'https://learn.codeschoolofguam.com/hint-helper/alerts/12')
+shown = lessonShown
+
 const click = async () => {
   listeners.get('notificationclick')({
     notification: { data: shown.data, close: () => {} },

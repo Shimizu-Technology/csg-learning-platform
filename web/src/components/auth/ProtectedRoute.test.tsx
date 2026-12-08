@@ -172,6 +172,50 @@ it('opens a school-tagged link in a flag-off session and retains the target anch
   }
 })
 
+it('opens the owner\'s alert at any school: no school in the link, or one the owner has no membership at', async () => {
+  const prevUser = auth.user
+  const session = auth as typeof auth & { schoolSlug?: string; schools?: Array<{ slug: string }> }
+  auth.user = { role: 'admin', email: 'owner@example.com', is_staff: true, is_admin: true, community_policy: null }
+  session.schoolSlug = 'csg'
+  session.schools = [{ slug: 'csg' }]
+  for (const entry of ['/hint-helper/alerts/9', '/hint-helper/alerts/9?school_slug=other-school']) {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    const router = createMemoryRouter([
+      { path: '/hint-helper/alerts/:flagId', element: <ProtectedRoute><p>Alerted conversation</p></ProtectedRoute> },
+    ], { initialEntries: [entry] })
+    try {
+      auth.isSignedIn = true
+      await act(async () => root.render(<RouterProvider router={router} />))
+      expect(container.textContent, entry).toContain('Alerted conversation')
+      expect(container.textContent, entry).not.toContain('No access')
+      expect(router.state.location.search, entry).toBe('')
+    } finally {
+      act(() => root.unmount())
+      container.remove()
+      auth.isSignedIn = false
+    }
+  }
+  // Any other page still checks the school in its link.
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([
+    { path: '/messages/dm/:id', element: <ProtectedRoute><p>DM destination</p></ProtectedRoute> },
+  ], { initialEntries: ['/messages/dm/6?school_slug=other-school'] })
+  try {
+    auth.isSignedIn = true
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(container.textContent).not.toContain('DM destination')
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+    auth.isSignedIn = false
+    auth.user = prevUser
+    delete session.schoolSlug
+    delete session.schools
+  }
+})
+
 it('sends a signed-out learner from Get a hint to sign in without the code, then back to the exercise', async () => {
   ;(window as unknown as Record<string, unknown>)[HINT_HANDOFF_GLOBAL] = { lesson: '42', block: '8', payload: 'z.CANARY7f3a', loadedAt: Date.now() }
   takeHintHandoff()

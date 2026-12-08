@@ -5,6 +5,7 @@ import {
   CalendarDays,
   FolderOpen,
   GraduationCap,
+  Lightbulb,
   MessageSquareText,
   PlayCircle,
   Settings2,
@@ -40,6 +41,7 @@ export const tabs: Array<{ id: CohortTab; label: string; icon: typeof Users }> =
   { id: 'files', label: 'Files', icon: FolderOpen },
   { id: 'schedule', label: 'Schedule', icon: CalendarDays },
   { id: 'communication', label: 'Communication', icon: MessageSquareText },
+  { id: 'hint-helper', label: 'Hint helper', icon: Lightbulb },
   { id: 'settings', label: 'Settings', icon: Settings2 },
   { id: 'team', label: 'Teaching team', icon: Users },
 ]
@@ -82,11 +84,14 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const enabled = (key: string) => features?.[key] !== false
   const scheduleContentEnabled = enabled('office_hours') || enabled('private_meetings') || features?.attendance === true || skipDatesEnabled
   const canEditQuietWindow = Boolean(schoolSlug && (user?.is_admin || user?.role === 'instructor'))
+  // The server says when this viewer may read the cohort's hint helper conversations (the switch is server-only).
+  const hintHelperEnabled = cohort?.study_helper_conversations_available === true
   const visibleTabs = tabs.filter(
     (tab) =>
       (tab.id !== 'team' || user?.is_admin) &&
       (tab.id !== 'settings' || user?.is_admin || canEditQuietWindow) &&
       (tab.id !== 'recordings' || enabled('recordings')) &&
+      (tab.id !== 'hint-helper' || hintHelperEnabled) &&
       (tab.id !== 'schedule' || scheduleSetupEnabled || scheduleContentEnabled || calendarEnabled) &&
       (tab.id !== 'communication' || enabled('class_channels') || enabled('announcements') || cohortEmailEnabled || showCohortEmailHistory || retryCohortEmailHistory),
   )

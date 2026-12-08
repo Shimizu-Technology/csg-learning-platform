@@ -56,7 +56,7 @@ module StudyHelper
 
     # Inside the recorder's transaction: the window claim, which decides
     # whether this match owes push and email, then Leon's notification.
-    def alert!(flag, school:, cohort:, user_id:, now:)
+    def alert!(flag, school:, user_id:, now:)
       flag.update_columns(alert_state: "pending", alert_next_attempt_at: now) if claim_window!(school_id: school.id, user_id: user_id, flag_id: flag.id, now: now)
 
       owner = PlatformOwner.user
@@ -64,7 +64,7 @@ module StudyHelper
         Rails.logger.warn("study_helper.worrying_alert_no_owner flag_id=#{flag.id}")
         return
       end
-      notify!(flag, owner: owner, path: path(school: school, cohort_id: cohort.id, user_id: user_id))
+      notify!(flag, owner: owner, path: path(flag.id))
     end
 
     # Leon's unscoped notification for the flag, inside the recorder's
@@ -100,7 +100,7 @@ module StudyHelper
         next existing.find_by(user_id: owner.id, school_id: nil) if existing.exists?
 
         thread = flag.thread
-        notify!(flag, owner: owner, path: path(school: thread.school, cohort_id: thread.cohort_id, user_id: thread.user_id))
+        notify!(flag, owner: owner, path: path(flag.id))
       end
     rescue ActiveRecord::RecordNotUnique
       Notification.find_by(notifiable_type: "StudyHelperFlag", notifiable_id: flag_id, notification_type: :study_helper_alert,
@@ -123,9 +123,11 @@ module StudyHelper
       StudyHelperAlertWindow.connection.exec_query(sql, "StudyHelperAlertWindow Claim").rows.any?
     end
 
-    # The learner's support tab in their cohort, at their school. Ids only.
-    def path(school:, cohort_id:, user_id:)
-      "/admin/cohorts/#{cohort_id}/students/#{user_id}/support?#{{ school_slug: school.slug }.to_query}"
+    # The conversation behind the alert, opened by the flag's id through the
+    # owner's alert route, so it opens at any school without a membership
+    # there (Api::V1::StudyHelper::AlertConversationsController). Ids only.
+    def path(flag_id)
+      "/hint-helper/alerts/#{flag_id}"
     end
 
     # The copy Leon sees, built from the live flag: the learner's name and
@@ -138,20 +140,19 @@ module StudyHelper
       course = thread.cohort.curriculum&.name.presence || thread.cohort.name
       Copy.new(
         title: TITLE, body: "#{learner} in #{course}. Open the conversation.",
-        path: path(school: thread.school, cohort_id: thread.cohort_id, user_id: thread.user_id),
-        learner_name: learner, course_name: course
+        path: path(flag.id), learner_name: learner, course_name: course
       )
     end
 
     # What a push says: the product's name and a line that names no one. The
-    # path still opens the conversation's Support view.
+    # path still opens the conversation.
     def push_copy(flag)
       thread = flag&.thread
       return nil unless thread
 
       Copy.new(
         title: SchoolBrand.current.product_name, body: PUSH_BODY,
-        path: path(school: thread.school, cohort_id: thread.cohort_id, user_id: thread.user_id), learner_name: nil, course_name: nil
+        path: path(flag.id), learner_name: nil, course_name: nil
       )
     end
 
