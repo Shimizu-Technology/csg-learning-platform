@@ -20,6 +20,28 @@ const reasons: Record<string, string> = {
   required_mail_at_cutoff: 'Required email reached cutoff',
 }
 
+/**
+ * An update's email is confirmed again from the update, not the schedule.
+ * When it signs as the school, nobody needs reassigning: only the admin who
+ * confirmed it lost the authority to send it.
+ */
+function updateEmailCopy(item: Item) {
+  const update = item.update_email
+  if (!update) return null
+  if (item.reason_code === 'signer_needs_reassignment') {
+    return {
+      heading: 'Update email needs a current admin',
+      detail: update.school_signed
+        ? 'The admin who confirmed this email can no longer send it. It still signs as the school. A current admin confirms it again from the update.'
+        : 'The admin who confirmed this email can no longer send or sign it. A current admin confirms it again from the update, as the school or as one of their own roles.',
+    }
+  }
+  if (item.reason_code === 'reapproval_required') {
+    return { heading: 'Update email needs confirming again', detail: 'The update’s words changed after its email was confirmed. An admin confirms the new words from the update.' }
+  }
+  return null
+}
+
 const outcomes: Record<string, string> = {
   failed: 'The send failed.',
   expired: 'The send expired.',
@@ -161,9 +183,10 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
       {!data && !error && <p role="status" className="text-sm text-ink-muted">Loading cohort email attention…</p>}
       {data?.items.length === 0 && <p className="text-sm text-ink-muted">No email issues to review.</p>}
       {!!data?.items.length && <ul className="space-y-3">
-        {data.items.map((item) => (
+        {data.items.map((item) => { const updateCopy = updateEmailCopy(item); return (
           <li key={item.id} className="space-y-3 rounded-xl border border-line p-4 text-sm">
-            <h3 className="font-semibold text-ink">{reasons[item.reason_code] || 'Cohort email needs review'}</h3>
+            <h3 className="font-semibold text-ink">{updateCopy?.heading || reasons[item.reason_code] || 'Cohort email needs review'}</h3>
+            {updateCopy && <p className="text-ink-secondary">{updateCopy.detail}</p>}
             {(item.template_name || item.recipient_name) && <p className="break-words text-ink-secondary">
               {[item.template_name, item.recipient_name].filter(Boolean).join(' · ')}
             </p>}
@@ -204,7 +227,7 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
               </div>
             </div>}
           </li>
-        ))}
+        ) })}
       </ul>}
     </section>
   )

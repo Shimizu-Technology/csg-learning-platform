@@ -236,7 +236,7 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal 0, CohortEmailOccurrence.where(school: @school).count
   end
 
-  test "global, scheduled and already posted Updates refuse email, and previews explain bad copy" do
+  test "global and already posted Updates refuse email, and previews explain bad copy" do
     learner("Ada")
     travel_to(NOW) do
       request = confirmation(email_preview(@admin))
@@ -245,8 +245,6 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
           params: { title: TITLE, body: BODY, audience: "global", status: "published", cohort_email: request }
       end
       assert_equal [ 422, "cohort_only" ], [ response.status, payload.fetch("code") ]
-      post_update(@admin, status: "draft", cohort_email: request, extra: { scheduled_for: (NOW + 1.day).iso8601 })
-      assert_equal [ 422, "schedule_without_email" ], [ response.status, payload.fetch("code") ]
       posted = post_update(@admin)
       patch_update(@admin, posted.dig("announcement", "id"), cohort_email: request)
       assert_equal [ 422, "already_posted" ], [ response.status, payload.fetch("code") ]
