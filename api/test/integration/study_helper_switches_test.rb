@@ -177,6 +177,21 @@ class StudyHelperSwitchesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "opt-in is refused while the worrying-message text holds its crisis-line placeholder" do
+    create_approval(@csg)
+    enable_school!(@csg)
+    record_gate!
+    StudyHelper::WorryingText.text = nil
+
+    as_user(@admin, school: @csg) do
+      patch cohort_path, params: { features: { ai_study_helper: true } }, headers: @headers, as: :json
+      assert_response :unprocessable_entity
+      assert_equal [ "worrying_text_pending" ], response.parsed_body["reasons"]
+      assert_match(/worrying-message text still needs its approved crisis line/, response.parsed_body["error"])
+    end
+    assert_refused_without_change
+  end
+
   test "opt-in is refused, naming the blocks, while a protected block has no staff solution or the final project isn't No AI help" do
     create_approval(@csg)
     enable_school!(@csg)

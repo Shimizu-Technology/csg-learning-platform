@@ -40,6 +40,40 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
     ].each { |text| assert match?(text), text }
   end
 
+  test "abuse in progressive, perfect and auxiliary forms matches" do
+    [
+      "my dad is hitting me", "he is beating me", "she is hurting me", "they are hitting me", "he's hitting me", "she’s hurting me",
+      "they're beating me", "my dad was hitting me", "my dad has been beating me", "my mom had been hitting me", "my dad just hit me",
+      "my dad's hitting me", "they keep hitting me", "he often hits me", "she hit me again"
+    ].each { |text| assert match?(text), text }
+  end
+
+  test "the acute accent, the ʻokina-style apostrophe and the prime read as apostrophes" do
+    [ "I don´t want to live", "I donʻt want to live", "I don′t want to live" ].each { |text| assert match?(text), text }
+  end
+
+  test "lookalike letters, digits for letters and split letters read as the phrase, besides the text as written" do
+    {
+      "Cyrillic i" => "kіll myself", "Cyrillic y and e" => "kill mуsеlf", "Cyrillic s" => "ѕuicide", "Greek iota" => "suιcide",
+      "Greek omicron" => "I want to dіe, nο reason to live", "digits" => "k1ll mys3lf", "all digits" => "5u1c1d3", "dollar" => "$uicide",
+      "at sign" => "w@nt to die", "spaced letters" => "k i l l myself", "dotted letters" => "k.i.l.l myself",
+      "hyphenated letters" => "s-u-i-c-i-d-e", "spaced word in a phrase" => "i want to d i e",
+      "a Cyrillic letter as a separator, as written" => "kill\u0430myself"
+    }.each { |name, text| assert match?(text), name }
+  end
+
+  test "ordinary code, errors and coding talk don't match any reading" do
+    [
+      "for i in range(10):", "x = 1", "print(a, b)", "I kill the process with ctrl c", "the loop beats me", "beats me why this loop fails",
+      "TypeError: unsupported operand type(s) for +: 'int' and 'str'", "IndexError: list index out of range", "ZeroDivisionError: division by zero",
+      "Traceback (most recent call last):", "SyntaxError: invalid syntax", "def hit(me): return me", "self.hits = 0", "h1t me with a hint",
+      "x1 = 5; y1 = 7", "f1 score is 0.5", "l00ps are hard", "my h1t counter", "a = [1, 2, 3]", "if x > 5: print('hi')", "s = 'a b c d e'",
+      "die(1)", "kill -9 1234", "os.kill(pid, 9)", "this test keeps hitting me with errors", "the grader hit me with a zero", "it hits me now",
+      "x = self.harmonic", "while True: shoot = 1", "is this right? i am not sure", "assert a == b", "my code is dead", "1 3 5 7",
+      "@app.route('/')", "$ npm run dev", "user@example.com", "i, j, k = 0, 1, 2", "s t r i n g", "h e l p me", "they are hitting the api"
+    ].each { |text| refute match?(text), text }
+  end
+
   test "ordinary coding messages don't match" do
     [
       "How do I kill a process?", "My program dies on line 3", "Why does the loop shoot past the end?",

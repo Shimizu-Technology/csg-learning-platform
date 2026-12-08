@@ -18465,7 +18465,7 @@ export interface components {
             /** @description Whether cohorts on this course could use the helper now: a gate record for the running version set and complete protection. */
             readiness: {
                 ok: boolean;
-                reasons: ("no_gate_record" | "protected_block_missing_solution" | "final_project_not_no_ai_help")[];
+                reasons: ("no_gate_record" | "protected_block_missing_solution" | "final_project_not_no_ai_help" | "worrying_text_pending")[];
                 blocks: components["schemas"]["StudyHelperCourseBlockProblem"][];
             };
             /** @description The block marked as the course's final project in a published lesson, or null when none is marked. */

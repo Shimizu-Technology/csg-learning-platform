@@ -39483,7 +39483,8 @@
                   "enum": [
                     "no_gate_record",
                     "protected_block_missing_solution",
-                    "final_project_not_no_ai_help"
+                    "final_project_not_no_ai_help",
+                    "worrying_text_pending"
                   ]
                 }
               },
