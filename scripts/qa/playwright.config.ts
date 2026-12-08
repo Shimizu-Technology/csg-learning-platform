@@ -5,8 +5,8 @@ if (!existsSync(stateFile)) throw new Error('QA harness state is missing; run sc
 const state = JSON.parse(readFileSync(stateFile, 'utf8'))
 const schoolSwitcher = process.env.QA_SPEC === 'school-switcher.spec.ts'
 const gradingComposer = process.env.QA_SPEC === 'grading-composer.spec.ts'
-// p1.21 measures at 390×844 and 1280×800 in both engines.
-const hintConversations = process.env.QA_SPEC === 'study-helper-conversations.spec.ts'
+// p1.21 and p1.23 measure at 390×844 and 1280×800 in both engines.
+const hintConversations = ['study-helper-conversations.spec.ts', 'study-helper-ask-leon.spec.ts'].includes(process.env.QA_SPEC ?? '')
 const browsers = gradingComposer || ((schoolSwitcher || hintConversations) && process.env.QA_CHROMIUM_ONLY !== '1')
   ? ['chromium', 'webkit'] as const
   : ['chromium'] as const
