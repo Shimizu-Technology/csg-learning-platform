@@ -109,7 +109,7 @@ class StudyHelper::WhatsSentTest < ActiveSupport::TestCase
         assert_equal tag, open.pop, "#{token} closes the open tag"
       else
         open << tag
-        names = attributes.scan(/ ([a-z_]+)="/).flatten
+        names = attributes.scan(/ ([a-z_]+)="[^"<>]*"/).flatten
         assert_equal names.uniq, names, "#{token} repeats an attribute"
         found[tag] |= names
       end
