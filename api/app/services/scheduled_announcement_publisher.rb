@@ -12,7 +12,15 @@
 # Each publication records a fan-out intent. Small audiences are written in
 # the posting transaction; larger ones are written in bounded job transactions.
 # Push waits until fan-out settles and is deferred until all locks commit.
-# Announcements send no email.
+#
+# Cohort email ("Also email", CohortEmails::UpdateEmail). With the school's
+# cohort email on and a stored confirmation on the update, the post takes the
+# email locks first (school, setting, people, cohort, then the update) and
+# queues the confirmed email in the same transaction. The email depends only
+# on the confirmation; the in-app post keeps its own checks below. Provider
+# calls happen later, in the cohort email task, outside this transaction and
+# the tick's lock. Without a confirmation, or with the school's switch off,
+# posting runs exactly as before.
 #
 # The push outbox. Posting with push sets `push_requested_at` in the same
 # UPDATE that posts, so the intent is durable the moment the post is. The job
@@ -42,6 +50,10 @@ class ScheduledAnnouncementPublisher
 
   class PublishFailed < StandardError; end
   class BacklogRemaining < StandardError; end
+  # The update changed between the email locks and its row lock.
+  class EmailLocksStale < StandardError; end
+
+  EMAIL_ATTEMPTS = 3
 
   def self.due(now)
     scope = Announcement.available_to_delivery.scheduled.where(scheduled_for: ..now)
@@ -149,10 +161,34 @@ class ScheduledAnnouncementPublisher
     end
   end
 
+  # Posts without the email locks first. An update with a stored email
+  # confirmation in a school whose cohort email is on posts again with them.
   def publish(id, now)
+    email = false
+    attempts = 0
+    begin
+      post(id, now, email:)
+    rescue CohortEmails::UpdateEmail::Retry, EmailLocksStale
+      attempts += 1
+      raise if attempts >= EMAIL_ATTEMPTS
+
+      email = true
+      retry
+    end
+  end
+
+  def post(id, now, email:)
     Announcement.transaction do
+      update_email = email_locks!(id, now) if email
       announcement = Announcement.available_to_delivery.lock.find_by(id: id)
       next :gone unless announcement&.scheduled? && announcement.scheduled_for <= now
+
+      if update_email
+        raise EmailLocksStale unless update_email.covers?(announcement)
+      elsif CohortEmails::UpdateEmail.publication_candidate?(announcement.cohort_email_options) &&
+          CohortEmails::UpdateEmail.enabled_for?(email_context(announcement))
+        raise CohortEmails::UpdateEmail::Retry
+      end
 
       next :deferred if self.class.quiet?(announcement, now)
 
@@ -174,8 +210,13 @@ class ScheduledAnnouncementPublisher
       budget = SendBudget.consume(announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?), :announcements, now: now, charge_on: :commit)
       next refuse(announcement, "Not sent: sending is paused for this school.", "sending paused (#{budget.hold&.reason})") unless budget.allowed?
 
+      if update_email
+        update_email.lock_cohort_rows!(announcement.cohort) # L7, L8
+        update_email.prepare_publication!(announcement)
+      end
       # The push intent commits in the same UPDATE as the post (the outbox).
       announcement.update!(status: :published, push_requested_at: (Time.current if announcement.scheduled_send_push))
+      queue_update_email(update_email, announcement) if update_email
       NotificationDeliveryService.announcement_published(announcement, push: announcement.scheduled_send_push, async: false)
       :published
     end
@@ -191,6 +232,39 @@ class ScheduledAnnouncementPublisher
       title: reason, body: announcement.title, path: "/announcements?scope=manage&status=draft")
     @logger.warn("[ScheduledAnnouncementPublisher] announcement_id=#{announcement.id} unscheduled: #{log_reason}")
     :refused
+  end
+
+  # The email locks, before the update's own row lock (L1-L6). Returns nil
+  # when there's nothing to lock.
+  def email_locks!(id, now)
+    announcement = Announcement.available_to_delivery.find_by(id: id)
+    return unless announcement&.scheduled? && CohortEmails::UpdateEmail.publication_candidate?(announcement.cohort_email_options)
+
+    context = email_context(announcement)
+    return unless context
+
+    email = CohortEmails::UpdateEmail.new(context:, actor: nil, clock: -> { now })
+    cohort = context.cohorts.find_by(id: announcement.cohort_id) if announcement.cohort? && announcement.cohort_id
+    email.lock_prefix!(announcement, cohort_ids: [ announcement.cohort_id ], recipient_cohort: cohort)
+    email
+  end
+
+  # The school, for the email's own checks. The email never acts as the scheduler.
+  def email_context(announcement)
+    return unless SchoolContext.enabled? && announcement.school_id
+
+    slug = School.where(id: announcement.school_id, slug: SchoolContext.active_slugs).pick(:slug)
+    slug && SchoolContext.new(user_id: nil, school_id: announcement.school_id, school_slug: slug, membership_id: nil,
+      state: "active", role: nil)
+  end
+
+  # In a savepoint: an occasion with nobody to email is rolled back and the
+  # update posts in-app only.
+  def queue_update_email(email, announcement)
+    Announcement.transaction(requires_new: true) { email.commit!(announcement) }
+  rescue CohortEmails::ScheduleApprover::Conflict => error
+    email.abandon!(announcement, error.code)
+    @logger.warn("[ScheduledAnnouncementPublisher] announcement_id=#{announcement.id} email_not_queued=#{error.code}")
   end
 
   def scheduler_context(scheduler, slug)

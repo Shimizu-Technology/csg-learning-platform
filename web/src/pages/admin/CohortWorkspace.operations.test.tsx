@@ -16,6 +16,7 @@ vi.mock('../../lib/api', () => ({ api: {
   getCohortEmailAttention: vi.fn(async () => ({ data: { actionable: false, paused_at: null, items: [] }, error: null })),
   getCohortEmailTimeline: vi.fn(async () => ({ data: null, error: 'Timeline unavailable' })),
   getCohortEmailConfiguration: vi.fn(async () => ({ data: null, error: 'Configuration unavailable' })),
+  getCohortEmailOneOffs: vi.fn(async () => ({ data: null, error: 'Composer unavailable' })),
   resolveCohortEmailAttention: vi.fn(),
   getCohortHome: vi.fn(async () => ({ data: { home: { cohort: { id: 4, name: 'Cohort', workspace_id: 7 }, upcoming_events: [], recent_announcements: [], permissions: { can_manage_schedule: true, can_manage_learning_schedule: true } } } })),
   getCohortQuietWindow: async () => ({ data: { time_zone: 'America/Chicago', quiet_window: null } }),
@@ -313,7 +314,7 @@ it('refreshes history and the timeline after saving an outside resolution', asyn
     id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
     requires_duplicate_ack: false, can_reapprove: false, can_resolve_separately: true, can_record_replacement: false,
-    outcome_version: 'prior-outcome',
+    outcome_version: 'prior-outcome', update_email: null,
   }
   const history = vi.mocked(api.getCohortEmailHistory).mockClear()
   const timeline = vi.mocked(api.getCohortEmailTimeline).mockClear()

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { ArrowRight, MessageSquareText } from 'lucide-react'
 import { CohortEmailAttention } from '../../../components/admin/cohortEmails/CohortEmailAttention'
+import { CohortEmailOneOff } from '../../../components/admin/cohortEmails/CohortEmailOneOff'
 import { CohortEmailSendLog } from '../../../components/admin/cohortEmails/CohortEmailSendLog'
 import { CohortEmailTimeline } from '../../../components/admin/cohortEmails/CohortEmailTimeline'
 import { CohortEmailSetupPanel } from '../../../components/admin/cohortEmails/CohortEmailSetupPanel'
@@ -47,7 +48,7 @@ export function Communication({
 
   useEffect(() => {
     if (hash === '#email-attention' ? !showCohortEmailHistory :
-      !cohortEmailEnabled || (hash !== '#email-timeline' && hash !== '#cohort-email-setup')) return
+      !cohortEmailEnabled || (hash !== '#email-timeline' && hash !== '#cohort-email-setup' && hash !== '#cohort-email-one-off')) return
 
     const target = document.getElementById(hash.slice(1))
     target?.scrollIntoView?.()
@@ -120,6 +121,10 @@ export function Communication({
           <CohortEmailTimeline key={`timeline-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} refreshKey={timelineVersion}
             onApproved={() => setAttentionVersion((version) => version + 1)}
             onTemplateAdopted={() => setSetupVersion((version) => version + 1)} />
+          {canConfigureEmail && <CohortEmailOneOff key={`one-off-${cohort.id}`} cohortId={cohort.id} onChanged={() => {
+            setAttentionVersion((version) => version + 1)
+            setHistoryVersion((version) => version + 1)
+          }} />}
           <CohortEmailSetupPanel key={`setup-${cohort.id}`} cohortId={cohort.id} canEdit={canConfigureEmail} canManageSigners={canManageEmailSigners}
             refreshKey={setupVersion} onDraftSaved={() => setTimelineVersion((version) => version + 1)} />
         </div>

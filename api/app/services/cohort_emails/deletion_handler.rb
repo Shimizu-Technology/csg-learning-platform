@@ -11,7 +11,11 @@ module CohortEmails
   # are withdrawn, and unsent mail that relied on either returns to the same
   # "Signer needs reassignment" review as an unmapped role.
   #
-  # After the users row, it locks the affected cohorts, then dispatch controls,
+  # Confirmations stored on cohort Updates ("Also email") that the person gave
+  # or signs are withdrawn too, and their id leaves the stored options.
+  #
+  # After the users row, it locks the affected cohorts, then the Updates whose
+  # email options name the person (L6a), then dispatch controls,
   # role mappings, schedule revisions, occurrences, trigger events, deliveries
   # and attention items, each in ascending id order, and clears skip-date
   # attribution last. A person with no cohort email or skip-date rows costs one
@@ -21,6 +25,12 @@ module CohortEmails
     TERMINAL = %w[accepted skipped failed uncertain cancelled expired].freeze
     IN_FLIGHT = %w[authorized retryable_uncertain].freeze
     OPEN_OCCURRENCES = %w[planned active].freeze
+    # Sends a school admin confirmed: one-offs and manual sends, and Update email.
+    CONFIRMED_SOURCES = %w[manual announcement].freeze
+    # Updates whose "Also email" options name the person (the partial GIN index).
+    UPDATE_OPTIONS = "cohort_email_options <> '{}'::jsonb".freeze
+    UPDATE_ACTOR = "cohort_email_options @> CAST(:update_actor AS jsonb)".freeze
+    UPDATE_SIGNER = "cohort_email_options @> CAST(:update_signer AS jsonb)".freeze
     UNSENT = (ScheduleReconciler::PENDING_DELIVERIES + %w[authorized]).freeze
     REVIEW = "signer_needs_reassignment".freeze
     SCRUBBED_DELIVERY = {
@@ -53,12 +63,13 @@ module CohortEmails
 
     def complete!
       require_transaction!
-      cohort_ids, skip_dates = references
-      return if cohort_ids.empty? && !skip_dates
+      cohort_ids, uncohorted = references
+      return if cohort_ids.empty? && !uncohorted
 
       # No school keeps their authority, so every referenced cohort is checked.
       @lost_cohort_ids = cohort_ids
       lock_cohorts(cohort_ids) # L6
+      update_email_options # L6a
       clear(CohortEmailDispatchControl, :paused_by_id) # L7
       detach_roles # L8
       revisions # L9
@@ -71,16 +82,20 @@ module CohortEmails
 
     def revoke_authority!
       require_transaction!
-      named, approved = authority_references
-      return if named.empty? && approved.empty?
+      named, approved, uncohorted = authority_references
+      return if named.empty? && approved.empty? && uncohorted.empty?
 
       # Unchanged authority (for example a promotion) needs no locks or writes.
       @lost_cohort_ids = Cohort.where(id: named).reject { |cohort| SignerResolver.staff_for(cohort).exists?(id: @user_id) }.map(&:id)
       @approver = approver?(@school_id)
       approved = [] if @approver
-      return if @lost_cohort_ids.empty? && approved.empty?
+      # Updates without one cohort: a confirmation the person can no longer
+      # give, or (on revocation) any that names them.
+      @uncohorted = uncohorted.any? && (!@approver || @scrub)
+      return if @lost_cohort_ids.empty? && approved.empty? && !@uncohorted
 
       lock_cohorts(@lost_cohort_ids | approved) # L6
+      update_email_options # L6a
       detach_roles # L8
       revisions # L9
       occurrences # L10
@@ -97,7 +112,9 @@ module CohortEmails
     end
 
     # Every cohort with a row that names the person, read before any of them is
-    # locked. NULL marks skip dates they created, which have no cohort lock.
+    # locked. NULL marks rows with no cohort to lock: skip dates they created,
+    # and Updates whose stored email options name them but whose audience is
+    # no longer one cohort.
     def references
       sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { user_id: @user_id, **patterns } ])
         SELECT occurrence.cohort_id FROM cohort_email_recipient_deliveries delivery
@@ -112,6 +129,8 @@ module CohortEmails
         UNION SELECT cohort_id FROM cohort_email_occurrences
           WHERE created_by_id = :user_id OR message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
         UNION SELECT cohort_id FROM cohort_email_attention_items WHERE resolved_by_id = :user_id
+        UNION SELECT cohort_id FROM announcements
+          WHERE #{UPDATE_OPTIONS} AND (#{UPDATE_ACTOR} OR #{UPDATE_SIGNER})
         UNION SELECT NULL FROM learning_skip_dates WHERE created_by_id = :user_id
       SQL
       ids = ApplicationRecord.with_connection { |connection| connection.select_values(sql, "CohortEmailDeletion References") }
@@ -129,22 +148,36 @@ module CohortEmails
         UNION SELECT 'named', cohort_id FROM cohort_email_occurrences
           WHERE #{scope} AND message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
       SQL
-      binds = { user_id: @user_id, school_id: @school_id, cohort_id: @cohort_id, open: OPEN_OCCURRENCES, **patterns }
+      # Updates whose audience is no longer one cohort keep the person's id
+      # until it goes; a cohort-scoped change (an assignment) leaves them.
+      uncohorted = <<~SQL.squish unless @cohort_id
+        UNION SELECT 'uncohorted', NULL FROM announcements
+          WHERE school_id = :school_id AND cohort_id IS NULL AND #{UPDATE_OPTIONS} AND (#{UPDATE_ACTOR} OR #{UPDATE_SIGNER})
+      SQL
+      binds = { user_id: @user_id, school_id: @school_id, cohort_id: @cohort_id, open: OPEN_OCCURRENCES,
+        confirmed: CONFIRMED_SOURCES, **patterns }
       sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, binds ])
         SELECT 'named', cohort_id FROM cohort_email_role_assignments WHERE #{scope} AND staff_user_id = :user_id
         UNION SELECT 'approved', cohort_id FROM cohort_email_schedule_revisions
           WHERE #{scope} AND approved_by_id = :user_id AND superseded_at IS NULL
         UNION SELECT 'approved', cohort_id FROM cohort_email_occurrences
-          WHERE #{scope} AND created_by_id = :user_id AND source_kind = 'manual' AND state IN (:open)
+          WHERE #{scope} AND created_by_id = :user_id AND source_kind IN (:confirmed) AND state IN (:open)
+        UNION SELECT 'named', cohort_id FROM announcements
+          WHERE #{scope} AND cohort_id IS NOT NULL AND #{UPDATE_OPTIONS} AND #{UPDATE_SIGNER}
+        UNION SELECT 'approved', cohort_id FROM announcements
+          WHERE #{scope} AND cohort_id IS NOT NULL AND #{UPDATE_OPTIONS} AND #{UPDATE_ACTOR}
+        #{uncohorted}
         #{named}
       SQL
       rows = ApplicationRecord.with_connection { |connection| connection.select_rows(sql, "CohortEmailAuthority References") }
-      %w[named approved].map { |kind| rows.filter_map { |row_kind, id| id.to_i if row_kind == kind }.uniq.sort }
+      named_ids, approved_ids = %w[named approved].map { |kind| rows.filter_map { |row_kind, id| id.to_i if row_kind == kind }.uniq.sort }
+      [ named_ids, approved_ids, rows.filter_map { |row_kind, _| row_kind if row_kind == "uncohorted" }.uniq ]
     end
 
     def patterns
       signer = [ { staff_user_id: @user_id.to_i } ]
-      { signers: signer.to_json, entries: [ { signer_inputs: signer } ].to_json }
+      { signers: signer.to_json, entries: [ { signer_inputs: signer } ].to_json,
+        update_actor: { actor_id: @user_id.to_i }.to_json, update_signer: { signer_user_id: @user_id.to_i }.to_json }
     end
 
     def scoped(relation)
@@ -166,6 +199,38 @@ module CohortEmails
         @cohorts.values.map(&:school_id).uniq
       else
         @approver ? [] : [ @school_id ]
+      end
+    end
+
+    # "Also email" confirmations on Updates, whatever their audience now (one
+    # confirmed for a cohort can move to everyone while cohort email is off).
+    # On completion every one that names the person is withdrawn. On
+    # revocation, one they gave is withdrawn where they can no longer confirm,
+    # one they sign where they lost the role, and on an Update without one
+    # cohort, any that names them once their membership is revoked. Their id
+    # leaves the options either way. Email an Update already queued is handled
+    # with the other occurrences below.
+    def update_email_options
+      named = Announcement.where(UPDATE_OPTIONS)
+      binds = patterns.slice(:update_actor, :update_signer)
+      actor = named.where(UPDATE_ACTOR, binds)
+      signer = named.where(UPDATE_SIGNER, binds)
+      rows = if @completed
+        actor.or(signer)
+      else
+        lost = scoped(signer.where(cohort_id: @lost_cohort_ids))
+        lost = lost.or(scoped(actor.where.not(cohort_id: nil))) unless @approver
+        if @uncohorted
+          uncohorted = @scrub ? actor.or(signer) : actor
+          lost = lost.or(scoped(uncohorted.where(cohort_id: nil)))
+        end
+        lost
+      end
+      now = @now.utc.iso8601(6)
+      rows.order(:id).lock(LOCK).each do |announcement|
+        options = announcement.cohort_email_options.merge("consent" => false, "actor_id" => nil, "signer_user_id" => nil,
+          "cleared_reason" => "authority_lost", "cleared_at" => now)
+        announcement.update_columns(cohort_email_options: options)
       end
     end
 
@@ -234,7 +299,7 @@ module CohortEmails
       named = scoped(CohortEmailOccurrence.where(cohort_id: @lost_cohort_ids))
         .where("message_snapshot -> 'signer_inputs' @> CAST(? AS jsonb)", patterns[:signers])
       consented = scoped(CohortEmailOccurrence.where(schedule_revision_id: @withdrawn_ids))
-        .or(scoped(CohortEmailOccurrence.where(source_kind: "manual", created_by_id: @user_id, school_id: @withdrawn_school_ids)))
+        .or(scoped(CohortEmailOccurrence.where(source_kind: CONFIRMED_SOURCES, created_by_id: @user_id, school_id: @withdrawn_school_ids)))
       rows = named.or(consented)
       rows = rows.or(CohortEmailOccurrence.where(created_by_id: @user_id)) if @completed
       occurrences = rows.order(:id).lock(LOCK).to_a

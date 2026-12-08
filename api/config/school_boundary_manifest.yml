@@ -394,7 +394,17 @@ api/v1/announcements#create:
     - "POST /api/v1/announcements(.:format)"
   tests:
     - test/integration/school_communications_boundary_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+    - test/integration/cohort_email_update_email_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "create: current_school_context.cohorts.find_by(id: announcement.cohort_id)"
+      guard: "The Update's cohort for Also email, read from the selected school's cohorts after authorize_announcement_management! has already 404ed a cohort outside it."
 api/v1/announcements#destroy:
   observer: deny
   scope: school_scoped
@@ -455,7 +465,17 @@ api/v1/announcements#update:
     - "PUT /api/v1/announcements/:id(.:format)"
   tests:
     - test/integration/school_communications_boundary_test.rb
-  reviewed_lookups: *clerk_authentication_lookups
+    - test/integration/cohort_email_update_email_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "update: current_school_context.cohorts.find_by(id: permitted_cohort.presence || @announcement.cohort_id)"
+      guard: "The Update's cohort for Also email, read from the selected school's cohorts before the row lock. A cohort outside the school is nil, and the later in-lock check still returns 404."
 api/v1/attendance#learner:
   observer: deny
   scope: school_scoped
@@ -6071,6 +6091,66 @@ api/v1/cohort_email_schedules#confirm_manual:
   routes:
     - "POST /api/v1/cohorts/:cohort_id/email_schedule/manual_sends(.:format)"
   tests: ["test/integration/cohort_email_manual_certificate_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_one_offs#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Lists the admin's own signer choices, audience counts without learner identities, and this cohort's recent one-off emails."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_one_offs(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_one_offs#preview:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Renders the draft for a sample learner with the admin's own signer choice. Writes nothing."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_one_offs/preview(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_one_offs#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Rechecks activation, the admin's membership and signer choice and the previewed copy inside the cohort fence. A repeated request id reuses its occasion."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_one_offs(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_one_offs#reconfirm:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Finds the one-off email within the selected cohort and school, and rechecks activation and the admin's own signer choice inside the cohort fence."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_one_offs/:id/confirm(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_update_emails#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Lists the admin's own signer choices for emailing a cohort Update, the learner count without identities and the send window. Writes nothing."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/update_email(.:format)"
+  tests: ["test/integration/cohort_email_update_email_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_update_emails#preview:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Renders the Update's email for a sample learner with the admin's own signer choice and returns the digest the Update's save must carry. Writes nothing."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/update_email/preview(.:format)"
+  tests: ["test/integration/cohort_email_update_email_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
 
 api/v1/cohort_email_schedules#pause:

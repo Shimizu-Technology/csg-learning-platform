@@ -1149,12 +1149,12 @@ export const api = {
     })()}`),
   getAnnouncement: (id: number) =>
     fetchApi<AnnouncementResponse>(`/api/v1/announcements/${id}`),
-  createAnnouncement: (data: { title: string; body: string; audience: string; cohort_id?: number | null; status?: string; pinned?: boolean; send_push?: boolean; client_request_id?: string; scheduled_for?: string | null }) =>
+  createAnnouncement: (data: { title: string; body: string; audience: string; cohort_id?: number | null; status?: string; pinned?: boolean; send_push?: boolean; client_request_id?: string; scheduled_for?: string | null; cohort_email?: components['schemas']['CohortUpdateEmailRequest'] }) =>
     fetchApi<AnnouncementResponse>('/api/v1/announcements', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  updateAnnouncement: (id: number, data: { title?: string; body?: string; audience?: string; cohort_id?: number | null; status?: string; pinned?: boolean; send_push?: boolean; scheduled_for?: string | null }) =>
+  updateAnnouncement: (id: number, data: { title?: string; body?: string; audience?: string; cohort_id?: number | null; status?: string; pinned?: boolean; send_push?: boolean; scheduled_for?: string | null; cohort_email?: components['schemas']['CohortUpdateEmailRequest'] }) =>
     fetchApi<AnnouncementResponse>(`/api/v1/announcements/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -1460,6 +1460,30 @@ export const api = {
   confirmCohortEmailManualSend: (cohortId: number, data: components['schemas']['CohortEmailManualSendRequest']) =>
     fetchApi<components['schemas']['CohortEmailManualSendResult']>(`/api/v1/cohorts/${cohortId}/email_schedule/manual_sends`, {
       method: 'POST', body: JSON.stringify(data),
+    }),
+  getCohortEmailOneOffs: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailOneOffOptions']>(`/api/v1/cohorts/${cohortId}/email_one_offs`, {
+      cache: 'no-store', signal,
+    }),
+  previewCohortEmailOneOff: (cohortId: number, data: components['schemas']['CohortEmailOneOffDraft'], signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailOneOffPreview']>(`/api/v1/cohorts/${cohortId}/email_one_offs/preview`, {
+      method: 'POST', body: JSON.stringify(data), signal,
+    }),
+  confirmCohortEmailOneOff: (cohortId: number, data: components['schemas']['CohortEmailOneOffConfirmRequest']) =>
+    fetchApi<components['schemas']['CohortEmailOneOffResult']>(`/api/v1/cohorts/${cohortId}/email_one_offs`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  reconfirmCohortEmailOneOff: (cohortId: number, id: number, data: components['schemas']['CohortEmailOneOffReconfirmRequest']) =>
+    fetchApi<components['schemas']['CohortEmailOneOffResult']>(`/api/v1/cohorts/${cohortId}/email_one_offs/${id}/confirm`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  getCohortUpdateEmail: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortUpdateEmailOptions']>(`/api/v1/cohorts/${cohortId}/update_email`, {
+      cache: 'no-store', signal,
+    }),
+  previewCohortUpdateEmail: (cohortId: number, data: components['schemas']['CohortUpdateEmailDraft'], signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortUpdateEmailPreview']>(`/api/v1/cohorts/${cohortId}/update_email/preview`, {
+      method: 'POST', body: JSON.stringify(data), signal,
     }),
 
   getCohortEmailRoleAssignments: (cohortId: number, signal?: AbortSignal) =>

@@ -20,8 +20,20 @@ module CohortEmails
         can_resolve_separately: actionable && item.resolved_at.nil? &&
           (delivery ? delivery.state != "authorized" : item.occurrence_id.present?),
         can_record_replacement: actionable && item.resolved_at.nil? && delivery&.state.in?(REPLACEABLE_STATES),
-        outcome_version: outcome_version(delivery)
+        outcome_version: outcome_version(delivery),
+        update_email: update_email(item.occurrence)
       }
+    end
+
+    # An Update's email is confirmed again from the Update, not the schedule.
+    # School-signed email lost only its confirming admin.
+    def self.update_email(occurrence)
+      return unless occurrence&.source_kind == UpdateEmail::SOURCE_KIND
+
+      id = occurrence.occurrence_key.to_s.delete_prefix("#{UpdateEmail::SOURCE_KIND}:")
+      return unless id.match?(/\A\d+\z/)
+
+      { update_id: id.to_i, school_signed: occurrence.message_snapshot&.dig("rules", "signer_role_key") == SignerResolver::SCHOOL_ROLE }
     end
 
     def self.outcome_version(delivery)
