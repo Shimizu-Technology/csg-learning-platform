@@ -3658,6 +3658,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             }
           />
           <Text
+            maxFontSizeMultiplier={1.8}
             style={
               {
                 "color": "#0f172a",
@@ -3696,6 +3697,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             }
           >
             <Text
+              maxFontSizeMultiplier={2}
               style={
                 {
                   "color": "#15803d",

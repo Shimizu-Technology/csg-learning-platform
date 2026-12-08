@@ -4,6 +4,9 @@ import { Dimensions, Keyboard, Platform, TextInput, type FocusEvent, type HostIn
 /** Room kept between the focused input's lower edge and the keyboard. */
 export const INPUT_KEYBOARD_GAP = 12;
 
+/** How long an animated scroll to a focused input takes, a little over UIKit's. */
+const FOCUS_SCROLL_MS = 350;
+
 /** The scroll view each hook's onFocus keeps inputs in, so tests can prove an input serves the scroll view it sits in. */
 export const keepInputScrollViews = new WeakMap<object, RefObject<ScrollView | null>>();
 
@@ -74,6 +77,12 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
   const inputHeight = useRef<number | null>(null);
   const frames = useRef(new Set<number>());
   const mounted = useRef(true);
+  // When the last animated scroll to a focused input ends. iOS can report the keyboard shown twice in a row (once more
+  // as the Passwords bar appears): a second reveal measured before the first scroll moved would scroll the same amount
+  // again, so it waits for that scroll to end and measures afresh.
+  const settling = useRef(0);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const revealAgain = useRef(() => {});
 
   // On focus, animated, and never past the input's top: a box taller than the room above the keyboard keeps its first
   // line (and an empty box's caret) in view. As the text grows, instant, so quick typing never measures mid-scroll:
@@ -98,6 +107,15 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
         const scroll = scrollView();
         const shift = !growing ? Math.min(overlap, y - scrollTop - INPUT_KEYBOARD_GAP) : typingAtEnd.current ? overlap : Math.min(overlap, grown);
         if (!scroll || shift <= 0) return;
+        if (!growing) {
+          const wait = settling.current - Date.now();
+          if (wait > 0) {
+            const timer = setTimeout(() => { timers.current.delete(timer); revealAgain.current(); }, wait);
+            timers.current.add(timer);
+            return;
+          }
+          settling.current = Date.now() + FOCUS_SCROLL_MS;
+        }
         offset.current += shift;
         scroll.scrollTo({ y: offset.current, animated: !growing });
       });
@@ -118,12 +136,16 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
   useEffect(() => {
     mounted.current = true;
     const pending = frames.current;
+    const waiting = timers.current;
+    revealAgain.current = () => nextFrame(false);
     const subscription = Keyboard.addListener('keyboardDidShow', () => nextFrame(false));
     return () => {
       mounted.current = false;
       subscription.remove();
       pending.forEach(cancelAnimationFrame);
       pending.clear();
+      waiting.forEach(clearTimeout);
+      waiting.clear();
     };
   }, [nextFrame]);
 

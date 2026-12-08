@@ -131,7 +131,7 @@ it('keeps the email, password and verification code inputs above the keyboard, w
   try {
     const screen = render(<SignIn />);
     // At the largest text on an SE, the hero and card copy pushed every field far below the keyboard's top.
-    for (const text of ['Class stays close.', /^Questions, updates/, 'Welcome back']) expect(screen.getByText(text).props.maxFontSizeMultiplier).toBeDefined();
+    for (const text of ['Hafa Class', 'Private cohort access', 'Class stays close.', /^Questions, updates/, 'Welcome back']) expect(screen.getByText(text).props.maxFontSizeMultiplier).toBeDefined();
     fireEvent.press(screen.getByText('Use email and password'));
     const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Email address'));
     expect(expectKeptAboveKeyboard(screen.getByLabelText('Password'))).toBe(scroll);

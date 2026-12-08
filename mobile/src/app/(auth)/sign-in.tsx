@@ -306,11 +306,11 @@ export default function SignIn() {
         >
           <View style={styles.brandRow}>
             <Image source={require('../../../assets/brand/hafa-class/icon.png')} style={styles.mark} accessible={false} />
-            <Text style={styles.brandName}>{platformBrand.productName}</Text>
+            <Text maxFontSizeMultiplier={fontScaleLimits.title} style={styles.brandName}>{platformBrand.productName}</Text>
           </View>
 
           <View style={styles.hero}>
-            <View style={styles.accessPill}><ShieldCheck color={c.status.success.fg} size={14} /><Text style={styles.accessPillText}>Private cohort access</Text></View>
+            <View style={styles.accessPill}><ShieldCheck color={c.status.success.fg} size={14} /><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.accessPillText}>Private cohort access</Text></View>
             <Text maxFontSizeMultiplier={fontScaleLimits.display} style={styles.heroTitle}>Class stays close.</Text>
             <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.heroCopy}>Questions, updates, and the people helping you move forward—all in one place.</Text>
           </View>

@@ -355,3 +355,24 @@ it('keeps a late measure of the input that lost focus from replacing the focused
   grow(hook);
   expect(scrollTo).toHaveBeenLastCalledWith({ y: 150 - scrollTop.y - INPUT_KEYBOARD_GAP + 20, animated: false });
 });
+
+it('scrolls once when iOS reports the keyboard shown twice before the first scroll moves the input', () => {
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  focused = fakeInput;
+  metrics = undefined;
+  act(() => { hook.result.current.inputProps.onFocus(); jest.runOnlyPendingTimers(); });
+  metrics = { screenX: 0, screenY: keyboardTop, width: 440, height: 347 };
+  // Both measure the input where it was: the second would scroll the same amount again, past where it needs to be.
+  act(() => { didShow?.(); didShow?.(); jest.advanceTimersByTime(16); });
+  const once = 500 + 140 + INPUT_KEYBOARD_GAP - keyboardTop;
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: once, animated: true });
+  // Once the scroll ends, the second measures afresh: the input already clears the keyboard.
+  frame.y -= once;
+  act(() => { jest.advanceTimersByTime(400); });
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  // A keyboard that grows after that is still followed.
+  metrics = { screenX: 0, screenY: keyboardTop - 40, width: 440, height: 387 };
+  act(() => { didShow?.(); jest.advanceTimersByTime(16); });
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: once + 40, animated: true });
+});
