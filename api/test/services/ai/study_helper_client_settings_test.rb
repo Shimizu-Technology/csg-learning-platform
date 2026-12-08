@@ -21,7 +21,7 @@ class Ai::StudyHelperClientSettingsTest < ActiveSupport::TestCase
     end
     @client = Ai::AnthropicClient.new(api_key: "test-prod-key")
     @rules = "Helper rules: ask what they tried, give one hint at a time. " * 10
-    @call_one_messages = [ { role: "user", content: "word " * 4_400 } ]
+    @call_one_messages = [ { role: "user", content: "word " * 11_000 } ]
     @corrective = "Corrective instructions: the last reply showed code; reply again in words only. "
   end
 
@@ -39,7 +39,7 @@ class Ai::StudyHelperClientSettingsTest < ActiveSupport::TestCase
 
   test "study_helper input bound counts the complete request, corrective instructions included, before any call" do
     limits = Ai::Features.token_limits_for("study_helper")
-    assert_equal({ max_input_tokens: 10_000, max_output_tokens: 700 }, limits)
+    assert_equal({ max_input_tokens: 25_000, max_output_tokens: 700 }, limits)
 
     call_one = helper_preflight(system: @rules)
     assert call_one.ok?
@@ -62,7 +62,7 @@ class Ai::StudyHelperClientSettingsTest < ActiveSupport::TestCase
     assert_operator call_two.estimated_input_tokens, :>, call_one.estimated_input_tokens
     assert_operator call_two.estimated_input_tokens, :<=, limits[:max_input_tokens]
 
-    oversized_corrective = "#{@rules}\n\n#{@corrective * 60}"
+    oversized_corrective = "#{@rules}\n\n#{@corrective * 120}"
     over = helper_preflight(system: oversized_corrective)
     assert over.error?
     assert_equal :input_bound_exceeded, over.error_code
@@ -77,7 +77,7 @@ class Ai::StudyHelperClientSettingsTest < ActiveSupport::TestCase
 
     over_input = @client.create_message(
       feature_key: "study_helper",
-      system: "#{@rules}\n\n#{@corrective * 60}",
+      system: "#{@rules}\n\n#{@corrective * 120}",
       messages: @call_one_messages,
       prompt_version: "helper_v1",
       teaching_guide_version: HELPER_GUIDE_VERSION

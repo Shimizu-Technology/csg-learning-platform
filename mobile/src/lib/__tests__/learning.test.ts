@@ -30,6 +30,9 @@ describe('learning helpers', () => {
     expect(submissionTypeFor({ ...block(1, 'not_started'), block_type: 'exercise' })).toBe('text_submission');
     expect(safeExternalUrl('https://codeschoolofguam.com/')).toBe('https://codeschoolofguam.com/');
     expect(safeExternalUrl('javascript:alert(1)')).toBeNull();
+    expect(safeExternalUrl('https://Code.Shimizu-Technology.Com/?helper=1#project=x&helper=1')).toBe('https://code.shimizu-technology.com/#project=x');
+    expect(safeExternalUrl('https://code.shimizu-technology.com/#project=x&helper=1', { keepHelper: true })).toBe('https://code.shimizu-technology.com/#project=x&helper=1');
+    expect(safeExternalUrl('https://docs.python.org/3/?q=helpers')).toBe('https://docs.python.org/3/?q=helpers');
   });
 
   it('uses only the latest attempt to determine pass, redo, and edit state', () => {

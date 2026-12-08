@@ -2,12 +2,21 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ReplyText, StudyHelperPanel, clampEdit, clampToLimit, type HelpPlacement } from './StudyHelperPanel'
+import { PASTE_MAX, ReplyText, StudyHelperPanel, TURN_POLL_MS, TURN_RECOVERY_MS, TURN_SETTLE_MS, clampEdit, clampToLimit, redactionNote, type HelpPlacement } from './StudyHelperPanel'
 
-const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn(), getThread: vi.fn() }))
 vi.mock('../../lib/api', () => ({
-  api: { getStudyHelperPanel: mocks.getPanel, acceptStudyHelperDisclosure: mocks.accept, sendStudyHelperMessage: mocks.send },
+  api: {
+    getStudyHelperPanel: mocks.getPanel, acceptStudyHelperDisclosure: mocks.accept, sendStudyHelperMessage: mocks.send, getStudyHelperTurn: mocks.getTurn,
+    getStudyHelperThread: mocks.getThread,
+  },
 }))
+const analytics = vi.hoisted(() => ({ capture: vi.fn() }))
+vi.mock('../../lib/analytics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/analytics')>()),
+  captureProductEvent: analytics.capture,
+}))
+vi.mock('../../lib/clipboard', () => ({ copyText: vi.fn().mockResolvedValue(true) }))
 
 const disclosure = { version: '2026-12-07', text: 'This is an AI helper. Each time you send a message, Hafa Class sends Anthropic: your message.', reminder: 'AI helper: hints, not answers.', acknowledged: false }
 const student = { id: 1, role: 'student' as const, kind: 'student', created_at: '2026-12-07T01:00:00Z', body: 'Why is total None?', expired: false }
@@ -19,7 +28,9 @@ const onUnavailable = vi.fn()
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset())
+  analytics.capture.mockReset()
   onUnavailable.mockReset()
+  sessionStorage.clear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -28,15 +39,20 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  vi.useRealTimers()
 })
 
+const completed = (id: string, messages = [student, reply]) => ({ data: { turn: { client_request_id: id, status: 'completed' }, screen_found: [], thread: { id: 5, messages } }, error: null, status: 200 })
+const running = (id: string, deadlineMs = 60_000) => ({ data: { turn: { client_request_id: id, status: 'in_progress', deadline_ms: deadlineMs }, screen_found: [], thread: null }, error: null, status: 200 })
+const notFound = { data: null, error: "That message wasn't received. Send it again.", errorCode: 'turn_not_found', status: 404 }
+const dropped = { data: null, error: 'Network error', errorKind: 'network' }
+
 async function renderPanel(panel: object, helpAt: HelpPlacement = 'top') {
-  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, ...panel }, error: null, status: 200 })
+  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [], ...panel }, error: null, status: 200 })
   await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt={helpAt} onUnavailable={onUnavailable} />))
 }
 
-async function type(text: string) {
-  const box = host.querySelector('textarea')!
+async function type(text: string, box: HTMLTextAreaElement = host.querySelector('textarea')!) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
   await act(async () => {
     setter.call(box, text)
@@ -105,7 +121,7 @@ it('keeps acceptance off until the recovery read lands, so a late read can never
   await act(async () => button().click())
   expect(mocks.accept).toHaveBeenCalledTimes(1)
 
-  await act(async () => recovered({ data: { available: true, disclosure, message_max: 1500, thread: null }, error: null, status: 200 }))
+  await act(async () => recovered({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 }))
   expect(button().disabled).toBe(false)
   mocks.accept.mockResolvedValueOnce({ data: { disclosure: { ...disclosure, acknowledged: true } }, error: null })
   await act(async () => button().click())
@@ -126,7 +142,7 @@ it('drops a panel read that finishes after a newer send, so it can not clear the
   await submit()
   expect(host.querySelectorAll('li')).toHaveLength(2)
 
-  await act(async () => lateRead({ data: { available: true, disclosure, message_max: 1500, thread: null }, error: null, status: 200 }))
+  await act(async () => lateRead({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 }))
   expect(host.querySelectorAll('li')).toHaveLength(2)
   expect(host.querySelector('[data-study-helper-disclosure]')).toBeNull()
 })
@@ -230,6 +246,8 @@ it('names what the screen found without sending, and keeps the message to edit',
 
 it('a provider failure or timeout stays in the panel with the support option', async () => {
   await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  // The timed-out send's turn reads back as interrupted: it ended without a reply.
+  mocks.getTurn.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'interrupted' }, screen_found: [], thread: null }, error: null, status: 200 })
   for (const result of [
     { data: { turn: { client_request_id: 'x', status: 'provider_failed' }, screen_found: [], thread: null }, error: null, status: 200 },
     { data: null, error: 'Request timed out. Check your connection and try again.', errorKind: 'timeout' },
@@ -266,4 +284,435 @@ it('renders a reply as plain text: only code spans and fenced blocks are read', 
   expect(host.querySelector('p')?.textContent).toBe('Try <b>this</b> &amp; **that** [link](https://x.test) with x = 1.')
   expect(host.querySelector('p code')?.textContent).toBe('x = 1')
   expect(host.querySelector('pre code')?.textContent).toBe('<script>alert(1)</script>')
+})
+
+it('passes a fence label to the code view only when it names a course language, so Copy never reports reply text', async () => {
+  await act(async () => root.render(<ReplyText text={'```python secret words\nprint(1)\n```\n```12345\nprint(2)\n```\n```secret python\nprint(3)\n```\n```Python\nprint(4)\n```'} />))
+  const blocks = [...host.querySelectorAll('.code-block')]
+  expect(blocks.map((block) => block.getAttribute('data-language'))).toEqual([null, null, null, 'python'])
+  for (const button of host.querySelectorAll<HTMLButtonElement>('.code-block button')) await act(async () => button.click())
+
+  expect(analytics.capture.mock.calls.map(([event, properties]) => [event, properties.language])).toEqual([
+    ['code_block_copied', 'other'], ['code_block_copied', 'other'], ['code_block_copied', 'other'], ['code_block_copied', 'python'],
+  ])
+  expect(JSON.stringify(analytics.capture.mock.calls)).not.toMatch(/secret|12345/)
+})
+
+it('keeps the selection listener after a failed read removes the box and Try again brings it back', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  // The send finds the notice unaccepted; the panel read that follows fails.
+  mocks.send.mockResolvedValueOnce({ data: null, error: 'Read the notice', errorCode: 'disclosure_required', status: 409 })
+  mocks.getPanel.mockResolvedValueOnce({ data: null, error: 'Network error', status: 0 })
+  await type('Why?')
+  await submit()
+  expect(host.querySelector('textarea')).toBeNull()
+
+  mocks.getPanel.mockResolvedValueOnce({ data: { available: true, disclosure: { ...disclosure, acknowledged: true }, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 })
+  await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click())
+  const box = host.querySelector('textarea')!
+  const original = `h${'e'.repeat(1498)}`
+  await type(original)
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => {
+    box.setSelectionRange(0, 0)
+    box.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }))
+    setter.call(box, `hX${original}`)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(box.value).toBe(`hh${'e'.repeat(1498)}`)
+})
+
+it('keeps the cursor where the learner typed when the draft is already at the limit', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  const box = host.querySelector('textarea')!
+  const full = 'e'.repeat(1500)
+  await type(full)
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => {
+    box.setSelectionRange(5, 5)
+    box.dispatchEvent(new Event('beforeinput', { bubbles: true, cancelable: true }))
+    setter.call(box, `${full.slice(0, 5)}X${full.slice(5)}`)
+    box.setSelectionRange(6, 6)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(box.value).toBe(full)
+  expect([box.selectionStart, box.selectionEnd]).toEqual([5, 5])
+})
+
+it('sends once for a double click', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  mocks.send.mockImplementation((request) => Promise.resolve(completed(request.client_request_id)))
+  await type('Why is total None?')
+  await act(async () => {
+    const form = host.querySelector('form')!
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  expect(mocks.send).toHaveBeenCalledTimes(1)
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+})
+
+it('when a send loses its answer, shows Thinking… until the turn ends, then the reply once', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  mocks.send.mockResolvedValueOnce(dropped)
+  mocks.getTurn.mockImplementationOnce((id) => Promise.resolve(running(id))).mockImplementationOnce((id) => Promise.resolve(completed(id)))
+  await type('Why is total None?')
+  await submit()
+  const id = mocks.send.mock.calls[0][0].client_request_id
+  expect(mocks.getTurn).toHaveBeenCalledExactlyOnceWith(id, expect.any(AbortSignal))
+  expect(host.textContent).toContain('Thinking…')
+  expect(host.querySelector('textarea')!.disabled).toBe(true)
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(TURN_POLL_MS) })
+  expect(mocks.getTurn).toHaveBeenCalledTimes(2)
+  expect(host.textContent).not.toContain('Thinking…')
+  expect([...host.querySelectorAll('li')].map((item) => item.textContent)).toEqual([`You:${student.body}`, expect.stringContaining('Hint helper:')])
+  expect(mocks.send).toHaveBeenCalledTimes(1)
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('sends a lost request once more under the same id when the server never received it', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  mocks.send.mockResolvedValueOnce(dropped).mockImplementationOnce((request) => Promise.resolve(completed(request.client_request_id)))
+  mocks.getTurn.mockResolvedValueOnce(notFound)
+  await type('Why is total None?')
+  await submit()
+
+  expect(mocks.send).toHaveBeenCalledTimes(2)
+  expect(mocks.send.mock.calls[1][0]).toEqual(mocks.send.mock.calls[0][0])
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+})
+
+it('after a reload mid-turn, shows Thinking… and then the saved reply once', async () => {
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'turn-before-reload', at: Date.now() }))
+  mocks.getTurn.mockResolvedValueOnce(running('turn-before-reload'))
+  vi.useFakeTimers()
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(mocks.getTurn).toHaveBeenCalledWith('turn-before-reload', expect.any(AbortSignal))
+  expect(host.textContent).toContain('Thinking…')
+
+  mocks.getTurn.mockResolvedValueOnce(completed('turn-before-reload'))
+  await act(async () => { await vi.advanceTimersByTimeAsync(TURN_POLL_MS) })
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+  expect(mocks.send).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem('csg-study-helper-turn:3:7')).toBeNull()
+})
+
+it('after a reload, a reply the panel already shows is not shown twice', async () => {
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'turn-before-reload', at: Date.now() }))
+  mocks.getTurn.mockResolvedValueOnce(completed('turn-before-reload'))
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })
+  expect(mocks.getTurn).toHaveBeenCalledTimes(1)
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+})
+
+it('after a reload, keeps reading a turn the server has not admitted yet, without resending, and shows its reply', async () => {
+  vi.useFakeTimers()
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'still-queued', at: Date.now() }))
+  // The original send is still waiting to be admitted: the first reads find nothing.
+  mocks.getTurn.mockResolvedValueOnce(notFound).mockResolvedValueOnce(running('still-queued')).mockResolvedValueOnce(completed('still-queued'))
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(host.textContent).toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(2 * TURN_POLL_MS) })
+  expect(mocks.getTurn).toHaveBeenCalledTimes(3)
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+  expect(mocks.send).not.toHaveBeenCalled()
+})
+
+it('after a reload, a turn that never appears ends with the failure notice when the window closes, and an old one is not read', async () => {
+  vi.useFakeTimers()
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'never-arrived', at: Date.now() }))
+  mocks.getTurn.mockResolvedValue(notFound)
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(TURN_RECOVERY_MS - 100) })
+  expect(host.textContent).toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The hint helper couldn't answer just now.")
+  expect(mocks.send).not.toHaveBeenCalled()
+  expect(sessionStorage.getItem('csg-study-helper-turn:3:7')).toBeNull()
+
+  const reads = mocks.getTurn.mock.calls.length
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'long-ago', at: Date.now() - 96_000 }))
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  expect(mocks.getTurn).toHaveBeenCalledTimes(reads)
+})
+
+it('cancels a read still out when the recovery window closes and shows the failure notice', async () => {
+  vi.useFakeTimers()
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'slow-read', at: Date.now() - (TURN_RECOVERY_MS - 1_000) }))
+  let signal: AbortSignal | undefined
+  // The read never answers on its own, as a hung connection with retries would.
+  mocks.getTurn.mockImplementation((_id: string, given: AbortSignal) => {
+    signal = given
+    return new Promise(() => {})
+  })
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(999) })
+  expect(host.textContent).toContain('Thinking…')
+  expect(signal?.aborted).toBe(false)
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  expect(signal?.aborted).toBe(true)
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The hint helper couldn't answer just now.")
+  expect(host.querySelector('textarea')!.disabled).toBe(false)
+})
+
+it('cancels a resend still out when the recovery window closes', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  let signal: AbortSignal | undefined
+  mocks.send.mockResolvedValueOnce(dropped).mockImplementationOnce((_request: object, given: AbortSignal) => {
+    signal = given
+    return new Promise(() => {})
+  })
+  mocks.getTurn.mockResolvedValueOnce(notFound)
+  await type('Why is total None?')
+  await submit()
+  expect(mocks.send).toHaveBeenCalledTimes(2)
+  expect(host.textContent).toContain('Thinking…')
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(TURN_RECOVERY_MS) })
+  expect(signal?.aborted).toBe(true)
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The hint helper couldn't answer just now.")
+  expect(mocks.send).toHaveBeenCalledTimes(2)
+})
+
+it("keeps reading a lost answer back until the turn's server deadline, past the fallback window from the send", async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  const sentAt = Date.now()
+  // Admitted at the send with a 125-second deadline; the reply saves at 105 seconds.
+  mocks.send.mockResolvedValueOnce(dropped)
+  mocks.getTurn.mockImplementation((id: string) => Promise.resolve(Date.now() - sentAt >= 105_000 ? completed(id) : running(id, 125_000 - (Date.now() - sentAt))))
+  await type('Why is total None?')
+  await submit()
+  expect(JSON.parse(sessionStorage.getItem('csg-study-helper-turn:3:7')!).until).toBe(sentAt + 125_000 + TURN_SETTLE_MS)
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(TURN_RECOVERY_MS + 1_000) })
+  expect(host.textContent).toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('after a reload, reads a turn until the server deadline it was given, and stops once that has passed', async () => {
+  vi.useFakeTimers()
+  const until = Date.now() + 20_000
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'slow-turn', at: Date.now() - TURN_RECOVERY_MS, until }))
+  mocks.getTurn.mockResolvedValue(dropped)
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  expect(mocks.getTurn).toHaveBeenCalledWith('slow-turn', expect.any(AbortSignal))
+  expect(host.textContent).toContain('Thinking…')
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+  expect(host.textContent).not.toContain('Thinking…')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The hint helper couldn't answer just now.")
+  expect(sessionStorage.getItem('csg-study-helper-turn:3:7')).toBeNull()
+})
+
+it('keeps reading a turn still missing after its resend, and shows its reply once it is admitted', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  // The send and its resend both lose their answers while admission waits.
+  mocks.send.mockResolvedValue(dropped)
+  mocks.getTurn.mockResolvedValueOnce(notFound).mockResolvedValueOnce(notFound).mockResolvedValueOnce(notFound)
+    .mockImplementationOnce((id: string) => Promise.resolve(running(id))).mockImplementationOnce((id: string) => Promise.resolve(completed(id)))
+  await type('Why is total None?')
+  await submit()
+  expect(mocks.send).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(4 * TURN_POLL_MS) })
+  expect(mocks.getTurn).toHaveBeenCalledTimes(5)
+  expect(mocks.send).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(host.querySelectorAll('li')).toHaveLength(2)
+})
+
+it('a readback that brings back an earlier question takes it out of the list and lists the conversation it replaces', async () => {
+  const newer = { id: 9, messages: [{ ...student, id: 11, body: 'A newer question' }, { ...reply, id: 12 }] }
+  const older = { id: 5, started_at: '2026-12-07T01:00:00Z', last_message_at: '2026-12-07T01:00:01Z', message_count: 2 }
+  sessionStorage.setItem('csg-study-helper-turn:3:7', JSON.stringify({ id: 'older-turn', at: Date.now() }))
+  mocks.getTurn.mockResolvedValueOnce(completed('older-turn'))
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: newer, earlier_threads: [older] })
+
+  expect([...host.querySelectorAll('li')].map((item) => item.textContent)[0]).toBe(`You:${student.body}`)
+  await act(async () => [...host.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Earlier questions'))!.click())
+  const listed = host.querySelector('ul[aria-label="Earlier questions"]')!
+  expect(host.textContent).toContain('Earlier questions (1)')
+  expect(listed.querySelectorAll(':scope > li')).toHaveLength(1)
+  mocks.getThread.mockResolvedValueOnce({ data: { thread: newer }, error: null, status: 200 })
+  await act(async () => listed.querySelector('button')!.click())
+  expect(mocks.getThread).toHaveBeenCalledWith(9)
+})
+
+it('a reply whose fence label names an inherited Object property renders as plain code', async () => {
+  const labels = ['__proto__', 'constructor', 'toString', 'hasOwnProperty']
+  await act(async () => root.render(<ReplyText text={labels.map((label) => `\`\`\`${label}\nprint(1)\n\`\`\``).join('\n')} />))
+  const blocks = [...host.querySelectorAll('.code-block')]
+  expect(blocks).toHaveLength(4)
+  expect(blocks.map((block) => block.getAttribute('data-language'))).toEqual([null, null, null, null])
+  expect(blocks.map((block) => block.querySelector('pre code')?.textContent)).toEqual(['print(1)', 'print(1)', 'print(1)', 'print(1)'])
+})
+
+const pasteBox = () => host.querySelector<HTMLTextAreaElement>('#hint-helper-code-7')
+const buttonNamed = (name: string) => [...host.querySelectorAll('button')].find((button) => button.textContent === name)
+
+it('has a paste field for code or an error, sent with the message as the student\'s code and kept to change and send again', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  expect(pasteBox()).toBeNull()
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  expect(pasteBox()).not.toBeNull()
+  expect(host.querySelector('label[for="hint-helper-code-7"]')?.textContent).toBe('Your code or error')
+  expect(buttonNamed('Add code or an error')).toBeUndefined()
+
+  const code = 'total = 0\nfor item in items:\n    total + item\nprint(total)'
+  mocks.send.mockImplementation(async (request: { client_request_id: string }) => completed(request.client_request_id))
+  await type('Why does it print 0?')
+  await type(code, pasteBox()!)
+  expect(host.textContent).toContain(`${code.length}/8,000`)
+  await submit()
+
+  expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({
+    message: 'Why does it print 0?',
+    code: { source: 'paste', files: [{ path: 'pasted', content: code }], run: null },
+  }))
+  expect(host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!.value).toBe('')
+  expect(pasteBox()!.value).toBe(code)
+})
+
+it('sends no code when the paste field is blank, and Remove clears and closes it', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  mocks.send.mockImplementation(async (request: { client_request_id: string }) => completed(request.client_request_id))
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  await type('   \n', pasteBox()!)
+  await type('Where do I start?')
+  await submit()
+  expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('code')
+
+  await type('print(total)', pasteBox()!)
+  await act(async () => buttonNamed('Remove')!.click())
+  expect(pasteBox()).toBeNull()
+  await type('And now?')
+  await submit()
+  expect(mocks.send.mock.calls[1][0]).not.toHaveProperty('code')
+})
+
+it('holds a paste to the code bound in characters', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  await type('x'.repeat(PASTE_MAX + 50), pasteBox()!)
+  expect(Array.from(pasteBox()!.value)).toHaveLength(PASTE_MAX)
+  expect(host.textContent).toContain('8,000/8,000')
+})
+
+it('names the message or code when the screen blocks a send with pasted code, and says when it is too long', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => buttonNamed('Add code or an error')!.click())
+  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'x', status: 'screen_blocked' }, screen_found: ['a private key or secret'], thread: null }, error: null, status: 200 })
+  await type('Why?')
+  await type('-----BEGIN RSA PRIVATE KEY-----', pasteBox()!)
+  await submit()
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Your message wasn't sent. It looks like your message or code includes a private key or secret. Remove that part and send it again.")
+  expect(pasteBox()!.value).toBe('-----BEGIN RSA PRIVATE KEY-----')
+
+  mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'y', status: 'too_long' }, screen_found: [], thread: null }, error: null, status: 200 })
+  await submit()
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("That's too long for the helper. Shorten your message or the code you attached.")
+})
+
+const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.includes(label))
+
+it('New question sends the next message without the current thread, and lists the current one under earlier questions', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })
+  expect(button('Earlier questions')).toBeUndefined()
+
+  await act(async () => {
+    button('New question')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  expect(host.querySelector('[aria-label="Your conversation with the hint helper"]')).toBeNull()
+  expect(button('New question')).toBeUndefined()
+  expect(button('Earlier questions')?.textContent).toBe('Earlier questions (1)')
+  expect(document.activeElement).toBe(host.querySelector('textarea'))
+
+  const fresh = { ...student, id: 8, body: 'A different problem now' }
+  mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'completed' }, screen_found: [], thread: { id: 6, messages: [fresh, { ...reply, id: 9 }] } }, error: null, status: 200 })
+  await type('A different problem now')
+  await submit()
+  expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('thread_id')
+  expect(host.textContent).toContain('A different problem now')
+  expect(button('Earlier questions')?.textContent).toBe('Earlier questions (1)')
+
+  // The next message continues the new thread.
+  await type('And then?')
+  await submit()
+  expect(mocks.send.mock.calls[1][0]).toMatchObject({ thread_id: 6 })
+})
+
+it('lists earlier questions and opens one to reread, loading it once', async () => {
+  const earlier = { id: 3, started_at: '2026-12-06T01:00:00Z', last_message_at: '2026-12-06T01:05:00Z', message_count: 2 }
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] }, earlier_threads: [earlier] })
+  const toggle = button('Earlier questions (1)')!
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => toggle.click())
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  const item = button('Started')!
+  expect(item.textContent).toContain('2 messages')
+
+  mocks.getThread.mockResolvedValueOnce({ data: null, error: 'Network error', status: 0 })
+  await act(async () => item.click())
+  expect(host.textContent).toContain("That conversation couldn't load.")
+
+  const old = { ...student, id: 11, body: 'My first question' }
+  mocks.getThread.mockResolvedValueOnce({ data: { thread: { id: 3, messages: [old] } }, error: null, status: 200 })
+  await act(async () => item.click())
+  expect(mocks.getThread).toHaveBeenLastCalledWith(3)
+  expect(item.getAttribute('aria-expanded')).toBe('true')
+  expect(host.querySelector('[aria-label="Earlier conversation with the hint helper"]')?.textContent).toContain('My first question')
+
+  await act(async () => item.click())
+  expect(host.textContent).not.toContain('My first question')
+  expect(mocks.getThread).toHaveBeenCalledTimes(2)
+})
+
+it('notes under the learner\'s own message what the screen removed, by kind and never the text', async () => {
+  const redacted = { ...student, body: 'Why does this fail? [REDACTED_SECRET]', redacted: ['secret'] }
+  const expired = { ...student, id: 3, body: null, expired: true, redacted: ['url'] }
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [redacted, { ...reply, redacted: [] }, expired] } })
+
+  const notes = [...host.querySelectorAll('[data-study-helper-redaction-note]')]
+  expect(notes.map((note) => note.textContent)).toEqual(['We removed something that looked like a secret before sending.'])
+  expect(notes[0].closest('li')?.textContent).toContain('[REDACTED_SECRET]')
+})
+
+it('names several kinds in one sentence and nothing for none', () => {
+  expect(redactionNote(['url', 'email', 'url'])).toBe('We removed a link and an email address before sending.')
+  expect(redactionNote(['secret', 'url', 'full_name'])).toBe('We removed something that looked like a secret, a link and a name before sending.')
+  expect(redactionNote([])).toBeNull()
+})
+
+it('lays out the message box and paste field as blocks, so no baseline gap sits under them', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Add code or an error'))!.click())
+  const boxes = [...host.querySelectorAll('textarea')]
+  expect(boxes).toHaveLength(2)
+  for (const box of boxes) expect(box.classList.contains('block')).toBe(true)
 })

@@ -6,6 +6,8 @@ const IOS_BLOCKED_PATH = /^\/courses(?:\/|$)/;
 
 export function canHandoff(path: unknown, user: { is_staff?: boolean; is_admin?: boolean } | null): path is string {
   if (!user || typeof path !== 'string') return false;
+  // Hafa Code hand-off data stays in the browser it was sent to; it is never posted for a web hand-off.
+  if (/handoff=/i.test(path)) return false;
   const base = path.split(/[?#]/, 1)[0];
   if (Platform.OS === 'ios' && IOS_BLOCKED_PATH.test(base)) return false;
   if (!(new RegExp(`^(?:${policy.path_pattern})$`).test(base) || new RegExp(`^(?:${policy.recording_pattern})$`).test(path))) return false;

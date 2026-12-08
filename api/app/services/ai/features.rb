@@ -16,8 +16,14 @@ module Ai
         max_input_tokens: 8_000,
         max_output_tokens: 1_000
       }.freeze,
+      # Counted in estimate units (AnthropicClient.estimate_upper_bound_tokens),
+      # which read well above real tokens on Python content. The helper's
+      # ceiling is the spec's bounded rule (S4): at most 25,000, high enough
+      # that its planned payload of about 10,000 real tokens fits. The
+      # largest request the helper can build, every section at its bound,
+      # estimates at about 22,300 (study_helper/prompt_test.rb).
       "study_helper" => {
-        max_input_tokens: 10_000,
+        max_input_tokens: 25_000,
         max_output_tokens: 700
       }.freeze
     }.freeze

@@ -24,3 +24,15 @@ it('claims no public Route in App, including any future public route', () => {
 })
 it.each(['/courses', '/courses/python-fundamentals'])('keeps public course browsing in Safari: %s', path => expect(claims(path)).toBe(false))
 it.each(['/lessons/42', '/modules/7', '/messages/dm/3', '/meetings', '/admin/submissions/7'])('keeps native learning links %s', path => expect(claims(path)).toBe(true))
+// The Hafa Code hand-off carries code in its fragment, so it must open on the web, never in the app.
+const CLAIMS_BEFORE_HANDOFF = Object.freeze([
+  'NOT /auth/*', 'NOT /sign-in*', 'NOT /sign-up*', '/school-invitation', '/dashboard', '/lessons/*', '/modules/*', '/cohorts/*',
+  '/meetings', '/materials', '/recordings', '/resources', '/messages', '/messages/*', '/announcements/*', '/admin/students/*',
+  '/admin/submissions/*', '/admin/help-requests/*', '/admin/interventions/*', '/admin/cohorts/*', '/admin/meetings', '/admin/content',
+])
+it('excludes the hint hand-off first and keeps every other entry in order', () => {
+  expect(paths[0]).toBe('NOT /hint-handoff*')
+  expect(paths.slice(1)).toEqual(CLAIMS_BEFORE_HANDOFF)
+})
+it.each(['/hint-handoff', '/hint-handoff/', '/hint-handoff?lesson=1&block=2', '/hint-handoff/lessons/42', '/sign-in'])('keeps %s in Safari', path => expect(claims(path)).toBe(false))
+it('still claims lesson links after the hand-off exclusion', () => expect(claims('/lessons/42')).toBe(true))

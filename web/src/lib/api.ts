@@ -353,6 +353,7 @@ async function fetchApi<T>(
 
     let tokenFailed = false;
     let receivedResponse = false;
+    let releaseRequest: (() => void) | null = null;
     try {
       if (requireAuth && getAuthToken) {
         const tokenRequest = getAuthToken(shouldForceTokenRefresh, bootstrap);
@@ -372,14 +373,21 @@ async function fetchApi<T>(
       }
       if (options.signal?.aborted) return canceledRequest();
       const maintenanceEpoch = getMaintenanceEpoch();
-      const response = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
+      const sent = await fetchWithTimeout(`${API_BASE_URL}${endpoint}`, {
         ...options,
         headers,
       }, timeoutMs);
+      releaseRequest = sent.release;
+      const response = sent.response;
       receivedResponse = true;
 
       if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
+        // A body that isn't JSON reads as empty; a canceled or timed-out read
+        // goes to the handler below, as a 2xx body's does.
+        const errorBody = await response.json().catch((error: unknown) => {
+          if (isAbortError(error)) throw error;
+          return {};
+        });
         const maintenance = isMaintenanceErrorBody(errorBody, response.status);
         const header = response.headers?.get?.('Retry-After');
         const retryAfterHeader = Number(header);
@@ -528,6 +536,8 @@ async function fetchApi<T>(
         error: message,
         errorKind: kind,
       };
+    } finally {
+      releaseRequest?.();
     }
   }
 
@@ -580,7 +590,11 @@ async function fetchBlob(endpoint: string, fallbackFilename: string): Promise<Ap
   return { data: null, error: 'Request failed', errorKind: 'auth', status: 401 };
 }
 
-function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<Response> {
+// The timeout and the caller's signal cover the whole exchange, body
+// included: a response whose headers arrived but whose body stalls can still
+// be timed out or canceled. The caller calls release() once it has read the
+// body (or given up on it); a failed fetch releases itself.
+function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<{ response: Response; release: () => void }> {
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   const externalSignal = options.signal;
@@ -588,11 +602,18 @@ function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number):
   if (externalSignal?.aborted) controller.abort();
   const abortFromExternalSignal = () => controller.abort();
   externalSignal?.addEventListener('abort', abortFromExternalSignal, { once: true });
-
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => {
+  const release = () => {
     globalThis.clearTimeout(timeoutId);
     externalSignal?.removeEventListener('abort', abortFromExternalSignal);
-  });
+  };
+
+  return fetch(url, { ...options, signal: controller.signal }).then(
+    (response) => ({ response, release }),
+    (error) => {
+      release();
+      throw error;
+    },
+  );
 }
 
 function errorMessage(errorBody: unknown, status: number) {
@@ -628,6 +649,10 @@ function networkErrorMessage(err: unknown) {
   }
 
   return err instanceof Error ? err.message : 'Network error';
+}
+
+function isAbortError(error: unknown) {
+  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
 }
 
 function isTokenNetworkFailure(error: unknown) {
@@ -1797,11 +1822,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ version }),
     }),
-  sendStudyHelperMessage: (data: components['schemas']['StudyHelperTurnRequest']) =>
+  sendStudyHelperMessage: (data: components['schemas']['StudyHelperTurnRequest'], signal?: AbortSignal) =>
     fetchApi<components['schemas']['StudyHelperTurnResponse']>('/api/v1/study_helper/turns', {
       method: 'POST',
       body: JSON.stringify(data),
+      signal,
     }, true, STUDY_HELPER_TURN_TIMEOUT_MS),
+  getStudyHelperTurn: (clientRequestId: string, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['StudyHelperTurnResponse']>(`/api/v1/study_helper/turns/${encodeURIComponent(clientRequestId)}`, { cache: 'no-store', signal }),
+  getStudyHelperThread: (threadId: number) =>
+    fetchApi<components['schemas']['StudyHelperThreadResponse']>(`/api/v1/study_helper/threads/${threadId}`, { cache: 'no-store' }),
+  getStudyHelperLadders: (cohortId: number, userId: number) =>
+    fetchApi<components['schemas']['StudyHelperLaddersResponse']>(`/api/v1/study_helper/ladders?cohort_id=${cohortId}&user_id=${userId}`, { cache: 'no-store' }),
+  resetStudyHelperLadder: (data: components['schemas']['StudyHelperLadderResetRequest']) =>
+    fetchApi<components['schemas']['StudyHelperLadderResetResponse']>('/api/v1/study_helper/ladder_resets', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

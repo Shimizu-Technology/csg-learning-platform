@@ -103,8 +103,9 @@ function legacyNativePath(value: unknown): string | null {
   return null;
 }
 
+// A path carrying a Hafa Code hand-off marker never reaches "Open on the web".
 export function webFallbackPath(path: unknown): string {
-  return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && !/[\s\\]/.test(path) && !path.startsWith('/link-unavailable')
+  return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && !/[\s\\]/.test(path) && !path.startsWith('/link-unavailable') && !/handoff=/i.test(path)
     ? `/link-unavailable?path=${encodeURIComponent(path)}` : '/link-unavailable';
 }
 // Native routes that only instructors and admins can use. Learners get the

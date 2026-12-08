@@ -25,7 +25,10 @@ module StudyHelper
   # - a passing block check for the block's current fingerprint under the
   #   running fingerprint version and version set (a gate fixture or a block
   #   check, including ones a cohort copy carried over);
-  # - the course's protection is complete (CourseProtection).
+  # - the course's protection is complete (CourseProtection);
+  # - the payload screen can send the block's authored content and the
+  #   course's (AuthoredScreen): a block on authored content closes the
+  #   panel on the block, since the learner can't fix it.
   #
   # Returns a Result: available, or the first reason code that closes it.
   # Reason codes are for the server, staff tools and logs. The lesson page
@@ -46,6 +49,7 @@ module StudyHelper
     MISSING_SOLUTION = "missing_solution".freeze
     BLOCK_CHANGED = "block_changed".freeze
     NO_BLOCK_CHECK = "no_block_check".freeze
+    AUTHORED_CONTENT_BLOCKED = "authored_content_blocked".freeze
 
     # Every code, in the order the check reaches them.
     REASONS = [
@@ -53,7 +57,7 @@ module StudyHelper
       Switches::SCHOOL_NOT_APPROVED, Switches::SCHOOL_NOT_ENABLED, Switches::COHORT_NOT_OPTED_IN,
       BLOCK_NOT_IN_COURSE, CourseReadiness::NO_GATE_RECORD, NOT_ENROLLED, ENROLLMENT_CLOSED,
       NOT_READY, EXCLUDED, LESSON_NOT_READABLE, NOT_EXERCISE, NOT_HINTS_ON, MISSING_SOLUTION, BLOCK_CHANGED,
-      NO_BLOCK_CHECK, *CourseProtection::REASONS
+      NO_BLOCK_CHECK, *CourseProtection::REASONS, AUTHORED_CONTENT_BLOCKED
     ].freeze
 
     # Where a check runs. Recorded on Unavailable so a turn can tell where it
@@ -131,7 +135,7 @@ module StudyHelper
         block = loaded[id]
         next Result.new(reason: BLOCK_NOT_IN_COURSE) unless block && block.lesson&.curriculum_module&.curriculum_id == @cohort.curriculum_id
 
-        Result.new(reason: course_reason || lesson_reason(block.lesson) || block_reason(block) || protection_reason)
+        Result.new(reason: course_reason || lesson_reason(block.lesson) || block_reason(block) || protection_reason || authored_reason(block))
       end
     end
 
@@ -196,6 +200,12 @@ module StudyHelper
       return NO_BLOCK_CHECK if fingerprints.empty?
 
       BLOCK_CHANGED unless fingerprints.include?(BlockFingerprint.for(block))
+    end
+
+    # The course part once per check, then the block's own.
+    def authored_reason(block)
+      @course_authored_blocked = AuthoredScreen.course_reasons(@cohort.curriculum).any? unless defined?(@course_authored_blocked)
+      AUTHORED_CONTENT_BLOCKED if @course_authored_blocked || AuthoredScreen.block_reasons(block).any?
     end
 
     def protection_reason

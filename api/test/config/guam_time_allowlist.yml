@@ -627,3 +627,7 @@ api/test/models/study_helper_readiness_concurrency_test.rb:
   count: 1
   signature: 84044b5848d9a9906d3b2051bc7c439a87639017bf42af059b0008522ec0dec0
   reason: Test fixture for school-local time zone behavior in study helper tests.
+api/test/integration/study_helper_ladder_test.rb:
+  count: 2
+  signature: e43811f4e65359c64fb8310e109dea60eaef799d481121109d2fe9652cb19dbb
+  reason: Test fixture for school-local time zone behavior in study helper tests (the many-new-threads day boundary).

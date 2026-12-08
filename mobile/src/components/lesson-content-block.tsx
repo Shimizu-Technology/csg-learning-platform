@@ -39,6 +39,8 @@ interface LessonContentBlockProps {
   block: LessonContentBlock;
   lesson: LessonDetail;
   lessonWritesPaused?: boolean;
+  /** The lesson was fetched from the server since the screen opened; a saved copy can't allow the hint helper. */
+  lessonFromServer?: boolean;
   lessonLevelCompletion?: boolean;
   hideProgress?: boolean;
 }
@@ -53,7 +55,7 @@ interface PendingSubmissionDraft {
   changed: boolean;
 }
 
-export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = false, lessonLevelCompletion = false, hideProgress = false }: LessonContentBlockProps) {
+export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = false, lessonFromServer = false, lessonLevelCompletion = false, hideProgress = false }: LessonContentBlockProps) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const auth = useCsgAuth();
@@ -281,10 +283,12 @@ export function LessonContentBlockCard({ block, lesson, lessonWritesPaused = fal
   const blockTitle = block.title?.trim() || '';
   // The lesson hero already shows the lesson title; a block named the same only repeats it.
   const showBlockTitle = Boolean(blockTitle) && blockTitle !== lesson.title.trim();
+  // Hafa Code shows Get a hint only with the flag; availability is the server's call, never the app's.
+  const helperAvailable = studentMode && lessonFromServer && !writesPaused && block.study_helper_panel === 'available';
   const starterLinks = useMemo<StarterLinkContext>(() => ({
-    lessonReturn: { url: webLessonUrl(lesson.id, lesson.cohort_id), label: lesson.title },
+    lessonReturn: { url: webLessonUrl(lesson.id, lesson.cohort_id, block.id), label: lesson.title, helper: helperAvailable },
     hint: studentMode && usesTextSubmission && !locked && !passed ? 'submit' : 'practice',
-  }), [lesson.cohort_id, lesson.id, lesson.title, locked, passed, studentMode, usesTextSubmission]);
+  }), [block.id, helperAvailable, lesson.cohort_id, lesson.id, lesson.title, locked, passed, studentMode, usesTextSubmission]);
   const showMarkComplete = !lessonLevelCompletion && studentMode && !readOnly && !knowledgeCheck && !reviewedWork && !(isVideo && block.has_s3_video) && !hasCore;
   const markCompleteCopy = isExercise ? 'This practice does not need a submission. Mark it complete when you finish.' : null;
 

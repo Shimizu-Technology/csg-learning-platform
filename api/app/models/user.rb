@@ -116,6 +116,7 @@ class User < ApplicationRecord
   has_many :study_helper_threads, dependent: :delete_all
   has_many :study_helper_turns, dependent: :delete_all
   has_many :study_helper_disclosure_acks, dependent: :delete_all
+  has_many :study_helper_exercise_counters, dependent: :delete_all
 
   validates :clerk_id, presence: true, uniqueness: true
   validates :email, presence: true, uniqueness: { case_sensitive: false }
@@ -283,6 +284,7 @@ class User < ApplicationRecord
     push_subscriptions.user_id
     study_helper_block_checks.recorded_by_user_id
     study_helper_disclosure_acks.user_id
+    study_helper_exercise_counters.user_id
     study_helper_gate_records.recorded_by_user_id
     study_helper_readiness.set_by_user_id
     study_helper_readiness.user_id

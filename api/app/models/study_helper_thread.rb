@@ -13,6 +13,7 @@ class StudyHelperThread < ApplicationRecord
   belongs_to :content_block
   has_many :messages, -> { order(:id) }, class_name: "StudyHelperMessage", foreign_key: :thread_id, inverse_of: :thread
   has_many :turns, class_name: "StudyHelperTurn", foreign_key: :thread_id, inverse_of: :thread
+  has_many :flags, class_name: "StudyHelperFlag", foreign_key: :thread_id, inverse_of: :thread
 
   scope :learner_visible, -> { where(learner_visible: true) }
 end

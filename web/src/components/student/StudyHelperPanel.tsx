@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { AlertCircle, Loader2, RotateCw, Send } from 'lucide-react'
-import { api } from '../../lib/api'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { AlertCircle, ChevronDown, Code2, History, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
+import { api, type ApiResponse } from '../../lib/api'
+import { formatShortDateTime } from '../../lib/format'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
 import { CodeBlock } from '../shared/CodeBlock'
@@ -9,8 +10,89 @@ import type { components } from '../../types/api.generated'
 
 type Panel = components['schemas']['StudyHelperPanelResponse']
 type Thread = components['schemas']['StudyHelperThread']
+type ThreadSummary = components['schemas']['StudyHelperThreadSummary']
 type Message = components['schemas']['StudyHelperMessage']
-type TurnStatus = components['schemas']['StudyHelperTurnResponse']['turn']['status']
+type TurnResponse = components['schemas']['StudyHelperTurnResponse']
+type TurnRequest = components['schemas']['StudyHelperTurnRequest']
+type TurnStatus = TurnResponse['turn']['status']
+
+const ACTIVE_STATUSES: TurnStatus[] = ['received', 'in_progress']
+// The most code a paste may hold, in characters (code points), the server's
+// bound for attached code.
+export const PASTE_MAX = 8_000
+// While a turn's answer is missing, its status is read back this often. A
+// turn the server has found is read until its server deadline, measured from
+// the answer that gave it (deadline_ms), plus TURN_SETTLE_MS; a turn the
+// server hasn't found yet, until TURN_RECOVERY_MS from the send.
+export const TURN_POLL_MS = 2_000
+export const TURN_RECOVERY_MS = 95_000
+export const TURN_SETTLE_MS = 10_000
+// The most a server deadline can hold recovery open.
+export const TURN_DEADLINE_MAX_MS = 600_000
+
+// The send still waiting for its answer, kept for this tab so a reload
+// mid-turn can pick it up. until: when recovery ends, once the server gave
+// the turn's deadline. Storage may be unavailable; the panel works without it.
+type PendingTurn = { id: string; at: number; until?: number }
+
+function pendingKey(cohortId: number, blockId: number) {
+  return `csg-study-helper-turn:${cohortId}:${blockId}`
+}
+
+function recoveryEnds(pending: PendingTurn) {
+  return pending.until ?? pending.at + TURN_RECOVERY_MS
+}
+
+// The pending send with the deadline from a turn's answer.
+function withDeadline(pending: PendingTurn, data: TurnResponse): PendingTurn {
+  if (typeof data.turn.deadline_ms !== 'number') return pending
+  const left = Math.min(Math.max(data.turn.deadline_ms, 0), TURN_DEADLINE_MAX_MS)
+  return { ...pending, until: Date.now() + left + TURN_SETTLE_MS }
+}
+
+function readPendingTurn(key: string): PendingTurn | null {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key) || 'null') as PendingTurn | null
+    if (stored && typeof stored.id === 'string' && typeof stored.at === 'number' && (stored.until === undefined || typeof stored.until === 'number') &&
+        Date.now() < recoveryEnds(stored)) return stored
+    sessionStorage.removeItem(key)
+  } catch {
+    // Unreadable or blocked storage: nothing to recover.
+  }
+  return null
+}
+
+function writePendingTurn(key: string, pending: PendingTurn | null) {
+  try {
+    if (pending) sessionStorage.setItem(key, JSON.stringify(pending))
+    else sessionStorage.removeItem(key)
+  } catch {
+    // Storage can be unavailable in private browsing or locked-down WebViews.
+  }
+}
+
+const wait = (ms: number) => new Promise((resolve) => { window.setTimeout(resolve, ms) })
+
+// Runs one request inside what is left of the turn's recovery window. A
+// request still out when the window closes is canceled, and the answer is
+// null, however long the request's own timeout and retries would have run.
+async function withinRecovery<T>(pending: PendingTurn, run: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+  const left = recoveryEnds(pending) - Date.now()
+  if (left <= 0) return null
+  const controller = new AbortController()
+  let timer: number | undefined
+  const closed = new Promise<null>((resolve) => {
+    timer = window.setTimeout(() => {
+      controller.abort()
+      resolve(null)
+    }, left)
+  })
+  try {
+    return await Promise.race([run(controller.signal), closed])
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
 
 // Where the lesson's Ask for help action sits: in the lesson header on the
 // lesson page, under the exercise on the older lesson view.
@@ -27,11 +109,21 @@ function failedNotice(helpAt: HelpPlacement) {
 function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
   const notices: Partial<Record<TurnStatus, string>> = {
     busy: 'The helper is busy with another student. Try again in a few seconds.',
-    too_long: 'That message is too long for the helper. Shorten it and send it again.',
+    too_long: "That's too long for the helper. Shorten your message or the code you attached.",
     another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
     budget_stop: `The hint helper is taking a break. Try again later, or use ${ASK_FOR_HELP[helpAt]}.`,
   }
   return notices[status] || failedNotice(helpAt)
+}
+
+// The course languages a fence label may name. Any other label is reply
+// text, so the block gets no language: it renders as plain code and Copy's
+// analytics event says "other", never the label. A Map, so a label such as
+// "__proto__" or "constructor" finds nothing inherited.
+const COURSE_LANGUAGES = new Map([['python', 'python'], ['py', 'python']])
+
+function courseLanguage(label: string) {
+  return COURSE_LANGUAGES.get(label.trim().toLowerCase())
 }
 
 // A reply is plain text. Only fenced code blocks and backtick code spans are
@@ -44,7 +136,7 @@ export function ReplyText({ text }: { text: string }) {
     <div className="min-w-0 space-y-2">
       {parts.map((part, index) => {
         const fenced = part.match(/^```([^\n`]*)\n([\s\S]*?)```$/)
-        if (fenced) return <CodeBlock key={index} code={fenced[2]} language={fenced[1]} surface="message" size="compact" className="my-0" />
+        if (fenced) return <CodeBlock key={index} code={fenced[2]} language={courseLanguage(fenced[1])} surface="message" size="compact" className="my-0" />
         const prose = part.replace(/^\n+|\n+$/g, '')
         if (!prose.trim()) return null
         return (
@@ -99,46 +191,106 @@ export function clampToLimit(next: string, previous: string, max: number, replac
   return clampEdit(next, previous, max, replaced).text
 }
 
+// The summary an earlier question is listed by, from a thread the panel
+// holds: New question moves the current conversation into the list.
+function summarize(thread: Thread): ThreadSummary {
+  const first = thread.messages[0]
+  const last = thread.messages[thread.messages.length - 1]
+  return { id: thread.id, started_at: first.created_at, last_message_at: last.created_at, message_count: thread.messages.length }
+}
+
+// What the screen removed from a learner's message, named by kind. The
+// server sends only the kinds, never the text.
+const REDACTED_KINDS: Record<Message['redacted'][number], string> = {
+  secret: 'something that looked like a secret',
+  url: 'a link',
+  email: 'an email address',
+  raw_id: 'an account ID',
+  handle: 'a username',
+  full_name: 'a name',
+}
+
+export function redactionNote(kinds: Message['redacted']) {
+  const named = [...new Set(kinds)].map((kind) => REDACTED_KINDS[kind]).filter(Boolean)
+  if (!named.length) return null
+  const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
+  return `We removed ${list} before sending.`
+}
+
 function MessageBubble({ message }: { message: Message }) {
   const mine = message.role === 'student'
+  const note = mine && !message.expired && message.body != null ? redactionNote(message.redacted ?? []) : null
   return (
-    <li className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+    <li className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
       <div className={`min-w-0 max-w-[90%] rounded-2xl px-3 py-2 text-sm leading-6 ${mine ? 'bg-action-primary/10 text-ink' : 'border border-line bg-surface text-ink-secondary'}`}>
         <span className="sr-only">{mine ? 'You:' : 'Hint helper:'}</span>
         {message.expired || message.body == null
           ? <p className="italic text-ink-muted">This message has expired.</p>
           : mine ? <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.body}</p> : <ReplyText text={message.body} />}
       </div>
+      {note && <p data-study-helper-redaction-note className="mt-1 max-w-[90%] text-right text-xs leading-5 text-ink-muted">{note}</p>}
     </li>
   )
 }
 
 // The hint helper for one exercise: the disclosure until the learner accepts
 // it, then their conversation and the message box. A send shows "Thinking…"
-// until the whole reply arrives; replies are never streamed. Whatever goes
-// wrong here stays inside the panel, so the editor, Run, Hafa Code and
-// submission on the page keep working.
+// until the whole reply arrives; replies are never streamed. One send runs at
+// a time. When a send's answer is lost (a dropped connection, a reload
+// mid-turn), the panel reads the turn back by its request id until it ends,
+// and shows the saved conversation once. Whatever goes wrong here stays
+// inside the panel, so the editor, Run, Hafa Code and submission on the page
+// keep working.
 // arrivalNote says how the learner got here from Get a hint in Hafa Code; it
 // sits under the heading whatever state the panel is in.
 export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrivalNote }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void; arrivalNote?: ReactNode }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
+  // The conversation shown, for a readback that brings another one back.
+  const threadRef = useRef<Thread | null>(null)
+  // The learner's other conversations on this exercise, newest first, and
+  // the ones opened to reread (loaded on first open).
+  const [earlier, setEarlier] = useState<ThreadSummary[]>([])
+  const [earlierOpen, setEarlierOpen] = useState(false)
+  const [openThreads, setOpenThreads] = useState<Record<number, Thread | 'loading' | 'failed'>>({})
   const [draft, setDraft] = useState('')
+  // Code or an error the learner pastes. It stays after a send, so they can
+  // change it and ask again; the server sends unchanged code to the model
+  // only once.
+  const [pasted, setPasted] = useState('')
+  const [pasteOpen, setPasteOpen] = useState(false)
   const [sending, setSending] = useState(false)
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const boxRef = useRef<HTMLTextAreaElement>(null)
-  // The text the next edit replaces (the selection just before it) and where
-  // the cursor goes after an edit that was cut to the limit.
+  // Where the cursor goes after an edit that was cut to the limit. A new
+  // object each time, so it applies even when the cut text equals the draft.
+  const [caret, setCaret] = useState<{ at: number } | null>(null)
+  const boxRef = useRef<HTMLTextAreaElement | null>(null)
+  const pasteRef = useRef<HTMLTextAreaElement | null>(null)
+  // The text the next edit replaces: the selection just before it.
   const replacedRef = useRef<Replaced | null>(null)
-  const caretRef = useRef<number | null>(null)
+  const detachBox = useRef<(() => void) | null>(null)
   // Counts panel reads and the answers that supersede them. A read that
   // finishes after a newer read, an acceptance or a send is stale and is
   // dropped, so it can't put back an older disclosure or thread.
   const readSeq = useRef(0)
+  // Set from the first Send press until its turn is answered, before any
+  // re-render, so a double click sends once.
+  const turnBusy = useRef(false)
+  // Whether the send being answered carried code, for its notice.
+  const sentCode = useRef(false)
+  const mounted = useRef(true)
   const headingId = `hint-helper-${blockId}`
+  const pasteId = `hint-helper-code-${blockId}`
+  const turnKey = pendingKey(cohortId, blockId)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  useEffect(() => { threadRef.current = thread }, [thread])
 
   const load = useCallback(async () => {
     const seq = ++readSeq.current
@@ -150,22 +302,126 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (!result.data.available) return onUnavailable()
     setPanel(result.data)
     setThread(result.data.thread)
+    setEarlier(result.data.earlier_threads)
   }, [blockId, cohortId, onUnavailable])
 
   useEffect(() => { void load() }, [load])
 
-  const hasBox = Boolean(panel?.disclosure.acknowledged)
-  useEffect(() => {
-    const box = boxRef.current
+  // The box can unmount and mount again (a failed read shows Try again in its
+  // place), so the selection listener follows the element itself.
+  const attachBox = useCallback((box: HTMLTextAreaElement | null) => {
+    detachBox.current?.()
+    detachBox.current = null
+    boxRef.current = box
     if (!box) return
     const remember = () => { replacedRef.current = { start: box.selectionStart, end: box.selectionEnd } }
     box.addEventListener('beforeinput', remember)
-    return () => box.removeEventListener('beforeinput', remember)
-  }, [hasBox])
+    detachBox.current = () => box.removeEventListener('beforeinput', remember)
+  }, [])
+  useLayoutEffect(() => {
+    if (caret) boxRef.current?.setSelectionRange(caret.at, caret.at)
+  }, [caret])
+
+  const showTurn = useCallback((data: TurnResponse) => {
+    const status = data.turn.status
+    readSeq.current += 1
+    if (status === 'completed' && data.thread) {
+      // A readback can bring back a conversation listed under Earlier
+      // questions (another tab went on to a newer one): it leaves the list,
+      // and the one it replaces joins it.
+      const next = data.thread
+      const current = threadRef.current
+      setEarlier((list) => {
+        const rest = list.filter((item) => item.id !== next.id)
+        if (!current || current.id === next.id || !current.messages.length) return rest
+        return [summarize(current), ...rest.filter((item) => item.id !== current.id)]
+      })
+      setThread(next)
+      setDraft('')
+    } else if (status === 'unavailable') {
+      onUnavailable()
+    } else if (status === 'screen_blocked') {
+      const where = sentCode.current ? 'your message or code includes' : 'it includes'
+      setNotice(`Your message wasn't sent. It looks like ${where} ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
+    } else {
+      setNotice(turnNotice(status, helpAt))
+    }
+  }, [helpAt, onUnavailable])
+
+  // What a send's answer settles. 'follow' when the turn may still be
+  // running or its answer was lost (no response, a timeout, a server error).
+  const settleSend = useCallback((result: ApiResponse<TurnResponse>): 'done' | 'follow' => {
+    if (result.status === 403) {
+      onUnavailable()
+    } else if (result.errorCode === 'disclosure_required') {
+      void load()
+    } else if (result.data) {
+      if (ACTIVE_STATUSES.includes(result.data.turn.status)) return 'follow'
+      showTurn(result.data)
+    } else if (result.status && result.status < 500) {
+      setNotice(result.status === 422 ? result.error : failedNotice(helpAt))
+    } else {
+      return 'follow'
+    }
+    return 'done'
+  }, [helpAt, load, onUnavailable, showTurn])
+
+  // Keeps the turn's server deadline, here and for a reload, once an answer
+  // says the turn is still running.
+  const track = useCallback((pending: PendingTurn, data: TurnResponse | null) => {
+    if (!data || !ACTIVE_STATUSES.includes(data.turn.status)) return pending
+    const next = withDeadline(pending, data)
+    if (mounted.current) writePendingTurn(turnKey, next)
+    return next
+  }, [turnKey])
+
+  // Reads the turn back until it ends, within the recovery window: the
+  // turn's server deadline once an answer gave it, the fallback window from
+  // the send until then. A turn the server never received is sent once more
+  // under the same id (it can't become a second turn). The send may still be
+  // waiting to be admitted, so a missing turn is read again until the window
+  // closes.
+  const followTurn = useCallback(async (start: PendingTurn, resend?: TurnRequest) => {
+    let pending = start
+    let again = resend
+    while (mounted.current) {
+      const result = await withinRecovery(pending, (signal) => api.getStudyHelperTurn(pending.id, signal))
+      if (!mounted.current) return
+      if (!result) return setNotice(failedNotice(helpAt))
+      if (result.status === 403) return onUnavailable()
+      if (result.data && !ACTIVE_STATUSES.includes(result.data.turn.status)) return showTurn(result.data)
+      pending = track(pending, result.data)
+      if (result.status === 404 && again) {
+        const request = again
+        again = undefined
+        const sent = await withinRecovery(pending, (signal) => api.sendStudyHelperMessage(request, signal))
+        if (!mounted.current) return
+        if (!sent) return setNotice(failedNotice(helpAt))
+        if (settleSend(sent) === 'done') return
+        pending = track(pending, sent.data)
+        continue
+      }
+      await wait(Math.min(TURN_POLL_MS, recoveryEnds(pending) - Date.now()))
+    }
+  }, [helpAt, onUnavailable, settleSend, showTurn, track])
+
+  const endTurn = useCallback(() => {
+    if (!mounted.current) return
+    writePendingTurn(turnKey, null)
+    turnBusy.current = false
+    setSending(false)
+  }, [turnKey])
+
+  // A reload mid-turn: show Thinking… and pick up the reply once it's saved.
+  const hasBox = Boolean(panel?.disclosure.acknowledged)
   useEffect(() => {
-    if (caretRef.current !== null) boxRef.current?.setSelectionRange(caretRef.current, caretRef.current)
-    caretRef.current = null
-  }, [draft])
+    if (!hasBox || turnBusy.current) return
+    const pending = readPendingTurn(turnKey)
+    if (!pending) return
+    turnBusy.current = true
+    setSending(true)
+    void followTurn(pending).finally(endTurn)
+  }, [endTurn, followTurn, hasBox, turnKey])
 
   const accept = async () => {
     if (!panel) return
@@ -189,37 +445,65 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const send = async (event: FormEvent) => {
     event.preventDefault()
     const message = draft.trim()
-    if (!message || sending || !panel) return
+    if (!message || turnBusy.current || !panel) return
+    turnBusy.current = true
     setSending(true)
     setNotice(null)
-    const result = await api.sendStudyHelperMessage({
-      cohort_id: cohortId, content_block_id: blockId, client_request_id: createClientMessageId(), message,
+    const pending = { id: createClientMessageId(), at: Date.now() }
+    writePendingTurn(turnKey, pending)
+    const code = pasted.trim() ? pasted : ''
+    sentCode.current = Boolean(code)
+    const request: TurnRequest = {
+      cohort_id: cohortId, content_block_id: blockId, client_request_id: pending.id, message,
       ...(thread ? { thread_id: thread.id } : {}),
-    })
-    setSending(false)
-    if (result.status === 403) return onUnavailable()
-    if (result.errorCode === 'disclosure_required') return void load()
-    const data = result.data
-    if (!data) return setNotice(result.status === 422 ? result.error : failedNotice(helpAt))
-
-    const status = data.turn.status
-    readSeq.current += 1
-    if (status === 'completed' && data.thread) {
-      setThread(data.thread)
-      setDraft('')
-    } else if (status === 'unavailable') {
-      onUnavailable()
-    } else if (status === 'screen_blocked') {
-      setNotice(`Your message wasn't sent. It looks like it includes ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
-    } else {
-      setNotice(turnNotice(status, helpAt))
+      ...(code ? { code: { source: 'paste', files: [{ path: 'pasted', content: code }], run: null } } : {}),
+    }
+    try {
+      const result = await api.sendStudyHelperMessage(request)
+      if (mounted.current && settleSend(result) === 'follow') await followTurn(track(pending, result.data), request)
+    } finally {
+      endTurn()
     }
   }
 
   // On a phone the keyboard covers the bottom of the screen: keep the box in
   // view once it opens.
-  const keepBoxInView = () => {
-    window.setTimeout(() => boxRef.current?.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
+  const keepInView = (box: HTMLTextAreaElement) => {
+    window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
+  }
+
+  const openPaste = () => {
+    setPasteOpen(true)
+    window.setTimeout(() => pasteRef.current?.focus(), 0)
+  }
+
+  const removePaste = () => {
+    setPasted('')
+    setPasteOpen(false)
+  }
+
+  // New question: the next send starts a new conversation, whose hints start
+  // over. The current one moves to the earlier questions.
+  const newQuestion = () => {
+    if (!thread || turnBusy.current) return
+    const current = thread
+    readSeq.current += 1
+    setEarlier((list) => [summarize(current), ...list.filter((item) => item.id !== current.id)])
+    setOpenThreads((open) => ({ ...open, [current.id]: current }))
+    setThread(null)
+    setNotice(null)
+    window.setTimeout(() => boxRef.current?.focus(), 0)
+  }
+
+  const toggleEarlierThread = async (id: number) => {
+    const state = openThreads[id]
+    if (state && state !== 'failed') {
+      return setOpenThreads((open) => Object.fromEntries(Object.entries(open).filter(([key]) => Number(key) !== id)))
+    }
+    setOpenThreads((open) => ({ ...open, [id]: 'loading' }))
+    const result = await api.getStudyHelperThread(id)
+    if (!mounted.current) return
+    setOpenThreads((open) => (open[id] === 'loading' ? { ...open, [id]: result.data?.thread ?? 'failed' } : open))
   }
 
   if (loadError) {
@@ -252,8 +536,59 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   }
 
   const count = messageCharacterCount(draft)
+  const hasConversation = Boolean(thread && thread.messages.length > 0)
+  const earlierListId = `hint-helper-earlier-${blockId}`
   return (
     <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
+      {(earlier.length > 0 || hasConversation) && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          {earlier.length > 0 ? (
+            <Button variant="quiet" size="sm" aria-expanded={earlierOpen} aria-controls={earlierListId} onClick={() => setEarlierOpen((open) => !open)}>
+              <History className="h-4 w-4" aria-hidden="true" />Earlier questions ({earlier.length})
+            </Button>
+          ) : <span />}
+          {hasConversation && (
+            <Button variant="secondary" size="sm" onClick={newQuestion} disabled={sending}>
+              <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />New question
+            </Button>
+          )}
+        </div>
+      )}
+      {earlierOpen && earlier.length > 0 && (
+        <ul id={earlierListId} className="mb-3 divide-y divide-line rounded-xl border border-line" aria-label="Earlier questions">
+          {earlier.map((item) => {
+            const state = openThreads[item.id]
+            const open = Boolean(state) && state !== 'failed'
+            const regionId = `hint-helper-thread-${blockId}-${item.id}`
+            return (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={regionId}
+                  onClick={() => void toggleEarlierThread(item.id)}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm text-ink hover:bg-surface-sunken"
+                >
+                  <span className="min-w-0">
+                    Started {formatShortDateTime(item.started_at)}
+                    <span className="text-ink-muted"> · {item.message_count} {item.message_count === 1 ? 'message' : 'messages'}</span>
+                  </span>
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-ink-muted ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+                </button>
+                <div id={regionId}>
+                  {state === 'loading' && <p className="px-3 pb-3 text-sm text-ink-muted">Loading…</p>}
+                  {state === 'failed' && <p role="alert" className="px-3 pb-3 text-sm text-ink-secondary">That conversation couldn't load. Try again.</p>}
+                  {state && typeof state === 'object' && (
+                    <ol className="space-y-2 px-3 pb-3" aria-label="Earlier conversation with the hint helper">
+                      {state.messages.map((message) => <MessageBubble key={message.id} message={message} />)}
+                    </ol>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {thread && thread.messages.length > 0 && (
         <ol className="mb-3 space-y-2" aria-label="Your conversation with the hint helper">
           {thread.messages.map((message) => <MessageBubble key={message.id} message={message} />)}
@@ -274,25 +609,59 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       <form onSubmit={(event) => void send(event)}>
         <label htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>
         <textarea
-          ref={boxRef}
+          ref={attachBox}
           id={`hint-helper-message-${blockId}`}
           value={draft}
           onChange={(event) => {
             const replaced = replacedRef.current ?? undefined
             replacedRef.current = null
             const edit = clampEdit(event.target.value, draft, panel.message_max, replaced)
-            caretRef.current = edit.caret
+            setCaret(edit.caret === null ? null : { at: edit.caret })
             setDraft(edit.text)
           }}
-          onFocus={keepBoxInView}
+          onFocus={(event) => keepInView(event.currentTarget)}
           rows={3}
           disabled={sending}
           placeholder="What are you stuck on? Say what you tried and what happened."
-          className="app-control mt-2 w-full scroll-mb-24 leading-6"
+          className="app-control mt-2 block w-full scroll-mb-24 leading-6"
         />
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
-          <Button type="submit" disabled={sending || !draft.trim()}><Send className="h-4 w-4" aria-hidden="true" />Send</Button>
+        <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
+        {pasteOpen || pasted ? (
+          <div className="mt-3">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={pasteId} className="text-sm font-medium text-ink">Your code or error</label>
+              <Button variant="quiet" size="sm" onClick={removePaste} disabled={sending} className="shrink-0">
+                <X className="h-4 w-4" aria-hidden="true" />Remove
+              </Button>
+            </div>
+            <textarea
+              ref={pasteRef}
+              id={pasteId}
+              value={pasted}
+              onChange={(event) => setPasted(clampToLimit(event.target.value, pasted, PASTE_MAX))}
+              onFocus={(event) => keepInView(event.currentTarget)}
+              rows={6}
+              disabled={sending}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              aria-describedby={`${pasteId}-note`}
+              placeholder="Paste your code or the error message here."
+              className="app-control mt-2 block w-full scroll-mb-24 font-mono text-sm leading-6"
+            />
+            <div id={`${pasteId}-note`} className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-ink-muted">
+              <p>Sent with your message.</p>
+              <p className="tabular-nums">{messageCharacterCount(pasted).toLocaleString()}/{PASTE_MAX.toLocaleString()}</p>
+            </div>
+          </div>
+        ) : null}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {!pasteOpen && !pasted && (
+            <Button variant="secondary" onClick={openPaste} disabled={sending}>
+              <Code2 className="h-4 w-4" aria-hidden="true" />Add code or an error
+            </Button>
+          )}
+          <Button type="submit" className="ml-auto" disabled={sending || !draft.trim()}><Send className="h-4 w-4" aria-hidden="true" />Send</Button>
         </div>
         <p className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
       </form>
