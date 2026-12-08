@@ -1461,8 +1461,24 @@ export const api = {
     fetchApi<components['schemas']['CohortEmailManualSendResult']>(`/api/v1/cohorts/${cohortId}/email_schedule/manual_sends`, {
       method: 'POST', body: JSON.stringify(data),
     }),
+  getCohortEmailOneOffs: (cohortId: number, signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailOneOffOptions']>(`/api/v1/cohorts/${cohortId}/email_one_offs`, {
+      cache: 'no-store', signal,
+    }),
+  previewCohortEmailOneOff: (cohortId: number, data: components['schemas']['CohortEmailOneOffDraft'], signal?: AbortSignal) =>
+    fetchApi<components['schemas']['CohortEmailOneOffPreview']>(`/api/v1/cohorts/${cohortId}/email_one_offs/preview`, {
+      method: 'POST', body: JSON.stringify(data), signal,
+    }),
+  confirmCohortEmailOneOff: (cohortId: number, data: components['schemas']['CohortEmailOneOffConfirmRequest']) =>
+    fetchApi<components['schemas']['CohortEmailOneOffResult']>(`/api/v1/cohorts/${cohortId}/email_one_offs`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
+  reconfirmCohortEmailOneOff: (cohortId: number, id: number, data: components['schemas']['CohortEmailOneOffReconfirmRequest']) =>
+    fetchApi<components['schemas']['CohortEmailOneOffResult']>(`/api/v1/cohorts/${cohortId}/email_one_offs/${id}/confirm`, {
+      method: 'POST', body: JSON.stringify(data),
+    }),
 
-  getCohortEmailRoleAssignments: (cohortId: number, signal?: AbortSignal) =>
+  getCohortEmailRoleAssignments:(cohortId: number, signal?: AbortSignal) =>
     fetchApi<components['schemas']['CohortEmailRoleAssignments']>(`/api/v1/cohorts/${cohortId}/email_role_assignments`, {
       cache: 'no-store', signal,
     }),

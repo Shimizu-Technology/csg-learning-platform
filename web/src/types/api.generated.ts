@@ -11961,6 +11961,281 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cohorts/{cohort_id}/email_one_offs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open the one-off cohort email composer */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Signer choices, audience size and recent one-off emails */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailOneOffOptions"];
+                    };
+                };
+                /** @description Only a current school admin can email a cohort directly, and only while cohort email is on */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Confirm a previewed one-off cohort email */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailOneOffConfirmRequest"];
+                };
+            };
+            responses: {
+                /** @description The same confirmation was already queued */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailOneOffResult"];
+                    };
+                };
+                /** @description Queued for the next eligible hourly email run */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailOneOffResult"];
+                    };
+                };
+                /** @description Only a current school admin can email a cohort directly, and only while cohort email is on */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Activation, the copy or the signer changed since the preview, or the request id was used for another email */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The draft, signer, links or audience prevent the send */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/email_one_offs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a one-off cohort email for a sample learner */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailOneOffDraft"];
+                };
+            };
+            responses: {
+                /** @description The rendered copy and the audience it would reach now */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailOneOffPreview"];
+                    };
+                };
+                /** @description Only a current school admin can email a cohort directly, and only while cohort email is on */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The cohort is outside the selected scope */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The draft, signer or links cannot be sent */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cohorts/{cohort_id}/email_one_offs/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm a held one-off cohort email again with a current signer */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    cohort_id: number;
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CohortEmailOneOffReconfirmRequest"];
+                };
+            };
+            responses: {
+                /** @description Unsent mail is queued again, or nothing was held */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CohortEmailOneOffResult"];
+                    };
+                };
+                /** @description Only a current school admin can email a cohort directly, and only while cohort email is on */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The one-off email is outside the selected cohort */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description Cohort email activation changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+                /** @description The signer is unavailable or the email can no longer be sent */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApiError"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cohorts/{cohort_id}/email_schedule/pause": {
         parameters: {
             query?: never;
@@ -20345,6 +20620,111 @@ export interface components {
             /** @description The approved schedule revision the admin reviewed. */
             revision: number;
             activation_version: number;
+        };
+        CohortEmailOneOffSigner: {
+            role_key: string;
+            label: string | null;
+            name: string | null;
+            title: string | null;
+        };
+        /** @description People the email would address now. No identities. */
+        CohortEmailOneOffAudienceCount: {
+            students: number;
+            staff: number;
+        };
+        CohortEmailOneOffAudience: {
+            students: boolean;
+            staff: boolean;
+        };
+        CohortEmailOneOff: {
+            id: number;
+            subject: string | null;
+            /** @enum {string|null} */
+            category: "required_logistics" | "optional" | null;
+            audience: components["schemas"]["CohortEmailOneOffAudience"];
+            signer: {
+                role_key: string | null;
+                name: string | null;
+                title: string | null;
+            };
+            /** @enum {string} */
+            state: "planned" | "active" | "review_required" | "completed" | "expired" | "cancelled";
+            /** Format: date-time */
+            confirmed_at: string;
+            /** Format: date-time */
+            expires_at: string | null;
+            /** @description Individually addressed deliveries by outcome. */
+            counts: {
+                queued: number;
+                sent: number;
+                needs_review: number;
+                not_sent: number;
+            };
+            /** @description Unsent mail is held until a current admin confirms it again. */
+            needs_confirmation: boolean;
+        };
+        CohortEmailOneOffOptions: {
+            activation_version: number;
+            archived: boolean;
+            signers: components["schemas"]["CohortEmailOneOffSigner"][];
+            audience: components["schemas"]["CohortEmailOneOffAudienceCount"];
+            fields: string[];
+            send_window: components["schemas"]["CohortEmailSendWindow"];
+            validity_days: number;
+            one_offs: components["schemas"]["CohortEmailOneOff"][];
+        };
+        CohortEmailOneOffDraft: {
+            subject: string;
+            /** @description Plain text. Fields: {first_name}, {cohort_name}, {school_name}, {sender_name}, {sender_title}, {sign_in_link}. */
+            body: string;
+            /** @enum {string} */
+            category: "required_logistics" | "optional";
+            /** @description school, or a role in this cohort mapped to the confirming admin. */
+            signer_role_key: string;
+            audience: components["schemas"]["CohortEmailOneOffAudience"];
+        };
+        CohortEmailOneOffConfirmRequest: {
+            subject: string;
+            /** @description Plain text. Fields: {first_name}, {cohort_name}, {school_name}, {sender_name}, {sender_title}, {sign_in_link}. */
+            body: string;
+            /** @enum {string} */
+            category: "required_logistics" | "optional";
+            /** @description school, or a role in this cohort mapped to the confirming admin. */
+            signer_role_key: string;
+            audience: components["schemas"]["CohortEmailOneOffAudience"];
+            /** @description Generated once per confirmation. Retrying with the same id reuses the queued email. */
+            client_request_id: string;
+            activation_version: number;
+            /** @description From the preview the admin reviewed. */
+            preview_digest: string;
+        };
+        CohortEmailOneOffReconfirmRequest: {
+            signer_role_key: string;
+            activation_version: number;
+        };
+        CohortEmailOneOffPreview: {
+            preview: {
+                /** @description Escaped HTML. */
+                subject: string;
+                /** @description Escaped HTML with allowed links. */
+                body: string;
+                signature: {
+                    name: string | null;
+                    title: string | null;
+                };
+                /** @description HTML. */
+                footer: string;
+                /** @enum {string} */
+                category: "required_logistics" | "optional";
+                signer: components["schemas"]["CohortEmailOneOffSigner"];
+            };
+            audience: components["schemas"]["CohortEmailOneOffAudienceCount"];
+            send_window: components["schemas"]["CohortEmailSendWindow"];
+            preview_digest: string;
+        };
+        CohortEmailOneOffResult: {
+            one_off: components["schemas"]["CohortEmailOneOff"];
+            replayed: boolean;
         };
         CohortEmailManualSendResult: {
             manual_send: components["schemas"]["CohortEmailManualSend"];

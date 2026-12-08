@@ -8,6 +8,8 @@ import { Button } from '../../ui/Button'
 
 type Delivery = components['schemas']['CohortEmailHistoryPage']['deliveries'][number]
 
+// One-off and other ad hoc email has no library template.
+const ONE_OFF_TEMPLATE_KEY = '_ad_hoc'
 const outcomes: Record<Delivery['state'], string> = {
   planned: 'Planned',
   held: 'On hold',
@@ -44,7 +46,7 @@ function HistoryRow({ delivery }: { delivery: Delivery }) {
         {delivery.recipient?.name && <span className="block font-normal text-ink-muted">{delivery.recipient.email}</span>}
       </th>
       <td className={`${cell} max-w-48 [overflow-wrap:anywhere]`}>
-        <p className="font-medium">{humanize(delivery.template_key)}</p>
+        <p className="font-medium">{delivery.template_key === ONE_OFF_TEMPLATE_KEY ? 'One-off email' : humanize(delivery.template_key)}</p>
         <p className="text-ink-muted">{delivery.occurrence_key}</p>
         {delivery.variant_key && <p className="mt-1">Variant: {delivery.variant_key}</p>}
       </td>
