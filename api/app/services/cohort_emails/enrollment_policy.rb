@@ -4,8 +4,7 @@ module CohortEmails
       start = cohort.start_date
       audience = rules.fetch("audience")
       template && start && target && target < start && audience["students"] && audience["include_pending_students"] == true &&
-        rules["category"] == "required_logistics" && !audience["progress_filter"] &&
-        rules.fetch("variants", []).none? { |variant| variant["enabled"] } &&
+        rules["category"] == "required_logistics" && !AudienceEvaluator.progress_rules?(rules) &&
         [ template.subject, template.body ].none? do |text|
           (text.scan(TemplateValidator::MERGE_FIELD).flatten & MergeFieldCatalog::PROGRESS_FIELDS.keys).any?
         end

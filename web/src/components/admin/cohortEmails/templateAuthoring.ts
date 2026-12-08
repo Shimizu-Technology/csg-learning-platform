@@ -31,3 +31,30 @@ export function initialTemplate(version?: TemplateVersion) {
     } satisfies TemplateRules,
   }
 }
+
+export const FOLLOW_UP_OFFSET_DAYS = 3
+
+/**
+ * A starting point for the progress follow-up a few days after the class opens. The main message is
+ * required access help for learners with no recorded work. The optional "Great start" variant goes to
+ * learners who have begun, and turning it off skips them rather than sending them the access help.
+ */
+export function progressFollowUpTemplate(): ReturnType<typeof initialTemplate> {
+  const blank = initialTemplate()
+  return {
+    ...blank,
+    name: 'Progress follow-up',
+    subject: 'Need help getting started in {cohort_name}?',
+    body: 'Hi {first_name},\n\n{cohort_name} is open and we haven’t seen any lesson work from you yet. '
+      + 'Sign in to begin: {sign_in_link}\n\nIf you can’t get in or aren’t sure where to start, reply to this email and we’ll help.',
+    rules: {
+      ...blank.rules,
+      trigger: { kind: 'date_offset', anchor: 'cohort_start', offset_days: FOLLOW_UP_OFFSET_DAYS },
+      variants: [{
+        key: 'great_start', progress_filter: 'started', enabled: true, category: 'optional',
+        subject: 'Great start in {cohort_name}',
+        body: 'Hi {first_name},\n\nYou’ve made a great start in {cohort_name}. Keep going from your class page: {sign_in_link}',
+      }],
+    },
+  }
+}

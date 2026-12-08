@@ -22,6 +22,16 @@ module CohortEmails
       LearnerProgress.lesson_counts(counted.map { |lesson| projection.lesson_progress(lesson) })
     end
 
+    # Whether the scope has a released, counted lesson (one that
+    # {released_lessons_count} counts) on the projection's school date, or
+    # on the later date `on`.
+    def released_lesson?(projection, on: nil)
+      date = [ projection.today, on ].compact.max
+      lessons(projection).any? do |lesson|
+        projection.counted?(lesson) && lesson.completion_blocks.any? && projection.readable?(lesson, on: date)
+      end
+    end
+
     def projection(enrollment, now: @now)
       LearnerProgress.new(enrollment, now:, school_features: @school_features)
     end

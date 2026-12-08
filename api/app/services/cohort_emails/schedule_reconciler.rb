@@ -6,7 +6,8 @@ module CohortEmails
     CLEAR_RETRY = { replay_body: nil, next_eligible_at: nil, queue_lease_token: nil, queue_lease_expires_at: nil,
       attempt_token: nil, attempt_lease_expires_at: nil }.freeze
     REACTIVATABLE = %w[school_disabled cohort_archived schedule_entry_removed].freeze
-    REVIEW_REASONS = %w[reapproval_required signer_needs_reassignment no_eligible_tick schedule_entry_invalid missing_required_field].freeze
+    REVIEW_REASONS = %w[reapproval_required signer_needs_reassignment no_eligible_tick schedule_entry_invalid missing_required_field
+      progress_unavailable].freeze
     TIMING_INPUTS = %w[target_date cutoff_date school_time_zone send_window quiet_window].freeze
     RESET_FANOUT = { initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: nil, staff_fanout_completed_at: nil }.freeze
     TRIGGER_KINDS = { "first_enrollment" => "first_enrollment", "certificate_issued" => "certificate_issued",
@@ -46,6 +47,7 @@ module CohortEmails
       # The caller holds the cohort and revision fences. Lock all occurrences
       # before taking any delivery lock, then reconcile attention last.
       occurrences = occurrence_scope.order(:id).lock(LOCK).includes(:schedule_revision).to_a
+      @progress_held = progress_holds(occurrences)
       trigger_ids = occurrences.to_h { |occurrence| [ occurrence.id, trigger_event_id(occurrence) ] }
       events = CohortEmailTriggerEvent.where(school_id: @cohort.school_id, cohort_id: @cohort.id, id: trigger_ids.values.compact).index_by(&:id)
       plans = occurrences.filter_map do |occurrence|
@@ -63,8 +65,7 @@ module CohortEmails
     private
 
     def occurrence_scope
-      scope = CohortEmailOccurrence.where(school_id: @cohort.school_id, cohort_id: @cohort.id,
-        source_kind: %w[fixed_schedule event_trigger])
+      scope = DueWorkSelector.scheduled_occurrences(CohortEmailOccurrence.where(school_id: @cohort.school_id, cohort_id: @cohort.id))
       deliveries = CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, scrubbed: false)
       pending = deliveries.where(state: PENDING_DELIVERIES)
       scope.where(state: OPEN_OCCURRENCES + %w[cancelled])
@@ -90,6 +91,7 @@ module CohortEmails
       if occurrence.state == "expired"
         return plan.merge(state: "expired", reason: "cutoff_expired")
       end
+      return reconcile_manual(plan) if occurrence.source_kind == "manual"
       if entry.nil? || entry.fetch("template_key") != occurrence.template_key || entry.dig("rules", "trigger", "kind") == "manual"
         return stop_occurrence(plan, "cancelled", "schedule_entry_removed")
       end
@@ -98,6 +100,8 @@ module CohortEmails
       changed = prior&.fetch("material_digest", nil) != entry["material_digest"]
       unless changed || reopening
         occurrence.update!(schedule_revision: @revision, activation_version: @revision.activation_version)
+        return plan.merge(progress_retry: true) if occurrence.state != "completed" && @progress_held.include?(occurrence.id)
+
         return
       end
 
@@ -129,6 +133,41 @@ module CohortEmails
       resolve_review(occurrence:, code: "reapproved")
 
       plan.merge(target:, cutoff_date:, cutoff:, event:, timing_changed: timing_changed || reopening, future:, window:)
+    end
+
+    # A confirmed manual send keeps the copy that was confirmed. When the
+    # approved entry still renders that copy, the occasion moves to the new
+    # revision with the new entry as its snapshot (so dispatch accepts its
+    # binding), and unsent deliveries take any new timing, such as a changed
+    # send window. A review hold reopens. Any copy change stops unsent mail,
+    # and the admin confirms the newly approved version again if needed.
+    def reconcile_manual(plan)
+      occurrence, prior, entry = plan.values_at(:occurrence, :prior, :entry)
+      if occurrence.state == "cancelled" || entry.nil? || entry.fetch("template_key") != occurrence.template_key ||
+          entry.dig("rules", "trigger", "kind") != "manual" || entry["review_required"] || !unchanged_copy?(prior, entry)
+        return stop_occurrence(plan, "cancelled", "schedule_entry_removed")
+      end
+
+      binding = %w[template_version_id template_key rules signer_inputs progress_modules message_digest material_digest]
+      reopening = occurrence.state == "review_required"
+      rebinding = occurrence.message_snapshot.slice(*binding) != entry.slice(*binding)
+      window = WindowCalculator.new(school_zone: entry.fetch("school_time_zone"), window: entry.fetch("send_window"),
+        quiet_window: @cohort.quiet_window)
+      cutoff_date = Date.iso8601(entry["cutoff_date"]) if entry["cutoff_date"]
+      cutoff = window.school_cutoff(cutoff_date)
+      return stop_occurrence(plan.merge(cutoff:), "expired", "cutoff_expired") if cutoff && cutoff <= @now
+
+      occurrence.assign_attributes(schedule_revision: @revision, activation_version: @revision.activation_version,
+        template_version_id: entry.fetch("template_version_id"), message_snapshot: entry, expires_at: cutoff)
+      occurrence.state = "active" if reopening
+      occurrence.save!
+      resolve_review(occurrence:, code: "reapproved")
+      return unless rebinding || reopening
+
+      timing_changed = prior.nil? || prior.slice(*TIMING_INPUTS) != entry.slice(*TIMING_INPUTS) ||
+        self.class.recipient_local?(prior) != self.class.recipient_local?(entry)
+      plan.merge(target: nil, cutoff_date:, cutoff:, event: nil, event_at: occurrence.scheduled_at,
+        timing_changed: timing_changed || reopening, future: false, window:)
     end
 
     def stop_occurrence(plan, state, reason)
@@ -167,6 +206,7 @@ module CohortEmails
     end
 
     def reconcile_delivery(delivery, plan)
+      return retry_progress_hold(delivery, plan) if plan[:progress_retry]
       if self.class.attempted?(delivery)
         reconcile_attempt(delivery, plan) if PENDING_DELIVERIES.include?(delivery.state)
         return
@@ -193,6 +233,23 @@ module CohortEmails
       update_delivery_attention(delivery, plan)
     end
 
+    # Occurrences whose unchanged entry holds a learner because their progress
+    # could not be read. Reapproval tries that learner again.
+    def progress_holds(occurrences)
+      CohortEmailRecipientDelivery.where(school_id: @cohort.school_id, occurrence_id: occurrences.map(&:id), scrubbed: false,
+        state: "review_required", reason_code: "progress_unavailable", first_attempted_at: nil)
+        .distinct.pluck(:occurrence_id).to_set
+    end
+
+    # An unchanged entry keeps its other deliveries and fan-out as they are.
+    def retry_progress_hold(delivery, plan)
+      return unless delivery.state == "review_required" && delivery.reason_code == "progress_unavailable" &&
+        !self.class.attempted?(delivery) && (delivery.resolved_cutoff_at.nil? || delivery.resolved_cutoff_at > @now)
+
+      delivery.update!(state: "planned", reason_code: nil, queue_lease_token: nil, queue_lease_expires_at: nil, replay_body: nil)
+      update_delivery_attention(delivery, plan)
+    end
+
     def revised_timing(delivery, plan)
       entry, prior, target, event, cutoff_date, window = plan.values_at(:entry, :prior, :target, :event, :cutoff_date, :window)
       local = self.class.recipient_local?(entry) && learner_zones.key?(delivery.recipient_user_id)
@@ -200,7 +257,7 @@ module CohortEmails
       profile_zone = window.profile_zone(learner_zones[delivery.recipient_user_id], frozen:) if local
       zone = profile_zone || window.school_zone
       offset_days = entry.dig("rules", "trigger", "offset_days") || 0
-      timing = window.plan(target:, cutoff: cutoff_date, zone:, event_at: event&.occurred_at, offset_days:)
+      timing = window.plan(target:, cutoff: cutoff_date, zone:, event_at: plan[:event_at] || event&.occurred_at, offset_days:)
       nominal, cutoff = timing.values_at(:next_eligible_at, :resolved_cutoff_at)
       timing.fetch(:dispatch_timing).merge!("school_zone" => window.school_zone.identifier, "school_fallback" => !!(local && !profile_zone))
 

@@ -29,11 +29,11 @@ module CohortEmails
 
     def eligible_recipients(recipients)
       candidates = recipients.select { |recipient| audience_includes?(recipient) }
-      return candidates unless audience_filter
+      return candidates unless progress_rules?
 
       candidates.each_slice(50).flat_map do |batch|
         projections = progress.projections(batch)
-        batch.select { |recipient| progress.matches?(audience_filter, projections[recipient.enrollment.id]) }
+        batch.select { |recipient| AudienceEvaluator.sends?(evaluator.choose(projections[recipient.enrollment.id], on: send_date)) }
       end
     end
 
@@ -43,11 +43,11 @@ module CohortEmails
       @recipient = recipient
       @dispatch_user = @dispatch_timing = @personal_start_context = nil
       @projection = @progress_counts = nil
-      return if audience_filter && !progress.matches?(audience_filter, projection)
+      variant = progress_rules? ? evaluator.choose(projection, on: send_date) : nil
+      return unless AudienceEvaluator.sends?(variant)
 
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience: recipient.pending ? "pending_students" : "students")
       @linked_lesson = nil
-      variant = selected_variant
       timing = timing_preview
       @scheduled_preview = timing&.dig(:send_at).present?
       copy = render_copy(variant)
@@ -58,16 +58,26 @@ module CohortEmails
 
     # Dispatch uses the approved copy and the recipient's projection at
     # authorization time, without the preview's projected lesson availability.
-    def dispatch(recipient:, user:, variant_key: nil, replay: false, dispatch_timing: nil)
-      return if recipient ? !audience_includes?(recipient) : !@rules.dig("audience", "staff")
+    # The first attempt chooses the audience and variant together. A replay
+    # keeps the variant frozen by that attempt, whatever the learner did since.
+    def dispatch(recipient:, user:, variant_key: nil, replay: false, dispatch_timing: nil, projection: nil)
+      return if recipient ? !audience_includes?(recipient) : !@rules.dig("audience", "staff") || progress_rules?
 
       @recipient, @dispatch_user, @dispatch_timing = recipient, user, dispatch_timing
-      @personal_start_context = @projection = @progress_counts = nil
-      return if !replay && audience_filter && !progress.matches?(audience_filter, projection)
+      @personal_start_context = @progress_counts = @current_enrollment = nil
+      @projection = projection
+      if replay
+        variant = enabled_variants.find { |item| item["key"] == variant_key }
+        return { category: (variant || @rules).fetch("category") }
+      end
 
-      variant = replay ? enabled_variants.find { |item| item["key"] == variant_key } : selected_variant
+      variant = progress_rules? && recipient ? choose_at_authorization(prefetched: !projection.nil?) : nil
+      if variant == AudienceEvaluator::UNKNOWN
+        raise Unavailable.new("Learner progress could not be read for this email.", code: "progress_unavailable", field: "progress_scope")
+      end
+      return if variant == AudienceEvaluator::SKIP
+
       category = (variant || @rules).fetch("category")
-      return { category: } if replay
 
       audience = recipient ? (recipient.pending ? "pending_students" : "students") : "staff"
       @links = PreviewLinks.new(@cohort, @configuration, school_slug: @school.slug, audience:)
@@ -143,11 +153,11 @@ module CohortEmails
       return false unless audience["students"]
       return true unless recipient.pending
 
-      audience["include_pending_students"] && @rules["category"] == "required_logistics" && !audience_filter &&
-        enabled_variants.empty? && (fields_in(@template.subject, @template.body) & MergeFieldCatalog::PROGRESS_FIELDS.keys).empty?
+      audience["include_pending_students"] && @rules["category"] == "required_logistics" && !progress_rules? &&
+        (fields_in(@template.subject, @template.body) & MergeFieldCatalog::PROGRESS_FIELDS.keys).empty?
     end
 
-    def audience_filter = @rules.dig("audience", "progress_filter")
+    def progress_rules? = AudienceEvaluator.progress_rules?(@rules)
 
     def fields_in(*texts) = texts.flat_map { |text| text.scan(TemplateValidator::MERGE_FIELD).flatten }
 
@@ -157,8 +167,32 @@ module CohortEmails
       end
     end
 
-    def selected_variant
-      enabled_variants.find { |variant| progress.matches?(variant.fetch("progress_filter"), projection) }
+    # A prefetched read can be a few seconds old, and recording work only moves
+    # a learner away from "Hasn't started". So a learner the prefetch shows
+    # without work is read again here, inside the authorization, from the
+    # current enrollment and its assignments, and chosen from that read. That
+    # read also decides whether any lesson is released yet. Learners the
+    # prefetch already shows with work keep it.
+    def choose_at_authorization(prefetched:)
+      if prefetched && projection && !progress.matches?("started", projection)
+        @projection = nil
+      end
+      evaluator.choose(projection)
+    end
+
+    # A dated email's school date, which the preview and the timeline both
+    # use to judge released lessons for a send that is still ahead.
+    def send_date
+      return @send_date if defined?(@send_date)
+
+      @phase_result ||= @inputs.resolve_phases
+      @send_date = TimelineDates.new(@cohort, @phase_result.fetch(:resolved_phases)).resolve(@rules.fetch("trigger"))
+    end
+
+    def evaluator
+      @evaluator ||= AudienceEvaluator.new(@rules, progress, enabled: lambda { |variant|
+        @entry.fetch(:variant_overrides).fetch(variant.fetch("key"), variant.fetch("enabled"))
+      })
     end
 
     def progress
@@ -166,8 +200,27 @@ module CohortEmails
         approved_modules: @snapshot && @snapshot.fetch("progress_modules"))
     end
 
+    # At dispatch, a learner whose progress cannot be read is held for review
+    # rather than treated as having no work. Database errors still abort the
+    # authorization so it can run again.
     def projection
-      @projection ||= progress.projection(@recipient.enrollment) if @recipient && !@recipient.pending
+      return @projection if @projection
+      return unless @recipient && !@recipient.pending
+
+      @projection = progress.projection(@dispatch_user ? current_enrollment : @recipient.enrollment)
+    rescue ActiveRecord::StatementInvalid, Unavailable
+      raise
+    rescue StandardError => error
+      raise unless @dispatch_user
+
+      Rails.logger.warn("[CohortEmails::Preview] progress_unavailable error_class=#{error.class.name}")
+      raise Unavailable.new("Learner progress could not be read for this email.", code: "progress_unavailable", field: "progress_scope")
+    end
+
+    # Authorization renders from the learner's enrollment as it is now. The
+    # pass's batched read may have loaded it, with its assignments, earlier.
+    def current_enrollment
+      @current_enrollment ||= Enrollment.find(@recipient.enrollment.id)
     end
 
     def signer(key)
@@ -259,7 +312,7 @@ module CohortEmails
       return @cohort.start_date unless @rules.dig("trigger", "kind") == "personal_start"
       return @cohort.start_date || LearningCalendar.today(at: @now, school_id: @school.id) unless @recipient
 
-      enrollment = @recipient.enrollment
+      enrollment = @dispatch_user ? current_enrollment : @recipient.enrollment
       enrollment.personal_start_on(@cohort) || personal_start_event_date
     end
 

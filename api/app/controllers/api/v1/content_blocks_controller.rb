@@ -259,7 +259,7 @@ module Api
 
       # PATCH /api/v1/content_blocks/:id/video_progress
       def video_progress
-        with_learning_write_guard(@learning_write_enrollment) do
+        with_learning_write_guard(@learning_write_enrollment, prelock_completion_actors: []) do |prelocked|
           unless @learning_write_enrollment.active?
             return render_forbidden("Not enrolled in this curriculum")
           end
@@ -299,7 +299,7 @@ module Api
           progress = current_user.progresses.find_or_initialize_by(enrollment: @learning_write_enrollment, content_block: @content_block)
           section_result = apply_video_progress(progress, duration, sections, source)
           if progress.save
-            record_video_activity!(progress)
+            record_video_activity!(progress, prelocked:)
             render_video_progress(progress, sections, section_result)
           else
             render json: { errors: progress.errors.full_messages }, status: :unprocessable_entity
@@ -320,8 +320,8 @@ module Api
           .update_all(s3_video_duration_seconds: duration).positive?
       end
 
-      def record_video_activity!(progress)
-        CourseCompletion.evaluate!(progress.enrollment) if progress.saved_change_to_status? && progress.completed?
+      def record_video_activity!(progress, prelocked:)
+        CourseCompletion.evaluate!(progress.enrollment, locked: true, prelocked:) if progress.saved_change_to_status? && progress.completed?
         event_type = if progress.saved_change_to_status? && progress.completed?
           "video_completed"
         elsif progress.saved_change_to_video_total_watched? &&

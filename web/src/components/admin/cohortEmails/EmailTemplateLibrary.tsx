@@ -1,18 +1,21 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
+import { useConfirm } from '../../../contexts/ConfirmContext'
 import { api } from '../../../lib/api'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { EmailTemplateEditor } from './EmailTemplateEditor'
 import { SchoolEmailAuthoringDefaults } from './SchoolEmailAuthoringDefaults'
-import type { TemplateLibrary, TemplateVersion } from './templateAuthoring'
+import { progressFollowUpTemplate, type TemplateLibrary, type TemplateVersion } from './templateAuthoring'
 
-type EditorSession = { id: number; version?: TemplateVersion }
+type EditorSession = { id: number; version?: TemplateVersion; starter?: ReturnType<typeof progressFollowUpTemplate> }
 
 export function EmailTemplateLibrary() {
   const heading = useId()
   const editorRegion = useRef<HTMLDivElement>(null)
   const nextEditorId = useRef(0)
+  const editorDirty = useRef(false)
+  const confirm = useConfirm()
   const [library, setLibrary] = useState<TemplateLibrary | null>(null)
   const [editor, setEditor] = useState<EditorSession | null>(null)
   const [confirmArchive, setConfirmArchive] = useState<TemplateVersion | null>(null)
@@ -36,9 +39,19 @@ export function EmailTemplateLibrary() {
     return () => request.abort()
   }, [revision])
 
-  function openEditor(version?: TemplateVersion) {
+  const trackDirty = useCallback((dirty: boolean) => { editorDirty.current = dirty }, [])
+
+  async function openEditor(version?: TemplateVersion, starter?: EditorSession['starter']) {
+    const keep = editor && !starter && !editor.starter && editor.version?.id === version?.id
+    if (editor && !keep && editorDirty.current && !(await confirm({
+      title: 'Discard unsaved template changes?',
+      description: 'The template you’re editing has changes that haven’t been saved.',
+      confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger',
+    }))) return
+
     const id = ++nextEditorId.current
-    setEditor(current => current && current.version?.id === version?.id ? current : { id, version })
+    if (!keep) editorDirty.current = false
+    setEditor(current => current && !starter && !current.starter && current.version?.id === version?.id ? current : { id, version, starter })
     setStatus('')
     setActionError('')
     requestAnimationFrame(() => editorRegion.current?.focus())
@@ -48,7 +61,8 @@ export function EmailTemplateLibrary() {
     setLibrary(current => current && ({
       ...current, templates: [...current.templates.filter(item => item.template_key !== version.template_key), version],
     }))
-    setEditor(current => current?.id === sessionId ? { ...current, version } : current)
+    // A saved starter is now that version, so editing it from the list keeps this session.
+    setEditor(current => current?.id === sessionId ? { id: current.id, version } : current)
     setStatus(`${version.name} saved as version ${version.version}.`)
   }
 
@@ -75,7 +89,12 @@ export function EmailTemplateLibrary() {
     <section className="app-surface min-w-0 space-y-4 p-5 sm:p-6" aria-labelledby={heading}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id={heading} className="text-lg font-bold tracking-tight text-ink">Email template library</h2>
-        {library && <Button size="sm" onClick={() => openEditor()}><Plus className="size-4" aria-hidden="true" /> New template</Button>}
+        {library && <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => void openEditor(undefined, progressFollowUpTemplate())}>
+            <Plus className="size-4" aria-hidden="true" /> New progress follow-up
+          </Button>
+          <Button size="sm" onClick={() => void openEditor()}><Plus className="size-4" aria-hidden="true" /> New template</Button>
+        </div>}
       </div>
       {status && <p role="status" className="break-words text-sm text-success-ink">{status}</p>}
       {actionError && <p role="alert" className="text-sm text-danger-ink">{actionError}</p>}
@@ -91,7 +110,7 @@ export function EmailTemplateLibrary() {
           <SchoolEmailAuthoringDefaults defaults={library.school_defaults} onSaved={() => setRevision(value => value + 1)} />
           {editor && (
             <div ref={editorRegion} tabIndex={-1} role="region" aria-label="Template editor" className="min-w-0">
-              <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version}
+              <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version} starter={editor.starter} onDirtyChange={trackDirty}
                 fields={library.merge_field_catalog} roles={library.school_defaults.roles}
                 onSaved={version => saved(editor.id, version)} onClose={() => setEditor(null)} />
             </div>
@@ -110,7 +129,7 @@ export function EmailTemplateLibrary() {
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      <Button variant="secondary" size="sm" aria-label={`Edit ${version.name}`} onClick={() => openEditor(version)}>Edit</Button>
+                      <Button variant="secondary" size="sm" aria-label={`Edit ${version.name}`} onClick={() => void openEditor(version)}>Edit</Button>
                       <Button variant="quiet" size="sm" aria-label={`Archive ${version.name}`}
                         onClick={() => setConfirmArchive(version)}>Archive</Button>
                     </div>

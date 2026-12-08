@@ -28,13 +28,13 @@ module CohortEmails
         scan("fields.#{field}", fallback, allow_fields: false)
       end
       validate_sender(rules)
-      validate_audience(rules, audience, variants) if audience
+      validate_audience(rules, audience) if audience
       if trigger["kind"].present? && trigger["kind"] != "manual" && rules["late_joiner_policy"] == "catch_up" &&
           validity["kind"] == "first_eligible_day"
         error("rules.validity", "late_joiner_cutoff_required", "Choose an explicit cutoff for late joiners.")
       end
 
-      { validation_errors: @errors, warnings: warnings(trigger, audience, variants) }
+      { validation_errors: @errors, warnings: warnings(rules, trigger, audience) }
     end
 
     private
@@ -69,22 +69,29 @@ module CohortEmails
       error("rules.signer_role_key", "unknown_sender_role", "Choose a sender role from this school.")
     end
 
-    def validate_audience(rules, audience, variants)
-      progress = (@fields & MergeFieldCatalog::PROGRESS_FIELDS.keys).any? || audience["progress_filter"] || variants.any?
+    def validate_audience(rules, audience)
+      # A turned-off variant still decides its group, so it counts as a progress condition.
+      progress = (@fields & MergeFieldCatalog::PROGRESS_FIELDS.keys).any? || audience["progress_filter"] ||
+        Array(rules["variants"]).any?
       error("rules.audience", "empty_audience", "Choose students or staff.") unless audience["students"] || audience["staff"]
       if progress && !audience["students"]
         error("rules.audience", "progress_requires_students", "Progress fields and conditions require a student audience.")
+      end
+      # Staff have no learner progress, so a progress condition or variant would silently skip them.
+      if audience["students"] && audience["staff"] && (audience["progress_filter"] || Array(rules["variants"]).any?)
+        error("rules.audience", "progress_excludes_staff", "Staff can’t receive email chosen by learner progress. Turn off Staff, or remove the progress condition and variants.")
       end
       if audience["include_pending_students"] && (!audience["students"] || rules["category"] != "required_logistics" || progress)
         error("rules.audience", "pending_student_audience", "Pending students require student logistics without progress fields or conditions.")
       end
     end
 
-    def warnings(trigger, audience, variants)
+    def warnings(rules, trigger, audience)
       return [] unless trigger.values_at("kind", "event") == %w[personal_start first_course_open] && audience&.fetch("students", false) == true
 
-      targets_not_started = audience["progress_filter"] == "not_started" ||
-        variants.any? { |variant| variant["progress_filter"] == "not_started" }
+      targets_not_started = AudienceEvaluator.reaches_not_started?(
+        "audience" => audience, "variants" => Array(rules["variants"]).grep(Hash)
+      )
       return [] unless targets_not_started || @fields.include?("sign_in_link")
 
       [ {

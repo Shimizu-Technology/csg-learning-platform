@@ -34,6 +34,17 @@ module CohortEmails
       )
     SQL
 
+    # Approved schedule entries. A confirmed manual template send carries its
+    # approved revision; a manual occasion without one is not a schedule entry.
+    def self.scheduled?(occurrence)
+      SCHEDULED_SOURCE_KINDS.include?(occurrence.source_kind) ||
+        (occurrence.source_kind == "manual" && occurrence.schedule_revision_id.present?)
+    end
+
+    def self.scheduled_occurrences(scope)
+      scope.where(source_kind: SCHEDULED_SOURCE_KINDS).or(scope.where(source_kind: "manual").where.not(schedule_revision_id: nil))
+    end
+
     def initialize(school_id:, clock: -> { Time.current }, live_clock: clock)
       @school_id, @clock, @live_clock = school_id, clock, live_clock
     end
@@ -113,7 +124,7 @@ module CohortEmails
       scope = CohortEmailRecipientDelivery.where(school_id: @school_id, scrubbed: false)
       queued = scope.where(state: QUEUED_STATES)
         .where("cohort_email_recipient_deliveries.next_eligible_at IS NULL OR cohort_email_recipient_deliveries.next_eligible_at <= ?", now)
-      scheduled = CohortEmailOccurrence.where(school_id: @school_id, source_kind: SCHEDULED_SOURCE_KINDS)
+      scheduled = self.class.scheduled_occurrences(CohortEmailOccurrence.where(school_id: @school_id))
       paused = CohortEmailDispatchControl.where(school_id: @school_id).where.not(paused_at: nil).select(:cohort_id)
       available = Cohort.where(school_id: @school_id).where.not(status: :archived).where.not(id: paused)
       current = scheduled.where(state: %w[planned active], cohort_id: available.select(:id)).select(:id)

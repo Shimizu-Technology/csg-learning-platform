@@ -11485,6 +11485,93 @@
         }
       }
     },
+    "/api/v1/cohorts/{cohort_id}/email_schedule/manual_sends": {
+      "post": {
+        "summary": "Confirm one send of an approved manual cohort email",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CohortEmailManualSendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The same confirmation was already queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailManualSendResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The manual send is queued for the next eligible email tick",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CohortEmailManualSendResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The selected school or role cannot access the action",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The cohort is outside the selected scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The approved schedule, signer assignments or activation changed, or the request id was used for another email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Activation, signer, cutoff or approved copy prevents the send",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cohorts/{cohort_id}/email_schedule/pause": {
       "post": {
         "summary": "Pause new cohort email authorization",
@@ -46086,6 +46173,13 @@
       "CohortEmailTimeline": {
         "type": "object",
         "properties": {
+          "manual_sends": {
+            "type": "array",
+            "description": "School admins only. Recent confirmed manual sends, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailManualSend"
+            }
+          },
           "paused_at": {
             "type": ["string", "null"],
             "format": "date-time"
@@ -46544,6 +46638,42 @@
                     "type": "string"
                   }
                 },
+                "signer": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "The approved sender role and its resolved signature. Name and title are null while the role is unresolved.",
+                  "properties": {
+                    "role_key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "role_key",
+                    "label",
+                    "name",
+                    "title"
+                  ]
+                },
                 "send_projections": {
                   "type": "array",
                   "items": {
@@ -46764,6 +46894,91 @@
           "needs_reapproval",
           "can_approve",
           "last_approval"
+        ]
+      },
+      "CohortEmailManualSend": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "entry_key": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "active",
+              "review_required",
+              "completed",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "recipients": {
+            "type": "integer",
+            "description": "Individually addressed deliveries planned so far."
+          }
+        },
+        "required": [
+          "id",
+          "entry_key",
+          "name",
+          "state",
+          "confirmed_at",
+          "recipients"
+        ]
+      },
+      "CohortEmailManualSendRequest": {
+        "type": "object",
+        "properties": {
+          "entry_key": {
+            "type": "string"
+          },
+          "client_request_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{16,64}$",
+            "description": "Generated once per confirmation. Retrying with the same id reuses the queued send."
+          },
+          "revision": {
+            "type": "integer",
+            "description": "The approved schedule revision the admin reviewed."
+          },
+          "activation_version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entry_key",
+          "client_request_id",
+          "revision",
+          "activation_version"
+        ]
+      },
+      "CohortEmailManualSendResult": {
+        "type": "object",
+        "properties": {
+          "manual_send": {
+            "$ref": "#/components/schemas/CohortEmailManualSend"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "manual_send",
+          "replayed"
         ]
       },
       "CohortEmailScheduleApproval": {

@@ -101,7 +101,8 @@ module CohortEmails
 
         @activation = setting.cohort_email_activation_version
         fixed_count = revisions.includes(:cohort).order(:cohort_id).limit(COHORTS).sum do |revision|
-          PlanningEntries.new(revision.cohort, revision, now: @now).fixed_work.first(ENTRIES).size
+          entries = PlanningEntries.new(revision.cohort, revision, now: @now)
+          entries.fixed_work.first(ENTRIES).size + entries.manual_work.limit(ENTRIES).count
         end
         min_created_at = base_completed_fixed_occurrences.minimum(:created_at)
         revisit_count = if min_created_at
@@ -143,7 +144,8 @@ module CohortEmails
           page = work.first(ENTRIES)
           existing = entries.lock_existing(page, mode: "FOR SHARE")
           ids = page.filter_map { |entry| entries.occurrence_for(entry, existing)&.id }
-          [ ids, work.size > ENTRIES ]
+          manual = entries.manual_work.order(:id).limit(ENTRIES + 1).ids
+          [ ids + manual.first(ENTRIES), work.size > ENTRIES || manual.size > ENTRIES ]
         end
         return revisit if occurrence_ids.blank?
 
@@ -380,7 +382,7 @@ module CohortEmails
 
           policy = EnrollmentPolicy.new(row.message_snapshot, cohort:, now: @now)
           approved_at = approval_times(revision, [ row.message_snapshot ])[approval_sequence(revision, row.message_snapshot)]
-          timing = policy.timing(user: nil, learner: false, joined_at: nil, approved_at:, catch_up: false) if approved_at
+          timing = policy.timing(user: nil, learner: false, joined_at: manual_at(row), approved_at:, catch_up: false) if approved_at
           insert_deliveries(row, audience.staff(ids).map { |id| [ users.fetch(id), timing ] }) if timing
           next true if timing && ids.size == ENROLLMENTS
 
@@ -550,12 +552,18 @@ module CohortEmails
         deliveries = selected.filter_map do |recipient|
           enrollment = recipient.enrollment
           user = users.fetch(enrollment.user_id)
-          joined = captures[user.id] || enrollment.enrolled_at
+          joined = manual_at(row) || captures[user.id] || enrollment.enrolled_at
           timing = policy.timing(user:, learner: true, joined_at: joined, approved_at:,
             catch_up: false, pending: recipient.pending)
           [ user, timing ] if timing
         end
         insert_deliveries(row, deliveries)
+      end
+
+      # A manual occasion sends from its confirmation, to learners already
+      # enrolled as well as new ones.
+      def manual_at(row)
+        row.scheduled_at if row.source_kind == "manual"
       end
 
       def recipient_keys(user)
