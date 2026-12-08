@@ -428,6 +428,70 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     refute Announcement.where("cohort_email_options @> ?", { signer_user_id: @admin.id }.to_json).exists?
   end
 
+  test "an admin whose deletion completed cannot confirm an Update's email while their membership stays active" do
+    learner("Ada")
+    room5 = "Class meets in room 5 tonight."
+    draft_id, posted_id = travel_to(NOW) do
+      draft_id = post_update(@instructor, title: "Instructor draft", status: "draft").dig("announcement", "id")
+      posted_id = post_update(@backup, title: "Posted",
+        cohort_email: confirmation(email_preview(@backup, title: "Posted", signer_role_key: "school"), user: @backup)).dig("announcement", "id")
+      # New words without a fresh confirmation hold the posted Update's email.
+      patch_update(@backup, posted_id, body: room5)
+      assert_response :ok
+      [ draft_id, posted_id ]
+    end
+    occurrence = update_occurrence(Announcement.find(posted_id))
+    assert_equal "review_required", occurrence.state
+    fresh, for_draft, for_posted = travel_to(NOW) do
+      [ confirmation(email_preview(@admin, title: "Fresh", signer_role_key: "school")),
+        confirmation(email_preview(@admin, title: "Instructor draft", signer_role_key: "school")),
+        confirmation(email_preview(@admin, title: "Posted", body: room5, signer_role_key: "school")) ]
+    end
+
+    complete_deletion(@admin)
+    assert SchoolMembership.find_by!(school: @school, user: @admin).active?
+    travel_to(NOW + 5.minutes) do
+      post_update(@admin, title: "Fresh", cohort_email: fresh)
+      assert_equal [ 403, "forbidden" ], [ response.status, payload["code"] ], "Posting with email is refused"
+      patch_update(@admin, draft_id, cohort_email: for_draft)
+      assert_equal [ 403, "forbidden" ], [ response.status, payload["code"] ], "Confirming a draft's email is refused"
+      patch_update(@admin, draft_id, status: "published", cohort_email: for_draft)
+      assert_equal [ 403, "forbidden" ], [ response.status, payload["code"] ], "Posting a draft with email is refused"
+      patch_update(@admin, posted_id, cohort_email: for_posted)
+      assert_equal [ 403, "forbidden" ], [ response.status, payload["code"] ], "Confirming held email again is refused"
+    end
+    refute Announcement.exists?(school_id: @school.id, title: "Fresh")
+    assert_equal [ "draft", {} ], Announcement.find(draft_id).values_at(:status, :cohort_email_options)
+    assert_equal [ "review_required", @backup.id ], occurrence.reload.values_at(:state, :created_by_id)
+    assert_empty attributed_to(@admin)
+    dispatch(TICK, [], transport: refusing_transport)
+
+    # A current admin still confirms.
+    travel_to(NOW + 10.minutes) do
+      patch_update(@backup, draft_id, status: "published",
+        cohort_email: confirmation(email_preview(@backup, title: "Instructor draft", signer_role_key: "school"), user: @backup))
+    end
+    assert_response :ok
+    assert_equal @backup.id, update_occurrence(Announcement.find(draft_id)).created_by_id
+  end
+
+  test "a stored confirmation whose admin's deletion completed without the hook cannot post its email" do
+    learner("Ada")
+    id = travel_to(NOW) do
+      post_update(@admin, title: "Confirmed draft", status: "draft",
+        cohort_email: confirmation(email_preview(@admin, title: "Confirmed draft", signer_role_key: "school"))).dig("announcement", "id")
+    end
+    # Recorded without DeletionHandler, so the stored confirmation still names the admin.
+    DataDeletionRequest.create!(user: @admin).update_columns(status: DataDeletionRequest.statuses.fetch("completed"))
+    assert_equal @admin.id, Announcement.find(id).cohort_email_options["actor_id"]
+
+    travel_to(NOW + 5.minutes) { patch_update(@backup, id, status: "published") }
+    assert_equal [ 409, "update_email_reconfirm" ], [ response.status, payload["code"] ]
+    assert_equal "draft", Announcement.find(id).status
+    assert_nil update_occurrence(Announcement.find(id))
+    assert_empty CohortEmailOccurrence.where(created_by_id: @admin.id)
+  end
+
   test "with cohort email off everywhere Updates post as before and nothing is written or sent" do
     ada = learner("Ada")
     travel_to(NOW) { @queued = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id")) }
@@ -624,6 +688,77 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # An admin whose deletion completes at the same moment confirms a draft's
+  # email, posting it or saving it, in both orders, with the test holding the
+  # configuration as the barrier. No cohort email row or stored confirmation
+  # is left naming them, and no deadlock or lock timeout occurs.
+  def test_deleted_admin_confirming_an_update_races_completion_in_both_orders
+    learner("Ada")
+    %i[post draft].each do |action|
+      %i[completion_first confirmation_first].each do |order|
+        label = "#{action} #{order}"
+        reset_race_fixture
+        confirmer = person("Cory-#{action}-#{order}", @school, :admin)
+        request = DataDeletionRequest.create!(user: confirmer).tap { |row| row.update!(status: :processing) }
+        id, email = travel_to(NOW) do
+          [ post_update(@instructor, title: label, status: "draft").dig("announcement", "id"),
+            confirmation(email_preview(confirmer, title: label, signer_role_key: "school"), user: confirmer) ]
+        end
+        params = { cohort_email: email }
+        params[:status] = "published" if action == :post
+        completing = -> { complete_deletion(confirmer, request:) }
+
+        status, = as(confirmer) do |headers|
+          confirming = -> { travel_to(NOW) { patch_in_session(id, params, headers) } }
+          if order == :completion_first
+            worker = nil
+            race_transaction do
+              completing.call
+              worker = in_thread { confirming.call }
+              wait_until_blocked_or_done(worker)
+              assert worker.alive?, "#{label}: the confirmation waits for completion"
+            end
+            Timeout.timeout(20) { worker.value }
+          else
+            confirmed = writer = nil
+            race_transaction do
+              # The barrier: the save holds L1-L7, the admin's users row among
+              # them, and waits at the configuration.
+              CohortEmailConfiguration.lock("FOR UPDATE").find_by!(cohort: @cohort)
+              confirmed = in_thread { confirming.call }
+              wait_until_blocked_or_done(confirmed)
+              writer = in_thread { race_transaction { completing.call } }
+              wait_until_blocked_or_done(writer)
+              assert writer.alive?, "#{label}: completion waits for the confirmation"
+            end
+            Timeout.timeout(20) { writer.value }
+            Timeout.timeout(20) { confirmed.value }
+          end
+        end
+
+        update = Announcement.find(id)
+        occurrence = update_occurrence(update)
+        assert DataDeletionRequest.find(request.id).status_completed?, label
+        if order == :completion_first
+          assert_equal 403, status, "#{label}: refused under the users row lock"
+          assert_equal [ "draft", {}, nil ], [ update.status, update.cohort_email_options, occurrence ], label
+        else
+          assert_equal 200, status, label
+          assert_equal [ false, nil, nil, "authority_lost" ],
+            update.cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason"), "#{label}: completion withdrew it"
+          if action == :post
+            assert_equal [ "review_required", nil ], occurrence.values_at(:state, :created_by_id), label
+            assert_equal [ [ "review_required", "signer_needs_reassignment" ] ], deliveries(occurrence).map { |row| row.values_at(:state, :reason_code) }.uniq, label
+          else
+            assert_equal [ "draft", nil ], [ update.status, occurrence ], label
+          end
+        end
+        assert_empty attributed_to(confirmer), "#{label}: nothing names the deleted admin"
+        dispatch(TICK, [], transport: refusing_transport)
+      end
+    end
+  end
+
   # An edit of a posted Update against dispatch of its email, in both orders.
   def test_editing_races_dispatch
     %i[edit_first dispatch_first].each do |order|
@@ -748,6 +883,25 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     session = open_session
     session.patch "/api/v1/announcements/#{id}", headers:, as: :json, params: params
     [ session.response.status, session.response.parsed_body ]
+  end
+
+  def complete_deletion(user, request: nil)
+    request ||= DataDeletionRequest.create!(user:).tap { |row| row.update!(status: :processing) }
+    DataDeletionRequest.find(request.id).update!(status: :completed, resolved_by: @instructor, resolved_at: Time.current,
+      retention_note: "Synthetic deletion")
+  end
+
+  # Cohort email rows and stored Update confirmations that still name the person.
+  def attributed_to(user)
+    options = ->(key) { Announcement.where("cohort_email_options @> CAST(? AS jsonb)", { key => user.id }.to_json).ids }
+    {
+      confirmed: CohortEmailOccurrence.where(created_by_id: user.id).ids,
+      signed: CohortEmailOccurrence.where("message_snapshot -> 'signer_inputs' @> CAST(? AS jsonb)", [ { staff_user_id: user.id } ].to_json).ids,
+      resolved: CohortEmailAttentionItem.where(resolved_by_id: user.id).ids,
+      paused: CohortEmailDispatchControl.where(paused_by_id: user.id).ids,
+      update_actor: options.call("actor_id"),
+      update_signer: options.call("signer_user_id")
+    }.reject { |_, ids| ids.empty? }
   end
 
   def update_occurrence(update)
