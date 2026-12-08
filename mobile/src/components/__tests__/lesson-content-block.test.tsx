@@ -1,8 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
-import type { ReactElement, Ref } from 'react';
+import { useRef, type ReactElement, type Ref } from 'react';
+import { ScrollView } from 'react-native';
 
 import type { LessonContentBlock, LessonDetail, SubmissionBrief } from '@/lib/types';
+import { fontScaleLimits } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 let mockIsStaff = false;
 let mockWritesPaused = false;
@@ -471,6 +475,18 @@ it('gives every submission input on a lesson its own keyboard bar', async () => 
   expect(screen.getAllByLabelText('Submit work, above keyboard')).toHaveLength(13);
 });
 
+it('keeps Submit on screen in the keyboard bar at the largest text', async () => {
+  const screen = renderWithQuery(<LessonContentBlockCard block={checkpoint({ id: 206, submission_type: 'text_submission' })} lesson={lesson} />);
+  await waitFor(() => expect(mockLoadDraft).toHaveBeenCalled());
+  await act(async () => {});
+  // One line each, capped, and allowed to shrink, so Hide keyboard gives way before Submit leaves the screen.
+  for (const text of ['Hide keyboard', 'Submit']) {
+    const label = screen.getByText(text);
+    expect({ lines: label.props.numberOfLines, scale: label.props.maxFontSizeMultiplier }).toEqual({ lines: 1, scale: fontScaleLimits.utility });
+  }
+  expect(screen.getByLabelText('Hide keyboard')).toBeTruthy();
+});
+
 it.each([true, false])('ignores selected seeks and saves natural section coverage (hosted=%s)', async (hosted) => {
   mockVideoProgress.mockClear();
   const block = checkpoint({
@@ -710,4 +726,23 @@ describe('Hafa Code starter links', () => {
     mockIsStaff = true;
     expect(openedStarter(exercise({ study_helper_panel: 'available' }), { lessonFromServer: true }).has('helper')).toBe(false);
   });
+});
+
+// The lesson screen's scroll view, which hands its keyboard handling to the card's fields.
+function KeyboardHarness({ children }: { children: ReactElement }) {
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
+  return <ScrollView ref={scrollRef} {...keyboardSpace.scrollProps}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>{children}</KeepInputAboveKeyboard></ScrollView>;
+}
+
+it('keeps the repository, link, branch, commit and notes fields above the keyboard through the lesson screen', async () => {
+  const screen = renderWithQuery(<KeyboardHarness><LessonContentBlockCard block={checkpoint({ submission_type: 'repo_and_live_url_submission' })} lesson={lesson} /></KeyboardHarness>);
+  await waitFor(() => expect(mockLoadDraft).toHaveBeenCalled());
+  fireEvent.press(screen.getByText('Add PR, branch, commit, or notes'));
+  for (const label of ['Repository URL', 'Live site URL', 'Pull request URL', 'Branch', 'Commit', 'Notes']) expectKeptAboveKeyboard(screen.getByLabelText(label));
+});
+
+it('leaves the code response box to follow its own caret', () => {
+  const screen = renderWithQuery(<KeyboardHarness><LessonContentBlockCard block={checkpoint({ submission_type: 'text_submission' })} lesson={lesson} /></KeyboardHarness>);
+  expect(screen.getByTestId('submission-code-input').props.onContentSizeChange).toBeUndefined();
 });

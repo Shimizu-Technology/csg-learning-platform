@@ -2,6 +2,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Modal } from 'react-native';
 import { themedAlert } from '@/lib/alerts';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 import UpdatesScreen from '../../app/(app)/(tabs)/updates';
 
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -302,4 +303,12 @@ it('retains reconciliation failures and text typed during a pending mobile save'
   expect(mockApi.createAnnouncement).toHaveBeenCalledTimes(3);
   expect(view.queryByLabelText('Update title')).toBeNull();
   view.unmount();
+});
+
+it('keeps the update title and message clear of the keyboard in the page sheet', async () => {
+  const view = await openComposer();
+  for (const label of ['Update title', 'Update message']) {
+    const scroll = expectKeptAboveKeyboard(view.getByLabelText(label));
+    expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
+  }
 });

@@ -1,6 +1,6 @@
 import { showsTimeZoneSettings } from '@/lib/school-time';
 import { TimeZoneSettings } from '@/components/time-zone-settings';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -14,7 +14,8 @@ import { useSession } from '@/providers/session-provider';
 import { makeStyles } from '@/providers/theme-provider';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/screen-states';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 
 type Lesson = { id: number; title: string };
 type Cohort = {
@@ -41,20 +42,22 @@ export default function ObserverScreen() {
   const path = view.filter(Boolean).join('/');
   const cohortId = path.match(/^cohorts\/(\d+)(?:\/|$)/)?.[1] ?? params.cohort_id?.match(/^\d+$/)?.[0];
   const back = cohortId ? `cohorts/${cohortId}` : 'school';
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
 
   if (user?.role !== 'observer') return null;
   const showProfile = Boolean(updateTimeZone && showsTimeZoneSettings(schoolActivationOn === true, user.time_zone, deviceZone));
   return (
     <SafeAreaView style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.content} {...(path === 'profile' && showProfile ? { keyboardShouldPersistTaps: 'handled' as const } : {})}>
+      <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}>
       <View style={styles.header}>
-        <Text style={styles.heading}>{brand.schoolName}</Text>
-        <Text style={styles.body}>View only</Text>
+        <Text maxFontSizeMultiplier={fontScaleLimits.title} style={styles.heading}>{brand.schoolName}</Text>
+        <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.body}>View only</Text>
         {availableSchools.length > 1 && <Button label="Switch school" variant="secondary" onPress={requestSchoolSelection} />}
         {showProfile && <Button label="Profile" variant="quiet" onPress={() => router.push(nativePath('profile'))} />}
         <Button label="Sign out" variant="quiet" onPress={() => void signOut()} />
       </View>
-      {path === 'profile' && showProfile && <Page title="Profile" back="school" backLabel="Back to school"><TimeZoneSettings /></Page>}
+      {path === 'profile' && showProfile && <Page title="Profile" back="school" backLabel="Back to school"><KeepInputAboveKeyboard value={keyboardSpace.inputProps}><TimeZoneSettings /></KeepInputAboveKeyboard></Page>}
       {(path !== 'profile' || !showProfile) && <ObserverPage key={`${schoolScope}:${path}:${cohortId ?? ''}`} path={path} cohortId={cohortId} back={back} />}
       </ScrollView>
       {/* Docked under the ScrollView, which ends above it; this screen has no composer. */}
@@ -272,7 +275,7 @@ function Page({ title, back, backLabel = 'Back to cohort overview', children }: 
   const styles = useStyles();
   return <View style={styles.page}>
     {back && <Open path={back} label={backLabel} />}
-    <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+    <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>{title}</Text>
     {children}
   </View>;
 }

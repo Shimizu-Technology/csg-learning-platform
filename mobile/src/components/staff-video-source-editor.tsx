@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { fonts } from '@/constants/csg-theme';
+import { useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { MAX_VIDEO_SIZE, type VideoUploadAsset, type VideoUploadProgress } from '@/lib/video-upload';
 
 export interface StaffVideoSourceValue {
@@ -62,6 +63,7 @@ function readableSize(bytes: number | null) {
 export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uploadedBy, onChange, onUpload, onAbandon, onCleanupDeferred, onBusyChange }: StaffVideoSourceEditorProps) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keepInput = useKeepInputProps();
   const [preferredMode, setPreferredMode] = useState<'link' | 'upload'>(() => value.s3_video_key ? 'upload' : 'link');
   const [uploading, setUploading] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -182,7 +184,7 @@ export function StaffVideoSourceEditor({ value, persistedS3Key, uploadedAt, uplo
 
     <View style={styles.current}><View style={[styles.currentIcon, activeSource === 'upload' && styles.currentIconUpload]}>{activeSource === 'upload' ? <Film color={c.text.body} size={18} /> : activeSource === 'link' ? <Link2 color={c.text.body} size={18} /> : <ShieldCheck color={c.text.muted} size={18} />}</View><View style={styles.flex}><Text style={styles.currentLabel}>CURRENT SOURCE</Text><Text style={styles.currentTitle}>{activeSource === 'upload' ? 'Self-hosted video' : activeSource === 'link' ? 'Video link' : 'No video attached'}</Text></View>{activeSource && <CheckCircle2 color={c.status.success.fg} size={18} />}</View>
 
-    {mode === 'link' ? <View style={styles.field}><Text style={styles.label}>VIDEO LINK</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Video link" autoCapitalize="none" autoCorrect={false} keyboardType="url" value={value.video_url} onChangeText={(video_url) => onChange({ video_url })} placeholder="https://youtube.com/watch?v=…" placeholderTextColor={c.text.body} style={styles.input} /><Text style={styles.help}>Paste a YouTube URL or another secure video link.</Text></View> : <View style={styles.uploadPanel}>
+    {mode === 'link' ? <View style={styles.field}><Text style={styles.label}>VIDEO LINK</Text><TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel="Video link" autoCapitalize="none" autoCorrect={false} keyboardType="url" value={value.video_url} onChangeText={(video_url) => onChange({ video_url })} placeholder="https://youtube.com/watch?v=…" placeholderTextColor={c.text.body} style={styles.input} /><Text style={styles.help}>Paste a YouTube URL or another secure video link.</Text></View> : <View style={styles.uploadPanel}>
       {value.s3_video_key ? <View style={styles.fileCard}><View style={styles.fileIcon}><Film color={c.text.body} size={20} /></View><View style={styles.flex}><Text numberOfLines={2} style={styles.fileName}>{fileName}</Text><Text style={styles.fileMeta}>{[fileSize, uploadMeta].filter(Boolean).join(' · ')}</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Remove hosted video" disabled={uploading} onPress={() => void clearUpload()} style={styles.remove}><X color={c.text.body} size={18} /></Pressable></View> : <View style={styles.picker}><UploadCloud color={c.text.body} size={27} /><Text style={styles.pickerTitle}>{uploading ? 'Uploading lesson video…' : 'Choose a lesson video'}</Text><Text style={styles.pickerCopy}>MP4, MOV, M4V, or WebM · up to 5 GB</Text></View>}
       {(uploading || progress > 0) && <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: progress }} style={styles.progress}><View style={styles.progressTop}><Text style={styles.progressText}>{status}</Text><Text style={styles.progressPercent}>{progress}%</Text></View><View style={styles.track}><View style={[styles.fill, { width: `${progress}%` }]} /></View></View>}
       {confirming && <Pressable accessibilityRole="button" onPress={cancelConfirmation} style={styles.replace}><X color={c.text.body} size={17} /><Text style={styles.replaceText}>Cancel upload</Text></Pressable>}

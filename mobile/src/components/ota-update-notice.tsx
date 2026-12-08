@@ -4,8 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
 import { fontScaleLimits, fonts, typography } from '@/constants/csg-theme';
+import { useCohortNoticeClearance } from '@/hooks/use-cohort-notice-clearance';
 import { useKeyboardOpen } from '@/hooks/use-keyboard-open';
 import { useOtaUpdates } from '@/hooks/use-ota-updates';
+import { useMaintenanceMode } from '@/lib/maintenance-mode';
 import * as Updates from 'expo-updates';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { platformBrand } from '@/lib/platform-brand';
@@ -67,17 +69,23 @@ export function OtaRestartRow() {
  * between them is left for other bottom chrome, such as the cohort notice. Never dock it on a screen
  * with a composer or a bottom action bar. `inline` flows it into scrolling content with no inputs at
  * all, such as the error fallback. Pass `active={false}` while the host screen is covered (a pushed
- * screen keeps the tab roots mounted) so it neither shows nor announces there.
+ * screen keeps the tab roots mounted) so it neither shows nor announces there. Docked, it shows only
+ * when no other notice does: it yields to the maintenance banner and the cohort notice.
  */
 export function OtaUpdateNotice({ bottomOffset, hostBottom, inline = false, active = true }: { bottomOffset?: number; hostBottom?: number; inline?: boolean; active?: boolean }) {
   const ota = useContext(OtaReady);
   const keyboardOpen = useKeyboardOpen();
+  const maintenance = useMaintenanceMode();
+  const cohortNoticeShown = useCohortNoticeClearance() > 0;
   // The app switcher shows the installed app's name, not the school's product name.
   const restartCopy = Platform.OS === 'ios' ? `Swipe ${platformBrand.productName} away in the app switcher, then reopen it.` : `Close ${platformBrand.productName} from recent apps, then reopen it.`;
   const copy = `Finish any message, upload or submission first. ${restartCopy}`;
 
   // Hidden, not collapsed, while the keyboard is up: the student is typing and every point of the screen is in use.
   if (!ota || !active || !ota.ready || ota.dismissed || keyboardOpen) return null;
+  // One notice at a time: maintenance and offline or access notices say whether work can happen now, so the update
+  // waits (unannounced) until they clear. The Profile restart row still offers it. The error fallback never yields.
+  if (!inline && (maintenance.active || cohortNoticeShown)) return null;
   return <NoticeCard copy={copy} ota={ota} bottomOffset={bottomOffset} hostBottom={hostBottom} inline={inline} />;
 }
 

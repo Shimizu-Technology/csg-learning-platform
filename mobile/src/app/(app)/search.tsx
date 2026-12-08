@@ -8,7 +8,8 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useRouter, type Href } from 'expo-router';
 import { Clock, FolderOpen, Hash, Search as SearchIcon, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Modal, Pressable as RNPressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable as RNPressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/avatar';

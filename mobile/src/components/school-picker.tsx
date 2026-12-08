@@ -1,11 +1,12 @@
 import { Building2, Check, ChevronRight } from 'lucide-react-native';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { safeLogoUrl, schoolActionColor } from '@/lib/school-brand';
 import {
   normalizeSchoolSlug,
@@ -70,6 +71,8 @@ export function SchoolPicker({
   const [slugInput, setSlugInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [showManualEntry, setShowManualEntry] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
 
   const showNote = Boolean(error) && (schools.length > 0 || error === SCHOOL_ACCESS_REJECTED_MESSAGE);
 
@@ -85,8 +88,9 @@ export function SchoolPicker({
 
   const renderManualCard = () => (
     <View style={styles.manualCard}>
-      <Text style={styles.label}>School code</Text>
+      <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.label}>School code</Text>
       <TextInput
+        {...keyboardSpace.inputProps}
         accessibilityLabel="School code"
         autoCapitalize="none"
         autoCorrect={false}
@@ -119,7 +123,13 @@ export function SchoolPicker({
 
   return (
     <SafeAreaView style={styles.safe} testID="school-picker">
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        ref={scrollRef}
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        {...keyboardSpace.scrollProps}
+      >
         <View style={styles.icon}>
           <Building2 color={c.text.body} size={28} strokeWidth={2} />
         </View>
@@ -133,7 +143,7 @@ export function SchoolPicker({
         </Text>
 
         {showNote ? (
-          <Text accessibilityLiveRegion="polite" style={styles.note}>{error}</Text>
+          <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={fontScaleLimits.content} style={styles.note}>{error}</Text>
         ) : null}
 
         {schools.length > 0 ? (

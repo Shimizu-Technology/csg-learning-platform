@@ -1,8 +1,9 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
-import { KeyboardAvoidingView, StyleSheet, Text } from 'react-native';
+import { Dimensions, KeyboardAvoidingView, ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  MAINTENANCE_BANNER_MAX_COPY_RATIO,
   MaintenanceBannerLayout,
   useMaintenanceBannerHeight,
 } from '@/components/maintenance-banner';
@@ -121,6 +122,19 @@ describe('MaintenanceBannerLayout', () => {
     expect(screen.queryByTestId('maintenance-banner')).toBeNull();
     expect(screen.getByTestId('probe-banner-height').props.children).toBe('0');
     expect(screen.UNSAFE_getByType(KeyboardAvoidingView).props.keyboardVerticalOffset).toBe(0);
+    screen.unmount();
+  });
+
+  it('caps the banner at the largest text, so its copy scrolls instead of pushing the header and tab bar away', () => {
+    setMaintenanceState({ active: true, message: "We're doing scheduled maintenance. You can still read lessons and messages, but you can't make changes right now." });
+    const screen = renderWithOuterSafeArea();
+    const bannerStyle = StyleSheet.flatten(screen.getByTestId('maintenance-banner').props.style);
+    expect(bannerStyle.maxHeight).toBe(62 + 10 + Math.round(Dimensions.get('window').height * MAINTENANCE_BANNER_MAX_COPY_RATIO));
+    const copy = screen.getByText(/scheduled maintenance/);
+    expect(copy.props.maxFontSizeMultiplier).toBe(2.2);
+    let parent = copy.parent;
+    while (parent && parent.type !== ScrollView) parent = parent.parent;
+    expect(parent).toBeTruthy();
     screen.unmount();
   });
 });

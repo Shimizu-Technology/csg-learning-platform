@@ -5,6 +5,7 @@ import type { StarterLinkContext } from '@/components/authored-content';
 import { LessonMarkdown } from '@/components/lesson-markdown';
 import { fonts, monoFont } from '@/constants/csg-theme';
 import { isHtmlSource } from '@/lib/authored-content';
+import { useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { composerInputBehavior } from '@/lib/composer-input';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
@@ -21,6 +22,7 @@ export function StaffMarkdownEditor({ value, onChange, accessibilityLabel = 'Exe
   const { colors: c, scheme } = useTheme();
   const [preview, setPreview] = useState(false);
   const [selection, setSelection] = useState(initialSelection);
+  const keepInput = useKeepInputProps();
   // Older rich-text bodies are HTML; saving keeps them byte-for-byte, so name them honestly.
   const html = isHtmlSource(value);
   const inputBehavior = html
@@ -35,6 +37,7 @@ export function StaffMarkdownEditor({ value, onChange, accessibilityLabel = 'Exe
       }} />
     </View>
     {preview ? <View style={styles.preview}><LessonMarkdown body={value} starterLinks={starterLinks} /></View> : <TextInput
+      {...keepInput}
       keyboardAppearance={scheme}
       accessibilityLabel={accessibilityLabel}
       {...inputBehavior}

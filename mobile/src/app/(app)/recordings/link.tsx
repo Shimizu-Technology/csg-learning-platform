@@ -7,14 +7,15 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { CalendarDays, Check, ChevronRight, Film, Link2 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { StaffOnlyScreen } from '@/components/staff-only-screen';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { demoStaffDashboard } from '@/lib/demo-staff';
 import { learningKeys } from '@/lib/learning';
 import { resolveMediaSource } from '@/lib/media-source';
@@ -31,6 +32,8 @@ export default function RecordingLinkScreen() {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
   const maintenanceBannerHeight = useMaintenanceBannerHeight();
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const router = useRouter();
   const queryClient = useQueryClient();
   const auth = useCsgAuth();
@@ -79,14 +82,14 @@ export default function RecordingLinkScreen() {
 
   const ready = Boolean(cohortId && title.trim() && source);
   return <SafeAreaView edges={['top']} style={styles.safe}>
-    <View style={styles.header}><BackButton style={styles.back} /><View style={styles.flex}><Text style={styles.kicker}>STAFF PUBLISHING</Text><Text style={styles.headerTitle}>Add recording link</Text></View></View>
+    <View style={styles.header}><BackButton style={styles.back} /><View style={styles.flex}><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.kicker}>STAFF PUBLISHING</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>Add recording link</Text></View></View>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.flex}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}>
         <View style={styles.hero}><View style={styles.heroIcon}><Link2 color={c.text.body} size={24} /></View><Text style={styles.heroTitle}>Bring a hosted replay into {brand.schoolAbbreviation}</Text><Text style={styles.heroCopy}>Paste a secure YouTube, Vimeo, Loom, or direct video link. Students can watch supported players without leaving the app.</Text></View>
 
         <View style={styles.section}><Text style={styles.label}>1 · CHOOSE CLASS</Text><View style={styles.stack}>{cohorts.map((cohort) => <Pressable key={cohort.id} accessibilityRole="radio" accessibilityState={{ checked: cohortId === cohort.id }} onPress={() => setCohortId(cohort.id)} style={[styles.choice, cohortId === cohort.id && styles.choiceSelected]}><View style={[styles.choiceIcon, cohortId === cohort.id && styles.choiceIconSelected]}>{cohortId === cohort.id ? <Check color={c.text.strong} size={17} /> : <Film color={c.text.body} size={17} />}</View><View style={styles.flex}><Text style={styles.choiceTitle}>{cohort.name}</Text><Text style={styles.choiceMeta}>Started {cohort.start_date}</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable>)}</View>{!cohorts.length && <Text style={styles.help}>There are no active cohorts available.</Text>}</View>
 
-        <View style={styles.section}><Text style={styles.label}>2 · RECORDING DETAILS</Text><Text style={styles.inputLabel}>Video link</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Recording video link" value={url} editable={!saving} autoCapitalize="none" autoCorrect={false} keyboardType="url" onChangeText={setUrl} placeholder="https://youtube.com/watch?v=..." placeholderTextColor={c.text.body} style={styles.input} />{!!url.trim() && <Text style={[styles.help, !source && styles.invalid]}>{source ? `${source.providerLabel} · ${source.type === 'external' ? 'opens with the original host' : 'plays in the app'}` : 'Use a valid HTTPS link.'}</Text>}<Text style={styles.inputLabel}>Title</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Recording title" value={title} editable={!saving} onChangeText={setTitle} placeholder="Week 1 class replay" placeholderTextColor={c.text.body} style={styles.input} /><Text style={styles.inputLabel}>Description (optional)</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Recording description" value={description} editable={!saving} onChangeText={setDescription} placeholder="Topics covered in this class" placeholderTextColor={c.text.body} multiline style={[styles.input, styles.multiline]} /><Text style={styles.inputLabel}>Date recorded</Text><View style={styles.dateInput}><CalendarDays color={c.text.body} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Date recorded in year month day format" value={recordedDate} editable={!saving} onChangeText={setRecordedDate} placeholder="YYYY-MM-DD" placeholderTextColor={c.text.body} style={styles.dateText} /></View></View>
+        <View style={styles.section}><Text style={styles.label}>2 · RECORDING DETAILS</Text><Text style={styles.inputLabel}>Video link</Text><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Recording video link" value={url} editable={!saving} autoCapitalize="none" autoCorrect={false} keyboardType="url" onChangeText={setUrl} placeholder="https://youtube.com/watch?v=..." placeholderTextColor={c.text.body} style={styles.input} />{!!url.trim() && <Text style={[styles.help, !source && styles.invalid]}>{source ? `${source.providerLabel} · ${source.type === 'external' ? 'opens with the original host' : 'plays in the app'}` : 'Use a valid HTTPS link.'}</Text>}<Text style={styles.inputLabel}>Title</Text><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Recording title" value={title} editable={!saving} onChangeText={setTitle} placeholder="Week 1 class replay" placeholderTextColor={c.text.body} style={styles.input} /><Text style={styles.inputLabel}>Description (optional)</Text><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Recording description" value={description} editable={!saving} onChangeText={setDescription} placeholder="Topics covered in this class" placeholderTextColor={c.text.body} multiline style={[styles.input, styles.multiline]} /><Text style={styles.inputLabel}>Date recorded</Text><View style={styles.dateInput}><CalendarDays color={c.text.body} size={18} /><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Date recorded in year month day format" value={recordedDate} editable={!saving} onChangeText={setRecordedDate} placeholder="YYYY-MM-DD" placeholderTextColor={c.text.body} style={styles.dateText} /></View></View>
 
         <View style={styles.section}><Text style={styles.label}>3 · STUDENT ACCESS</Text><View style={styles.visibilityCard}><View style={styles.flex}><Text style={styles.visibilityTitle}>Publish immediately</Text><Text style={styles.visibilityCopy}>{publishImmediately ? 'Students get access as soon as you save.' : 'Recommended: save privately, review it, then publish when ready.'}</Text></View><Switch accessibilityLabel="Publish immediately" disabled={saving} value={publishImmediately} onValueChange={setPublishImmediately} {...switchColors(c, publishImmediately)} /></View></View>
 

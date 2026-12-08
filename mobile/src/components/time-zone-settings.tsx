@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { matchingTimeZones, preservesLegacyViewerTime, resolveViewerZone, timeZoneName, timeZoneOptionsLabel } from '@/lib/school-time';
+import { useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { useSession } from '@/providers/session-provider';
 import { makeStyles } from '@/providers/theme-provider';
 
@@ -20,6 +21,7 @@ export function TimeZoneSettings() {
   const styles = useStyles();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const keepInput = useKeepInputProps();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [unseenHint, setUnseenHint] = useState<string | null>(null);
@@ -73,7 +75,7 @@ export function TimeZoneSettings() {
     </View>}
     {open && <View style={styles.group}>
       <Button label="Use automatic" variant="secondary" disabled={saving} onPress={() => void save(deviceZone ?? null, 'auto')} />
-      <TextInput accessibilityLabel="Search time zones" placeholder="Search time zones" value={search} onChangeText={setSearch} style={styles.input} autoCapitalize="none" />
+      <TextInput {...keepInput} accessibilityLabel="Search time zones" placeholder="Search time zones" value={search} onChangeText={setSearch} style={styles.input} autoCapitalize="none" />
       <ScrollView style={styles.results} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
         {zones.map((option) => <Button key={option} label={timeZoneOptionsLabel(option)} variant={manual && option === zone ? 'primary' : 'quiet'} disabled={saving} onPress={() => void save(option, 'manual')} />)}
         {zones.length === 0 && <Text style={styles.copy}>No matching time zones.</Text>}

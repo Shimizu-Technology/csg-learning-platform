@@ -8,7 +8,8 @@ import { CohortProvider, useCohort } from '@/providers/cohort-provider';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { AppState, Text } from 'react-native';
+import { AppState, ScrollView, Text } from 'react-native';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 import ActivityScreen from '../../app/(app)/activity';
 import UpdatesScreen from '../../app/(app)/(tabs)/updates';
 import SupportScreen from '../../app/(app)/staff/support/[id]';
@@ -47,7 +48,14 @@ jest.mock('@/providers/cohort-provider', () => {
 jest.mock('@/lib/external-links', () => ({ openWebTask: (...args: unknown[]) => mockHandoff(...args), openAuthenticatedWebPage: (...args: unknown[]) => mockHandoff(...args), onWebHandoffClosed: jest.fn(() => () => {}) }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
-jest.mock('@/components/lesson-content-block', () => ({ LessonContentBlockCard: () => null }));
+jest.mock('@/components/lesson-content-block', () => ({
+  // Stands in for a block's submission field, which takes the screen's keyboard handling through context.
+  LessonContentBlockCard: ({ block }: { block: { id: number } }) => {
+    const { TextInput } = jest.requireActual('react-native');
+    const { useKeepInputProps } = jest.requireActual('@/hooks/use-keep-input-above-keyboard');
+    return <TextInput accessibilityLabel={`Submission field ${block.id}`} {...useKeepInputProps()} />;
+  },
+}));
 jest.mock('@/components/lesson-objectives', () => ({ LessonObjectives: () => null }));
 jest.mock('@/components/staff-lesson-editor', () => ({
   StaffLessonEditor: ({ onOpenWeb }: { onOpenWeb: () => void }) => {
@@ -116,6 +124,12 @@ it('shows inaccessible cohort recovery without fetching under the selected cohor
   expect(screen.getByText('No access')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Back to/ })).toBeTruthy();
   expect(mockApi.lesson).not.toHaveBeenCalled();
+});
+it('keeps lesson submission fields above the keyboard through the lesson scroll view', async () => {
+  mockParams = { id: '42', cohort_id: '2' };
+  const screen = render(<LessonScreen />, { wrapper: Wrapper });
+  const scroll = expectKeptAboveKeyboard(await screen.findByLabelText('Submission field 8'));
+  expect({ insets: scroll.props.automaticallyAdjustKeyboardInsets, taps: scroll.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
 });
 it('keeps old lesson links scoped to the current cohort', async () => {
   mockParams = { id: '42' };
@@ -444,6 +458,22 @@ it('retains Back while help loads and on a denied target', async () => {
   expect(screen.getByRole('button', { name: /Back to/ })).toBeTruthy();
 });
 
+it('keeps the help-request reply box and its send actions clear of the keyboard', async () => {
+  mockStaff = true; mockParams = { id: '41' };
+  mockApi.helpRequest.mockResolvedValue({ help_request: { id: 41, cohort: { id: 2, name: 'Source cohort' }, context_type: 'lesson', context_id: 42, context_path: '/lessons/42?cohort_id=2', context_label: 'Loops', status: 'open', category: 'concept', urgency: 'normal', created_at: '2026-10-22', message: 'My loop never stops', replies: [] } });
+  const screen = render(<SupportScreen />, { wrapper: Wrapper });
+  const input = await screen.findByLabelText('Reply to the student');
+  // The scroll view keeps room under the keyboard, scrolls the focused box above it as it opens and as the text
+  // grows (useKeepInputAboveKeyboard), and leaves Send reply and Reply & resolve one tap away while it is open.
+  let scroll = input.parent;
+  while (scroll && scroll.type !== ScrollView) scroll = scroll.parent;
+  expect({ insets: scroll?.props.automaticallyAdjustKeyboardInsets, taps: scroll?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(typeof scroll?.props.onScroll).toBe('function');
+  expect(typeof input.props.onContentSizeChange).toBe('function');
+  expect(scroll!.findByProps({ children: 'Send reply' })).toBeTruthy();
+  expect(scroll!.findByProps({ children: 'Reply & resolve' })).toBeTruthy();
+});
+
 it('replies to a help request and keeps it open, or replies and resolves (U-4.7)', async () => {
   mockStaff = true; mockParams = { id: '41' };
   const open = { id: 41, cohort: { id: 2, name: 'Source cohort' }, context_type: 'lesson', context_id: 42, context_path: '/lessons/42?cohort_id=2', context_label: 'Loops', status: 'open', category: 'concept', urgency: 'normal', created_at: '2026-10-22', message: 'My loop never stops', replies: [] };
@@ -495,6 +525,20 @@ it('uses the grading total and selected filter in the root tab without a back bu
   expect(screen.getByRole('button', { name: 'Redos', selected: true })).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'Waiting', selected: false }));
   expect(mockRouter.setParams).toHaveBeenCalledWith({ filter: 'ungraded', page: '1' });
+});
+
+it('keeps the Support tab reply sheet\'s box above the keyboard', async () => {
+  mockStaff = true;
+  mockApi.supportQueue.mockResolvedValue({ support_queue: demoSupportQueue });
+  const screen = render(<SupportTab />, { wrapper: Wrapper });
+  fireEvent.press((await screen.findAllByText('Reply'))[0]);
+  const input = await screen.findByLabelText('Reply to the student');
+  let scroll = input.parent;
+  while (scroll && scroll.type !== ScrollView) scroll = scroll.parent;
+  expect({ insets: scroll?.props.automaticallyAdjustKeyboardInsets, taps: scroll?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(typeof scroll?.props.onScroll).toBe('function');
+  expect(typeof input.props.onContentSizeChange).toBe('function');
+  expect(input.props.maxFontSizeMultiplier).toBe(2.2);
 });
 
 it('opens root Support without a back button', async () => {

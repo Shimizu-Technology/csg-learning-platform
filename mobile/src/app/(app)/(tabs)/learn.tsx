@@ -12,7 +12,7 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter, type Href } from 'expo-router';
 import { AlertTriangle, ArrowRight, BookMarked, BookOpen, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, Film, FolderOpen, Lock, Play, RefreshCw, Search } from 'lucide-react-native';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Linking, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -21,6 +21,7 @@ import { CohortSwitcher } from '@/components/cohort-switcher';
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { StaffCurriculumLibrary } from '@/components/staff-curriculum';
 import { fontScaleLimits, fonts, tabularNums, typography } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { demoDashboard } from '@/lib/demo-learning';
 import { demoStaffCurriculum } from '@/lib/demo-staff';
 import { learnerModuleTypeLabel, loadStaffCurriculumDetails } from '@/lib/curriculum';
@@ -45,6 +46,8 @@ export default function LearnScreen() {
   const { selectedCohortId, selectedCohort, loading: cohortLoading, error: cohortError, stale: cohortStale, refresh } = useCohort();
   const attendanceRefresh = useLearnerAttendanceRefresh(selectedCohortId);
   const [filter, setFilter] = useState('');
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const [outlineFilterState, setOutlineFilterState] = useState<{ cohortId: number | null; filter: OutlineFilter }>({ cohortId: selectedCohortId, filter: 'all' });
   const outlineFilter: OutlineFilter = outlineFilterState.cohortId === selectedCohortId ? outlineFilterState.filter : 'all';
   const setOutlineFilter = (next: OutlineFilter) => setOutlineFilterState({ cohortId: selectedCohortId, filter: next });
@@ -146,7 +149,7 @@ export default function LearnScreen() {
     void Promise.all(tasks);
   };
 
-  return <SafeAreaView edges={['top']} style={styles.safe}><ScrollView refreshControl={<RefreshControl refreshing={activeQuery.isRefetching || outlineQuery.isRefetching || attendanceRefresh.isFetching} onRefresh={handleRefresh} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
+  return <SafeAreaView edges={['top']} style={styles.safe}><ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} refreshControl={<RefreshControl refreshing={activeQuery.isRefetching || outlineQuery.isRefetching || attendanceRefresh.isFetching} onRefresh={handleRefresh} tintColor={c.text.body} />} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>
     <View style={styles.topRow}><CohortSwitcher compact /><SearchHeaderButton inline /></View>
     <View style={styles.heroBlock}>
       <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.title}>Learn</Text>
@@ -187,7 +190,7 @@ export default function LearnScreen() {
         <ResourceButton title="Content on the web" copy="Use desktop tools for operations not yet native" icon={<ExternalLink color={c.text.body} size={20} />} onPress={() => void openAuthenticatedWebPage(api, '/admin/content').catch((error) => Alert.alert('Could not open curriculum tools', (error as Error).message))} />
       </View>
     </> : !student?.enrolled ? <LearningCard><Text style={styles.staffTitle}>No active curriculum</Text><Text style={styles.staffCopy}>An active cohort enrollment is required before lessons can appear.</Text></LearningCard> : <>
-      <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Search lessons" value={filter} onChangeText={setFilter} placeholder="Find a module or lesson" placeholderTextColor={c.text.body} style={styles.input} /></View>
+      <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Search lessons" value={filter} onChangeText={setFilter} placeholder="Find a module or lesson" placeholderTextColor={c.text.body} style={styles.input} /></View>
       {search ? <>
         <SectionHeading eyebrow={`${matches.length} ${matches.length === 1 ? 'lesson' : 'lessons'}`} title="Search results" />
         <View style={styles.stack}>{matches.map(({ module, lesson }) => {
@@ -327,7 +330,7 @@ export default function LearnScreen() {
         <ResourceButton title="Class resources" copy="References, starter files, and useful links" icon={<FolderOpen color={c.text.body} size={20} />} onPress={() => router.push('/resources')} />
       </View>
     </>}
-  </ScrollView></SafeAreaView>;
+  </KeepInputAboveKeyboard></ScrollView></SafeAreaView>;
 }
 
 function ResourceButton({ title, copy, icon, onPress }: { title: string; copy: string; icon: ReactNode; onPress: () => void }) {

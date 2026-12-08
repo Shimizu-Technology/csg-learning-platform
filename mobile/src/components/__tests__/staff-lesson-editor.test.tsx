@@ -1,10 +1,11 @@
-import { themes } from '@/constants/csg-theme';
+import { fontScaleLimits, themes } from '@/constants/csg-theme';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, ScrollView, StyleSheet } from 'react-native';
 
 import { demoLesson } from '@/lib/demo-learning';
 import { ApiError } from '@/lib/api';
 import { fieldsForLesson, lessonForEditorInput } from '@/lib/lesson-editor';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 jest.mock('expo-router', () => ({ useRouter: () => ({ back: jest.fn(), canGoBack: () => true }), usePathname: () => '/staff/lesson/1/edit' }));
 
@@ -303,4 +304,26 @@ it.each(['Keep saved Markdown', 'Use draft anyway'])('requires an explicit choic
   fireEvent.press(screen.getByLabelText('Save lesson'));
   await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
   expect(onSave.mock.calls[0][0].exercise.body).toBe(choice === 'Keep saved Markdown' ? body : htmlDraft);
+});
+
+it('keeps every editor field, including those in child editors, clear of the keyboard', async () => {
+  const screen = render(<StaffLessonEditor {...uploadProps} lesson={lesson} userId={7} onBack={jest.fn()} onSave={jest.fn()} onReload={async () => lesson} />);
+  await waitFor(() => expect(screen.getByLabelText('Save lesson')).toBeDisabled());
+  for (const label of ['Lesson title', 'Exercise instructions', 'Exercise filename', 'Instructor solution']) {
+    const scroll = expectKeptAboveKeyboard(screen.getByLabelText(label));
+    // The KeyboardAvoidingView makes the room; adding inset adjustment too scrolled fields under the header.
+    expect(scroll.props.automaticallyAdjustKeyboardInsets).toBeUndefined();
+  }
+  // The header stays one line tall at the largest text, so the fields keep room above the keyboard.
+  expect(screen.getByText('CURRICULUM EDITOR').props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+});
+
+it('keeps Edit, Preview draft and the draft status on one row that scrolls sideways (UI-01)', async () => {
+  const screen = render(<StaffLessonEditor {...uploadProps} lesson={lesson} userId={7} onBack={jest.fn()} onSave={jest.fn()} onReload={async () => lesson} />);
+  await waitFor(() => expect(screen.getByLabelText('Save lesson')).toBeDisabled());
+  let row = screen.getByText('Preview draft').parent;
+  while (row && row.type !== ScrollView) row = row.parent;
+  expect(row?.props.horizontal).toBe(true);
+  expect(StyleSheet.flatten(row?.props.contentContainerStyle).flexWrap).toBeUndefined();
+  for (const label of ['Edit', 'Preview draft']) expect(screen.getByText(label).props.numberOfLines).toBe(1);
 });

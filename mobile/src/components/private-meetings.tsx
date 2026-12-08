@@ -3,7 +3,8 @@ import { preservesLegacyViewerTime, resolveClassTimeZone, resolveViewerZone, tim
 import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useRef, useState, type PropsWithChildren } from 'react';
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { CalendarCheck } from 'lucide-react-native';
 import { fonts } from '@/constants/csg-theme';
 import { brand } from '@/lib/brand';

@@ -28,6 +28,8 @@ import ModuleScreen from '../../app/(app)/module/[id]';
 // eslint-disable-next-line import/first
 import LearnScreen from '../../app/(app)/(tabs)/learn';
 // eslint-disable-next-line import/first
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
+// eslint-disable-next-line import/first
 import StaffStudentScreen from '../../app/(app)/staff/student/[id]';
 // eslint-disable-next-line import/first
 import ActivityScreen from '../../app/(app)/activity';
@@ -96,6 +98,13 @@ test('module opened from an explicit completed enrollment keeps that cohort', as
   await screen.findAllByText('Module 12');
   expect(dashboard).toHaveBeenCalledWith(expect.anything(), 12);
 });
+test('Learn search stays clear of the keyboard, and results open with one tap while it is up', async () => {
+  const screen = mount(<LearnScreen />);
+  await screen.findAllByText('Module 4');
+  const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Search lessons'));
+  expect({ insets: scroll.props.automaticallyAdjustKeyboardInsets, taps: scroll.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+});
+
 test('Learn search shows matching lesson breadcrumbs/status and locked matches, then restores module browsing', async () => {
   loading = true;
   const screen = mount(<LearnScreen />);

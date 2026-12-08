@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as DocumentPicker from 'expo-document-picker';
 import { useLocalSearchParams } from 'expo-router';
 import { ExternalLink, FolderLock, FolderOpen, Search } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -39,7 +39,8 @@ import {
 } from '@/lib/drive-helpers';
 import { LearningCard } from '@/components/learning-ui';
 import { ErrorState, LoadingState } from '@/components/screen-states';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { demoDashboard } from '@/lib/demo-learning';
 import { openExternalPage } from '@/lib/external-links';
 import { learningKeys } from '@/lib/learning';
@@ -55,6 +56,8 @@ export default function ResourcesScreen() {
   const { selectedCohortId, selectedCohort } = useCohort();
   const { q, file: fileParam } = useLocalSearchParams<{ q?: string; file?: string }>();
   const [filter, setFilter] = useState(q || '');
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const query = useQuery({
     queryKey: learningKeys.resources(user?.id || 0),
     queryFn: ({ signal }) => auth.demo ? Promise.resolve({ resources: demoDashboard.resources ?? [] }) : api.resources(signal),
@@ -282,15 +285,15 @@ export default function ResourcesScreen() {
     </View>
   </> : null;
 
-  return <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton style={styles.back} /><View><Text style={styles.headerKicker}>LEARNING DRIVE</Text><Text style={styles.headerTitle}>Resources</Text></View></View>{query.isPending && !query.data ? <LoadingState label="Loading resources" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <ScrollView refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); if (filesQuery.isFetched) void filesQuery.refetch(); }} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
+  return <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton style={styles.back} /><View><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.headerKicker}>LEARNING DRIVE</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>Resources</Text></View></View>{query.isPending && !query.data ? <LoadingState label="Loading resources" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => { void query.refetch(); if (filesQuery.isFetched) void filesQuery.refetch(); }} tintColor={c.text.body} />} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>
     <PausedLearningCard cohortId={selectedCohortId} />
     {query.isError && <View style={styles.offline}><Text style={styles.offlineText}>Showing saved resources. Pull to reconnect.</Text></View>}
     <Text style={styles.title}>Everything useful, close at hand.</Text><Text style={styles.subtitle}>{selectedCohort ? `${selectedCohort.name} · ` : ''}Open class references and starter files without hunting through old messages.</Text>
-    <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Search resources" value={filter} onChangeText={setFilter} placeholder="Search files, docs, and resources" placeholderTextColor={c.text.body} style={styles.input} /></View>
+    <View style={styles.search}><Search color={c.text.muted} size={18} /><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Search resources" value={filter} onChangeText={setFilter} placeholder="Search files, docs, and resources" placeholderTextColor={c.text.body} style={styles.input} /></View>
     {fileSections}
     {sections.map(({ title, copy, items }) => <View key={title} style={styles.section}><Text accessibilityRole="header" style={styles.category}>{title}</Text><Text style={styles.resourceCopy}>{copy}</Text><View style={styles.stack}>{(items || []).map((resource) => resource.download_id ? <View key={`${resource.cohort_id}:${resource.id}`}>{!selectedCohortId && resource.cohort_name && <Text style={styles.resourceCopy}>{resource.cohort_name}</Text>}<CourseFileCard resource={resource} /></View> : <LearningCard key={`${resource.cohort_id}:${resource.id}`} onPress={() => void openExternalPage(resource.url).catch((error) => Alert.alert('Could not open resource', (error as Error).message))} label={`Open ${resource.title}`}><View style={styles.row}><View style={styles.icon}><FolderOpen color={c.text.body} size={20} /></View><View style={styles.flex}><Text style={styles.resourceTitle}>{resource.title}</Text>{!selectedCohortId && resource.cohort_name && <Text style={styles.resourceCopy}>{resource.cohort_name}</Text>}{resource.description && <Text style={styles.resourceCopy}>{resource.description}</Text>}</View><ExternalLink color={c.text.muted} size={18} /></View></LearningCard>)}</View></View>)}
     {!resources.length && !hasFolder && !filesFailed && <View style={styles.empty}><FolderOpen color={c.text.body} size={30} /><Text style={styles.emptyTitle}>{filter ? 'No matching resources' : 'No resources yet'}</Text><Text style={styles.emptyCopy}>{filter ? 'Try a different search.' : 'Shared class links will appear here.'}</Text></View>}
-  </ScrollView>}</SafeAreaView>;
+  </KeepInputAboveKeyboard></ScrollView>}</SafeAreaView>;
 }
 
 const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({

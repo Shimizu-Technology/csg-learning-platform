@@ -8,7 +8,7 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
-import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import {
   SafeAreaFrameContext,
   SafeAreaInsetsContext,
@@ -18,7 +18,7 @@ import {
   type Metrics,
   type Rect,
 } from 'react-native-safe-area-context';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import { formatMaintenanceMessage, useMaintenanceMode } from '@/lib/maintenance-mode';
 import { useSession } from '@/providers/session-provider';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
@@ -30,6 +30,9 @@ const FALLBACK_INSETS_CONTEXT = createContext<EdgeInsets | null>(null);
 const FALLBACK_FRAME_CONTEXT = createContext<Rect | null>(null);
 
 const MaintenanceBannerHeightContext = createContext(0);
+
+/** Tallest share of the window the banner's copy may take; at the largest text it scrolls inside the banner instead of pushing the screen's header and tab bar away. */
+export const MAINTENANCE_BANNER_MAX_COPY_RATIO = 0.25;
 
 export function useMaintenanceBannerHeight(): number {
   return useContext(MaintenanceBannerHeightContext);
@@ -43,6 +46,7 @@ export function MaintenanceBanner({ onHeightChange }: MaintenanceBannerProps = {
   const maintenance = useMaintenanceMode();
   const { user, deviceZone } = useSession();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const { colors: c } = useTheme();
   const styles = useStyles();
 
@@ -70,11 +74,13 @@ export function MaintenanceBanner({ onHeightChange }: MaintenanceBannerProps = {
       accessibilityRole="alert"
       accessibilityLiveRegion="polite"
       onLayout={handleLayout}
-      style={[styles.container, { paddingTop: Math.max(insets.top, 10) }]}
+      style={[styles.container, { paddingTop: Math.max(insets.top, 10), maxHeight: Math.max(insets.top, 10) + 10 + Math.round(height * MAINTENANCE_BANNER_MAX_COPY_RATIO) }]}
     >
       <View style={styles.row}>
         <Wrench color={c.status.warning.fg} size={16} style={styles.icon} />
-        <Text style={styles.text}>{message}</Text>
+        <ScrollView style={styles.copyScroll} bounces={false} showsVerticalScrollIndicator>
+          <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.text}>{message}</Text>
+        </ScrollView>
       </View>
     </View>
   );
@@ -148,13 +154,17 @@ const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    flexShrink: 1,
     gap: 8,
+  },
+  copyScroll: {
+    flex: 1,
+    alignSelf: 'stretch',
   },
   icon: {
     marginTop: 2,
   },
   text: {
-    flex: 1,
     color: c.status.warning.fg,
     fontFamily: fonts.medium,
     fontSize: 13,

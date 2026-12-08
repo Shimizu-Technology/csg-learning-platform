@@ -1,10 +1,11 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
-import { Text } from 'react-native';
+import { Text, TextInput } from 'react-native';
 import { CohortFileCard } from '@/components/cohort-file-card';
 import { DriveFolderStrip } from '@/components/drive-controls';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { LoadingState } from '@/components/ui/loading-state';
 import { isLearnerOverviewQuery, learningKeys } from '@/lib/learning';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 const mockCohortFileVersions = jest.fn();
 const mockDownloadCohortFile = jest.fn();
@@ -42,6 +43,18 @@ describe('Slice 2 native feel & parity components', () => {
     expect(view.getByText('Sheet body')).toBeTruthy();
     fireEvent.press(view.getByRole('button', { name: 'Close Rename folder' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a caller input in a BottomSheet clear of the keyboard as its focus bubbles up', () => {
+    const view = render(
+      <BottomSheet visible title="Meeting link" onClose={jest.fn()}>
+        <TextInput accessibilityLabel="Meeting link input" />
+      </BottomSheet>,
+    );
+    const scroll = expectKeptAboveKeyboard(view.getByLabelText('Meeting link input'));
+    // The caller's input carries none of the hook's props; the sheet's scroll view takes them instead.
+    expect(view.getByLabelText('Meeting link input').props.onFocus).toBeUndefined();
+    expect(typeof scroll.props.onFocus).toBe('function');
   });
 
   it('exposes a rename button on DriveFolderStrip when inside a folder', () => {

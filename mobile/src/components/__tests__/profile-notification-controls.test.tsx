@@ -2,6 +2,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert, Linking } from 'react-native';
 
 import ProfileScreen from '../../app/(app)/(tabs)/profile';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 import { attemptPushRegistration, getPushPermissionStatus, requestPushPermission } from '../../lib/push-notifications';
 
 const mockRouter = { push: jest.fn() };
@@ -369,6 +370,17 @@ describe('ProfileScreen course-specific controls', () => {
     mockDashboard = studentDashboard();
     const screen = render(<ProfileScreen />);
     expect(screen.queryByText(/GitHub/)).toBeNull();
+  });
+
+  it('keeps the GitHub username field clear of the keyboard', async () => {
+    mockDashboard = studentDashboard({ cohort: { id: 1, name: 'Pilot', cohort_type: 'bootcamp', start_date: '2026-12-01', status: 'active', requires_github: true } });
+    const screen = render(<ProfileScreen />);
+    await act(async () => {});
+    // The field sits low on the profile, inside an editor that takes the page's props through KeepInputAboveKeyboard.
+    const scroll = expectKeptAboveKeyboard(screen.getByLabelText('GitHub username'));
+    expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
+    // Save works in one tap with the keyboard open, whether or not the time zone settings show.
+    expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
   });
 
   it('shows the GitHub card when the course uses GitHub, or when the course cannot be loaded', () => {

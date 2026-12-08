@@ -8,14 +8,15 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, ChevronRight, Clock3, Plus, X } from 'lucide-react-native';
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { useMaintenanceBannerHeight } from '@/components/maintenance-banner';
 import { StaffOnlyScreen } from '@/components/staff-only-screen';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard, useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import type { CohortOfficeHour } from '@/lib/types';
 import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
@@ -49,6 +50,8 @@ export default function CohortScheduleScreen() {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const maintenanceBannerHeight = useMaintenanceBannerHeight();
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const { goBack } = useBackNavigation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const cohortId = Number(id);
@@ -94,8 +97,8 @@ export default function CohortScheduleScreen() {
 
   if (!user?.is_staff) return <StaffOnlyScreen message="An instructor or admin manages the cohort schedule." />;
   return <SafeAreaView edges={['top']} style={styles.safe}>
-    <View style={styles.header}><BackButton style={styles.iconButton} onPress={() => draft ? setDraft(null) : goBack()} /><View style={styles.flex}><Text style={styles.kicker}>{cohort?.name || 'COHORT'}</Text><Text style={styles.headerTitle}>{draft ? draft.id ? 'Edit session' : 'New session' : 'Schedule'}</Text></View>{draft ? <Pressable accessibilityRole="button" accessibilityLabel="Close editor" onPress={() => setDraft(null)} style={styles.iconButton}><X color={c.text.body} size={20} /></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel="Add a session" onPress={() => setDraft({ ...emptyDraft })} style={styles.add}><Plus color={c.text.strong} size={19} /></Pressable>}</View>
-    {query.isPending && !query.data ? <LoadingState label="Loading sessions" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.flex}><ScrollView keyboardShouldPersistTaps="handled" refreshControl={!draft ? <RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} /> : undefined} contentContainerStyle={styles.content}>
+    <View style={styles.header}><BackButton style={styles.iconButton} onPress={() => draft ? setDraft(null) : goBack()} /><View style={styles.flex}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.kicker}>{cohort?.name || 'COHORT'}</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>{draft ? draft.id ? 'Edit session' : 'New session' : 'Schedule'}</Text></View>{draft ? <Pressable accessibilityRole="button" accessibilityLabel="Close editor" onPress={() => setDraft(null)} style={styles.iconButton}><X color={c.text.body} size={20} /></Pressable> : <Pressable accessibilityRole="button" accessibilityLabel="Add a session" onPress={() => setDraft({ ...emptyDraft })} style={styles.add}><Plus color={c.text.strong} size={19} /></Pressable>}</View>
+    {query.isPending && !query.data ? <LoadingState label="Loading sessions" /> : query.error && !query.data ? <ErrorState message={(query.error as Error).message} retry={() => void query.refetch()} /> : <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={maintenanceBannerHeight} style={styles.flex}><ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} refreshControl={!draft ? <RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} /> : undefined} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>
       {draft ? <>
         <Text style={styles.intro}>Times are in {schoolTimeDescription()}. The class will see this session and its meeting link.</Text>
         <Field label="TITLE" value={draft.title} onChangeText={(value) => update('title', value)} placeholder="Office hours or live class" />
@@ -109,18 +112,19 @@ export default function CohortScheduleScreen() {
         <Button accessibilityRole="button" accessibilityLabel="Save session" disabled={saving} onPress={() => void save()} style={[styles.save, saving && styles.disabled]} variant="primary" label={saving ? 'Saving…' : 'Save session'} textStyle={styles.saveText} />
         {draft.id && <Pressable accessibilityRole="button" accessibilityLabel="Remove session" disabled={saving} onPress={deactivate} style={styles.remove}><Text style={styles.removeText}>Remove this session</Text></Pressable>}
       </> : <><Text style={styles.eyebrow}>LIVE LEARNING</Text><Text style={styles.title}>Class sessions and office hours</Text><Text style={styles.intro}>Students see upcoming sessions on their cohort page. Tap any session to change its time or link.</Text>{(query.data?.office_hours || []).map((item) => <Fragment key={item.id}><Pressable accessibilityRole="button" accessibilityLabel={`Edit ${item.title}`} onPress={() => edit(item)} style={styles.session}><View style={styles.sessionIcon}>{item.event_kind === 'live_class' ? <CalendarDays color={c.text.body} size={20} /> : <Clock3 color={c.text.body} size={20} />}</View><View style={styles.flex}><Text style={styles.sessionTitle}>{item.title}</Text><Text style={styles.sessionTime}>{formatViewerDateTime(item.occurrences[0]?.starts_at || item.starts_at, { timeZone: item.timezone }, zone => formatCourseDateTime(item.occurrences[0]?.starts_at || item.starts_at, { weekday: true, timeZone: zone }))} · {item.recurrence === 'weekly' ? 'weekly' : 'one time'}</Text></View><ChevronRight color={c.text.muted} size={18} /></Pressable><ScheduledSessionCalendar session={item.occurrences?.[0] ?? item} schoolSlug={school?.slug} path={`/admin/cohorts/${cohortId}?tab=schedule`} /></Fragment>)}{!query.data?.office_hours.length && <Text style={styles.empty}>No sessions scheduled yet.</Text>}<Pressable accessibilityRole="button" onPress={() => setDraft({ ...emptyDraft })} style={styles.new}><Plus color={c.text.body} size={18} /><Text style={styles.newText}>Add a session</Text></Pressable></>}
-    </ScrollView></KeyboardAvoidingView>}
+    </KeepInputAboveKeyboard></ScrollView></KeyboardAvoidingView>}
   </SafeAreaView>;
 }
 
 function Field({ label, ...props }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; multiline?: boolean; autoCapitalize?: 'none'; keyboardType?: 'url' }) {
   const styles = useStyles();
-  const { colors: c, scheme } = useTheme(); return <View style={styles.fieldGroup}><Text style={styles.label}>{label}</Text><TextInput keyboardAppearance={scheme} accessibilityLabel={label} placeholderTextColor={c.text.body} style={[styles.field, props.multiline && styles.multiline]} {...props} /></View>; }
+  const { colors: c, scheme } = useTheme(); const keepInput = useKeepInputProps(); return <View style={styles.fieldGroup}><Text style={styles.label}>{label}</Text><TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel={label} placeholderTextColor={c.text.body} style={[styles.field, props.multiline && styles.multiline]} {...props} /></View>; }
 function WallTimeFields({ label, value, onChange }: { label: string; value: string; onChange: (part: 'date' | 'time', value: string) => void }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keepInput = useKeepInputProps();
   const [date = '', time = ''] = value.split('T');
-  return <View style={styles.fieldGroup}><Text style={styles.label}>{label}</Text><View style={styles.choiceRow}><TextInput keyboardAppearance={scheme} accessibilityLabel={`${label} date`} value={date} onChangeText={(next) => onChange('date', next)} placeholder="YYYY-MM-DD" placeholderTextColor={c.text.body} keyboardType="numbers-and-punctuation" style={[styles.field, styles.flex]} /><TextInput keyboardAppearance={scheme} accessibilityLabel={`${label} time`} value={time} onChangeText={(next) => onChange('time', next)} placeholder="HH:MM" placeholderTextColor={c.text.body} keyboardType="numbers-and-punctuation" style={[styles.field, styles.flex]} /></View></View>;
+  return <View style={styles.fieldGroup}><Text style={styles.label}>{label}</Text><View style={styles.choiceRow}><TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel={`${label} date`} value={date} onChangeText={(next) => onChange('date', next)} placeholder="YYYY-MM-DD" placeholderTextColor={c.text.body} keyboardType="numbers-and-punctuation" style={[styles.field, styles.flex]} /><TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel={`${label} time`} value={time} onChangeText={(next) => onChange('time', next)} placeholder="HH:MM" placeholderTextColor={c.text.body} keyboardType="numbers-and-punctuation" style={[styles.field, styles.flex]} /></View></View>;
 }
 function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   const styles = useStyles(); return <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} onPress={onPress} style={[styles.choice, selected && styles.choiceSelected]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text></Pressable>; }

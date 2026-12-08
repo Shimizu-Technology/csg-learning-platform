@@ -12,6 +12,7 @@ import { clearMaintenanceState, resetMaintenanceStateForTests, setMaintenanceSta
 import type { ConnectionStatus } from '@/lib/cable';
 import { messagingKeys, type ConversationSnapshot } from '@/lib/messaging-cache';
 import type { Message } from '@/lib/types';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 let mockParams: Record<string, string>;
 let mockList: Record<string, any>;
@@ -452,6 +453,18 @@ it('edits an owned thread message from the action sheet without consuming the re
   await screen.findByText('Revised root');
   expect(mockApi.updateMessage).toHaveBeenCalledWith(1, 'Revised root', []);
   expect(screen.getByDisplayValue('My unsent reply')).toBeTruthy();
+});
+
+it('keeps the thread edit box and Save above the keyboard under a title that stops growing', async () => {
+  mockParams = { id: '1', kind: 'channel', conversationId: '4', workspaceId: '12' };
+  mockApi.messageThread.mockResolvedValue({ root_message: { ...message(1), mine: true }, replies: [] });
+  const screen = render(<ThreadScreen />, { wrapper: Wrapper });
+  await screen.findByLabelText('Actions 1');
+  fireEvent.press(screen.getByLabelText('Actions 1'));
+  fireEvent.press(screen.getByText('Edit message'));
+  const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Edit thread message'));
+  expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
+  expect(screen.getByRole('header', { name: 'Edit message' }).props.maxFontSizeMultiplier).toBeDefined();
 });
 
 it('normalizes thread edits and rejects code whose fenced body exceeds the limit', async () => {

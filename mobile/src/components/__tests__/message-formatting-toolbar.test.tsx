@@ -65,3 +65,14 @@ it('opens and dismisses phone formatting help', () => {
   fireEvent.press(screen.getByLabelText('Close formatting help'));
   expect(screen.queryByText('**bold** · bold')).toBeNull();
 });
+
+it('keeps the link address above the keyboard: the dialog centers in the room the keyboard leaves', () => {
+  const { KeyboardAvoidingView } = jest.requireActual('react-native');
+  const screen = render(
+    <MessageFormattingToolbar value="" selection={{ start: 0, end: 0 }} visible onChange={jest.fn()} onSelectionChange={jest.fn()} onComposerFocus={jest.fn()} onLimitExceeded={jest.fn()} />,
+  );
+  fireEvent.press(screen.getByLabelText('Add link'));
+  let node = screen.getByLabelText('Link address').parent;
+  while (node && node.type !== KeyboardAvoidingView) node = node.parent;
+  expect(node?.props.behavior).toBe('padding');
+});

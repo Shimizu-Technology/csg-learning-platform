@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { fonts } from '@/constants/csg-theme';
+import { useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { linkUrlProblem, type CohortFile } from '@/lib/cohort-files';
 import { useSession } from '@/providers/session-provider';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
@@ -12,6 +13,7 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 export function CohortLinkForm({ cohortId, folders, studentId, onSaved, onCancel }: { cohortId: number; folders: string[]; studentId?: number; onSaved: (file: CohortFile) => void; onCancel: () => void }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keepInput = useKeepInputProps();
   const { api } = useSession();
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
@@ -36,9 +38,9 @@ export function CohortLinkForm({ cohortId, folders, studentId, onSaved, onCancel
 
   return <View style={styles.form}>
     <Text accessibilityRole="header" style={styles.heading}>Add a link</Text>
-    <TextInput keyboardAppearance={scheme} accessibilityLabel="Link" value={url} onChangeText={setUrl} placeholder="https://docs.google.com/…" placeholderTextColor={c.text.body}
+    <TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel="Link" value={url} onChangeText={setUrl} placeholder="https://docs.google.com/…" placeholderTextColor={c.text.body}
       autoCapitalize="none" autoCorrect={false} keyboardType="url" inputMode="url" editable={!saving} style={styles.input} />
-    <TextInput keyboardAppearance={scheme} accessibilityLabel="Title (optional)" value={title} onChangeText={setTitle} placeholder="Title (optional)" placeholderTextColor={c.text.body}
+    <TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel="Title (optional)" value={title} onChangeText={setTitle} placeholder="Title (optional)" placeholderTextColor={c.text.body}
       maxLength={160} editable={!saving} style={styles.input} />
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
       {folders.map((preset) => <Pressable key={preset} accessibilityRole="button" accessibilityLabel={`Save to ${preset}`} accessibilityState={{ selected: folder === preset }} onPress={() => setFolder(preset)} style={[styles.chip, folder === preset && styles.selectedChip]}><Text style={[styles.chipText, folder === preset && styles.selectedChipText]}>{preset}</Text></Pressable>)}

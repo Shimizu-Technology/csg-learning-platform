@@ -6,11 +6,13 @@ import { themedAlert as Alert } from '@/lib/alerts';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { AlertCircle, Archive, CalendarDays, Check, Plus, RotateCcw, Save, X } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { useMemo, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard, usePageSheetKeyboardOffset } from '@/hooks/use-keep-input-above-keyboard';
 import { StaffMarkdownEditor } from '@/components/staff-markdown-editor';
 import { curriculumDayNames, curriculumModuleTypes, curriculumReleaseDay, curriculumSchedulePatterns, curriculumWeekFor, scheduledDayIndices } from '@/lib/curriculum';
 import { authoredContentHasVisibleContent } from '@/lib/authored-content';
@@ -27,6 +29,7 @@ type ModuleEditorProps = {
 function AdminModuleEditorModal({ visible, module, defaultPosition, onClose, onSave }: ModuleEditorProps) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keyboard = useEditorSheetKeyboard();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [moduleType, setModuleType] = useState('live_class');
@@ -69,10 +72,10 @@ function AdminModuleEditorModal({ visible, module, defaultPosition, onClose, onS
     } finally { setSaving(false); }
   };
 
-  return <EditorSheet visible={visible} title={module ? 'Module settings' : 'New module'} subtitle={module ? 'Update how this module is organized.' : 'Choose when this part of the curriculum appears.'} onShow={reset} onClose={onClose} saving={saving} onSave={() => void submit()} saveLabel={module ? 'Save module' : 'Create module'} saveButtonText={module ? 'Save' : 'Create'}>
+  return <EditorSheet keyboard={keyboard} visible={visible} title={module ? 'Module settings' : 'New module'} subtitle={module ? 'Update how this module is organized.' : 'Choose when this part of the curriculum appears.'} onShow={reset} onClose={onClose} saving={saving} onSave={() => void submit()} saveLabel={module ? 'Save module' : 'Create module'} saveButtonText={module ? 'Save' : 'Create'}>
     {error && <EditorNotice message={error} />}
-    <Field label="NAME"><TextInput keyboardAppearance={scheme} accessibilityLabel="Module name" value={name} onChangeText={setName} placeholder="e.g. Live class" placeholderTextColor={c.text.body} style={styles.input} /></Field>
-    <Field label="DESCRIPTION"><TextInput keyboardAppearance={scheme} accessibilityLabel="Module description" value={description} onChangeText={setDescription} multiline textAlignVertical="top" placeholder="What belongs in this module?" placeholderTextColor={c.text.body} style={[styles.input, styles.multiline]} /></Field>
+    <Field label="NAME"><TextInput {...keyboard.inputProps} keyboardAppearance={scheme} accessibilityLabel="Module name" value={name} onChangeText={setName} placeholder="e.g. Live class" placeholderTextColor={c.text.body} style={styles.input} /></Field>
+    <Field label="DESCRIPTION"><TextInput {...keyboard.inputProps} keyboardAppearance={scheme} accessibilityLabel="Module description" value={description} onChangeText={setDescription} multiline textAlignVertical="top" placeholder="What belongs in this module?" placeholderTextColor={c.text.body} style={[styles.input, styles.multiline]} /></Field>
     <Field label="TYPE"><ChoiceGrid options={curriculumModuleTypes} selected={moduleType} onSelect={setModuleType} /></Field>
     <Field label="LEARNING DAYS"><ChoiceGrid options={curriculumSchedulePatterns} selected={scheduleDays} onSelect={setScheduleDays} /><Text style={styles.helper}>{module && scheduleDays !== module.schedule_days ? scheduleCopy : 'Existing lessons must already fall on the selected days. Move them first if the schedule cannot be changed.'}</Text></Field>
   </EditorSheet>;
@@ -90,6 +93,7 @@ type ExerciseEditorProps = {
 function AdminExerciseEditorModal({ visible, module, defaultWeek, defaultDayIndex, onClose, onSave }: ExerciseEditorProps) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keyboard = useEditorSheetKeyboard();
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
   const [week, setWeek] = useState(defaultWeek);
@@ -117,10 +121,10 @@ function AdminExerciseEditorModal({ visible, module, defaultWeek, defaultDayInde
     } finally { setSaving(false); }
   };
 
-  return <EditorSheet visible={visible} title="New lesson" subtitle={module ? `Add a useful starting point to ${module.name}.` : 'Choose a module first.'} onShow={reset} onClose={onClose} saving={saving} onSave={() => void submit()} saveLabel="Create and continue" saveButtonText="Create">
+  return <EditorSheet keyboard={keyboard} visible={visible} title="New lesson" subtitle={module ? `Add a useful starting point to ${module.name}.` : 'Choose a module first.'} onShow={reset} onClose={onClose} saving={saving} onSave={() => void submit()} saveLabel="Create and continue" saveButtonText="Create">
     {error && <EditorNotice message={error} />}
     <View style={styles.tip}><Plus color={c.text.body} size={18} /><Text style={styles.tipText}>Start with the title, placement, and student prompt. The full editor opens next for video, submission, filename, and solution details.</Text></View>
-    <Field label="TITLE"><TextInput keyboardAppearance={scheme} accessibilityLabel="New lesson title" value={title} onChangeText={setTitle} placeholder="What will students learn or build?" placeholderTextColor={c.text.body} style={styles.input} /></Field>
+    <Field label="TITLE"><TextInput {...keyboard.inputProps} keyboardAppearance={scheme} accessibilityLabel="New lesson title" value={title} onChangeText={setTitle} placeholder="What will students learn or build?" placeholderTextColor={c.text.body} style={styles.input} /></Field>
     <Field label="WEEK"><HorizontalChoices options={weeks.map((value) => ({ value, label: `Week ${value}` }))} selected={week} onSelect={setWeek} /></Field>
     <Field label="DAY"><HorizontalChoices options={days.map((value) => ({ value, label: curriculumDayNames[value] }))} selected={weekdayIndex} onSelect={setWeekdayIndex} /></Field>
     <View style={styles.toggle}><View style={styles.flex}><Text style={styles.toggleTitle}>{required ? 'Required lesson' : 'Optional stretch'}</Text><Text style={styles.toggleCopy}>{required ? 'Counts toward required weekly work.' : 'Available without counting toward required completion.'}</Text></View><Switch accessibilityLabel="Required lesson" value={required} onValueChange={setRequired} {...switchColors(c, required)} /></View>
@@ -185,10 +189,18 @@ function AdminLessonSettingsModal({ visible, lesson, module, onClose, onMove, on
   </EditorSheet>;
 }
 
-function EditorSheet({ visible, title, subtitle, onShow, onClose, saving, onSave, saveLabel, saveButtonText, saveDisabled = false, children }: { visible: boolean; title: string; subtitle: string; onShow: () => void; onClose: () => void; saving: boolean; onSave: () => void; saveLabel: string; saveButtonText: string; saveDisabled?: boolean; children: React.ReactNode }) {
+/** The keyboard handling an EditorSheet shares with its fields. The modal creates it, so its own inputs can take inputProps. */
+function useEditorSheetKeyboard() {
+  const scrollRef = useRef<ScrollView>(null);
+  const sheetRef = useRef<View>(null);
+  return { scrollRef, sheetRef, ...useKeepInputAboveKeyboard(scrollRef, sheetRef) };
+}
+
+function EditorSheet({ keyboard, visible, title, subtitle, onShow, onClose, saving, onSave, saveLabel, saveButtonText, saveDisabled = false, children }: { keyboard?: ReturnType<typeof useEditorSheetKeyboard>; visible: boolean; title: string; subtitle: string; onShow: () => void; onClose: () => void; saving: boolean; onSave: () => void; saveLabel: string; saveButtonText: string; saveDisabled?: boolean; children: React.ReactNode }) {
   const styles = useStyles();
   const { colors: c } = useTheme();
-  return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onShow={onShow} onRequestClose={() => { if (!saving) onClose(); }}><SafeAreaView style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.safe}><View style={styles.header}><Pressable accessibilityRole="button" accessibilityLabel="Close editor" disabled={saving} onPress={onClose} style={styles.headerButton}><X color={c.text.body} size={21} /></Pressable><View style={styles.flex}><Text numberOfLines={1} style={styles.headerTitle}>{title}</Text><Text numberOfLines={1} style={styles.headerSubtitle}>{subtitle}</Text></View><Button variant="primary" accessibilityRole="button" accessibilityLabel={saveLabel} disabled={saving || saveDisabled} onPress={onSave} style={[styles.save, (saving || saveDisabled) && styles.disabled]}><Save color={c.text.strong} size={16} /><Text style={styles.saveText}>{saving ? 'Saving' : saveButtonText}</Text></Button></View><ScrollView automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>{children}</ScrollView></KeyboardAvoidingView></SafeAreaView></Modal>;
+  const { keyboardVerticalOffset, onSheetLayout } = usePageSheetKeyboardOffset();
+  return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onShow={onShow} onRequestClose={() => { if (!saving) onClose(); }}><SafeAreaView ref={keyboard?.sheetRef} onLayout={onSheetLayout} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={keyboardVerticalOffset} style={styles.safe}><View style={styles.header}><Pressable accessibilityRole="button" accessibilityLabel="Close editor" disabled={saving} onPress={onClose} style={styles.headerButton}><X color={c.text.body} size={21} /></Pressable><View style={styles.flex}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>{title}</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.headerSubtitle}>{subtitle}</Text></View><Button variant="primary" accessibilityRole="button" accessibilityLabel={saveLabel} disabled={saving || saveDisabled} onPress={onSave} style={[styles.save, (saving || saveDisabled) && styles.disabled]}><Save color={c.text.strong} size={16} /><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.saveText}>{saving ? 'Saving' : saveButtonText}</Text></Button></View><ScrollView ref={keyboard?.scrollRef} keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" {...keyboard?.scrollProps} contentContainerStyle={styles.content}>{keyboard ? <KeepInputAboveKeyboard value={keyboard.inputProps}>{children}</KeepInputAboveKeyboard> : children}</ScrollView></KeyboardAvoidingView></SafeAreaView></Modal>;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

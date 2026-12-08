@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Dimensions, KeyboardAvoidingView } from 'react-native';
+import type { ReactTestInstance } from 'react-test-renderer';
 import { useLocalSearchParams } from 'expo-router';
 import { useSession } from '@/providers/session-provider';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useCohort } from '@/providers/cohort-provider';
 import { ApiError } from '@/lib/api';
 import { themedAlert } from '@/lib/alerts';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? true : () => null }));
 jest.mock('expo-router', () => ({ useLocalSearchParams: jest.fn(), usePathname: () => '/', useRouter: () => ({ canGoBack: () => false, back: jest.fn(), replace: jest.fn() }) }));
@@ -29,7 +32,7 @@ const doc = (overrides: Record<string, unknown> = {}) => ({
 const docResponse = (content: string, overrides: Record<string, unknown> = {}) => ({ file: doc(overrides), doc_content: content, doc_version: (overrides.doc_version as number) || 1, doc_updated_at: '2026-11-24T01:00:00.000001Z', doc_updated_by_name: 'Student One', can_edit_doc: overrides.can_edit_doc !== false, revision_count: 2 });
 const api = {
   resources: jest.fn(), cohortFiles: jest.fn(), cohorts: jest.fn(), createCohortDoc: jest.fn(), cohortDoc: jest.fn(), saveCohortDoc: jest.fn(),
-  setCohortFileReview: jest.fn(), cohortFileComments: jest.fn(), createCohortFileComment: jest.fn(), deleteCohortFileComment: jest.fn(),
+  setCohortFileReview: jest.fn(), cohortFileComments: jest.fn(), createCohortFileComment: jest.fn(), deleteCohortFileComment: jest.fn(), previewCohortFile: jest.fn(),
 };
 let client: QueryClient;
 beforeEach(() => {
@@ -191,3 +194,49 @@ test('a retry or save from an earlier opening never paints into a later one', as
   await waitFor(() => expect(screen.getByText('Opening My Job Search Plan…')).toBeTruthy());
   expect(screen.queryByText('Saved from the earlier opening')).toBeNull();
 }, 20_000);
+
+test('the resources search, new doc form, doc sheet and comments stay clear of the keyboard', async () => {
+  const screen = mount(<ResourcesScreen />);
+  await screen.findByText('My Job Search Plan');
+  const page = expectKeptAboveKeyboard(screen.getByLabelText('Search resources'));
+  expect({ insets: page.props.automaticallyAdjustKeyboardInsets, taps: page.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  fireEvent.press(screen.getByRole('button', { name: 'New doc' }));
+  // The inline form takes the page's props through KeepInputAboveKeyboard.
+  expect(expectKeptAboveKeyboard(screen.getByLabelText('Doc title'))).toBe(page);
+  fireEvent.press(screen.getByRole('button', { name: 'Open My Job Search Plan' }));
+  await screen.findByText('Learn Doc · Saved');
+  // The review section inside the sheet scrolls with the sheet, not the page behind it.
+  expect(expectKeptAboveKeyboard(screen.getByLabelText('Add a comment'))).not.toBe(page);
+  fireEvent.press(screen.getByRole('tab', { name: 'Edit' }));
+  for (const label of ['Title', 'Doc content']) expect(expectKeptAboveKeyboard(screen.getByLabelText(label))).not.toBe(page);
+});
+
+test('a file preview keeps its comment box above the keyboard within the sheet, not the screen behind it', async () => {
+  // Context crosses the Modal: without its own handling, the comment box took the Resources screen's and scrolled it.
+  const notes = doc({ id: 33, kind: 'file', title: 'Reflection notes', filename: 'reflection.md', content_type: 'text/markdown', file_size: 40, previewable: true,
+    preview_mode: 'markdown', doc_version: null, can_edit_doc: false });
+  api.cohortFiles.mockResolvedValue({ class_files: [], my_files: [notes], folders: ['Career'], storage_configured: true, can_upload_personal: true });
+  api.previewCohortFile.mockResolvedValue({ preview_mode: 'text', filename: 'reflection.md', content_type: 'text/markdown', file_size: 40, version_number: 1, version_id: null,
+    url: null, expires_in: null, text: 'What went well this week', truncated: false });
+  const screen = mount(<ResourcesScreen />);
+  await screen.findByText('Reflection notes');
+  const page = expectKeptAboveKeyboard(screen.getByLabelText('Search resources'));
+  fireEvent.press(screen.getByRole('button', { name: 'Preview Reflection notes' }));
+  await screen.findByText('What went well this week');
+  const sheet = expectKeptAboveKeyboard(await screen.findByLabelText('Add a comment'));
+  expect(sheet).not.toBe(page);
+  expect(sheet.props.keyboardShouldPersistTaps).toBe('handled');
+  expect(screen.getByRole('header', { name: 'Reflection notes' }).props.maxFontSizeMultiplier).toBeDefined();
+  // The sheet's keyboard avoiding view measures from the sheet's top, so it takes that top as its offset.
+  const avoider = ancestor(sheet, (node) => node.type === KeyboardAvoidingView);
+  const root = ancestor(avoider, (node) => typeof node.props.onLayout === 'function' && Boolean(node.props.edges));
+  act(() => root.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: Dimensions.get('window').height - 54 } } }));
+  expect(ancestor(sheet, (node) => node.type === KeyboardAvoidingView).props.keyboardVerticalOffset).toBe(54);
+});
+
+function ancestor(node: ReactTestInstance, match: (node: ReactTestInstance) => boolean) {
+  let current = node.parent;
+  while (current && !match(current)) current = current.parent;
+  if (!current) throw new Error('No matching ancestor');
+  return current;
+}

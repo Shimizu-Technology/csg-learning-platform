@@ -5,6 +5,10 @@ import { themedAlert } from '@/lib/alerts';
 import { demoStaffSubmissions } from '@/lib/demo-staff';
 import { learningKeys } from '@/lib/learning';
 import StaffSubmissionScreen from '../../app/(app)/staff/submission/[id]';
+// eslint-disable-next-line import/first
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
+// eslint-disable-next-line import/first
+import { Dimensions, StyleSheet } from 'react-native';
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -30,6 +34,49 @@ jest.mock('@/components/authored-content', () => ({ AuthoredContent: () => null 
 const clients: QueryClient[] = [];
 beforeEach(() => { mockQueue = undefined; jest.clearAllMocks(); notifyManager.setScheduler((callback) => callback()); });
 afterEach(() => { cleanup(); clients.forEach((client) => client.clear()); clients.length = 0; notifyManager.setScheduler((callback) => setTimeout(callback, 0)); });
+
+it('keeps each criterion feedback box above the keyboard below a header that stops growing', async () => {
+  const submission = { ...demoStaffSubmissions[0], id: 41, latest_submission_id: 41, grade: null, feedback: null, updated_at: '2026-10-22T00:00:00.123456Z', rubric: { id: 1, title: 'Quality', description: null, criteria: [
+    { id: 12, title: 'Correctness', description: 'Cases pass', position: 0, rating: null, feedback: null },
+    { id: 13, title: 'Clarity', description: 'Names explain intent', position: 1, rating: null, feedback: null },
+  ] } };
+  mockApi.submission.mockResolvedValue({ submission });
+  mockApi.feedbackSnippets.mockResolvedValue({ feedback_snippets: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
+  clients.push(client);
+  const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
+  await act(async () => {});
+  const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Feedback for Correctness'));
+  expect(expectKeptAboveKeyboard(screen.getByLabelText('Feedback for Clarity'))).toBe(scroll);
+  expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
+  expect(screen.getByText('QUICK REVIEW').props.maxFontSizeMultiplier).toBeDefined();
+});
+
+it('puts the review status under the student name at large text, so the title keeps its width', async () => {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, fontScale: 3 }, screen: { ...Dimensions.get('screen'), fontScale: 3 } });
+  try {
+    const submission = { ...demoStaffSubmissions[0], id: 41, latest_submission_id: 41, grade: null, feedback: null, rubric: null, updated_at: '2026-10-22T00:00:00.123456Z' };
+    mockApi.submission.mockResolvedValue({ submission });
+    mockApi.feedbackSnippets.mockResolvedValue({ feedback_snippets: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
+    clients.push(client);
+    const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
+    await act(async () => {});
+    // The badge's wrapper: stacked under the name, not beside it.
+    let wrapper = screen.getByLabelText('Status: Submitted · waiting for review').parent;
+    while (wrapper && StyleSheet.flatten(wrapper.props.style)?.marginRight === undefined) wrapper = wrapper.parent;
+    const status = StyleSheet.flatten(wrapper?.props.style);
+    expect({ marginRight: status.marginRight, marginTop: status.marginTop }).toEqual({ marginRight: 0, marginTop: 6 });
+    // Stacked, the header grows past its minimum height: padding keeps it off the top edge and the hairline.
+    let header = wrapper?.parent;
+    while (header && StyleSheet.flatten(header.props.style)?.borderBottomWidth === undefined) header = header.parent;
+    expect(StyleSheet.flatten(header?.props.style).paddingVertical).toBe(8);
+    expect(screen.getByRole('header', { name: submission.content_block_title }).props.maxFontSizeMultiplier).toBeDefined();
+  } finally {
+    Dimensions.set({ window, screen: Dimensions.get('screen') });
+  }
+});
 
 it('requires rubric ratings and sends the complete server contract from the native staff screen', async () => {
   const submission = { ...demoStaffSubmissions[0], id: 41, latest_submission_id: 41, grade: null, feedback: null, updated_at: '2026-10-22T00:00:00.123456Z', rubric: { id: 1, title: 'Quality', description: null, criteria: [{ id: 12, title: 'Correctness', description: 'Cases pass', position: 0, rating: null, feedback: null }] } };

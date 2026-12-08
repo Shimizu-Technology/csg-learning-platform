@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
 import { useTheme } from '@/providers/theme-provider';
-import { useCohort, useCohortNoticeClearance } from '@/providers/cohort-provider';
+import { useCohort } from '@/providers/cohort-provider';
 import { Tabs, useIsFocused } from 'expo-router';
 import { BottomTabBar, type BottomTabBarProps } from 'expo-router/js-tabs';
 import { Bell, BookOpen, CalendarDays, ClipboardCheck, LifeBuoy, MessagesSquare, UserRound } from 'lucide-react-native';
@@ -21,7 +21,6 @@ export default function TabsLayout() {
   const insets = useContext(SafeAreaInsetsContext);
   const bottomInset = Math.max(insets?.bottom ?? 16, 10);
   const tabBarHeight = 54 + bottomInset;
-  const cohortNoticeClearance = useCohortNoticeClearance();
   // Pushed screens cover the tab roots without unmounting them; the notice belongs only to a visible tab root.
   const tabsFocused = useIsFocused();
   const auth = useCsgAuth();
@@ -66,10 +65,10 @@ export default function TabsLayout() {
   );
 
   // The update notice docks inside the tab bar, so React Navigation ends every tab root above it and a list's last row
-  // scrolls clear of it. The card leaves room for the cohort notice, which floats just above the bar.
+  // scrolls clear of it. It yields while the cohort notice floats above the bar, so the two never stack.
   const renderTabBar = (props: BottomTabBarProps) => (
     <View style={{ backgroundColor: c.surface.page }}>
-      <OtaUpdateNotice active={tabsFocused} hostBottom={tabBarHeight} bottomOffset={Math.max(tabBarHeight, cohortNoticeClearance) + 8} />
+      <OtaUpdateNotice active={tabsFocused} hostBottom={tabBarHeight} bottomOffset={tabBarHeight + 8} />
       <BottomTabBar {...props} />
     </View>
   );

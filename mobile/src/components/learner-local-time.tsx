@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Text } from 'react-native';
+import { fontScaleLimits } from '@/constants/csg-theme';
 import { learnerLocalTime } from '@/lib/school-time';
 import { makeStyles } from '@/providers/theme-provider';
 
@@ -19,7 +20,8 @@ export function LearnerLocalTime({ name, zone }: { name: string; zone?: string |
 
 export function LearnerLocalTimeText({ text }: { text: string | null }) {
   const styles = useStyles();
-  return text ? <Text style={styles.copy}>{text}</Text> : null;
+  // Shown under screen titles, so it stops growing with them.
+  return text ? <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.copy}>{text}</Text> : null;
 }
 
 const useStyles = makeStyles(({ colors: c }) => ({

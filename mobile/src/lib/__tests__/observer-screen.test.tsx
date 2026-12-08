@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 import { ScrollView } from 'react-native';
 import { Directory, Paths } from 'expo-file-system';
 import { resolveClassTimeZone } from '@/lib/school-time';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 import ObserverScreen from '../../app/(app)/observer/[...view]';
 
 const mockRequest = jest.fn();
@@ -69,8 +70,10 @@ jest.mock('@/components/ota-update-notice', () => {
   return { OtaUpdateNotice: (props: object) => <View testID="ota-update-notice" {...props} /> };
 });
 jest.mock('@/components/time-zone-settings', () => {
-  const { Text } = jest.requireActual('react-native');
-  return { TimeZoneSettings: () => <Text>Time zone</Text> };
+  const { Text, TextInput } = jest.requireActual('react-native');
+  const { useKeepInputProps } = jest.requireActual('@/hooks/use-keep-input-above-keyboard');
+  // Takes the screen's keyboard handling through context, as the real settings' search does.
+  return { TimeZoneSettings: () => <><Text>Time zone</Text><TextInput accessibilityLabel="Search time zones" {...useKeepInputProps()} /></> };
 });
 jest.mock('@/components/screen-states', () => ({
   LoadingState: () => null,
@@ -187,6 +190,15 @@ it('offers Profile and an in-screen return to school when activation is on', () 
   expect(screen.getByText('Time zone')).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: 'Back to school' }));
   expect(mockPush).toHaveBeenCalledWith('/observer/school');
+});
+
+it('keeps the time zone search above the keyboard, with taps landing while it is open', () => {
+  mockView = ['profile'];
+  mockSession.schoolActivationOn = true;
+  render(<ObserverScreen />);
+  const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Search time zones'));
+  expect({ insets: scroll.props.automaticallyAdjustKeyboardInsets, taps: scroll.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(screen.getByRole('header', { name: 'Profile' }).props.maxFontSizeMultiplier).toBeDefined();
 });
 
 it('docks the update notice under the ScrollView, so the last roster or grading row scrolls clear of it', async () => {

@@ -21,10 +21,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { Activity, AtSign, Award, Bell, CalendarCheck, CalendarClock, Check, ChevronRight, FileText, GitBranch, GraduationCap, LogOut, Mail, Monitor, Moon, Receipt, RefreshCw, Save, Settings2, Share2, ShieldCheck, Sun, Trash2, UserX } from 'lucide-react-native';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/avatar';
 import { fontScaleLimits, fonts, switchColors, typography } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard, useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { useAsyncOperationGuard } from '@/hooks/use-async-operation-guard';
 import { isStudentDashboard, learningKeys } from '@/lib/learning';
 import { useCohort } from '@/providers/cohort-provider';
@@ -46,6 +48,8 @@ export default function ProfileScreen() {
   const showTimeZone = Boolean(updateTimeZone && showsTimeZoneSettings(schoolActivationOn === true, user?.time_zone, deviceZone));
   const currentSchoolName = school?.name || schoolBrand.schoolName;
   const [showSchoolPicker, setShowSchoolPicker] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const [pendingSchoolSlug, setPendingSchoolSlug] = useState<string | null>(null);
   const [schoolError, setSchoolError] = useState<string | null>(null);
   const schoolSwitchPending = useRef(false);
@@ -319,7 +323,7 @@ export default function ProfileScreen() {
     ],
   );
   return (
-    <SafeAreaView edges={['top']} style={styles.safe}><ScrollView contentContainerStyle={styles.content} {...(showTimeZone ? { keyboardShouldPersistTaps: 'handled' as const } : {})}><OtaRestartRow />
+    <SafeAreaView edges={['top']} style={styles.safe}><ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}><OtaRestartRow />
       <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.heading}>You</Text>
       <View style={styles.person}><Avatar name={user?.full_name || `${brand.schoolAbbreviation} User`} size={62} /><View style={styles.flex}><Text style={styles.name}>{user?.full_name || `${brand.schoolShortName} member`}</Text><Text style={styles.email}>{user?.email}{savedHandle ? ` · @${savedHandle}` : ''}</Text><View style={styles.role}><ShieldCheck color={c.status.success.fg} size={13} /><Text style={styles.roleText}>{humanize(user?.role, ROLE_LABELS) || 'Member'}</Text></View></View></View>
       {(schoolBrand.source === 'school' || availableSchools.length > 1) && (
@@ -488,7 +492,7 @@ export default function ProfileScreen() {
       <Modal visible={showBlockedUsers} transparent animationType="slide" onRequestClose={() => setShowBlockedUsers(false)}>
         <View style={styles.modalRoot}><Pressable accessibilityRole="button" accessibilityLabel="Close blocked users" onPress={() => setShowBlockedUsers(false)} style={StyleSheet.absoluteFill} /><View style={styles.blockedSheet}><View style={styles.sheetHandle} /><Text accessibilityRole="header" style={styles.sheetTitle}>Blocked users</Text><Text style={styles.sheetCopy}>Blocked people cannot start or continue a direct conversation with you. Their messages are hidden for you.</Text>{loadingBlockedUsers ? <ActivityIndicator color={c.text.body} style={styles.sheetLoading} /> : blockedUsers.length ? blockedUsers.map((blockedUser) => <View key={blockedUser.id} style={styles.blockedRow}><Avatar name={blockedUser.full_name} size={38} /><Text numberOfLines={2} style={styles.blockedName}>{blockedUser.full_name}</Text><Button accessibilityRole="button" accessibilityLabel={`Unblock ${blockedUser.full_name}`} onPress={() => void unblock(blockedUser.id)} style={styles.unblockButton} variant="secondary" label="Unblock" textStyle={styles.unblockText} /></View>) : <Text style={styles.emptyBlocked}>You have not blocked anyone.</Text>}<Button accessibilityRole="button" onPress={() => setShowBlockedUsers(false)} style={styles.doneButton} variant="primary" label="Done" textStyle={styles.doneText} /></View></View>
       </Modal>
-    </ScrollView></SafeAreaView>
+    </KeepInputAboveKeyboard></ScrollView></SafeAreaView>
   );
 }
 
@@ -533,6 +537,7 @@ function PolicyRow({ icon: Icon, title, copy, onPress, divider = false, destruct
 function HandleEditor({ initialValue, api, userId, afterSave }: { initialValue: string; api: ReturnType<typeof useSession>['api']; userId: number; afterSave: () => Promise<void> }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keepInput = useKeepInputProps();
   const [draft, setDraft] = useState(initialValue);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -565,6 +570,7 @@ function HandleEditor({ initialValue, api, userId, afterSave }: { initialValue: 
       </View>
       <View style={styles.githubForm}>
         <TextInput
+          {...keepInput}
           keyboardAppearance={scheme}
           accessibilityLabel="Mention handle"
           editable={!mutation.isPending}
@@ -594,6 +600,7 @@ function HandleEditor({ initialValue, api, userId, afterSave }: { initialValue: 
 function GithubEditor({ initialValue, api, userId, afterSave }: { initialValue: string; api: ReturnType<typeof useSession>['api']; userId: number; afterSave: () => Promise<void> }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
+  const keepInput = useKeepInputProps();
   const [draft, setDraft] = useState(initialValue);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -605,7 +612,7 @@ function GithubEditor({ initialValue, api, userId, afterSave }: { initialValue: 
     onError: (error) => Alert.alert('Could not update GitHub', (error as Error).message),
   });
   const unchanged = username.trim() === initialValue.trim();
-  return <View style={styles.githubCard}><View style={styles.githubHeader}><View style={styles.settingIcon}><GitBranch color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>GitHub username</Text><Text style={styles.settingCopy}>Used for repository-based class work.</Text></View></View><View style={styles.githubForm}><TextInput keyboardAppearance={scheme} accessibilityLabel="GitHub username" value={username} onChangeText={(value) => { setDraft(value); setSaved(false); setDirty(true); }} autoCapitalize="none" autoCorrect={false} placeholder="your-username" placeholderTextColor={c.text.body} style={styles.githubInput} /><Button variant="primary" accessibilityRole="button" accessibilityLabel="Save GitHub username" disabled={mutation.isPending || unchanged} onPress={() => mutation.mutate()} style={[styles.save, (mutation.isPending || unchanged) && styles.disabled]}>{mutation.isPending ? <ActivityIndicator color={c.text.onAction} /> : saved ? <Check color={c.text.onAction} size={18} /> : <Save color={c.text.onAction} size={18} />}</Button></View></View>;
+  return <View style={styles.githubCard}><View style={styles.githubHeader}><View style={styles.settingIcon}><GitBranch color={c.text.body} size={19} /></View><View style={styles.flex}><Text style={styles.settingTitle}>GitHub username</Text><Text style={styles.settingCopy}>Used for repository-based class work.</Text></View></View><View style={styles.githubForm}><TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel="GitHub username" value={username} onChangeText={(value) => { setDraft(value); setSaved(false); setDirty(true); }} autoCapitalize="none" autoCorrect={false} placeholder="your-username" placeholderTextColor={c.text.body} style={styles.githubInput} /><Button variant="primary" accessibilityRole="button" accessibilityLabel="Save GitHub username" disabled={mutation.isPending || unchanged} onPress={() => mutation.mutate()} style={[styles.save, (mutation.isPending || unchanged) && styles.disabled]}>{mutation.isPending ? <ActivityIndicator color={c.text.onAction} /> : saved ? <Check color={c.text.onAction} size={18} /> : <Save color={c.text.onAction} size={18} />}</Button></View></View>;
 
 }
 const useStyles = makeStyles(({ colors: c, radius, shadow }) => StyleSheet.create({
