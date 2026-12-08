@@ -138,3 +138,39 @@ it('recovers from a staff load error and opens a draft with chat issues and no t
   await click(button('Open cohort'))
   expect(onCloned).toHaveBeenCalledWith(clone)
 })
+
+const emailLibrary = { ...library, email: { templates: [], roles: {} } } as components['schemas']['ClassTemplateLibrary']
+
+it('says before and after copying that the cohort’s own email edits are not copied', async () => {
+  vi.mocked(api.getClassTemplates).mockResolvedValue({ data: emailLibrary, error: null, status: 200 })
+  vi.mocked(api.cloneAuthoring).mockResolvedValue({
+    data: { clone: { ...clone, class_setup: { ...clone.class_setup!, email: { emails: 2 } } }, replayed: false }, error: null, status: 201,
+  })
+  await render()
+  expect(container.textContent).toContain('Cohort email starts from the class template’s email defaults. This cohort’s own email edits aren’t copied')
+  await setStartDate()
+  await click(checkboxes()[1])
+  await click(button('Create draft cohort'))
+  expect(container.textContent).toContain('2 emails from the template, saved as a draft.')
+  expect(container.textContent).toContain('The copied cohort’s own email edits weren’t copied.')
+  expect(container.textContent).not.toContain('No emails were copied')
+})
+
+it('says no emails were copied when the template has no email defaults', async () => {
+  vi.mocked(api.getClassTemplates).mockResolvedValue({ data: emailLibrary, error: null, status: 200 })
+  await render()
+  await setStartDate()
+  await click(checkboxes()[1])
+  await click(button('Create draft cohort'))
+  expect(container.textContent).toContain('Cohort email · No emails were copied.')
+  expect(container.textContent).toContain('the copied cohort’s own emails stay with it.')
+})
+
+it('says nothing about email when cohort email is off for the school', async () => {
+  await render()
+  expect(container.textContent).not.toContain('Cohort email')
+  await setStartDate()
+  await click(checkboxes()[1])
+  await click(button('Create draft cohort'))
+  expect(container.textContent).not.toContain('Cohort email')
+})

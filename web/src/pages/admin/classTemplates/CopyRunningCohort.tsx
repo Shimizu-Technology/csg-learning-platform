@@ -114,7 +114,7 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
               }
             }}>{created.name}</RecordLink> starts with an empty roster and checkout off.
           </p>
-          {created.class_setup && <DraftSetupSummary cohortId={created.id} cohortName={created.name} setup={created.class_setup} />}
+          {created.class_setup && <DraftSetupSummary cohortId={created.id} cohortName={created.name} setup={created.class_setup} copiedWithEmail={!!library?.email} />}
           <Button onClick={() => void onCloned(created)}>Open cohort</Button>
         </div>
       ) : !library ? (
@@ -125,6 +125,9 @@ export function CopyRunningCohort({ source, onClose, onCloned }: ClassTemplateCo
       ) : (
         <form id={formId} className="space-y-4" onSubmit={submit}>
           <p className="text-sm text-ink-secondary">The draft reuses the curriculum and starts with an empty roster, fresh conversations and any session drafts for staff to review.</p>
+          {library.email && <p className="text-sm text-ink-secondary">
+            Cohort email starts from the class template’s email defaults. This cohort’s own email edits aren’t copied, and if the template has no email defaults, no emails are copied.
+          </p>}
           {error && <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger-ink">{error}</p>}
           <fieldset className="space-y-3" disabled={saving}>
             <label className="block text-sm font-semibold text-ink-secondary">
