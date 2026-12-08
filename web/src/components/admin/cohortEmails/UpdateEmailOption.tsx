@@ -67,7 +67,7 @@ interface Confirmed { key: string; category: Category; signer_role_key: string; 
  * carries that confirmation. Changing the title, body or cohort afterwards
  * needs a fresh confirmation.
  */
-export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, status, disabled, onChange }: {
+export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, status, disabled, reload = 0, onChange }: {
   /** The update's cohort, or null for everyone or staff. */
   cohortId: number | null
   /** The title and body exactly as the save sends them. */
@@ -78,6 +78,8 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   /** The saved update's email state, when it has one. */
   status?: Status
   disabled: boolean
+  /** Bumped when a save is refused because activation or the email changed: drop the confirmation and reload. */
+  reload?: number
   onChange: (choice: UpdateEmailChoice) => void
 }) {
   // Only school admins can email a cohort; instructors keep in-app updates.
@@ -104,6 +106,8 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   useEffect(() => {
     setOptions(null)
     setLoadError('')
+    setConfirmed(null)
+    setPreview(null)
     if (cohortId === null || !isAdmin) return
     const request = new AbortController()
     void api.getCohortUpdateEmail(cohortId, request.signal).then((result) => {
@@ -120,7 +124,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
       }
     })
     return () => request.abort()
-  }, [cohortId, isAdmin])
+  }, [cohortId, isAdmin, reload])
 
   useEffect(() => () => previewRequest.current?.abort(), [])
 

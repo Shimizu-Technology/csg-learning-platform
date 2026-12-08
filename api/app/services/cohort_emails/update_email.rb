@@ -110,7 +110,7 @@ module CohortEmails
       now = @clock.call
       assignments = SignerResolver.assignments_for(cohort).order(:id).to_a
       signers = AdHocIntent.signer_options(cohort, admin_id: @actor.id, school:, setting:, assignments:)
-      learners, = AdHocIntent.candidate_ids(cohort, context: @context, now:, students: true, staff: false)
+      learners, = AdHocIntent.estimate(cohort, context: @context, now:, students: true, staff: false)
       {
         activation_version: setting.cohort_email_activation_version, archived: cohort.archived?,
         signers: signers.map { |signer| signer_json(signer) }, audience: { students: learners.size },
@@ -135,7 +135,7 @@ module CohortEmails
       inputs = inputs_for(cohort, school, setting, nil, now)
       snapshot = AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now:)
       copy = render!(cohort, school, setting, inputs, snapshot, signer, now)
-      learners, = AdHocIntent.candidate_ids(cohort, context: @context, now:, students: true, staff: false)
+      learners, = AdHocIntent.estimate(cohort, context: @context, now:, students: true, staff: false)
       fingerprint = self.class.fingerprint(title:, body:, audience: "cohort", cohort_id: cohort.id)
       {
         preview: copy.merge(category: draft.category, signer: signer_json(signer)),
@@ -515,6 +515,11 @@ module CohortEmails
 
         delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
         delivery.id
+      end
+      # Mail is waiting but none of it can go before the email expires: keep
+      # the hold rather than report it confirmed. The save rolls back.
+      if deliveries.any? && replanned.empty?
+        raise Unavailable.new("update_email_closed", "No waiting copy of this Update's email can go out before it expires. Turn email off to save.")
       end
       resolve_reviews(occurrence, replanned, "reapproved", @actor) # L12
       audit("cohort_email.update_email_reconfirmed", occurrence, details: { announcement_id: announcement.id,
