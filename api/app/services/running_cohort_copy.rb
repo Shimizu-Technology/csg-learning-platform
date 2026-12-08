@@ -42,7 +42,7 @@ class RunningCohortCopy
         "applied_defaults" => {
           "phases" => phases, "module_start_dates" => schedules,
           "attendance" => settings.except("features"), "reminders" => settings.fetch("features")
-        }.merge(template_chat_defaults(extraction)),
+        }.merge(template_chat_defaults(extraction)).merge(template_email_defaults),
         "confirmed_staff" => staff.index_by { |member| member.user_id.to_s }.transform_values(&:id),
         "meetings" => meetings_defaults, "setup_needed" => @needed
       }
@@ -107,6 +107,13 @@ class RunningCohortCopy
     return {} unless @snapshot.dig("applied_defaults", "chat").is_a?(Array)
 
     { "chat" => extraction.definitions }
+  end
+
+  # A copy starts from the class template's email defaults, not the source
+  # cohort's approved schedule. Its own draft, review and signers come later.
+  def template_email_defaults
+    defaults = @snapshot.dig("applied_defaults", "cohort_email")
+    defaults.is_a?(Hash) ? { "cohort_email" => defaults.deep_dup } : {}
   end
 
   def module_setup(days)

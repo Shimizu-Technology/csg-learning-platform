@@ -14,7 +14,12 @@ class CohortEmailConfiguration < ApplicationRecord
 
   # A draft can retain unresolved ids so the administrator can repair them.
   def remap_phase_modules!(module_ids)
-    updated = phase_bindings.deep_dup
+    updated = self.class.remap_phase_bindings(phase_bindings, module_ids)
+    update_columns(phase_bindings: updated, updated_at: Time.current) if updated != phase_bindings
+  end
+
+  def self.remap_phase_bindings(bindings, module_ids)
+    updated = bindings.deep_dup
     updated.each_value do |phase|
       %w[start_anchor end_anchor].each do |field|
         anchor = phase[field]
@@ -27,7 +32,7 @@ class CohortEmailConfiguration < ApplicationRecord
         phase["progress_module_ids"].map! { |id| module_ids.fetch(id, id) }
       end
     end
-    update_columns(phase_bindings: updated, updated_at: Time.current) if updated != phase_bindings
+    updated
   end
 
   private
