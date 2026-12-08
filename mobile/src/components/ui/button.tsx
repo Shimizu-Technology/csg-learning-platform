@@ -1,11 +1,12 @@
 import { Children, Fragment, cloneElement, isValidElement, type ReactElement } from 'react';
 import { ActivityIndicator, StyleSheet, Text, type PressableProps, type StyleProp, type TextStyle } from 'react-native';
-import { fonts, typography } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts, typography } from '@/constants/csg-theme';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { PressableScale } from './pressable-scale';
 export type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'danger' | 'success';
 export type ButtonSize = 'md' | 'sm';
 // Variants own foreground, background and border colors. Caller styles set layout/shape.
+// Labels scale with Dynamic Type up to the utility cap (200%) and wrap rather than truncate.
 export type ButtonProps = Omit<PressableProps, 'children'> & { children?: React.ReactNode; label?: string; variant?: ButtonVariant; size?: ButtonSize; loading?: boolean; textStyle?: StyleProp<TextStyle>; foregroundColor?: string };
 export function Button({ label, children, variant = 'primary', size = 'md', loading = false, disabled, style, textStyle, foregroundColor, accessibilityState, ...props }: ButtonProps) {
   const { colors: c } = useTheme();
@@ -15,13 +16,13 @@ export function Button({ label, children, variant = 'primary', size = 'md', load
   const minHeightFloor = size === 'sm' ? 44 : 48;
   const paint = (node: React.ReactNode): React.ReactNode => {
     const items = Children.toArray(node);
-    if (items.every((item) => typeof item === 'string' || typeof item === 'number')) return <Text style={[labelBase, textStyle, { color: foreground }]}>{items.join('')}</Text>;
+    if (items.every((item) => typeof item === 'string' || typeof item === 'number')) return <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={[labelBase, textStyle, { color: foreground }]}>{items.join('')}</Text>;
     return Children.map(node, (child) => {
-    if (typeof child === 'string' || typeof child === 'number') return <Text style={[labelBase, textStyle, { color: foreground }]}>{child}</Text>;
+    if (typeof child === 'string' || typeof child === 'number') return <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={[labelBase, textStyle, { color: foreground }]}>{child}</Text>;
     if (!isValidElement(child)) return child;
-    const element = child as ReactElement<{ style?: StyleProp<TextStyle>; color?: string; children?: React.ReactNode }>;
+    const element = child as ReactElement<{ style?: StyleProp<TextStyle>; color?: string; maxFontSizeMultiplier?: number; children?: React.ReactNode }>;
     if (child.type === Fragment) return cloneElement(element, {}, paint(element.props.children));
-    if (child.type === Text) return cloneElement(element, { style: [element.props.style, textStyle, { color: foreground }] });
+    if (child.type === Text) return cloneElement(element, { maxFontSizeMultiplier: element.props.maxFontSizeMultiplier ?? fontScaleLimits.utility, style: [element.props.style, textStyle, { color: foreground }] });
     return element.props.color ? cloneElement(element, { color: foreground }) : child;
     });
   };
@@ -33,7 +34,7 @@ export function Button({ label, children, variant = 'primary', size = 'md', load
         { minHeight: Math.max(minHeightFloor, typeof flat?.minHeight === 'number' ? flat.minHeight : 0), minWidth: Math.max(44, typeof flat?.minWidth === 'number' ? flat.minWidth : 0) }];
     }}>
     {loading && <ActivityIndicator accessibilityLabel="Working" color={foreground} />}
-    {label !== undefined ? <Text style={[labelBase, textStyle, { color: foreground }]}>{label}</Text> : typeof children === 'string' || typeof children === 'number' ? <Text style={[labelBase, textStyle, { color: foreground }]}>{children}</Text> : paint(children)}
+    {label !== undefined ? <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={[labelBase, textStyle, { color: foreground }]}>{label}</Text> : typeof children === 'string' || typeof children === 'number' ? <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={[labelBase, textStyle, { color: foreground }]}>{children}</Text> : paint(children)}
   </PressableScale>;
 }
 const useStyles = makeStyles(({ colors: c, radius }) => StyleSheet.create({

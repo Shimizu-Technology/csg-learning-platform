@@ -8,7 +8,7 @@ import { LoadingState } from '../loading-state';
 import { StatusRow } from '../status-row';
 import { PressableScale } from '../pressable-scale';
 import { CodeBlock } from '../code-block';
-import { themes } from '@/constants/csg-theme';
+import { fontScaleLimits, themes } from '@/constants/csg-theme';
 
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn().mockResolvedValue(undefined) }));
@@ -56,4 +56,24 @@ it('keeps variant paint and its foreground together while callers control layout
   const ui = render(<Button label="Save" variant="primary" style={{ backgroundColor: c.surface.sunken, borderColor: c.border.subtle, marginTop: 17 }} />);
   expect(ui.getByRole('button')).toHaveStyle({ backgroundColor: c.action.primary, borderColor: c.action.primary, marginTop: 17 });
   expect(ui.getByText('Save')).toHaveStyle({ color: c.text.onAction });
+});
+
+it('caps every Button label at the utility Dynamic Type limit and lets it wrap', () => {
+  const ui = render(<>
+    <Button label="Verify and continue" />
+    <Button>Submit lesson</Button>
+    <Button>Load {3} more</Button>
+    <Button><Text>New group chat</Text></Button>
+    <Button><><Text>Submit for review</Text></></Button>
+    <Button><Text maxFontSizeMultiplier={1.4}>Send</Text></Button>
+  </>);
+  for (const label of ['Verify and continue', 'Submit lesson', 'Load 3 more', 'New group chat', 'Submit for review']) {
+    const text = ui.getByText(label);
+    expect(text.props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+    // Long labels wrap at large text instead of truncating or shrinking.
+    expect(text.props.numberOfLines).toBeUndefined();
+    expect(text.props.adjustsFontSizeToFit).toBeUndefined();
+  }
+  // A caller that sets its own cap keeps it.
+  expect(ui.getByText('Send').props.maxFontSizeMultiplier).toBe(1.4);
 });

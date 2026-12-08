@@ -3,6 +3,7 @@ import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react
 import { act, cleanup, fireEvent, render } from '@testing-library/react-native';
 import { themedAlert } from '@/lib/alerts';
 import { demoStaffSubmissions } from '@/lib/demo-staff';
+import { fontScaleLimits } from '@/constants/csg-theme';
 import { learningKeys } from '@/lib/learning';
 import StaffSubmissionScreen from '../../app/(app)/staff/submission/[id]';
 // eslint-disable-next-line import/first
@@ -197,6 +198,31 @@ it('links the submission lesson title to its native lesson', async () => {
   const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
   fireEvent.press(await screen.findByRole('link', { name: `Open lesson: ${submission.lesson_title}` }));
   expect(mockPush).toHaveBeenCalledWith('/lesson/42');
+});
+
+it.each([
+  { fontScale: 1, flexDirection: 'row' },
+  { fontScale: 3.57, flexDirection: 'column' },
+] as const)('lays out Previous, the queue position and Next as a $flexDirection at font scale $fontScale', async ({ fontScale, flexDirection }) => {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, fontScale }, screen: { ...Dimensions.get('screen'), fontScale } });
+  try {
+    mockQueue = 'test-queue';
+    const submission = { ...demoStaffSubmissions[0], id: 41, latest_submission_id: 41, grade: null, feedback: null, rubric: null };
+    mockApi.submission.mockResolvedValue({ submission });
+    mockApi.feedbackSnippets.mockResolvedValue({ feedback_snippets: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+    clients.push(client);
+    client.setQueryData(['grading-navigation', 'csg', 7, mockQueue], { submissions: [submission] });
+    const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
+    await act(async () => {});
+    // Stacked at large text, both buttons keep the full width instead of running off the screen.
+    expect(screen.getByTestId('submission-queue-navigation')).toHaveStyle({ flexDirection });
+    expect(screen.getByText('1 of 1').props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+    for (const label of ['Previous', 'Next']) expect(screen.getByText(label).props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+  } finally {
+    Dimensions.set({ window, screen: Dimensions.get('screen') });
+  }
 });
 
 it('advances to the next attempt only after the selected grade is saved', async () => {
