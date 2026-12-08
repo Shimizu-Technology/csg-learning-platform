@@ -199,6 +199,11 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
       assert_response :forbidden
       email_preview(@instructor, signer_role_key: "lead_instructor")
       assert_response :forbidden
+      other_admin = person("Olive-Other", @other, :admin)
+      email_options(other_admin, school: @other)
+      assert_response :not_found
+      email_preview(other_admin, school: @other)
+      assert_response :not_found
       post_update(@instructor, cohort_email: { enabled: true, category: "optional", signer_role_key: "lead_instructor",
         preview_digest: "x", activation_version: @setting.cohort_email_activation_version })
       assert_equal [ 403, "forbidden" ], [ response.status, payload.fetch("code") ]
@@ -681,13 +686,13 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     end
   end
 
-  def email_options(user)
-    as(user) { |headers| get "/api/v1/cohorts/#{@cohort.id}/update_email", headers: }
+  def email_options(user, school: @school)
+    as(user, school:) { |headers| get "/api/v1/cohorts/#{@cohort.id}/update_email", headers: }
     payload
   end
 
-  def email_preview(user, title: TITLE, body: BODY, category: "required_logistics", signer_role_key: "program_lead")
-    as(user) do |headers|
+  def email_preview(user, title: TITLE, body: BODY, category: "required_logistics", signer_role_key: "program_lead", school: @school)
+    as(user, school:) do |headers|
       post "/api/v1/cohorts/#{@cohort.id}/update_email/preview", headers:, as: :json,
         params: { title:, body:, category:, signer_role_key: }
     end
