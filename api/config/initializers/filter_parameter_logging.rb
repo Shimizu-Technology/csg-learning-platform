@@ -10,5 +10,8 @@ Rails.application.config.filter_parameters += [
   # Study helper learner text and model replies: a turn's message, and a
   # stored message's body and code card in SQL logs. Every other request's
   # top-level message and body are filtered with them.
-  /\Amessage\z/, /\Abody\z/, :code_card
+  /\Amessage\z/, /\Abody\z/, :code_card,
+  # The owner's weekly review note can quote a learner. Every request's
+  # top-level note is filtered with it.
+  /\Anote\z/
 ]

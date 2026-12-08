@@ -36,7 +36,8 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
 
     assert result.ok?
     assert_equal [ "study_helper" ], result.feature_keys
-    assert_equal 8, result.counts[:user_content_purged], "three messages (one staff-only), a flag, a turn, a thread, an exercise counter and an acknowledgement"
+    assert_equal 9, result.counts[:user_content_purged],
+      "three messages (one staff-only), a flag, a review mark, a turn, a thread, an exercise counter and an acknowledgement"
     assert_purged @mine
     assert_untouched @classmates
     assert_untouched @elsewhere
@@ -72,6 +73,13 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_untouched @elsewhere
   ensure
     ClerkAuth.define_singleton_method(:verify, original)
+  end
+
+  test "purging the reviewer clears them from the school's review marks and leaves the marks" do
+    Ai::OperatorPurger.new.call(school: @school, target_user_id: @owner.id, actor: @owner, feature_key: "study_helper")
+    assert_nil StudyHelperReviewMark.find(@classmates[:mark].id).reviewer_user_id
+    assert_equal @owner.id, StudyHelperReviewMark.find(@elsewhere[:mark].id).reviewer_user_id, "another school's marks are untouched"
+    assert_untouched @classmates
   end
 
   test "message text stays out of the logs while the helper's rows are purged" do
@@ -116,7 +124,9 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     counter = StudyHelperExerciseCounter.create!(school: school, cohort: cohort, user: user, curriculum: curriculum, content_block: block,
       examples_used: 1, read_error_digests: [ "c" * 64 ], metadata_expires_at: now + 1.year)
     ack = StudyHelperDisclosureAck.acknowledge!(school_id: school.id, user_id: user.id)
-    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter }
+    mark = StudyHelperReviewMark.create!(school: school, thread: thread, reviewer: @owner, sample_week: now.to_date.beginning_of_week(:monday),
+      verdict: "problem", note: "#{SECRET} note", marked_at: now, content_expires_at: now + 90.days, metadata_expires_at: now + 1.year)
+    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter, mark: mark }
   end
 
   def assert_purged(records)
@@ -125,6 +135,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_nil StudyHelperDisclosureAck.find_by(id: records[:ack].id)
     assert_nil StudyHelperFlag.find_by(id: records[:flag].id)
     assert_nil StudyHelperExerciseCounter.find_by(id: records[:counter].id)
+    assert_nil StudyHelperReviewMark.find_by(id: records[:mark].id)
     assert_empty StudyHelperMessage.where(id: records[:message_ids])
   end
 
@@ -134,6 +145,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert StudyHelperDisclosureAck.exists?(records[:ack].id)
     assert StudyHelperFlag.exists?(records[:flag].id)
     assert StudyHelperExerciseCounter.exists?(records[:counter].id)
+    assert_equal "#{SECRET} note", StudyHelperReviewMark.find(records[:mark].id).note
     assert_equal records[:message_ids].sort, StudyHelperMessage.where(id: records[:message_ids]).pluck(:id).sort
     assert_equal 3, StudyHelperMessage.where(id: records[:message_ids]).where("body LIKE ?", "#{SECRET}%").count, "message content is intact"
   end

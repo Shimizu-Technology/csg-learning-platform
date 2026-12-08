@@ -85,6 +85,16 @@ Rails.application.routes.draw do
         get "alert_conversations/:flag_id/transcript", to: "alert_conversations#transcript", as: :alert_conversation_transcript
       end
 
+      # The platform owner: the weekly review of conversations at every school
+      namespace :study_helper do
+        get "review", to: "weekly_review#show", as: :review
+        post "review/sample", to: "weekly_review#sample", as: :review_sample
+        get "review/problems", to: "weekly_review#problems", as: :review_problems
+        put "review/marks/:id", to: "weekly_review#mark", as: :review_mark
+        get "review/marks/:id/conversation", to: "weekly_review#conversation", as: :review_mark_conversation
+        get "review/marks/:id/transcript", to: "weekly_review#transcript", as: :review_mark_transcript
+      end
+
       namespace :public do
         resources :ai_disclosures, only: [ :index ]
       end

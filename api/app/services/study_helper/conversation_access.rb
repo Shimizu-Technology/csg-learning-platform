@@ -7,14 +7,17 @@ module StudyHelper
   #   cohorts they're assigned to), blocked replies included;
   # - the platform owner reads the conversation behind a worrying flag they were
   #   alerted to, at any school, read-only (owner_alert_thread). That path
-  #   takes a flag id, not a thread id, and widens no one else's access.
+  #   takes a flag id, not a thread id, and widens no one else's access;
+  # - the platform owner reads a conversation sampled into their weekly review,
+  #   at any school, read-only (owner_review_mark). That path takes a review
+  #   mark's id, not a thread id, and serves no one else either.
   # An observer never reads one, even their own learner's. A thread past its
   # metadata expiry reads as gone to everyone, before the purge deletes it.
   # Every staff or owner read is logged (log_read!); a learner rereading
   # their own isn't.
   module ConversationAccess
     # How a read reached the conversation, kept in the audit event.
-    ACCESS_PATHS = %w[thread transcript_copy alert_link].freeze
+    ACCESS_PATHS = %w[thread transcript_copy alert_link weekly_review].freeze
 
     module_function
 
@@ -40,6 +43,15 @@ module StudyHelper
 
       flag = StudyHelperFlag.live.where(kind: "worrying").find_by(id: flag_id)
       flag && StudyHelperThread.live.find_by(id: flag.thread_id)
+    end
+
+    # A mark in the weekly review, with its thread, for the platform owner
+    # only. Nil for anyone else, and for a mark or thread that is gone or past
+    # its metadata expiry.
+    def owner_review_mark(viewer, mark_id, now: Time.current)
+      return nil unless mark_id && PlatformOwner.granted_to?(viewer)
+
+      StudyHelperReviewMark.live(now).where(thread_id: StudyHelperThread.live(now).select(:id)).find_by(id: mark_id)
     end
 
     # One conversation_read audit event for one read, at the thread's school:
