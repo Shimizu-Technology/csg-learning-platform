@@ -191,6 +191,11 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
       </label>
       {status && status.state !== 'off' && <p className="text-sm text-ink-secondary" data-testid="update-email-status">{updateEmailStatusLabel(status)}</p>}
       {loadError && <p role="alert" className="text-sm text-danger-ink">{loadError}</p>}
+      {!checked && stored && (
+        <p role="status" className="text-sm text-ink-secondary">
+          {posted ? 'Saving stops email that hasn’t gone out yet.' : 'Saving turns email off for this update.'}
+        </p>
+      )}
       {checked && posted && stored && !fresh && (
         <p className="text-sm text-ink-secondary">Uncheck to stop email that hasn’t gone out. Confirm again to send new words or a new signer.</p>
       )}
