@@ -326,6 +326,15 @@ export function DraftSetupSummary({ cohortId, cohortName, setup }: { cohortId: n
           )}
         </div>
       )}
+      {setup.email && <div className="space-y-1">
+        <p>
+          <strong className="text-ink">Cohort email</strong> · {setup.email.emails === 1 ? '1 email' : `${setup.email.emails} emails`} from the template, saved as a draft.
+          Choose signers and approve the schedule before anything is sent.
+        </p>
+        <RecordLink record={{ type: 'cohort', id: cohortId, tab: 'communication' }} variant="app" touchTarget className="font-semibold">
+          Review cohort email
+        </RecordLink>
+      </div>}
       {setup.meetings && <p><strong className="text-ink">Meetings</strong> · {setup.meetings.duration_minutes ? `${setup.meetings.duration_minutes} min · ` : ''}{setup.meetings.weeks ? `${setup.meetings.weeks} weeks · ` : ''}Host needed</p>}
       {setup.attendance.attendance_absence_threshold !== undefined &&
         <p><strong className="text-ink">Attendance</strong> · Absence threshold {setup.attendance.attendance_absence_threshold}</p>}

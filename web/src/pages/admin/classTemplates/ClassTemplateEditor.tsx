@@ -9,6 +9,7 @@ import { useGuardedLinkClick, useLeaveGuard } from '../../../lib/useLeaveGuard'
 import type { CurriculumSummary } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { DeliveryChoice } from '../cohortSettings/DeliveryChoice'
+import { ClassTemplateEmailSection, type EmailOptions } from './ClassTemplateEmailSection'
 
 type Template = components['schemas']['ClassTemplate']
 type Defaults = components['schemas']['ClassTemplateDefaults']
@@ -28,9 +29,11 @@ const releasePatternLabels = {
   mwf: 'Mon/Wed/Fri', tth: 'Tue/Thu', daily: 'Daily',
 }
 
-export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
+export function ClassTemplateEditor({ template, curricula, email, onClose, onSaved }: {
   template: Template | null
   curricula: CurriculumSummary[]
+  /** Present only while cohort email is on; otherwise saved email defaults pass through unchanged. */
+  email?: EmailOptions
   onClose: () => void
   onSaved: () => void
 }) {
@@ -146,7 +149,10 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
               <label htmlFor={curriculumInputId} className={labelClass}>Curriculum</label>
               <select id={curriculumInputId} required value={curriculum || ''} className={inputClass} onChange={event => {
                 setCurriculum(Number(event.target.value))
-                setDefaults(current => ({ ...current, modules: [], phases: current.phases.map(row => ({ ...row, module_ids: [] })) }))
+                setDefaults(current => ({
+                  ...current, modules: [], phases: current.phases.map(row => ({ ...row, module_ids: [] })),
+                  ...(current.cohort_email ? { cohort_email: { ...current.cohort_email, phase_bindings: {} } } : {}),
+                }))
               }}>
                 <option value="">Choose a curriculum</option>
                 {curricula.filter(row => row.status !== 'archived').map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
@@ -264,6 +270,16 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
               <NumberField label="Reschedule cutoff in hours" min={0} max={8760} value={defaults.meetings.reschedule_cutoff_hours} setValue={value => update('meetings', { ...defaults.meetings, reschedule_cutoff_hours: value })} />
             </div>}
           </Section>
+
+          {email && <Section title="Cohort email" detail={loaded ? undefined : 'Choose a curriculum to bind email phases to its modules.'}>
+            <ClassTemplateEmailSection
+              value={defaults.cohort_email}
+              options={email}
+              delivery={defaults.course_delivery}
+              modules={activeModules.filter(row => row.assigned).map(row => ({ id: row.module_id, name: row.name }))}
+              onChange={value => update('cohort_email', value)}
+            />
+          </Section>}
 
           <Section title="Attendance and reminders">
             <div className="grid gap-3 sm:grid-cols-2">

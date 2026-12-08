@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../../lib/api'
+import type { CurriculumResponse } from '../../../types/api'
+import type { components } from '../../../types/api.generated'
+import { ClassTemplateEditor } from './ClassTemplateEditor'
+import type { EmailOptions } from './ClassTemplateEmailSection'
+
+vi.mock('../../../contexts/AuthContext', () => ({
+  useAuthContext: () => ({ user: { is_admin: true }, schoolFeatures: { class_templates: true, cohort_emails: true } }),
+}))
+
+type Template = components['schemas']['ClassTemplate']
+
+const moduleRow = (id: number, name: string, position: number) => ({
+  id, curriculum_id: 1, name, module_type: 'live_class' as const, description: null,
+  position, total_days: 5, day_offset: position * 7, schedule_days: 'weekdays', updated_at: '2026-12-04',
+  scheduled_day_names: ['Monday'], week_count: 1, lessons_count: 0,
+  archived_lessons_count: 0, lessons: [], submissions_count: 0, deletion_blocked: false,
+})
+const curriculum: CurriculumResponse['curriculum'] = {
+  id: 1, name: 'Bootcamp', description: null, total_weeks: null, status: 'active',
+  grading_scale: 'letter_abc_redo', updated_at: '2026-12-04', modules_count: 2,
+  archive_blocked: false, live_checkout_offerings: [], active_self_paced_learners: false,
+  modules: [moduleRow(2, 'Prework', 0), moduleRow(3, 'Live', 1)],
+}
+const options: EmailOptions = {
+  roles: { lead_instructor: { label: 'Lead instructor', title: 'Instructor' }, school: { label: 'School' } },
+  templates: [
+    { id: 11, template_key: 'prework-welcome', version: 2, name: 'Prework welcome', selectable: true, signer_role_key: 'school',
+      trigger: { kind: 'date_offset', anchor: 'phase_start', phase_key: 'prework', offset_days: 0 }, variants: [] },
+    { id: 12, template_key: 'live-kickoff', version: 1, name: 'Live kickoff', selectable: true, signer_role_key: 'lead_instructor',
+      trigger: { kind: 'date_offset', anchor: 'phase_start', phase_key: 'live', offset_days: -1 },
+      variants: [{ key: 'not-started', progress_filter: 'not_started', enabled: true }] },
+    { id: 13, template_key: 'purchase-checkin', version: 1, name: 'Purchase check-in', selectable: true, signer_role_key: 'school',
+      trigger: { kind: 'personal_start', event: 'purchase_fulfillment', offset_days: 3 }, variants: [] },
+  ],
+}
+const baseDefaults: Template['defaults'] = {
+  course_delivery: 'program', require_end_date: false, end: null, date_inputs: [],
+  modules: [
+    { module_id: 2, name: 'Prework', assigned: true, release_pattern: 'weekdays', start: null, day_offset: 0 },
+    { module_id: 3, name: 'Live', assigned: true, release_pattern: 'weekdays', start: null, day_offset: 7 },
+  ],
+  phases: [], roles: [], chat: [], sessions: [], meetings: null, attendance: {}, reminders: {},
+}
+const stored = {
+  sequence: [{ key: 'prework', template_key: 'prework-welcome', template_version_id: 11, variant_overrides: {} }],
+  phase_bindings: { prework: { label: 'Prework', start_anchor: { kind: 'cohort_start' as const }, end_anchor: { kind: 'module_end' as const, module_id: 2 } } },
+  roles: {},
+}
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  vi.spyOn(api, 'getCurriculum').mockResolvedValue({ data: { curriculum }, error: null, status: 200 })
+  vi.spyOn(api, 'saveClassTemplate').mockImplementation(async data => ({ data: { template: { id: 3, template_key: 'bootcamp', version: 2, name: data.name, curriculum_id: 1, defaults: data.defaults } }, error: null, status: 201 }))
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+})
+
+async function renderEditor(defaults: Template['defaults'], email?: EmailOptions) {
+  const template: Template = { id: 3, template_key: 'bootcamp', version: 1, name: 'Bootcamp template', curriculum_id: 1, defaults }
+  await act(async () => root.render(
+    <MemoryRouter>
+      <ClassTemplateEditor template={template} curricula={[curriculum]} email={email} onClose={vi.fn()} onSaved={vi.fn()} />
+    </MemoryRouter>,
+  ))
+}
+
+const section = () => [...container.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent === 'Cohort email')
+const button = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')].find(element => element.textContent === label || element.getAttribute('aria-label') === label)!
+const field = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('label')].find(element => element.firstChild?.textContent === label)!
+  .querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!
+const choose = (select: HTMLSelectElement, value: string) => act(async () => {
+  select.value = value
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+})
+const type = (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const save = async () => {
+  await act(async () => button('Save new version').click())
+  return vi.mocked(api.saveClassTemplate).mock.calls[0][0].defaults
+}
+
+it('selects and orders email versions with live phases and sender titles', async () => {
+  await renderEditor({ ...baseDefaults, cohort_email: stored }, options)
+  const email = section()!
+  email.open = true
+  expect(email.textContent).toContain('start with these emails as a draft')
+  expect(email.textContent).toContain('On Prework start')
+  expect(email.textContent).toContain('Email phases')
+  expect(email.textContent).not.toContain('Self-paced timing')
+
+  await choose(field('Email to add', email) as HTMLSelectElement, '12')
+  await act(async () => button('Add email', email).click())
+  expect(email.textContent).toContain('1 day before live start')
+  expect(email.textContent).toContain('Selected emails also use live')
+  await act(async () => button('Move email 2 up', email).click())
+  await act(async () => email.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+
+  await type(field('New phase name', email) as HTMLInputElement, 'Live')
+  await act(async () => button('Add phase', email).click())
+  expect(email.textContent).toContain('1 day before Live start')
+  expect(email.textContent).not.toContain('Selected emails also use')
+  const live = [...email.querySelectorAll('fieldset')].find(element => element.querySelector('legend')?.textContent === 'Live')!
+  await choose(field('Start date', live) as HTMLSelectElement, 'module_start')
+  await choose(field('Start date module', live) as HTMLSelectElement, '3')
+
+  await type(field('Title on emails', email) as HTMLInputElement, 'Bootcamp lead')
+
+  const defaults = await save()
+  expect(defaults.cohort_email).toEqual({
+    sequence: [
+      { key: 'live-kickoff', template_key: 'live-kickoff', template_version_id: 12, variant_overrides: { 'not-started': false } },
+      stored.sequence[0],
+    ],
+    phase_bindings: {
+      ...stored.phase_bindings,
+      live: { label: 'Live', start_anchor: { kind: 'module_start', module_id: 3 }, end_anchor: null },
+    },
+    roles: { lead_instructor: { label: 'Lead instructor', title: 'Bootcamp lead' } },
+  })
+})
+
+it('shows purchase-start timing for a self-paced template and keeps live phases', async () => {
+  await renderEditor({ ...baseDefaults, course_delivery: 'self_paced', cohort_email: stored }, options)
+  const email = section()!
+  email.open = true
+  await choose(field('Email to add', email) as HTMLSelectElement, '13')
+  await act(async () => button('Add email', email).click())
+
+  expect(email.textContent).toContain('Self-paced timing')
+  expect(email.textContent).toContain('3 days after each learner’s purchase')
+  expect(email.textContent).toContain('Prework welcome uses cohort dates')
+  expect(email.textContent).toContain('1 phase saved for live delivery stays with the template')
+  expect(email.textContent).not.toContain('Email phases')
+
+  const defaults = await save()
+  expect(defaults.cohort_email?.phase_bindings).toEqual(stored.phase_bindings)
+  expect(defaults.cohort_email?.sequence.map(entry => entry.template_version_id)).toEqual([11, 13])
+})
+
+it('hides the section while cohort email is off and passes saved email defaults through', async () => {
+  await renderEditor({ ...baseDefaults, cohort_email: stored })
+  expect(section()).toBeUndefined()
+  const defaults = await save()
+  expect(defaults.cohort_email).toEqual(stored)
+})

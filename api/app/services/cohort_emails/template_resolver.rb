@@ -27,12 +27,12 @@ module CohortEmails
     end
     private_class_method :valid_entry?
 
-    # A class template can supply selected versions and defaults through the
-    # same contract without requiring its table or associations to be present.
-    def initialize(cohort, setting:, configuration:, class_defaults: {})
+    # A class template supplies selected versions and defaults through the
+    # same contract. They come from the cohort's setup snapshot unless given.
+    def initialize(cohort, setting:, configuration:, class_defaults: nil)
       @cohort = cohort
       @school_defaults = setting.cohort_email_defaults
-      @class_defaults = class_defaults
+      @class_defaults = class_defaults || ClassDefaults.for(cohort)
       @configuration = configuration
     end
 
