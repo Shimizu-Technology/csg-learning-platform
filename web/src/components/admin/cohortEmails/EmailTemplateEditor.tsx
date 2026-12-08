@@ -186,12 +186,13 @@ function Variants({ variants, fields, onChange }: {
   )
 }
 
-function FallbackFields({ values, fields, onChange }: {
-  values: TemplateRules['fields']; fields: MergeFields; onChange: (fields: TemplateRules['fields']) => void
+function FallbackFields({ values, fields, open, onToggle, onChange }: {
+  values: TemplateRules['fields']; fields: MergeFields; open: boolean; onToggle: (open: boolean) => void
+  onChange: (fields: TemplateRules['fields']) => void
 }) {
   const [key, setKey] = useState('')
   return (
-    <details className="rounded-2xl border border-line px-4">
+    <details open={open} onToggle={event => onToggle(event.currentTarget.open)} className="rounded-2xl border border-line px-4">
       <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-ink">Optional field fallbacks</summary>
       <div className="space-y-3 pb-4">
         {Object.entries(values).map(([field, fallback]) => (
@@ -223,6 +224,22 @@ function FallbackFields({ values, fields, onChange }: {
       </div>
     </details>
   )
+}
+
+const MERGE_FIELD = /\{([^{}\r\n]*)\}/g
+
+/**
+ * Title fields the chosen sender can never fill. The School sender signs with the school's name and the
+ * School role's title, so without that title {sender_title} is always empty, and a preview or send of
+ * this template is refused until it has a fallback. Staff titles can come from each cohort's signer, so
+ * only the School sender is known here.
+ */
+function unfillableSenderFields(entry: ReturnType<typeof initialTemplate>, roles: SchoolDefaults['roles']) {
+  if (roles.school?.title?.trim()) return []
+  const copies = [entry, ...entry.rules.variants.filter(variant => variant.enabled)]
+  const used = new Set(copies.flatMap(copy => [...`${copy.subject}\n${copy.body}`.matchAll(MERGE_FIELD)].map(match => match[1])))
+  const candidates = [...(entry.rules.signer_role_key === 'school' ? ['sender_title'] : []), 'role.school.title']
+  return candidates.filter(field => used.has(field) && !entry.rules.fields[field]?.trim())
 }
 
 function IssueList({ issues, warning = false }: { issues: TemplateIssue[]; warning?: boolean }) {
@@ -267,6 +284,8 @@ export function EmailTemplateEditor({ version, starter, fields, roles, onSaved, 
   })
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [fallbacksOpen, setFallbacksOpen] = useState(false)
+  const senderGaps = unfillableSenderFields(entry, roles)
 
   useEffect(() => {
     const cancellation = new AbortController()
@@ -333,13 +352,28 @@ export function EmailTemplateEditor({ version, starter, fields, roles, onSaved, 
         <CopyFields copy={entry} fields={fields} onChange={patchCopy} />
         <IssueList issues={visibleErrors} />
         <IssueList issues={feedback?.warnings ?? []} warning />
+        {senderGaps.length > 0 && (
+          <div role="status" className="space-y-2 rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-warning-ink">
+            <p className="font-semibold">The School sender has no title</p>
+            <p className="break-words">
+              This template uses {senderGaps.map(field => `{${field}}`).join(' and ')}, but the School role has no title, so it would be
+              blank. Previews and sends of this template will be refused until you add a fallback, set a title for the School role in
+              Sender roles and field aliases, or remove the field.
+            </p>
+            <Button size="sm" variant="secondary" onClick={() => {
+              patchRules({ fields: { ...entry.rules.fields, ...Object.fromEntries(senderGaps.map(field => [field, entry.rules.fields[field] ?? ''])) } })
+              setFallbacksOpen(true)
+            }}>Add a fallback</Button>
+          </div>
+        )}
         {!validation.feedback && (
           <p role="status" className="text-sm text-warning-ink">Could not validate the current draft. Edit the draft to try again.</p>
         )}
         <EmailTemplateTiming rules={entry.rules} onChange={patchRules} />
         <AudienceFields rules={entry.rules} onChange={patchRules} />
         <Variants variants={entry.rules.variants} fields={fields} onChange={variants => patchRules({ variants })} />
-        <FallbackFields values={entry.rules.fields} fields={fields} onChange={fields => patchRules({ fields })} />
+        <FallbackFields values={entry.rules.fields} fields={fields} open={fallbacksOpen} onToggle={setFallbacksOpen}
+          onChange={fields => patchRules({ fields })} />
         {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button type="submit">{saving ? 'Saving…' : version ? 'Save new version' : 'Save draft'}</Button>

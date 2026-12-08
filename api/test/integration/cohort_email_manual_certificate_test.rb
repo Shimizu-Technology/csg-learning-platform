@@ -119,6 +119,14 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     assert_equal [ "Blockers subject" ], @sent_payloads.map { |sent| sent.fetch("subject") }.uniq
     assert deliveries.reload.all? { |delivery| delivery.state == "accepted" }
 
+    # A skipped recipient is counted as skipped, as the email history shows it.
+    deliveries.first.update_columns(state: "skipped", reason_code: "not_eligible_for_email", provider_id: nil)
+    travel_to(Time.utc(2027, 3, 16, 14, 5)) { read_timeline }
+    assert_equal [ [ 2, 1 ] ], payload.fetch("manual_sends").map { |send| send.values_at("recipients", "skipped_recipients") }
+    travel_to(Time.utc(2027, 3, 16, 14, 5)) { confirm("blockers", request_id) }
+    assert_equal true, payload.fetch("replayed")
+    assert_equal [ 2, 1 ], payload.fetch("manual_send").values_at("recipients", "skipped_recipients")
+
     # A new confirmation is a new, intentional occasion.
     travel_to(Time.utc(2027, 3, 17, 14)) { confirm("blockers", SecureRandom.uuid) }
     assert_response :created

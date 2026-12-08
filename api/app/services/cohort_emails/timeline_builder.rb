@@ -273,6 +273,7 @@ module CohortEmails
 
       data.merge(subject: template.subject, body: template.body, trigger: template.rules["trigger"],
         variant_keys: template.rules.fetch("variants").pluck("key"),
+        signer_role: { key: template.rules.fetch("signer_role_key"), label: @signer_resolver.roles.dig(template.rules.fetch("signer_role_key"), "label") },
         audience_rule: template.rules["audience"], category: template.rules["category"],
         recipient_local: template.rules.fetch("recipient_local_send_window"))
     end

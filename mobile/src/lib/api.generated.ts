@@ -20124,7 +20124,16 @@ export interface components {
             } | null;
             template_key: string;
             occurrence_key: string;
+            /** @description The approved email's template name. */
+            email_name: string | null;
+            /**
+             * @description How the email was occasioned. Manual sends were confirmed by school staff.
+             * @enum {string}
+             */
+            source_kind: "fixed_schedule" | "event_trigger" | "manual" | "announcement";
             variant_key: string | null;
+            /** @description A readable name for the variant's progress condition. */
+            variant_label: string | null;
             /** Format: date-time */
             scheduled_at: string | null;
             /** Format: date-time */
@@ -20205,6 +20214,11 @@ export interface components {
                     };
                     recipient_local?: boolean;
                     variant_keys?: string[];
+                    /** @description The sender role the version signs with. */
+                    signer_role?: {
+                        key: string;
+                        label: string | null;
+                    };
                 } | null;
                 newer_template: {
                     id: number;
@@ -20243,6 +20257,11 @@ export interface components {
                     };
                     recipient_local?: boolean;
                     variant_keys?: string[];
+                    /** @description The sender role the version signs with. */
+                    signer_role?: {
+                        key: string;
+                        label: string | null;
+                    };
                 } | null;
                 trigger: {
                     /** @enum {string} */
@@ -20337,6 +20356,8 @@ export interface components {
             confirmed_at: string;
             /** @description Individually addressed deliveries planned so far. */
             recipients: number;
+            /** @description Addressed deliveries that were skipped rather than sent (for example, not eligible). */
+            skipped_recipients: number;
         };
         CohortEmailManualSendRequest: {
             entry_key: string;

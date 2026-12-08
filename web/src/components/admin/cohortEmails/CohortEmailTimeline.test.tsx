@@ -353,7 +353,7 @@ function buttonContaining(label: string) {
 it('confirms a manual send with its signer and audience and retries with the same request id', async () => {
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: manualTimeline, error: null })
   const queued = { id: 91, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const,
-    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0, skipped_recipients: 0 }
   const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
     .mockResolvedValueOnce({ data: null, error: 'The server did not respond.', status: 503 })
     .mockResolvedValueOnce({ data: { manual_send: queued, replayed: false }, error: null })
@@ -380,7 +380,7 @@ it('confirms a manual send with its signer and audience and retries with the sam
 it('reports a replayed confirmation and starts a new request after a refusal', async () => {
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: manualTimeline, error: null })
   const queued = { id: 92, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const,
-    confirmed_at: '2027-03-16T15:05:00Z', recipients: 18 }
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 18, skipped_recipients: 0 }
   const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
     .mockResolvedValueOnce({ data: null, error: 'Choose a current staff member for Lead instructor.', status: 422, errorCode: 'unavailable_signer' })
     .mockResolvedValueOnce({ data: { manual_send: queued, replayed: true }, error: null })
@@ -422,7 +422,7 @@ function reviewButtons() {
 it('keeps an unresolved request id per entry, so retrying one after confirming another reuses it', async () => {
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: twoManual, error: null })
   const queued = (entry_key: string, id: number) => ({ data: { manual_send: { id, entry_key, name: entry_key, state: 'active' as const,
-    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: false }, error: null })
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0, skipped_recipients: 0 }, replayed: false }, error: null })
   const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
     .mockResolvedValueOnce({ data: null, error: 'The server did not respond.', status: 503 })
     .mockResolvedValueOnce(queued('reminder', 2))
@@ -447,7 +447,7 @@ it('keeps the request id across a changed schedule so a lost confirmation replay
   const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
     .mockResolvedValueOnce({ data: null, error: 'The approved schedule changed.', status: 409, errorCode: 'draft_changed' })
     .mockResolvedValueOnce({ data: { manual_send: { id: 93, entry_key: 'blockers', name: 'Blockers follow-up', state: 'cancelled',
-      confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: true }, error: null })
+      confirmed_at: '2027-03-16T15:05:00Z', recipients: 0, skipped_recipients: 0 }, replayed: true }, error: null })
   await mount()
   await act(async () => buttonContaining('Review and send')!.click())
   await click('Confirm send')
@@ -468,7 +468,7 @@ it('keeps a confirmed send when an older timeline load finishes afterwards', asy
     .mockResolvedValueOnce({ data: manualTimeline, error: null })
     .mockImplementationOnce(() => new Promise((resolve) => { finishStale = resolve }))
   vi.spyOn(api, 'confirmCohortEmailManualSend').mockResolvedValue({ data: { manual_send: { id: 94, entry_key: 'blockers',
-    name: 'Blockers follow-up', state: 'active', confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }, replayed: false }, error: null })
+    name: 'Blockers follow-up', state: 'active', confirmed_at: '2027-03-16T15:05:00Z', recipients: 0, skipped_recipients: 0 }, replayed: false }, error: null })
   await mount()
   await mount(true, 1)
   await act(async () => buttonContaining('Review and send')!.click())
@@ -480,7 +480,7 @@ it('keeps a confirmed send when an older timeline load finishes afterwards', asy
 
 it('hides manual sending on a superseded approval and keeps recent sends after approving again', async () => {
   const queued = { id: 95, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const,
-    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0 }
+    confirmed_at: '2027-03-16T15:05:00Z', recipients: 0, skipped_recipients: 0 }
   const superseded: Timeline = { ...manualTimeline, needs_reapproval: true, can_approve: true, manual_sends: [queued],
     last_approval: { ...manualTimeline.last_approval!, active: false } }
   vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: superseded, error: null })
@@ -497,4 +497,54 @@ it('hides manual sending on a superseded approval and keeps recent sends after a
   expect(host.textContent).toContain('Revision 5 approved.')
   expect(host.textContent).toContain('Addressed at the next email run')
   expect(buttonContaining('Review and send')).toBeDefined()
+})
+
+it('shows each version’s sender role, so a sender-only change is visible when comparing', async () => {
+  const current = baseline.entries[0]
+  const senderOnly: Timeline = { ...baseline, entries: [{
+    ...current,
+    template: { ...current.template!, body: 'Same copy', signer_role: { key: 'lead_instructor', label: 'Lead instructor' } },
+    newer_template: { ...current.template!, id: 12, version: 2, body: 'Same copy', signer_role: { key: 'school', label: 'School' } },
+  }] }
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: senderOnly, error: null })
+  await mount()
+  await click('Compare version 2')
+  const versions = Array.from(host.querySelectorAll('section section'), (section) => section.textContent)
+  expect(versions[0]).toContain('Sender role · Lead instructor')
+  expect(versions[1]).toContain('Sender role · School')
+})
+
+it('counts one learner in the singular', async () => {
+  const one: Timeline = { ...baseline, entries: [{ ...baseline.entries[0], audience: { students: 1, pending_students: 0, staff: 0 } }] }
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: one, error: null })
+  await mount()
+  expect(host.textContent).toContain('1 learner · 0 pending · 0 staff')
+  expect(host.textContent).not.toContain('1 learners')
+})
+
+it('offers no confirmation when nobody is eligible for a manual send', async () => {
+  const nobody: Timeline = { ...manualTimeline, entries: [{ ...manualTimeline.entries[0], audience: { students: 0, pending_students: 0, staff: 0 } }] }
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: nobody, error: null })
+  const confirm = vi.spyOn(api, 'confirmCohortEmailManualSend')
+  await mount()
+  await act(async () => buttonContaining('Review and send')!.click())
+  expect(host.textContent).toContain('No one is eligible for Blockers follow-up right now')
+  expect(host.textContent).toContain('0 learners and 0 staff')
+  expect(button('Confirm send')).toBeUndefined()
+  await click('Close')
+  expect(buttonContaining('Review and send')).toBeDefined()
+  expect(confirm).not.toHaveBeenCalled()
+})
+
+it('says a manual send’s recipients were skipped, in step with the email history', async () => {
+  const sends = [
+    { id: 96, entry_key: 'blockers', name: 'Blockers follow-up', state: 'active' as const, confirmed_at: '2027-03-16T15:05:00Z', recipients: 1, skipped_recipients: 1 },
+    { id: 97, entry_key: 'blockers', name: 'Blockers follow-up', state: 'completed' as const, confirmed_at: '2027-03-15T15:05:00Z', recipients: 3, skipped_recipients: 1 },
+  ]
+  vi.spyOn(api, 'getCohortEmailTimeline').mockResolvedValue({ data: { ...manualTimeline, manual_sends: sends }, error: null })
+  await mount()
+  const lines = Array.from(host.querySelectorAll('[aria-label="Confirmed sends"] li'), (item) => item.textContent)
+  expect(lines[0]).toMatch(/· 1 recipient skipped \(reason in Cohort email history\)$/)
+  expect(lines[0]).not.toContain('addressed')
+  expect(lines[1]).toMatch(/· 2 recipients addressed · 1 recipient skipped \(reason in Cohort email history\)$/)
 })

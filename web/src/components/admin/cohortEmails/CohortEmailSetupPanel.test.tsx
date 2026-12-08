@@ -182,6 +182,9 @@ it('adds, replaces and omits entries while keeping inherited entry keys stable',
     },
   })
 
+  // The version leads each option so a narrow native select never hides it, and the full name shows below.
+  expect(Array.from(control<HTMLSelectElement>('Email 1').options, (option) => option.textContent)).toEqual(['v1 · welcome', 'v1 · reminder', 'v1 · replacement', 'v1 · follow-up'])
+  expect(host.textContent).toContain('welcome · Version 1 · Recipient’s local time')
   await select('Email 1', '3')
   await act(async () => button('Omit email 2').click())
   await select('Template to add', '4')

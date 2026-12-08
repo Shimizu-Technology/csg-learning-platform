@@ -9,9 +9,11 @@ import { SchoolEmailSettingsPanel } from './SchoolEmailSettingsPanel'
 const mocks = vi.hoisted(() => ({
   useAuthContext: vi.fn(),
   success: vi.fn(),
+  confirm: vi.fn(),
 }))
 
 vi.mock('../../../contexts/AuthContext', () => ({ useAuthContext: mocks.useAuthContext }))
+vi.mock('../../../contexts/ConfirmContext', () => ({ useConfirm: () => mocks.confirm }))
 vi.mock('../../../contexts/ToastContext', () => ({ useToast: () => ({ success: mocks.success }) }))
 vi.mock('../../../lib/api', () => ({
   api: { getCohortEmailSettings: vi.fn(), saveCohortEmailSettings: vi.fn() },
@@ -93,9 +95,35 @@ it('gives an enabled school admin only the disable control', async () => {
   expect(container.querySelector('input')).toBeNull()
   expect([...container.querySelectorAll('button')].map((item) => item.textContent?.trim())).toEqual(['Turn off cohort email'])
 
+  mocks.confirm.mockResolvedValueOnce(false)
+  await act(async () => button('Turn off cohort email')!.click())
+  expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+    title: 'Turn off cohort email?',
+    description: expect.stringContaining('Cohort emails stop right away for every cohort in this school'),
+    note: expect.stringMatching(/hidden for school admins\. Only the platform owner can turn cohort email back on\..*approved again/),
+    confirmLabel: 'Turn off cohort email', tone: 'danger',
+  }))
+  expect(api.saveCohortEmailSettings).not.toHaveBeenCalled()
+  expect(button('Turn off cohort email')).toBeDefined()
+
+  mocks.confirm.mockResolvedValueOnce(true)
   await act(async () => button('Turn off cohort email')!.click())
   expect(api.saveCohortEmailSettings).toHaveBeenCalledWith({ enabled: false })
   expect(container.childElementCount).toBe(0)
+})
+
+it('tells the platform owner that school admins lose the panel until they turn it back on', async () => {
+  mocks.useAuthContext.mockReturnValue({ user: { is_platform_owner: true }, schoolFeatures: { cohort_emails: true } })
+  vi.mocked(api.getCohortEmailSettings).mockResolvedValue({
+    data: settings({ enabled: true, can_enable: true, reply_to_configured: true }), error: null,
+  })
+  mocks.confirm.mockResolvedValueOnce(false)
+  await render()
+  await act(async () => button('Turn off cohort email')!.click())
+  expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({
+    note: expect.stringContaining('School admins won’t see this panel or the email template library until you turn cohort email back on.'),
+  }))
+  expect(api.saveCohortEmailSettings).not.toHaveBeenCalled()
 })
 
 it('renders nothing and skips loading for a never-enabled school admin', async () => {

@@ -4,6 +4,8 @@ module CohortEmails
     MAX_LIMIT = 50
     FEEDBACK_LABELS = { 1 => "bounced", 2 => "complained" }.freeze
     CURSOR_PURPOSE = "cohort-email-history".freeze
+    # The editor's names for a variant's progress condition.
+    VARIANT_LABELS = { "started" => "Already started", "not_started" => "Hasn’t started" }.freeze
 
     class InvalidPage < StandardError; end
 
@@ -67,6 +69,10 @@ module CohortEmails
           cohort_email_recipient_deliveries.settled_at, cohort_email_recipient_deliveries.reason_code,
           CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed THEN occurrence.template_key END AS history_template_key,
           CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed THEN occurrence.occurrence_key END AS history_occurrence_key,
+          CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed THEN occurrence.source_kind END AS history_source_kind,
+          CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed THEN occurrence.message_snapshot ->> 'name' END AS history_email_name,
+          CASE WHEN NOT cohort_email_recipient_deliveries.scrubbed AND cohort_email_recipient_deliveries.variant_key IS NOT NULL
+            THEN occurrence.message_snapshot #> '{rules,variants}' END AS history_variants,
           history_recipients.first_name AS history_first_name, history_recipients.last_name AS history_last_name,
           history_recipients.email AS history_email
         SQL
@@ -105,12 +111,23 @@ module CohortEmails
         recipient: ({ name: [ row.history_first_name, row.history_last_name ].compact_blank.join(" "),
           email: row.history_email } if row.history_email),
         template_key: row.history_template_key, occurrence_key: row.history_occurrence_key,
-        variant_key: row.variant_key, scheduled_at: row.dispatch_timing["first_eligible_utc_at"],
+        email_name: row.history_email_name.presence, source_kind: row.history_source_kind,
+        variant_key: row.variant_key, variant_label: variant_label(row), scheduled_at: row.dispatch_timing["first_eligible_utc_at"],
         attempted_at: row.first_attempted_at, settled_at: row.settled_at,
         accepted_at: (row.settled_at if row.state == "accepted"),
         provider_feedback: FEEDBACK_LABELS[feedback[row.provider_id]],
         reason_label: reason_label(row)
       }
+    end
+
+    # The approved copy's variants name the progress condition each key stands for.
+    def variant_label(row)
+      return unless row.variant_key
+
+      variants = row.history_variants
+      variants = JSON.parse(variants) if variants.is_a?(String)
+      variant = Array(variants).find { |item| item.is_a?(Hash) && item["key"] == row.variant_key }
+      VARIANT_LABELS[variant&.fetch("progress_filter", nil)]
     end
 
     def reason_label(row)
