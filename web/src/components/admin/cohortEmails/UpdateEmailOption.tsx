@@ -58,6 +58,9 @@ export function updateEmailStatusLabel(status: Status) {
 
 const keyOf = (cohortId: number | null, title: string, body: string) => JSON.stringify([cohortId, title, body])
 
+/** Everything a confirmation covers: the words, the cohort, the type of email and the signer. */
+const settingsKeyOf = (key: string, category: string, signer: string) => JSON.stringify([key, category, signer])
+
 interface Confirmed { key: string; category: Category; signer_role_key: string; preview_digest: string; activation_version: number }
 
 /**
@@ -78,7 +81,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   /** The saved update's email state, when it has one. */
   status?: Status
   disabled: boolean
-  /** Bumped when a save is refused because activation or the email changed: drop the confirmation and reload. */
+  /** Bumped when a save is refused because activation, the email or its confirmation changed: drop the confirmation, reload and ask for a new one. */
   reload?: number
   onChange: (choice: UpdateEmailChoice) => void
 }) {
@@ -91,23 +94,29 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   const [checked, setChecked] = useState(Boolean(stored))
   const [category, setCategory] = useState<Category>((status?.category as Category | null) ?? 'required_logistics')
   const [signer, setSigner] = useState(status?.signer_role_key ?? '')
-  const [preview, setPreview] = useState<Preview | null>(null)
+  // The preview on screen and the words, type and signer it shows.
+  const [shown, setShown] = useState<{ key: string; preview: Preview } | null>(null)
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const previewRequest = useRef<AbortController | null>(null)
-  // The words the stored confirmation covers: the update as it was loaded.
-  const [initialKey] = useState(() => keyOf(cohortId, title, body))
-  const key = keyOf(cohortId, title, body)
+  // What the stored confirmation covers: the update, type and signer as loaded.
+  const [initialKey] = useState(() => settingsKeyOf(keyOf(cohortId, title, body), status?.category ?? 'required_logistics', status?.signer_role_key ?? ''))
+  // A save refused since this loaded: the stored confirmation can't be used as it is.
+  const [initialReload] = useState(reload)
+  const refused = reload !== initialReload
+  const key = settingsKeyOf(keyOf(cohortId, title, body), category, signer)
   const changed = key !== initialKey
+  // A confirmation or preview counts only for the exact words, type and signer it covered.
   const fresh = confirmed && confirmed.key === key ? confirmed : null
+  const preview = shown && shown.key === key ? shown.preview : null
   const unavailable = !isAdmin || hidden || cohortId === null || scheduling
 
   useEffect(() => {
     setOptions(null)
     setLoadError('')
     setConfirmed(null)
-    setPreview(null)
+    setShown(null)
     if (cohortId === null || !isAdmin) return
     const request = new AbortController()
     void api.getCohortUpdateEmail(cohortId, request.signal).then((result) => {
@@ -127,18 +136,25 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   }, [cohortId, isAdmin, reload])
 
   useEffect(() => () => previewRequest.current?.abort(), [])
+  // New words, type or signer: a preview still loading is for the old ones.
+  useEffect(() => { previewRequest.current?.abort() }, [key])
 
   // Report what the save should send.
   const choice: UpdateEmailChoice = (() => {
     if (unavailable) return NO_EMAIL_CHOICE
+    // A posted update without email, or whose email is finished, only shows its state.
+    if (posted && (!status || status.state === 'sent' || status.state === 'stopped' || status.state === 'off')) return NO_EMAIL_CHOICE
     if (!checked) return stored ? { request: { enabled: false }, problem: '' } : NO_EMAIL_CHOICE
     if (fresh) {
       const { category: chosen, signer_role_key, preview_digest, activation_version } = fresh
       return { request: { enabled: true, category: chosen, signer_role_key, preview_digest, activation_version }, problem: '' }
     }
-    if (posted && stored && !changed) return NO_EMAIL_CHOICE
-    if (status?.state === 'confirmed' && !changed) return NO_EMAIL_CHOICE
-    if (posted && status?.state === 'queued') return { request: undefined, problem: 'You changed the words after the email was confirmed. Preview and confirm the email again, or turn email off.' }
+    if (refused) return { request: undefined, problem: 'Preview and confirm the email again, or turn off “Also email”.' }
+    // Saving changes nothing about email while the confirmation still covers the update.
+    if (!changed && posted && status?.state === 'queued') return NO_EMAIL_CHOICE
+    if (!changed && status?.state === 'confirmed') return NO_EMAIL_CHOICE
+    if (posted && status?.state === 'needs_confirmation') return { request: undefined, problem: 'This update’s email is held. Preview and confirm it again, or turn off “Also email” to stop it.' }
+    if (posted && status?.state === 'queued') return { request: undefined, problem: 'You changed the update or its email after the email was confirmed. Preview and confirm the email again, or turn email off.' }
     return { request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' }
   })()
   const choiceKey = JSON.stringify(choice)
@@ -155,8 +171,15 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
 
   function reset() {
     previewRequest.current?.abort()
-    setPreview(null)
+    setShown(null)
     setError('')
+  }
+
+  // A new type or signer needs its own preview and confirmation.
+  function changeSettings(update: () => void) {
+    update()
+    setConfirmed(null)
+    reset()
   }
 
   async function showPreview() {
@@ -166,17 +189,19 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
     const request = new AbortController()
     previewRequest.current = request
     setWorking(true)
+    const previewed = key
     const result = await api.previewCohortUpdateEmail(cohortId, { title, body, category, signer_role_key: signer }, request.signal)
+    // A newer preview owns the spinner; one dropped for new words releases it.
+    if (previewRequest.current === request) setWorking(false)
     if (request.signal.aborted) return
-    setWorking(false)
-    if (result.data) setPreview(result.data)
+    if (result.data) setShown({ key: previewed, preview: result.data })
     else setError(result.error || 'Could not preview the email.')
   }
 
   function confirm() {
     if (!preview) return
     setConfirmed({ key, category, signer_role_key: signer, preview_digest: preview.preview_digest, activation_version: preview.activation_version })
-    setPreview(null)
+    setShown(null)
   }
 
   const learners = options ? people(options.audience.students, 'learner', 'learners') : 'learners'
@@ -209,14 +234,14 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
           <div className="grid gap-3 sm:grid-cols-2">
             <label className={configLabel}>
               Type of email
-              <select className={configControl} value={category} onChange={(event) => { setCategory(event.target.value as Category); reset() }}>
+              <select className={configControl} value={category} onChange={(event) => { const next = event.target.value as Category; changeSettings(() => setCategory(next)) }}>
                 <option value="required_logistics">Required class information</option>
                 <option value="optional">Optional</option>
               </select>
             </label>
             <label className={configLabel}>
               Sign as
-              <select className={configControl} value={signer} onChange={(event) => { setSigner(event.target.value); reset() }}>
+              <select className={configControl} value={signer} onChange={(event) => { const next = event.target.value; changeSettings(() => setSigner(next)) }}>
                 {options.signers.map((option) => <option key={option.role_key} value={option.role_key}>{signerLabel(option)}</option>)}
               </select>
             </label>
@@ -255,7 +280,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
           </ul>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button type="button" onClick={confirm}>Confirm email</Button>
-            <Button type="button" variant="secondary" onClick={() => setPreview(null)}>Change</Button>
+            <Button type="button" variant="secondary" onClick={() => setShown(null)}>Change</Button>
           </div>
         </div>
       )}

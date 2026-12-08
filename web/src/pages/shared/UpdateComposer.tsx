@@ -97,6 +97,9 @@ export interface UpdateComposerProps {
   request?: UpdateRequest
 }
 
+// Save refusals that mean the email's confirmation no longer stands: confirm it again.
+const STALE_EMAIL_CODES = new Set(['activation_changed', 'preview_changed', 'update_email_reconfirm'])
+
 const countLabel = (count: number) => `${count} ${count === 1 ? 'student' : 'students'}`
 
 /**
@@ -201,7 +204,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
         // Retain the id even if reconciliation fails: retry the same record.
         setError(res.error || 'Could not save this update. Try again.')
         // The email confirmation is stale: it asks for a new preview with the current settings.
-        if (res.errorCode === 'activation_changed' || res.errorCode === 'preview_changed') setEmailReload((value) => value + 1)
+        if (res.errorCode && STALE_EMAIL_CODES.has(res.errorCode)) setEmailReload((value) => value + 1)
         return
       }
       setError('')

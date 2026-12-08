@@ -186,11 +186,119 @@ it('asks for a new preview with the current settings when a save is refused beca
 
   // The stale confirmation is gone: posting again asks for a new preview instead of repeating the refusal.
   await act(async () => post().click())
-  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Preview and confirm the email, or turn off “Also email”.')
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Preview and confirm the email again, or turn off “Also email”.')
   expect(mocks.create).toHaveBeenCalledTimes(1)
 
   await act(async () => button('Preview email')!.click())
   await act(async () => button('Confirm email')!.click())
   await act(async () => post().click())
   expect(mocks.create.mock.calls.map(([data]) => data.cohort_email.activation_version)).toEqual([3, 4])
+})
+
+const select = (label: string) => Array.from(host.querySelectorAll('label')).find((item) => item.textContent?.startsWith(label))!.querySelector('select')!
+const choose = (label: string, value: string) => act(async () => {
+  const element = select(label)
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(element, value)
+  element.dispatchEvent(new Event('change', { bubbles: true }))
+})
+
+it('drops a confirmation when the type of email or the signer changes after confirming', async () => {
+  await render()
+  await act(async () => checkbox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  expect(choice.request).toMatchObject({ enabled: true, category: 'required_logistics', signer_role_key: 'school' })
+
+  await choose('Type of email', 'optional')
+  expect(host.textContent).not.toContain('Email confirmed')
+  expect(choice).toEqual({ request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' })
+  // Changing back does not bring the old confirmation back either.
+  await choose('Type of email', 'required_logistics')
+  expect(choice.request).toBeUndefined()
+
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  expect(choice.request).toMatchObject({ enabled: true, signer_role_key: 'school' })
+  await choose('Sign as', 'program_lead')
+  expect(host.textContent).not.toContain('Email confirmed')
+  expect(choice.request).toBeUndefined()
+  expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
+})
+
+it('asks to confirm a stored confirmation again when its type of email or signer changes', async () => {
+  await render({ status: status({}) })
+  expect(choice).toEqual({ request: undefined, problem: '' })
+  await choose('Type of email', 'optional')
+  expect(choice).toEqual({ request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' })
+  await choose('Type of email', 'required_logistics')
+  expect(choice).toEqual({ request: undefined, problem: '' })
+  await choose('Sign as', 'program_lead')
+  expect(choice.request).toBeUndefined()
+  expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  const queued = status({ state: 'queued', counts: { queued: 12, sent: 0, needs_review: 0, not_sent: 0 } })
+  await render({ posted: true, status: queued })
+  expect(choice).toEqual({ request: undefined, problem: '' })
+  await choose('Type of email', 'optional')
+  expect(choice.request).toBeUndefined()
+  expect(choice.problem).toContain('Preview and confirm the email again, or turn email off.')
+})
+
+it('asks to confirm a held posted Update’s email again instead of saving nothing', async () => {
+  const held = status({ state: 'needs_confirmation', consent: false, confirmed_by: null, counts: { queued: 0, sent: 2, needs_review: 10, not_sent: 0 } })
+  await render({ posted: true, status: held })
+  expect(checkbox().checked).toBe(true)
+  expect(choice).toEqual({ request: undefined, problem: 'This update’s email is held. Preview and confirm it again, or turn off “Also email” to stop it.' })
+  await act(async () => checkbox().click())
+  expect(choice).toEqual({ request: { enabled: false }, problem: '' })
+})
+
+it('closes a preview, shown or still loading, when the words change', async () => {
+  await render()
+  await act(async () => checkbox().click())
+  await act(async () => button('Preview email')!.click())
+  expect(button('Confirm email')).toBeDefined()
+  await render({ body: 'Class meets in room 5.' })
+  expect(button('Confirm email')).toBeUndefined()
+  expect(host.querySelector('[aria-label="Review the email"]')).toBeNull()
+  expect(choice.request).toBeUndefined()
+
+  let finish: (value: { data: typeof preview }) => void = () => {}
+  mocks.preview.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  await act(async () => button('Preview email')!.click())
+  expect(button('Preparing preview…')).toBeDefined()
+  await render({ body: 'Class meets in room 6.' })
+  await act(async () => finish({ data: preview }))
+  expect(button('Confirm email')).toBeUndefined()
+  expect(button('Preview email')).toBeDefined()
+})
+
+it('keeps the email choice and asks for a new confirmation after a confirmed draft’s post is refused', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const draft = {
+    id: 41, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, status: 'draft', pinned: false,
+    updated_at: '2027-03-15T08:30:00Z', cohort_email: status({}),
+  } as unknown as Announcement
+  mocks.update.mockResolvedValue({ data: null, error: 'Confirm the email again, or turn it off, before posting.', errorCode: 'update_email_reconfirm', status: 409 })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" editing={draft} onSaved={vi.fn()} />
+  }
+  await act(async () => root.render(<Harness />))
+  const post = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Post update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+  expect(emailBox().checked).toBe(true)
+
+  await act(async () => post().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1]).not.toHaveProperty('cohort_email')
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Confirm the email again, or turn it off, before posting.')
+  expect(mocks.options).toHaveBeenCalledTimes(2)
+  expect(emailBox().checked).toBe(true)
+
+  await act(async () => post().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Preview and confirm the email again, or turn off “Also email”.')
 })
