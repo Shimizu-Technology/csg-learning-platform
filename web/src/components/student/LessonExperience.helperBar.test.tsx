@@ -38,7 +38,7 @@ let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 const originalMatchMedia = window.matchMedia
 
-function useLayout(phone: boolean) {
+function setLayout(phone: boolean) {
   window.matchMedia = ((query: string) => ({
     matches: phone && query === PHONE_LAYOUT_QUERY,
     media: query,
@@ -59,7 +59,7 @@ afterEach(async () => {
 })
 
 async function render(phone = true) {
-  useLayout(phone)
+  setLayout(phone)
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
