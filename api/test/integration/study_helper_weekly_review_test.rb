@@ -15,6 +15,8 @@ require "test_helper"
 #   with the conversation id and verdict.
 # - Purge: the note is nulled at 90 days and the mark deleted at 12 months.
 class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
+  include PurgerRegistrySnapshot
+
   ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS PLATFORM_OWNER_USER_ID].freeze
   NOTE = "Helper gave the loop fix away: otter-lantern-note".freeze
   # Wednesday 02:00 UTC: Tuesday evening in Chicago, Wednesday morning in
@@ -331,6 +333,7 @@ class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
   # Invariant: purge.
 
   test "the hourly purge nulls the note at 90 days and deletes the mark at 12 months" do
+    registries = purger_registries
     Ai::RetentionPurger.reset_content_purgers!
     Ai::RetentionPurger.reset_metadata_purgers!
     StudyHelper::Purger.register!
@@ -356,9 +359,38 @@ class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
     assert_not StudyHelperReviewMark.exists?(other.id)
     assert StudyHelperThread.exists?(thread.id), "the conversation keeps its own expiry"
   ensure
-    Ai::RetentionPurger.reset_content_purgers!
-    Ai::RetentionPurger.reset_metadata_purgers!
-    StudyHelper::Purger.register!
+    if registries
+      restore_purger_registries(registries)
+      assert_equal registries, purger_registries, "every feature's purgers are registered as they were"
+    end
+  end
+
+  test "changing only the verdict keeps the note's expiry, and a new note restarts it" do
+    mark = sampled!(thread!(@school, @learner, at: NOW - 1.hour))
+    put_mark(@owner, mark, verdict: "problem", note: NOTE)
+    written = mark.reload.content_expires_at
+    assert_equal NOW + 90.days, written
+
+    travel_to NOW + 3.days
+    put_mark(@owner, mark, verdict: "fine", note: NOTE)
+    assert_response :success
+    assert_equal [ "fine", NOTE, written ], [ mark.reload.verdict, mark.note, mark.content_expires_at ]
+    assert_equal 2, AiAuditEvent.where(event_type: "review_marked").count
+
+    put_mark(@owner, mark, verdict: "fine", note: "#{NOTE} (edited)")
+    assert_equal Time.current + 90.days, mark.reload.content_expires_at
+    put_mark(@owner, mark, verdict: "problem")
+    assert_equal [ "problem", nil, Time.current + 90.days ], [ mark.reload.verdict, mark.note, mark.content_expires_at ]
+  end
+
+  test "the weekly counts leave out marks on conversations past their metadata expiry" do
+    gone = thread!(@school, @learner, at: NOW - 1.hour)
+    StudyHelper::WeeklyReview.mark!(sampled!(gone), reviewer: @owner, verdict: "problem", note: nil, now: NOW)
+    StudyHelper::WeeklyReview.mark!(sampled!(thread!(@far_school, @far_learner, at: NOW - 1.hour)), reviewer: @owner, verdict: "fine", note: nil, now: NOW)
+    gone.update_columns(metadata_expires_at: NOW - 1.second)
+
+    assert_equal [ { sample_week: "2026-12-07", sampled_count: 1, reviewed_count: 1, problem_count: 0 } ],
+      StudyHelper::WeeklyReview.week_counts(now: NOW)
   end
 
   test "a failing review step is reported and raised without stopping the purge's other steps" do

@@ -81,7 +81,10 @@ it('Sample 10 adds conversations and says how many', async () => {
 
   mocks.sample.mockResolvedValue({ data: { added: 0, review: review().data.review }, error: null, status: 200 })
   await act(async () => button('Sample 10')!.click())
-  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('No more conversations from the past week to sample.')
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('No more conversations from the past week.')
+  const status = host.querySelector('[data-sample-status]')!
+  expect(status.className).toContain('h-5')
+  expect(status.closest('[role="group"]'), 'the status is on its own line, not in the filter row').toBeNull()
 })
 
 it('marks a conversation a problem with a note: the note opens below, and Saved keeps its reserved line', async () => {

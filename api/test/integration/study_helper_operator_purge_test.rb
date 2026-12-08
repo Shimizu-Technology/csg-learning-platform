@@ -3,6 +3,8 @@ require "test_helper"
 # The study helper's registered Ai::OperatorPurger handler: one learner's
 # helper records at one school, and nothing else.
 class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
+  include PurgerRegistrySnapshot
+
   ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS PLATFORM_OWNER_USER_ID].freeze
   SECRET = "otter-lantern-purge".freeze
 
@@ -18,6 +20,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
     @school.school_memberships.create!(user: @owner, role: :admin, state: :active)
 
+    @registries = purger_registries
     Ai::OperatorPurger.reset_user_content_purgers!
     StudyHelper::Purger.register!
     @mine = records_for(@school, @learner)
@@ -26,8 +29,10 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
-    Ai::OperatorPurger.reset_user_content_purgers!
-    StudyHelper::Purger.register!
+    # Every feature's purgers go back exactly as they were, the grading
+    # purger's included, so no later test runs without them.
+    restore_purger_registries(@registries)
+    assert_equal @registries, purger_registries
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 

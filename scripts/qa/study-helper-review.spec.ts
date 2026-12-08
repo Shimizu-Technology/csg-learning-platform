@@ -116,9 +116,21 @@ test('owner: this week, the Problems backlog and the weekly counts', async ({ pa
 
   await page.getByRole('button', { name: /^This week/ }).click()
   await settled(page)
+  // UI-07: a Sample result appears on its reserved line and never moves the
+  // list below it. Twice: the first adds two, the second says ten are open.
   const sample = page.getByRole('button', { name: 'Sample 10' })
-  await sample.click()
-  await expect(page.locator('[data-sample-status]')).toHaveText(/Added 2 conversations\.|still open|No more conversations/)
+  const status = page.locator('[data-sample-status]')
+  const list = page.getByRole('heading', { name: "This week's sample" })
+  const place = async () => ({ list: (await list.boundingBox())!.y, status: (await status.boundingBox())!.height, scroll: await page.evaluate(() => window.scrollY) })
+  const empty = await place()
+  for (const expected of [/^Added 2 conversations\.$/, /^10 still open\. Mark them first\.$/]) {
+    await sample.click()
+    await expect(status).toHaveText(expected)
+    const after = await place()
+    appendFileSync(new URL('measurements.jsonl', evidence), `${JSON.stringify({ project: info.project.name, view: 'sample-ui07', message: await status.textContent(), empty, after })}\n`)
+    expect(after, `${expected}: the list doesn't move`).toEqual(empty)
+    expect(await status.evaluate((element) => element.scrollWidth <= element.clientWidth), 'the message fits on its line').toBe(true)
+  }
   await measure(page, 'sampled', info.project.name)
   expect(errors).toEqual([])
 })

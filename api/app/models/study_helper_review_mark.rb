@@ -42,7 +42,7 @@ class StudyHelperReviewMark < ApplicationRecord
 
   def silence_unprepared_note_sql
     logger = self.class.logger
-    return yield if !logger || self.class.with_connection(&:prepared_statements?)
+    return yield if !logger || !logger.respond_to?(:silence) || self.class.with_connection(&:prepared_statements?)
 
     logger.silence { yield }
   end

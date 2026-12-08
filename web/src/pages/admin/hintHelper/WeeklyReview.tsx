@@ -78,7 +78,7 @@ export function WeeklyReview() {
     const result = await api.sampleStudyHelperReview()
     setSampling(false)
     if (!result.data) {
-      setSampleStatus(result.error || "Couldn't sample conversations. Try again.")
+      setSampleStatus("Couldn't sample conversations. Try again.")
       return
     }
     setReview(result.data.review)
@@ -118,13 +118,17 @@ export function WeeklyReview() {
           </Button>
         }
       />
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="space-y-2">
         <div className="flex flex-wrap gap-2" role="group" aria-label="Show">
           <FilterChip selected={view === 'week'} onClick={() => choose({ view: 'week' })} count={review ? review.sample.length : null}>This week</FilterChip>
           <FilterChip selected={view === 'problems'} onClick={() => choose({ view: 'problems' })} count={problems ? problems.total_count : null}>Problems</FilterChip>
         </div>
-        {/* Its height is kept whether or not it says anything, so a result never moves the list. */}
-        <p role="status" className="min-h-5 text-sm text-ink-muted" data-sample-status="">{sampleStatus}</p>
+        {/*
+          Sample's result, on its own full-width line under the filters with
+          its one-line height kept from the start, so a result never moves the
+          list (UI-07). The messages are short enough for one line at 390px.
+        */}
+        <p role="status" className="h-5 truncate text-sm text-ink-muted" data-sample-status="">{sampleStatus}</p>
       </div>
 
       {error && <LoadError error={error.message} retry={() => setAttempt((value) => value + 1)} />}
@@ -169,8 +173,8 @@ export function WeeklyReview() {
 function sampleMessage(added: number, review: Review) {
   if (added > 0) return `Added ${added} ${added === 1 ? 'conversation' : 'conversations'}.`
   const open = review.sample.filter((row) => row.verdict === null).length
-  if (open >= review.sample_size) return `${open} conversations are still open. Mark them before sampling more.`
-  return 'No more conversations from the past week to sample.'
+  if (open >= review.sample_size) return `${open} still open. Mark them first.`
+  return 'No more conversations from the past week.'
 }
 
 function ReviewList({ marks, linkState, onSaved, showWeek = false }: {

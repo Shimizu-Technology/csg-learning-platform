@@ -94,18 +94,23 @@ module StudyHelper
     end
 
     # Marks one sampled conversation. note: already cleaned, or nil. A save
-    # that changes nothing writes nothing. Returns the mark.
+    # that changes nothing writes nothing. The note's 90 days start when its
+    # text is written: changing only the verdict keeps its expiry. Returns
+    # the mark.
     def mark!(mark, reviewer:, verdict:, note:, now: Time.current)
       raise ArgumentError, "unknown verdict" unless StudyHelperReviewMark::VERDICTS.include?(verdict)
 
       StudyHelperReviewMark.transaction do
         mark.lock!
-        next mark if mark.verdict == verdict && mark.live_note(now) == note
+        note_changed = mark.live_note(now) != note
+        next mark if mark.verdict == verdict && !note_changed
 
-        mark.update!(
-          verdict: verdict, note: note, marked_at: now, reviewer_user_id: reviewer.id,
-          content_expires_at: [ now + StudyHelperReviewMark::CONTENT_RETENTION, mark.metadata_expires_at ].min
-        )
+        expires_at = if note.present? && note_changed
+          [ now + StudyHelperReviewMark::CONTENT_RETENTION, mark.metadata_expires_at ].min
+        else
+          mark.content_expires_at
+        end
+        mark.update!(verdict: verdict, note: note, marked_at: now, reviewer_user_id: reviewer.id, content_expires_at: expires_at)
         thread = mark.thread
         AiAuditEvent.create!(
           school_id: mark.school_id, feature_key: FEATURE_KEY, event_type: "review_marked",
@@ -118,9 +123,10 @@ module StudyHelper
     end
 
     # How many conversations were sampled, reviewed and marked a problem in
-    # each of the last WEEKS_SHOWN review weeks that have any, newest first.
+    # each of the last WEEKS_SHOWN review weeks that have any, newest first:
+    # live marks on live conversations, like every other list here.
     def week_counts(now: Time.current)
-      rows = StudyHelperReviewMark.live(now).group(:sample_week).order(sample_week: :desc).limit(WEEKS_SHOWN)
+      rows = StudyHelperReviewMark.live(now).where(thread_id: StudyHelperThread.live(now).select(:id)).group(:sample_week).order(sample_week: :desc).limit(WEEKS_SHOWN)
         .pluck(:sample_week, Arel.sql("COUNT(*)"), Arel.sql("COUNT(verdict)"), Arel.sql("COUNT(*) FILTER (WHERE verdict = 'problem')"))
       rows.map do |sample_week, sampled, reviewed, problems|
         { sample_week: sample_week.iso8601, sampled_count: sampled, reviewed_count: reviewed, problem_count: problems }
