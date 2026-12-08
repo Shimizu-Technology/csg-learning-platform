@@ -25,11 +25,27 @@ class StudyHelperMessage < ApplicationRecord
   # Creates the rows with the Active Record log silenced below error. With
   # prepared statements off (the transaction pooler in production), the SQL
   # log writes values inline, where filter_parameters can't reach them, so
-  # message text would reach the logs at debug level. Returns the records.
+  # message text would reach the logs at debug level. Every string in body
+  # and code_card is scrubbed first (#scrub), so no text a model or learner
+  # sent can make the save raise. Returns the records.
   def self.create_quietly!(rows)
+    rows = rows.map { |row| row.to_h { |key, value| [ key, CONTENT_COLUMNS.include?(key.to_s) ? scrub(value) : value ] } }
     return rows.map { |row| create!(row) } unless logger.respond_to?(:silence)
 
     logger.silence { rows.map { |row| create!(row) } }
+  end
+
+  CONTENT_COLUMNS = %w[body code_card].freeze
+
+  # Strings as valid UTF-8 without NUL, which PostgreSQL refuses in text and
+  # jsonb, through hashes and arrays. Anything else is left as it is.
+  def self.scrub(value)
+    case value
+    when String then StudyHelper::ReplyCheck::Canonical.utf8(value).delete("\u0000")
+    when Hash then value.to_h { |key, item| [ scrub(key), scrub(item) ] }
+    when Array then value.map { |item| scrub(item) }
+    else value
+    end
   end
 
   # The flags a helper reply came back with (StudyHelper::ReplyFormat):

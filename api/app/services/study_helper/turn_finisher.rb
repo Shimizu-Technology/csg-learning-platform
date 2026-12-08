@@ -54,6 +54,13 @@ module StudyHelper
     rescue ActiveRecord::RecordNotFound
       # The block or cohort is gone; there is nowhere to keep the reply.
       end_turn!(turn, status, error_code, now)
+    rescue StandardError => e
+      # A staff-only copy that can't be saved must never leave the turn in
+      # progress, where it would hold the learner's next send until its
+      # deadline. The turn still ends and its claims are still released.
+      # Logs ids and the error class only, never text.
+      Rails.logger.warn("study_helper.keep_for_staff_failed turn_id=#{turn.id} error=#{e.class.name}")
+      end_turn!(turn, status, error_code, now)
     end
 
     def end_turn!(turn, status, error_code, now)

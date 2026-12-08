@@ -1033,6 +1033,35 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
     end
   end
 
+  test "an entity nested past the last pass still never leaves a control character behind" do
+    canonical = StudyHelper::ReplyCheck::Canonical
+    control = /[\x00-\x08\x0B-\x1F\x7F-\u009F]/
+    %w[&#0; &#13; &#27; &#x7F; &#1;].each do |entity|
+      (0..12).each do |depth|
+        nested = depth.times.reduce(entity) { |text, _| text.sub("&", "&amp;") }
+        reply = "Håfa #{nested} adai"
+        [ false, true ].each do |letters|
+          text, = canonical.read(reply, letters: letters)
+          refute_match control, text, "#{entity} nested #{depth} deep, letters: #{letters}"
+        end
+        result = check(reply)
+        refute_match control, result.canonical_text, "#{entity} nested #{depth} deep"
+        refute_match control, result.display_text, "#{entity} nested #{depth} deep"
+      end
+    end
+
+    deep = "hello #{7.times.reduce('&#0;') { |text, _| text.sub('&', '&amp;') }} there"
+    text, settled = canonical.read(deep)
+    refute settled, "still too deep to settle"
+    refute_includes text, "\u0000"
+    assert_reason check(deep), rule: 1, code: "unsettled_text"
+  end
+
+  test "a malformed reply's staff copy keeps everything but its control characters" do
+    assert_equal "Not jsonoops\nnext\tline é", StudyHelper::ReplyCheck::Canonical.readable("Not json\u0000oops\r\nnext\tline\u001B\u0085 é")
+    assert_equal "ab", StudyHelper::ReplyCheck::Canonical.readable("a\xFFb".b)
+  end
+
   test "the text shown differs from the text checked only by its folded letters, and checks the same" do
     replies = [
       "Håfa adai! &amp; `total = 0` \\*",

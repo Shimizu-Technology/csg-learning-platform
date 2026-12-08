@@ -137,6 +137,9 @@ module StudyHelper
       # backslashes or entities inside entities, eight levels deep). keep:
       # for :decoded, says which code spans and blocks stay as shown.
       # letters: keep letters as written (#lettered) instead of folding them.
+      # An unsettled text still gets the character steps once more, since
+      # its last pass ended on a decode: it never holds a character outside
+      # the kept set (a NUL decoded from "&amp;#0;" nested past PASSES).
       def read(value, format: :markdown, keep: nil, letters: false)
         text = utf8(value).gsub(/\r\n?/, "\n")
         PASSES.times do
@@ -145,7 +148,16 @@ module StudyHelper
 
           text = changed
         end
-        [ text, pass(text, format, keep, letters) == text ]
+        return [ text, true ] if pass(text, format, keep, letters) == text
+
+        [ letters ? lettered(text) : characters(text), false ]
+      end
+
+      # A text for staff to read as it came (a reply without its structure):
+      # valid UTF-8, line breaks as newlines, and no control character but
+      # tab and newline, so it can always be saved. Nothing else changes.
+      def readable(value)
+        utf8(value).gsub(/\r\n?/, "\n").gsub(/[\x00-\x08\x0B-\x1F\x7F-\u009F]/, "")
       end
 
       # The reply as the student is shown it: checked (the reply's canonical

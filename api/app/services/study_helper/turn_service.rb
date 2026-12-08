@@ -399,8 +399,9 @@ module StudyHelper
     # A settled call's reply, parsed and checked, as [parsed, result]; nil
     # when the call ended the turn. A reply without its structure
     # (ReplyFormat), or one that canonicalizes to nothing, is malformed:
-    # kept for staff as it came, never shown, and the turn fails uncounted
-    # with no corrective call. A call that didn't settle (refused, an
+    # kept for staff as it came (Canonical.readable: only its control
+    # characters go), never shown, and the turn fails uncounted with no
+    # corrective call. A call that didn't settle (refused, an
     # ambiguous or unbilled failure) ends the turn without a reply.
     def checked_reply(call, outcome)
       return end_call(call, outcome) unless call.status == :settled
@@ -410,7 +411,7 @@ module StudyHelper
       result = parsed && reply_check(parsed.reply, outcome)
       return [ parsed, result ] if result && !result.canonical_text.strip.empty?
 
-      outcome.keep_staff_only("malformed", text.to_s, check_outcome: result ? check_outcome(result, parsed.flags) : {})
+      outcome.keep_staff_only("malformed", ReplyCheck::Canonical.readable(text), check_outcome: result ? check_outcome(result, parsed.flags) : {})
       outcome.end_as("provider_failed", error_code: "malformed_reply")
       nil
     end

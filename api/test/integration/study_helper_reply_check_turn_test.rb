@@ -358,6 +358,65 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
     refute_match(/\x00/, StudyHelperMessage.find_by!(kind: "blocked").body, "the staff-only copy saves too")
   end
 
+  test "an entity nested too deep to settle is blocked, kept for staff without its NUL, and the turn finishes" do
+    nested = 7.times.reduce("&#0;") { |text, _| text.sub("&", "&amp;") }
+    script_calls("hello #{nested} there", CORRECTED)
+    body = send_turn("Hint?")
+
+    assert_equal [ "completed", "corrective" ], [ body.dig("turn", "status"), body.dig("thread", "messages").last.fetch("kind") ]
+    blocked = StudyHelperMessage.find_by!(kind: "blocked")
+    assert_includes blocked.check_outcome.fetch("reasons"), { "rule" => 1, "code" => "unsettled_text" }
+    refute_match(/[\x00-\x08\x0B-\x1F\x7F]/, blocked.body)
+
+    script_calls("hello #{nested} there", "again #{nested}")
+    body = send_turn("Hint again?")
+    assert_equal [ "completed", "fallback" ], [ body.dig("turn", "status"), body.dig("thread", "messages").last.fetch("kind") ]
+    assert_equal "completed", StudyHelperTurn.order(:id).last.status
+  end
+
+  test "a malformed reply with a NUL is kept for staff without it, and the learner can send again" do
+    script(StudyHelperScriptedClient.raw("Not json\u0000oops\r\nsecond line"))
+    body = send_turn("Hint?")
+
+    turn = StudyHelperTurn.sole
+    assert_equal [ "provider_failed", "provider_failed", "malformed_reply" ], [ body.dig("turn", "status"), turn.status, turn.error_code ]
+    assert_equal "Not jsonoops\nsecond line", turn.messages.find_by!(kind: "malformed").body
+    assert_equal %w[settled released_unsent], claim_statuses
+
+    script(WORDS)
+    assert_equal "completed", send_turn("Hint again?").dig("turn", "status")
+  end
+
+  test "every message save scrubs NUL and invalid UTF-8 from its body and code card" do
+    send_turn("Hint?")
+    thread = StudyHelperThread.sole
+    row = StudyHelperMessage.where(thread: thread).first.attributes.symbolize_keys.except(:id)
+    saved = StudyHelperMessage.create_quietly!([
+      row.merge(body: "a\u0000b\xFFc".b, code_card: { "files" => [ { "path" => "main\u0000.py", "content" => "x\u0000 = 1" } ], "run" => nil })
+    ]).sole.reload
+    assert_equal "abc", saved.body
+    assert_equal({ "files" => [ { "path" => "main.py", "content" => "x = 1" } ], "run" => nil }, saved.code_card)
+  end
+
+  test "a staff-only copy that fails to save still ends the turn, releases its claims and frees the learner" do
+    script(StudyHelperScriptedClient.raw("Not json"))
+    logs = capture_logs do
+      StudyHelper::TurnRecorder.stub(:record_staff_only!, ->(**) { raise ActiveRecord::StatementInvalid, "Not json" }) do
+        assert_equal "provider_failed", send_turn("Secret question?").dig("turn", "status")
+      end
+    end
+
+    turn = StudyHelperTurn.sole
+    assert_equal [ "provider_failed", "malformed_reply" ], [ turn.status, turn.error_code ]
+    assert_equal %w[settled released_unsent], claim_statuses
+    assert_includes logs, "study_helper.keep_for_staff_failed turn_id=#{turn.id} error=ActiveRecord::StatementInvalid"
+    refute_includes logs, "Secret question"
+    refute_includes logs, "Not json"
+
+    script(WORDS)
+    assert_equal "completed", send_turn("Hint again?").dig("turn", "status"), "the learner's next send isn't held"
+  end
+
   test "the reply is shown with its accents and other letters, and the check reads it folded" do
     script("Håfa adai! What does `total` hold after the first pass? Try it, señora.")
     body = send_turn("Hint?")
@@ -387,6 +446,21 @@ class StudyHelperReplyCheckTurnTest < ActionDispatch::IntegrationTest
     counter = StudyHelperExerciseCounter.sole
     assert_empty shown[:raw] - counter.shown_raw_digests, "the raw totals never shrink"
     assert_empty shown[:structural] - counter.shown_structural_digests, "the structural totals never shrink"
+  end
+
+  def capture_logs
+    io = StringIO.new
+    original = Rails.logger
+    logger = ActiveSupport::Logger.new(io)
+    Rails.logger = logger
+    ActionController::Base.logger = logger
+    ActiveRecord::Base.logger = logger
+    yield
+    io.string
+  ensure
+    Rails.logger = original
+    ActionController::Base.logger = original
+    ActiveRecord::Base.logger = original
   end
 
   def shown_kinds(body) = body.dig("thread", "messages").map { |message| message.values_at("role", "kind") }
