@@ -4,7 +4,14 @@
 
 The list of what's sent must match the helper's disclosure (`api/app/services/study_helper/disclosure.rb`), its privacy-page entry (`api/app/services/study_helper/privacy_entry.rb`) and the payload it builds (`api/app/services/study_helper/payload.rb`). `api/test/services/study_helper/whats_sent_test.rb` checks all four against `StudyHelper::WhatsSent`, so change them together.
 
-Before sending, replace `<parent or guardian name>`. The privacy page link works once the school approves the helper's privacy entry.
+Before sending or approving:
+
+- [ ] Worrying-message alerts are delivered (p1.20, #690). Until then, the alert this notice promises isn't sent.
+- [ ] The scheduled 90-day content and 12-month metadata purges run (p1.37, #707). Until then, expired conversation text is hidden, not deleted.
+
+The privacy-page entry holds a `[[Confirm before approval: ...]]` placeholder for each of these, so it can't be approved until both are done.
+
+Before sending, also replace `<parent or guardian name>`. The privacy page link works once the school approves the helper's privacy entry.
 
 ---
 

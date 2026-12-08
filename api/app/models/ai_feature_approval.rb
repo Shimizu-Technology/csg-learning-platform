@@ -3,8 +3,9 @@ class AiFeatureApproval < ApplicationRecord
   # A [[...]] placeholder in a draft entry (StudyHelper::PrivacyEntry) marks
   # text still to be verified. An approval publishes its disclosure_summary on
   # /privacy, so one that still holds a placeholder is refused. Checked on
-  # create only, so a revoke always goes through.
-  PLACEHOLDER = /\[\[[^\]]*\]\]/
+  # create only, so a revoke always goes through. A placeholder runs to the
+  # first "]]", so one holding a single "]" still counts.
+  PLACEHOLDER = /\[\[.*?\]\]/m
 
   belongs_to :school
   belongs_to :approved_by_user, class_name: "User", optional: true

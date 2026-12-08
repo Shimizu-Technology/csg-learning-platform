@@ -77,9 +77,16 @@ class StudyHelper::WhatsSentTest < ActiveSupport::TestCase
     end
   end
 
-  test "the entry holds a placeholder for the provider statement, so it can't be approved yet" do
-    assert_includes ENTRY, StudyHelper::PrivacyEntry::PROVIDER_STATEMENT
+  test "the entry holds placeholders for the provider statement, alerts and purges, each blocking approval" do
+    placeholders = StudyHelper::PrivacyEntry.then { |entry| [ entry::ALERTS_CHECK, entry::PROVIDER_STATEMENT, entry::PURGES_CHECK ] }
+    assert_equal ENTRY.scan(AiFeatureApproval::PLACEHOLDER), placeholders, "the entry's placeholders, in order"
     assert_not StudyHelper::PrivacyEntry.ready?
+    placeholders.each do |kept|
+      others_filled = (placeholders - [ kept ]).reduce(ENTRY) { |text, placeholder| text.sub(placeholder, "Done.") }
+      assert AiFeatureApproval.unfilled_placeholder?(others_filled), "#{kept} alone still blocks approval"
+    end
+    assert_includes ENTRY, "the school is alerted right away. #{StudyHelper::PrivacyEntry::ALERTS_CHECK}"
+    assert_includes ENTRY, "kept for #{METADATA_RETENTION}. #{StudyHelper::PrivacyEntry::PURGES_CHECK}"
   end
 
   private

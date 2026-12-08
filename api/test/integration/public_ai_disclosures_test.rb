@@ -221,7 +221,18 @@ class PublicAiDisclosuresTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal({ "disclosures" => [] }, response.parsed_body)
 
-    filled = StudyHelper::PrivacyEntry::TEXT.sub(StudyHelper::PrivacyEntry::PROVIDER_STATEMENT, "Verified provider statement.")
+    entry = StudyHelper::PrivacyEntry
+    with_provider = entry::TEXT.sub(entry::PROVIDER_STATEMENT, "Verified provider statement.")
+    nested = with_provider.sub(entry::ALERTS_CHECK, "[[Provider statement: confirm retention [30 days] and training terms]]")
+      .sub(entry::PURGES_CHECK, "")
+    [ with_provider, nested ].each do |unfilled|
+      approval.disclosure_summary = unfilled
+      assert_not approval.save, "an approval with a placeholder left is refused"
+    end
+    assert AiFeatureApproval.unfilled_placeholder?("[[Provider statement: confirm retention [30 days] and training terms]]")
+    assert_equal 0, AiFeatureApproval.count
+
+    filled = with_provider.sub(" #{entry::ALERTS_CHECK}", "").sub(" #{entry::PURGES_CHECK}", "")
     approval.disclosure_summary = filled
     assert approval.save, approval.errors.full_messages.inspect
     get "/api/v1/public/ai_disclosures", headers: { "Origin" => "https://learn.codeschoolofguam.com" }

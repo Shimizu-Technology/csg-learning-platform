@@ -5,10 +5,16 @@ module StudyHelper
   # this text as its disclosure_summary, and Ai::PublicDisclosures serves it.
   # Until that approval exists the page shows nothing for the helper.
   #
-  # The entry can't be approved yet: PROVIDER_STATEMENT is a placeholder until
-  # the provider's data terms are verified, and AiFeatureApproval refuses a
-  # disclosure_summary that still holds a [[...]] placeholder. Fill in the
-  # verified statement in its own reviewed change.
+  # The entry can't be approved yet. AiFeatureApproval refuses a
+  # disclosure_summary that still holds a [[...]] placeholder, and this text
+  # holds three, each removed in its own reviewed change:
+  # - PROVIDER_STATEMENT: replace it with the provider's verified data terms.
+  # - ALERTS_CHECK: before sending or approving, worrying-message alerts are
+  #   delivered (p1.20, #690). Until then WHO_READS promises an alert that
+  #   isn't sent.
+  # - PURGES_CHECK: before sending or approving, the scheduled 90-day content
+  #   and 12-month metadata purges run (p1.37, #707). Until then expired
+  #   content is only hidden, so RETENTION's "deleted" isn't true yet.
   #
   # What's sent is listed from WhatsSent, the one list the disclosure, this
   # entry, the family notice and the payload are checked against.
@@ -17,6 +23,8 @@ module StudyHelper
 
     PROVIDER_STATEMENT = "[[Provider statement: add the verified statement of how Anthropic handles this data, " \
       "including whether it's used to train models and how long Anthropic keeps it.]]".freeze
+    ALERTS_CHECK = "[[Confirm before approval: worrying-message alerts are live (#690)]]".freeze
+    PURGES_CHECK = "[[Confirm before approval: scheduled purges are live (#707)]]".freeze
 
     INTRO = "The AI study helper is a \"Get a hint\" panel on some exercise pages. It gives one hint at a time, " \
       "asks questions and helps read error messages. It doesn't write or fix exercise code. It runs on Claude, an " \
@@ -52,15 +60,15 @@ module StudyHelper
       WHO_FOR,
       [ SENT_INTRO, *WhatsSent::ITEMS.map { |item| "- #{item.entry}" } ].join("\n"),
       SENT_AFTER,
-      WHO_READS,
+      "#{WHO_READS} #{ALERTS_CHECK}",
       "What Anthropic does with it: #{PROVIDER_STATEMENT}",
-      RETENTION,
+      "#{RETENTION} #{PURGES_CHECK}",
       STOPPING
     ].join("\n\n").freeze
 
     module_function
 
-    # False while the entry still holds a placeholder: it can't be approved.
+    # False while the entry still holds any placeholder: it can't be approved.
     def ready?
       !AiFeatureApproval.unfilled_placeholder?(TEXT)
     end
