@@ -44,8 +44,12 @@ export const HINT_PATH_MAX = 100
 export const HINT_OUTPUT_MAX = 3_000
 /** The largest inflated payload read (the largest valid one is about 66 KB). */
 export const HINT_INFLATED_MAX = 128 * 1024
+/** The longest payload read, the hand-off address bound index.html applies. */
+export const HINT_PAYLOAD_MAX = 32_000
+/** Compressed bytes fed to the inflater at a time. */
+export const HINT_INFLATE_SLICE = 256
 const RUN_AT_MAX = 40
-const RUN_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
+const RUN_AT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001F\u007F]/
 const COMPRESSED_PREFIX = 'z.'
@@ -57,15 +61,27 @@ function base64UrlBytes(text: string) {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0))
 }
 
-// Inflates in a stream and stops reading past the cap, so a small crafted
-// payload can't expand into a large one.
-async function inflateRaw(bytes: Uint8Array) {
+/** What inflateRaw has read so far, for tests: compressed bytes in, inflated bytes out. */
+export interface InflateMeter {
+  fed: number
+  inflated: number
+}
+
+// Inflates in a stream, feeding the compressed bytes a small slice at a time
+// only as the inflater asks for more, and stops past the cap. A small crafted
+// payload can't expand into a large one: at most the cap plus what one
+// slice inflates to is ever held.
+export async function inflateRaw(bytes: Uint8Array, meter: InflateMeter = { fed: 0, inflated: 0 }) {
+  let offset = 0
   const input = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(bytes)
-      controller.close()
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close()
+      const slice = bytes.slice(offset, offset + HINT_INFLATE_SLICE)
+      offset += slice.length
+      meter.fed += slice.length
+      controller.enqueue(slice)
     },
-  })
+  }, { highWaterMark: 0 })
   const stream = input.pipeThrough(new DecompressionStream('deflate-raw') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)
   const reader = stream.getReader()
   const chunks: Uint8Array[] = []
@@ -74,6 +90,7 @@ async function inflateRaw(bytes: Uint8Array) {
     const { done, value } = await reader.read()
     if (done) break
     total += value.length
+    meter.inflated = total
     if (total > HINT_INFLATED_MAX) {
       void reader.cancel().catch(() => undefined)
       return null
@@ -87,6 +104,19 @@ async function inflateRaw(bytes: Uint8Array) {
     at += chunk.length
   }
   return out
+}
+
+// An ISO 8601 time with its offset that names a real moment: the server's
+// Time.iso8601 refuses 2026-02-31 or 24:00, which Date.parse would roll over.
+function realTime(at: string) {
+  const match = at.length <= RUN_AT_MAX ? RUN_AT.exec(at) : null
+  if (!match) return false
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number)
+  const [offsetHours, offsetMinutes] = [Number(match[7] ?? 0), Number(match[8] ?? 0)]
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day &&
+    date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second &&
+    offsetHours <= 23 && offsetMinutes <= 59
 }
 
 function validPath(path: unknown): path is string {
@@ -117,7 +147,7 @@ function readRun(raw: unknown): HintCardRun | null | undefined {
   if (outputTrimmed !== undefined && typeof outputTrimmed !== 'boolean') return undefined
   let time: string | null = null
   if (at !== null && at !== undefined) {
-    if (typeof at !== 'string' || at.length > RUN_AT_MAX || !RUN_AT.test(at) || Number.isNaN(Date.parse(at))) return undefined
+    if (typeof at !== 'string' || !realTime(at)) return undefined
     time = at
   }
   return { at: time, status, output, outputTrimmed: outputTrimmed === true, error: status === 'error' ? errorLine(output) : null }
@@ -140,6 +170,7 @@ export function readHintCard(json: unknown): HintCard | null {
 
 export async function decodeHintCard(payload: string): Promise<HintCard | null> {
   try {
+    if (payload.length > HINT_PAYLOAD_MAX) return null
     const compressed = payload.startsWith(COMPRESSED_PREFIX)
     const bytes = base64UrlBytes(compressed ? payload.slice(COMPRESSED_PREFIX.length) : payload)
     if (!bytes || (!compressed && bytes.length > HINT_INFLATED_MAX)) return null

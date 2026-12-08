@@ -100,7 +100,7 @@ async function land(entry: string, response = lesson(), { strict = false } = {})
   await act(async () => root.render(strict ? <StrictMode><RouterProvider router={router} /></StrictMode> : <RouterProvider router={router} />))
   await act(async () => {})
   const address = () => router.state.location.pathname + router.state.location.search + router.state.location.hash
-  return { address, unmount: () => { act(() => root.unmount()); container.remove() } }
+  return { address, router, unmount: () => { act(() => root.unmount()); container.remove() } }
 }
 
 it('opens the exercise at its block with the attached code for its panel, and the address keeps only the lesson and block', async () => {
@@ -254,4 +254,31 @@ it('lets held code go when the page leaves without taking it, but not on a devel
   expect(handoffMemory.holding()).toBe(true)
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
   expect(handoffMemory.holding()).toBe(false)
+})
+
+it('lets held code go when another lesson opens in the same view before the code was taken', async () => {
+  holdCode()
+  cohorts.set({ selectedCohortId: null, ready: false, selectedCohort: null })
+  const view = await land('/lessons/42?hint=1#block-8')
+  try {
+    expect(handoffMemory.holding()).toBe(true)
+    await act(async () => { await view.router.navigate('/lessons/43') })
+    expect(handoffMemory.holding()).toBe(false)
+  } finally { view.unmount() }
+})
+
+it('a discard or a new take cancels a pending leave, so it cannot drop later code', async () => {
+  vi.useFakeTimers()
+  try {
+    holdCode()
+    handoffMemory.leave()
+    handoffMemory.discard()
+    holdCode()
+    vi.runAllTimers()
+    expect(handoffMemory.holding()).toBe(true)
+    handoffMemory.leave()
+    holdCode()
+    vi.runAllTimers()
+    expect(handoffMemory.holding()).toBe(true)
+  } finally { vi.useRealTimers() }
 })

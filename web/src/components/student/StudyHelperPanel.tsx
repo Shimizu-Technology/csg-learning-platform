@@ -282,6 +282,9 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const attachedPayload = arrival?.kind === 'attached' ? arrival.payload : null
   const [card, setCard] = useState<HintCard | null>(null)
   const [attachFailed, setAttachFailed] = useState(false)
+  // Counts decodes and removals: a decode answers only if nothing replaced
+  // or removed its code while it ran.
+  const decodeSeq = useRef(0)
   const [sending, setSending] = useState(false)
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
@@ -322,20 +325,20 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // failure, a load error included, becomes the paste note: nothing is
   // rethrown, so no error report can quote the payload.
   useEffect(() => {
+    const seq = ++decodeSeq.current
     setCard(null)
     setAttachFailed(false)
     if (!attachedPayload) return
-    let current = true
     void import('../../lib/hintCard')
       .then(({ decodeHintCard }) => decodeHintCard(attachedPayload))
       .catch(() => null)
       .then((decoded) => {
-        if (!current) return
+        if (seq !== decodeSeq.current) return
         if (decoded) return setCard(decoded)
         setAttachFailed(true)
         setPasteOpen(true)
       })
-    return () => { current = false }
+    return () => { decodeSeq.current += 1 }
   }, [attachedPayload])
   // No code came along: the paste field is open and waiting.
   useEffect(() => {
@@ -540,8 +543,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setPasteOpen(false)
   }
 
+  // Drops the card, or the code still being decoded into one.
   const removeCard = () => {
+    decodeSeq.current += 1
     setCard(null)
+    setAttachFailed(false)
     onAttachmentRemoved?.()
   }
 
@@ -552,7 +558,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     const current = thread
     readSeq.current += 1
     // A new question is a different problem: Hafa Code's card goes, as Remove drops it.
-    if (card) removeCard()
+    if (card || attachedPayload) removeCard()
     setEarlier((list) => [summarize(current), ...list.filter((item) => item.id !== current.id)])
     delete openTokens.current[current.id]
     setOpenThreads((open) => ({ ...open, [current.id]: current }))

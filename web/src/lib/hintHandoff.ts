@@ -69,8 +69,7 @@ export function takeHintHandoff(win: Window = window) {
   } catch {
     value = null
   }
-  held = null
-  boundUserId = null
+  handoffMemory.discard()
   if (!value || typeof value !== 'object') return
   const { lesson, block, payload, loadedAt } = value as Record<string, unknown>
   if (typeof lesson !== 'string' || !ID.test(lesson) || typeof block !== 'string' || !ID.test(block)) return
@@ -106,6 +105,7 @@ export const handoffMemory = {
   discard() {
     held = null
     boundUserId = null
+    handoffMemory.stay()
   },
   /**
    * The exercise page left without taking the code. The discard waits a

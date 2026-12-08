@@ -226,7 +226,10 @@ export function LegacyLessonView() {
   const userId = user?.id
   const isStaff = Boolean(user?.is_staff)
   useEffect(() => {
-    if (!hintState || loading || landedRef.current === location.key) return
+    // Held code is only for the address it arrived with: once that has no
+    // hint marker (taken, or another lesson opened in this view), it goes.
+    if (!hintState) return handoffMemory.discard()
+    if (loading || landedRef.current === location.key) return
     // A link without cohort_id waits for the learner's cohorts, and for the
     // lesson load in the cohort they resolve to, before giving up on the code.
     if (!cohortsReady || settledCohortId !== selectedCohortId) return

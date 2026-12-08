@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { formatTime } from '../../lib/format'
 import type { HintArrival } from '../../lib/hintHandoff'
+import { AppErrorBoundary } from '../shared/AppErrorBoundary'
 import { StudyHelperPanelArea } from './StudyHelperPanelArea'
 
 const mocks = vi.hoisted(() => ({ getPanel: vi.fn(), accept: vi.fn(), send: vi.fn(), getTurn: vi.fn(), getThread: vi.fn() }))
@@ -19,8 +20,22 @@ vi.mock('../../lib/analytics', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/analytics')>()),
   captureProductEvent: analytics.capture,
 }))
-const posthog = vi.hoisted(() => ({ withPostHog: vi.fn() }))
-vi.mock('../../lib/posthogClient', () => ({ withPostHog: posthog.withPostHog, isPostHogEnabled: true }))
+// PostHog as the app reaches it: withPostHog runs its callback with the client,
+// so an error report or event carrying the code lands in these spies.
+const posthog = vi.hoisted(() => ({ captureException: vi.fn(), capture: vi.fn() }))
+vi.mock('../../lib/posthogClient', () => ({ withPostHog: (run: (client: typeof posthog) => void) => run(posthog), isPostHogEnabled: true }))
+// A test can hold the decoder until it lets go, to act while code is still decoding.
+const decoding = vi.hoisted(() => ({ hold: null as Promise<void> | null }))
+vi.mock('../../lib/hintCard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/hintCard')>()
+  return {
+    ...actual,
+    decodeHintCard: async (payload: string) => {
+      if (decoding.hold) await decoding.hold
+      return actual.decodeHintCard(payload)
+    },
+  }
+})
 
 const CANARY = 'CANARY7f3a'
 const disclosure = { version: '2026-12-07', text: 'This is an AI helper.', reminder: 'AI helper: hints, not answers.', acknowledged: true }
@@ -37,21 +52,28 @@ const encode = (value: unknown) => `z.${deflateRawSync(Buffer.from(JSON.stringif
 
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
-let consoleError: ReturnType<typeof vi.spyOn>
+let consoles: ReturnType<typeof vi.spyOn>[] = []
 const removed = vi.fn()
-const windowErrors: unknown[] = []
-const onWindowError = (event: Event) => windowErrors.push(event)
+// Each uncaught error or rejection, with its message and stack.
+const windowErrors: string[] = []
+const onWindowError = (event: Event) => {
+  const reason = event instanceof ErrorEvent ? event.error ?? event.message : (event as PromiseRejectionEvent).reason
+  windowErrors.push(reason instanceof Error ? `${reason.message}\n${reason.stack}` : String(reason))
+}
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset())
   analytics.capture.mockReset()
-  posthog.withPostHog.mockReset()
+  posthog.captureException.mockReset()
+  posthog.capture.mockReset()
   removed.mockReset()
+  decoding.hold = null
   windowErrors.length = 0
   window.addEventListener('error', onWindowError)
   window.addEventListener('unhandledrejection', onWindowError)
-  consoleError = vi.spyOn(console, 'error')
+  consoles = [vi.spyOn(console, 'error'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'log')]
   sessionStorage.clear()
+  localStorage.clear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -63,7 +85,7 @@ afterEach(async () => {
   host.remove()
   window.removeEventListener('error', onWindowError)
   window.removeEventListener('unhandledrejection', onWindowError)
-  consoleError.mockRestore()
+  consoles.forEach((spy) => spy.mockRestore())
 })
 
 // The panel area as LessonView holds it: Remove drops the arrival, through a
@@ -71,7 +93,11 @@ afterEach(async () => {
 function Arrived({ initial }: { initial?: HintArrival }) {
   const [arrival, setArrival] = useState(initial)
   const drop = useCallback(() => { removed(); setArrival(undefined) }, [])
-  return <StudyHelperPanelArea block={{ id: 7, body: '', study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" arrival={arrival} onArrivalClosed={drop} />
+  return (
+    <AppErrorBoundary>
+      <StudyHelperPanelArea block={{ id: 7, body: '', study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" arrival={arrival} onArrivalClosed={drop} />
+    </AppErrorBoundary>
+  )
 }
 
 async function arrive(arrival?: HintArrival) {
@@ -96,10 +122,26 @@ async function submit() {
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
 }
 
+function storage(store: Storage) {
+  return Array.from({ length: store.length }, (_, index) => [store.key(index), store.getItem(store.key(index)!)])
+}
+
 // Every way the page could have let the code out before Send: a request, an
-// analytics event, an error report, a console error or an uncaught error.
+// analytics event, an error report, a console line, browser storage or an
+// uncaught error. Errors are written out with their message and stack, which
+// JSON.stringify alone would turn into {}.
 function leaks() {
-  return JSON.stringify([mocks.getPanel.mock.calls, mocks.accept.mock.calls, mocks.getTurn.mock.calls, mocks.getThread.mock.calls, analytics.capture.mock.calls, posthog.withPostHog.mock.calls, consoleError.mock.calls, windowErrors.length])
+  return JSON.stringify([
+    mocks.getPanel.mock.calls, mocks.accept.mock.calls, mocks.getTurn.mock.calls, mocks.getThread.mock.calls,
+    analytics.capture.mock.calls, posthog.captureException.mock.calls, posthog.capture.mock.calls,
+    consoles.map((spy) => spy.mock.calls), storage(localStorage), storage(sessionStorage), windowErrors,
+  ], (_key, value) => (value instanceof Error ? `${value.name}: ${value.message}\n${value.stack}` : value))
+}
+
+function expectNoLeak() {
+  expect(windowErrors).toEqual([])
+  expect(posthog.captureException).not.toHaveBeenCalled()
+  expect(leaks()).not.toContain(CANARY)
 }
 
 it('shows the file count, the last run time and its error, and a note that the code changed after the run', async () => {
@@ -140,13 +182,13 @@ it('opens to exactly what Send attaches, as plain text: no HTML, no markdown, no
   // The markup is characters on the page, never elements.
   expect(card()!.querySelector('img, a, strong, script')).toBeNull()
   expect(card()!.innerHTML).toContain('&lt;img src=x onerror="alert(1)"&gt;')
-  expect(leaks()).not.toContain(CANARY)
+  expectNoLeak()
 })
 
 it('sends the code and run only at Send, in the turn body, and keeps the card for the next message', async () => {
   await arrive({ kind: 'attached', payload: encode(payload) })
   expect(mocks.send).not.toHaveBeenCalled()
-  expect(leaks()).not.toContain(CANARY)
+  expectNoLeak()
 
   mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'completed' }, screen_found: [], thread: { id: 5, messages: [] } }, error: null, status: 200 })
   await type('why does this fail?')
@@ -161,7 +203,7 @@ it('sends the code and run only at Send, in the turn body, and keeps the card fo
   })
   expect(JSON.stringify(request)).not.toMatch(/omitted|big\.csv|changedSinceRun|outputTrimmed/)
   // Only the turn body carried it.
-  expect(leaks()).not.toContain(CANARY)
+  expectNoLeak()
   expect(card()).not.toBeNull()
 
   await type('and now?')
@@ -205,7 +247,34 @@ it('New question drops the card and its code, so the next turn goes without it',
   expect(request).not.toHaveProperty('code')
   expect(request).not.toHaveProperty('thread_id')
   expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(CANARY)
-  expect(leaks()).not.toContain(CANARY)
+  expectNoLeak()
+})
+
+it('New question while the code is still decoding drops it, so the card never appears and the next turn goes without it', async () => {
+  const thread = { id: 5, messages: [
+    { id: 1, role: 'student', kind: 'student', created_at: '2026-12-07T01:00:00Z', body: 'Why?', expired: false },
+    { id: 2, role: 'assistant', kind: 'reply', created_at: '2026-12-07T01:00:01Z', body: 'What did you try?', expired: false },
+  ] }
+  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread, earlier_threads: [] }, error: null, status: 200 })
+  let release = () => {}
+  decoding.hold = new Promise<void>((resolve) => { release = resolve })
+  await act(async () => root.render(<Arrived initial={{ kind: 'attached', payload: encode(payload) }} />))
+  await vi.waitFor(() => expect(button('New question')).toBeDefined())
+  expect(card()).toBeNull()
+
+  await act(async () => button('New question')!.click())
+  expect(removed).toHaveBeenCalledTimes(1)
+  await act(async () => { release(); await decoding.hold })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  expect(card()).toBeNull()
+  expect(host.textContent).not.toContain(CANARY)
+
+  mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'completed' }, screen_found: [], thread: { id: 6, messages: [] } }, error: null, status: 200 })
+  await type('a different problem', host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!)
+  await submit()
+  expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('code')
+  expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(CANARY)
+  expectNoLeak()
 })
 
 it.each([
@@ -219,8 +288,7 @@ it.each([
   expect(card()).toBeNull()
   expect(pasteBox()).not.toBeNull()
   expect(host.textContent).not.toContain(CANARY)
-  expect(leaks()).not.toContain(CANARY)
-  expect(windowErrors).toEqual([])
+  expectNoLeak()
 })
 
 it('asks for a paste with the field open when no code came along, and sends a paste as pasted code', async () => {
@@ -242,5 +310,5 @@ it('shows the card before the disclosure is accepted, and sends nothing until Se
   await act(async () => button('I understand, use the hint helper')!.click())
   expect(card()).not.toBeNull()
   expect(mocks.send).not.toHaveBeenCalled()
-  expect(leaks()).not.toContain(CANARY)
+  expectNoLeak()
 })
