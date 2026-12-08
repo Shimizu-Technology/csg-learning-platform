@@ -218,4 +218,24 @@ class PublicAiDisclosuresTest < ActionDispatch::IntegrationTest
   ensure
     ClerkAuth.define_singleton_method(:verify, original)
   end
+
+  test "the study helper's draft entry can't be approved, so /privacy shows nothing for it" do
+    approval = AiFeatureApproval.new(
+      school: @csg, feature_key: "study_helper", status: "active", approval_reference: "SH-DRAFT",
+      permitted_use: "Study helper pilot", policy_version: "2026-12-draft", effective_on: Date.new(2026, 12, 8),
+      disclosure_summary: StudyHelper::PrivacyEntry::TEXT
+    )
+    assert_not approval.save
+    assert_includes approval.errors[:disclosure_summary], "still has a placeholder to fill in"
+
+    get "/api/v1/public/ai_disclosures", headers: { "Origin" => "https://learn.codeschoolofguam.com" }
+    assert_response :success
+    assert_equal({ "disclosures" => [] }, response.parsed_body)
+
+    filled = StudyHelper::PrivacyEntry::TEXT.sub(StudyHelper::PrivacyEntry::PROVIDER_STATEMENT, "Verified provider statement.")
+    approval.disclosure_summary = filled
+    assert approval.save, approval.errors.full_messages.inspect
+    get "/api/v1/public/ai_disclosures", headers: { "Origin" => "https://learn.codeschoolofguam.com" }
+    assert_equal [ [ "study_helper", filled ] ], response.parsed_body.fetch("disclosures").map { |entry| entry.values_at("feature_key", "disclosure_summary") }
+  end
 end

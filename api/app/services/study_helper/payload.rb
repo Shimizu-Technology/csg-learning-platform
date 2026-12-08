@@ -18,6 +18,9 @@ module StudyHelper
   #   latest the thread has, once), and their message.
   # Nothing else is read: no submission, feedback, grade, name, account id,
   # staff note or other learner's work, and no other exercise's answer.
+  # WhatsSent lists these items for the disclosure, the privacy entry and
+  # the family notice; a section or attribute added here must be added there
+  # (whats_sent_test.rb).
   #
   # Authored text arrives screened (AuthoredScreen) and student text screened
   # (TurnService). Every text is data inside a tagged section: a tag name of
