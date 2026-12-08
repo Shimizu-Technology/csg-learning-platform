@@ -59,7 +59,9 @@ module CohortEmails
         users = User.where(id: (signer_ids + [ @actor.id ]).uniq).order(:id).lock("FOR SHARE").to_a # L4
         memberships = @context.memberships.where(user_id: users.map(&:id)).order(:id).lock("FOR SHARE").to_a # L5
         actor = memberships.find { |member| member.user_id == @actor.id && member.id == @context.membership_id }
-        raise SchoolContext::Denied unless actor&.active? && actor.admin? && users.find { |user| user.id == @actor.id }&.archived_at.nil?
+        # Under the actor's users row lock, which account deletion completion takes first.
+        raise SchoolContext::Denied unless actor&.active? && actor.admin? && users.find { |user| user.id == @actor.id }&.archived_at.nil? &&
+          !DataDeletionRequest.status_completed.exists?(user_id: @actor.id)
 
         cohort.lock!("FOR SHARE") # L6
         @context.scope(CohortEmailDispatchControl).where(cohort_id: cohort.id).lock("FOR SHARE").load # L7

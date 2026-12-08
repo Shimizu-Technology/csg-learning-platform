@@ -47,6 +47,11 @@ module Api
         end
 
         result = with_library_write do |setting|
+          # L4 after the school and settings locks. Account deletion completion
+          # takes this row first, so a completed deletion can't author a version.
+          User.lock("FOR SHARE").find(current_user.id)
+          raise SchoolContext::Denied if DataDeletionRequest.status_completed.exists?(user_id: current_user.id)
+
           scope = selected_templates(template_input)
           latest = scope.where(template_key: template_key).order(version: :desc).first
           if latest && template_input[:base_version] != latest.version

@@ -168,7 +168,7 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     assert_equal order.sort, order
   end
 
-  test "completion clears the person's staff attribution without undoing what they did" do
+  test "completion clears the person's staff attribution and withdraws their approval" do
     staff = person("staff", :admin)
     cohort = @cohorts.fetch(@school.id)
     control = CohortEmailDispatchControl.create!(school: @school, cohort:, paused_at: NOW, paused_by: staff)
@@ -189,8 +189,13 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     assert_empty attributed & staff.hard_delete_blockers
     assert_empty restricting_references(staff), "Nothing in cohort email or skip dates can block deleting the users row"
     assert_equal [ nil, NOW ], control.reload.values_at(:paused_by_id, :paused_at)
-    assert_equal [ nil, NOW, nil ], revision.reload.values_at(:approved_by_id, :approved_at, :superseded_at)
-    assert_equal [ nil, "active" ], manual.reload.values_at(:created_by_id, :state)
+    # Their approval no longer authorizes mail; a current admin approves again.
+    assert_equal [ nil, NOW ], revision.reload.values_at(:approved_by_id, :approved_at)
+    assert revision.superseded_at
+    assert_equal [ "signer_needs_reassignment", revision.id ],
+      CohortEmailAttentionItem.open.find_by!(cohort:, dedupe_key: "signer_needs_reassignment:cohort").values_at(:reason_code, :schedule_revision_id)
+    # The send they confirmed waits for a current admin's review.
+    assert_equal [ nil, "review_required" ], manual.reload.values_at(:created_by_id, :state)
     assert_equal [ nil, Date.new(2027, 3, 19) ], skip_date.reload.values_at(:created_by_id, :skip_on)
     assert_equal [ nil, "reapproved", NOW ], resolved.reload.values_at(:resolved_by_id, :resolution_code, :resolved_at)
     # A school library authoring record; its foreign key nullifies if the users row is ever removed.
@@ -330,8 +335,8 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
 
     # The last step (L12) raises after the attribution, trigger and delivery writes have run.
     build = CohortEmails::DeletionHandler.method(:new)
-    failing = lambda do |*args|
-      build.call(*args).tap { |handler| handler.define_singleton_method(:close_attention) { |*| raise "Synthetic scrub failure" } }
+    failing = lambda do |*args, **kwargs|
+      build.call(*args, **kwargs).tap { |handler| handler.define_singleton_method(:attention) { |*| raise "Synthetic scrub failure" } }
     end
     statements = capture_sql do
       CohortEmails::DeletionHandler.stub(:new, failing) do

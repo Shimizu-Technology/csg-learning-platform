@@ -67,6 +67,7 @@ module Api
             assignment.destroy!
             if current_school_context
               CalendarSubscription.revoke_for_cohort!(user_id: assignment.user_id, school_id: assignment.school_id, cohort_id: assignment.cohort_id)
+              CohortEmails::DeletionHandler.revoke_authority!(assignment.user_id, school_id: assignment.school_id, cohort_id: assignment.cohort_id)
             end
           end
         end

@@ -5,7 +5,10 @@ module CohortEmails
     end
 
     def change!(pause:, setting:)
-      User.not_archived.lock("FOR SHARE").find(@actor.id)
+      User.not_archived.lock("FOR SHARE").find(@actor.id) # L4
+      # Under that lock, which account deletion completion takes first, so a
+      # completed deletion can't write the person back as paused_by_id.
+      raise SchoolContext::Denied if DataDeletionRequest.status_completed.exists?(user_id: @actor.id)
       @cohort.lock!("FOR NO KEY UPDATE")
       unless Gate.new(@school, setting).enabled? && !@cohort.archived?
         raise SchoolContext::Denied.new("Cohort email is unavailable", code: "cohort_email_unavailable")

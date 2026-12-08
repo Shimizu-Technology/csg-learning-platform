@@ -4,15 +4,25 @@ module CohortEmails
   # request has locked the person's users row, so no cohort email writer can add
   # a reference while it runs. Any failure rolls the request back to processing.
   #
+  # The same pass handles lost signing or approval authority. Completion loses
+  # it in every school. A revoked or changed membership, or a removed cohort
+  # assignment, loses it only where the person no longer qualifies
+  # (revoke_authority!). Their role mappings are detached, approvals they gave
+  # are withdrawn, and unsent mail that relied on either returns to the same
+  # "Signer needs reassignment" review as an unmapped role.
+  #
   # After the users row, it locks the affected cohorts, then dispatch controls,
-  # schedule revisions, occurrences, trigger events, deliveries and attention
-  # items, each in ascending id order, and clears skip-date attribution last.
-  # A person with no cohort email or skip-date rows costs one read: no locks and
-  # no writes.
+  # role mappings, schedule revisions, occurrences, trigger events, deliveries
+  # and attention items, each in ascending id order, and clears skip-date
+  # attribution last. A person with no cohort email or skip-date rows costs one
+  # read: no locks and no writes.
   class DeletionHandler
     LOCK = "FOR NO KEY UPDATE"
     TERMINAL = %w[accepted skipped failed uncertain cancelled expired].freeze
     IN_FLIGHT = %w[authorized retryable_uncertain].freeze
+    OPEN_OCCURRENCES = %w[planned active].freeze
+    UNSENT = (ScheduleReconciler::PENDING_DELIVERIES + %w[authorized]).freeze
+    REVIEW = "signer_needs_reassignment".freeze
     SCRUBBED_DELIVERY = {
       scrubbed: true, recipient_user_id: nil, variant_key: nil, reason_code: nil, provider_id: nil,
       school_mail_delivery_id: nil, replay_body: nil, dispatch_timing: {}, next_eligible_at: nil,
@@ -22,45 +32,85 @@ module CohortEmails
       created_at: nil, updated_at: nil
     }.freeze
 
-    def self.complete!(user_id) = new(user_id).complete!
+    def self.complete!(user_id) = new(user_id, completed: true).complete!
 
-    def initialize(user_id)
+    # A membership revoked or changed, or a cohort assignment removed, in one
+    # school. The caller has saved the change and holds the school, users row
+    # and membership locks. With scrub (revocation), the person's name and
+    # title also leave that school's stored schedule and message copies.
+    def self.revoke_authority!(user_id, school_id:, cohort_id: nil, scrub: false)
+      new(user_id, school_id:, cohort_id:, scrub:).revoke_authority!
+    end
+
+    def initialize(user_id, completed: false, school_id: nil, cohort_id: nil, scrub: completed)
       @user_id = user_id
+      @completed = completed
+      @school_id = school_id
+      @cohort_id = cohort_id
+      @scrub = scrub
       @now = Time.current
     end
 
     def complete!
-      unless ApplicationRecord.connection_pool.active_connection?&.transaction_open?
-        raise ArgumentError, "Deletion cleanup requires the request's locked transaction"
-      end
-
+      require_transaction!
       cohort_ids, skip_dates = references
       return if cohort_ids.empty? && !skip_dates
 
-      Cohort.where(id: cohort_ids).order(:id).lock(LOCK).load # L6
+      # No school keeps their authority, so every referenced cohort is checked.
+      @lost_cohort_ids = cohort_ids
+      lock_cohorts(cohort_ids) # L6
       clear(CohortEmailDispatchControl, :paused_by_id) # L7
-      clear(CohortEmailScheduleRevision, :approved_by_id) # L9
-      clear(CohortEmailOccurrence, :created_by_id) # L10
+      detach_roles # L8
+      revisions # L9
+      occurrences # L10
       scrub_triggers # L10b
-      delivery_ids = scrub_deliveries # L11
-      close_attention(delivery_ids) # L12
+      own_ids = deliveries # L11
+      attention(own_ids) # L12
       clear(LearningSkipDate, :created_by_id)
+    end
+
+    def revoke_authority!
+      require_transaction!
+      named, approved = authority_references
+      return if named.empty? && approved.empty?
+
+      # Unchanged authority (for example a promotion) needs no locks or writes.
+      @lost_cohort_ids = Cohort.where(id: named).reject { |cohort| SignerResolver.staff_for(cohort).exists?(id: @user_id) }.map(&:id)
+      @approver = approver?(@school_id)
+      approved = [] if @approver
+      return if @lost_cohort_ids.empty? && approved.empty?
+
+      lock_cohorts(@lost_cohort_ids | approved) # L6
+      detach_roles # L8
+      revisions # L9
+      occurrences # L10
+      deliveries # L11
+      attention([]) # L12
     end
 
     private
 
+    def require_transaction!
+      return if ApplicationRecord.connection_pool.active_connection?&.transaction_open?
+
+      raise ArgumentError, "Cohort email cleanup requires the caller's locked transaction"
+    end
+
     # Every cohort with a row that names the person, read before any of them is
     # locked. NULL marks skip dates they created, which have no cohort lock.
     def references
-      sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { user_id: @user_id } ])
+      sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { user_id: @user_id, **patterns } ])
         SELECT occurrence.cohort_id FROM cohort_email_recipient_deliveries delivery
           JOIN cohort_email_occurrences occurrence
             ON occurrence.school_id = delivery.school_id AND occurrence.id = delivery.occurrence_id
           WHERE delivery.recipient_user_id = :user_id
         UNION SELECT cohort_id FROM cohort_email_trigger_events WHERE recipient_user_id = :user_id
         UNION SELECT cohort_id FROM cohort_email_dispatch_controls WHERE paused_by_id = :user_id
-        UNION SELECT cohort_id FROM cohort_email_schedule_revisions WHERE approved_by_id = :user_id
-        UNION SELECT cohort_id FROM cohort_email_occurrences WHERE created_by_id = :user_id
+        UNION SELECT cohort_id FROM cohort_email_role_assignments WHERE staff_user_id = :user_id
+        UNION SELECT cohort_id FROM cohort_email_schedule_revisions
+          WHERE approved_by_id = :user_id OR schedule_snapshot -> 'entries' @> CAST(:entries AS jsonb)
+        UNION SELECT cohort_id FROM cohort_email_occurrences
+          WHERE created_by_id = :user_id OR message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
         UNION SELECT cohort_id FROM cohort_email_attention_items WHERE resolved_by_id = :user_id
         UNION SELECT NULL FROM learning_skip_dates WHERE created_by_id = :user_id
       SQL
@@ -68,11 +118,172 @@ module CohortEmails
       [ ids.compact.map(&:to_i).sort, ids.include?(nil) ]
     end
 
-    # Staff attribution only. The paused cohort stays paused, the approved
-    # revision stays approved and the occurrence or skip date keeps its effect.
+    # Cohorts in this school (or cohort) where the person is mapped (or, on
+    # revocation, named in stored copy), and cohorts where they gave the
+    # current approval or confirmed an open send. One read, no locks.
+    def authority_references
+      scope = "school_id = :school_id#{' AND cohort_id = :cohort_id' if @cohort_id}"
+      named = <<~SQL.squish if @scrub
+        UNION SELECT 'named', cohort_id FROM cohort_email_schedule_revisions
+          WHERE #{scope} AND schedule_snapshot -> 'entries' @> CAST(:entries AS jsonb)
+        UNION SELECT 'named', cohort_id FROM cohort_email_occurrences
+          WHERE #{scope} AND message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
+      SQL
+      binds = { user_id: @user_id, school_id: @school_id, cohort_id: @cohort_id, open: OPEN_OCCURRENCES, **patterns }
+      sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, binds ])
+        SELECT 'named', cohort_id FROM cohort_email_role_assignments WHERE #{scope} AND staff_user_id = :user_id
+        UNION SELECT 'approved', cohort_id FROM cohort_email_schedule_revisions
+          WHERE #{scope} AND approved_by_id = :user_id AND superseded_at IS NULL
+        UNION SELECT 'approved', cohort_id FROM cohort_email_occurrences
+          WHERE #{scope} AND created_by_id = :user_id AND source_kind = 'manual' AND state IN (:open)
+        #{named}
+      SQL
+      rows = ApplicationRecord.with_connection { |connection| connection.select_rows(sql, "CohortEmailAuthority References") }
+      %w[named approved].map { |kind| rows.filter_map { |row_kind, id| id.to_i if row_kind == kind }.uniq.sort }
+    end
+
+    def patterns
+      signer = [ { staff_user_id: @user_id.to_i } ]
+      { signers: signer.to_json, entries: [ { signer_inputs: signer } ].to_json }
+    end
+
+    def scoped(relation)
+      relation = relation.where(school_id: @school_id) if @school_id
+      relation = relation.where(cohort_id: @cohort_id) if @cohort_id
+      relation
+    end
+
+    # Approval and manual confirmation need a current, active school admin
+    # whose account deletion has not completed.
+    def approver?(school_id)
+      !@completed && SchoolMembership.active.admin.where(school_id:, user_id: @user_id).joins(:user).merge(User.not_archived).exists? &&
+        !DataDeletionRequest.status_completed.exists?(user_id: @user_id)
+    end
+
+    def lock_cohorts(ids)
+      @cohorts = Cohort.where(id: ids).order(:id).lock(LOCK).index_by(&:id)
+      @withdrawn_school_ids = if @completed
+        @cohorts.values.map(&:school_id).uniq
+      else
+        @approver ? [] : [ @school_id ]
+      end
+    end
+
+    # Staff attribution only. The paused cohort stays paused, the occurrence or
+    # skip date keeps its effect.
     def clear(model, column)
       ids = model.where(column => @user_id).order(:id).lock(LOCK).ids
       model.where(id: ids).update_all(column => nil)
+    end
+
+    # The membership row can stay, so the mapping goes explicitly. An admin
+    # remaps the role before approving again.
+    def detach_roles
+      return if @lost_cohort_ids.empty?
+
+      mappings = scoped(CohortEmailRoleAssignment.where(staff_user_id: @user_id, cohort_id: @lost_cohort_ids))
+      ids = mappings.order(:id).lock("FOR UPDATE").ids
+      CohortEmailRoleAssignment.where(id: ids).delete_all if ids.any?
+    end
+
+    # Approvals the person gave where they can no longer approve are
+    # withdrawn. An approval still in force holds the entries they signed for
+    # review, and the manual entries of open sends they confirmed, and
+    # revocation or completion removes them from stored copy.
+    def revisions
+      withdrawn = scoped(CohortEmailScheduleRevision.active.where(approved_by_id: @user_id, school_id: @withdrawn_school_ids))
+      named = scoped(CohortEmailScheduleRevision.where(cohort_id: @lost_cohort_ids))
+        .where("schedule_snapshot -> 'entries' @> CAST(? AS jsonb)", patterns[:entries])
+      @manual_holds = confirmed_manual_entries
+      rows = withdrawn.or(named)
+      rows = rows.or(CohortEmailScheduleRevision.active.where(id: @manual_holds.keys)) if @manual_holds.any?
+      rows = rows.or(CohortEmailScheduleRevision.where(approved_by_id: @user_id)) if @completed
+      @revisions = rows.order(:id).lock(LOCK).to_a
+      ids = @revisions.map(&:id)
+      @withdrawn_ids = ids.empty? ? [] : withdrawn.where(id: ids).ids
+      @named_revision_ids = ids.empty? ? [] : named.where(id: ids).ids
+      @revisions.each do |revision|
+        changes = {}
+        changes[:superseded_at] = @now if @withdrawn_ids.include?(revision.id)
+        live = revision.superseded_at.nil? && !@withdrawn_ids.include?(revision.id)
+        hold = live && @named_revision_ids.include?(revision.id)
+        manual_keys = live ? @manual_holds.fetch(revision.id, []) : []
+        changes[:schedule_snapshot] = revise_entries(revision.schedule_snapshot, hold:, manual_keys:)
+        changes[:approved_by_id] = nil if @completed && revision.approved_by_id == @user_id
+        save_columns(revision, changes)
+      end
+    end
+
+    # Manual entries, by revision, of open sends the person confirmed where
+    # they can no longer confirm. The cohort lock keeps this set stable; the
+    # occurrences themselves are locked after the revisions.
+    def confirmed_manual_entries
+      return {} if @withdrawn_school_ids.empty?
+
+      scoped(CohortEmailOccurrence.where(source_kind: "manual", created_by_id: @user_id, school_id: @withdrawn_school_ids,
+        state: OPEN_OCCURRENCES)).where.not(schedule_revision_id: nil).where.not(sequence_entry_key: nil)
+        .where("expires_at IS NULL OR expires_at > ?", @now)
+        .where("COALESCE(message_snapshot ->> 'resolved_separately', 'false') <> 'true'")
+        .distinct.pluck(:schedule_revision_id, :sequence_entry_key)
+        .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
+    end
+
+    # Open mail signed by the person where they lost signing authority, or
+    # under a withdrawn approval or confirmation, returns to review.
+    def occurrences
+      named = scoped(CohortEmailOccurrence.where(cohort_id: @lost_cohort_ids))
+        .where("message_snapshot -> 'signer_inputs' @> CAST(? AS jsonb)", patterns[:signers])
+      consented = scoped(CohortEmailOccurrence.where(schedule_revision_id: @withdrawn_ids))
+        .or(scoped(CohortEmailOccurrence.where(source_kind: "manual", created_by_id: @user_id, school_id: @withdrawn_school_ids)))
+      rows = named.or(consented)
+      rows = rows.or(CohortEmailOccurrence.where(created_by_id: @user_id)) if @completed
+      occurrences = rows.order(:id).lock(LOCK).to_a
+      ids = occurrences.map(&:id)
+      relied = ids.empty? ? Set.new : named.or(consented).where(id: ids).ids.to_set
+      @reviewed = occurrences.select { |row| relied.include?(row.id) && !row.resolved_separately? }.index_by(&:id)
+      occurrences.each do |occurrence|
+        changes = {}
+        if @reviewed.key?(occurrence.id) && OPEN_OCCURRENCES.include?(occurrence.state) &&
+            !(occurrence.expires_at && occurrence.expires_at <= @now)
+          changes[:state] = "review_required"
+        end
+        changes[:message_snapshot] = scrub_snapshot(occurrence.message_snapshot) if @scrub
+        changes[:created_by_id] = nil if @completed && occurrence.created_by_id == @user_id
+        save_columns(occurrence, changes)
+      end
+    end
+
+    def save_columns(record, changes)
+      changes = changes.reject { |column, value| record[column] == value }
+      record.update_columns(changes.merge(updated_at: @now)) if changes.any?
+    end
+
+    def revise_entries(snapshot, hold:, manual_keys: [])
+      return snapshot unless (hold || @scrub || manual_keys.any?) && snapshot.is_a?(Hash) && snapshot["entries"].is_a?(Array)
+
+      snapshot.merge("entries" => snapshot["entries"].map do |entry|
+        next entry unless entry.is_a?(Hash)
+
+        # A send they confirmed returns to review even when someone else signs it.
+        entry = entry.merge("review_required" => true) if manual_keys.include?(entry["sequence_entry_key"])
+        next entry unless Array(entry["signer_inputs"]).any? { |input| person?(input) }
+
+        entry = entry.merge("review_required" => true) if hold
+        @scrub ? scrub_snapshot(entry) : entry
+      end)
+    end
+
+    def person?(input) = input.is_a?(Hash) && input["staff_user_id"].to_s == @user_id.to_s
+
+    # Keeps the role key, so the copy still records which role signed.
+    def scrub_snapshot(snapshot)
+      return snapshot unless snapshot.is_a?(Hash) && snapshot["signer_inputs"].is_a?(Array)
+
+      snapshot.merge("signer_inputs" => snapshot["signer_inputs"].map do |input|
+        next input unless person?(input)
+
+        { "role_key" => input["role_key"], "staff_user_id" => nil, "title_override" => nil, "signature" => nil }
+      end)
     end
 
     def scrub_triggers
@@ -81,11 +292,35 @@ module CohortEmails
         planned: true, planned_revision: nil, planned_through_entry_key: nil, scrubbed: true, created_at: nil)
     end
 
+    # One sorted pass over the person's own rows and the unsent rows that
+    # relied on their authority. Returns the person's own delivery ids.
+    def deliveries
+      @issues = []
+      # The person's own rows are scrubbed on completion, or skipped by dispatch.
+      if @reviewed.any?
+        relied = CohortEmailRecipientDelivery.where(occurrence_id: @reviewed.keys, scrubbed: false, state: UNSENT)
+        # After completion or revocation the person is no longer a recipient. A
+        # demoted or unassigned person may still be one, and their own unsent
+        # mail relied on the lost authority like anyone else's.
+        relied = relied.where.not(recipient_user_id: @user_id) if @completed || @scrub
+      end
+      return [] unless @completed || relied
+
+      own = CohortEmailRecipientDelivery.where(recipient_user_id: @user_id) if @completed
+      rows = [ own, relied ].compact.reduce(:or)
+      rows = rows.order(:id).lock(LOCK).to_a
+      own_ids = rows.filter_map { |row| row.id if @completed && row.recipient_user_id == @user_id }
+      scrub_own(own_ids)
+      review(rows.reject { |row| own_ids.include?(row.id) })
+      own_ids
+    end
+
     # Unsent mail is cancelled. A send that may have reached the provider stays
     # uncertain and never replays; only its delivery id can match a late receipt.
     # One UPDATE keeps the opaque key and coarse outcome and clears the rest.
-    def scrub_deliveries
-      ids = CohortEmailRecipientDelivery.where(recipient_user_id: @user_id).order(:id).lock(LOCK).ids
+    def scrub_own(ids)
+      return if ids.empty?
+
       # Every SET expression reads the row as it was before this update.
       outcome = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { terminal: TERMINAL, in_flight: IN_FLIGHT } ])
         CASE
@@ -95,18 +330,79 @@ module CohortEmails
         END
       SQL
       CohortEmailRecipientDelivery.where(id: ids).update_all(state: Arel.sql(outcome), **SCRUBBED_DELIVERY)
-      ids
+    end
+
+    # The outcomes dispatch gives an unmapped signer. A committed call still
+    # settles, but a reclaim of it is quarantined, and an earlier attempt
+    # never replays with the removed signer or approval. Recipients who are
+    # no longer eligible are left for dispatch to skip privately.
+    def review(rows)
+      return if rows.empty?
+
+      excluded = DataDeletionRequest.excluding_from_grade_exports.where(user_id: rows.map(&:recipient_user_id)).distinct.pluck(:user_id).to_set
+      rows.each do |delivery|
+        if delivery.state == "authorized"
+          delivery.update!(reason_code: "reapproval_required") unless delivery.retry_invalidated?
+          next
+        end
+        next if delivery.recipient_user_id.nil? || excluded.include?(delivery.recipient_user_id) ||
+          delivery.reason_code == "not_eligible_for_email"
+
+        required = required?(delivery)
+        if ScheduleReconciler.ambiguous_attempt?(delivery)
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: REVIEW, settled_at: @now)
+          @issues << [ delivery, "required_mail_uncertain" ] if required
+        elsif ScheduleReconciler.attempted?(delivery)
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", reason_code: REVIEW, settled_at: @now)
+          @issues << [ delivery, "required_mail_failed" ] if required
+        elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
+          # Unstarted and past its cutoff: Settlement#expire closes it, as on a lifecycle review.
+          next
+        else
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: REVIEW, settled_at: nil)
+          @issues << [ delivery, REVIEW ]
+        end
+      end
+    end
+
+    def required?(delivery)
+      return delivery.attempt_required_logistics != false if ScheduleReconciler.attempted?(delivery)
+
+      rules = @reviewed.fetch(delivery.occurrence_id).message_snapshot["rules"] || {}
+      variant = Array(rules["variants"]).find { |item| item["key"] == delivery.variant_key }
+      (variant || rules)["category"] == "required_logistics"
     end
 
     # Open items about the person's own mail close with the generic outcome
-    # used for any recipient who is no longer eligible.
-    def close_attention(delivery_ids)
-      items = CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery_ids)
-        .or(CohortEmailAttentionItem.where(resolved_by_id: @user_id))
-      ids = items.order(:id).lock(LOCK).ids
-      CohortEmailAttentionItem.where(id: ids, resolved_at: nil)
-        .update_all(resolved_at: @now, resolution_code: "no_longer_applicable", updated_at: @now)
-      CohortEmailAttentionItem.where(id: ids, resolved_by_id: @user_id).update_all(resolved_by_id: nil)
+    # used for any recipient who is no longer eligible. Mail that relied on
+    # their authority gets the same alert as an unmapped role, and the cohort
+    # shows the review even before anything is planned.
+    def attention(own_ids)
+      keys = @issues.map { |delivery, code| "#{code}:delivery:#{delivery.id}" }
+      delivery_ids = own_ids + @issues.map { |delivery, _| delivery.id }
+      items = CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery_ids) if delivery_ids.any?
+      items = [ items, (CohortEmailAttentionItem.where(resolved_by_id: @user_id) if @completed) ].compact.reduce(:or)
+      ids = items ? items.order(:id).lock(LOCK).ids : []
+      if ids.any?
+        CohortEmailAttentionItem.where(id: ids, resolved_at: nil).where.not(dedupe_key: keys)
+          .update_all(resolved_at: @now, resolution_code: "no_longer_applicable", updated_at: @now)
+        CohortEmailAttentionItem.where(id: ids, resolved_by_id: @user_id).update_all(resolved_by_id: nil) if @completed
+      end
+
+      @issues.each do |delivery, code|
+        occurrence = @reviewed.fetch(delivery.occurrence_id)
+        CohortEmailAttentionItem.create_or_find_open!(cohort: @cohorts.fetch(occurrence.cohort_id),
+          dedupe_key: "#{code}:delivery:#{delivery.id}", reason_code: code, schedule_revision_id: occurrence.schedule_revision_id,
+          occurrence_id: occurrence.id, recipient_delivery_id: delivery.id, cohort_locked: true)
+      end
+      reviewed_revision_ids = @reviewed.each_value.map(&:schedule_revision_id)
+      @revisions.each do |revision|
+        next unless @withdrawn_ids.include?(revision.id) || (revision.superseded_at.nil? &&
+          (@named_revision_ids.include?(revision.id) || reviewed_revision_ids.include?(revision.id)))
+
+        CohortEmailAttentionItem.create_or_find_open!(cohort: @cohorts.fetch(revision.cohort_id), dedupe_key: "#{REVIEW}:cohort",
+          reason_code: REVIEW, schedule_revision_id: revision.id, cohort_locked: true)
+      end
     end
   end
 end

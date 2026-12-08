@@ -285,7 +285,8 @@ module CohortEmails
       (old.keys | current.keys).filter_map do |key|
         before = old[key]
         entry = current[key]
-        next if before && entry && before["material_digest"] == entry.dig(:snapshot, :material_digest)
+        # An entry held for review (for example after its signer lost authority) needs approval again.
+        next if before && entry && before["material_digest"] == entry.dig(:snapshot, :material_digest) && !before["review_required"]
 
         kind = entry ? (before ? "changed" : "added") : "removed"
         { key: key, name: entry&.dig(:template, :name) || before&.fetch("name") || key, kind: kind,
