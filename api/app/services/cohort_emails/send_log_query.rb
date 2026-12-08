@@ -42,7 +42,8 @@ module CohortEmails
       "timeout_quarantined" => "Acceptance is unconfirmed and retries have stopped.",
       "reapproval_after_ambiguous_attempt" => "The schedule changed before acceptance could be confirmed. Retries have stopped.",
       "schedule_entry_removed" => "The schedule entry was removed.",
-      "schedule_entry_invalid" => "The schedule entry needs review."
+      "schedule_entry_invalid" => "The schedule entry needs review.",
+      "update_archived" => "The Update was archived or its email was turned off."
     }.merge(SchoolSendHold::REASON_LABELS.transform_values { |label| "#{label.capitalize}." }).freeze
 
     def initialize(cohort, limit: nil, cursor: nil)

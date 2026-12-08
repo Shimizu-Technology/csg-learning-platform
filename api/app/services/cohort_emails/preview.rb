@@ -17,7 +17,11 @@ module CohortEmails
       @inputs = approved_inputs || ApprovedInputs.new(cohort, school:, setting:, now:, context:,
         configuration: context.scope(CohortEmailConfiguration).find_by(cohort:))
       @configuration, @resolver, @bindings, @phases = @inputs.configuration, @inputs.resolver, @inputs.bindings, @inputs.phase_validator
-      @entry = approved_occurrence ? { template: approved_occurrence.template_version, variant_overrides: {} } : select_entry(template_key, entry_key)
+      @entry = if approved_occurrence
+        { template: approved_template(approved_occurrence), variant_overrides: {} }
+      else
+        select_entry(template_key, entry_key)
+      end
       @template = @entry.fetch(:template)
       @snapshot = approved_occurrence&.message_snapshot
       @rules = @snapshot ? @snapshot.fetch("rules") : @template.rules
@@ -130,6 +134,11 @@ module CohortEmails
       # fields earlier in the message leave the full automatic signature intact.
       last_line = body.split(/\r\n?|\n/).reverse_each.find(&:present?)
       fields_in(last_line.to_s).intersect?(%w[sender_name sender_title])
+    end
+
+    # An ad hoc occurrence renders its own confirmed copy.
+    def approved_template(occurrence)
+      AdHocIntent.occurrence?(occurrence) ? AdHocIntent.template_for(occurrence.message_snapshot) : occurrence.template_version
     end
 
     def select_entry(template_key, entry_key)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -357,8 +357,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
     t.jsonb "fanout_recipient_ids", default: [], null: false
     t.bigint "fanout_cursor", default: 0, null: false
     t.bigint "school_id"
+    t.jsonb "cohort_email_options", default: {}, null: false
     t.index "to_tsvector('simple'::regconfig, (((COALESCE(title, ''::character varying))::text || ' '::text) || COALESCE(body, ''::text)))", name: "index_announcements_search_document", using: :gin
     t.index ["audience", "cohort_id"], name: "index_announcements_on_audience_and_cohort_id"
+    t.index ["cohort_email_options"], name: "idx_announcements_cohort_email_options", opclass: :jsonb_path_ops, where: "(cohort_email_options <> '{}'::jsonb)", using: :gin
     t.index ["author_id", "client_request_id"], name: "idx_announcements_legacy_author_client_request", unique: true, where: "((school_id IS NULL) AND (client_request_id IS NOT NULL))"
     t.index ["author_id"], name: "index_announcements_on_author_id"
     t.index ["cohort_id"], name: "index_announcements_on_cohort_id"
@@ -369,6 +371,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
     t.index ["school_id", "id"], name: "idx_announcements_school_id_id", unique: true
     t.index ["school_id", "status", "published_at"], name: "idx_announcements_school_id_status_published_at"
     t.index ["status", "published_at"], name: "index_announcements_on_status_and_published_at"
+    t.check_constraint "jsonb_typeof(cohort_email_options) = 'object'::text", name: "chk_announcements_cohort_email_options_object"
   end
 
   add_check_constraint "announcements", "audience = 0 AND cohort_id IS NOT NULL OR (audience = ANY (ARRAY[1, 2])) AND cohort_id IS NULL", name: "announcements_audience_shape", validate: false

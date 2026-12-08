@@ -9,6 +9,12 @@ module Api
       before_action :set_announcement, only: [ :show, :update, :destroy ]
       before_action :authorize_announcement_management!, only: [ :create, :update, :destroy ]
 
+      # "Also email" on a cohort Update (CohortEmails::UpdateEmail).
+      rescue_from CohortEmails::ScheduleApprover::Conflict do |error|
+        status = error.is_a?(CohortEmails::ScheduleApprover::Unavailable) ? :unprocessable_entity : :conflict
+        render json: { error: error.message, code: error.code }, status: status
+      end
+
       # GET /api/v1/announcements
       def index
         audience_scope = apply_audience_filters(base_announcements_scope)
@@ -28,6 +34,7 @@ module Api
           .offset((page_param - 1) * per_page_param)
           .limit(per_page_param)
           .to_a
+        preload_update_email_statuses(paged_announcements)
         unread_projection = AnnouncementUnreadProjection.new(current_user, audience_scope, context: current_school_context)
         notification_index = unread_projection.notifications
           .where(notifiable_id: paged_announcements.map(&:id))
@@ -83,18 +90,28 @@ module Api
           return
         end
 
+        email = update_email
+        email.refuse_request!
         # Push and fan-out intents commit with the publication. Large audiences
         # are delivered asynchronously and recovered by the hourly tick.
         announcement.push_requested_at = Time.current if announcement.published? && send_push?
         paused = nil
         saved = Announcement.transaction do
+          if (email_mode = email.involved?(announcement))
+            cohort = current_school_context.cohorts.find_by(id: announcement.cohort_id) if announcement.cohort?
+            email.lock_prefix!(announcement, cohort_ids: [ announcement.cohort_id ],
+              recipient_cohort: (cohort if announcement.published?))
+            email.lock_cohort_rows!(cohort)
+          end
           # Only a valid post is charged to the school's daily budget.
           if announcement.published?
             next false unless announcement.valid?
             next false if (paused = paused_send(announcement))
           end
+          email.prepare!(announcement, posting: announcement.published?, admin: current_school_admin?) if email_mode
           next false unless announcement.save
 
+          email.commit!(announcement) if email_mode
           announce(announcement) if announcement.published?
           true
         end
@@ -119,56 +136,73 @@ module Api
       def update
         return if schedule_invalid?
 
+        email = update_email
+        email.refuse_request!
         paused = nil
-        outcome = Announcement.transaction do
-          @announcement.lock!
-          refresh_management_authorization!
-          # A draft or scheduled update in a cohort these staff can no longer
-          # act on (their assignment went, or it moved to a cohort they don't
-          # teach) is the same 404 as a missing id. Everything else keeps 403.
-          next :not_found if hidden_draft?(@announcement)
-          next :not_editor unless @announcement.editable_by?(current_user, context: current_school_context)
-          next :cannot_manage unless can_manage?(@announcement)
+        outcome = with_update_email(email) do |email_mode|
+          Announcement.transaction do
+            if email_mode
+              permitted_cohort = announcement_params[:cohort_id] if @announcement.draft?
+              target = current_school_context.cohorts.find_by(id: permitted_cohort.presence || @announcement.cohort_id)
+              posting = (@announcement.draft? || @announcement.published_at.nil?) && params[:status].to_s == "published"
+              email.lock_prefix!(@announcement, cohort_ids: [ @announcement.cohort_id, target&.id ],
+                recipient_cohort: (target if posting))
+            end
+            @announcement.lock!
+            retry_with_update_email!(email) unless email_mode
+            refresh_management_authorization!
+            # A draft or scheduled update in a cohort these staff can no longer
+            # act on (their assignment went, or it moved to a cohort they don't
+            # teach) is the same 404 as a missing id. Everything else keeps 403.
+            next :not_found if hidden_draft?(@announcement)
+            next :not_editor unless @announcement.editable_by?(current_user, context: current_school_context)
+            next :cannot_manage unless can_manage?(@announcement)
 
-          never_posted = @announcement.draft? || @announcement.published_at.nil?
-          # The tick may have posted it while this request waited for the lock.
-          next :already_posted if params.key?(:scheduled_for) && !@announcement.draft?
+            never_posted = @announcement.draft? || @announcement.published_at.nil?
+            # The tick may have posted it while this request waited for the lock.
+            next :already_posted if params.key?(:scheduled_for) && !@announcement.draft?
 
-          permitted = announcement_params
-          if SchoolContext.enabled? && permitted[:cohort_id].present? && !current_school_context&.cohorts&.exists?(id: permitted[:cohort_id])
-            next :cohort_not_found
+            permitted = announcement_params
+            if SchoolContext.enabled? && permitted[:cohort_id].present? && !current_school_context&.cohorts&.exists?(id: permitted[:cohort_id])
+              next :cohort_not_found
+            end
+
+            @announcement.assign_attributes(permitted)
+            # The audience it would have after this request.
+            next :cannot_manage unless can_manage?(@announcement)
+
+            if never_posted && @announcement.published?
+              # Posted now, not at the scheduled time. The push intent is saved
+              # in the same UPDATE that posts it.
+              @announcement.assign_attributes(scheduled_for: nil, scheduled_by: nil, scheduled_send_push: false)
+              @announcement.push_requested_at = Time.current if send_push?
+            elsif params.key?(:scheduled_for)
+              schedule(@announcement)
+            end
+
+            @announcement.record_edit(current_user)
+            copy_changed = !@announcement.draft? && (@announcement.will_save_change_to_title? || @announcement.will_save_change_to_body?)
+            # Only a valid post is charged to the school's daily budget.
+            if never_posted && @announcement.published?
+              next :invalid unless @announcement.valid?
+              next :paused if (paused = paused_send(@announcement))
+            end
+            if email_mode
+              email.lock_cohort_rows!(@announcement.cohort)
+              email.prepare!(@announcement, posting: never_posted && @announcement.published?, admin: current_school_admin?)
+            end
+            next :invalid unless @announcement.save
+
+            email.commit!(@announcement) if email_mode
+            if never_posted && @announcement.published?
+              announce(@announcement)
+            elsif copy_changed
+              # Notifications already sent show the current words; nobody is told again.
+              notification_scope = SchoolContext.enabled? ? current_school_context.scope(Notification) : Notification
+              notification_scope.where(notifiable: @announcement).update_all(title: @announcement.title, body: @announcement.body, updated_at: Time.current)
+            end
+            :saved
           end
-
-          @announcement.assign_attributes(permitted)
-          # The audience it would have after this request.
-          next :cannot_manage unless can_manage?(@announcement)
-
-          if never_posted && @announcement.published?
-            # Posted now, not at the scheduled time. The push intent is saved
-            # in the same UPDATE that posts it.
-            @announcement.assign_attributes(scheduled_for: nil, scheduled_by: nil, scheduled_send_push: false)
-            @announcement.push_requested_at = Time.current if send_push?
-          elsif params.key?(:scheduled_for)
-            schedule(@announcement)
-          end
-
-          @announcement.record_edit(current_user)
-          copy_changed = !@announcement.draft? && (@announcement.will_save_change_to_title? || @announcement.will_save_change_to_body?)
-          # Only a valid post is charged to the school's daily budget.
-          if never_posted && @announcement.published?
-            next :invalid unless @announcement.valid?
-            next :paused if (paused = paused_send(@announcement))
-          end
-          next :invalid unless @announcement.save
-
-          if never_posted && @announcement.published?
-            announce(@announcement)
-          elsif copy_changed
-            # Notifications already sent show the current words; nobody is told again.
-            notification_scope = SchoolContext.enabled? ? current_school_context.scope(Notification) : Notification
-            notification_scope.where(notifiable: @announcement).update_all(title: @announcement.title, body: @announcement.body, updated_at: Time.current)
-          end
-          :saved
         end
 
         case outcome
@@ -188,24 +222,34 @@ module Api
         # Under the row lock, so a draft being posted at the same moment is
         # archived after it posts rather than deleted, and the checks see the
         # audience the row has now.
-        refusal = Announcement.transaction do
-          @announcement.lock!
-          refresh_management_authorization!
-          if hidden_draft?(@announcement)
-            :not_found
-          elsif own_refused_draft?(@announcement)
-            @announcement.destroy!
-            nil
-          elsif !can_manage?(@announcement)
-            "Cannot manage this announcement"
-          elsif !@announcement.draft?
-            @announcement.update!(status: :archived, archived_at: Time.current)
-            nil
-          elsif @announcement.editable_by?(current_user, context: current_school_context)
-            @announcement.destroy!
-            nil
-          else
-            "Only the author or an admin can delete this draft"
+        email = update_email
+        refusal = with_update_email(email) do |email_mode|
+          Announcement.transaction do
+            email.lock_prefix!(@announcement, cohort_ids: [ @announcement.cohort_id ]) if email_mode
+            @announcement.lock!
+            retry_with_update_email!(email) unless email_mode
+            refresh_management_authorization!
+            if hidden_draft?(@announcement)
+              :not_found
+            elsif own_refused_draft?(@announcement)
+              @announcement.destroy!
+              nil
+            elsif !can_manage?(@announcement)
+              "Cannot manage this announcement"
+            elsif !@announcement.draft?
+              was_archived = @announcement.archived?
+              @announcement.update!(status: :archived, archived_at: Time.current)
+              if email_mode && !was_archived
+                email.lock_cohort_rows!(@announcement.cohort)
+                email.stop!(@announcement)
+              end
+              nil
+            elsif @announcement.editable_by?(current_user, context: current_school_context)
+              @announcement.destroy!
+              nil
+            else
+              "Only the author or an admin can delete this draft"
+            end
           end
         end
         return render_not_found if refusal == :not_found
@@ -318,6 +362,51 @@ module Api
         school_id = announcement.school_id || (School::CSG_ID unless SchoolContext.enabled?)
         decision = SendBudget.consume(school_id, :announcements, charge_on: :commit)
         decision unless decision.allowed?
+      end
+
+      def update_email
+        @update_email ||= CohortEmails::UpdateEmail.new(context: current_school_context, actor: current_user,
+          request: CohortEmails::UpdateEmail.request(params[:cohort_email]))
+      end
+
+      # Runs the save once, with the email locks when the Update's email is
+      # involved. A confirmation that appears between the unlocked read and
+      # the row lock runs it once more with them.
+      def with_update_email(email)
+        yield email.involved?(@announcement)
+      rescue CohortEmails::UpdateEmail::Retry
+        @announcement.reload
+        email.involve!
+        yield true
+      end
+
+      def retry_with_update_email!(email)
+        return unless @announcement.cohort_email_options.present? && CohortEmails::UpdateEmail.enabled_for?(current_school_context)
+
+        raise CohortEmails::UpdateEmail::Retry
+      end
+
+      # What admins see about each Update's email, read once per page.
+      def preload_update_email_statuses(announcements)
+        return unless update_email_visible?
+
+        @update_email_statuses = CohortEmails::UpdateEmail.statuses(announcements, context: current_school_context)
+      end
+
+      def update_email_visible?
+        return @update_email_visible if defined?(@update_email_visible)
+
+        @update_email_visible = current_school_admin? && CohortEmails::UpdateEmail.enabled_for?(current_school_context)
+      end
+
+      def update_email_status(announcement)
+        return unless announcement.has_attribute?(:cohort_email_options) && announcement.cohort_email_options.present? && update_email_visible?
+
+        @update_email_statuses ||= {}
+        unless @update_email_statuses.key?(announcement.id)
+          @update_email_statuses.merge!(CohortEmails::UpdateEmail.statuses([ announcement ], context: current_school_context))
+        end
+        @update_email_statuses[announcement.id]
       end
 
       # Record durable delivery work inside the publish transaction.
@@ -552,7 +641,11 @@ module Api
           read_summary: read_summary,
           created_at: announcement.created_at,
           updated_at: announcement.updated_at
-        }
+        }.tap do |json|
+          # Only for school admins while the school's cohort email is on.
+          status = update_email_status(announcement)
+          json[:cohort_email] = status if status
+        end
       end
     end
   end
