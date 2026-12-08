@@ -1,8 +1,9 @@
-import { Dimensions, StyleSheet, type ViewProps } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { StyleSheet, type ViewProps } from 'react-native';
+import { act, render } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import TabsLayout from '../../app/(app)/(tabs)/_layout';
-import { OTA_NOTICE_HEADER_CLEARANCE, OTA_NOTICE_MIN_HEIGHT, OtaUpdateProvider } from '../ota-update-notice';
+import { setMaintenanceState } from '@/lib/maintenance-mode';
+import { OtaUpdateProvider } from '../ota-update-notice';
 let mockRole = 'student';
 let mockFocused = true;
 let mockCohortClearance = 0;
@@ -24,7 +25,8 @@ jest.mock('expo-router/js-tabs', () => {
 jest.mock('@tanstack/react-query', () => ({ useQueryClient: () => mockQueryClient }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
 jest.mock('@/providers/session-provider', () => ({ useSession: () => ({ user: { role: mockRole, is_staff: mockRole !== 'student' } }) }));
-jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohort: { features: { announcements: false } } }), useCohortNoticeClearance: () => mockCohortClearance }));
+jest.mock('@/providers/cohort-provider', () => ({ useCohort: () => ({ selectedCohort: { features: { announcements: false } } }) }));
+jest.mock('@/hooks/use-cohort-notice-clearance', () => ({ useCohortNoticeClearance: () => mockCohortClearance }));
 jest.mock('@/hooks/use-inbox', () => ({ useInboxQuery: () => ({}), inboxUnreadCount: () => 0, tabBadgeLabel: () => undefined }));
 jest.mock('@/hooks/use-notifications', () => ({ useNotificationsQuery: () => ({}), notificationsUnreadCount: () => 0 }));
 jest.mock('@/hooks/use-ota-updates', () => ({ useOtaUpdates: () => true }));
@@ -58,6 +60,7 @@ beforeEach(() => {
   mockFocused = true;
   mockCohortClearance = 0;
 });
+afterEach(() => act(() => setMaintenanceState({ active: false })));
 
 it('shows the update notice only while a tab root is in front', () => {
   // A pushed screen (such as a 1:1 message thread) keeps the tabs mounted but unfocused.
@@ -84,14 +87,16 @@ it('docks the update notice inside the tab bar, so a tab root\'s last row scroll
   expect(style.marginBottom).toBe(8);
 });
 
-it('stacks the update notice above a cohort notice and hides it when that leaves no room under the header', () => {
+it('shows one notice at a time: the update card yields to the cohort notice and the maintenance banner', () => {
+  // The cohort notice floats at 90–160pt, just above the bar; the card would stack on it and crowd a small screen.
   mockCohortClearance = 160;
   const screen = render(tabs());
-  // The cohort notice floats at 90–160pt; the card keeps 8pt above it instead of sitting on the bar.
-  expect(StyleSheet.flatten(screen.getByTestId('ota-update-notice').props.style).marginBottom).toBe(160 + 8 - 88);
-  // A cohort notice tall enough that the card would have to start inside the tab root's header.
-  mockCohortClearance = Dimensions.get('window').height - 47 - OTA_NOTICE_HEADER_CLEARANCE - OTA_NOTICE_MIN_HEIGHT;
-  screen.rerender(tabs());
   expect(screen.queryByTestId('ota-update-notice')).toBeNull();
   expect(screen.getByTestId('bottom-tab-bar')).toBeTruthy();
+  mockCohortClearance = 0;
+  act(() => setMaintenanceState({ active: true }));
+  screen.rerender(tabs());
+  expect(screen.queryByTestId('ota-update-notice')).toBeNull();
+  act(() => setMaintenanceState({ active: false }));
+  expect(StyleSheet.flatten(screen.getByTestId('ota-update-notice').props.style).marginBottom).toBe(8);
 });

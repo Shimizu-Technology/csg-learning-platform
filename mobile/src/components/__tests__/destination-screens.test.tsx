@@ -8,7 +8,7 @@ import { CohortProvider, useCohort } from '@/providers/cohort-provider';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { AppState, Text } from 'react-native';
+import { AppState, ScrollView, Text } from 'react-native';
 import ActivityScreen from '../../app/(app)/activity';
 import UpdatesScreen from '../../app/(app)/(tabs)/updates';
 import SupportScreen from '../../app/(app)/staff/support/[id]';
@@ -442,6 +442,20 @@ it('retains Back while help loads and on a denied target', async () => {
   await act(async () => { await clients[0].resetQueries(); });
   await waitFor(() => expect(screen.getByText('No access')).toBeTruthy());
   expect(screen.getByRole('button', { name: /Back to/ })).toBeTruthy();
+});
+
+it('keeps the help-request reply box and its send actions clear of the keyboard', async () => {
+  mockStaff = true; mockParams = { id: '41' };
+  mockApi.helpRequest.mockResolvedValue({ help_request: { id: 41, cohort: { id: 2, name: 'Source cohort' }, context_type: 'lesson', context_id: 42, context_path: '/lessons/42?cohort_id=2', context_label: 'Loops', status: 'open', category: 'concept', urgency: 'normal', created_at: '2026-10-22', message: 'My loop never stops', replies: [] } });
+  const screen = render(<SupportScreen />, { wrapper: Wrapper });
+  const input = await screen.findByLabelText('Reply to the student');
+  // The same inset-adjusting scroll view the Support tab's reply sheet uses: it scrolls the focused box above the
+  // keyboard and leaves room to scroll Send reply and Reply & resolve into view, with one tap while it is open.
+  let scroll = input.parent;
+  while (scroll && scroll.type !== ScrollView) scroll = scroll.parent;
+  expect({ insets: scroll?.props.automaticallyAdjustKeyboardInsets, taps: scroll?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(scroll!.findByProps({ children: 'Send reply' })).toBeTruthy();
+  expect(scroll!.findByProps({ children: 'Reply & resolve' })).toBeTruthy();
 });
 
 it('replies to a help request and keeps it open, or replies and resolves (U-4.7)', async () => {

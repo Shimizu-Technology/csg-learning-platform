@@ -1,5 +1,6 @@
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render } from '@testing-library/react-native';
+import { ScrollView } from 'react-native';
 import { demoInterventions } from '@/lib/demo-staff';
 import type { Intervention } from '@/lib/types';
 import StaffInterventionScreen from '../../app/(app)/staff/intervention/[id]';
@@ -103,4 +104,22 @@ it('links a follow-up to its originating help request', async () => {
   const { screen } = await show({ help_request_id: 82 });
   fireEvent.press(screen.getByRole('button', { name: 'Open help request' }));
   expect(mockPush).toHaveBeenCalledWith('/staff/support/82');
+});
+
+it('keeps the private note and resolution summary inputs clear of the keyboard', async () => {
+  const { screen } = await show({ owner_valid: true });
+  const scrollAround = (label: string) => {
+    let node = screen.getByLabelText(label).parent;
+    while (node && node.type !== ScrollView) node = node.parent;
+    return node;
+  };
+  // Inset-adjusting scroll views, as on the Support tab's reply sheet: the focused input scrolls above the keyboard
+  // and its action stays one tap away while the keyboard is open.
+  const notes = scrollAround('Add private staff note');
+  expect({ insets: notes?.props.automaticallyAdjustKeyboardInsets, taps: notes?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(notes!.findByProps({ accessibilityLabel: 'Save private note' })).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: 'Resolve with outcome' }));
+  const resolution = scrollAround('Resolution summary input');
+  expect({ insets: resolution?.props.automaticallyAdjustKeyboardInsets, taps: resolution?.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+  expect(resolution!.findByProps({ accessibilityLabel: 'Confirm resolve follow-up plan' })).toBeTruthy();
 });

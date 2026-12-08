@@ -1,12 +1,14 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Dimensions, Keyboard, Platform, StyleSheet, Text, TextInput, type EmitterSubscription, type KeyboardEventName } from 'react-native';
 import appConfig from '../../../app.json';
+import { setMaintenanceState } from '@/lib/maintenance-mode';
 import { AppRecovery } from '../app-recovery';
 import { OTA_NOTICE_HEADER_CLEARANCE, OTA_NOTICE_MAX_HEIGHT_RATIO, OTA_NOTICE_MIN_HEIGHT, OtaRestartRow, OtaUpdateNotice, OtaUpdateProvider, otaNoticeMaxHeight } from '../ota-update-notice';
 
 const nativeAppName = appConfig.expo.name;
 const mockBrand = { productName: 'CSG Learn' };
 let mockReady = true;
+let mockCohortClearance = 0;
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 47, right: 4, bottom: 34, left: 3 }),
@@ -20,6 +22,7 @@ jest.mock('@/lib/brand', () => ({
   },
 }));
 jest.mock('@/lib/analytics', () => ({ analyticsClient: null }));
+jest.mock('@/hooks/use-cohort-notice-clearance', () => ({ useCohortNoticeClearance: () => mockCohortClearance }));
 
 const originalOs = Platform.OS;
 const setOs = (os: typeof Platform.OS) => Object.defineProperty(Platform, 'OS', { value: os, configurable: true });
@@ -40,6 +43,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockCohortClearance = 0;
+  act(() => setMaintenanceState({ active: false }));
   mockBrand.productName = 'CSG Learn';
   setOs(originalOs);
   jest.restoreAllMocks();
@@ -221,5 +226,53 @@ describe('OtaUpdateNotice dismissal and announcement', () => {
     jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
     render(<OtaUpdateProvider><OtaUpdateNotice /></OtaUpdateProvider>);
     expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+  });
+});
+
+describe('OtaUpdateNotice one notice at a time', () => {
+  const docked = () => <OtaUpdateProvider><OtaUpdateNotice hostBottom={88} bottomOffset={96} /></OtaUpdateProvider>;
+
+  it.each(['ios', 'android'] as const)('yields on %s to the maintenance banner and the cohort notice, then returns', (os) => {
+    setOs(os);
+    act(() => setMaintenanceState({ active: true }));
+    const screen = render(docked());
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
+    act(() => setMaintenanceState({ active: false }));
+    mockCohortClearance = 136;
+    screen.rerender(docked());
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
+    mockCohortClearance = 0;
+    screen.rerender(docked());
+    expect(screen.getByText('Update ready')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Later' })).toBeTruthy();
+    expect(screen.UNSAFE_getByProps({ accessibilityLiveRegion: 'polite' })).toBeTruthy();
+  });
+
+  it('spends the one iOS announcement only when the card actually shows', () => {
+    setOs('ios');
+    mockCohortClearance = 136;
+    const screen = render(docked());
+    act(() => setMaintenanceState({ active: true }));
+    mockCohortClearance = 0;
+    screen.rerender(docked());
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+    act(() => setMaintenanceState({ active: false }));
+    expect(screen.getByText('Update ready')).toBeTruthy();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledTimes(1);
+    // Yielding again and coming back is the same card, not a new announcement.
+    act(() => setMaintenanceState({ active: true }));
+    expect(screen.queryByTestId('ota-update-notice')).toBeNull();
+    act(() => setMaintenanceState({ active: false }));
+    expect(screen.getByText('Update ready')).toBeTruthy();
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the rollback guidance on the error fallback and the restart row while it yields', () => {
+    act(() => setMaintenanceState({ active: true }));
+    mockCohortClearance = 136;
+    const screen = render(<OtaUpdateProvider><OtaUpdateNotice /><OtaUpdateNotice inline /><OtaRestartRow /></OtaUpdateProvider>);
+    expect(screen.getAllByTestId('ota-update-notice')).toHaveLength(1);
+    expect(StyleSheet.flatten(screen.getByTestId('ota-update-notice').props.style).maxHeight).toBeUndefined();
+    expect(screen.getByText('Update ready — tap to restart')).toBeTruthy();
   });
 });

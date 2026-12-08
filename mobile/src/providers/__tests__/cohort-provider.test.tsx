@@ -191,6 +191,8 @@ it('keeps the offline notice off the composer while the keyboard is open and rep
   const screen = render(<CohortProvider><Surface /><Clearance /></CohortProvider>);
   try {
     await screen.findByText(/Offline — changes paused/);
+    // Reported from the first frame, before onLayout, so the update card yields at once instead of flashing.
+    expect(screen.getByTestId('clearance').props.children).toBeGreaterThan(0);
     await act(async () => screen.getByTestId('cohort-notice').props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 350, height: 46 } } }));
     expect(screen.getByTestId('clearance').props.children).toBe(136);
     const show = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';

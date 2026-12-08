@@ -133,7 +133,7 @@ export default function StaffHelpRequestScreen() {
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}><BackButton style={styles.iconButton} /><View style={styles.flex}><Text style={styles.kicker}>HELP REQUEST</Text><Text numberOfLines={1} style={styles.headerTitle}>{request.student?.full_name || 'Help request'}</Text></View><LifeBuoy color={c.text.body} size={20} /></View>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+    <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <View style={styles.pills}>{request.urgency === 'urgent' && <Pill label="URGENT" tone="danger" />}<Pill label={request.status.toUpperCase()} tone="ruby" /><Pill label={request.category.toUpperCase()} tone="quiet" /></View>
       <Text style={styles.title}>{request.context_label}</Text><View style={styles.meta}><BookOpen color={c.text.body} size={15} /><Text style={styles.metaText}>{request.cohort.name} · {humanize(request.context_type)}</Text></View><View style={styles.meta}><Clock3 color={c.text.body} size={15} /><Text style={styles.metaText}>Asked {formatDate(request.created_at)}</Text></View>
 
