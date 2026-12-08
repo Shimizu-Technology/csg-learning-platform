@@ -52,6 +52,8 @@ Local development still uses Clerk authentication. There is no supported auth-by
 |------|-----------|---------|
 | `/admin` | `AdminDashboard` | Overview — cohort stats, student health, quick actions |
 | `/admin/support` | `SupportQueue` | Direct contextual-help requests and explainable learning signals |
+| `/admin/hint-helper/conversations/:id` | `StaffHintConversation` | One hint helper conversation for staff: every turn, blocked replies collapsed, Copy transcript (opened from a cohort's Hint helper tab) |
+| `/hint-helper/alerts/:flagId` | `AlertHintConversation` | The platform owner's read-only view of the conversation behind a worrying-message alert, at any school |
 | `/admin/students` | `StudentManagement` | All students grouped by cohort with search/filter |
 | `/admin/students/:id` | `StudentDetail` | Individual student progress and submissions |
 | `/admin/cohorts` | `CohortManagement` | Cohort CRUD and settings |

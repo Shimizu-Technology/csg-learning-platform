@@ -8562,6 +8562,203 @@
         }
       }
     },
+    "/api/v1/study_helper/conversations": {
+      "get": {
+        "summary": "List a cohort's hint helper conversations",
+        "description": "For school admins and staff assigned to the cohort: the cohort's conversations, most recent first, 25 to a page, with the learner, exercise, dates, message count, highest step and flags. Filter by flag. No message text.",
+        "parameters": [
+          {
+            "name": "cohort_id",
+            "in": "query",
+            "required": true,
+            "description": "The cohort, at this school",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "flag",
+            "in": "query",
+            "required": false,
+            "description": "flagged for any flag, or one flag kind",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "flagged",
+                "blocked_reply",
+                "reached_step_4",
+                "repeated_answer_requests",
+                "many_new_threads",
+                "worrying",
+                "ask_leon"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of conversations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperConversationsResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here"
+          },
+          "404": {
+            "description": "Unknown cohort, or one the viewer doesn't teach"
+          },
+          "422": {
+            "description": "Unknown filter or page"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/conversations/{id}": {
+      "get": {
+        "summary": "Open one hint helper conversation",
+        "description": "For school admins and staff assigned to the conversation's cohort: every message in order, blocked replies included and marked, the learner's code as sent, steps, error turns and the version set. Each open is logged with the reader and time (conversation_read).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperConversationResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here"
+          },
+          "404": {
+            "description": "Not a conversation the viewer may read"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/conversations/{id}/transcript": {
+      "get": {
+        "summary": "Copy a hint helper conversation's transcript",
+        "description": "For the same readers as the conversation: plain text of what the learner saw, without blocked replies or any other staff-only message. Each copy is logged with the reader and time (conversation_read, transcript_copy).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTranscriptResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here"
+          },
+          "404": {
+            "description": "Not a conversation the viewer may read"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/alert_conversations/{flag_id}": {
+      "get": {
+        "summary": "Open the conversation behind a worrying-message alert",
+        "description": "For the platform owner only, at any school and without a membership there: the staff view of the worrying flag's conversation, read-only. Logged like any read (conversation_read, alert_link). Anyone else gets 404.",
+        "parameters": [
+          {
+            "name": "flag_id",
+            "in": "path",
+            "required": true,
+            "description": "A worrying flag",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperConversationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner, or not a worrying flag"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/alert_conversations/{flag_id}/transcript": {
+      "get": {
+        "summary": "Copy the transcript of the conversation behind a worrying-message alert",
+        "description": "For the platform owner only: plain text of what the learner saw, without staff-only messages. Logged (conversation_read, transcript_copy). Anyone else gets 404.",
+        "parameters": [
+          {
+            "name": "flag_id",
+            "in": "path",
+            "required": true,
+            "description": "A worrying flag",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTranscriptResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner, or not a worrying flag"
+          }
+        }
+      }
+    },
     "/api/v1/study_helper/ladders": {
       "get": {
         "summary": "List a learner's hint ladder per exercise in a cohort",
@@ -40218,6 +40415,593 @@
         },
         "required": [
           "thread"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationFlagKind": {
+        "type": "string",
+        "enum": [
+          "blocked_reply",
+          "reached_step_4",
+          "repeated_answer_requests",
+          "many_new_threads",
+          "worrying",
+          "ask_leon"
+        ],
+        "description": "blocked_reply: a model reply the learner never saw (blocked, malformed, discarded); reached_step_4: the conversation reached the hand-off step; repeated_answer_requests: three or more requests for the answer in the conversation; many_new_threads: the learner's third or later new conversation on the exercise that day; worrying: a worrying message, which alerts the platform owner; ask_leon: the learner asked for a person."
+      },
+      "StudyHelperConversationLearner": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "full_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "full_name"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationExercise": {
+        "type": "object",
+        "properties": {
+          "content_block_id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "lesson_id": {
+            "type": "integer"
+          },
+          "lesson_title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "content_block_id",
+          "title",
+          "lesson_id",
+          "lesson_title"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationSummary": {
+        "type": "object",
+        "description": "One row of a cohort's hint helper conversations list.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "learner": {
+            "$ref": "#/components/schemas/StudyHelperConversationLearner"
+          },
+          "exercise": {
+            "$ref": "#/components/schemas/StudyHelperConversationExercise"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_message_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Every message in the conversation, staff-only ones included."
+          },
+          "highest_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4,
+            "description": "The highest hint step reached: 0 ask, 1 small hint, 2 bigger hint, 3 tiny example, 4 hand-off."
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperConversationFlagKind"
+            },
+            "description": "Each kind of flag the conversation has, once."
+          }
+        },
+        "required": [
+          "id",
+          "learner",
+          "exercise",
+          "started_at",
+          "last_message_at",
+          "message_count",
+          "highest_step",
+          "flags"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationFilterCounts": {
+        "type": "object",
+        "description": "How many of the cohort's conversations each filter shows.",
+        "properties": {
+          "flagged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocked_reply": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reached_step_4": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "repeated_answer_requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "many_new_threads": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "worrying": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ask_leon": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "flagged",
+          "blocked_reply",
+          "reached_step_4",
+          "repeated_answer_requests",
+          "many_new_threads",
+          "worrying",
+          "ask_leon"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationsResponse": {
+        "type": "object",
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperConversationSummary"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "per_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Conversations matching the filter."
+          },
+          "filter_counts": {
+            "$ref": "#/components/schemas/StudyHelperConversationFilterCounts"
+          }
+        },
+        "required": [
+          "conversations",
+          "page",
+          "per_page",
+          "total_count",
+          "filter_counts"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationCodeFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationCodeRun": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ]
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "status",
+          "output"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationCodeCard": {
+        "type": "object",
+        "description": "The learner's code as it was sent, after the screen.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "paste",
+              "handoff"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperConversationCodeFile"
+            }
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperConversationCodeRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "files",
+          "run"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationMessage": {
+        "type": "object",
+        "description": "One message in the staff view of a conversation. Staff-only messages are included and marked.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "student",
+              "assistant"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "student",
+              "reply",
+              "corrective",
+              "fallback",
+              "worrying_fixed",
+              "blocked",
+              "malformed",
+              "discarded_worrying",
+              "suppressed",
+              "discarded_late"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "student",
+              "staff_only"
+            ],
+            "description": "staff_only: the learner never saw it."
+          },
+          "staff_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "\"Blocked: never shown to the student\" on a model reply the learner never saw."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "True once the content has passed its retention; body and code_card are then null."
+          },
+          "ladder_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "error_turn": {
+            "type": "boolean",
+            "description": "The learner's message brought an error the helper hadn't read on this exercise."
+          },
+          "turn_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "How the message's turn ended, such as completed, provider_failed or worrying."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "redacted": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "secret",
+                "url",
+                "email",
+                "raw_id",
+                "handle",
+                "full_name"
+              ]
+            },
+            "description": "On the learner's message: the kinds of thing the screen removed before sending, never the text."
+          },
+          "code_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperConversationCodeCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version_set": {
+            "$ref": "#/components/schemas/StudyHelperVersionSet"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "kind",
+          "visibility",
+          "staff_label",
+          "created_at",
+          "body",
+          "expired",
+          "ladder_step",
+          "error_turn",
+          "turn_status",
+          "redacted",
+          "code_card",
+          "version_set"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationAlert": {
+        "type": "object",
+        "description": "Where the platform owner's alert for a worrying flag is.",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "in_app_only",
+              "pending",
+              "delivered",
+              "failed"
+            ],
+            "description": "in_app_only: inside the learner's 12-hour alert limit; pending: retrying push and email; delivered; failed: not delivered."
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "A code, never text."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "attempts",
+          "last_error"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationFlag": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StudyHelperConversationFlagKind"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "alert": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperConversationAlert"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "message_id",
+          "created_at",
+          "alert"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversation": {
+        "type": "object",
+        "description": "The staff view of one hint helper conversation: every turn in order.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "cohort": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "learner": {
+            "$ref": "#/components/schemas/StudyHelperConversationLearner"
+          },
+          "exercise": {
+            "$ref": "#/components/schemas/StudyHelperConversationExercise"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_message_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "learner_visible": {
+            "type": "boolean",
+            "description": "False while the conversation holds only messages the learner never saw."
+          },
+          "ladder_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "highest_step": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "answer_request_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperConversationFlag"
+            }
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperConversationMessage"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "cohort",
+          "learner",
+          "exercise",
+          "started_at",
+          "last_message_at",
+          "learner_visible",
+          "ladder_step",
+          "highest_step",
+          "answer_request_count",
+          "flags",
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperConversationResponse": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/StudyHelperConversation"
+          }
+        },
+        "required": [
+          "conversation"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperTranscriptResponse": {
+        "type": "object",
+        "properties": {
+          "transcript": {
+            "type": "string",
+            "description": "Plain text of what the learner saw, with no staff-only message."
+          }
+        },
+        "required": [
+          "transcript"
         ],
         "additionalProperties": false
       },

@@ -41,6 +41,7 @@ import { Overview } from './cohortWorkspace/Overview'
 import { ScheduleSetup } from './cohortWorkspace/ScheduleSetup'
 import { Students } from './cohortWorkspace/Students'
 import { DELIVERY_LABELS, useCohortWorkspace } from './cohortWorkspace/useCohortWorkspace'
+import { HintConversations } from './hintHelper/HintConversations'
 import { StaffPrivateMeetings } from './PrivateMeetings'
 
 export function CohortWorkspace() {
@@ -322,6 +323,7 @@ function Workspace({ cohortId }: { cohortId: number }) {
           />
         )}
         {activeTab === 'team' && user?.is_admin && <CohortTeachingTeam cohortId={cohort.id} />}
+        {activeTab === 'hint-helper' && <HintConversations key={cohort.id} cohortId={cohort.id} cohortName={cohort.name} />}
       </div>
     </ReturnOrigin>
   )

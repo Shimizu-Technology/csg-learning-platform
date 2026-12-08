@@ -680,7 +680,7 @@ module StudyHelper
         turn: turn, subject: @subject, thread_id: @thread_id, student_message: outcome.student_message,
         redactions: outcome.redactions, code_card: outcome.code_card, reply: reply, kind: kind,
         check_outcome: check_outcome, ladder: outcome.ladder, example_used: example_used,
-        answer_request: outcome.reply_flags.fetch("answer_request"), kept: outcome.kept, shown_lines: shown_lines,
+        answer_request: outcome.reply_flags.fetch("answer_request") || AnswerRequestCheck.match?(outcome.student_message), kept: outcome.kept, shown_lines: shown_lines,
         other_protection: other_protection
       )
       model = kind != "fallback"

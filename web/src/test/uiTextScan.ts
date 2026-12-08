@@ -222,6 +222,8 @@ export const PROPER_NOUNS = new Set([
   // Google Doc, Sheet, Slides and Drive, and other services links can point to
   'Doc', 'Sheet', 'Slides', 'Drive', 'Figma', 'Notion', 'Canva',
   'Markdown', 'Rich', 'JavaScript', 'TypeScript', 'Python', 'Ruby', 'Rails', 'React', 'Node', 'Git', 'Expo', 'Monaco', 'Chamorro', 'English', 'Shimizu', 'Technology',
+  // People named in the product (the hint helper's Ask Leon)
+  'Leon',
   // Places in the app, used as names in "Back to …" and "Open …"
   'Today', 'Grading', 'Support', 'Messages', 'Updates', 'Content', 'Students', 'Cohorts', 'Recordings', 'Resources', 'Meetings', 'Team', 'Safety',
   // Grades

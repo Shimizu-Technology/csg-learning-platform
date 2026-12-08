@@ -4913,6 +4913,101 @@ api/v1/study_helper/ladders#reset:
       guard: "Reads only the authorized learner's threads in this school's cohort on the block already found there."
     - lookup: "reset: StudyHelperExerciseCounter.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
       guard: "Reads only the authorized learner's counter in this school's cohort on the block already found there."
+api/v1/study_helper/alert_conversations#show:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + worrying StudyHelperFlag by id + its thread at the flag's school + conversation_read audit (alert_link) before the response; read only"
+  routes:
+    - "GET /api/v1/study_helper/alert_conversations/:flag_id(.:format)"
+  tests:
+    - test/integration/study_helper_conversations_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/alert_conversations#transcript:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + worrying StudyHelperFlag by id + its thread at the flag's school + conversation_read audit (transcript_copy) before the response; learner-visible messages only"
+  routes:
+    - "GET /api/v1/study_helper/alert_conversations/:flag_id/transcript(.:format)"
+  tests:
+    - test/integration/study_helper_conversations_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/conversations#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + cohort from current_school_context.cohorts + can_teach_cohort? + threads from ConversationAccess.staff_scope in that cohort + flags filtered by the context's school; no message text"
+  routes:
+    - "GET /api/v1/study_helper/conversations(.:format)"
+  tests:
+    - test/integration/study_helper_conversations_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "index: current_school_context.cohorts.find_by(id: cohort_id)"
+      guard: "Finds the cohort strictly inside current_school_context.cohorts, then requires can_teach_cohort?; anything else is a 404."
+    - lookup: "index: ::StudyHelper::ConversationAccess.staff_scope(current_user, current_school_context).where(cohort_id: cohort.id)"
+      guard: "Threads only from the staff scope (the context's school and the viewer's accessible cohorts), narrowed to the cohort already authorized."
+    - lookup: "filter_counts: StudyHelperFlag.where(school_id: current_school_context.school_id, thread_id: readable.select(:id))"
+      guard: "Counts flags only at the context's school on threads already in the authorized staff scope for the cohort."
+api/v1/study_helper/conversations#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + thread from ConversationAccess.staff_scope (the context's school, cohorts from context.accessible_cohorts: every cohort for admins, assigned cohorts for instructors) + conversation_read audit (one row per read, ids only) before the response"
+  routes:
+    - "GET /api/v1/study_helper/conversations/:id(.:format)"
+  tests:
+    - test/integration/study_helper_conversations_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "readable_thread: ::StudyHelper::ConversationAccess.staff_scope(current_user, current_school_context).find_by(id: id)"
+      guard: "Finds the thread only in ConversationAccess.staff_scope (the context's school and the viewer's accessible cohorts); anything else is a 404, so ids can't be probed."
+api/v1/study_helper/conversations#transcript:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + thread from ConversationAccess.staff_scope (the context's school, cohorts from context.accessible_cohorts: every cohort for admins, assigned cohorts for instructors) + conversation_read audit (one row per read, ids only) before the response; learner-visible messages only"
+  routes:
+    - "GET /api/v1/study_helper/conversations/:id/transcript(.:format)"
+  tests:
+    - test/integration/study_helper_conversations_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+    - lookup: "readable_thread: ::StudyHelper::ConversationAccess.staff_scope(current_user, current_school_context).find_by(id: id)"
+      guard: "Finds the thread only in ConversationAccess.staff_scope (the context's school and the viewer's accessible cohorts); anything else is a 404, so ids can't be probed."
 api/v1/study_helper/panel#show:
   observer: deny
   scope: school_scoped

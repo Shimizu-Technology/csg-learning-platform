@@ -22,6 +22,8 @@ module StudyHelper
     Committed = Data.define(:status, :reason)
     # A day's third new thread on one exercise raises many_new_threads.
     MANY_NEW_THREADS = 3
+    # A thread's third request for the answer raises repeated_answer_requests.
+    REPEATED_ANSWER_REQUESTS = 3
     # Another protected block's solution or Stuck? boxes changed after the
     # reply was checked against them.
     PROTECTION_CHANGED = "protection_changed".freeze
@@ -48,8 +50,9 @@ module StudyHelper
     # reply: the text the learner sees, of kind reply, corrective or
     # fallback. ladder: the step decided for this reply (Ladder::Decision),
     # written here with the counter. example_used: the reply showed its
-    # step-3 example. answer_request: the reply's flag that the student asked
-    # for the answer, counted on the thread. kept: the turn's model replies
+    # step-3 example. answer_request: the student asked for the answer (the
+    # reply's flag or AnswerRequestCheck), counted on the thread; the third
+    # raises repeated_answer_requests. kept: the turn's model replies
     # no learner sees (TurnOutcome::Kept), written staff-only and flagged
     # between the student's message and the reply. shown_lines: the code the
     # reply shows (ReplyCheck::Result#shown_lines), added to the counter's
@@ -126,9 +129,10 @@ module StudyHelper
             now: now, ladder_step: step)
         ])
         flag_kept!(thread, locked, kept_messages, now)
+        answer_requests = thread.answer_request_count + (answer_request ? 1 : 0)
         thread.update!(
           learner_visible: true, message_count: thread.message_count + 2, last_message_at: now,
-          answer_request_count: thread.answer_request_count + (answer_request ? 1 : 0),
+          answer_request_count: answer_requests,
           ladder_step: step, highest_step: [ thread.highest_step, step ].max,
           metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION
         )
@@ -140,6 +144,9 @@ module StudyHelper
           metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION
         )
         flag!(thread, "reached_step_4", turn: locked, message: reply_message, now: now) if step == Ladder::HAND_OFF
+        if answer_request && answer_requests >= REPEATED_ANSWER_REQUESTS
+          flag!(thread, "repeated_answer_requests", turn: locked, message: reply_message, now: now)
+        end
         if newly_visible && new_threads_today(thread, school, now) >= MANY_NEW_THREADS
           flag!(thread, "many_new_threads", turn: locked, message: reply_message, now: now)
         end
@@ -243,7 +250,7 @@ module StudyHelper
           school_id: thread.school_id, thread_id: thread.id, kind: "worrying", turn_id: locked.id, message_id: (discarded || fixed).id,
           alert_state: "in_app_only", created_at: now, metadata_expires_at: now + StudyHelperFlag::METADATA_RETENTION
         )
-        WorryingAlert.alert!(flag, school: school, cohort: cohort, user_id: subject.user.id, now: now)
+        WorryingAlert.alert!(flag, school: school, user_id: subject.user.id, now: now)
         thread.update!(
           learner_visible: true, message_count: thread.message_count + (shown ? 2 : 1), last_message_at: now,
           metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION

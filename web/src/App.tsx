@@ -77,6 +77,8 @@ import { handoffMemory } from './lib/hintHandoff'
 import { CohortHomeRoute, LearnRoute, ModuleRoute, MyWorkRoute, TodayRoute } from './pages/student/StudentExperienceRoutes'
 import { CourseCatalog } from './pages/CourseCatalog'
 const TakeAttendance = lazy(() => import('./pages/admin/TakeAttendance').then((module) => ({ default: module.TakeAttendance })))
+const StaffHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.StaffHintConversation })))
+const AlertHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.AlertHintConversation })))
 const ObserverWorkspace = lazy(() => import('./pages/observer/ObserverWorkspace').then((module) => ({ default: module.ObserverWorkspace })))
 const CertificateVerificationPage = lazy(() => import('./pages/CertificateVerificationPage').then((module) => ({ default: module.CertificateVerificationPage })))
 
@@ -192,6 +194,8 @@ function AppRoutes() {
             <Route path="/messages" element={<SuspendedRoute><Messages /></SuspendedRoute>} />
             <Route path="/messages/dm/:dmId" element={<SuspendedRoute><Messages /></SuspendedRoute>} />
             <Route path="/messages/:channelId" element={<SuspendedRoute><Messages /></SuspendedRoute>} />
+            {/* The platform owner's worrying-message alerts open here at any school; the API serves no one else. */}
+            <Route path="/hint-helper/alerts/:flagId" element={<SuspendedRoute><AlertHintConversation /></SuspendedRoute>} />
 
             {/* Staff routes (admin + instructor) */}
             <Route element={<ProtectedRoute requiredRole="staff" />}>
@@ -210,6 +214,7 @@ function AppRoutes() {
               <Route path="/admin/submissions/:id" element={<SuspendedRoute><SubmissionDetail /></SuspendedRoute>} />
               <Route path="/admin/support" element={<SuspendedRoute><SupportQueue /></SuspendedRoute>} />
               <Route path="/admin/help-requests/:id" element={<SuspendedRoute><HelpRequestDetail /></SuspendedRoute>} />
+              <Route path="/admin/hint-helper/conversations/:id" element={<SuspendedRoute><StaffHintConversation /></SuspendedRoute>} />
               <Route path="/admin/interventions/:id" element={<SuspendedRoute><InterventionDetail /></SuspendedRoute>} />
               <Route path="/admin/cohorts/:cohortId/modules/:moduleId/grading" element={<SuspendedRoute><CohortModuleGrading /></SuspendedRoute>} />
               <Route path="/admin/content" element={<SuspendedRoute><ContentManagement /></SuspendedRoute>} />
