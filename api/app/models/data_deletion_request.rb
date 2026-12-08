@@ -21,8 +21,14 @@ class DataDeletionRequest < ApplicationRecord
 
   private
 
+  # L4, ascending by id: the person FOR NO KEY UPDATE and the resolving operator
+  # FOR SHARE, before the resolved_by_id foreign key check would take the
+  # operator's row out of order (EnrollmentsController's scoped bulk enrollment
+  # locks the acting admin and its learners FOR UPDATE in id order).
   def apply_calendar_revocation
-    User.lock("FOR NO KEY UPDATE").find(user_id)
+    [ user_id, resolved_by_id ].compact.uniq.sort.each do |id|
+      User.lock(id == user_id ? "FOR NO KEY UPDATE" : "FOR SHARE").find(id)
+    end
     if persisted? && self.class.uncached { self.class.where(id: id).pick(:status) } != status_in_database
       errors.add(:status, "changed while this request was being updated")
       raise ActiveRecord::RecordInvalid, self

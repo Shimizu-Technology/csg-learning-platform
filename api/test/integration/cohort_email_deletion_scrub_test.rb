@@ -15,6 +15,7 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
   WINDOW = { "start_minute" => 540, "end_minute" => 720, "weekdays" => CohortEmails::TemplateRules::WEEKDAYS }.freeze
   EMAIL_WRITE = /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?cohort_email_/i
   RACE_LOCK_TIMEOUT = "5s".freeze
+  LOCK_FAILURES = [ PG::TRDeadlockDetected, PG::LockNotAvailable, ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout ].freeze
   # Columns a scrubbed delivery keeps. Everything else is back to its empty value.
   DELIVERY_KEPT = %w[id school_id occurrence_id recipient_key state scrubbed].freeze
   TRIGGER_KEPT = %w[id school_id cohort_id recipient_key kind source_key planned scrubbed].freeze
@@ -27,6 +28,7 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     @users = []
     @prefix = "deletion-scrub-#{SecureRandom.hex(4)}"
     @original_env = ENV.to_h.slice(*ENV_KEYS)
+    @created_csg = School.create!(id: School::CSG_ID, name: School::CSG_NAME, slug: School::CSG_SLUG, time_zone: "UTC") unless School.csg
     @school = School.create!(name: "Scrub School", slug: "#{@prefix}-a", time_zone: "UTC")
     @other = School.create!(name: "Second Scrub School", slug: "#{@prefix}-b", time_zone: "UTC")
     ENV["ACTIVE_SCHOOL_SLUGS"] = [ @school.slug, @other.slug ].join(",")
@@ -63,6 +65,10 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     CalendarSubscription.where(user_id: @users.map(&:id)).delete_all
     delete_test_users(*@users)
     [ @school, @other ].compact.each(&:delete)
+    if @created_csg
+      SchoolAuditEvent.where(school_id: @created_csg.id).delete_all
+      @created_csg.delete
+    end
     NonTransactionalTestCleanup.clean_delivery_signals!
   end
 
@@ -142,8 +148,11 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     assert_empty CohortEmailTriggerEvent.where(recipient_user_id: @learner.id)
     assert_empty CohortEmailTriggerEvent.pending.where(id: [ enrollment_fact.id, certificate_fact.id ])
 
-    # The users row first, then every affected cohort in one ascending pass, then each lower table.
+    # The users rows first (here the operator's id is lower, so it is locked FOR SHARE before the
+    # requester), then every affected cohort in one ascending pass, then each lower table.
+    assert_operator @operator.id, :<, @learner.id
     order = [
+      /\ASELECT "users"\.\* FROM "users" WHERE "users"\."id" = \? LIMIT \? FOR SHARE\z/,
       /\ASELECT "users"\.\* FROM "users" WHERE "users"\."id" = \? LIMIT \? FOR NO KEY UPDATE\z/,
       /\ASELECT occurrence\.cohort_id FROM cohort_email_recipient_deliveries/,
       /\ASELECT "cohorts"\.\* FROM "cohorts" WHERE "cohorts"\."id" IN \(\?, \?\) ORDER BY "cohorts"\."id" ASC FOR NO KEY UPDATE\z/,
@@ -268,6 +277,175 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     old = delivery(occurrence(@school, "old"), @learner, state: "skipped", reason_code: "not_eligible_for_email", settled_at: NOW)
     complete(open_request(@learner))
     assert old.reload.scrubbed?
+  end
+
+  test "a staff member's own mail is skipped while their request is open, resumes after a decline and is scrubbed on completion" do
+    staff = person("staff-recipient", :instructor)
+    first = delivery(occurrence(@school, "staff-first"), staff)
+    later = delivery(occurrence(@school, "staff-later"), staff)
+    request = DataDeletionRequest.create!(user: staff)
+
+    assert_nil attempt(first, transport: refusing_transport, user: staff), "pending"
+    request.update!(status: :processing)
+    assert_nil attempt(later, transport: refusing_transport, user: staff), "processing"
+    [ first, later ].each do |row|
+      assert_equal [ "skipped", "not_eligible_for_email", false ], row.reload.values_at(:state, :reason_code, :scrubbed)
+    end
+
+    request.update!(status: :declined, resolved_by: @operator, resolved_at: Time.current, retention_note: "Synthetic decline")
+    resumed = delivery(occurrence(@school, "staff-resumed"), staff)
+    sent = []
+    result = attempt(resumed, transport: accepting_transport(sent), user: staff)
+    assert_equal 1, sent.size, "Mail to the staff member resumes after the decline"
+    CohortEmails::Settlement.new(clock: -> { NOW }).call(result.attempt, result.response, drain_acceptance: false)
+    assert_equal [ "accepted", staff.id ], resumed.reload.values_at(:state, :recipient_user_id)
+    assert_nil attempt(first, transport: refusing_transport, user: staff), "Skipped mail is not backfilled"
+    assert_equal "skipped", first.reload.state
+    queued = delivery(occurrence(@school, "staff-queued"), staff)
+
+    complete(open_request(staff))
+
+    assert_empty CohortEmailRoleAssignment.where(staff_user_id: staff.id), "A mail recipient, not a signer"
+    expected = { first => "skipped", later => "skipped", resumed => "accepted", queued => "cancelled" }
+    expected.each do |row, state|
+      row.reload
+      assert row.scrubbed?, row.inspect
+      assert_equal state, row.state
+      assert_scrubbed_delivery(row)
+    end
+    assert_nil attempt(queued, transport: refusing_transport, user: staff), "Queued mail never goes out"
+    assert_empty CohortEmailRecipientDelivery.where(recipient_user_id: staff.id)
+    refute_includes CohortEmails::SendLogQuery.new(@cohorts.fetch(@school.id)).call.to_json, staff.email
+  end
+
+  test "a failure partway through the scrub rolls the request back to processing with nothing scrubbed" do
+    cohort = @cohorts.fetch(@school.id)
+    in_flight = delivery(occurrence(@school, "rollback"), @learner, **attempted("authorized"))
+    item = attention(in_flight, "required_mail_uncertain")
+    fact = trigger(@school, @learner, "first_enrollment", planned: false)
+    control = CohortEmailDispatchControl.create!(school: @school, cohort:, paused_at: NOW, paused_by: @learner)
+    request = open_request(@learner)
+    records = [ in_flight, item, fact, control ]
+    before = records.map { |record| record.reload.attributes }
+
+    # The last step (L12) raises after the attribution, trigger and delivery writes have run.
+    build = CohortEmails::DeletionHandler.method(:new)
+    failing = lambda do |*args|
+      build.call(*args).tap { |handler| handler.define_singleton_method(:close_attention) { |*| raise "Synthetic scrub failure" } }
+    end
+    statements = capture_sql do
+      CohortEmails::DeletionHandler.stub(:new, failing) do
+        assert_equal "Synthetic scrub failure", assert_raises(RuntimeError) { complete(request) }.message
+      end
+    end
+    assert statements.any? { |sql| sql.start_with?(%(UPDATE "cohort_email_recipient_deliveries")) }, "The delivery scrub ran before the failure"
+    assert statements.any? { |sql| sql.start_with?(%(UPDATE "cohort_email_trigger_events")) }
+
+    assert_equal [ "processing", nil, nil, nil ], request.reload.values_at(:status, :resolved_by_id, :resolved_at, :retention_note)
+    assert_equal before, records.map { |record| record.reload.attributes }, "No partial scrub survives"
+
+    complete(request)
+    assert_equal "completed", request.reload.status
+    assert in_flight.reload.scrubbed?
+    assert_equal [ "uncertain", nil ], in_flight.values_at(:state, :recipient_user_id)
+    assert_equal "no_longer_applicable", item.reload.resolution_code
+    assert fact.reload.scrubbed?
+    assert_nil control.reload.paused_by_id
+  end
+
+  test "the request locks only the requester when no operator resolves it or the requester resolves it" do
+    user_locks = ->(statements) { statements.grep(/\ASELECT "users"\.\* FROM "users" .*FOR /) }
+    lock = ->(mode) { %(SELECT "users".* FROM "users" WHERE "users"."id" = ? LIMIT ? #{mode}) }
+    request = DataDeletionRequest.create!(user: @classmate)
+
+    assert_equal [ lock.("FOR NO KEY UPDATE") ], user_locks.(capture_sql { request.update!(status: :processing) })
+    assert_equal [ lock.("FOR NO KEY UPDATE") ], user_locks.(capture_sql { complete(request, operator: @classmate) }),
+      "One lock in the stronger mode when the requester is also the operator"
+    assert_equal "completed", request.reload.status
+  end
+
+  # Completion takes the requester and the resolving operator at L4 in id order, so a scoped
+  # bulk enrollment run by that operator (which locks the operator and its learners FOR UPDATE
+  # in id order) waits instead of deadlocking on the resolved_by_id foreign key check.
+  def test_a2_11_deletion_completion_vs_operator_bulk_enrollment_in_both_orders
+    cohort = @cohorts.fetch(@school.id)
+    lock_errors = Queue.new
+    watch = lambda do |*, payload|
+      error = payload[:exception_object]
+      if [ error, error&.cause ].any? { |raised| LOCK_FAILURES.any? { |kind| raised.is_a?(kind) } }
+        lock_errors << "#{Thread.current[:a2_11_role]}: #{error.class}: #{error.message.lines.first}"
+      end
+      pause = Thread.current[:a2_11_pause]
+      next unless pause && payload[:sql].match?(pause.fetch(:after))
+
+      Thread.current[:a2_11_pause] = nil
+      pause.fetch(:paused) << true
+      pause.fetch(:release).pop
+    end
+
+    ActiveSupport::Notifications.subscribed(watch, "sql.active_record") do
+      %i[operator_lower operator_higher].product(%i[deletion_first enrollment_first]).each do |ids, order|
+        label = "#{ids}/#{order}"
+        tag = label.tr("_/", "--")
+        operator, learner = if ids == :operator_lower
+          [ person("op-#{tag}", :admin), person("learner-#{tag}", :student) ]
+        else
+          person("learner-#{tag}", :student).then { |created| [ person("op-#{tag}", :admin), created ] }
+        end
+        assert_equal ids == :operator_lower, operator.id < learner.id, label
+        request = open_request(learner)
+        triggers = CohortEmailTriggerEvent.where(cohort_id: cohort.id).count
+        completion = -> { race_transaction { complete(request, operator:) } }
+        enrollment = lambda do
+          session = open_session
+          session.post "/api/v1/cohorts/#{cohort.id}/enrollments/bulk", params: { rows: [ { email: learner.email } ] },
+            headers: { "Authorization" => "Bearer #{operator.clerk_id}", "X-School-Slug" => @school.slug }, as: :json
+          [ session.response.status, session.response.parsed_body ]
+        end
+        roles = { completion => "completion", enrollment => "enrollment" }
+        # Completion pauses once its L4 locks are held; enrollment pauses once it holds the operator and learner.
+        after, first, second = if order == :deletion_first
+          [ /\ASELECT "data_deletion_requests"\."status" FROM/, completion, enrollment ]
+        else
+          [ /FROM "users" WHERE .* ORDER BY "users"\."id" ASC FOR UPDATE\z/, enrollment, completion ]
+        end
+        paused, release = Queue.new, Queue.new
+
+        ClerkAuth.stub(:verify, { "sub" => operator.clerk_id, "email" => operator.email }) do
+          leader = in_thread do
+            Thread.current[:a2_11_role] = roles.fetch(first)
+            Thread.current[:a2_11_pause] = { after:, paused:, release: }
+            first.call
+          end
+          Timeout.timeout(20) { paused.pop }
+          follower = in_thread do
+            Thread.current[:a2_11_role] = roles.fetch(second)
+            second.call
+          end
+          wait_until_blocked_or_done(follower)
+          assert follower.alive?, "#{label}: the #{roles.fetch(second)} waits at L4"
+          release << true
+          outcomes = [ leader, follower ].map do |thread|
+            thread.join(25) ? thread.value : flunk("#{label}: a worker did not finish")
+          rescue StandardError => error
+            error
+          end
+
+          errors = []
+          errors << lock_errors.pop until lock_errors.empty?
+          assert_empty errors, "#{label}: no deadlock or lock timeout"
+          assert_empty outcomes.grep(Exception), label
+          status, body = outcomes.fetch(first == enrollment ? 0 : 1)
+          assert_equal 200, status, "#{label}: #{body.inspect}"
+          assert_equal [ "enrolled" ], body.fetch("results").pluck("status"), label
+        end
+
+        assert_equal [ "completed", operator.id ], request.reload.values_at(:status, :resolved_by_id), label
+        assert cohort.enrollments.exists?(user_id: learner.id), label
+        assert_equal triggers, CohortEmailTriggerEvent.where(cohort_id: cohort.id).count, "#{label}: an open or completed request records no trigger"
+        assert_empty CohortEmailTriggerEvent.where(recipient_user_id: learner.id), label
+      end
+    end
   end
 
   def test_r2_h1_dispatch_authorization_and_deletion_completion_in_both_orders
@@ -440,8 +618,8 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
     DataDeletionRequest.create!(user:).tap { |request| request.update!(status: :processing) }
   end
 
-  def complete(request)
-    DataDeletionRequest.find(request.id).update!(status: :completed, resolved_by: @operator, resolved_at: Time.current,
+  def complete(request, operator: @operator)
+    DataDeletionRequest.find(request.id).update!(status: :completed, resolved_by: operator, resolved_at: Time.current,
       retention_note: "Synthetic deletion completed")
   end
 
@@ -456,8 +634,8 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
 
   def body_for(user) = JSON.generate(to: user.email, subject: "Synthetic notice")
 
-  def attempt(row, transport:)
-    CohortEmails::DeliveryAttempt.new(transport:, clock: -> { NOW }).call(fresh(row), body: body_for(@learner)) { true }
+  def attempt(row, transport:, user: @learner)
+    CohortEmails::DeliveryAttempt.new(transport:, clock: -> { NOW }).call(fresh(row), body: body_for(user)) { true }
   end
 
   # Leaves the delivery authorized with the provider's answer in hand, as a worker holds it before settling.
