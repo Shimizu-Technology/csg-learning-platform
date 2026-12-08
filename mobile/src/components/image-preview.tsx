@@ -10,7 +10,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Modal,
   Platform,
   Share,
   StyleSheet,
@@ -18,6 +17,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   ReduceMotion,

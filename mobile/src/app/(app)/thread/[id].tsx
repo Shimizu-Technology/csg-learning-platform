@@ -14,7 +14,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Lock, MoreHorizontal, Paperclip, Send, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, ScrollView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, ScrollView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import * as Clipboard from 'expo-clipboard';
@@ -31,6 +32,7 @@ import { ErrorState, LoadingState } from '@/components/screen-states';
 import { TypingIndicator } from '@/components/typing-indicator';
 import { VoiceDraftButton, VoiceDraftPanel } from '@/components/voice-draft-controls';
 import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { useVoiceDraft } from '@/hooks/use-voice-draft';
 import { messageBodyForSend } from '@/lib/code-paste';
 import { applyMarkdownListEnter } from '@/lib/chat-helpers';
@@ -145,6 +147,8 @@ export default function ThreadScreen() {
   const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
   const [editingAction, setEditingAction] = useState<Message | null>(null);
   const [editBody, setEditBody] = useState('');
+  const editScrollRef = useRef<ScrollView>(null);
+  const editKeyboardSpace = useKeepInputAboveKeyboard(editScrollRef);
   const [savingAction, setSavingAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [authorContext, setAuthorContext] = useState<Message['author'] | null>(null);
@@ -755,7 +759,7 @@ export default function ThreadScreen() {
     )}
     {actionError && !editingAction && <Text accessibilityRole="alert" style={styles.actionError}>{actionError}</Text>}
     <MessageActionsSheet message={selectedMessage} onClose={() => setSelectedMessage(null)} onReact={(message, value) => void toggleReaction(message, value)} canReact={canPost} actions={messageActions} busy={savingAction} error={actionError} />
-    <Modal visible={Boolean(editingAction)} animationType="slide" onRequestClose={() => { if (!savingAction) setEditingAction(null); }}><SafeAreaView edges={['top', 'bottom']} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.safe}><ScrollView contentContainerStyle={styles.actionEdit} keyboardShouldPersistTaps="handled"><Text style={styles.title}>Edit message</Text><TextInput keyboardAppearance={scheme} accessibilityLabel="Edit thread message" multiline value={editBody} onChangeText={setEditBody} style={styles.actionInput} />{actionError && <Text accessibilityRole="alert" style={styles.actionError}>{actionError}</Text>}<Button disabled={savingAction || !editBody.trim() || !messageBodyWithinLimit(preparedEditBody)} onPress={() => { if (editingAction) void updateAction(() => api.updateMessage(editingAction.id, preparedEditBody, resolveMentionUserIds(preparedEditBody, users, editingAction.mention_user_ids))); }}>Save edit</Button><Button variant="secondary" disabled={savingAction} onPress={() => setEditingAction(null)}>Cancel</Button></ScrollView></KeyboardAvoidingView></SafeAreaView></Modal>
+    <Modal visible={Boolean(editingAction)} animationType="slide" onRequestClose={() => { if (!savingAction) setEditingAction(null); }}><SafeAreaView edges={['top', 'bottom']} style={styles.safe}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.safe}><ScrollView ref={editScrollRef} contentContainerStyle={styles.actionEdit} keyboardShouldPersistTaps="handled" {...editKeyboardSpace.scrollProps}><Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>Edit message</Text><TextInput {...editKeyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Edit thread message" multiline value={editBody} onChangeText={setEditBody} style={styles.actionInput} />{actionError && <Text accessibilityRole="alert" style={styles.actionError}>{actionError}</Text>}<Button disabled={savingAction || !editBody.trim() || !messageBodyWithinLimit(preparedEditBody)} onPress={() => { if (editingAction) void updateAction(() => api.updateMessage(editingAction.id, preparedEditBody, resolveMentionUserIds(preparedEditBody, users, editingAction.mention_user_ids))); }}>Save edit</Button><Button variant="secondary" disabled={savingAction} onPress={() => setEditingAction(null)}>Cancel</Button></ScrollView></KeyboardAvoidingView></SafeAreaView></Modal>
     {authorContext && <MessageAuthorContext workspaceId={authorizedWorkspaceId} author={authorContext} cohortId={workspaces.find((workspace) => workspace.id === authorizedWorkspaceId)?.cohort_id} onClose={() => setAuthorContext(null)} />}
     <ReactionDetailsSheet key={reactionDetails ? `${reactionDetails.messageId}-${reactionDetails.emoji}` : 'closed-reactions'} initialEmoji={reactionDetails?.emoji || null} message={reactionDetailsMessage} onClose={() => setReactionDetails(null)} onToggle={async (message, value) => { await toggleReaction(message, value); }} />
     <ImagePreview key={imagePreview?.attachmentId ?? 'closed-preview'} attachments={imagePreview?.attachments || []} initialAttachmentId={imagePreview?.attachmentId || null} onClose={() => setImagePreview(null)} />

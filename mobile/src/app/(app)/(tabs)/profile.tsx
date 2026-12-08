@@ -21,7 +21,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { Activity, AtSign, Award, Bell, CalendarCheck, CalendarClock, Check, ChevronRight, FileText, GitBranch, GraduationCap, LogOut, Mail, Monitor, Moon, Receipt, RefreshCw, Save, Settings2, Share2, ShieldCheck, Sun, Trash2, UserX } from 'lucide-react-native';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/avatar';
 import { fontScaleLimits, fonts, switchColors, typography } from '@/constants/csg-theme';
@@ -322,7 +323,7 @@ export default function ProfileScreen() {
     ],
   );
   return (
-    <SafeAreaView edges={['top']} style={styles.safe}><ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets {...keyboardSpace.scrollProps} contentContainerStyle={styles.content} {...(showTimeZone ? { keyboardShouldPersistTaps: 'handled' as const } : {})}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}><OtaRestartRow />
+    <SafeAreaView edges={['top']} style={styles.safe}><ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}><OtaRestartRow />
       <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.heading}>You</Text>
       <View style={styles.person}><Avatar name={user?.full_name || `${brand.schoolAbbreviation} User`} size={62} /><View style={styles.flex}><Text style={styles.name}>{user?.full_name || `${brand.schoolShortName} member`}</Text><Text style={styles.email}>{user?.email}{savedHandle ? ` · @${savedHandle}` : ''}</Text><View style={styles.role}><ShieldCheck color={c.status.success.fg} size={13} /><Text style={styles.roleText}>{humanize(user?.role, ROLE_LABELS) || 'Member'}</Text></View></View></View>
       {(schoolBrand.source === 'school' || availableSchools.length > 1) && (

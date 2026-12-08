@@ -8,7 +8,8 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useRouter } from 'expo-router';
 import { Archive, Check, ChevronDown, Edit3, Hash, Plus, Trash2, UserPlus, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/avatar';
@@ -124,7 +125,7 @@ function EditorShell({ visible, title, onClose, children }: { visible: boolean; 
   const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
   // The editors own their inputs, so take focus as it bubbles up from any of them, and follow typing through the
   // content's growth.
-  return <Modal visible={visible} animationType="fade" presentationStyle="pageSheet" onRequestClose={onClose}><SafeAreaView ref={sheetRef} style={styles.editorSafe}><View style={styles.editorHeader}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.editorTitle}>{title}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.close}><X color={c.text.body} size={20} /></Pressable></View><ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} onFocus={keyboardSpace.inputProps.onFocus} onContentSizeChange={keyboardSpace.inputProps.onContentSizeChange} contentContainerStyle={styles.editorContent}>{children}</ScrollView></SafeAreaView></Modal>; }
+  return <Modal visible={visible} animationType="fade" presentationStyle="pageSheet" onRequestClose={onClose}><SafeAreaView ref={sheetRef} style={styles.editorSafe}><View style={styles.editorHeader}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.editorTitle}>{title}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.close}><X color={c.text.body} size={20} /></Pressable></View><ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} {...keyboardSpace.bubbledProps} contentContainerStyle={styles.editorContent}>{children}</ScrollView></SafeAreaView></Modal>; }
 function initials(name: string) { return name.split(/\s+/).map((word) => word[0]).join('').slice(0, 2).toUpperCase(); }
 
 const useStyles = makeStyles(({ colors: c }) => StyleSheet.create({

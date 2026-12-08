@@ -8,7 +8,8 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Archive, Bell, CalendarClock, CheckCheck, ChevronRight, FileCheck2, FolderOpen, Inbox, Megaphone, MessageCircle, PenLine, Pin, Send, Users, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Modal, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { FlatList, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FormattedMessage } from '@/components/formatted-message';

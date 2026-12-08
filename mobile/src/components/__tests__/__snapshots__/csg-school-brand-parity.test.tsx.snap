@@ -23,6 +23,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
         "paddingTop": 12,
       }
     }
+    keyboardShouldPersistTaps="handled"
     onScroll={[Function]}
     scrollEventThrottle={16}
   >
@@ -259,6 +260,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             autoCorrect={false}
             editable={true}
             keyboardAppearance="light"
+            onChange={[Function]}
             onChangeText={[Function]}
             onContentSizeChange={[Function]}
             onFocus={[Function]}
@@ -1681,6 +1683,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
         "paddingTop": 12,
       }
     }
+    keyboardShouldPersistTaps="handled"
     onScroll={[Function]}
     scrollEventThrottle={16}
   >
@@ -1917,6 +1920,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             autoCorrect={false}
             editable={true}
             keyboardAppearance="light"
+            onChange={[Function]}
             onChangeText={[Function]}
             onContentSizeChange={[Function]}
             onFocus={[Function]}

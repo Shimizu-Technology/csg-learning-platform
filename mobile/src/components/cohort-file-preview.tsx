@@ -1,12 +1,14 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react-native';
-import { Image, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthoredContent } from '@/components/authored-content';
 import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
-import { fonts, monoFont } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts, monoFont } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard, usePageSheetKeyboardOffset } from '@/hooks/use-keep-input-above-keyboard';
 import { CSV_PREVIEW_LIMITS, parseCsv, safeHttpsUrl, type CohortFilePreview } from '@/lib/cohort-files';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 
@@ -14,26 +16,33 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
  * In-app preview for text, Markdown, CSV and images. The API reads text files
  * itself, so nothing is fetched from storage here except an image's short-lived
  * inline link. Markdown renders as written text: raw HTML shows as typed.
- * `review` (status and comments for a student-folder item) follows the preview.
+ * `review` (status and comments for a student-folder item) follows the preview; its comment box keeps above the
+ * keyboard within this sheet, not the screen behind it.
  */
 export function CohortFilePreviewModal({ title, preview, onClose, onDownload, review }: { title: string; preview: CohortFilePreview | null; onClose: () => void; onDownload: () => void; review?: ReactNode }) {
   const styles = useStyles();
   const { colors: c } = useTheme();
   const image = preview?.preview_mode === 'image' ? safeHttpsUrl(preview.url) : null;
+  const sheetRef = useRef<View>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
+  const { keyboardVerticalOffset, onSheetLayout } = usePageSheetKeyboardOffset();
   return <Modal visible={Boolean(preview)} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-    <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
+    <SafeAreaView ref={sheetRef} onLayout={onSheetLayout} edges={['top', 'bottom']} style={styles.safe}>
       <View style={styles.header}>
-        <View style={styles.flex}><Text accessibilityRole="header" numberOfLines={2} style={styles.title}>{title}</Text>{preview && <Text style={styles.meta}>{preview.filename}{preview.version_number > 1 ? ` · Version ${preview.version_number}` : ''}</Text>}</View>
+        <View style={styles.flex}><Text accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.title}>{title}</Text>{preview && <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.meta}>{preview.filename}{preview.version_number > 1 ? ` · Version ${preview.version_number}` : ''}</Text>}</View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} style={styles.close}><X color={c.text.body} size={20} /></Pressable>
       </View>
-      <ScrollView contentContainerStyle={styles.body}>
-        {preview?.truncated && <Text style={styles.notice}>Showing the first 512 KB. Download the file to see all of it.</Text>}
-        {preview?.preview_mode === 'markdown' && <AuthoredContent body={preview.text || ''} compact written />}
-        {preview?.preview_mode === 'text' && <Text selectable style={styles.mono}>{preview.text}</Text>}
-        {preview?.preview_mode === 'csv' && <CsvTable text={preview.text || ''} />}
-        {image && <Image accessibilityLabel={title} source={{ uri: image }} resizeMode="contain" style={styles.image} />}
-        {review}
-      </ScrollView>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={keyboardVerticalOffset} style={styles.flex}>
+        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.body}>
+          {preview?.truncated && <Text style={styles.notice}>Showing the first 512 KB. Download the file to see all of it.</Text>}
+          {preview?.preview_mode === 'markdown' && <AuthoredContent body={preview.text || ''} compact written />}
+          {preview?.preview_mode === 'text' && <Text selectable style={styles.mono}>{preview.text}</Text>}
+          {preview?.preview_mode === 'csv' && <CsvTable text={preview.text || ''} />}
+          {image && <Image accessibilityLabel={title} source={{ uri: image }} resizeMode="contain" style={styles.image} />}
+          <KeepInputAboveKeyboard value={keyboardSpace.inputProps}>{review}</KeepInputAboveKeyboard>
+        </ScrollView>
+      </KeyboardAvoidingView>
       <View style={styles.footer}><Button variant="secondary" label="Download" accessibilityLabel={`Download ${title}`} onPress={onDownload} /></View>
     </SafeAreaView>
   </Modal>;

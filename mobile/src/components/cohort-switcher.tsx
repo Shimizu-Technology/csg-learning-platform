@@ -5,7 +5,8 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useRouter } from 'expo-router';
 import { Check, ChevronDown, GraduationCap, Users, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 
 import { fonts } from '@/constants/csg-theme';
 import type { AccessibleCohort } from '@/lib/types';

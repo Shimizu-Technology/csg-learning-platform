@@ -8,7 +8,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowRight, CalendarClock, CheckCircle2, Clock3, LifeBuoy, MessageSquareReply, X } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { newReplyRequestId } from '@/lib/reply-attempt';
-import { Modal, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { StaffAttention } from '@/components/staff-attention';

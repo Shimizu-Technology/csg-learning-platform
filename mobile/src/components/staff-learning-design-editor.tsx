@@ -4,11 +4,12 @@ import { Button } from '@/components/ui/button';
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { AlertCircle, Check, ClipboardCheck, Lightbulb, Plus, RotateCcw, Target, Trash2, X } from 'lucide-react-native';
 import { useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { fontScaleLimits, fonts, monoFont } from '@/constants/csg-theme';
-import { useKeepInputAboveKeyboard, useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
+import { useKeepInputAboveKeyboard, useKeepInputProps, usePageSheetKeyboardOffset } from '@/hooks/use-keep-input-above-keyboard';
 import type { LessonEditorFields, ObjectiveAlignmentField, RetrievalCheckEditorFields } from '@/lib/lesson-editor';
 import type { LearningObjective, LessonDetail, Rubric } from '@/lib/types';
 
@@ -130,9 +131,10 @@ function CreateSheet({ visible, title, subtitle, saving, error, onShow, onClose,
   const sheetRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
   const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
-  // The modals own their inputs, so take focus as it bubbles up from any of them, and follow typing through the
-  // content's growth.
-  return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onShow={onShow} onRequestClose={() => { if (!saving) onClose(); }}><SafeAreaView ref={sheetRef} style={styles.sheet}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheet}><View style={styles.sheetHeader}><Pressable accessibilityRole="button" accessibilityLabel="Close" disabled={saving} onPress={onClose} style={styles.sheetButton}><X color={c.text.body} size={20} /></Pressable><View style={styles.flex}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.sheetTitle}>{title}</Text><Text numberOfLines={2} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.sheetSubtitle}>{subtitle}</Text></View><Button accessibilityRole="button" accessibilityLabel={saveLabel} disabled={saving} onPress={onSave} style={[styles.save, saving && styles.disabled]} variant="primary"><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.saveText}>{saving ? 'Creating' : 'Create'}</Text></Button></View><ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} onFocus={keyboardSpace.inputProps.onFocus} onContentSizeChange={keyboardSpace.inputProps.onContentSizeChange} contentContainerStyle={styles.sheetContent}>{error ? <View accessibilityRole="alert" style={styles.error}><AlertCircle color={c.text.body} size={18} /><Text style={styles.errorCopy}>{error}</Text></View> : null}{children}</ScrollView></KeyboardAvoidingView></SafeAreaView></Modal>;
+  const { keyboardVerticalOffset, onSheetLayout } = usePageSheetKeyboardOffset();
+  // The modals own their inputs, so take focus and text changes as they bubble up from any of them, and follow typing
+  // through the content's growth.
+  return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onShow={onShow} onRequestClose={() => { if (!saving) onClose(); }}><SafeAreaView ref={sheetRef} onLayout={onSheetLayout} style={styles.sheet}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={keyboardVerticalOffset} style={styles.sheet}><View style={styles.sheetHeader}><Pressable accessibilityRole="button" accessibilityLabel="Close" disabled={saving} onPress={onClose} style={styles.sheetButton}><X color={c.text.body} size={20} /></Pressable><View style={styles.flex}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.sheetTitle}>{title}</Text><Text numberOfLines={2} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.sheetSubtitle}>{subtitle}</Text></View><Button accessibilityRole="button" accessibilityLabel={saveLabel} disabled={saving} onPress={onSave} style={[styles.save, saving && styles.disabled]} variant="primary"><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.saveText}>{saving ? 'Creating' : 'Create'}</Text></Button></View><ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} {...keyboardSpace.bubbledProps} contentContainerStyle={styles.sheetContent}>{error ? <View accessibilityRole="alert" style={styles.error}><AlertCircle color={c.text.body} size={18} /><Text style={styles.errorCopy}>{error}</Text></View> : null}{children}</ScrollView></KeyboardAvoidingView></SafeAreaView></Modal>;
 }
 
 function DesignCard({ icon, title, copy, children }: { icon: React.ReactNode; title: string; copy: string; children: React.ReactNode }) {

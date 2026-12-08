@@ -377,7 +377,10 @@ describe('ProfileScreen course-specific controls', () => {
     const screen = render(<ProfileScreen />);
     await act(async () => {});
     // The field sits low on the profile, inside an editor that takes the page's props through KeepInputAboveKeyboard.
-    expect(expectKeptAboveKeyboard(screen.getByLabelText('GitHub username')).props.automaticallyAdjustKeyboardInsets).toBe(true);
+    const scroll = expectKeptAboveKeyboard(screen.getByLabelText('GitHub username'));
+    expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
+    // Save works in one tap with the keyboard open, whether or not the time zone settings show.
+    expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
   });
 
   it('shows the GitHub card when the course uses GitHub, or when the course cannot be loaded', () => {

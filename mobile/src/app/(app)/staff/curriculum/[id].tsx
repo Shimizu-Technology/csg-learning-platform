@@ -3,14 +3,15 @@ import { isAuthoringAdmin, sharedLibraryReadOnlyNotice } from '@/lib/authoring-p
 import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ErrorState, LoadingState } from '@/components/screen-states';
 import { StaffCurriculumDetailView } from '@/components/staff-curriculum';
 import { ExerciseEditorModal, ModuleEditorModal } from '@/components/staff-curriculum-management';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { demoStaffCurriculum } from '@/lib/demo-staff';
 import { curriculumDayNames, scheduledDayIndices } from '@/lib/curriculum';
 import { learningKeys } from '@/lib/learning';
@@ -31,6 +32,8 @@ export default function StaffCurriculumScreen() {
   const [moduleEditorOpen, setModuleEditorOpen] = useState(false);
   const [editingModule, setEditingModule] = useState<StaffCurriculumModule | null>(null);
   const [lessonTarget, setLessonTarget] = useState<{ module: StaffCurriculumModule; week: number; dayIndex?: number } | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const validId = Number.isInteger(id) && id > 0;
   const query = useQuery({
     queryKey: learningKeys.curriculum(user?.id || 0, id),
@@ -117,10 +120,10 @@ export default function StaffCurriculumScreen() {
   if (query.isPending && !curriculum) return <SafeAreaView style={styles.safe}><LoadingState label="Opening curriculum" /></SafeAreaView>;
   if (!curriculum) return <SafeAreaView style={styles.safe}><View style={styles.backRow}><BackButton /></View><ErrorState title={(query.error as { status?: number } | null)?.status === 403 ? 'No access' : undefined} message={query.error ? (query.error as Error).message : 'This curriculum is unavailable.'} retry={() => void query.refetch()} /></SafeAreaView>;
 
-  return <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton /><View style={styles.flex}><Text style={styles.headerKicker}>CONTENT</Text><Text numberOfLines={1} style={styles.headerTitle}>{curriculum.name}</Text></View><View style={styles.preview}><Text style={styles.previewText}>STAFF TOOLS</Text></View></View><ScrollView keyboardDismissMode="on-drag" refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
+  return <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton /><View style={styles.flex}><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.headerKicker}>CONTENT</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>{curriculum.name}</Text></View><View style={styles.preview}><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.previewText}>STAFF TOOLS</Text></View></View><ScrollView ref={scrollRef} automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} keyboardDismissMode="on-drag" refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={c.text.body} />} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>
     {query.isError && <View style={styles.offline}><Text style={styles.offlineText}>Showing saved curriculum. Refresh when your connection returns.</Text></View>}
     <StaffCurriculumDetailView curriculum={curriculum} filter={filter} onFilterChange={setFilter} onOpenLesson={(lessonId) => router.push(`/lesson/${lessonId}`)} canManageModules={canAuthor} onAddModule={() => { setEditingModule(null); setModuleEditorOpen(true); }} onEditModule={(module) => { setEditingModule(module); setModuleEditorOpen(true); }} onAddLesson={(module, week, dayIndex) => setLessonTarget({ module, week, dayIndex })} />
-  </ScrollView>{canAuthor && <><ModuleEditorModal visible={moduleEditorOpen} module={editingModule} defaultPosition={curriculum.modules.length} onClose={() => setModuleEditorOpen(false)} onSave={saveModule} /><ExerciseEditorModal visible={Boolean(lessonTarget)} module={lessonTarget?.module || null} defaultWeek={lessonTarget?.week || 1} defaultDayIndex={lessonTarget?.dayIndex} onClose={() => setLessonTarget(null)} onSave={saveExercise} /></>}</SafeAreaView>;
+  </KeepInputAboveKeyboard></ScrollView>{canAuthor && <><ModuleEditorModal visible={moduleEditorOpen} module={editingModule} defaultPosition={curriculum.modules.length} onClose={() => setModuleEditorOpen(false)} onSave={saveModule} /><ExerciseEditorModal visible={Boolean(lessonTarget)} module={lessonTarget?.module || null} defaultWeek={lessonTarget?.week || 1} defaultDayIndex={lessonTarget?.dayIndex} onClose={() => setLessonTarget(null)} onSave={saveExercise} /></>}</SafeAreaView>;
 }
 
 function lessonSummary(lesson: LessonDetail) {

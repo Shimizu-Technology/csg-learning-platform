@@ -18,7 +18,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/screen-states
 import { StaffOnlyScreen } from '@/components/staff-only-screen';
 import { BottomSheet } from '@/components/ui/bottom-sheet';
 import { Button } from '@/components/ui/button';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { themedAlert as Alert } from '@/lib/alerts';
 import {
@@ -117,7 +117,7 @@ export default function StaffCohortFilesScreen() {
   const filesQuery = useQuery({ queryKey: ['staff-cohort-files', schoolScope, user?.id, selectedCohortId], queryFn: ({ signal }) => loadCohortFiles(api, selectedCohortId!, signal), enabled: Boolean(user?.is_staff && selectedCohortId && !auth.demo), meta: { persist: false } });
 
   if (!user?.is_staff) return <StaffOnlyScreen message="Cohort files and student folders are for instructors and admins." />;
-  const shell = (body: ReactNode) => <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton style={styles.back} /><View><Text style={styles.kicker}>COHORT DRIVE</Text><Text style={styles.headerTitle}>Files</Text></View></View>{body}</SafeAreaView>;
+  const shell = (body: ReactNode) => <SafeAreaView edges={['top']} style={styles.safe}><View style={styles.header}><BackButton style={styles.back} /><View><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.kicker}>COHORT DRIVE</Text><Text numberOfLines={1} maxFontSizeMultiplier={fontScaleLimits.title} style={styles.headerTitle}>Files</Text></View></View>{body}</SafeAreaView>;
   if (auth.demo) return shell(<EmptyState title="Live cohort files" copy="Class files and student folders are available when you sign in to a live staff account." />);
   if (cohortsQuery.isPending) return shell(<LoadingState label="Loading cohorts" />);
   if (cohortsQuery.error) return shell(<ErrorState message={(cohortsQuery.error as Error).message} retry={() => void cohortsQuery.refetch()} />);

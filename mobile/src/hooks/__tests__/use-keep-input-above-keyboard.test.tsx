@@ -1,9 +1,10 @@
 import { act, render, renderHook, screen } from '@testing-library/react-native';
-import { Dimensions, Keyboard, Platform, Text, TextInput, type EmitterSubscription, type HostInstance, type KeyboardMetrics, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type View } from 'react-native';
-import { INPUT_KEYBOARD_GAP, KeepInputAboveKeyboard, useKeepInputAboveKeyboard, useKeepInputProps } from '../use-keep-input-above-keyboard';
+import { Dimensions, Keyboard, Platform, Text, TextInput, type EmitterSubscription, type HostInstance, type KeyboardMetrics, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type TextInputChangeEvent, type View } from 'react-native';
+import { INPUT_KEYBOARD_GAP, KeepInputAboveKeyboard, pageSheetTop, useKeepInputAboveKeyboard, useKeepInputProps, usePageSheetKeyboardOffset } from '../use-keep-input-above-keyboard';
 
 const originalOs = Platform.OS;
 const setOs = (os: typeof Platform.OS) => Object.defineProperty(Platform, 'OS', { value: os, configurable: true });
+const setPad = (isPad: boolean) => Object.defineProperty(Platform, 'isPad', { value: isPad, configurable: true });
 const keyboardTop = 609;
 let metrics: KeyboardMetrics | undefined;
 let didShow: (() => void) | undefined;
@@ -28,6 +29,7 @@ const focus = (hook: { result: { current: ReturnType<typeof useKeepInputAboveKey
 beforeEach(() => {
   jest.useFakeTimers();
   setOs('ios');
+  setPad(false);
   frame.y = 500;
   frame.height = 140;
   scrollTop.y = 100;
@@ -44,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setOs(originalOs);
+  setPad(false);
   jest.useRealTimers();
   jest.restoreAllMocks();
 });
@@ -123,7 +126,7 @@ it('leaves Android to its ScrollView, which already follows the focused caret', 
 });
 
 it('hands the input props to child components, and none outside a provider', () => {
-  const inputProps = { onFocus: jest.fn(), onContentSizeChange: jest.fn() };
+  const inputProps = { onFocus: jest.fn(), onContentSizeChange: jest.fn(), onChange: jest.fn() };
   function Child() {
     const props = useKeepInputProps();
     return <Text>{props.onFocus === inputProps.onFocus ? 'provided' : 'none'}</Text>;
@@ -131,4 +134,127 @@ it('hands the input props to child components, and none outside a provider', () 
   render(<><KeepInputAboveKeyboard value={inputProps}><Child /></KeepInputAboveKeyboard><Child /></>);
   expect(screen.getByText('provided')).toBeTruthy();
   expect(screen.getByText('none')).toBeTruthy();
+});
+
+const changed = (text: string) => ({ nativeEvent: { text } }) as TextInputChangeEvent;
+
+it('keeps the top of a tall box in view while the user edits inside it, and follows typing at its end', () => {
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  // 600pt tall: more than the 509pt between the scroll view's top and the keyboard.
+  frame.y = 150;
+  frame.height = 600;
+  focus(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 150 - scrollTop.y - INPUT_KEYBOARD_GAP, animated: true });
+  scrollTo.mockClear();
+  frame.y = scrollTop.y + INPUT_KEYBOARD_GAP;
+  // The first change after focus doesn't say where the caret is, and an edit before the end keeps it there: either
+  // way the box's top stays put rather than scrolling to its end.
+  act(() => hook.result.current.inputProps.onChange(changed('First line\nSecond line')));
+  frame.height = 620;
+  act(() => hook.result.current.inputProps.onContentSizeChange());
+  act(() => hook.result.current.inputProps.onChange(changed('First line\nAdded\nSecond line')));
+  frame.height = 640;
+  act(() => hook.result.current.inputProps.onContentSizeChange());
+  expect(scrollTo).not.toHaveBeenCalled();
+  // Typing at the end: its end, where the caret is, comes into view.
+  act(() => hook.result.current.inputProps.onChange(changed('First line\nAdded\nSecond line\nThird')));
+  frame.height = 660;
+  act(() => hook.result.current.inputProps.onContentSizeChange());
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 150 - scrollTop.y - INPUT_KEYBOARD_GAP + frame.y + 660 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
+});
+
+it('cancels a pending reveal when the screen unmounts', () => {
+  const cancel = jest.spyOn(globalThis, 'cancelAnimationFrame');
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  focused = fakeInput;
+  act(() => hook.result.current.inputProps.onFocus());
+  act(() => didShow?.());
+  hook.unmount();
+  expect(cancel).toHaveBeenCalledTimes(2);
+  act(() => { jest.runOnlyPendingTimers(); });
+  expect(scrollTo).not.toHaveBeenCalled();
+});
+
+describe('when a measure returns late', () => {
+  let measured: ((x: number, y: number, width: number, height: number) => void) | undefined;
+  const lateInput = { measureInWindow: ((callback) => { measured = callback; }) as Measure } as unknown as HostInstance;
+  beforeEach(() => { measured = undefined; });
+
+  it('does nothing once focus has moved to another input', () => {
+    const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+    focus(hook, lateInput);
+    focused = otherInput;
+    act(() => measured?.(20, 500, 360, 140));
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('does nothing once the keyboard has closed and nothing has focus', () => {
+    const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+    focus(hook, lateInput);
+    focused = null;
+    act(() => measured?.(20, 500, 360, 140));
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('does nothing once the scroll view has gone', () => {
+    const gone = { current: scroll.current as ScrollView | null };
+    const hook = renderHook(() => useKeepInputAboveKeyboard(gone));
+    focus(hook, lateInput);
+    gone.current = null;
+    act(() => measured?.(20, 500, 360, 140));
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('does nothing once the screen has unmounted', () => {
+    const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+    focus(hook, lateInput);
+    hook.unmount();
+    act(() => measured?.(20, 500, 360, 140));
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+it('waits for a page sheet with no height yet instead of measuring from the bottom of the screen', () => {
+  const sheet = { current: { measureInWindow: ((callback) => callback(0, 0, 0, 0)) as Measure } as unknown as View };
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll, sheet));
+  focus(hook);
+  expect(scrollTo).not.toHaveBeenCalled();
+});
+
+it('measures from the top of an iPad page sheet, which floats centered on the screen', () => {
+  setPad(true);
+  const window = Dimensions.get('window').height;
+  // Centered: 200pt shorter than the window leaves 100pt above it.
+  const sheet = { current: { measureInWindow: ((callback) => callback(0, 0, 700, window - 200)) as Measure } as unknown as View };
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll, sheet));
+  focus(hook);
+  expect(scrollTo).toHaveBeenCalledWith({ y: 500 + 140 + INPUT_KEYBOARD_GAP - (keyboardTop - 100), animated: true });
+});
+
+it('places a page sheet on a phone and on an iPad, and none before it has a height', () => {
+  const window = Dimensions.get('window').height;
+  expect(pageSheetTop(0)).toBeNull();
+  expect(pageSheetTop(window - 54)).toBe(54);
+  setPad(true);
+  expect(pageSheetTop(window - 200)).toBe(100);
+  setOs('android');
+  expect(pageSheetTop(window - 54)).toBe(54);
+});
+
+it('gives a page sheet keyboard avoiding view the sheet top as its offset', () => {
+  const window = Dimensions.get('window').height;
+  const layout = (height: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } }) as LayoutChangeEvent;
+  const hook = renderHook(() => usePageSheetKeyboardOffset());
+  expect(hook.result.current.keyboardVerticalOffset).toBe(0);
+  act(() => hook.result.current.onSheetLayout(layout(0)));
+  expect(hook.result.current.keyboardVerticalOffset).toBe(0);
+  act(() => hook.result.current.onSheetLayout(layout(window - 47)));
+  expect(hook.result.current.keyboardVerticalOffset).toBe(47);
+});
+
+it('hands bubbled focus and text changes to a scroll view whose callers own the inputs', () => {
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  const { bubbledProps, inputProps } = hook.result.current;
+  expect(bubbledProps).toBe(inputProps);
+  expect(typeof (bubbledProps as unknown as { onChange?: unknown }).onChange).toBe('function');
 });

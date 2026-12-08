@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 
@@ -8,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PressableScale as Pressable } from '@/components/ui/pressable-scale';
 import { fontScaleLimits, fonts, monoFont } from '@/constants/csg-theme';
-import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard, useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
+import { KeepInputAboveKeyboard, useKeepInputAboveKeyboard, useKeepInputProps, usePageSheetKeyboardOffset } from '@/hooks/use-keep-input-above-keyboard';
 import { themedAlert as Alert } from '@/lib/alerts';
 import { ApiError } from '@/lib/api';
 import { MAX_COMMENT_LENGTH, MAX_DOC_LENGTH, REVIEW_LABELS, isStudentFolderItem, type CohortDoc, type CohortFile, type CohortFileComment, type ReviewStatus } from '@/lib/cohort-files';
@@ -136,10 +137,11 @@ export function CohortFileReviewModal({ cohortId, file, access, visible, onClose
   const sheetRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
   const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
+  const { keyboardVerticalOffset, onSheetLayout } = usePageSheetKeyboardOffset();
   return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-    <SafeAreaView ref={sheetRef} edges={['top', 'bottom']} style={styles.safe}>
+    <SafeAreaView ref={sheetRef} onLayout={onSheetLayout} edges={['top', 'bottom']} style={styles.safe}>
       <SheetHeader title={file.title} subtitle="Review and comments" onClose={onClose} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={keyboardVerticalOffset} style={styles.flex}>
         <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>{visible && <CohortFileReviewSection cohortId={cohortId} file={file} access={access} onChanged={onChanged} />}</KeepInputAboveKeyboard></ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -174,6 +176,7 @@ export function CohortDocModal({ cohortId, file, visible, onClose, onChanged, on
   const sheetRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
   const keyboardSpace = useKeepInputAboveKeyboard(scrollRef, sheetRef);
+  const { keyboardVerticalOffset, onSheetLayout } = usePageSheetKeyboardOffset();
   const [doc, setDoc] = useState<CohortDoc | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [title, setTitle] = useState(file.title);
@@ -269,9 +272,9 @@ export function CohortDocModal({ cohortId, file, visible, onClose, onChanged, on
   };
 
   return <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
-    <SafeAreaView ref={sheetRef} edges={['top', 'bottom']} style={styles.safe}>
+    <SafeAreaView ref={sheetRef} onLayout={onSheetLayout} edges={['top', 'bottom']} style={styles.safe}>
       <SheetHeader title={title.trim() || file.title} subtitle={!doc ? 'Learn Doc' : canEdit ? (dirty ? 'Learn Doc · Unsaved changes' : 'Learn Doc · Saved') : 'Learn Doc · Read only'} onClose={close} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={keyboardVerticalOffset} style={styles.flex}>
         <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} contentContainerStyle={styles.content}><KeepInputAboveKeyboard value={keyboardSpace.inputProps}>
           {loadError ? <View style={styles.section}><Text accessibilityRole="alert" style={styles.error}>{loadError}</Text><Button variant="secondary" label="Try again" onPress={() => void load()} /></View>
             : !doc ? <Text style={styles.meta}>Opening {file.title}…</Text> : <>

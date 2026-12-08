@@ -9,6 +9,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState, type PropsWithChildren } from 'react';
 import { AppState, ScrollView, Text } from 'react-native';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 import ActivityScreen from '../../app/(app)/activity';
 import UpdatesScreen from '../../app/(app)/(tabs)/updates';
 import SupportScreen from '../../app/(app)/staff/support/[id]';
@@ -47,7 +48,14 @@ jest.mock('@/providers/cohort-provider', () => {
 jest.mock('@/lib/external-links', () => ({ openWebTask: (...args: unknown[]) => mockHandoff(...args), openAuthenticatedWebPage: (...args: unknown[]) => mockHandoff(...args), onWebHandoffClosed: jest.fn(() => () => {}) }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
-jest.mock('@/components/lesson-content-block', () => ({ LessonContentBlockCard: () => null }));
+jest.mock('@/components/lesson-content-block', () => ({
+  // Stands in for a block's submission field, which takes the screen's keyboard handling through context.
+  LessonContentBlockCard: ({ block }: { block: { id: number } }) => {
+    const { TextInput } = jest.requireActual('react-native');
+    const { useKeepInputProps } = jest.requireActual('@/hooks/use-keep-input-above-keyboard');
+    return <TextInput accessibilityLabel={`Submission field ${block.id}`} {...useKeepInputProps()} />;
+  },
+}));
 jest.mock('@/components/lesson-objectives', () => ({ LessonObjectives: () => null }));
 jest.mock('@/components/staff-lesson-editor', () => ({
   StaffLessonEditor: ({ onOpenWeb }: { onOpenWeb: () => void }) => {
@@ -116,6 +124,12 @@ it('shows inaccessible cohort recovery without fetching under the selected cohor
   expect(screen.getByText('No access')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Back to/ })).toBeTruthy();
   expect(mockApi.lesson).not.toHaveBeenCalled();
+});
+it('keeps lesson submission fields above the keyboard through the lesson scroll view', async () => {
+  mockParams = { id: '42', cohort_id: '2' };
+  const screen = render(<LessonScreen />, { wrapper: Wrapper });
+  const scroll = expectKeptAboveKeyboard(await screen.findByLabelText('Submission field 8'));
+  expect({ insets: scroll.props.automaticallyAdjustKeyboardInsets, taps: scroll.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
 });
 it('keeps old lesson links scoped to the current cohort', async () => {
   mockParams = { id: '42' };

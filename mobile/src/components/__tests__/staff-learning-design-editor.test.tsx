@@ -86,7 +86,7 @@ describe('native lesson learning design editor', () => {
 });
 
 it('keeps quick-check and new objective fields clear of the keyboard', () => {
-  const keep = { onFocus: jest.fn(), onContentSizeChange: jest.fn() };
+  const keep = { onFocus: jest.fn(), onContentSizeChange: jest.fn(), onChange: jest.fn() };
   const screen = render(<KeepInputAboveKeyboard value={keep}><StaffLearningDesignEditor lesson={demoLesson} fields={fieldsForLesson(demoLesson)} objectives={demoLearningObjectives} rubrics={demoRubrics} catalogLoading={false} catalogError={false} canCreateResources onRetryCatalogs={jest.fn()} onChange={jest.fn()} onCreateObjective={jest.fn()} onCreateRubric={jest.fn()} /></KeepInputAboveKeyboard>);
   // The quick check sits in the lesson editor's scroll view, so it takes that editor's props.
   for (const label of ['Quick check title', 'Quick check question', 'Quick check explanation']) {

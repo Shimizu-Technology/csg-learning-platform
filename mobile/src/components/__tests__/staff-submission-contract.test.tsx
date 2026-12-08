@@ -5,6 +5,8 @@ import { themedAlert } from '@/lib/alerts';
 import { demoStaffSubmissions } from '@/lib/demo-staff';
 import { learningKeys } from '@/lib/learning';
 import StaffSubmissionScreen from '../../app/(app)/staff/submission/[id]';
+// eslint-disable-next-line import/first
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -30,6 +32,23 @@ jest.mock('@/components/authored-content', () => ({ AuthoredContent: () => null 
 const clients: QueryClient[] = [];
 beforeEach(() => { mockQueue = undefined; jest.clearAllMocks(); notifyManager.setScheduler((callback) => callback()); });
 afterEach(() => { cleanup(); clients.forEach((client) => client.clear()); clients.length = 0; notifyManager.setScheduler((callback) => setTimeout(callback, 0)); });
+
+it('keeps each criterion feedback box above the keyboard below a header that stops growing', async () => {
+  const submission = { ...demoStaffSubmissions[0], id: 41, latest_submission_id: 41, grade: null, feedback: null, updated_at: '2026-10-22T00:00:00.123456Z', rubric: { id: 1, title: 'Quality', description: null, criteria: [
+    { id: 12, title: 'Correctness', description: 'Cases pass', position: 0, rating: null, feedback: null },
+    { id: 13, title: 'Clarity', description: 'Names explain intent', position: 1, rating: null, feedback: null },
+  ] } };
+  mockApi.submission.mockResolvedValue({ submission });
+  mockApi.feedbackSnippets.mockResolvedValue({ feedback_snippets: [] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
+  clients.push(client);
+  const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
+  await act(async () => {});
+  const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Feedback for Correctness'));
+  expect(expectKeptAboveKeyboard(screen.getByLabelText('Feedback for Clarity'))).toBe(scroll);
+  expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
+  expect(screen.getByText('QUICK REVIEW').props.maxFontSizeMultiplier).toBeDefined();
+});
 
 it('requires rubric ratings and sends the complete server contract from the native staff screen', async () => {
   const submission = { ...demoStaffSubmissions[0], id: 41, latest_submission_id: 41, grade: null, feedback: null, updated_at: '2026-10-22T00:00:00.123456Z', rubric: { id: 1, title: 'Quality', description: null, criteria: [{ id: 12, title: 'Correctness', description: 'Cases pass', position: 0, rating: null, feedback: null }] } };

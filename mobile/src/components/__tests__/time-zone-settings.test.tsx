@@ -138,7 +138,7 @@ test('Leon sees the Chicago learner’s clock after the fall transition', () => 
 });
 
 test('the time zone search takes the profile page’s keyboard props', async () => {
-  const keep = { onFocus: jest.fn(), onContentSizeChange: jest.fn() };
+  const keep = { onFocus: jest.fn(), onContentSizeChange: jest.fn(), onChange: jest.fn() };
   const profile = render(<KeepInputAboveKeyboard value={keep}><TimeZoneSettings /></KeepInputAboveKeyboard>);
   await act(async () => {});
   fireEvent.press(profile.getByText('Change time zone'));

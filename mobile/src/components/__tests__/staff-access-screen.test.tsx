@@ -3,6 +3,7 @@ import { fireEvent, render } from '@testing-library/react-native';
 
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 jest.mock('@tanstack/react-query', () => ({ useQuery: jest.fn() }));
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }), useLocalSearchParams: () => ({}) }));
@@ -76,5 +77,12 @@ describe('staff access roster', () => {
     screen.rerender(<StaffAccessScreen />);
     expect(screen.queryByText('GitHub status unavailable')).toBeNull();
     expect(jest.mocked(useQuery).mock.calls.some(([options]) => options.queryKey[0] === 'staff-github-access' && options.queryKey[4] === null && !options.enabled)).toBe(true);
+  });
+
+  it('keeps the student search above the keyboard below a header that stops growing', () => {
+    const screen = render(<StaffAccessScreen />);
+    const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Search students'));
+    expect({ insets: scroll.props.automaticallyAdjustKeyboardInsets, taps: scroll.props.keyboardShouldPersistTaps }).toEqual({ insets: true, taps: 'handled' });
+    for (const text of ['PEOPLE & ACCESS', 'Who has joined?', 'COHORT']) expect(screen.getByText(text).props.maxFontSizeMultiplier).toBeDefined();
   });
 });

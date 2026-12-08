@@ -1,5 +1,6 @@
 import { createContext, useContext, useRef, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 import { useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
@@ -75,16 +76,15 @@ export function BottomSheet({
             </View>
           ) : null}
           {scrollable ? (
-            // Callers own the inputs, so take focus as it bubbles up from any of them, and follow typing through the
-            // content's growth.
+            // Callers own the inputs, so take focus and text changes as they bubble up from any of them, and follow
+            // typing through the content's growth.
             <ScrollView
               ref={scrollRef}
               style={styles.scroll}
               contentContainerStyle={styles.scrollContent}
               keyboardShouldPersistTaps="handled"
               {...keyboardSpace.scrollProps}
-              onFocus={keyboardSpace.inputProps.onFocus}
-              onContentSizeChange={keyboardSpace.inputProps.onContentSizeChange}
+              {...keyboardSpace.bubbledProps}
             >
               {children}
             </ScrollView>

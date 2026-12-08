@@ -10,6 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ActivityIndicator, InputAccessoryView, Keyboard, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { fontScaleLimits, fonts, monoFont } from '@/constants/csg-theme';
+import { useKeepInputProps } from '@/hooks/use-keep-input-above-keyboard';
 import { formatCourseDateTime } from '@/lib/course-time';
 import { humanize, gradeLabel } from '@/lib/display-labels';
 import { openAuthenticatedWebLesson } from '@/lib/external-links';
@@ -651,7 +652,8 @@ function CodeField(props: { inputAccessoryViewID?: string; editable?: boolean; l
 function Field(props: { inputAccessoryViewID?: string; editable?: boolean; label: string; value: string; onChangeText: (value: string) => void; placeholder: string; multiline?: boolean; keyboardType?: 'default' | 'url' }) {
   const styles = useStyles();
   const { colors: c, scheme } = useTheme();
-  return <View style={styles.field}><Text style={styles.label}>{props.label}</Text><TextInput keyboardAppearance={scheme} accessibilityLabel={props.label} inputAccessoryViewID={props.inputAccessoryViewID} editable={props.editable} value={props.value} onChangeText={props.onChangeText} placeholder={props.placeholder} placeholderTextColor={c.text.body} multiline={props.multiline} keyboardType={props.keyboardType} autoCapitalize={props.keyboardType === 'url' ? 'none' : 'sentences'} autoCorrect={props.keyboardType !== 'url'} style={[styles.input, props.multiline && styles.inputMultiline]} /></View>;
+  const keepInput = useKeepInputProps();
+  return <View style={styles.field}><Text style={styles.label}>{props.label}</Text><TextInput {...keepInput} keyboardAppearance={scheme} accessibilityLabel={props.label} inputAccessoryViewID={props.inputAccessoryViewID} editable={props.editable} value={props.value} onChangeText={props.onChangeText} placeholder={props.placeholder} placeholderTextColor={c.text.body} multiline={props.multiline} keyboardType={props.keyboardType} autoCapitalize={props.keyboardType === 'url' ? 'none' : 'sentences'} autoCorrect={props.keyboardType !== 'url'} style={[styles.input, props.multiline && styles.inputMultiline]} /></View>;
 }
 
 type SubmissionField = 'text' | 'repo_url' | 'live_url' | 'pr_url' | 'branch' | 'commit_sha' | 'notes';

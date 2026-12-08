@@ -11,7 +11,8 @@ import { Keyboard, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState, ErrorState, LoadingState } from '@/components/screen-states';
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { resolveSchoolScope } from '@/lib/school-context';
 import { useCsgAuth } from '@/providers/auth-provider';
 import { useSession } from '@/providers/session-provider';
@@ -35,6 +36,8 @@ export default function StaffAccessScreen() {
   const [search, setSearch] = useState('');
   const [resendingUserId, setResendingUserId] = useState<number | null>(null);
   const resendingRef = useRef(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const schoolScope = resolveSchoolScope();
   const cohortsQuery = useQuery({ queryKey: ['staff-access-cohorts', schoolScope, user?.id], queryFn: ({ signal }) => api.cohorts(signal), enabled: Boolean(user?.is_staff && !auth.demo) });
   const cohorts = cohortsQuery.data?.cohorts || [];
@@ -92,10 +95,10 @@ export default function StaffAccessScreen() {
   };
 
   return <SafeAreaView edges={['bottom']} style={styles.safe}>
-    <ScrollView style={styles.scroll} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={accessQuery.isRefetching || githubQuery.isRefetching} onRefresh={() => { void accessQuery.refetch(); if (accessQuery.data?.cohort.github_organization_name) void githubQuery.refetch(); }} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
-      <Text style={styles.eyebrow}>PEOPLE & ACCESS</Text><Text style={styles.title}>Who has joined?</Text><Text style={styles.copy}>App sign-in and GitHub organization access are tracked separately. Enrollment does not mean an invite was accepted.</Text>
-      <View style={styles.cohortBox}><Text style={styles.label}>COHORT</Text><ScrollView horizontal style={styles.strip} contentContainerStyle={styles.chips} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">{cohorts.map((cohort) => <Pressable key={cohort.id} accessibilityRole="button" accessibilityState={{ selected: cohort.id === selectedCohortId }} onPress={() => { Keyboard.dismiss(); setCohortId(cohort.id); setFilter('all'); setSearch(''); }} style={[styles.chip, cohort.id === selectedCohortId && styles.selectedChip]}><Text numberOfLines={1} style={[styles.chipText, cohort.id === selectedCohortId && styles.selectedText]}>{cohort.name}</Text></Pressable>)}</ScrollView></View>
-      <View style={styles.search}><Search color={c.text.body} size={18} /><TextInput keyboardAppearance={scheme} accessibilityLabel="Search students" value={search} onChangeText={setSearch} placeholder="Search students" placeholderTextColor={c.text.body} returnKeyType="done" onSubmitEditing={Keyboard.dismiss} style={styles.input} /></View>
+    <ScrollView ref={scrollRef} style={styles.scroll} automaticallyAdjustKeyboardInsets keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" {...keyboardSpace.scrollProps} refreshControl={<RefreshControl refreshing={accessQuery.isRefetching || githubQuery.isRefetching} onRefresh={() => { void accessQuery.refetch(); if (accessQuery.data?.cohort.github_organization_name) void githubQuery.refetch(); }} tintColor={c.text.body} />} contentContainerStyle={styles.content}>
+      <Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.eyebrow}>PEOPLE & ACCESS</Text><Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleLimits.display} style={styles.title}>Who has joined?</Text><Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.copy}>App sign-in and GitHub organization access are tracked separately. Enrollment does not mean an invite was accepted.</Text>
+      <View style={styles.cohortBox}><Text maxFontSizeMultiplier={fontScaleLimits.utility} style={styles.label}>COHORT</Text><ScrollView horizontal style={styles.strip} contentContainerStyle={styles.chips} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">{cohorts.map((cohort) => <Pressable key={cohort.id} accessibilityRole="button" accessibilityState={{ selected: cohort.id === selectedCohortId }} onPress={() => { Keyboard.dismiss(); setCohortId(cohort.id); setFilter('all'); setSearch(''); }} style={[styles.chip, cohort.id === selectedCohortId && styles.selectedChip]}><Text numberOfLines={1} style={[styles.chipText, cohort.id === selectedCohortId && styles.selectedText]}>{cohort.name}</Text></Pressable>)}</ScrollView></View>
+      <View style={styles.search}><Search color={c.text.body} size={18} /><TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme} accessibilityLabel="Search students" value={search} onChangeText={setSearch} placeholder="Search students" placeholderTextColor={c.text.body} returnKeyType="done" onSubmitEditing={Keyboard.dismiss} style={styles.input} /></View>
       <ScrollView horizontal style={styles.strip} contentContainerStyle={styles.chips} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">{filters.map((option) => <Pressable key={option.key} accessibilityRole="button" accessibilityState={{ selected: activeFilter === option.key, disabled: option.key !== 'all' && option.key !== 'app' && !statuses }} disabled={option.key !== 'all' && option.key !== 'app' && !statuses} onPress={() => { Keyboard.dismiss(); setFilter(option.key); }} style={[styles.filter, activeFilter === option.key && styles.selectedFilter, option.key !== 'all' && option.key !== 'app' && !statuses && styles.disabledFilter]}><Text style={[styles.filterText, activeFilter === option.key && styles.selectedText]}>{option.label}</Text></Pressable>)}</ScrollView>
       {accessQuery.isPending ? <LoadingState label="Loading students" /> : accessQuery.error ? <ErrorState message={(accessQuery.error as Error).message} retry={() => void accessQuery.refetch()} /> : <>
         {!organization && <Text style={styles.notice}>No GitHub organization is configured for this cohort.</Text>}

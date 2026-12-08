@@ -3,7 +3,8 @@ import { makeStyles, useTheme } from '@/providers/theme-provider';
 import { Button } from '@/components/ui/button';
 import { CircleHelp, ALargeSmall, AtSign, Bold, Braces, Code2, Eye, EyeOff, Italic, Link2, List, ListOrdered, Quote, Strikethrough, Underline, type LucideIcon } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal } from '@/components/ui/modal';
 
 import { fontScaleLimits, fonts } from '@/constants/csg-theme';
 import { applyMessageFormat, applyMessageLink, messageFormatIsActive, type ComposerSelection, type MessageFormatAction } from '@/lib/message-formatting';
