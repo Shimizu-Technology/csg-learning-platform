@@ -191,6 +191,14 @@ export function clampToLimit(next: string, previous: string, max: number, replac
   return clampEdit(next, previous, max, replaced).text
 }
 
+// Records a box's selection just before each edit, for clampEdit. Returns
+// the function that stops it.
+function recordSelection(box: HTMLTextAreaElement, into: { current: Replaced | null }) {
+  const remember = () => { into.current = { start: box.selectionStart, end: box.selectionEnd } }
+  box.addEventListener('beforeinput', remember)
+  return () => box.removeEventListener('beforeinput', remember)
+}
+
 // The summary an earlier question is listed by, from a thread the panel
 // holds: New question moves the current conversation into the list.
 function summarize(thread: Thread): ThreadSummary {
@@ -252,6 +260,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [earlier, setEarlier] = useState<ThreadSummary[]>([])
   const [earlierOpen, setEarlierOpen] = useState(false)
   const [openThreads, setOpenThreads] = useState<Record<number, Thread | 'loading' | 'failed'>>({})
+  // The latest open of each earlier conversation: a read answers only the
+  // open that made it, so one from before a close can't settle a reopen.
+  const openTokens = useRef<Record<number, number>>({})
+  const openSeq = useRef(0)
   const [draft, setDraft] = useState('')
   // Code or an error the learner pastes. It stays after a send, so they can
   // change it and ask again; the server sends unchanged code to the model
@@ -262,14 +274,18 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  // Where the cursor goes after an edit that was cut to the limit. A new
-  // object each time, so it applies even when the cut text equals the draft.
+  // Where the cursor goes after an edit that was cut to the limit, in the
+  // message box and the paste field. A new object each time, so it applies
+  // even when the cut text equals the draft.
   const [caret, setCaret] = useState<{ at: number } | null>(null)
+  const [pasteCaret, setPasteCaret] = useState<{ at: number } | null>(null)
   const boxRef = useRef<HTMLTextAreaElement | null>(null)
   const pasteRef = useRef<HTMLTextAreaElement | null>(null)
-  // The text the next edit replaces: the selection just before it.
+  // The text each box's next edit replaces: its selection just before it.
   const replacedRef = useRef<Replaced | null>(null)
+  const pasteReplacedRef = useRef<Replaced | null>(null)
   const detachBox = useRef<(() => void) | null>(null)
+  const detachPaste = useRef<(() => void) | null>(null)
   // Counts panel reads and the answers that supersede them. A read that
   // finishes after a newer read, an acceptance or a send is stale and is
   // dropped, so it can't put back an older disclosure or thread.
@@ -305,20 +321,25 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
 
   useEffect(() => { void load() }, [load])
 
-  // The box can unmount and mount again (a failed read shows Try again in its
-  // place), so the selection listener follows the element itself.
+  // The boxes can unmount and mount again (a failed read shows Try again in
+  // their place, Remove closes the paste field), so each selection listener
+  // follows the element itself.
   const attachBox = useCallback((box: HTMLTextAreaElement | null) => {
     detachBox.current?.()
-    detachBox.current = null
     boxRef.current = box
-    if (!box) return
-    const remember = () => { replacedRef.current = { start: box.selectionStart, end: box.selectionEnd } }
-    box.addEventListener('beforeinput', remember)
-    detachBox.current = () => box.removeEventListener('beforeinput', remember)
+    detachBox.current = box && recordSelection(box, replacedRef)
+  }, [])
+  const attachPaste = useCallback((box: HTMLTextAreaElement | null) => {
+    detachPaste.current?.()
+    pasteRef.current = box
+    detachPaste.current = box && recordSelection(box, pasteReplacedRef)
   }, [])
   useLayoutEffect(() => {
     if (caret) boxRef.current?.setSelectionRange(caret.at, caret.at)
   }, [caret])
+  useLayoutEffect(() => {
+    if (pasteCaret) pasteRef.current?.setSelectionRange(pasteCaret.at, pasteCaret.at)
+  }, [pasteCaret])
 
   const showTurn = useCallback((data: TurnResponse) => {
     const status = data.turn.status
@@ -487,6 +508,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     const current = thread
     readSeq.current += 1
     setEarlier((list) => [summarize(current), ...list.filter((item) => item.id !== current.id)])
+    delete openTokens.current[current.id]
     setOpenThreads((open) => ({ ...open, [current.id]: current }))
     setThread(null)
     setNotice(null)
@@ -496,12 +518,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   const toggleEarlierThread = async (id: number) => {
     const state = openThreads[id]
     if (state && state !== 'failed') {
+      delete openTokens.current[id]
       return setOpenThreads((open) => Object.fromEntries(Object.entries(open).filter(([key]) => Number(key) !== id)))
     }
+    const token = ++openSeq.current
+    openTokens.current[id] = token
     setOpenThreads((open) => ({ ...open, [id]: 'loading' }))
     const result = await api.getStudyHelperThread(id)
-    if (!mounted.current) return
-    setOpenThreads((open) => (open[id] === 'loading' ? { ...open, [id]: result.data?.thread ?? 'failed' } : open))
+    if (!mounted.current || openTokens.current[id] !== token) return
+    setOpenThreads((open) => ({ ...open, [id]: result.data?.thread ?? 'failed' }))
   }
 
   if (loadError) {
@@ -633,10 +658,16 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
               </Button>
             </div>
             <textarea
-              ref={pasteRef}
+              ref={attachPaste}
               id={pasteId}
               value={pasted}
-              onChange={(event) => setPasted(clampToLimit(event.target.value, pasted, PASTE_MAX))}
+              onChange={(event) => {
+                const replaced = pasteReplacedRef.current ?? undefined
+                pasteReplacedRef.current = null
+                const edit = clampEdit(event.target.value, pasted, PASTE_MAX, replaced)
+                setPasteCaret(edit.caret === null ? null : { at: edit.caret })
+                setPasted(edit.text)
+              }}
               onFocus={(event) => keepInView(event.currentTarget)}
               rows={6}
               disabled={sending}

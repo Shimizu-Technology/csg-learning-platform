@@ -64,6 +64,8 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
   end
 
   test "Leon's journey: three threads climb the ladder, share the two examples, and raise the hand-off and new-thread flags" do
+    # All three threads in one school-local day, whenever the test runs.
+    travel_to next_school_noon
     first = climb(5)
     second = climb(5)
     third = climb(4)
@@ -130,6 +132,15 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     # error in a new thread's second message is an ask.
     other = start_thread
     assert_equal 1, ask(thread_id: other, code: paste(NAME_ERROR))
+  end
+
+  test "a bare exception name is an error line: the first time holds the step, the same error again moves it" do
+    bare = "Traceback (most recent call last):\n  File \"main.py\", line 4, in <module>\nException: invalid input"
+    thread_id = start_thread
+    assert_equal 1, ask(thread_id: thread_id)
+    assert_equal 1, ask("It raised this", thread_id: thread_id, code: paste(bare)), "a new error holds the step"
+    assert_equal 2, ask("Same again", thread_id: thread_id, code: paste(bare)), "the same error again is an ask"
+    assert_equal error_digest("Exception: invalid input"), StudyHelperMessage.where(role: "student").order(:id).third.error_digest
   end
 
   test "an error in attached code's run output counts like a pasted one, and a run that passed brings none" do
@@ -388,6 +399,11 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     StudyHelperThread.find(@last_thread_id).ladder_step.tap do |step|
       assert_equal step, told_step(@client.requests.last), "the step saved is the step the model was told"
     end
+  end
+
+  def next_school_noon
+    noon = Time.current.in_time_zone(@school.time_zone).change(hour: 12)
+    noon.past? ? noon + 1.day : noon
   end
 
   def told_step(request)

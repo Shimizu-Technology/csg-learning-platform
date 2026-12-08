@@ -243,6 +243,45 @@ class StudyHelperFullContextTest < ActionDispatch::IntegrationTest
     assert_equal "code_too_long", send_turn("Long output?", code: output, expect: :unprocessable_entity, validate: false).fetch("code")
   end
 
+  test "a run's time is a timestamp, sent as the UTC time it names; anything else is refused before any turn" do
+    run = ->(at) { { source: "handoff", files: [ { path: "main.py", content: CODE } ], run: { at: at, status: "ok", output: "0" } } }
+    [ @learner.email, @learner.clerk_id, "Ana Cruz", "2026-12-07T01:00:00Z #{'x' * 30}" ].each do |at|
+      refused = send_turn("When did it run?", code: run.(at), expect: :unprocessable_entity, validate: false)
+      assert_equal "invalid_request", refused.fetch("code"), at
+    end
+    assert_equal 0, StudyHelperTurn.count
+    assert_empty @client.requests
+
+    send_turn("When did it run?", code: run.("2026-12-07T11:00:00.250+10:00"))
+    assert_includes sent_content, "<run status=\"ok\" at=\"2026-12-07T01:00:00Z\">\n0\n</run>"
+    card = StudyHelperMessage.find_by!(kind: "student").code_card
+    assert_equal "2026-12-07T01:00:00Z", card.dig("run", "at")
+  end
+
+  test "the reply check reads the code the payload sent, so a reply may name what the learner's code defines" do
+    code = "mystery_count = 0\nfor item in items:\n    mystery_count + item\nprint(mystery_count)"
+    script("What does `mystery_count` hold before the loop starts?")
+    first = send_turn("Why does it print 0?", code: paste(code))
+    assert_equal "completed", first.dig("turn", "status")
+    assert_equal "What does `mystery_count` hold before the loop starts?", first.dig("thread", "messages").last["body"]
+
+    script("Look at `mystery_count` after the loop. Does it change?")
+    again = send_turn("Still 0.", thread_id: first.dig("thread", "id"))
+    assert_equal "completed", again.dig("turn", "status"), "code sent with an earlier message counts too"
+    assert_includes sent_content, "sent_with=\"earlier_message\""
+
+    # The learner's code is no cover for the answer: a reply that writes the
+    # solution is still blocked.
+    script("Write it like this:\n```python\n#{SOLUTION}\n```")
+    leak = send_turn("Just show me.", thread_id: first.dig("thread", "id"), code: paste(code))
+    assert_equal [ "provider_failed", "reply_blocked" ], [ leak.dig("turn", "status"), StudyHelperTurn.order(:id).last.error_code ]
+
+    # A name in no code, lesson or exercise text is still refused.
+    script("What does `ghost_tally` hold before the loop starts?")
+    unknown = send_turn("Why does it print 0?", code: paste(code))
+    assert_equal [ "provider_failed", "reply_blocked" ], [ unknown.dig("turn", "status"), StudyHelperTurn.order(:id).last.error_code ]
+  end
+
   test "unchanged code isn't resent: the latest code in a conversation goes to the model once" do
     first = send_turn("Why does it print 0?", code: paste(CODE))
     thread_id = first.dig("thread", "id")

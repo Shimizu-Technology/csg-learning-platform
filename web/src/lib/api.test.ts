@@ -421,14 +421,14 @@ it('keeps a late read from restoring the departed school cache', async () => {
 describe('a response whose body stalls after its headers arrive', () => {
   // Headers arrive at once; the body never does, and its read fails only
   // when the request's own signal aborts, as fetch's body streams do.
-  function stalledBodyFetch(status = 200) {
+  function stalledBodyFetch(status = 200, headers: Record<string, string> = {}) {
     const stalled = (signal?: AbortSignal | null) => new Promise<never>((_resolve, reject) => {
       signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), { once: true })
     })
     return vi.fn((_url: string, options: RequestInit) => Promise.resolve({
       ok: status < 300,
       status,
-      headers: new Headers(),
+      headers: new Headers(headers),
       text: () => stalled(options.signal),
       json: () => stalled(options.signal),
     }))
@@ -473,6 +473,39 @@ describe('a response whose body stalls after its headers arrive', () => {
 
     await expect(request).resolves.toMatchObject({ data: null, errorKind: 'timeout' })
     expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('reads a maintenance 503 whose body never arrives as maintenance, so sign-in can fall back to the read-only session', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', stalledBodyFetch(503, { 'X-Maintenance-Mode': 'true' }))
+
+    const request = api.createSession()
+    await vi.advanceTimersByTimeAsync(12_001)
+
+    await expect(request).resolves.toMatchObject({ data: null, status: 503, errorCode: 'maintenance' })
+  })
+
+  it("is still canceled by the caller's signal while a maintenance 503 body is being read", async () => {
+    const fetchMock = stalledBodyFetch(503, { 'X-Maintenance-Mode': 'true' })
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+
+    const request = api.createSession({ signal: controller.signal })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    await Promise.resolve()
+    controller.abort()
+
+    await expect(request).resolves.toMatchObject({ data: null, error: 'Request canceled' })
+  })
+
+  it('times out when a plain 503 body never arrives', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', stalledBodyFetch(503))
+
+    const request = api.createSession()
+    await vi.advanceTimersByTimeAsync(12_001)
+
+    await expect(request).resolves.toMatchObject({ data: null, errorKind: 'timeout' })
   })
 
   it('times out when the body never arrives', async () => {

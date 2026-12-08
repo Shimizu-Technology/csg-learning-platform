@@ -67,6 +67,10 @@ module StudyHelper
   StudentCode::PATH_MAX = 100
   StudentCode::OUTPUT_MAX = 3_000
   StudentCode::RUN_AT_MAX = 40
+  # A run's time: an ISO 8601 date and time with its offset, such as
+  # JavaScript's toISOString writes. Kept as the UTC time it names, so
+  # nothing else the field carried reaches the card or the payload.
+  StudentCode::RUN_AT = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})\z/
   StudentCode::CONTROL = /[\u0000-\u001F\u007F]/
 
   # Reads the request's code field. Returns [code, nil] (code is nil when the
@@ -117,9 +121,20 @@ module StudyHelper
       return :invalid unless run.is_a?(Hash) && run.keys.sort == %w[at output status]
 
       at, status, output = run.values_at("at", "status", "output")
-      return :invalid unless (at.nil? || (at.is_a?(String) && at.length <= StudentCode::RUN_AT_MAX)) && StudentCode::RUN_STATUSES.include?(status) && output.is_a?(String)
+      at = read_run_at(at)
+      return :invalid unless at != :invalid && StudentCode::RUN_STATUSES.include?(status) && output.is_a?(String)
 
       { "at" => at, "status" => status, "output" => output }
+    end
+
+    # nil, the time in UTC (ISO 8601, whole seconds), or :invalid.
+    def read_run_at(at)
+      return nil if at.nil?
+      return :invalid unless at.is_a?(String) && at.length <= StudentCode::RUN_AT_MAX && at.match?(StudentCode::RUN_AT)
+
+      Time.iso8601(at).utc.iso8601
+    rescue ArgumentError
+      :invalid
     end
 
     def over_bounds?(files, run)
