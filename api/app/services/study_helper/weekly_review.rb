@@ -66,6 +66,13 @@ module StudyHelper
 
     # Adds conversations to the current week until SAMPLE_SIZE are open.
     # Returns how many were added.
+    #
+    # The picks are locked FOR KEY SHARE before the insert. A pick deleted
+    # since it was drawn (an operator purge, or a cohort or account deleted)
+    # isn't returned by that lock, so it is skipped and drawn again, once,
+    # rather than failing the thread key and rolling back the whole sample.
+    # A locked pick can't be deleted until the sample commits. The purge locks
+    # threads in id order too, so the two never deadlock.
     def sample!(reviewer:, now: Time.current)
       StudyHelperReviewMark.transaction do
         StudyHelperReviewMark.connection.execute(
@@ -76,11 +83,19 @@ module StudyHelper
         next 0 unless wanted.positive?
 
         week_of = weeks.index_by(&:school_id)
-        picks = window_threads(weeks, now: now).where.not(id: week_marks(weeks).select(:thread_id))
-          .reorder(Arel.sql("random()")).limit(wanted).pluck(:id, :school_id)
-        next 0 if picks.empty?
+        locked = []
+        2.times do
+          need = wanted - locked.size
+          break unless need.positive?
 
-        rows = picks.map do |thread_id, school_id|
+          picks = pick_threads(weeks, now, need, excluding: locked.map(&:first))
+          break if picks.empty?
+
+          locked += StudyHelperThread.where(id: picks).order(:id).lock("FOR KEY SHARE").pluck(:id, :school_id)
+        end
+        next 0 if locked.empty?
+
+        rows = locked.map do |thread_id, school_id|
           {
             school_id: school_id, thread_id: thread_id, reviewer_user_id: reviewer.id,
             sample_week: week_of.fetch(school_id).sample_week,
@@ -91,6 +106,13 @@ module StudyHelper
         end
         StudyHelperReviewMark.insert_all(rows, unique_by: :idx_study_helper_review_marks_thread_week, returning: [ :id ]).length
       end
+    end
+
+    # Up to count random thread ids in the windows, not yet in their school's
+    # review week, leaving out excluding.
+    def pick_threads(weeks, now, count, excluding: [])
+      window_threads(weeks, now: now).where.not(id: week_marks(weeks).select(:thread_id)).where.not(id: excluding)
+        .reorder(Arel.sql("random()")).limit(count).pluck(:id)
     end
 
     # Marks one sampled conversation. note: already cleaned, or nil. A save

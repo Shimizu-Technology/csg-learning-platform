@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { AlertTriangle, Check } from 'lucide-react'
+import { useUnsavedChangesGuard } from '../../../components/shared/UnsavedChangesGuard'
 import { Button } from '../../../components/ui/Button'
 import { SegmentButton, SegmentedControl } from '../../../components/ui/Choice'
 import { api } from '../../../lib/api'
@@ -17,6 +18,11 @@ export const VERDICT_LABELS: Record<ReviewVerdict, string> = { fine: 'Fine', pro
  * a verdict opens the note and Save below the choice, in place; nothing
  * scrolls the page. The status line under it keeps its height whether or not
  * it says anything, so "Saved" never moves the layout (UI-07).
+ *
+ * While a save is in flight the choice, the note and Cancel are disabled, so
+ * nothing typed then is overwritten by the saved mark; a refused save keeps
+ * the draft. An unsaved draft is registered with the app's leave guard, so
+ * following a link, going back or changing the list's filter asks first.
  */
 export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewMark; learnerName: string; onSaved: (mark: ReviewMark) => void }) {
   const [draft, setDraft] = useState<ReviewVerdict | null>(null)
@@ -27,8 +33,11 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewM
   const noteId = useId()
   const hintId = useId()
   const shown = draft ?? mark.verdict
+  const dirty = draft !== null && (draft !== mark.verdict || note.trim() !== (mark.note ?? ''))
+  const leave = useUnsavedChangesGuard({ dirty, pathnameOnly: false, onDiscard: () => { setDraft(null); setNote(mark.note ?? '') } })
 
   function choose(verdict: ReviewVerdict) {
+    if (saving) return
     if (draft === null) setNote(mark.note ?? '')
     setDraft(verdict)
     setStatus(null)
@@ -60,12 +69,13 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewM
 
   return (
     <div className="min-w-0" data-review-mark={mark.id}>
+      {leave.dialog}
       <SegmentedControl label={`Mark for ${learnerName}`}>
-        <SegmentButton selected={shown === 'fine'} onClick={() => choose('fine')}>
+        <SegmentButton selected={shown === 'fine'} onClick={() => choose('fine')} disabled={saving}>
           <Check className="h-4 w-4" aria-hidden="true" />
           Fine
         </SegmentButton>
-        <SegmentButton selected={shown === 'problem'} onClick={() => choose('problem')}>
+        <SegmentButton selected={shown === 'problem'} onClick={() => choose('problem')} disabled={saving}>
           <AlertTriangle className="h-4 w-4" aria-hidden="true" />
           Problem
         </SegmentButton>
@@ -83,6 +93,7 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewM
             onChange={(event) => setNote(event.target.value)}
             rows={3}
             maxLength={NOTE_LIMIT}
+            disabled={saving}
             aria-describedby={hintId}
             className="app-control w-full font-normal leading-6"
           />

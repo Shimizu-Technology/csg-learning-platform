@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { createMemoryRouter, MemoryRouter, RouterProvider, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { withLeaveGuard } from '../../../test/TestRouter'
 import { WeeklyReview } from './WeeklyReview'
 
 const mocks = vi.hoisted(() => ({ review: vi.fn(), sample: vi.fn(), problems: vi.fn(), mark: vi.fn() }))
@@ -145,4 +146,126 @@ it('anyone but the owner sees the review is unavailable', async () => {
   await render()
   expect(host.textContent).toContain('Weekly review unavailable')
   expect(button('Sample')).toBeUndefined()
+})
+
+/** A button in the open leave dialog; a closing copy is inert. */
+const dialogButton = (label: string) =>
+  [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === label && !item.closest('[inert]'))!
+
+const setNote = async (row: Element, value: string) => {
+  const note = row.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, value)
+    note.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('disables the choice, the note and Cancel while a save is in flight, and keeps the draft when it fails', async () => {
+  mocks.review.mockResolvedValue(review())
+  await render()
+  const row = host.querySelector('[data-review-mark="1"]')!
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Too direct')
+  let finish: (value: unknown) => void = () => {}
+  mocks.mark.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+  await act(async () => button('Save as problem', row)!.click())
+
+  const note = row.querySelector('textarea')!
+  expect(note.disabled).toBe(true)
+  expect(button('Fine', row)!.disabled).toBe(true)
+  expect(button('Problem', row)!.disabled).toBe(true)
+  expect(button('Cancel', row)!.disabled).toBe(true)
+  await act(async () => button('Fine', row)!.click())
+  expect(button('Problem', row)!.getAttribute('aria-pressed'), 'a tap during the save changes nothing').toBe('true')
+
+  await act(async () => finish({ data: null, error: 'Server error', status: 500 }))
+  expect(row.querySelector('textarea')!.disabled).toBe(false)
+  expect(row.querySelector('textarea')!.value).toBe('Too direct')
+  expect(button('Problem', row)!.getAttribute('aria-pressed')).toBe('true')
+  expect(row.querySelector('[role="status"]')!.textContent).toBe('Server error')
+})
+
+const problemsPage = (marks: ReturnType<typeof mark>[], page = 1, total = marks.length) => ({ data: { marks, page, per_page: 25, total_count: total }, error: null, status: 200 })
+
+it('reads the backlog again after a save: a mark changed to Fine leaves it, a note-only edit stays', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValue(problemsPage([mark(3, 'problem', 'Too direct'), mark(4, 'problem', 'Gave it away')]))
+  await render('/hint-helper/review?view=problems')
+  let row = host.querySelector('[data-review-mark="4"]')!
+
+  // A note-only edit: the server still lists it.
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Gave the fix away')
+  mocks.mark.mockResolvedValue({ data: { mark: mark(4, 'problem', 'Gave the fix away') }, error: null, status: 200 })
+  mocks.problems.mockResolvedValue(problemsPage([mark(3, 'problem', 'Too direct'), mark(4, 'problem', 'Gave the fix away')]))
+  await act(async () => button('Save as problem', row)!.click())
+  expect(mocks.problems).toHaveBeenLastCalledWith(1)
+  expect(host.querySelector('[data-review-mark="4"]')!.textContent).toContain('Gave the fix away')
+
+  // Changed to Fine: it leaves the backlog.
+  row = host.querySelector('[data-review-mark="3"]')!
+  await act(async () => button('Fine', row)!.click())
+  mocks.mark.mockResolvedValue({ data: { mark: mark(3, 'fine', 'Too direct') }, error: null, status: 200 })
+  mocks.problems.mockResolvedValue(problemsPage([mark(4, 'problem', 'Gave the fix away')]))
+  await act(async () => button('Save as fine', row)!.click())
+  expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
+  expect(host.querySelector('[data-review-mark="4"]')).toBeTruthy()
+})
+
+it('shows the page before when a save empties the last page of the backlog', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(30, 'problem', 'Last one')], 2, 26))
+  await render('/hint-helper/review?view=problems&page=2')
+  const row = host.querySelector('[data-review-mark="30"]')!
+  await act(async () => button('Fine', row)!.click())
+  mocks.mark.mockResolvedValue({ data: { mark: mark(30, 'fine', 'Last one') }, error: null, status: 200 })
+  mocks.problems.mockResolvedValueOnce(problemsPage([], 2, 25)).mockResolvedValue(problemsPage([mark(3, 'problem', 'Too direct')], 1, 25))
+  await act(async () => button('Save as fine', row)!.click())
+  expect(seen.location).toBe('/hint-helper/review?view=problems')
+  expect(mocks.problems).toHaveBeenLastCalledWith(1)
+  expect(host.querySelector('[data-review-mark="3"]')).toBeTruthy()
+})
+
+it('asks before a plain click on a conversation drops an unsaved note, and a modified click opens a new tab', async () => {
+  mocks.review.mockResolvedValue(review())
+  const router = createMemoryRouter(withLeaveGuard([
+    { path: '/hint-helper/review', element: <WeeklyReview /> },
+    { path: '/hint-helper/review/:markId', element: <p>Conversation page</p> },
+  ]), { initialEntries: ['/hint-helper/review'] })
+  await act(async () => root.render(<RouterProvider router={router} />))
+  const row = host.querySelector('[data-review-mark="1"]')!
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Half-written thought')
+  const link = host.querySelector<HTMLAnchorElement>('a[href="/hint-helper/review/1"]')!
+
+  const modified = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })
+  await act(async () => link.dispatchEvent(modified))
+  expect(modified.defaultPrevented, '⌘-click is left to the browser (a new tab)').toBe(false)
+  expect(router.state.location.pathname).toBe('/hint-helper/review')
+  expect(document.body.textContent).not.toContain('Leave without saving?')
+
+  await act(async () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
+  expect(router.state.location.pathname).toBe('/hint-helper/review')
+  expect(document.body.textContent).toContain('Leave without saving?')
+  await act(async () => dialogButton('Keep editing').click())
+  expect(router.state.location.pathname).toBe('/hint-helper/review')
+  expect(row.querySelector('textarea')!.value).toBe('Half-written thought')
+
+  await act(async () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })))
+  await act(async () => dialogButton('Discard changes and leave').click())
+  expect(router.state.location.pathname).toBe('/hint-helper/review/1')
+  expect(host.textContent).toContain('Conversation page')
+})
+
+it('asks before the filter switch drops an unsaved note', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValue(problemsPage([]))
+  const router = createMemoryRouter(withLeaveGuard([{ path: '/hint-helper/review', element: <WeeklyReview /> }]), { initialEntries: ['/hint-helper/review'] })
+  await act(async () => root.render(<RouterProvider router={router} />))
+  const row = host.querySelector('[data-review-mark="1"]')!
+  await act(async () => button('Fine', row)!.click())
+  await act(async () => button('Problems')!.click())
+  expect(document.body.textContent).toContain('Leave without saving?')
+  expect(router.state.location.search).toBe('')
+  await act(async () => dialogButton('Keep editing').click())
 })

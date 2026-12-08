@@ -87,11 +87,21 @@ export function WeeklyReview() {
   }
 
   // A saved mark replaces its row in both lists and refreshes the counts.
+  // On Problems the backlog is read again, so a mark changed to Fine leaves
+  // it (a note-only edit keeps its row); when that empties the last page,
+  // the page before it is shown.
   function saved(mark: ReviewMark) {
     setReview((current) => current && { ...current, sample: current.sample.map((row) => (row.id === mark.id ? mark : row)) })
     setProblems((current) => current && { ...current, marks: current.marks.map((row) => (row.id === mark.id ? mark : row)) })
     void api.getStudyHelperReview().then((result) => {
       if (result.data) setReview((current) => current && { ...current, weeks: result.data!.review.weeks })
+    })
+    if (view !== 'problems') return
+    void api.getStudyHelperReviewProblems(page).then((result) => {
+      if (!result.data) return
+      const lastPage = Math.max(1, Math.ceil(result.data.total_count / result.data.per_page))
+      if (result.data.marks.length === 0 && page > lastPage) choose({ page: lastPage })
+      else setProblems(result.data)
     })
   }
 

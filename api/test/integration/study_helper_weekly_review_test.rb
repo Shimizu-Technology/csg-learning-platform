@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 # The platform owner's weekly review of hint helper conversations (spec story
 # 53, "Weekly review"; #692).
@@ -165,6 +166,31 @@ class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
     end
     assert draws.all? { |draw| draw.size == 10 }
     assert_operator draws.uniq.size, :>, 1, "four draws of ten from thirty were all the same"
+  end
+
+  test "a pick deleted before the insert is skipped and drawn again, and the sample still commits" do
+    threads = 12.times.map { |index| thread!(@school, @learner, at: NOW - index.hours) }
+    doomed = threads.first
+    original = StudyHelper::WeeklyReview.method(:pick_threads)
+    calls = []
+    # The first draw returns a thread that is gone by the time the picks are
+    # locked, as if an operator purge deleted it in between.
+    picker = lambda do |weeks, now, count, excluding: []|
+      calls << count
+      next original.call(weeks, now, count, excluding: excluding) unless calls.one?
+
+      picked = [ doomed.id, *original.call(weeks, now, count, excluding: [ doomed.id ]) ].first(count)
+      StudyHelperThread.where(id: doomed.id).delete_all
+      picked
+    end
+
+    added = StudyHelper::WeeklyReview.stub(:pick_threads, picker) { StudyHelper::WeeklyReview.sample!(reviewer: @owner, now: NOW) }
+    assert_equal 10, added
+    picked = StudyHelperReviewMark.pluck(:thread_id)
+    assert_equal 10, picked.uniq.size
+    refute_includes picked, doomed.id
+    assert_empty picked - threads.map(&:id)
+    assert_equal [ 10, 1 ], calls, "the missing pick is drawn again, once"
   end
 
   test "sampling twice in a row still adds no more than ten" do

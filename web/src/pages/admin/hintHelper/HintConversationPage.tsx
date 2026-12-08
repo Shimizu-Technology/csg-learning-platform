@@ -55,19 +55,28 @@ export function AlertHintConversation() {
   )
 }
 
-/** The platform owner: a conversation sampled into the weekly review, at any school, with its mark. */
+/**
+ * The platform owner: a conversation sampled into the weekly review, at any
+ * school, with its mark. The whole page is keyed by the mark, so going from
+ * one sampled conversation to another starts fresh: a late answer for the
+ * one left behind lands on an unmounted page, and an answer for any other
+ * mark is ignored, so the editor always belongs to the conversation shown.
+ */
 export function ReviewHintConversation() {
   const markId = Number(useParams<{ markId: string }>().markId)
+  return <ReviewConversation key={markId} markId={markId} />
+}
+
+function ReviewConversation({ markId }: { markId: number }) {
   const back = useBackLink({ returnTo: HINT_REVIEW_PATH, returnLabel: 'Weekly review' })
   const [mark, setMark] = useState<ReviewMark | null>(null)
   return (
     <HintConversation
-      key={markId}
       back={back}
       alert
       source={{
         load: () => api.getStudyHelperReviewConversation(markId).then((result) => {
-          if (result.data) setMark(result.data.mark)
+          if (result.data && result.data.mark.id === markId) setMark(result.data.mark)
           return result
         }),
         transcript: () => api.getStudyHelperReviewTranscript(markId),
