@@ -108,6 +108,13 @@ it('gives both fields phone scroll room for Send and the tab bar, inside the for
   expect(form.querySelector('button[type="submit"]')!.textContent).toBe('Send')
 })
 
+it('focuses the new code box inside the tap, with no timer, so mobile Safari opens the keyboard', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  vi.useFakeTimers()
+  act(() => [...host.querySelectorAll('button')].find((node) => node.textContent === 'Add code or an error')!.click())
+  expect(document.activeElement).toBe(host.querySelector('#hint-helper-code-7'))
+})
+
 it('says so when accepting the notice fails, and clears it on the next try', async () => {
   await renderPanel({})
   mocks.accept.mockResolvedValueOnce({ data: null, error: 'Network error', status: 0 })

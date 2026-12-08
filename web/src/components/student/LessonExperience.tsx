@@ -9,6 +9,7 @@ import { api } from '../../lib/api'
 import { learnerPaths } from '../../lib/routes'
 import { useKeyboardAwareViewport } from '../../lib/visualViewport'
 import { useMediaQuery } from '../../lib/useMediaQuery'
+import { useHelperEngagement } from '../../lib/useHelperEngagement'
 import type { HelpRequest, LessonDetail } from '../../types/api'
 import { LessonRecordings } from './LessonRecordings'
 import { ContextualHelp } from './ContextualHelp'
@@ -60,6 +61,11 @@ export function LessonExperience({
     return () => { ownership.current += 1 }
   }, [lesson.id, lesson.cohort_id])
   const [outlineOpen, setOutlineOpen] = useState(false)
+  // On a phone the sticky lesson bar steps aside while the learner writes to
+  // the hint helper. It is only see-through and untouchable, never hidden, so
+  // its controls stay in the tab order and the accessibility tree.
+  const articleRef = useRef<HTMLElement>(null)
+  const helperEngaged = useHelperEngagement(articleRef)
   const isWideDesktop = useMediaQuery('(min-width: 1280px)')
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
@@ -278,7 +284,7 @@ export function LessonExperience({
   )
   return (
     <div className={showDesktopSidebar ? 'mx-auto flex w-full max-w-6xl items-start gap-8' : undefined}>
-    <article data-testid="lesson-experience" className="app-page mx-auto w-full max-w-3xl min-w-0 pb-4 lg:pb-8">
+    <article ref={articleRef} data-testid="lesson-experience" data-helper-engaged={helperEngaged || undefined} className="app-page mx-auto w-full max-w-3xl min-w-0 pb-4 lg:pb-8">
       {readProgress > 0 && (
         <div
           aria-hidden="true"
@@ -354,6 +360,7 @@ export function LessonExperience({
       {children}
       <nav
         aria-label="Lesson navigation"
+        style={helperEngaged ? { opacity: 0, pointerEvents: 'none' } : undefined}
         className="lesson-action-bar hide-with-keyboard sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] z-10 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface-overlay/95 px-2.5 py-2 shadow-overlay backdrop-blur-sm lg:static lg:mt-6 lg:gap-3 lg:rounded-none lg:border-x-0 lg:border-b-0 lg:bg-transparent lg:px-0 lg:py-3 lg:shadow-none lg:backdrop-blur-none"
       >
         {saveError && (

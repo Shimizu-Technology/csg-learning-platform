@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { AlertCircle, ChevronDown, Code2, History, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
 import { formatShortDateTime } from '../../lib/format'
@@ -470,9 +471,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
   }
 
+  // Focus the new code box inside the tap itself: mobile Safari ignores a
+  // focus() that runs after the gesture, which would leave no keyboard open.
   const openPaste = () => {
-    setPasteOpen(true)
-    window.setTimeout(() => pasteRef.current?.focus(), 0)
+    flushSync(() => setPasteOpen(true))
+    pasteRef.current?.focus()
   }
 
   const removePaste = () => {
@@ -670,8 +673,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
 // Scroll room around a focused field. On a phone the margin below covers the
 // count line, Send and the bottom tab bar (68px plus the safe area), and the
 // margin above clears the sticky app header. The lesson's sticky "Next" bar
-// steps aside while this form has focus (see `.lesson-action-bar` in index.css).
-// Desktop keeps its original margin.
+// steps aside while the learner writes here (`data-study-helper-form`, see
+// lib/useHelperEngagement). Desktop keeps its original margin.
 const FIELD_SCROLL_MARGIN = 'scroll-mb-24 max-lg:scroll-mt-16 max-lg:scroll-mb-[calc(10rem+env(safe-area-inset-bottom,0px))]'
 
 function PanelFrame({ headingId, children }: { headingId: string; children: ReactNode }) {
