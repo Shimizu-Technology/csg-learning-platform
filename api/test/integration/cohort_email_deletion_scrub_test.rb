@@ -335,8 +335,8 @@ class CohortEmailDeletionScrubTest < ActionDispatch::IntegrationTest
 
     # The last step (L12) raises after the attribution, trigger and delivery writes have run.
     build = CohortEmails::DeletionHandler.method(:new)
-    failing = lambda do |*args|
-      build.call(*args).tap { |handler| handler.define_singleton_method(:close_attention) { |*| raise "Synthetic scrub failure" } }
+    failing = lambda do |*args, **kwargs|
+      build.call(*args, **kwargs).tap { |handler| handler.define_singleton_method(:attention) { |*| raise "Synthetic scrub failure" } }
     end
     statements = capture_sql do
       CohortEmails::DeletionHandler.stub(:new, failing) do
