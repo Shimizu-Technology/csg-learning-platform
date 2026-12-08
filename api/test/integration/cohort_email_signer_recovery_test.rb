@@ -360,6 +360,175 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a non-approver admin's confirmed manual send returns to review when they lose authority before fan-out" do
+    losses = {
+      demotion: ->(fixture) { SchoolDirectory.new(admin_context(fixture, fixture.backup)).update(fixture.admin.id, role: "instructor") },
+      revocation: ->(fixture) { SchoolDirectory.new(admin_context(fixture, fixture.backup)).revoke(fixture.admin.id) },
+      deletion: ->(fixture) { complete(processing_request(fixture.admin), operator: fixture.backup) }
+    }
+    losses.each do |name, loss|
+      fixture = school("Manual#{@schools.size}")
+      add_manual(fixture)
+      learners = [ learner(fixture, "first"), learner(fixture, "second") ]
+      approve(fixture, actor: fixture.backup)
+      confirm_manual(fixture, fixture.admin)
+      occurrence = CohortEmailOccurrence.find_by!(cohort: fixture.cohort, source_kind: "manual")
+      assert_equal [ "active", fixture.admin.id ], occurrence.values_at(:state, :created_by_id), name
+      assert_empty CohortEmailRecipientDelivery.where(occurrence_id: occurrence.id), "#{name}: before fan-out"
+
+      loss.call(fixture)
+
+      assert_equal "review_required", occurrence.reload.state, name
+      assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:cohort",
+        reason_code: "signer_needs_reassignment"), "#{name}: the cohort alert opens"
+      review = timeline(fixture, fixture.backup)
+      assert_equal [ true, true ], review.values_at("needs_reapproval", "can_approve"), name
+      assert_includes review.fetch("changes").pluck("key"), "blockers", "#{name}: the timeline lists the held send"
+      plan(fixture)
+      assert_empty CohortEmailRecipientDelivery.where(occurrence_id: occurrence.id), "#{name}: nothing fans out while held"
+
+      approve(fixture, actor: fixture.backup)
+      assert_equal "active", occurrence.reload.state, name
+      assert_empty CohortEmailAttentionItem.open.where(cohort: fixture.cohort, reason_code: "signer_needs_reassignment"), name
+      sent = []
+      [ NOW, NOW + 1.hour, NOW + 2.hours ].each do |instant|
+        plan(fixture)
+        dispatch(fixture, sent, at: instant)
+      end
+      manual = sent.select { |mail| mail.fetch("subject") == "Blockers notice" }
+      assert_equal learners.map(&:email).sort, manual.pluck("to").sort, "#{name}: each recipient gets exactly one send"
+    end
+  end
+
+  test "an admin whose deletion completed cannot approve or confirm while their membership stays active" do
+    fixture = school("North")
+    add_manual(fixture)
+    approve(fixture, actor: fixture.backup)
+    complete(processing_request(fixture.admin), operator: fixture.backup)
+    assert SchoolMembership.find_by!(school: fixture.school, user: fixture.admin).active?
+    widen_window(fixture)
+
+    assert_raises(SchoolContext::Denied) { approve(fixture) }
+    assert_raises(SchoolContext::Denied) { confirm_manual(fixture, fixture.admin) }
+    assert_empty CohortEmailScheduleRevision.where(approved_by_id: fixture.admin.id)
+    assert_empty CohortEmailOccurrence.where(created_by_id: fixture.admin.id)
+    approve(fixture, actor: fixture.backup)
+    assert_equal fixture.backup.id, CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort).approved_by_id
+  end
+
+  def test_deleted_admin_approval_and_confirmation_race_completion_in_both_orders
+    actions = {
+      approve: ->(fixture) { approve(fixture) },
+      confirm: ->(fixture) { confirm_manual(fixture, fixture.admin) }
+    }
+    actions.each do |name, action|
+      %i[completion_first actor_first].each do |order|
+        label = "#{name} #{order}"
+        fixture = school("Race#{@schools.size}")
+        add_manual(fixture)
+        approve(fixture, actor: fixture.backup)
+        widen_window(fixture) if name == :approve
+        request = processing_request(fixture.admin)
+        before = CohortEmailScheduleRevision.where(cohort: fixture.cohort).ids
+
+        if order == :completion_first
+          worker = nil
+          race_transaction do
+            complete(request, operator: fixture.backup)
+            worker = in_thread do
+              race_transaction { action.call(fixture) }
+              :done
+            rescue SchoolContext::Denied
+              :denied
+            end
+            wait_until_blocked_or_done(worker)
+            assert worker.alive?, "#{label}: the action waits for completion"
+          end
+          assert_equal :denied, Timeout.timeout(20) { worker.value }, label
+          assert_equal before, CohortEmailScheduleRevision.where(cohort: fixture.cohort).ids, label
+          assert_empty CohortEmailOccurrence.where(cohort: fixture.cohort, source_kind: "manual"), label
+        else
+          locked, release = Queue.new, Queue.new
+          worker = in_thread do
+            race_transaction do
+              action.call(fixture)
+              locked << true
+              release.pop
+            end
+            :done
+          end
+          Timeout.timeout(20) { locked.pop }
+          writer = in_thread { race_transaction { complete(request, operator: fixture.backup) } }
+          wait_until_blocked_or_done(writer)
+          assert writer.alive?, "#{label}: completion waits for the action"
+          release << true
+          assert_equal :done, Timeout.timeout(20) { worker.value }, label
+          Timeout.timeout(20) { writer.value }
+          # Completion withdrew what the action committed and held it for review.
+          if name == :approve
+            assert_empty CohortEmailScheduleRevision.active.where(cohort: fixture.cohort), label
+          else
+            assert_equal "review_required", CohortEmailOccurrence.find_by!(cohort: fixture.cohort, source_kind: "manual").state, label
+          end
+          assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:cohort"), label
+        end
+        assert DataDeletionRequest.find(request.id).status_completed?, label
+        assert_empty CohortEmailScheduleRevision.where(approved_by_id: fixture.admin.id), "#{label}: no revision names the deleted admin"
+        assert_empty CohortEmailOccurrence.where(created_by_id: fixture.admin.id), "#{label}: no occurrence names the deleted admin"
+      end
+    end
+  end
+
+  test "an approval left by an admin whose deletion completed is withdrawn when they lose a membership" do
+    fixture = school("North")
+    approve(fixture, actor: fixture.backup)
+    complete(processing_request(fixture.admin), operator: fixture.backup)
+    # An approval that predates the completed-deletion check.
+    revision = CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort)
+    revision.update_columns(approved_by_id: fixture.admin.id)
+    row = delivery(occurrence(fixture), learner(fixture, "learner"))
+
+    ApplicationRecord.transaction do
+      CohortEmails::DeletionHandler.revoke_authority!(fixture.admin.id, school_id: fixture.school.id)
+    end
+
+    assert revision.reload.superseded_at, "A completed deletion is never approval authority"
+    assert_equal [ "review_required", "signer_needs_reassignment" ], row.reload.values_at(:state, :reason_code)
+  end
+
+  test "losing authority leaves an unstarted delivery past its cutoff for expiry" do
+    fixture = school("North")
+    approve(fixture)
+    occurrence = occurrence(fixture)
+    lapsed = delivery(occurrence, learner(fixture, "lapsed"), resolved_cutoff_at: Time.current - 1.hour)
+    queued = delivery(occurrence, learner(fixture, "queued"))
+
+    SchoolDirectory.new(admin_context(fixture)).revoke(fixture.signer.id)
+
+    assert_equal [ "review_required", "signer_needs_reassignment" ], queued.reload.values_at(:state, :reason_code)
+    assert_equal [ "planned", nil ], lapsed.reload.values_at(:state, :reason_code)
+    refute CohortEmailAttentionItem.open.exists?(recipient_delivery_id: lapsed.id), "No unactionable reassignment item"
+    assert CohortEmails::Settlement.new.expire(lapsed)
+    assert_equal [ "expired", "cutoff_expired" ], lapsed.reload.values_at(:state, :reason_code)
+  end
+
+  test "a demoted approver's own unsent mail is held with everyone else's" do
+    fixture = school("North")
+    approve(fixture)
+    occurrence = occurrence(fixture)
+    own = delivery(occurrence, fixture.admin)
+    other = delivery(occurrence, learner(fixture, "learner"))
+
+    SchoolDirectory.new(admin_context(fixture, fixture.backup)).update(fixture.admin.id, role: "instructor")
+
+    [ own, other ].each do |row|
+      assert_equal [ "review_required", "signer_needs_reassignment" ], row.reload.values_at(:state, :reason_code)
+      assert CohortEmailAttentionItem.open.exists?(dedupe_key: "signer_needs_reassignment:delivery:#{row.id}")
+    end
+    approve(fixture, actor: fixture.backup)
+    assert_equal [ [ "planned", nil ] ] * 2, [ own, other ].map { |row| row.reload.values_at(:state, :reason_code) }
+  end
+
   private
 
   def school(name, signer: nil, signer_role: :admin)
@@ -420,6 +589,39 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     CohortEmails::ScheduleApprover.new(fixture.cohort.id, actor:, context:)
       .approve!(fingerprint: timeline.fingerprint, activation_version: setting.cohort_email_activation_version, acknowledge: true)
   end
+
+  # A manual entry the School signs, after the dated welcome entry.
+  def add_manual(fixture)
+    template = CohortEmailTemplateVersion.create!(school: fixture.school, template_key: "blockers", version: 1, name: "Blockers",
+      subject: "Blockers notice", body: "Hello {first_name}.", rules: { "trigger" => { "kind" => "manual" },
+        "signer_role_key" => "school", "recipient_local_send_window" => false })
+    configuration = CohortEmailConfiguration.find_by!(cohort: fixture.cohort)
+    overrides = configuration.sequence_overrides.deep_dup
+    overrides.fetch("entries") << { "key" => "blockers", "template_key" => "blockers", "template_version_id" => template.id,
+      "variant_overrides" => {} }
+    configuration.update!(sequence_overrides: overrides)
+  end
+
+  def confirm_manual(fixture, actor)
+    revision = CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort).revision
+    CohortEmails::ManualOccasion.new(fixture.cohort.id, actor:, context: admin_context(fixture, actor), clock: -> { NOW })
+      .confirm!(entry_key: "blockers", client_request_id: SecureRandom.hex(16), revision:,
+        activation_version: SchoolSetting.find_by!(school_id: fixture.school.id).cohort_email_activation_version)
+  end
+
+  # A material change, so the schedule can be approved again.
+  def widen_window(fixture)
+    CohortEmailConfiguration.find_by!(cohort: fixture.cohort)
+      .update!(send_window_override: { "weekdays" => WINDOW.fetch("weekdays"), "start_minute" => 540, "end_minute" => 660 })
+  end
+
+  def timeline(fixture, user)
+    as(user, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_timeline", headers: }
+    assert_response :ok
+    response.parsed_body
+  end
+
+  def plan(fixture) = CohortEmails::Planner.new(clock: -> { NOW }).call(school_id: fixture.school.id)
 
   def remap(fixture, user)
     revision = as(fixture.admin, fixture) do |headers|
@@ -483,8 +685,8 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       retention_note: "Synthetic deletion completed")
   end
 
-  def dispatch(fixture, sent, transport: accepting_transport(sent))
-    CohortEmails::Dispatcher.new(transport:, clock: -> { NOW }, monotonic: -> { @elapsed },
+  def dispatch(fixture, sent, transport: accepting_transport(sent), at: NOW)
+    CohortEmails::Dispatcher.new(transport:, clock: -> { at }, monotonic: -> { @elapsed },
       sleeper: ->(seconds) { @elapsed += seconds }).call(school_id: fixture.school.id)
   end
 

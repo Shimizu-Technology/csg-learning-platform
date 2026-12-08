@@ -153,9 +153,11 @@ module CohortEmails
       relation
     end
 
-    # Approval and manual confirmation need a current, active school admin.
+    # Approval and manual confirmation need a current, active school admin
+    # whose account deletion has not completed.
     def approver?(school_id)
-      !@completed && SchoolMembership.active.admin.where(school_id:, user_id: @user_id).joins(:user).merge(User.not_archived).exists?
+      !@completed && SchoolMembership.active.admin.where(school_id:, user_id: @user_id).joins(:user).merge(User.not_archived).exists? &&
+        !DataDeletionRequest.status_completed.exists?(user_id: @user_id)
     end
 
     def lock_cohorts(ids)
@@ -186,12 +188,15 @@ module CohortEmails
 
     # Approvals the person gave where they can no longer approve are
     # withdrawn. An approval still in force holds the entries they signed for
-    # review, and revocation or completion removes them from stored copy.
+    # review, and the manual entries of open sends they confirmed, and
+    # revocation or completion removes them from stored copy.
     def revisions
       withdrawn = scoped(CohortEmailScheduleRevision.active.where(approved_by_id: @user_id, school_id: @withdrawn_school_ids))
       named = scoped(CohortEmailScheduleRevision.where(cohort_id: @lost_cohort_ids))
         .where("schedule_snapshot -> 'entries' @> CAST(? AS jsonb)", patterns[:entries])
+      @manual_holds = confirmed_manual_entries
       rows = withdrawn.or(named)
+      rows = rows.or(CohortEmailScheduleRevision.active.where(id: @manual_holds.keys)) if @manual_holds.any?
       rows = rows.or(CohortEmailScheduleRevision.where(approved_by_id: @user_id)) if @completed
       @revisions = rows.order(:id).lock(LOCK).to_a
       ids = @revisions.map(&:id)
@@ -200,11 +205,27 @@ module CohortEmails
       @revisions.each do |revision|
         changes = {}
         changes[:superseded_at] = @now if @withdrawn_ids.include?(revision.id)
-        hold = revision.superseded_at.nil? && @named_revision_ids.include?(revision.id) && !@withdrawn_ids.include?(revision.id)
-        changes[:schedule_snapshot] = revise_entries(revision.schedule_snapshot, hold:)
+        live = revision.superseded_at.nil? && !@withdrawn_ids.include?(revision.id)
+        hold = live && @named_revision_ids.include?(revision.id)
+        manual_keys = live ? @manual_holds.fetch(revision.id, []) : []
+        changes[:schedule_snapshot] = revise_entries(revision.schedule_snapshot, hold:, manual_keys:)
         changes[:approved_by_id] = nil if @completed && revision.approved_by_id == @user_id
         save_columns(revision, changes)
       end
+    end
+
+    # Manual entries, by revision, of open sends the person confirmed where
+    # they can no longer confirm. The cohort lock keeps this set stable; the
+    # occurrences themselves are locked after the revisions.
+    def confirmed_manual_entries
+      return {} if @withdrawn_school_ids.empty?
+
+      scoped(CohortEmailOccurrence.where(source_kind: "manual", created_by_id: @user_id, school_id: @withdrawn_school_ids,
+        state: OPEN_OCCURRENCES)).where.not(schedule_revision_id: nil).where.not(sequence_entry_key: nil)
+        .where("expires_at IS NULL OR expires_at > ?", @now)
+        .where("COALESCE(message_snapshot ->> 'resolved_separately', 'false') <> 'true'")
+        .distinct.pluck(:schedule_revision_id, :sequence_entry_key)
+        .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
     end
 
     # Open mail signed by the person where they lost signing authority, or
@@ -237,11 +258,15 @@ module CohortEmails
       record.update_columns(changes.merge(updated_at: @now)) if changes.any?
     end
 
-    def revise_entries(snapshot, hold:)
-      return snapshot unless (hold || @scrub) && snapshot.is_a?(Hash) && snapshot["entries"].is_a?(Array)
+    def revise_entries(snapshot, hold:, manual_keys: [])
+      return snapshot unless (hold || @scrub || manual_keys.any?) && snapshot.is_a?(Hash) && snapshot["entries"].is_a?(Array)
 
       snapshot.merge("entries" => snapshot["entries"].map do |entry|
-        next entry unless entry.is_a?(Hash) && Array(entry["signer_inputs"]).any? { |input| person?(input) }
+        next entry unless entry.is_a?(Hash)
+
+        # A send they confirmed returns to review even when someone else signs it.
+        entry = entry.merge("review_required" => true) if manual_keys.include?(entry["sequence_entry_key"])
+        next entry unless Array(entry["signer_inputs"]).any? { |input| person?(input) }
 
         entry = entry.merge("review_required" => true) if hold
         @scrub ? scrub_snapshot(entry) : entry
@@ -274,7 +299,10 @@ module CohortEmails
       # The person's own rows are scrubbed on completion, or skipped by dispatch.
       if @reviewed.any?
         relied = CohortEmailRecipientDelivery.where(occurrence_id: @reviewed.keys, scrubbed: false, state: UNSENT)
-          .where.not(recipient_user_id: @user_id)
+        # After completion or revocation the person is no longer a recipient. A
+        # demoted or unassigned person may still be one, and their own unsent
+        # mail relied on the lost authority like anyone else's.
+        relied = relied.where.not(recipient_user_id: @user_id) if @completed || @scrub
       end
       return [] unless @completed || relied
 
@@ -327,6 +355,9 @@ module CohortEmails
         elsif ScheduleReconciler.attempted?(delivery)
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", reason_code: REVIEW, settled_at: @now)
           @issues << [ delivery, "required_mail_failed" ] if required
+        elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
+          # Unstarted and past its cutoff: Settlement#expire closes it, as on a lifecycle review.
+          next
         else
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: REVIEW, settled_at: nil)
           @issues << [ delivery, REVIEW ]
