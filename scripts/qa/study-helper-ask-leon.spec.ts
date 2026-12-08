@@ -13,11 +13,19 @@ const session = process.env.DEV_LIFECYCLE_SESSION
 if (!session) throw new Error('DEV_LIFECYCLE_SESSION is required')
 const fixtureFile = new URL('../../.qa-local/study-helper-ask-leon.json', import.meta.url)
 if (!existsSync(fixtureFile)) throw new Error('Run study-helper-ask-leon-fixtures.rb first')
-const fixture = JSON.parse(readFileSync(fixtureFile, 'utf8')) as { lesson_id: number; cohort_id: number; block_id: number; block_body: string; help_request_id: number; handoff_thread_id: number }
+const fixture = JSON.parse(readFileSync(fixtureFile, 'utf8')) as { lesson_id: number; cohort_id: number; block_id: number; block_solution: string; help_request_id: number; handoff_thread_id: number }
 const harness = JSON.parse(readFileSync(new URL('../../.qa-local/state.json', import.meta.url), 'utf8')) as { api_port: number }
 const evidence = new URL('../../.qa-local/study-helper-ask-leon/', import.meta.url)
 mkdirSync(evidence, { recursive: true })
 const owners = new Map<object, string>()
+// The lesson page's code editor loads from a CDN, which these checks block
+// (only loopback requests go through), so its load can fail with an Event in
+// WebKit. That error is the blocked CDN's, not this page's.
+const pageErrors = (page: Page) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => { if (!/cdn\.jsdelivr\.net\/npm\/monaco-editor/.test(error.stack ?? '')) errors.push(error.message) })
+  return errors
+}
 const lessonPath = (user: number) => `/lessons/${fixture.lesson_id}?cohort_id=${fixture.cohort_id}&qa_user=${user}`
 
 test.setTimeout(120_000)
@@ -74,8 +82,7 @@ async function openPanel(page: Page, user: number) {
 }
 
 test('a learner partway up the ladder: Ask Leon is there, quiet; the form opens in place and Sent keeps its place', async ({ page }, info) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+  const errors = pageErrors(page)
   const section = await openPanel(page, 3)
   await expect(section).toHaveAttribute('data-study-helper-ask-leon', 'normal')
   await expect(section).toContainText('Still stuck? QA can help with this exercise.')
@@ -96,6 +103,8 @@ test('a learner partway up the ladder: Ask Leon is there, quiet; the form opens 
 
   await box.fill("I'm still stuck on Reflect after the hints. My total stays 0.")
   const send = section.getByRole('button', { name: 'Send' })
+  // Clicking scrolls a control into view first; measure from there.
+  await send.scrollIntoViewIfNeeded()
   const row = { send: await bounds(send), scroll: await page.evaluate(() => window.scrollY), box: await bounds(box) }
   await send.click()
   const sent = section.locator('[data-study-helper-ask-leon-sent]')
@@ -123,36 +132,35 @@ test('a learner at the hand-off step: Ask Leon is prominent', async ({ page }, i
   await measure(page, 'learner-prominent-form', info.project.name, '[data-study-helper-ask-leon]')
 })
 
-// The admin (persona 1) edits the exercise, so its block check no longer
-// matches and the helper closes for it, or puts the body back.
-async function editBlock(page: Page, body: string) {
+// The admin (persona 1) edits the exercise's solution, so its block check no
+// longer matches and the helper closes for it, or puts the solution back.
+async function editSolution(page: Page, solution: string) {
   const response = await page.request.patch(`http://127.0.0.1:${harness.api_port}/api/v1/content_blocks/${fixture.block_id}`, {
-    headers: { Authorization: 'Bearer test_token_1', 'X-School-Slug': 'csg' }, data: { content_block: { body } },
+    headers: { Authorization: 'Bearer test_token_1', 'X-School-Slug': 'csg' }, data: { solution },
   })
   expect(response.status(), await response.text()).toBe(200)
 }
 
 test('when the helper closes mid-session, the closed card keeps Ask Leon, prominent', async ({ page }, info) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  await openPanel(page, 3)
+  const errors = pageErrors(page)
+  await openPanel(page, 4)
   try {
-    await editBlock(page, `${fixture.block_body}\n\nEdited while the learner works.`)
+    await editSolution(page, `${fixture.block_solution}\n# Edited while the learner works.`)
     const hint = page.getByRole('textbox', { name: 'Ask for a hint' })
     await hint.fill('Why is my total 0?')
     await page.locator('[data-study-helper-form]').getByRole('button', { name: 'Send' }).click()
-    const card = page.locator('[data-study-helper-panel="unavailable"]')
+    const card = page.locator('[data-study-helper-panel="unavailable"]').filter({ has: page.locator('[data-study-helper-ask-leon]') })
     await expect(card).toContainText("The hint helper isn't available for this exercise.", { timeout: 20_000 })
     const section = card.locator('[data-study-helper-ask-leon]')
     await expect(section).toHaveAttribute('data-study-helper-ask-leon', 'prominent')
     await expect(section.getByRole('button', { name: 'Ask QA' })).toBeVisible()
     await section.scrollIntoViewIfNeeded()
-    await measure(page, 'learner-helper-closed', info.project.name, '[data-study-helper-panel="unavailable"]')
+    await measure(page, 'learner-helper-closed', info.project.name, '[data-study-helper-panel="unavailable"]:has([data-study-helper-ask-leon])')
     await section.getByRole('button', { name: 'Ask QA' }).click()
     await expect(section.getByRole('textbox', { name: 'Message to QA' })).toHaveValue("I'm still stuck on Reflect after the hints.")
-    await measure(page, 'learner-helper-closed-form', info.project.name, '[data-study-helper-panel="unavailable"]')
+    await measure(page, 'learner-helper-closed-form', info.project.name, '[data-study-helper-panel="unavailable"]:has([data-study-helper-ask-leon])')
   } finally {
-    await editBlock(page, fixture.block_body)
+    await editSolution(page, fixture.block_solution)
   }
   expect(errors).toEqual([])
 })
@@ -168,8 +176,7 @@ async function headerGap(page: Page) {
 }
 
 test('the instructor opens the linked conversation from the request, and an expired one says so', async ({ page }, info) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+  const errors = pageErrors(page)
   await page.goto(`/admin/help-requests/${fixture.help_request_id}?qa_user=2`)
   const links = page.getByRole('region', { name: 'Hint helper conversations' })
   await expect(links).toBeVisible({ timeout: 20_000 })
