@@ -59,13 +59,13 @@ function SchoolEmailSettingsForm({ children }: { children?: ReactNode }) {
     }
   }
 
-  // Turning off stops sends at once and hides this panel from school admins,
+  // Turning off stops scheduled and queued sends and hides this panel from school admins,
   // so say what happens before doing it.
   async function turnOff(canEnable: boolean) {
     const confirmed = await confirm({
       title: 'Turn off cohort email?',
       description: 'Cohort emails stop right away for every cohort in this school, including emails that are scheduled or queued. '
-        + 'Emails already sent stay in each cohort’s history.',
+        + 'A message already being handed to the email service may still go out. Emails already sent stay in each cohort’s history.',
       note: (canEnable
         ? 'School admins won’t see this panel or the email template library until you turn cohort email back on.'
         : 'This panel and the email template library will be hidden for school admins. Only the platform owner can turn cohort email back on.')

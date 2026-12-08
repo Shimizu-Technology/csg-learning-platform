@@ -357,8 +357,8 @@ export function EmailTemplateEditor({ version, starter, fields, roles, onSaved, 
             <p className="font-semibold">The School sender has no title</p>
             <p className="break-words">
               This template uses {senderGaps.map(field => `{${field}}`).join(' and ')}, but the School role has no title, so it would be
-              blank. Previews and sends of this template will be refused until you add a fallback, set a title for the School role in
-              Sender roles and field aliases, or remove the field.
+              blank. Previews and sends of any message that uses it will be refused until you add a fallback, set a title for the School
+              role in Sender roles and field aliases, or remove the field.
             </p>
             <Button size="sm" variant="secondary" onClick={() => {
               patchRules({ fields: { ...entry.rules.fields, ...Object.fromEntries(senderGaps.map(field => [field, entry.rules.fields[field] ?? ''])) } })
