@@ -121,7 +121,8 @@ test('owner: this week, the Problems backlog and the weekly counts', async ({ pa
   const sample = page.getByRole('button', { name: 'Sample 10' })
   const status = page.locator('[data-sample-status]')
   const list = page.getByRole('heading', { name: "This week's sample" })
-  const place = async () => ({ list: (await list.boundingBox())!.y, status: (await status.boundingBox())!.height, scroll: await page.evaluate(() => window.scrollY) })
+  const line = page.locator('[data-review-status-line]')
+  const place = async () => ({ list: (await list.boundingBox())!.y, line: (await line.boundingBox())!.height, scroll: await page.evaluate(() => window.scrollY) })
   const empty = await place()
   for (const expected of [/^Added 2 conversations\.$/, /^10 still open\. Mark them first\.$/]) {
     await sample.click()

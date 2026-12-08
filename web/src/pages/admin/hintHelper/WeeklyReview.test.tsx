@@ -84,7 +84,7 @@ it('Sample 10 adds conversations and says how many', async () => {
   await act(async () => button('Sample 10')!.click())
   expect(host.querySelector('[data-sample-status]')!.textContent).toBe('No more conversations from the past week.')
   const status = host.querySelector('[data-sample-status]')!
-  expect(status.className).toContain('h-5')
+  expect(status.closest('[data-review-status-line]')!.className).toContain('h-11')
   expect(status.closest('[role="group"]'), 'the status is on its own line, not in the filter row').toBeNull()
 })
 
@@ -268,4 +268,73 @@ it('asks before the filter switch drops an unsaved note', async () => {
   expect(document.body.textContent).toContain('Leave without saving?')
   expect(router.state.location.search).toBe('')
   await act(async () => dialogButton('Keep editing').click())
+})
+
+it('drops a backlog refresh that answers after a newer page has loaded', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Page one')], 1, 30))
+  await render('/hint-helper/review?view=problems')
+  const row = host.querySelector('[data-review-mark="3"]')!
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Page one, edited')
+  let finishRefresh: (value: unknown) => void = () => {}
+  mocks.mark.mockResolvedValue({ data: { mark: mark(3, 'problem', 'Page one, edited') }, error: null, status: 200 })
+  mocks.problems.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve }))
+  await act(async () => button('Save as problem', row)!.click())
+
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(31, 'problem', 'Page two')], 2, 30))
+  await act(async () => button('Next')!.click())
+  expect(seen.location).toBe('/hint-helper/review?view=problems&page=2')
+  expect(host.querySelector('[data-review-mark="31"]')).toBeTruthy()
+
+  await act(async () => finishRefresh(problemsPage([mark(3, 'problem', 'Page one, edited')], 1, 30)))
+  expect(host.querySelector('[data-review-mark="31"]'), 'page two stays').toBeTruthy()
+  expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
+})
+
+it("a failed backlog refresh keeps the saved mark and offers Retry on the reserved line", async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Too direct')]))
+  await render('/hint-helper/review?view=problems')
+  const line = host.querySelector('[data-review-status-line]')!
+  expect(line.className).toContain('h-11')
+  const row = host.querySelector('[data-review-mark="3"]')!
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Too direct, again')
+  mocks.mark.mockResolvedValue({ data: { mark: mark(3, 'problem', 'Too direct, again') }, error: null, status: 200 })
+  mocks.problems.mockResolvedValueOnce({ data: null, error: 'Server error', status: 500 })
+  await act(async () => button('Save as problem', row)!.click())
+
+  expect(line.textContent).toContain("Couldn't refresh the list.")
+  expect(host.querySelector('[data-review-status-line]'), 'the same reserved line').toBe(line)
+  expect(row.textContent).toContain('Too direct, again')
+  expect(button('Problem', row)!.disabled, 'the editor is free again').toBe(false)
+
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Too direct, again')]))
+  await act(async () => button('Retry')!.click())
+  expect(line.textContent).not.toContain("Couldn't refresh")
+  expect(button('Retry')).toBeUndefined()
+})
+
+it('keeps the saved mark\'s editor locked until the backlog refresh lands, so a new draft is never lost', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Too direct'), mark(4, 'problem', 'Other')]))
+  await render('/hint-helper/review?view=problems')
+  const row = host.querySelector('[data-review-mark="3"]')!
+  await act(async () => button('Fine', row)!.click())
+  let finishRefresh: (value: unknown) => void = () => {}
+  mocks.mark.mockResolvedValue({ data: { mark: mark(3, 'fine', 'Too direct') }, error: null, status: 200 })
+  mocks.problems.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve }))
+  await act(async () => button('Save as fine', row)!.click())
+
+  expect(button('Fine', row)!.disabled).toBe(true)
+  expect(button('Problem', row)!.disabled).toBe(true)
+  await act(async () => button('Problem', row)!.click())
+  expect(row.querySelector('textarea'), 'no draft opens while the list reconciles').toBeNull()
+  const other = host.querySelector('[data-review-mark="4"]')!
+  expect(button('Fine', other)!.disabled, 'other rows stay free').toBe(false)
+
+  await act(async () => finishRefresh(problemsPage([mark(4, 'problem', 'Other')])))
+  expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
+  expect(button('Fine', host.querySelector('[data-review-mark="4"]')!)!.disabled).toBe(false)
 })

@@ -168,20 +168,20 @@ class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
     assert_operator draws.uniq.size, :>, 1, "four draws of ten from thirty were all the same"
   end
 
-  test "a pick deleted before the insert is skipped and drawn again, and the sample still commits" do
+  test "a pick deleted before the insert draws the sample again, once, and the sample still commits" do
     threads = 12.times.map { |index| thread!(@school, @learner, at: NOW - index.hours) }
     doomed = threads.first
     original = StudyHelper::WeeklyReview.method(:pick_threads)
     calls = []
-    # The first draw returns a thread that is gone by the time the picks are
-    # locked, as if an operator purge deleted it in between.
-    picker = lambda do |weeks, now, count, excluding: []|
+    # The first draw returns a thread that is gone by the insert, as if its
+    # cohort were deleted in between.
+    picker = lambda do |weeks, now, count|
       calls << count
-      next original.call(weeks, now, count, excluding: excluding) unless calls.one?
+      picked = original.call(weeks, now, count)
+      next picked unless calls.one?
 
-      picked = [ doomed.id, *original.call(weeks, now, count, excluding: [ doomed.id ]) ].first(count)
       StudyHelperThread.where(id: doomed.id).delete_all
-      picked
+      [ [ doomed.id, doomed.school_id ], *picked.reject { |id, _| id == doomed.id } ].first(count)
     end
 
     added = StudyHelper::WeeklyReview.stub(:pick_threads, picker) { StudyHelper::WeeklyReview.sample!(reviewer: @owner, now: NOW) }
@@ -190,7 +190,15 @@ class StudyHelperWeeklyReviewTest < ActionDispatch::IntegrationTest
     assert_equal 10, picked.uniq.size
     refute_includes picked, doomed.id
     assert_empty picked - threads.map(&:id)
-    assert_equal [ 10, 1 ], calls, "the missing pick is drawn again, once"
+    assert_equal [ 10, 10 ], calls, "the whole sample is drawn again, once"
+  end
+
+  test "a second rejected insert is raised, not retried forever" do
+    thread!(@school, @learner, at: NOW - 1.hour)
+    picker = ->(*) { [ [ StudyHelperThread.maximum(:id) + 1000, @school.id ] ] }
+    StudyHelper::WeeklyReview.stub(:pick_threads, picker) do
+      assert_raises(ActiveRecord::InvalidForeignKey) { StudyHelper::WeeklyReview.sample!(reviewer: @owner, now: NOW) }
+    end
   end
 
   test "sampling twice in a row still adds no more than ten" do

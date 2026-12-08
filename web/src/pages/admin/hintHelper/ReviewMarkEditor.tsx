@@ -24,7 +24,13 @@ export const VERDICT_LABELS: Record<ReviewVerdict, string> = { fine: 'Fine', pro
  * the draft. An unsaved draft is registered with the app's leave guard, so
  * following a link, going back or changing the list's filter asks first.
  */
-export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewMark; learnerName: string; onSaved: (mark: ReviewMark) => void }) {
+export function ReviewMarkEditor({ mark, learnerName, onSaved, busy = false }: {
+  mark: ReviewMark
+  learnerName: string
+  onSaved: (mark: ReviewMark) => void
+  /** The list is reconciling after this mark's save: the controls wait for it. */
+  busy?: boolean
+}) {
   const [draft, setDraft] = useState<ReviewVerdict | null>(null)
   const [note, setNote] = useState(mark.note ?? '')
   const [saving, setSaving] = useState(false)
@@ -33,11 +39,12 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewM
   const noteId = useId()
   const hintId = useId()
   const shown = draft ?? mark.verdict
+  const locked = saving || busy
   const dirty = draft !== null && (draft !== mark.verdict || note.trim() !== (mark.note ?? ''))
   const leave = useUnsavedChangesGuard({ dirty, pathnameOnly: false, onDiscard: () => { setDraft(null); setNote(mark.note ?? '') } })
 
   function choose(verdict: ReviewVerdict) {
-    if (saving) return
+    if (locked) return
     if (draft === null) setNote(mark.note ?? '')
     setDraft(verdict)
     setStatus(null)
@@ -71,11 +78,11 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewM
     <div className="min-w-0" data-review-mark={mark.id}>
       {leave.dialog}
       <SegmentedControl label={`Mark for ${learnerName}`}>
-        <SegmentButton selected={shown === 'fine'} onClick={() => choose('fine')} disabled={saving}>
+        <SegmentButton selected={shown === 'fine'} onClick={() => choose('fine')} disabled={locked}>
           <Check className="h-4 w-4" aria-hidden="true" />
           Fine
         </SegmentButton>
-        <SegmentButton selected={shown === 'problem'} onClick={() => choose('problem')} disabled={saving}>
+        <SegmentButton selected={shown === 'problem'} onClick={() => choose('problem')} disabled={locked}>
           <AlertTriangle className="h-4 w-4" aria-hidden="true" />
           Problem
         </SegmentButton>
@@ -93,7 +100,7 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewM
             onChange={(event) => setNote(event.target.value)}
             rows={3}
             maxLength={NOTE_LIMIT}
-            disabled={saving}
+            disabled={locked}
             aria-describedby={hintId}
             className="app-control w-full font-normal leading-6"
           />
@@ -101,8 +108,8 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved }: { mark: ReviewM
             What went well or wrong, in a sentence or two. {note.length}/{NOTE_LIMIT}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void save()} disabled={saving}>{saving ? 'Saving…' : `Save as ${VERDICT_LABELS[draft].toLowerCase()}`}</Button>
-            <Button variant="quiet" onClick={cancel} disabled={saving}>Cancel</Button>
+            <Button onClick={() => void save()} disabled={locked}>{saving ? 'Saving…' : `Save as ${VERDICT_LABELS[draft].toLowerCase()}`}</Button>
+            <Button variant="quiet" onClick={cancel} disabled={locked}>Cancel</Button>
           </div>
         </div>
       )}

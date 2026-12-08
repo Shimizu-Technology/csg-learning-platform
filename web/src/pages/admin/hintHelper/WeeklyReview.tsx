@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, ClipboardCheck, Shuffle } from 'lucide-react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { EmptyState } from '../../../components/shared/EmptyState'
@@ -38,9 +38,20 @@ export function WeeklyReview() {
   const [attempt, setAttempt] = useState(0)
   const [sampling, setSampling] = useState(false)
   const [sampleStatus, setSampleStatus] = useState('')
+  // The backlog refresh after a save: which mark's editor waits for it, and
+  // whether it failed. A refresh answers only the view, page and generation
+  // it was asked for; a newer refresh or page load makes it stale.
+  const [reconciling, setReconciling] = useState<number | null>(null)
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const refreshGeneration = useRef(0)
+  const shown = useRef({ view, page })
+  shown.current = { view, page }
 
   const load = useCallback(async (signal: { cancelled: boolean }) => {
     setError(null)
+    refreshGeneration.current += 1
+    setReconciling(null)
+    setRefreshFailed(false)
     const [week, backlog] = await Promise.all([
       api.getStudyHelperReview(),
       view === 'problems' ? api.getStudyHelperReviewProblems(page) : Promise.resolve(null),
@@ -96,11 +107,30 @@ export function WeeklyReview() {
     void api.getStudyHelperReview().then((result) => {
       if (result.data) setReview((current) => current && { ...current, weeks: result.data!.review.weeks })
     })
-    if (view !== 'problems') return
-    void api.getStudyHelperReviewProblems(page).then((result) => {
-      if (!result.data) return
+    if (view === 'problems') refreshProblems(mark.id)
+  }
+
+  /**
+   * Reads the backlog page again. The saved mark's editor stays locked until
+   * it lands, so a new draft can't be lost when its row leaves the list. A
+   * stale answer (another refresh or a page load since) is dropped; a failed
+   * one keeps the list and the saved mark and offers Retry.
+   */
+  function refreshProblems(markId: number | null) {
+    const generation = ++refreshGeneration.current
+    const asked = { view, page }
+    setReconciling(markId)
+    setRefreshFailed(false)
+    void api.getStudyHelperReviewProblems(asked.page).then((result) => {
+      const current = shown.current
+      if (generation !== refreshGeneration.current || current.view !== asked.view || current.page !== asked.page) return
+      setReconciling(null)
+      if (!result.data) {
+        setRefreshFailed(true)
+        return
+      }
       const lastPage = Math.max(1, Math.ceil(result.data.total_count / result.data.per_page))
-      if (result.data.marks.length === 0 && page > lastPage) choose({ page: lastPage })
+      if (result.data.marks.length === 0 && asked.page > lastPage) choose({ page: lastPage })
       else setProblems(result.data)
     })
   }
@@ -134,11 +164,19 @@ export function WeeklyReview() {
           <FilterChip selected={view === 'problems'} onClick={() => choose({ view: 'problems' })} count={problems ? problems.total_count : null}>Problems</FilterChip>
         </div>
         {/*
-          Sample's result, on its own full-width line under the filters with
-          its one-line height kept from the start, so a result never moves the
-          list (UI-07). The messages are short enough for one line at 390px.
+          Sample's result, or a backlog refresh that failed with its Retry, on
+          their own full-width line under the filters. The line keeps Retry's
+          44px height from the start, so neither ever moves the list (UI-07).
+          The messages are short enough for one line at 390px.
         */}
-        <p role="status" className="h-5 truncate text-sm text-ink-muted" data-sample-status="">{sampleStatus}</p>
+        <div className="flex h-11 min-w-0 items-center gap-3" data-review-status-line="">
+          <p role="status" className="min-w-0 truncate text-sm text-ink-muted" data-sample-status="">
+            {view === 'problems' && refreshFailed ? "Couldn't refresh the list." : sampleStatus}
+          </p>
+          {view === 'problems' && refreshFailed && (
+            <Button variant="secondary" className="shrink-0" onClick={() => refreshProblems(null)}>Retry</Button>
+          )}
+        </div>
       </div>
 
       {error && <LoadError error={error.message} retry={() => setAttempt((value) => value + 1)} />}
@@ -169,7 +207,7 @@ export function WeeklyReview() {
           {problems.marks.length === 0 ? (
             <EmptyState icon={ClipboardCheck} title="No problems marked" description="Conversations you mark as a problem appear here." />
           ) : (
-            <ReviewList marks={problems.marks} linkState={linkState} onSaved={saved} showWeek />
+            <ReviewList marks={problems.marks} linkState={linkState} onSaved={saved} busyMarkId={reconciling} showWeek />
           )}
           <Pages page={page} total={problems.total_count} perPage={problems.per_page} onPage={(next) => choose({ page: next })} />
         </section>
@@ -187,10 +225,12 @@ function sampleMessage(added: number, review: Review) {
   return 'No more conversations from the past week.'
 }
 
-function ReviewList({ marks, linkState, onSaved, showWeek = false }: {
+function ReviewList({ marks, linkState, onSaved, busyMarkId = null, showWeek = false }: {
   marks: ReviewMark[]
   linkState: ReturnType<typeof listLinkState>
   onSaved: (mark: ReviewMark) => void
+  /** A mark whose row may leave the list once the refresh lands: its editor waits. */
+  busyMarkId?: number | null
   showWeek?: boolean
 }) {
   return (
@@ -223,7 +263,7 @@ function ReviewList({ marks, linkState, onSaved, showWeek = false }: {
                 ))}
               </div>
             </div>
-            <ReviewMarkEditor mark={mark} learnerName={conversation.learner.full_name} onSaved={onSaved} />
+            <ReviewMarkEditor mark={mark} learnerName={conversation.learner.full_name} onSaved={onSaved} busy={busyMarkId === mark.id} />
           </li>
         )
       })}
