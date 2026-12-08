@@ -31,6 +31,10 @@ it('stacks the staff tools pill and the curriculum status under their text at la
     // Beside the name, the pill squeezed the kicker and name to a few letters; beside the eyebrow, the status ran off the card.
     const pill = StyleSheet.flatten(screen.getByText('STAFF TOOLS').parent?.parent?.props.style);
     expect({ alignSelf: pill.alignSelf, marginTop: pill.marginTop }).toEqual({ alignSelf: 'flex-start', marginTop: 6 });
+    // Stacked, the header grows past its minimum height: padding keeps it off the top edge and the hairline.
+    let header = screen.getByText('STAFF TOOLS').parent;
+    while (header && StyleSheet.flatten(header.props.style)?.borderBottomWidth === undefined) header = header.parent;
+    expect(StyleSheet.flatten(header?.props.style).paddingVertical).toBe(8);
     const hero = StyleSheet.flatten(screen.getByText('CURRICULUM').parent?.parent?.props.style);
     expect(hero.flexDirection).toBeUndefined();
   } finally {

@@ -32,7 +32,8 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { fonts } from '@/constants/csg-theme';
+import { fontScaleLimits, fonts } from '@/constants/csg-theme';
+import { useKeepInputAboveKeyboard } from '@/hooks/use-keep-input-above-keyboard';
 import { authErrorMessage, isAuthCancellation } from '@/lib/auth-errors';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -67,6 +68,8 @@ export default function SignIn() {
   const [supportFallback, setSupportFallback] = useState(false);
   const [verificationStrategy, setVerificationStrategy] = useState<VerificationStrategy>('email_code');
 
+  const scrollRef = useRef<ScrollView>(null);
+  const keyboardSpace = useKeepInputAboveKeyboard(scrollRef);
   const pendingOAuth = useRef<AbortController | null>(null);
 
   useEffect(() => () => pendingOAuth.current?.abort(), []);
@@ -295,6 +298,8 @@ export default function SignIn() {
 
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
+          ref={scrollRef}
+          {...keyboardSpace.scrollProps}
           contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 18) + 18 }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -306,8 +311,8 @@ export default function SignIn() {
 
           <View style={styles.hero}>
             <View style={styles.accessPill}><ShieldCheck color={c.status.success.fg} size={14} /><Text style={styles.accessPillText}>Private cohort access</Text></View>
-            <Text style={styles.heroTitle}>Class stays close.</Text>
-            <Text style={styles.heroCopy}>Questions, updates, and the people helping you move forward—all in one place.</Text>
+            <Text maxFontSizeMultiplier={fontScaleLimits.display} style={styles.heroTitle}>Class stays close.</Text>
+            <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.heroCopy}>Questions, updates, and the people helping you move forward—all in one place.</Text>
           </View>
 
           <View style={styles.card}>
@@ -317,8 +322,8 @@ export default function SignIn() {
               </Pressable>
             )}
 
-            <Text style={styles.cardTitle}>{heading}</Text>
-            <Text style={styles.cardCopy}>{description}</Text>
+            <Text maxFontSizeMultiplier={fontScaleLimits.title} style={styles.cardTitle}>{heading}</Text>
+            <Text maxFontSizeMultiplier={fontScaleLimits.content} style={styles.cardCopy}>{description}</Text>
 
             {message && (
               <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
@@ -360,7 +365,7 @@ export default function SignIn() {
                 {step === 'password' && (
                   <View style={styles.fieldGroup}>
                     <Text style={styles.label}>Email address</Text>
-                    <TextInput keyboardAppearance={scheme}
+                    <TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme}
                       accessibilityLabel="Email address"
                       autoCapitalize="none"
                       autoComplete="email"
@@ -383,7 +388,7 @@ export default function SignIn() {
                       {step === 'password' && <Pressable style={{ minHeight: 44, justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel="Reset password" hitSlop={10} onPress={() => void handleForgotPassword()}><Text style={styles.forgotText}>Forgot password?</Text></Pressable>}
                     </View>
                     <View style={styles.passwordField}>
-                      <TextInput keyboardAppearance={scheme}
+                      <TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme}
                         accessibilityLabel={step === 'new-password' ? 'New password' : 'Password'}
                         autoCapitalize="none"
                         autoComplete={step === 'new-password' ? 'new-password' : 'current-password'}
@@ -406,7 +411,7 @@ export default function SignIn() {
                 {(step === 'verification' || step === 'reset-code') && (
                   <View style={styles.fieldGroup}>
                     <Text style={styles.label}>Verification code</Text>
-                    <TextInput keyboardAppearance={scheme}
+                    <TextInput {...keyboardSpace.inputProps} keyboardAppearance={scheme}
                       accessibilityLabel="Verification code"
                       autoComplete="one-time-code"
                       keyboardType="number-pad"

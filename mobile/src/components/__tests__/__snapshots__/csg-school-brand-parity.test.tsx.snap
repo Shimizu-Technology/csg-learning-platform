@@ -3628,6 +3628,8 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
         ]
       }
       keyboardShouldPersistTaps="handled"
+      onScroll={[Function]}
+      scrollEventThrottle={16}
       showsVerticalScrollIndicator={false}
     >
       <View>
@@ -3707,6 +3709,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             </Text>
           </View>
           <Text
+            maxFontSizeMultiplier={1.6}
             style={
               {
                 "color": "#0f172a",
@@ -3721,6 +3724,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             Class stays close.
           </Text>
           <Text
+            maxFontSizeMultiplier={2.2}
             style={
               {
                 "color": "#475569",
@@ -3755,6 +3759,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
           }
         >
           <Text
+            maxFontSizeMultiplier={1.8}
             style={
               {
                 "color": "#0f172a",
@@ -3768,6 +3773,7 @@ exports[`CSG byte-for-byte UI parity and school branding keeps the CSG sign-in s
             Welcome back
           </Text>
           <Text
+            maxFontSizeMultiplier={2.2}
             style={
               {
                 "color": "#475569",

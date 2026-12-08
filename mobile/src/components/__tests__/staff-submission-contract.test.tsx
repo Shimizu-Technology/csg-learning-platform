@@ -68,6 +68,10 @@ it('puts the review status under the student name at large text, so the title ke
     while (wrapper && StyleSheet.flatten(wrapper.props.style)?.marginRight === undefined) wrapper = wrapper.parent;
     const status = StyleSheet.flatten(wrapper?.props.style);
     expect({ marginRight: status.marginRight, marginTop: status.marginTop }).toEqual({ marginRight: 0, marginTop: 6 });
+    // Stacked, the header grows past its minimum height: padding keeps it off the top edge and the hairline.
+    let header = wrapper?.parent;
+    while (header && StyleSheet.flatten(header.props.style)?.borderBottomWidth === undefined) header = header.parent;
+    expect(StyleSheet.flatten(header?.props.style).paddingVertical).toBe(8);
     expect(screen.getByRole('header', { name: submission.content_block_title }).props.maxFontSizeMultiplier).toBeDefined();
   } finally {
     Dimensions.set({ window, screen: Dimensions.get('screen') });

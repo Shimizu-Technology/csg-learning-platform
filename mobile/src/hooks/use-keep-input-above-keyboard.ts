@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Dimensions, Keyboard, Platform, TextInput, type HostInstance, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type ScrollViewProps, type TextInputChangeEvent, type View } from 'react-native';
+import { Dimensions, Keyboard, Platform, TextInput, type FocusEvent, type HostInstance, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type ScrollViewProps, type TextInputChangeEvent, type View } from 'react-native';
 
 /** Room kept between the focused input's lower edge and the keyboard. */
 export const INPUT_KEYBOARD_GAP = 12;
@@ -7,7 +7,7 @@ export const INPUT_KEYBOARD_GAP = 12;
 /** The scroll view each hook's onFocus keeps inputs in, so tests can prove an input serves the scroll view it sits in. */
 export const keepInputScrollViews = new WeakMap<object, RefObject<ScrollView | null>>();
 
-type KeepInputProps = { onFocus: () => void; onContentSizeChange: () => void; onChange: (event: TextInputChangeEvent) => void };
+type KeepInputProps = { onFocus: (event?: FocusEvent) => void; onContentSizeChange: () => void; onChange: (event: TextInputChangeEvent) => void };
 
 /**
  * Where a page sheet's top edge sits on screen, given its laid-out height. Views inside a page-sheet Modal measure from
@@ -33,6 +33,18 @@ export function usePageSheetKeyboardOffset() {
     if (top !== null) setOffset(top);
   }, []);
   return { keyboardVerticalOffset, onSheetLayout };
+}
+
+/**
+ * The text a TextInput's focus or change event carries, and on iOS where a change left the caret. Other controls'
+ * events bubble to a sheet's scroll view too (a Switch's change carries `value`, not `text`), so an event without a
+ * text string isn't a TextInput's.
+ */
+function inputText(event?: { nativeEvent?: unknown }) {
+  const native = event?.nativeEvent as { text?: unknown; selection?: { end?: unknown } } | undefined;
+  if (typeof native?.text !== 'string') return null;
+  const caret = native.selection?.end;
+  return { text: native.text, caret: typeof caret === 'number' ? caret : null };
 }
 
 /** Whether an edit from `before` to `after` changed the end of the text, where the caret then sits. */
@@ -75,11 +87,13 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
     const scrollView = () => mounted.current && node && node === TextInput.State.currentlyFocusedInput() ? scrollRef.current : null;
     if (Platform.OS !== 'ios' || !node || !keyboard || !scrollView()) return;
     const measure = (sheetTop: number) => node.measureInWindow((_x, y, _width, height) => {
+      // A late measure of an input that lost focus must not stand in for the newly focused input's height.
+      const current = scrollView();
+      if (!current) return;
       const grown = inputHeight.current === null ? 0 : height - inputHeight.current;
       inputHeight.current = height;
       const overlap = y + height + INPUT_KEYBOARD_GAP - (keyboard.screenY - sheetTop);
-      const current = scrollView();
-      if (overlap <= 0 || !current) return;
+      if (overlap <= 0) return;
       current.getNativeScrollRef()?.measureInWindow((_scrollX, scrollTop) => {
         const scroll = scrollView();
         const shift = !growing ? Math.min(overlap, y - scrollTop - INPUT_KEYBOARD_GAP) : typingAtEnd.current ? overlap : Math.min(overlap, grown);
@@ -116,21 +130,29 @@ export function useKeepInputAboveKeyboard(scrollRef: RefObject<ScrollView | null
   // Spread scrollProps onto the scroll view and inputProps onto each input it keeps in view (or provide them with
   // KeepInputAboveKeyboard for inputs inside child components). A sheet whose callers own its inputs can instead spread
   // bubbledProps onto its scroll view: focus and text changes bubble up from any input inside, and the scroll view's
-  // content grows with the input.
+  // content grows with the input. Other controls' focus and change events bubble there too, so both handlers act only
+  // for a TextInput's: focus while no TextInput has it, and changes without text (a Switch's), are ignored. The scroll
+  // view's own content size change can come from any control, but it only scrolls the focused input, and only by what
+  // that input grew unless the last keystroke was at its end.
   const props = useMemo(() => {
     const inputProps = {
-      onFocus: () => {
-        input.current = TextInput.State.currentlyFocusedInput();
-        text.current = null;
+      onFocus: (event?: FocusEvent) => {
+        const focused = TextInput.State.currentlyFocusedInput();
+        if (!focused) return;
+        input.current = focused;
+        text.current = inputText(event)?.text ?? null;
         typingAtEnd.current = false;
         inputHeight.current = null;
         nextFrame(false);
       },
       onContentSizeChange: () => nextFrame(true),
       onChange: (event: TextInputChangeEvent) => {
-        const next = event.nativeEvent.text;
-        typingAtEnd.current = text.current !== null && editedAtEnd(text.current, next);
-        text.current = next;
+        const change = inputText(event);
+        if (!change) return;
+        // iOS reports where the change left the caret, so even the first change after focus knows whether it was at the
+        // end. Without it, compare the text with its value at focus or at the last change.
+        typingAtEnd.current = change.caret !== null ? change.caret === change.text.length : text.current !== null && editedAtEnd(text.current, change.text);
+        text.current = change.text;
       },
     } satisfies KeepInputProps;
     // A ScrollView's props don't list onChange, but React Native hands it the bubbled text change all the same.

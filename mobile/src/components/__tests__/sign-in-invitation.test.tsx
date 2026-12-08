@@ -16,6 +16,8 @@ jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireA
 // Native dependencies must be mocked before loading the screen.
 // eslint-disable-next-line import/first
 import SignIn from '../../app/(auth)/sign-in';
+// eslint-disable-next-line import/first
+import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 
 describe('sign-in invitation help', () => {
   it('tells first-time learners they can finish creating their account on the web with Google or a password', () => {
@@ -116,5 +118,31 @@ it.each([
     expect(screen.getByRole('button', { name: 'Show password' })).toBeVisible();
   } finally {
     getDimensions.mockRestore();
+  }
+});
+
+it('keeps the email, password and verification code inputs above the keyboard, with the hero and card text capped', async () => {
+  mockSignInState.signIn.password.mockImplementationOnce(async () => {
+    mockSignInState.signIn.status = 'needs_second_factor';
+    return { error: null };
+  });
+  const factors = mockSignInState.signIn.supportedSecondFactors;
+  mockSignInState.signIn.supportedSecondFactors = [{ strategy: 'totp' }] as never[];
+  try {
+    const screen = render(<SignIn />);
+    // At the largest text on an SE, the hero and card copy pushed every field far below the keyboard's top.
+    for (const text of ['Class stays close.', /^Questions, updates/, 'Welcome back']) expect(screen.getByText(text).props.maxFontSizeMultiplier).toBeDefined();
+    fireEvent.press(screen.getByText('Use email and password'));
+    const scroll = expectKeptAboveKeyboard(screen.getByLabelText('Email address'));
+    expect(expectKeptAboveKeyboard(screen.getByLabelText('Password'))).toBe(scroll);
+    expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
+    fireEvent.changeText(screen.getByLabelText('Email address'), 'learner@example.test');
+    fireEvent.changeText(screen.getByLabelText('Password'), 'example-password');
+    fireEvent.press(screen.getByText('Sign in'));
+
+    expect(expectKeptAboveKeyboard(await screen.findByLabelText('Verification code'))).toBe(scroll);
+  } finally {
+    mockSignInState.signIn.status = null;
+    mockSignInState.signIn.supportedSecondFactors = factors;
   }
 });

@@ -1,5 +1,5 @@
 import { act, render, renderHook, screen } from '@testing-library/react-native';
-import { Dimensions, Keyboard, Platform, Text, TextInput, type EmitterSubscription, type HostInstance, type KeyboardMetrics, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type TextInputChangeEvent, type View } from 'react-native';
+import { Dimensions, Keyboard, Platform, Text, TextInput, type EmitterSubscription, type FocusEvent, type HostInstance, type KeyboardMetrics, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type TextInputChangeEvent, type View } from 'react-native';
 import { INPUT_KEYBOARD_GAP, KeepInputAboveKeyboard, pageSheetTop, useKeepInputAboveKeyboard, useKeepInputProps, usePageSheetKeyboardOffset } from '../use-keep-input-above-keyboard';
 
 const originalOs = Platform.OS;
@@ -154,8 +154,8 @@ it('keeps the caret in place while the user edits inside a tall box, and follows
   scrollTo.mockClear();
   frame.y = scrollTop.y + INPUT_KEYBOARD_GAP;
   // An edit before the end that wraps a line moves the caret down by that line: scroll by just that much, so the caret
-  // stays where it was, rather than to the box's end. The first change after focus doesn't say where the caret is
-  // either, so it does the same.
+  // stays where it was, rather than to the box's end. A first change after focus that says neither the caret nor the
+  // text before it does the same.
   act(() => hook.result.current.inputProps.onChange(changed('First line\nSecond line')));
   frame.height = 620;
   grow(hook);
@@ -266,4 +266,92 @@ it('hands bubbled focus and text changes to a scroll view whose callers own the 
   const { bubbledProps, inputProps } = hook.result.current;
   expect(bubbledProps).toBe(inputProps);
   expect(typeof (bubbledProps as unknown as { onChange?: unknown }).onChange).toBe('function');
+});
+
+const changedAt = (text: string, caret: number) => ({ nativeEvent: { text, selection: { start: caret, end: caret } } }) as unknown as TextInputChangeEvent;
+const focusedWith = (text: string) => ({ nativeEvent: { text } }) as unknown as FocusEvent;
+// A Switch inside a sheet: its change bubbles to the sheet's scroll view with a value and no text.
+const switched = (value: boolean) => ({ nativeEvent: { value, target: 7 } }) as unknown as TextInputChangeEvent;
+
+it('ignores a bubbled Switch change before and after typing, and keeps following the text', () => {
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  const { bubbledProps } = hook.result.current;
+  const onChange = (bubbledProps as unknown as { onChange: (event: TextInputChangeEvent) => void }).onChange;
+  frame.y = 150;
+  frame.height = 600;
+  focused = fakeInput;
+  act(() => { bubbledProps.onFocus?.(focusedWith('Draft')); jest.runOnlyPendingTimers(); });
+  const afterFocus = 150 - scrollTop.y - INPUT_KEYBOARD_GAP;
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterFocus, animated: true });
+  frame.y = scrollTop.y + INPUT_KEYBOARD_GAP;
+  // Toggled before typing: no throw, and the next keystroke still compares against the text at focus.
+  expect(() => act(() => onChange(switched(true)))).not.toThrow();
+  expect(() => act(() => onChange(changed('Draft more')))).not.toThrow();
+  frame.height = 620;
+  grow(hook);
+  // Typing at the end brings the end into view.
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterFocus + frame.y + 620 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
+  const afterTyping = afterFocus + frame.y + 620 + INPUT_KEYBOARD_GAP - keyboardTop;
+  frame.y -= frame.y + 620 + INPUT_KEYBOARD_GAP - keyboardTop;
+  // Toggled after typing: still no throw, and typing at the end keeps following.
+  expect(() => act(() => onChange(switched(false)))).not.toThrow();
+  act(() => onChange(changed('Draft more and more')));
+  frame.height = 640;
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterTyping + 20, animated: false });
+});
+
+it('ignores bubbled focus while no text input has it', () => {
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  frame.y = 150;
+  frame.height = 600;
+  focus(hook);
+  scrollTo.mockClear();
+  frame.y = scrollTop.y + INPUT_KEYBOARD_GAP;
+  act(() => hook.result.current.inputProps.onChange(changedAt('Draft', 5)));
+  // A focusable control takes focus after the input has blurred: the input's state stays as it was.
+  focused = null;
+  act(() => { hook.result.current.inputProps.onFocus(); jest.runOnlyPendingTimers(); });
+  focused = fakeInput;
+  frame.height = 620;
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 150 - scrollTop.y - INPUT_KEYBOARD_GAP + frame.y + 620 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
+});
+
+it('follows the first line wrapped at the end of a tall pre-filled box, using the caret iOS reports', () => {
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  frame.y = 150;
+  frame.height = 600;
+  focus(hook);
+  const afterFocus = 150 - scrollTop.y - INPUT_KEYBOARD_GAP;
+  frame.y = scrollTop.y + INPUT_KEYBOARD_GAP;
+  // The box's end is still under the keyboard after focus; the first keystroke at its end wraps a line.
+  act(() => hook.result.current.inputProps.onChange(changedAt('Long draft x', 12)));
+  frame.height = 620;
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: afterFocus + frame.y + 620 + INPUT_KEYBOARD_GAP - keyboardTop, animated: false });
+  // A wrap with the caret before the end scrolls by the growth only.
+  const atEnd = afterFocus + frame.y + 620 + INPUT_KEYBOARD_GAP - keyboardTop;
+  frame.y -= frame.y + 620 + INPUT_KEYBOARD_GAP - keyboardTop;
+  act(() => hook.result.current.inputProps.onChange(changedAt('Long xx draft x', 7)));
+  frame.height = 640;
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: atEnd + 20, animated: false });
+});
+
+it('keeps a late measure of the input that lost focus from replacing the focused input height', () => {
+  let measured: ((x: number, y: number, width: number, height: number) => void) | undefined;
+  const lateInput = { measureInWindow: ((callback) => { measured = callback; }) as Measure } as unknown as HostInstance;
+  const hook = renderHook(() => useKeepInputAboveKeyboard(scroll));
+  frame.y = 150;
+  frame.height = 600;
+  focus(hook, lateInput);
+  focus(hook);
+  scrollTo.mockClear();
+  frame.y = scrollTop.y + INPUT_KEYBOARD_GAP;
+  act(() => measured?.(20, 500, 360, 900));
+  // Grew 20pt from its own 600pt, not from the other input's 900pt.
+  frame.height = 620;
+  grow(hook);
+  expect(scrollTo).toHaveBeenLastCalledWith({ y: 150 - scrollTop.y - INPUT_KEYBOARD_GAP + 20, animated: false });
 });
