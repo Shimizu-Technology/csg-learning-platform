@@ -1,4 +1,5 @@
 import type { PostHog } from 'posthog-js'
+import { HINT_HANDOFF_MARKER } from './hintHandoff'
 
 /**
  * PostHog is loaded on demand so the signed-out landing and sign-in pages do
@@ -79,6 +80,38 @@ function waitForIdentity(): Promise<void> {
   })
 }
 
+/**
+ * PostHog's last look at every event (`before_send`). index.html's first
+ * script already clears a Get a hint hand-off from the address before
+ * PostHog can load; this is the backstop for a later change that misses it.
+ * Any string that names a hand-off (`handoff=`, the one marker rule in
+ * lib/hintHandoff) loses its fragment, and is dropped if the marker is still
+ * there, wherever it sits in the event.
+ */
+export function withoutHintHandoff<T>(event: T): T {
+  const clean = (value: unknown, depth: number): unknown => {
+    if (typeof value === 'string') {
+      if (!HINT_HANDOFF_MARKER.test(value)) return value
+      const hash = value.indexOf('#')
+      const kept = hash === -1 ? value : value.slice(0, hash)
+      return HINT_HANDOFF_MARKER.test(kept) ? undefined : kept
+    }
+    if (!value || typeof value !== 'object' || depth > 6) return value
+    if (Array.isArray(value)) return value.map((item) => clean(item, depth + 1))
+    // Dates (PostHog sets event.timestamp to one), Maps and other class
+    // instances have no own data to walk; they pass through as they are.
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    const copy: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value)) {
+      const cleaned = clean(item, depth + 1)
+      if (cleaned !== undefined || item === undefined) copy[key] = cleaned
+    }
+    return copy
+  }
+  return clean(event, 0) as T
+}
+
 type Importer = () => Promise<{ default: PostHog }>
 let importPostHog: Importer = () => import('posthog-js')
 
@@ -101,6 +134,7 @@ export function loadPostHog(): Promise<PostHog | null> {
       .then(async ({ default: posthog }) => {
         posthog.init(POSTHOG_KEY, {
           api_host: POSTHOG_HOST,
+          before_send: (event) => (event ? withoutHintHandoff(event) : event),
           capture_pageview: false,
           autocapture: false,
           // Keep replay disabled until applyIdentity() runs so shared browsers

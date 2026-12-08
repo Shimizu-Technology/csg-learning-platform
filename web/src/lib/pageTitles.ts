@@ -40,6 +40,7 @@ export const ROUTE_TITLES: Array<[path: string, name: string]> = [
   ['/my-work', TERMS.myWork],
   ['/modules/:id', 'Module'],
   ['/lessons/:id', 'Lesson'],
+  ['/hint-handoff', 'Lesson'],
   ['/profile', 'Profile'],
   ['/certificates/:code', 'Certificate verification'],
   ['/github-app/authorize', 'Connect GitHub'],

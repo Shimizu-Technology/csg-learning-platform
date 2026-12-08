@@ -4,7 +4,7 @@ import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
 import { LessonExperience } from '../../components/student/LessonExperience'
-import { StudyHelperPanelArea } from '../../components/student/StudyHelperPanelArea'
+import { StudyHelperPanelArea, type HintArrival } from '../../components/student/StudyHelperPanelArea'
 import { LessonStillToDo, isReadingOrVideoBlock, lessonStepsLeft } from '../../components/student/LessonStillToDo'
 import { LessonGithubStatus } from '../../components/student/LessonGithubStatus'
 import { NoAccess } from '../../components/shared/NoAccess'
@@ -38,6 +38,7 @@ import { isGradableWorkBlock } from '../../lib/learningStatus'
 import { Button, LinkButton, buttonClasses } from '../../components/ui/Button'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 import { lessonReturnUrl } from '../../lib/hafaStarterLinks'
+import { handoffMemory, hintArrivalState } from '../../lib/hintHandoff'
 
 const LESSON_TYPE_LABELS: Record<string, string> = {
   video: 'Video lesson',
@@ -75,11 +76,13 @@ export function LegacyLessonView() {
   const [loading, setLoading] = useState(true)
   const [noAccess, setNoAccess] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  // The cohort the last lesson load finished for; undefined until one has.
+  const [settledCohortId, setSettledCohortId] = useState<number | null | undefined>(undefined)
   const [savedData, setSavedData] = useState(false)
   const [helpRequests, setHelpRequests] = useState<HelpRequest[]>([])
   const [helpRequestsLoading, setHelpRequestsLoading] = useState(true)
   const { user } = useAuthContext()
-  const { selectedCohortId, cohorts } = useCohortContext()
+  const { selectedCohortId, cohorts, ready: cohortsReady } = useCohortContext()
   // Staff lesson payloads may omit cohort_id; the cohort the page was opened in scopes the header and counts.
   const headerCohortId = lesson?.cohort_id ?? (user?.is_staff ? selectedCohortId : null) ?? null
   const related = useRecordRelated('lesson', lesson?.id, { cohortId: headerCohortId })
@@ -123,6 +126,7 @@ export function LegacyLessonView() {
     if (!options?.silent) setLesson(null)
     if (!user?.is_staff && !selectedCohortId) {
       setLoading(false)
+      setSettledCohortId(selectedCohortId)
       return
     }
     return api.getLesson(Number(id), selectedCohortId ?? undefined).then((res) => {
@@ -145,7 +149,9 @@ export function LegacyLessonView() {
       setSavedData(true)
       setLoadError(`${options?.silent ? 'Showing the last loaded lesson. ' : ''}${loadFailureMessage('Lesson', {})}`)
     }).finally(() => {
-      if (currentRequest === requestId.current) setLoading(false)
+      if (currentRequest !== requestId.current) return
+      setLoading(false)
+      setSettledCohortId(selectedCohortId)
     })
   }, [id, selectedCohortId, user?.is_staff])
 
@@ -207,6 +213,47 @@ export function LegacyLessonView() {
     })
     return () => cancelAnimationFrame(frame)
   }, [lesson, location.hash, location.key])
+
+  // Arriving from Get a hint in Hafa Code (index.html turned /hint-handoff
+  // into ?hint=<state>#block-<id>). Once the lesson and the server's helper
+  // state for the block are in, the block's panel area learns how the learner
+  // arrived and the marker leaves the address. Hafa Code's attached code is
+  // taken from page memory only when the helper is available on that block
+  // for this learner now; every other arrival discards it unsent.
+  const [arrival, setArrival] = useState<{ lessonId: number; blockId: number; arrival: HintArrival } | null>(null)
+  const hintState = hintArrivalState(location.search)
+  const landedRef = useRef<string | null>(null)
+  const userId = user?.id
+  const isStaff = Boolean(user?.is_staff)
+  useEffect(() => {
+    if (!hintState || loading || landedRef.current === location.key) return
+    // A link without cohort_id waits for the learner's cohorts, and for the
+    // lesson load in the cohort they resolve to, before giving up on the code.
+    if (!cohortsReady || settledCohortId !== selectedCohortId) return
+    if (noAccess || !lesson) return handoffMemory.discard()
+    // Wait for the address to move to the cohort copy's ids (above).
+    if (lesson.moved_from && lesson.moved_from.lesson_id === Number(id)) return
+    landedRef.current = location.key
+    const blockId = Number(/^#block-(\d+)$/.exec(location.hash)?.[1])
+    const block = lesson.content_blocks.find((candidate) => candidate.id === blockId)
+    let next: HintArrival | null = null
+    if (block && userId && !isStaff && !savedData && lesson.cohort_id) {
+      if (block.study_helper_panel !== 'available') next = { kind: 'unavailable' }
+      else if (hintState === 'signin') next = { kind: 'signin' }
+      else {
+        const payload = hintState === '1' ? handoffMemory.take(lesson.id, block.id, userId, lesson.moved_from) : null
+        next = payload ? { kind: 'attached', payload } : { kind: 'paste' }
+      }
+    }
+    if (next?.kind !== 'attached') handoffMemory.discard()
+    setArrival(block && next ? { lessonId: lesson.id, blockId: block.id, arrival: next } : null)
+    const params = new URLSearchParams(location.search)
+    params.delete('hint')
+    navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state })
+  }, [hintState, loading, cohortsReady, settledCohortId, selectedCohortId, noAccess, lesson, id, location, userId, isStaff, savedData, navigate])
+  const arrivalFor = (blockId: number) => arrival && lesson && arrival.lessonId === lesson.id && arrival.blockId === blockId ? arrival.arrival : undefined
+  // Only the arrival's own block closing its panel drops the arrival.
+  const closeArrival = useCallback((blockId: number) => setArrival((current) => (current?.blockId === blockId ? null : current)), [])
 
   if (noAccess) return <NoAccess />
   if (loading) return <LoadingSpinner message="Loading lesson..." />
@@ -296,7 +343,7 @@ export function LegacyLessonView() {
     <div className="min-w-0 space-y-5"><LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4">
       <RubricPanel rubric={block.rubric} />
       <ContentBlockRenderer block={block} {...playback} enableVideoPageShortcuts={block.id === primaryVideoId} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} aiGradingNoticeActive={lesson.ai_grading_notice_active === true} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={blockReturn(block)} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} />
-      <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="top" className="mt-3" />
+      <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="top" className="mt-3" arrival={arrivalFor(block.id)} onArrivalClosed={closeArrival} />
     </section>} /></div>
   </LessonExperience>
 
@@ -387,7 +434,7 @@ export function LegacyLessonView() {
               lessonReturn={blockReturn(block)}
               onProgressUpdate={() => loadLesson({ silent: true })}
             />
-            <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="below" />
+            <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="below" arrival={arrivalFor(block.id)} onArrivalClosed={closeArrival} />
             {!user?.is_staff && lesson.cohort_id && block.submission_type === 'manual_complete' && block.submissions?.[0]?.grade === 'R' && supportCapabilities?.support_mode === 'course_question' && <CourseSupport capabilities={supportCapabilities} cohortId={lesson.cohort_id} contextLabel={`${lesson.title} · feedback`} contextPath={`${window.location.origin}/lessons/${lesson.id}${cohortQuery}#block-${block.id}`} buttonLabel="Ask about this feedback" />}
             {!user?.is_staff && lesson.cohort_id && (['exercise', 'code_challenge'].includes(block.block_type) || block.submissions?.[0]?.grade === 'R') && (
               <div className="flex justify-end">
