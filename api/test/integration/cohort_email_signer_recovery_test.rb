@@ -529,6 +529,101 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_equal [ [ "planned", nil ] ] * 2, [ own, other ].map { |row| row.reload.values_at(:state, :reason_code) }
   end
 
+  test "an admin whose deletion completed cannot pause, resume, resolve or author a template while their membership stays active" do
+    fixture = school("North")
+    approve(fixture, actor: fixture.backup)
+    item = open_item(fixture)
+    complete(processing_request(fixture.admin), operator: fixture.backup)
+    assert SchoolMembership.find_by!(school: fixture.school, user: fixture.admin).active?
+
+    as(fixture.admin, fixture) { |headers| post "/api/v1/cohorts/#{fixture.cohort.id}/email_schedule/pause", headers:, as: :json }
+    assert_response :forbidden
+    assert_nil CohortEmailDispatchControl.find_by(cohort: fixture.cohort)&.paused_at
+    as(fixture.backup, fixture) { |headers| post "/api/v1/cohorts/#{fixture.cohort.id}/email_schedule/pause", headers:, as: :json }
+    assert_response :ok
+    as(fixture.admin, fixture) { |headers| post "/api/v1/cohorts/#{fixture.cohort.id}/email_schedule/resume", headers:, as: :json }
+    assert_response :forbidden
+    assert_equal fixture.backup.id, CohortEmailDispatchControl.find_by!(cohort: fixture.cohort).paused_by_id, "Still paused by the current admin"
+
+    as(fixture.admin, fixture) do |headers|
+      post "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items/#{item.id}/resolve", headers:, as: :json,
+        params: { resolution_code: "resolved_separately" }
+    end
+    assert_response :forbidden
+    assert_nil item.reload.resolved_at
+
+    template = { name: "Reminder", subject: "Reminder", body: "See you in class.", rules: { trigger: { kind: "manual" } } }
+    as(fixture.admin, fixture) { |headers| post "/api/v1/cohort_email_templates", headers:, as: :json, params: { cohort_email_template: template } }
+    assert_response :forbidden
+    as(fixture.backup, fixture) { |headers| post "/api/v1/cohort_email_templates", headers:, as: :json, params: { cohort_email_template: template } }
+    assert_response :created, "A current admin still authors templates"
+
+    assert_empty attributed_to(fixture.admin)
+  end
+
+  def test_deleted_admin_pause_resume_and_resolution_race_completion_in_both_orders
+    actions = {
+      pause: ->(fixture, _item) { change_pause(fixture, fixture.admin, pause: true) },
+      resume: ->(fixture, _item) { change_pause(fixture, fixture.admin, pause: false) },
+      resolve: ->(fixture, item) { resolve(fixture, fixture.admin, item) }
+    }
+    actions.each do |name, action|
+      %i[completion_first actor_first].each do |order|
+        label = "#{name} #{order}"
+        fixture = school("Race#{@schools.size}")
+        approve(fixture, actor: fixture.backup)
+        item = open_item(fixture)
+        change_pause(fixture, fixture.backup, pause: true) if name == :resume
+        request = processing_request(fixture.admin)
+
+        if order == :completion_first
+          worker = nil
+          race_transaction do
+            complete(request, operator: fixture.backup)
+            worker = in_thread do
+              race_transaction { action.call(fixture, item) }
+              :done
+            rescue SchoolContext::Denied
+              :denied
+            end
+            wait_until_blocked_or_done(worker)
+            assert worker.alive?, "#{label}: the action waits for completion"
+          end
+          assert_equal :denied, Timeout.timeout(20) { worker.value }, label
+          control = CohortEmailDispatchControl.find_by(cohort: fixture.cohort)
+          if name == :resume
+            assert_equal fixture.backup.id, control.paused_by_id, "#{label}: still paused by the current admin"
+          else
+            assert_nil control&.paused_at, "#{label}: not paused"
+          end
+          assert_nil item.reload.resolved_at, "#{label}: the item stays open"
+        else
+          locked, release = Queue.new, Queue.new
+          worker = in_thread do
+            race_transaction do
+              action.call(fixture, item)
+              locked << true
+              release.pop
+            end
+            :done
+          end
+          Timeout.timeout(20) { locked.pop }
+          writer = in_thread { race_transaction { complete(request, operator: fixture.backup) } }
+          wait_until_blocked_or_done(writer)
+          assert writer.alive?, "#{label}: completion waits for the action"
+          release << true
+          assert_equal :done, Timeout.timeout(20) { worker.value }, label
+          Timeout.timeout(20) { writer.value }
+          # The action committed first, and completion cleared its attribution.
+          assert CohortEmailDispatchControl.find_by!(cohort: fixture.cohort).paused_at, label if name == :pause
+          assert_equal "resolved_separately", item.reload.resolution_code, label if name == :resolve
+        end
+        assert DataDeletionRequest.find(request.id).status_completed?, label
+        assert_empty attributed_to(fixture.admin), "#{label}: no cohort email row names the deleted admin"
+      end
+    end
+  end
+
   private
 
   def school(name, signer: nil, signer_role: :admin)
@@ -622,6 +717,49 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
   end
 
   def plan(fixture) = CohortEmails::Planner.new(clock: -> { NOW }).call(school_id: fixture.school.id)
+
+  # An open "Signer needs reassignment" item on a held learner delivery.
+  def open_item(fixture)
+    occurrence = occurrence(fixture)
+    row = delivery(occurrence, learner(fixture, "held"), state: "review_required", reason_code: "signer_needs_reassignment")
+    CohortEmailAttentionItem.create_or_find_open!(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:delivery:#{row.id}",
+      reason_code: "signer_needs_reassignment", schedule_revision_id: occurrence.schedule_revision_id, occurrence_id: occurrence.id,
+      recipient_delivery_id: row.id)
+  end
+
+  # The pause and resolution controllers' lock order: school, settings, then the service.
+  def with_admin_write(fixture)
+    ApplicationRecord.transaction do
+      school = School.lock("FOR NO KEY UPDATE").find(fixture.school.id)
+      setting = SchoolSetting.find_by!(school_id: school.id)
+      setting.lock!("FOR SHARE")
+      yield school, setting, Cohort.find(fixture.cohort.id)
+    end
+  end
+
+  def change_pause(fixture, actor, pause:)
+    with_admin_write(fixture) do |school, setting, cohort|
+      CohortEmails::DispatchControl.new(cohort, actor:, school:).change!(pause:, setting:)
+    end
+  end
+
+  def resolve(fixture, actor, item)
+    with_admin_write(fixture) do |school, setting, cohort|
+      CohortEmails::AttentionResolution.call(cohort:, school:, setting:, item_id: item.id, actor:, outcome: "resolved_separately",
+        reviewed_outcome: nil, reconciled: nil, acknowledge: nil)
+    end
+  end
+
+  # Cohort email rows that record the person as the acting staff member.
+  def attributed_to(user)
+    {
+      paused: CohortEmailDispatchControl.where(paused_by_id: user.id).ids,
+      resolved: CohortEmailAttentionItem.where(resolved_by_id: user.id).ids,
+      approved: CohortEmailScheduleRevision.where(approved_by_id: user.id).ids,
+      confirmed: CohortEmailOccurrence.where(created_by_id: user.id).ids,
+      authored: CohortEmailTemplateVersion.where(created_by_id: user.id).ids
+    }.reject { |_, ids| ids.empty? }
+  end
 
   def remap(fixture, user)
     revision = as(fixture.admin, fixture) do |headers|

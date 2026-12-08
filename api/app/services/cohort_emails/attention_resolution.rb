@@ -36,7 +36,10 @@ module CohortEmails
       scope = AttentionManager.visible_scope(cohort)
       candidate = scope.find(item_id)
       recipient_id = candidate.recipient_delivery&.recipient_user_id
-      User.where(id: [ actor.id, recipient_id ]).order(:id).lock("FOR SHARE").load
+      User.where(id: [ actor.id, recipient_id ]).order(:id).lock("FOR SHARE").load # L4
+      # Under that lock, which account deletion completion takes first, so a
+      # completed deletion can't write the person back as resolved_by_id.
+      raise SchoolContext::Denied if DataDeletionRequest.status_completed.exists?(user_id: actor.id)
       cohort.lock!("FOR NO KEY UPDATE")
       unless Gate.new(school, setting).enabled? && !cohort.archived?
         raise SchoolContext::Denied.new("Cohort email review is read-only", code: "cohort_email_unavailable")
