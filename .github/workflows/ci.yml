@@ -136,7 +136,7 @@ jobs:
         run: bin/rubocop -f github
 
   test:
-    timeout-minutes: 40
+    timeout-minutes: 60
     needs: changes
     if: needs.changes.outputs.run_full == 'true'
     # Ruby 3.3.7 has a prebuilt toolchain on this pinned runner image.
