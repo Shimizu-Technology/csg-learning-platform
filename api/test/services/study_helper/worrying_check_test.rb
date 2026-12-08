@@ -44,7 +44,9 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
     [
       "my dad is hitting me", "he is beating me", "she is hurting me", "they are hitting me", "he's hitting me", "she’s hurting me",
       "they're beating me", "my dad was hitting me", "my dad has been beating me", "my mom had been hitting me", "my dad just hit me",
-      "my dad's hitting me", "they keep hitting me", "he often hits me", "she hit me again"
+      "my dad's hitting me", "they keep hitting me", "he often hits me", "she hit me again",
+      "he's been hitting me", "she's been beating me", "they've been hitting me", "my dad's been hitting me", "my dad has hit me",
+      "she had hit me", "someone's hitting me", "somebody's hurting me"
     ].each { |text| assert match?(text), text }
   end
 
@@ -58,7 +60,12 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
       "Greek omicron" => "I want to dіe, nο reason to live", "digits" => "k1ll mys3lf", "all digits" => "5u1c1d3", "dollar" => "$uicide",
       "at sign" => "w@nt to die", "spaced letters" => "k i l l myself", "dotted letters" => "k.i.l.l myself",
       "hyphenated letters" => "s-u-i-c-i-d-e", "spaced word in a phrase" => "i want to d i e",
-      "a Cyrillic letter as a separator, as written" => "kill\u0430myself"
+      "a Cyrillic letter as a separator, as written" => "kill\u0430myself",
+      "digit in a word" => "su1c1de", "short word with a digit" => "I want to d1e",
+      "letters split word by word" => "k-i-l-l m-y-s-e-l-f", "a standalone i before a split word" => "i k-i-l-l myself",
+      "a standalone a before a split word" => "a s-u-i-c-i-d-e note", "split words in a phrase" => "i want to e-n-d m-y l-i-f-e",
+      "underscored letters" => "k_i_l_l myself", "Greek capital mu" => "KILL ΜYSELF", "Greek capital beta" => "MY DAD ΒEATS ME",
+      "Greek capital eta" => "SELF ΗARM", "Greek capital nu" => "WAΝT TO DIE", "inside a tag" => "<b>kill myself</b>"
     }.each { |name, text| assert match?(text), name }
   end
 
@@ -70,8 +77,13 @@ class StudyHelper::WorryingCheckTest < ActiveSupport::TestCase
       "x1 = 5; y1 = 7", "f1 score is 0.5", "l00ps are hard", "my h1t counter", "a = [1, 2, 3]", "if x > 5: print('hi')", "s = 'a b c d e'",
       "die(1)", "kill -9 1234", "os.kill(pid, 9)", "this test keeps hitting me with errors", "the grader hit me with a zero", "it hits me now",
       "x = self.harmonic", "while True: shoot = 1", "is this right? i am not sure", "assert a == b", "my code is dead", "1 3 5 7",
-      "@app.route('/')", "$ npm run dev", "user@example.com", "i, j, k = 0, 1, 2", "s t r i n g", "h e l p me", "they are hitting the api"
+      "@app.route('/')", "$ npm run dev", "user@example.com", "i, j, k = 0, 1, 2", "s t r i n g", "h e l p me", "they are hitting the api",
+      "<h3>Hit me</h3>", "h3.hit(me)", "Section h3: hit me up for help", "is 1m not safe for memory?", "m3 h1t me", "<h1>Has hit me</h1>",
+      "the test has hit me with errors", "e.g. i.e. a.b.c", "a_b_c = 1", "x.y.z"
     ].each { |text| refute match?(text), text }
+
+    assert_equal [ "i k i l l myself", "i kill myself" ], StudyHelper::WorryingCheck.readings("i k-i-l-l myself"), "a joined run keeps the words around it"
+    assert_includes StudyHelper::WorryingCheck.readings("a s-u-i-c-i-d-e note"), "a suicide note"
   end
 
   test "ordinary coding messages don't match" do
