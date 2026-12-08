@@ -148,6 +148,33 @@ class StudyHelperAskLeonTest < ActionDispatch::IntegrationTest
     assert_equal [ @thread.id ], links(other).map(&:thread_id)
   end
 
+  test "when the request that won the race closes before this send finds it, the create runs again instead of failing" do
+    other = nil
+    looked = 0
+    real = StudyHelper::AskLeon.method(:active_request)
+    lookup = lambda do |*args|
+      looked += 1
+      case looked
+      when 1
+        other = HelpRequest.create!(student: @learner, cohort: @cohort, context_type: :exercise, context_source: :primary, context_id: @block.id,
+          context_label: "Sum a list", context_path: "/lessons/#{@lesson.id}", category: :concept, message: "From the page.")
+        nil
+      when 2
+        other.cancel!
+        real.call(*args)
+      else real.call(*args)
+      end
+    end
+    StudyHelper::AskLeon.stub(:active_request, lookup) { ask(@learner, thread: @thread) }
+
+    assert_response :created
+    assert_equal "created", response.parsed_body["outcome"]
+    created = HelpRequest.find(response.parsed_body.dig("help_request", "id"))
+    refute_equal other.id, created.id
+    assert_equal [ "canceled", "open" ], [ other.reload.status, created.status ]
+    assert_equal [ @thread.id ], links(created).map(&:thread_id)
+  end
+
   test "after the request is resolved or canceled, Ask Leon opens a new one" do
     ask(@learner, thread: @thread)
     first = HelpRequest.find(response.parsed_body.dig("help_request", "id"))
@@ -246,6 +273,54 @@ class StudyHelperAskLeonTest < ActionDispatch::IntegrationTest
     ask(@learner, thread: @thread, client_request_id: "short")
     assert_response :unprocessable_entity
     assert_nothing_written
+  end
+
+  # The panel names the exercise only where the learner could ask about it.
+
+  test "the panel gives Ask Leon the exercise's name and the open request, for the learner's own readable exercise" do
+    panel(@learner, @block)
+    assert_response :success
+    assert_equal({ "exercise_label" => "Sum a list", "open_help_request_id" => nil }, response.parsed_body["ask_leon"])
+    ask(@learner, thread: @thread)
+    panel(@learner, @block)
+    assert_equal response.parsed_body.dig("ask_leon", "open_help_request_id"), HelpRequest.where(student: @learner).sole.id
+  end
+
+  test "the panel gives no title for another course's block, an unpublished or locked one, or another cohort" do
+    other_curriculum = Curriculum.create!(name: "Other Course", school_id: @school.id)
+    other_lesson = Lesson.create!(curriculum_module: CurriculumModule.create!(curriculum: other_curriculum, name: "Elsewhere", position: 0,
+      day_offset: 0, schedule_days: "daily"), title: "Other lesson", position: 0, release_day: 0)
+    unpublished = Lesson.create!(curriculum_module: @module, title: "Draft lesson", position: 1, release_day: 0, published: false)
+    locked_module = CurriculumModule.create!(curriculum: @curriculum, name: "Week ten", position: 1, day_offset: 70, schedule_days: "daily")
+    locked = Lesson.create!(curriculum_module: locked_module, title: "Later lesson", position: 0, release_day: 0)
+    ModuleAssignment.create!(enrollment: @learner.enrollments.find_by(cohort: @cohort), curriculum_module: locked_module, unlocked: false)
+    blocks = {
+      "another course's block" => other_lesson.content_blocks.create!(block_type: :exercise, position: 0, title: "SECRET-OTHER-COURSE", body: "x"),
+      "an unpublished lesson's block" => unpublished.content_blocks.create!(block_type: :exercise, position: 0, title: "SECRET-DRAFT", body: "x"),
+      "a locked lesson's block" => locked.content_blocks.create!(block_type: :exercise, position: 0, title: "SECRET-LOCKED", body: "x")
+    }
+    blocks.each do |name, block|
+      panel(@learner, block)
+      assert_response :success, name
+      assert_nil response.parsed_body["ask_leon"], name
+      refute_includes response.body, "SECRET", name
+    end
+
+    panel(@learner, @block, cohort: @other_cohort)
+    assert_response :forbidden, "a cohort the learner isn't in reads as missing"
+    refute_includes response.body, "Sum a list"
+  end
+
+  test "a help request's links list nothing for a learner, an observer or another cohort's instructor, whoever asks" do
+    ask(@learner, thread: @thread)
+    request = HelpRequest.find(response.parsed_body.dig("help_request", "id"))
+    context = ->(user) { SchoolContext.from_membership(@school.school_memberships.find_by!(user: user)) }
+    { "the learner" => @learner, "an observer" => @observer, "another cohort's instructor" => @other_instructor }.each do |name, viewer|
+      assert_empty StudyHelper::ConversationAccess.help_request_links(viewer, context.call(viewer), request), name
+    end
+    assert_empty StudyHelper::ConversationAccess.help_request_links(@other_admin, SchoolContext.from_membership(@other_school.school_memberships.find_by!(user: @other_admin)), request),
+      "another school's admin"
+    assert_equal [ "available" ], StudyHelper::ConversationAccess.help_request_links(@instructor, context.call(@instructor), request).map { |link| link[:state] }
   end
 
   # Who can open.
@@ -442,6 +517,10 @@ class StudyHelperAskLeonTest < ActionDispatch::IntegrationTest
     params = { cohort_id: @cohort.id, content_block_id: block.id, message: message, client_request_id: client_request_id }
     params[:thread_id] = thread.is_a?(Integer) ? thread : thread.id if thread
     as_user(user, school: school) { post "/api/v1/study_helper/ask_leon", params: params, headers: @headers, as: :json }
+  end
+
+  def panel(user, block, cohort: @cohort)
+    as_user(user) { get "/api/v1/study_helper/panel", params: { cohort_id: cohort.id, content_block_id: block.id }, headers: @headers }
   end
 
   def show_request(user, request, school: @school)

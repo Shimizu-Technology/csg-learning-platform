@@ -113,18 +113,37 @@ const ASK_FOR_HELP: Record<HelpPlacement, string> = {
   below: 'Ask for help below',
 }
 
-function failedNotice(helpAt: HelpPlacement) {
-  return `The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or use ${ASK_FOR_HELP[helpAt]} to reach your instructor.`
+// askName: who Ask Leon reaches when it's in the panel (the instructor's
+// first name, or "your instructor"); the notice then points to it.
+function failedNotice(helpAt: HelpPlacement, askName?: string | null) {
+  const next = askName ? `tap Ask ${askName} below` : `use ${ASK_FOR_HELP[helpAt]} to reach your instructor`
+  return `The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or ${next}.`
 }
 
-function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
+function turnNotice(status: TurnStatus, helpAt: HelpPlacement, askName?: string | null) {
   const notices: Partial<Record<TurnStatus, string>> = {
     busy: 'The helper is busy with another student. Try again in a few seconds.',
     too_long: "That's too long for the helper. Shorten your message or the code you attached.",
     another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
     burst_limited: 'The hint helper is getting a lot of messages right now. Wait a minute, then send again.',
   }
-  return notices[status] || failedNotice(helpAt)
+  return notices[status] || failedNotice(helpAt, askName)
+}
+
+// What Ask Leon needs to stay on the page once the helper closes: given only
+// while the course's support goes to the Support queue and the server named
+// the exercise for this learner.
+export type UnavailableAsk = { exerciseLabel: string; openRequestId: number | null; instructorName: string | null; threadId: number | null }
+
+export function askLeonContext(panel: Pick<Panel, 'ask_leon'> | null, limits: Limits | null, thread: Thread | null): UnavailableAsk | null {
+  const support = limits?.support
+  if (!panel?.ask_leon || support?.mode !== 'available' || support.route !== 'help_request') return null
+  return {
+    exerciseLabel: panel.ask_leon.exercise_label,
+    openRequestId: panel.ask_leon.open_help_request_id,
+    instructorName: support.instructor_first_name,
+    threadId: thread && thread.messages.length > 0 ? thread.id : null,
+  }
 }
 
 // When today's messages come back: the server's reset, the next midnight in
@@ -315,7 +334,7 @@ function MessageBubble({ message }: { message: Message }) {
 // arrival is how the learner got here from Get a hint in Hafa Code: the code
 // card, or a note saying why the code isn't there, sits under the heading
 // whatever state the panel is in. onAttachmentRemoved drops the card's code.
-export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrival, onAttachmentRemoved }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void; arrival?: HintArrival; onAttachmentRemoved?: () => void }) {
+export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrival, onAttachmentRemoved }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: (ask: UnavailableAsk | null) => void; arrival?: HintArrival; onAttachmentRemoved?: () => void }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
@@ -413,6 +432,18 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     }
   }, [sending])
   useEffect(() => { threadRef.current = thread }, [thread])
+  // The panel and limits as last shown, for Ask Leon once the helper closes,
+  // and who Ask Leon reaches, for the failure notice.
+  const panelRef = useRef<Panel | null>(null)
+  const limitsRef = useRef<Limits | null>(null)
+  const askName = useRef<string | null>(null)
+  useEffect(() => {
+    panelRef.current = panel
+    limitsRef.current = limits
+    const ask = askLeonContext(panel, limits, null)
+    askName.current = ask ? ask.instructorName || 'your instructor' : null
+  }, [panel, limits])
+  const close = useCallback(() => onUnavailable(askLeonContext(panelRef.current, limitsRef.current, threadRef.current)), [onUnavailable])
 
   // Decoding runs in its own chunk, loaded only when code arrived. Any
   // failure, a load error included, becomes the paste note: nothing is
@@ -443,9 +474,9 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setLoadError(false)
     const result = await api.getStudyHelperPanel(cohortId, blockId)
     if (seq !== readSeq.current) return
-    if (result.status === 403) return onUnavailable()
+    if (result.status === 403) return onUnavailable(null)
     if (!result.data) return setLoadError(true)
-    if (!result.data.available) return onUnavailable()
+    if (!result.data.available) return onUnavailable(askLeonContext(result.data, result.data.limits, result.data.thread))
     setPanel(result.data)
     setLimits(result.data.limits)
     setThread(result.data.thread)
@@ -511,22 +542,22 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       setNotice(null)
       setDraft('')
     } else if (status === 'unavailable') {
-      onUnavailable()
+      close()
     } else if (status === 'screen_blocked') {
       const where = sentCode.current ? 'your message or code includes' : 'it includes'
       setNotice(`Your message wasn't sent. It looks like ${where} ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
     } else if (status === 'too_long') {
       setNotice(turnNotice(status, helpAt))
     } else {
-      fail(turnNotice(status, helpAt))
+      fail(turnNotice(status, helpAt, askName.current))
     }
-  }, [fail, helpAt, onUnavailable])
+  }, [close, fail, helpAt])
 
   // What a send's answer settles. 'follow' when the turn may still be
   // running or its answer was lost (no response, a timeout, a server error).
   const settleSend = useCallback((result: ApiResponse<TurnResponse>): 'done' | 'follow' => {
     if (result.status === 403) {
-      onUnavailable()
+      close()
     } else if (result.errorCode === 'disclosure_required') {
       void load()
     } else if (result.data) {
@@ -535,12 +566,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     } else if (result.status === 422) {
       setNotice(result.error)
     } else if (result.status && result.status < 500) {
-      fail(failedNotice(helpAt))
+      fail(failedNotice(helpAt, askName.current))
     } else {
       return 'follow'
     }
     return 'done'
-  }, [fail, helpAt, load, onUnavailable, showTurn])
+  }, [close, fail, helpAt, load, showTurn])
 
   // Keeps the turn's server deadline, here and for a reload, once an answer
   // says the turn is still running.
@@ -563,8 +594,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     while (mounted.current) {
       const result = await withinRecovery(pending, (signal) => api.getStudyHelperTurn(pending.id, signal))
       if (!mounted.current) return
-      if (!result) return fail(failedNotice(helpAt))
-      if (result.status === 403) return onUnavailable()
+      if (!result) return fail(failedNotice(helpAt, askName.current))
+      if (result.status === 403) return close()
       if (result.data && !ACTIVE_STATUSES.includes(result.data.turn.status)) return showTurn(result.data)
       pending = track(pending, result.data)
       if (result.status === 404 && again) {
@@ -572,14 +603,14 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         again = undefined
         const sent = await withinRecovery(pending, (signal) => api.sendStudyHelperMessage(request, signal))
         if (!mounted.current) return
-        if (!sent) return fail(failedNotice(helpAt))
+        if (!sent) return fail(failedNotice(helpAt, askName.current))
         if (settleSend(sent) === 'done') return
         pending = track(pending, sent.data)
         continue
       }
       await wait(Math.min(TURN_POLL_MS, recoveryEnds(pending) - Date.now()))
     }
-  }, [fail, helpAt, onUnavailable, settleSend, showTurn, track])
+  }, [close, fail, helpAt, settleSend, showTurn, track])
 
   const endTurn = useCallback(() => {
     if (!mounted.current) return
@@ -764,7 +795,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // here, and prominent at the hand-off step, at a limit or when the helper
   // couldn't answer.
   const support = limits?.support
-  const askLeon = support?.mode === 'available' && support.route === 'help_request'
+  const askLeon = Boolean(panel.ask_leon) && support?.mode === 'available' && support.route === 'help_request'
   const askProminent = Boolean(thread?.at_handoff || (limits && limits.state !== 'open') || helperFailed)
   return (
     <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
@@ -931,7 +962,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         </div>
         <p className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
       </form>
-      {askLeon && (
+      {askLeon && support && panel.ask_leon && (
         <StudyHelperAskLeon
           cohortId={cohortId}
           blockId={blockId}
@@ -940,7 +971,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           openRequestId={panel.ask_leon.open_help_request_id}
           instructorName={support.instructor_first_name}
           prominent={askProminent}
-          onSent={(data) => setPanel((current) => current && { ...current, ask_leon: { ...current.ask_leon, open_help_request_id: data.help_request.id } })}
+          onSent={(data) => setPanel((current) => current && current.ask_leon && { ...current, ask_leon: { ...current.ask_leon, open_help_request_id: data.help_request.id } })}
           onFieldFocus={keepInView}
           onFieldBlur={endKeepInView}
         />

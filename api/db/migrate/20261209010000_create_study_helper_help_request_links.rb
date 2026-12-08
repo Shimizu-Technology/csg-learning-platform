@@ -13,15 +13,21 @@
 #   shows "Conversation expired".
 # - help_request_reply_id is set to null: HelpRequest#destroy deletes its
 #   replies before its own row.
-# A new, empty table, so its keys are created valid.
 #
 # study_helper_flags.help_request_id: the request an Ask Leon flag was raised
 # for, set to null when the request is deleted (Cohort#destroy destroys help
 # requests before the cohort row). The partial unique index raises the flag
-# at most once per (thread, help request). Every existing row is null, so the
-# foreign key validates at once, and the indexes are built in this transaction
-# on a table that is small before launch; lock_timeout stops the migration
-# rather than queue writes behind it.
+# at most once per (thread, help request).
+#
+# Every foreign key references a live table (schools, help_requests,
+# help_request_replies, study_helper_threads), so each is added NOT VALID:
+# adding one takes only a brief SHARE ROW EXCLUSIVE lock and scans nothing.
+# The next migration validates them under SHARE UPDATE EXCLUSIVE, which
+# doesn't block writes. Nothing writes these columns before both run, so
+# every row already satisfies them. The indexes are built in this
+# transaction on a new table and on study_helper_flags, which is small
+# before launch; lock_timeout stops the migration rather than queue writes
+# behind it.
 class CreateStudyHelperHelpRequestLinks < ActiveRecord::Migration[8.1]
   def up
     set_timeouts
@@ -40,13 +46,13 @@ class CreateStudyHelperHelpRequestLinks < ActiveRecord::Migration[8.1]
       t.index :help_request_reply_id, where: "help_request_reply_id IS NOT NULL", name: "idx_study_helper_help_request_links_reply"
     end
 
-    add_foreign_key :study_helper_help_request_links, :schools, name: "fk_study_helper_help_request_links_school"
+    add_foreign_key :study_helper_help_request_links, :schools, name: "fk_study_helper_help_request_links_school", validate: false
     add_foreign_key :study_helper_help_request_links, :help_requests, column: %i[school_id help_request_id], primary_key: %i[school_id id],
-      on_delete: :cascade, name: "fk_study_helper_help_request_links_request"
+      on_delete: :cascade, name: "fk_study_helper_help_request_links_request", validate: false
     add_foreign_key :study_helper_help_request_links, :study_helper_threads, column: :thread_id, on_delete: :nullify,
-      name: "fk_study_helper_help_request_links_thread"
+      name: "fk_study_helper_help_request_links_thread", validate: false
     add_foreign_key :study_helper_help_request_links, :help_request_replies, column: :help_request_reply_id, on_delete: :nullify,
-      name: "fk_study_helper_help_request_links_reply"
+      name: "fk_study_helper_help_request_links_reply", validate: false
 
     add_column :study_helper_flags, :help_request_id, :bigint
     add_index :study_helper_flags, %i[thread_id help_request_id], unique: true, where: "kind = 'ask_leon'",
@@ -54,7 +60,7 @@ class CreateStudyHelperHelpRequestLinks < ActiveRecord::Migration[8.1]
     add_index :study_helper_flags, :help_request_id, where: "help_request_id IS NOT NULL",
       name: "idx_study_helper_flags_help_request"
     add_foreign_key :study_helper_flags, :help_requests, column: :help_request_id, on_delete: :nullify,
-      name: "fk_study_helper_flags_help_request"
+      name: "fk_study_helper_flags_help_request", validate: false
   end
 
   def down

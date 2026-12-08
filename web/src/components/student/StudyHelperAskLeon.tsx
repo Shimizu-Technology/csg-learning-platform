@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { AlertCircle, CheckCircle2, LifeBuoy, Send } from 'lucide-react'
 import { api } from '../../lib/api'
 import { createClientMessageId } from '../../lib/messageComposerState'
@@ -39,30 +40,40 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
   // Whether this form adds to an open request, fixed when it opens, so the
   // note above the buttons doesn't change once it's sent.
   const [followsUp, setFollowsUp] = useState(false)
-  // One id per send, kept while the text is unchanged: a retry of a send
-  // whose answer was lost finds what the first one saved.
-  const attempt = useRef<{ text: string; id: string } | null>(null)
+  // One id per send, kept while the text and the conversation are unchanged:
+  // a retry of a send whose answer was lost finds what the first one saved,
+  // and the same text from another conversation is a new send.
+  const attempt = useRef<{ text: string; threadId: number | null; id: string } | null>(null)
   const boxRef = useRef<HTMLTextAreaElement | null>(null)
   const name = instructorName || 'your instructor'
   const Name = instructorName || 'Your instructor'
   const fieldId = `hint-helper-ask-${blockId}`
   const noteId = `${fieldId}-note`
 
+  // Focus the box inside the tap itself: mobile Safari ignores a focus()
+  // that runs after the gesture, which would leave no keyboard open.
   const open = () => {
+    flushSync(() => {
+      setFollowsUp(openRequestId !== null)
+      setError(null)
+      setPhase('open')
+    })
+    boxRef.current?.focus({ preventScroll: true })
+  }
+
+  // Closing after a send starts the next message from the prefill again.
+  const close = () => {
     if (phase === 'sent') setDraft(askLeonPrefill(exerciseLabel))
-    setFollowsUp(openRequestId !== null)
-    setError(null)
-    setPhase('open')
-    // Focus inside the tap: mobile Safari opens the keyboard only then.
-    window.setTimeout(() => boxRef.current?.focus({ preventScroll: true }), 0)
+    setPhase('closed')
   }
 
   const send = async (event: FormEvent) => {
     event.preventDefault()
     const text = draft.trim()
     if (!text || sending || Array.from(text).length > ASK_LEON_MAX) return
-    const id = attempt.current?.text === text ? attempt.current.id : createClientMessageId()
-    attempt.current = { text, id }
+    const earlier = attempt.current
+    const id = earlier && earlier.text === text && earlier.threadId === threadId ? earlier.id : createClientMessageId()
+    attempt.current = { text, threadId, id }
     setSending(true)
     setError(null)
     const result = await api.askLeonFromStudyHelper({
@@ -135,11 +146,11 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
                   <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 break-words">Sent. {Name} has your question.</span>
                 </p>
-                <Button variant="quiet" onClick={() => setPhase('closed')}>Close</Button>
+                <Button variant="quiet" onClick={close}>Close</Button>
               </>
             ) : (
               <>
-                <Button variant="quiet" onClick={() => setPhase('closed')} disabled={sending}>Cancel</Button>
+                <Button variant="quiet" onClick={close} disabled={sending}>Cancel</Button>
                 <Button type="submit" className="ml-auto" disabled={sending || !draft.trim() || count > ASK_LEON_MAX}>
                   <Send className="h-4 w-4" aria-hidden="true" />{sending ? 'Sending…' : 'Send'}
                 </Button>

@@ -30,10 +30,10 @@ module StudyHelper
 
     # The conversations staff may read: the same rule as can_teach_cohort?,
     # as a query. None for learners, observers and anyone outside the school.
-    def staff_scope(viewer, context)
+    def staff_scope(viewer, context, now: Time.current)
       return StudyHelperThread.none unless viewer && context&.for_user?(viewer) && context.staff?
 
-      StudyHelperThread.live.where(school_id: context.school_id, cohort_id: context.accessible_cohorts(viewer).select(:id))
+      StudyHelperThread.live(now).where(school_id: context.school_id, cohort_id: context.accessible_cohorts(viewer).select(:id))
     end
 
     # The thread of a worrying flag, for the platform owner only. Nil for
@@ -59,16 +59,20 @@ module StudyHelper
 
     # How a help request's links read to staff, oldest first: available when
     # the viewer may open the conversation, expired once it is gone or past
-    # its metadata expiry. A conversation the viewer can't read is left out,
-    # so nothing about it shows. Help-request viewers and conversation readers
-    # are both the cohort's staff today, so that is a backstop.
+    # its metadata expiry. Nothing for anyone who can't read conversations in
+    # the request's cohort at its school (learners, observers, other cohorts'
+    # instructors), whoever called it. A conversation the viewer can't read is
+    # left out too, so nothing about it shows.
     def help_request_links(viewer, context, help_request, now: Time.current)
+      return [] unless viewer && context&.for_user?(viewer) && context.staff? && help_request.school_id == context.school_id &&
+        viewer.can_teach_cohort?(help_request.cohort, context: context)
+
       links = StudyHelperHelpRequestLink.where(school_id: help_request.school_id, help_request_id: help_request.id).order(:created_at, :id).to_a
       return [] if links.empty?
 
       thread_ids = links.filter_map(&:thread_id)
       live = StudyHelperThread.live(now).where(id: thread_ids).pluck(:id).to_set
-      readable = staff_scope(viewer, context).where(id: thread_ids).pluck(:id).to_set
+      readable = staff_scope(viewer, context, now: now).where(id: thread_ids).pluck(:id).to_set
       links.filter_map do |link|
         state = if !live.include?(link.thread_id) then "expired"
         elsif readable.include?(link.thread_id) then "available"

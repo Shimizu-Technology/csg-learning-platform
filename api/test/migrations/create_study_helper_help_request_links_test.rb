@@ -1,5 +1,6 @@
 require "test_helper"
 require Rails.root.join("db/migrate/20261209010000_create_study_helper_help_request_links").to_s
+require Rails.root.join("db/migrate/20261209010100_validate_study_helper_help_request_link_keys").to_s
 
 class CreateStudyHelperHelpRequestLinksTest < ActiveSupport::TestCase
   test "both directions set transactional timeouts and reverse the links table, the flag column, its indexes and key" do
@@ -18,6 +19,27 @@ class CreateStudyHelperHelpRequestLinksTest < ActiveSupport::TestCase
       assert_equal present, connection.index_exists?(:study_helper_flags, %i[thread_id help_request_id], name: "idx_study_helper_flags_ask_leon_help_request")
       assert_equal present, connection.foreign_keys(:study_helper_flags).any? { |key| key.name == "fk_study_helper_flags_help_request" }
     end
+    StudyHelperFlag.reset_column_information
+    StudyHelperHelpRequestLink.reset_column_information
+  end
+
+  test "the keys are added NOT VALID, and the next migration validates every one with transactional timeouts" do
+    connection = ActiveRecord::Base.connection
+    names = ValidateStudyHelperHelpRequestLinkKeys::KEYS.values.flatten
+    validated = -> { connection.select_rows("SELECT conname, convalidated FROM pg_constraint WHERE conname IN (#{names.map { |name| connection.quote(name) }.join(", ")})").to_h }
+
+    CreateStudyHelperHelpRequestLinks.new.migrate(:down)
+    CreateStudyHelperHelpRequestLinks.new.migrate(:up)
+    assert_equal names.to_h { |name| [ name, false ] }, validated.call, "added NOT VALID, so adding scans nothing"
+
+    connection.execute("SET LOCAL lock_timeout = '8s'")
+    ValidateStudyHelperHelpRequestLinkKeys.new.migrate(:up)
+    assert_equal "2s", connection.select_value("SHOW lock_timeout")
+    assert_equal "30s", connection.select_value("SHOW statement_timeout")
+    assert_equal names.to_h { |name| [ name, true ] }, validated.call
+    ValidateStudyHelperHelpRequestLinkKeys.new.migrate(:down)
+    assert_equal names.to_h { |name| [ name, true ] }, validated.call, "the down is a no-op"
+  ensure
     StudyHelperFlag.reset_column_information
     StudyHelperHelpRequestLink.reset_column_information
   end

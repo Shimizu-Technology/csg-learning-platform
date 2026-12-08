@@ -199,3 +199,34 @@ it('holds the message to the Support queue limit', async () => {
   expect(button('Send')!.disabled).toBe(true)
   expect(section()?.textContent).toContain('2,001/2,000')
 })
+
+it('points the failure notice to Ask Leon when it is in the panel, and to Ask for help otherwise', async () => {
+  const failed = { data: { turn: { client_request_id: 'x', status: 'provider_failed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: limits() }, error: null, status: 200 }
+  await renderPanel()
+  mocks.send.mockResolvedValue(failed)
+  await type(host.querySelector('textarea')!, 'Hint?')
+  await submit(host.querySelector('form')!)
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or tap Ask Leon below.")
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  const selfPaced = limits('open', { ...guided, route: 'course_question' })
+  await renderPanel({ limit: selfPaced })
+  mocks.send.mockResolvedValue({ ...failed, data: { ...failed.data, limits: selfPaced } })
+  await type(host.querySelector('textarea')!, 'Hint?')
+  await submit(host.querySelector('form')!)
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('or use Ask for help at the top of this lesson to reach your instructor.')
+})
+
+it('when a send finds the helper unavailable, hands Ask Leon the exercise and the conversation for the closed card', async () => {
+  const onUnavailable = vi.fn()
+  mocks.getPanel.mockResolvedValue({
+    data: { available: true, disclosure, message_max: 1500, thread: conversation(), earlier_threads: [], limits: limits(), ask_leon: { exercise_label: 'Sum a list', open_help_request_id: 5 } },
+    error: null, status: 200,
+  })
+  await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={onUnavailable} />))
+  mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'unavailable', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: limits() }, error: null, status: 200 })
+  await type(host.querySelector('textarea')!, 'Hint?')
+  await submit(host.querySelector('form')!)
+  expect(onUnavailable).toHaveBeenCalledWith({ exerciseLabel: 'Sum a list', openRequestId: 5, instructorName: 'Leon', threadId: 41 })
+})

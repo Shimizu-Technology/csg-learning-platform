@@ -19081,13 +19081,8 @@ export interface components {
             /** @description The learner's other conversations on this exercise, newest first. thread is the latest. */
             earlier_threads: components["schemas"]["StudyHelperThreadSummary"][];
             limits: components["schemas"]["StudyHelperLimits"];
-            /** @description What Ask Leon prefills and whether a send follows up an open request. */
-            ask_leon: {
-                /** @description The exercise's name, as the Support queue labels it. */
-                exercise_label: string;
-                /** @description The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request. */
-                open_help_request_id: number | null;
-            };
+            /** @description Null unless the learner could ask about this exercise now: enrolled in the cohort with guided help, on an exercise of the cohort's course that the lesson page lets them read. */
+            ask_leon: components["schemas"]["StudyHelperAskLeonPrefill"] | null;
         };
         /** @description The learner's hint messages today and any limit reached, with the support line to show beside it. It never carries amounts: a learner never sees money. */
         StudyHelperLimits: {
@@ -19292,6 +19287,13 @@ export interface components {
              * @enum {string}
              */
             state: "available" | "expired";
+        };
+        /** @description What Ask Leon prefills and whether a send follows up an open request. */
+        StudyHelperAskLeonPrefill: {
+            /** @description The exercise's name, as the Support queue labels it. */
+            exercise_label: string;
+            /** @description The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request. */
+            open_help_request_id: number | null;
         };
         StudyHelperAskLeonRequest: {
             cohort_id: number;

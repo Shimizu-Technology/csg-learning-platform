@@ -64,8 +64,8 @@ ids = ActiveRecord::Base.transaction do
   StudyHelperHelpRequestLink.create!(school_id: school.id, help_request: request, thread: expired, created_at: now - 2.days)
   StudyHelperHelpRequestLink.create!(school_id: school.id, help_request: request, thread: handoff, help_request_reply: reply, created_at: now)
   expired.destroy!
-  { lesson_id: lesson.id, cohort_id: cohort.id, block_id: block.id, help_request_id: request.id, started_thread_id: started.id,
-    handoff_thread_id: handoff.id }
+  { lesson_id: lesson.id, cohort_id: cohort.id, block_id: block.id, block_body: block.reload.body, help_request_id: request.id,
+    started_thread_id: started.id, handoff_thread_id: handoff.id }
 end
 
 path = File.expand_path('../../.qa-local/study-helper-ask-leon.json', __dir__)

@@ -40360,30 +40360,15 @@
             "$ref": "#/components/schemas/StudyHelperLimits"
           },
           "ask_leon": {
-            "type": "object",
-            "description": "What Ask Leon prefills and whether a send follows up an open request.",
-            "properties": {
-              "exercise_label": {
-                "type": "string",
-                "description": "The exercise's name, as the Support queue labels it."
+            "description": "Null unless the learner could ask about this exercise now: enrolled in the cohort with guided help, on an exercise of the cohort's course that the lesson page lets them read.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperAskLeonPrefill"
               },
-              "open_help_request_id": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request."
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "exercise_label",
-              "open_help_request_id"
-            ],
-            "additionalProperties": false
+            ]
           }
         },
         "required": [
@@ -41187,6 +41172,32 @@
           "linked_at",
           "from_follow_up",
           "state"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperAskLeonPrefill": {
+        "type": "object",
+        "description": "What Ask Leon prefills and whether a send follows up an open request.",
+        "properties": {
+          "exercise_label": {
+            "type": "string",
+            "description": "The exercise's name, as the Support queue labels it."
+          },
+          "open_help_request_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request."
+          }
+        },
+        "required": [
+          "exercise_label",
+          "open_help_request_id"
         ],
         "additionalProperties": false
       },

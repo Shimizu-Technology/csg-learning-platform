@@ -81,27 +81,38 @@ module StudyHelper
       reply && Result.new(help_request: reply.help_request, outcome: FOLLOWED_UP, reply: reply, replayed: true)
     end
 
+    # Tries to create the request a few times: a create that loses to
+    # another path's request (the page's own Ask for help) follows that one up
+    # instead, and if that request was closed before this send could find it,
+    # the create runs again.
+    CREATE_ATTEMPTS = 3
+
     def ask!(user:, resolved:, thread:, message:, client_request_id:, now:)
-      request = active_request(user, resolved)
-      return follow_up!(request, user: user, thread: thread, message: message, client_request_id: client_request_id, now: now) if request
+      CREATE_ATTEMPTS.times do
+        request = active_request(user, resolved)
+        return follow_up!(request, user: user, thread: thread, message: message, client_request_id: client_request_id, now: now) if request
 
-      request = begin
-        HelpRequest.transaction(requires_new: true) do
-          user.help_requests.create!(
-            cohort: resolved.cohort, context_type: resolved.context_type, context_source: resolved.context_source,
-            context_id: resolved.context_id, context_label: resolved.label, context_path: resolved.path,
-            category: "concept", urgency: "normal", message: message
-          )
-        end
-      rescue ActiveRecord::RecordNotUnique
-        # The page's Ask for help created one first: this send follows it up.
-        existing = active_request(user, resolved)
-        raise unless existing
+        request = create_request(user, resolved, message)
+        next unless request
 
-        return follow_up!(existing, user: user, thread: thread, message: message, client_request_id: client_request_id, now: now)
+        link!(request, thread, reply: nil, client_request_id: client_request_id, now: now) if thread
+        return Result.new(help_request: request, outcome: CREATED, reply: nil, replayed: false)
       end
-      link!(request, thread, reply: nil, client_request_id: client_request_id, now: now) if thread
-      Result.new(help_request: request, outcome: CREATED, reply: nil, replayed: false)
+      raise Refused.new("Your help request couldn't be saved. Try again.", code: "request_conflict")
+    end
+
+    # The new request, or nil when an active one for this exercise appeared
+    # since the lookup (the partial unique index refused it).
+    def create_request(user, resolved, message)
+      HelpRequest.transaction(requires_new: true) do
+        user.help_requests.create!(
+          cohort: resolved.cohort, context_type: resolved.context_type, context_source: resolved.context_source,
+          context_id: resolved.context_id, context_label: resolved.label, context_path: resolved.path,
+          category: "concept", urgency: "normal", message: message
+        )
+      end
+    rescue ActiveRecord::RecordNotUnique
+      nil
     end
 
     def active_request(user, resolved)
