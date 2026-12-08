@@ -4,7 +4,7 @@ import { githubRedoInstruction, GithubRedoIssue } from '../../components/shared/
 import { StudentExperienceProvider, StudentExperienceSwitch } from '../../lib/studentExperience'
 import { LessonRecordings } from '../../components/student/LessonRecordings'
 import { LessonExperience } from '../../components/student/LessonExperience'
-import { StudyHelperPanelArea, type HintArrival } from '../../components/student/StudyHelperPanelArea'
+import { StudyHelperPanelArea } from '../../components/student/StudyHelperPanelArea'
 import { LessonStillToDo, isReadingOrVideoBlock, lessonStepsLeft } from '../../components/student/LessonStillToDo'
 import { LessonGithubStatus } from '../../components/student/LessonGithubStatus'
 import { NoAccess } from '../../components/shared/NoAccess'
@@ -38,7 +38,7 @@ import { isGradableWorkBlock } from '../../lib/learningStatus'
 import { Button, LinkButton, buttonClasses } from '../../components/ui/Button'
 import { useMediaQuery } from '../../lib/useMediaQuery'
 import { lessonReturnUrl } from '../../lib/hafaStarterLinks'
-import { handoffMemory, hintArrivalState } from '../../lib/hintHandoff'
+import { handoffMemory, hintArrivalState, type HintArrival } from '../../lib/hintHandoff'
 
 const LESSON_TYPE_LABELS: Record<string, string> = {
   video: 'Video lesson',
@@ -220,13 +220,16 @@ export function LegacyLessonView() {
   // arrived and the marker leaves the address. Hafa Code's attached code is
   // taken from page memory only when the helper is available on that block
   // for this learner now; every other arrival discards it unsent.
-  const [arrival, setArrival] = useState<{ lessonId: number; blockId: number; arrival: HintArrival } | null>(null)
+  const [arrival, setArrival] = useState<{ lessonId: number; blockId: number; userId: number; arrival: HintArrival } | null>(null)
   const hintState = hintArrivalState(location.search)
   const landedRef = useRef<string | null>(null)
   const userId = user?.id
   const isStaff = Boolean(user?.is_staff)
   useEffect(() => {
-    if (!hintState || loading || landedRef.current === location.key) return
+    // Held code is only for the address it arrived with: once that has no
+    // hint marker (taken, or another lesson opened in this view), it goes.
+    if (!hintState) return handoffMemory.discard()
+    if (loading || landedRef.current === location.key) return
     // A link without cohort_id waits for the learner's cohorts, and for the
     // lesson load in the cohort they resolve to, before giving up on the code.
     if (!cohortsReady || settledCohortId !== selectedCohortId) return
@@ -246,12 +249,22 @@ export function LegacyLessonView() {
       }
     }
     if (next?.kind !== 'attached') handoffMemory.discard()
-    setArrival(block && next ? { lessonId: lesson.id, blockId: block.id, arrival: next } : null)
+    setArrival(block && next && userId ? { lessonId: lesson.id, blockId: block.id, userId, arrival: next } : null)
     const params = new URLSearchParams(location.search)
     params.delete('hint')
     navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state })
   }, [hintState, loading, cohortsReady, settledCohortId, selectedCohortId, noAccess, lesson, id, location, userId, isStaff, savedData, navigate])
-  const arrivalFor = (blockId: number) => arrival && lesson && arrival.lessonId === lesson.id && arrival.blockId === blockId ? arrival.arrival : undefined
+  // The code belongs to the learner who arrived with it: another account
+  // signing in here drops it, and the page leaving without taking it lets
+  // page memory go.
+  useEffect(() => {
+    setArrival((current) => (current && current.userId !== userId ? null : current))
+  }, [userId])
+  useEffect(() => {
+    handoffMemory.stay()
+    return () => handoffMemory.leave()
+  }, [])
+  const arrivalFor = (blockId: number) => arrival && lesson && arrival.userId === userId && arrival.lessonId === lesson.id && arrival.blockId === blockId ? arrival.arrival : undefined
   // Only the arrival's own block closing its panel drops the arrival.
   const closeArrival = useCallback((blockId: number) => setArrival((current) => (current?.blockId === blockId ? null : current)), [])
 

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { AlertCircle, ChevronDown, Code2, History, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, Code2, History, Info, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
 import { formatShortDateTime } from '../../lib/format'
+import type { HintCard } from '../../lib/hintCard'
+import type { HintArrival } from '../../lib/hintHandoff'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
 import { CodeBlock } from '../shared/CodeBlock'
 import { Button } from '../ui/Button'
+import { HintCodeCard } from './HintCodeCard'
 import type { components } from '../../types/api.generated'
 
 type Panel = components['schemas']['StudyHelperPanelResponse']
@@ -249,9 +252,10 @@ function MessageBubble({ message }: { message: Message }) {
 // and shows the saved conversation once. Whatever goes wrong here stays
 // inside the panel, so the editor, Run, Hafa Code and submission on the page
 // keep working.
-// arrivalNote says how the learner got here from Get a hint in Hafa Code; it
-// sits under the heading whatever state the panel is in.
-export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrivalNote }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void; arrivalNote?: ReactNode }) {
+// arrival is how the learner got here from Get a hint in Hafa Code: the code
+// card, or a note saying why the code isn't there, sits under the heading
+// whatever state the panel is in. onAttachmentRemoved drops the card's code.
+export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrival, onAttachmentRemoved }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void; arrival?: HintArrival; onAttachmentRemoved?: () => void }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
@@ -272,6 +276,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // only once.
   const [pasted, setPasted] = useState('')
   const [pasteOpen, setPasteOpen] = useState(false)
+  // The code card from Hafa Code, decoded from the arrival's payload. Like a
+  // paste it stays after a send; Remove drops it. attachFailed: the payload
+  // couldn't be read, so the learner is asked to paste instead.
+  const attachedPayload = arrival?.kind === 'attached' ? arrival.payload : null
+  const [card, setCard] = useState<HintCard | null>(null)
+  const [attachFailed, setAttachFailed] = useState(false)
+  // Counts decodes and removals: a decode answers only if nothing replaced
+  // or removed its code while it ran.
+  const decodeSeq = useRef(0)
   const [sending, setSending] = useState(false)
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
@@ -307,6 +320,30 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     return () => { mounted.current = false }
   }, [])
   useEffect(() => { threadRef.current = thread }, [thread])
+
+  // Decoding runs in its own chunk, loaded only when code arrived. Any
+  // failure, a load error included, becomes the paste note: nothing is
+  // rethrown, so no error report can quote the payload.
+  useEffect(() => {
+    const seq = ++decodeSeq.current
+    setCard(null)
+    setAttachFailed(false)
+    if (!attachedPayload) return
+    void import('../../lib/hintCard')
+      .then(({ decodeHintCard }) => decodeHintCard(attachedPayload))
+      .catch(() => null)
+      .then((decoded) => {
+        if (seq !== decodeSeq.current) return
+        if (decoded) return setCard(decoded)
+        setAttachFailed(true)
+        setPasteOpen(true)
+      })
+    return () => { decodeSeq.current += 1 }
+  }, [attachedPayload])
+  // No code came along: the paste field is open and waiting.
+  useEffect(() => {
+    if (arrival?.kind === 'paste') setPasteOpen(true)
+  }, [arrival?.kind])
 
   const load = useCallback(async () => {
     const seq = ++readSeq.current
@@ -472,12 +509,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setNotice(null)
     const pending = { id: createClientMessageId(), at: Date.now() }
     writePendingTurn(turnKey, pending)
-    const code = pasted.trim() ? pasted : ''
+    // The card's code and run go only here, in the body of the send.
+    const code: TurnRequest['code'] = card
+      ? { source: 'handoff', files: card.files.map(({ path, content }) => ({ path, content })), run: card.run && { at: card.run.at, status: card.run.status, output: card.run.output } }
+      : pasted.trim() ? { source: 'paste', files: [{ path: 'pasted', content: pasted }], run: null } : undefined
     sentCode.current = Boolean(code)
     const request: TurnRequest = {
       cohort_id: cohortId, content_block_id: blockId, client_request_id: pending.id, message,
       ...(thread ? { thread_id: thread.id } : {}),
-      ...(code ? { code: { source: 'paste', files: [{ path: 'pasted', content: code }], run: null } } : {}),
+      ...(code ? { code } : {}),
     }
     try {
       const result = await api.sendStudyHelperMessage(request)
@@ -503,12 +543,22 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setPasteOpen(false)
   }
 
+  // Drops the card, or the code still being decoded into one.
+  const removeCard = () => {
+    decodeSeq.current += 1
+    setCard(null)
+    setAttachFailed(false)
+    onAttachmentRemoved?.()
+  }
+
   // New question: the next send starts a new conversation, whose hints start
   // over. The current one moves to the earlier questions.
   const newQuestion = () => {
     if (!thread || turnBusy.current) return
     const current = thread
     readSeq.current += 1
+    // A new question is a different problem: Hafa Code's card goes, as Remove drops it.
+    if (card || attachedPayload) removeCard()
     setEarlier((list) => [summarize(current), ...list.filter((item) => item.id !== current.id)])
     delete openTokens.current[current.id]
     setOpenThreads((open) => ({ ...open, [current.id]: current }))
@@ -530,6 +580,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (!mounted.current || openTokens.current[id] !== token) return
     setOpenThreads((open) => ({ ...open, [id]: result.data?.thread ?? 'failed' }))
   }
+
+  const arrivalNote = card ? <HintCodeCard blockId={blockId} card={card} disabled={sending} onRemove={removeCard} />
+    : attachFailed || arrival?.kind === 'paste' ? <ArrivalNote kind="paste">Couldn't attach your code. Paste it below.</ArrivalNote>
+    : arrival?.kind === 'signin' ? <ArrivalNote kind="signin">Your code from Hafa Code wasn't attached because you signed in. Go back to Hafa Code and tap Get a hint again, or paste it below.</ArrivalNote>
+    : null
 
   if (loadError) {
     return (
@@ -651,7 +706,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           className="app-control mt-2 block w-full scroll-mb-24 leading-6"
         />
         <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
-        {pasteOpen || pasted ? (
+        {!card && (pasteOpen || pasted) ? (
           <div className="mt-3">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor={pasteId} className="text-sm font-medium text-ink">Your code or error</label>
@@ -687,7 +742,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           </div>
         ) : null}
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {!pasteOpen && !pasted && (
+          {!pasteOpen && !pasted && !card && (
             <Button variant="secondary" onClick={openPaste} disabled={sending}>
               <Code2 className="h-4 w-4" aria-hidden="true" />Add code or an error
             </Button>
@@ -697,6 +752,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         <p className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
       </form>
     </PanelFrame>
+  )
+}
+
+function ArrivalNote({ kind, children }: { kind: 'paste' | 'signin'; children: ReactNode }) {
+  return (
+    <p data-hint-arrival={kind} className="mb-3 flex gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-sm text-ink-secondary">
+      <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">{children}</span>
+    </p>
   )
 }
 

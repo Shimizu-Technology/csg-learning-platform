@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { Info } from 'lucide-react'
 import { StudyHelperPanel, type HelpPlacement } from './StudyHelperPanel'
 import type { ContentBlockSummary } from '../../types/api'
+import type { HintArrival } from '../../lib/hintHandoff'
 
 // An exercise's own If you get stuck section, as course pages write it: a
 // heading ("## If you get stuck", "### Common errors and if you get stuck"),
@@ -18,18 +19,7 @@ function hasStuckSection(body: string | null | undefined) {
   return STUCK_SECTION_PATTERNS.some((pattern) => pattern.test(body || ''))
 }
 
-/**
- * How the learner reached this exercise from Get a hint in Hafa Code
- * (LessonView reads it from the address on arrival):
- * - attached: Hafa Code's code and last run, still undecoded, held in page
- *   memory only. It leaves the page only in the turn sent at Send (the
- *   code card is p1.27);
- * - paste: the code didn't come along (too large, or no fragment);
- * - signin: the learner signed in on the way, which drops the code;
- * - unavailable: the helper isn't available here now, so the code was
- *   discarded unsent.
- */
-export type HintArrival = { kind: 'attached'; payload: string } | { kind: 'paste' } | { kind: 'signin' } | { kind: 'unavailable' }
+export type { HintArrival }
 
 // The hint helper's place under an exercise. The server decides availability
 // per block (study_helper_panel) and rechecks it on every helper request, so
@@ -44,6 +34,8 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
     setClosed(true)
     onArrivalClosed?.(block.id)
   }, [onArrivalClosed, block.id])
+  // Removing Hafa Code's code card drops the arrival, and with it the code.
+  const removeAttachment = useCallback(() => onArrivalClosed?.(block.id), [onArrivalClosed, block.id])
   // No server state (a saved copy, or a refresh that dropped the helper)
   // shows nothing, even after the panel closed itself. A Get a hint arrival
   // on a block with no helper state still says the helper isn't available.
@@ -55,12 +47,7 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
   if (state === 'available' && cohortId) {
     return (
       <section aria-labelledby={`hint-helper-${block.id}`} data-study-helper-panel="available" className={`min-w-0 rounded-2xl border border-line bg-surface-raised p-4 ${className}`}>
-        <StudyHelperPanel blockId={block.id} cohortId={cohortId} helpAt={helpAt} onUnavailable={close} arrivalNote={arrival?.kind === 'signin' && (
-          <p data-hint-arrival="signin" className="mb-3 flex gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-sm text-ink-secondary">
-            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 break-words">Your code from Hafa Code wasn't attached because you signed in. Go back to Hafa Code and tap Get a hint again, or paste it below.</span>
-          </p>
-        )} />
+        <StudyHelperPanel blockId={block.id} cohortId={cohortId} helpAt={helpAt} onUnavailable={close} arrival={arrival} onAttachmentRemoved={removeAttachment} />
       </section>
     )
   }
