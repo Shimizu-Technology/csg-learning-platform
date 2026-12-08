@@ -644,6 +644,142 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal order.sort, order
   end
 
+  test "a save is refused unless its type of email, signer and words are the ones the admin previewed" do
+    learner("Ada")
+    travel_to(NOW) do
+      request = confirmation(email_preview(@admin))
+      # The preview was for required class information signed as the program lead.
+      post_update(@admin, cohort_email: request.merge(category: "optional"))
+      assert_equal [ 409, "preview_changed" ], [ response.status, payload.fetch("code") ]
+      post_update(@admin, cohort_email: request.merge(signer_role_key: "school"))
+      assert_equal [ 409, "preview_changed" ], [ response.status, payload.fetch("code") ]
+      post_update(@admin, title: "#{TITLE} now", cohort_email: request)
+      assert_equal [ 409, "preview_changed" ], [ response.status, payload.fetch("code") ]
+
+      # A stored confirmation keeps the type and signer it was confirmed with.
+      id = post_update(@admin, status: "draft", cohort_email: request).dig("announcement", "id")
+      patch_update(@admin, id, cohort_email: request.merge(category: "optional"))
+      assert_equal [ 409, "preview_changed" ], [ response.status, payload.fetch("code") ]
+      assert_equal [ true, "required_logistics", "program_lead" ],
+        Announcement.find(id).cohort_email_options.values_at("consent", "category", "signer_role_key")
+    end
+    assert_equal 0, CohortEmailOccurrence.where(school: @school).count
+  end
+
+  test "archiving with a PATCH stops unsent mail like DELETE, and an archived Update cannot email" do
+    learner("Ada")
+    travel_to(NOW) do
+      @archived = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+      request = confirmation(email_preview(@admin, title: "Second"))
+      @second = Announcement.find(post_update(@admin, title: "Second", cohort_email: request).dig("announcement", "id"))
+      @draft = Announcement.find(post_update(@admin, title: "Draft", status: "draft",
+        cohort_email: confirmation(email_preview(@admin, title: "Draft"))).dig("announcement", "id"))
+
+      patch_update(@backup, @archived.id, status: "archived")
+      assert_response :ok
+      assert_equal "archived", @archived.reload.status
+      patch_update(@admin, @second.id, status: "archived", cohort_email: request)
+      assert_equal [ 422, "update_archived" ], [ response.status, payload.fetch("code") ]
+      assert_equal "published", @second.reload.status, "A refused email refuses the whole save"
+      patch_update(@admin, @draft.id, status: "archived")
+      assert_response :ok
+    end
+    occurrence = update_occurrence(@archived)
+    assert_equal "cancelled", occurrence.state
+    assert_equal [ [ "cancelled", "update_archived" ] ], deliveries(occurrence).map { |row| row.values_at(:state, :reason_code) }.uniq
+    assert_equal [ false, "archived" ], @archived.reload.cohort_email_options.values_at("consent", "cleared_reason")
+    assert_equal [ false, nil, "archived" ], @draft.reload.cohort_email_options.values_at("consent", "actor_id", "cleared_reason")
+    assert_equal [ "cohort_email.update_email_stopped" ],
+      SchoolAuditEvent.where(school_id: @school.id, subject_id: occurrence.id, action: "cohort_email.update_email_stopped").pluck(:action)
+    sent = []
+    dispatch(TICK, sent)
+    assert_equal [ "Second" ], sent.pluck("subject"), "Only the Update still posted sends"
+  end
+
+  test "an admin whose deletion completed posts another admin's confirmed draft in the app only" do
+    learner("Ada")
+    id, queued_id = travel_to(NOW) do
+      [ post_update(@backup, title: "Backup draft", status: "draft",
+          cohort_email: confirmation(email_preview(@backup, title: "Backup draft", signer_role_key: "school"), user: @backup)).dig("announcement", "id"),
+        post_update(@backup, title: "Queued", cohort_email: confirmation(email_preview(@backup, title: "Queued", signer_role_key: "school"), user: @backup))
+          .dig("announcement", "id") ]
+    end
+    complete_deletion(@admin)
+    assert SchoolMembership.find_by!(school: @school, user: @admin).active?
+    travel_to(NOW + 5.minutes) do
+      patch_update(@admin, id, status: "published")
+      assert_response :ok
+      as(@admin) { |headers| delete "/api/v1/announcements/#{queued_id}", headers: }
+      assert_response :ok
+    end
+    update = Announcement.find(id)
+    assert_equal "published", update.status
+    assert_nil update_occurrence(update), "No email goes under the deleted admin's post"
+    assert_equal [ false, nil, nil, "authority_lost" ], update.cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason")
+    assert_equal "cancelled", update_occurrence(Announcement.find(queued_id)).state, "Stopping email is still allowed"
+    assert_empty attributed_to(@admin)
+    assert_empty SchoolAuditEvent.where(school_id: @school.id, actor_id: @admin.id).where("action LIKE 'cohort_email.%'")
+    assert_equal [ nil ], SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.update_email_stopped").pluck(:actor_id)
+    dispatch(TICK, [], transport: refusing_transport)
+  end
+
+  test "deletion and revocation scrub a confirmation whose Update moved to everyone or staff while cohort email was off" do
+    learner("Ada")
+    ids = travel_to(NOW) do
+      %w[Everyone Staff Revoked].map do |title|
+        post_update(@admin, title:, status: "draft", cohort_email: confirmation(email_preview(@admin, title:))).dig("announcement", "id")
+      end
+    end
+    @setting.reload.update!(features: { "cohort_emails" => false })
+    travel_to(NOW + 1.minute) do
+      patch_update(@admin, ids[0], audience: "global")
+      assert_response :ok
+      patch_update(@admin, ids[1], audience: "staff")
+      assert_response :ok
+      patch_update(@admin, ids[2], audience: "global")
+      assert_response :ok
+    end
+    assert_equal [ nil, nil, nil ], Announcement.where(id: ids).order(:id).pluck(:cohort_id)
+    assert(Announcement.where(id: ids).all? { |update| update.cohort_email_options["actor_id"] == @admin.id })
+
+    # Revocation in this school withdraws a confirmation they gave, whatever the audience.
+    revoked = person("Remy-Revoked", @school, :admin)
+    revoked_id = Announcement.create!(school_id: @school.id, author: revoked, title: "Revoked draft", body: BODY, audience: :global,
+      status: :draft, cohort_email_options: { "consent" => true, "actor_id" => revoked.id, "signer_user_id" => revoked.id,
+        "signer_role_key" => "program_lead", "fingerprint" => "x" }).id
+    SchoolDirectory.new(admin_context(@backup)).revoke(revoked.id)
+    assert_equal [ false, nil, nil, "authority_lost" ],
+      Announcement.find(revoked_id).cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason")
+    assert_equal @admin.id, Announcement.find(ids[0]).cohort_email_options["actor_id"], "Revocation touches only the person"
+
+    complete_deletion(@admin)
+    Announcement.where(id: ids).find_each do |update|
+      assert_equal [ false, nil, nil, "authority_lost" ],
+        update.cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason"), update.title
+    end
+    assert_empty attributed_to(@admin)
+    assert_empty attributed_to(revoked)
+  end
+
+  test "confirming a posted Update's email again is refused once every copy has gone" do
+    learners = %w[Ada Grace].map { |name| learner(name) }
+    travel_to(NOW) { @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id")) }
+    sent = []
+    dispatch(TICK, sent)
+    assert_equal learners.size, sent.size
+    occurrence = update_occurrence(@update).reload
+    before = occurrence.attributes.slice("state", "message_snapshot", "created_by_id", "scheduled_at", "expires_at")
+    options = @update.reload.cohort_email_options
+    travel_to(TICK + 10.minutes) do
+      request = confirmation(email_preview(@backup, body: "Class meets in room 5 tonight.", signer_role_key: "school"), user: @backup)
+      patch_update(@backup, @update.id, body: "Class meets in room 5 tonight.", cohort_email: request)
+      assert_equal [ 422, "update_email_closed" ], [ response.status, payload.fetch("code") ]
+    end
+    assert_equal before, occurrence.reload.attributes.slice("state", "message_snapshot", "created_by_id", "scheduled_at", "expires_at")
+    assert_equal [ BODY, options ], @update.reload.values_at(:body, :cohort_email_options)
+    assert_empty SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.update_email_reconfirmed")
+  end
+
   # Two posts of one confirmed draft at once: one occasion, one copy each.
   def test_double_post_queues_one_occasion
     learner("Ada")
@@ -800,6 +936,68 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
         assert_empty attributed_to(confirmer), "#{label}: nothing names the deleted admin"
         dispatch(TICK, [], transport: refusing_transport)
       end
+    end
+  end
+
+  # An admin whose deletion completes at the same moment posts a draft another
+  # current admin confirmed, in both orders. Completion first: the post goes in
+  # the app only and nothing names the deleted admin. Post first: the email
+  # queues under the confirming admin. No deadlock or lock timeout.
+  def test_deleted_admin_posting_a_confirmed_draft_races_completion_in_both_orders
+    learner("Ada")
+    %i[completion_first post_first].each do |order|
+      label = order.to_s
+      reset_race_fixture
+      poster = person("Pat-#{order}", @school, :admin)
+      request = DataDeletionRequest.create!(user: poster).tap { |row| row.update!(status: :processing) }
+      id = travel_to(NOW) do
+        post_update(@backup, title: label, status: "draft",
+          cohort_email: confirmation(email_preview(@backup, title: label, signer_role_key: "school"), user: @backup)).dig("announcement", "id")
+      end
+      completing = -> { complete_deletion(poster, request:) }
+      status, = as(poster) do |headers|
+        posting = -> { travel_to(NOW) { patch_in_session(id, { status: "published" }, headers) } }
+        if order == :completion_first
+          worker = nil
+          race_transaction do
+            completing.call
+            worker = in_thread { posting.call }
+            wait_until_blocked_or_done(worker)
+            assert worker.alive?, "#{label}: the post waits for completion"
+          end
+          Timeout.timeout(20) { worker.value }
+        else
+          posted = writer = nil
+          race_transaction do
+            # The barrier: the post holds L1-L7, the poster's users row among
+            # them, and waits at the configuration.
+            CohortEmailConfiguration.lock("FOR UPDATE").find_by!(cohort: @cohort)
+            posted = in_thread { posting.call }
+            wait_until_blocked_or_done(posted)
+            writer = in_thread { race_transaction { completing.call } }
+            wait_until_blocked_or_done(writer)
+            assert writer.alive?, "#{label}: completion waits for the post"
+          end
+          Timeout.timeout(20) { writer.value }
+          Timeout.timeout(20) { posted.value }
+        end
+      end
+
+      update = Announcement.find(id)
+      occurrence = update_occurrence(update)
+      assert DataDeletionRequest.find(request.id).status_completed?, label
+      assert_equal [ 200, "published" ], [ status, update.status ], label
+      if order == :completion_first
+        assert_nil occurrence, "#{label}: no email under the deleted admin's post"
+        assert_equal [ false, nil, nil, "authority_lost" ],
+          update.cohort_email_options.values_at("consent", "actor_id", "signer_user_id", "cleared_reason"), label
+        assert_empty SchoolAuditEvent.where(school_id: @school.id, actor_id: poster.id).where("action LIKE 'cohort_email.%'"), label
+      else
+        assert_equal [ "active", @backup.id ], occurrence.values_at(:state, :created_by_id), "#{label}: queued under the confirming admin"
+        assert_equal [ [ "planned" ] ], deliveries(occurrence).map { |row| [ row.state ] }.uniq, label
+      end
+      assert_empty attributed_to(poster), "#{label}: no email row or stored confirmation names the deleted admin"
+      dispatch(TICK, [], transport: refusing_transport) if order == :completion_first
     end
   end
 

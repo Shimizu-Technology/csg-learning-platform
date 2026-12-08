@@ -12,7 +12,9 @@ module CohortEmails
   # clears it, and scheduling clears it (scheduled Updates post in-app only).
   # A posted Update whose words change without a fresh confirmation holds its
   # unsent email for review; a fresh confirmation sends the new words instead.
-  # Archiving the Update stops unsent email.
+  # Archiving the Update (DELETE, or PATCH to archived) stops unsent email. An
+  # admin whose account deletion completed cannot confirm, and posting a
+  # draft another admin confirmed posts it in the app only.
   #
   # With the school's cohort email off, nothing here runs: no locks, no
   # writes, and Updates post exactly as before.
@@ -213,8 +215,15 @@ module CohortEmails
       material = stored["fingerprint"].present? && stored["fingerprint"] != fingerprint
       occurrence = occurrence_for(announcement, stored)
       posted_before = !announcement.draft? && !posting
+      # Archived by this save (PATCH status archived): the same as DELETE.
+      archiving = announcement.archived? && announcement.will_save_change_to_status?
 
-      if @request&.enabled
+      if archiving
+        raise Unavailable.new("update_archived", "Archived Updates cannot send email.") if @request&.enabled
+
+        options = cleared(stored, "archived")
+        @plan = :stop
+      elsif @request&.enabled
         raise SchoolContext::Denied.new("Only school admins can email a cohort.", code: "forbidden") unless admin
         unless announcement.cohort? && announcement.cohort_id
           raise Unavailable.new("cohort_only", "Email goes only with an Update for one cohort.")
@@ -235,6 +244,8 @@ module CohortEmails
         @plan = :stop if posted_before && occurrence
       elsif self.class.consented?(stored)
         reason = if !admin && posting then "instructor_post"
+        # The admin posting someone else's confirmation must still be one.
+        elsif posting && actor_lost? then "authority_lost"
         elsif material then "material_edit"
         elsif announcement.draft? && announcement.scheduled_for.present? then "scheduled"
         end
@@ -506,6 +517,11 @@ module CohortEmails
       end
 
       deliveries = replannable(occurrence).to_a # L11
+      # Every copy already went out or is going now: nothing to confirm, and
+      # the stored copy and its audit stay as they were. The save rolls back.
+      if deliveries.empty?
+        raise Unavailable.new("update_email_closed", "No copy of this Update's email is still waiting to go out.")
+      end
       policy = EnrollmentPolicy.new(@snapshot, cohort:, now: @now)
       occurrence.update!(message_snapshot: @snapshot, created_by_id: @actor.id, state: "active", scheduled_at: @now,
         expires_at: policy.cutoff_at)
@@ -568,8 +584,19 @@ module CohortEmails
       end
     end
 
+    # The person saving can no longer confirm email here (for example their
+    # account deletion completed). Read after their users and membership rows
+    # are locked (L4, L5), so it agrees with DeletionHandler.
+    def actor_lost?
+      return @actor_lost if defined?(@actor_lost)
+
+      @actor_lost = AdHocIntent.confirmer_lost?(@actor.id, users: @users, memberships: @memberships)
+    end
+
+    # The ledger never names someone whose account deletion completed.
     def audit(action, occurrence, details:)
-      SchoolAuditLedger::Current.set(actor: @actor) do
+      actor = @actor unless DataDeletionRequest.status_completed.exists?(user_id: @actor.id)
+      SchoolAuditLedger::Current.set(actor:) do
         SchoolAuditLedger.record!(school_id: occurrence.school_id, action:, subject_type: occurrence.class.name,
           subject_id: occurrence.id, details:)
       end
