@@ -465,7 +465,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
   }
 
   // On a phone the keyboard covers the bottom of the screen: keep the box in
-  // view once it opens.
+  // view once it opens. FIELD_SCROLL_MARGIN makes room for Send below it.
   const keepInView = (box: HTMLTextAreaElement) => {
     window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
   }
@@ -604,7 +604,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
           </p>
         )}
       </div>
-      <form onSubmit={(event) => void send(event)}>
+      <form data-study-helper-form onSubmit={(event) => void send(event)}>
         <label htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>
         <textarea
           ref={attachBox}
@@ -621,7 +621,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
           rows={3}
           disabled={sending}
           placeholder="What are you stuck on? Say what you tried and what happened."
-          className="app-control mt-2 block w-full scroll-mb-24 leading-6"
+          className={`app-control mt-2 block w-full leading-6 ${FIELD_SCROLL_MARGIN}`}
         />
         <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
         {pasteOpen || pasted ? (
@@ -645,7 +645,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
               autoCorrect="off"
               aria-describedby={`${pasteId}-note`}
               placeholder="Paste your code or the error message here."
-              className="app-control mt-2 block w-full scroll-mb-24 font-mono text-sm leading-6"
+              className={`app-control mt-2 block w-full font-mono text-sm leading-6 ${FIELD_SCROLL_MARGIN}`}
             />
             <div id={`${pasteId}-note`} className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-ink-muted">
               <p>Sent with your message.</p>
@@ -666,6 +666,13 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable }: {
     </PanelFrame>
   )
 }
+
+// Scroll room around a focused field. On a phone the margin below covers the
+// count line, Send and the bottom tab bar (68px plus the safe area), and the
+// margin above clears the sticky app header. The lesson's sticky "Next" bar
+// steps aside while this form has focus (see `.lesson-action-bar` in index.css).
+// Desktop keeps its original margin.
+const FIELD_SCROLL_MARGIN = 'scroll-mb-24 max-lg:scroll-mt-16 max-lg:scroll-mb-[calc(10rem+env(safe-area-inset-bottom,0px))]'
 
 function PanelFrame({ headingId, children }: { headingId: string; children: ReactNode }) {
   return (

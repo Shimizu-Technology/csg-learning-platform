@@ -93,6 +93,21 @@ it('keeps the message box in view without smooth scrolling under reduced motion'
   }
 })
 
+it('gives both fields phone scroll room for Send and the tab bar, inside the form the lesson bar steps aside for', async () => {
+  await renderPanel({ disclosure: { ...disclosure, acknowledged: true } })
+  await act(async () => [...host.querySelectorAll('button')].find((node) => node.textContent === 'Add code or an error')!.click())
+  const form = host.querySelector('form')!
+  expect(form.hasAttribute('data-study-helper-form')).toBe(true)
+  const fields = [...form.querySelectorAll('textarea')]
+  expect(fields.map((field) => field.id)).toEqual(['hint-helper-message-7', expect.stringMatching(/./)])
+  for (const field of fields) {
+    expect(field.classList).toContain('max-lg:scroll-mb-[calc(10rem+env(safe-area-inset-bottom,0px))]')
+    expect(field.classList).toContain('max-lg:scroll-mt-16')
+    expect(field.classList).toContain('scroll-mb-24')
+  }
+  expect(form.querySelector('button[type="submit"]')!.textContent).toBe('Send')
+})
+
 it('says so when accepting the notice fails, and clears it on the next try', async () => {
   await renderPanel({})
   mocks.accept.mockResolvedValueOnce({ data: null, error: 'Network error', status: 0 })

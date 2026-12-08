@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, useEffect, useState } from 'react'
+import { act, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { LessonExperience } from './LessonExperience'
 import type { LessonDetail } from '../../types/api'
@@ -40,7 +42,7 @@ const lesson = {
     ],
   },
 } as unknown as LessonDetail
-async function render(value = lesson, initial: string | { pathname: string; search?: string; state?: unknown } = '/lessons/2?cohort_id=1', readOnly = false) {
+async function render(value = lesson, initial: string | { pathname: string; search?: string; state?: unknown } = '/lessons/2?cohort_id=1', readOnly = false, children: ReactNode = <p>Lesson content</p>) {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -59,7 +61,7 @@ async function render(value = lesson, initial: string | { pathname: string; sear
           setHelpRequests={() => {}}
           refreshHelp={async () => {}}
         >
-          <p>Lesson content</p>
+          {children}
         </LessonExperience>
       </MemoryRouter>
     )
@@ -97,6 +99,29 @@ it('shows outline position, one help, one completion and a next-module link from
   }
 })
 
+it('steps the sticky lesson bar aside on phones while the hint helper form has focus', async () => {
+  const hides = 'article:has([data-study-helper-form]:focus-within) > .lesson-action-bar'
+  const css = readFileSync(resolve(__dirname, '../../index.css'), 'utf8').replace(/\s+/g, ' ')
+  expect(css).toContain(`${hides} { visibility: hidden; transition-delay: 0s; }`)
+  expect(css).toContain('.lesson-action-bar { transition: visibility 0s linear 300ms; }')
+  const page = await render(lesson, undefined, false, (
+    <form data-study-helper-form><textarea aria-label="Ask for a hint" /><button type="submit">Send</button></form>
+  ))
+  try {
+    const bar = page.host.querySelector<HTMLElement>('nav[aria-label="Lesson navigation"]')!
+    expect(bar.classList.contains('lesson-action-bar')).toBe(true)
+    expect(bar.matches(hides)).toBe(false)
+    act(() => page.host.querySelector('textarea')!.focus())
+    expect(bar.matches(hides)).toBe(true)
+    act(() => page.host.querySelector<HTMLButtonElement>('form button')!.focus())
+    expect(bar.matches(hides)).toBe(true)
+    act(() => (document.activeElement as HTMLElement).blur())
+    expect(bar.matches(hides)).toBe(false)
+    expect([...bar.querySelectorAll('a')].map((link) => link.textContent)).toContainEqual(expect.stringContaining('Start next module:'))
+  } finally {
+    await page.close()
+  }
+})
 it('uses the single Outline button to toggle the desktop sidebar on wide viewports', async () => {
   window.localStorage.setItem('csg-lesson-outline-sidebar', '1')
   const origMatchMedia = window.matchMedia
