@@ -130,6 +130,24 @@ class PushNotificationJob < ApplicationJob
       end
       deliver(WebPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
       deliver(ExpoPushNotificationService, :intervention_changed, notifiable, notifications, notification_ids)
+    when StudyHelperFlag
+      # A worrying hint helper message (StudyHelper::AlertDelivery, its only
+      # caller). Only the owner's unscoped alert, claimed per provider on the
+      # flag, like an announcement's push outbox. The learner's name and
+      # course are added to the outbound copy only, never stored, and the
+      # school's push budget and spam hold don't apply to the owner.
+      owner = PlatformOwner.user
+      return unless owner && notifiable.worrying?
+
+      notifications = notifications.where(user_id: owner.id, school_id: nil, notification_type: :study_helper_alert)
+      copy = StudyHelper::WorryingAlert.copy(notifiable)
+      return unless copy
+
+      exempt = [ owner.id ]
+      deliver_claimed_push(WebPushNotificationService, :admin_alert, :web_push_attempted_notification_ids, notifiable, notifications,
+        exempt_user_ids: exempt, copy: copy)
+      deliver_claimed_push(ExpoPushNotificationService, :admin_alert, :expo_push_attempted_notification_ids, notifiable, notifications,
+        exempt_user_ids: exempt, copy: copy)
     when ContentReport, DataDeletionRequest, CoursePurchase
       # Only people who are still admins when the push goes out.
       if SchoolContext.enabled? && notifiable.is_a?(DataDeletionRequest)
@@ -249,7 +267,9 @@ class PushNotificationJob < ApplicationJob
     end
   end
 
-  def deliver_claimed_push(service, method, attempted_attribute, record, notifications)
+  # exempt_user_ids: recipients the push gate never holds back. copy: title,
+  # body and path for the outbound push only (the stored row keeps its own).
+  def deliver_claimed_push(service, method, attempted_attribute, record, notifications, exempt_user_ids: nil, copy: nil)
     requested_ids = notifications.pluck(:id)
     candidate = nil
     # This is an at-most-once provider-attempt boundary. Providers can raise
@@ -286,9 +306,12 @@ class PushNotificationJob < ApplicationJob
         if LearnerNudges.delivery_quiet?(record, nudge_now)
           raise PushDeliveryNotStarted.new(provider: service.name, notification_ids: claimed_ids)
         end
+      elsif copy
+        delivery = delivery.to_a
+        delivery.each { |notice| notice.assign_attributes(title: copy.title, body: copy.body, path: copy.path) }
       end
 
-      delivery = push_gate.filter(delivery)
+      delivery = push_gate.filter(delivery, exempt_user_ids: exempt_user_ids)
       service.public_send(method, record, delivery) if delivery
     rescue PushDeliveryNotStarted => not_started
       # The provider's deadline passed before any request for these
@@ -314,6 +337,11 @@ class PushNotificationJob < ApplicationJob
       # sending (every recipient was claimed then). Unsettle it under the same
       # lock, so the tick re-requests the released recipients (#299 re-check).
       changes[:push_settled_at] = nil if record.is_a?(Announcement) || record.is_a?(LearnerNudge)
+      # A worrying alert another run settled meanwhile is owed this push
+      # again: back to pending and due now.
+      if record.is_a?(StudyHelperFlag) && record.alert_state == "delivered"
+        changes.merge!(alert_state: "pending", alert_settled_at: nil, alert_next_attempt_at: Time.current)
+      end
       record.update_columns(changes)
     end
     Rails.logger.warn(

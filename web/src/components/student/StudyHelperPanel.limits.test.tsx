@@ -88,6 +88,22 @@ it('at the daily limit says when the messages reset and asks the instructor, and
   expect(sendButton().disabled).toBe(false)
 })
 
+it('says message, not messages, at a daily limit of 1', async () => {
+  await renderPanel(atLimit(available, 1))
+  expect(limitBox()?.textContent).toContain("You've used today's 1 hint message. They reset at midnight.")
+})
+
+it('a worrying message at the daily limit shows the fixed text, and the box stays usable', async () => {
+  await renderPanel(atLimit())
+  const fixed = { id: 8, role: 'assistant' as const, kind: 'worrying_fixed', created_at: '2026-12-07T01:00:01Z', body: 'Fixed text with the crisis line. Leon has been told about your message.', expired: false, redacted: [] }
+  const mine = { id: 7, role: 'student' as const, kind: 'student', created_at: '2026-12-07T01:00:00Z', body: 'Something worrying', expired: false, redacted: [] }
+  mocks.send.mockResolvedValue({ ...turn('worrying', atLimit()), data: { ...turn('worrying', atLimit()).data, thread: { id: 4, messages: [mine, fixed] } } })
+  await send('Something worrying')
+  const notice = host.querySelector('[data-study-helper-worrying]')
+  expect(notice?.textContent).toContain('Leon has been told about your message.')
+  expect(host.querySelector('textarea')!.disabled).toBe(false)
+})
+
 it('names no one when the instructor is unknown or blocked', async () => {
   await renderPanel(atLimit({ mode: 'available', instructor_first_name: null, ended_on: null }))
   expect(limitBox()?.textContent).toContain("If you're stuck now, ask your instructor.")

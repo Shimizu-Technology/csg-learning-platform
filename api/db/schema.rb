@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_010100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -2709,6 +2709,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
     t.index ["key"], name: "index_solid_queue_semaphores_on_key", unique: true
   end
 
+  create_table "study_helper_alert_windows", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "user_id", null: false
+    t.datetime "last_claimed_at", null: false
+    t.bigint "last_flag_id"
+    t.index ["last_claimed_at"], name: "idx_study_helper_alert_windows_claimed"
+    t.index ["last_flag_id"], name: "idx_study_helper_alert_windows_last_flag", where: "(last_flag_id IS NOT NULL)"
+    t.index ["school_id", "user_id"], name: "idx_study_helper_alert_windows_learner", unique: true
+    t.index ["user_id"], name: "idx_study_helper_alert_windows_user"
+  end
+
   create_table "study_helper_block_checks", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "curriculum_id", null: false
@@ -2775,11 +2786,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
     t.bigint "message_id"
     t.datetime "metadata_expires_at", null: false
     t.datetime "created_at", null: false
+    t.string "alert_state", limit: 16, default: "none", null: false
+    t.integer "alert_attempts", default: 0, null: false
+    t.datetime "alert_first_attempted_at"
+    t.datetime "alert_next_attempt_at"
+    t.string "alert_last_error", limit: 64
+    t.jsonb "web_push_attempted_notification_ids", default: [], null: false
+    t.jsonb "expo_push_attempted_notification_ids", default: [], null: false
+    t.datetime "alert_email_sent_at"
+    t.datetime "alert_settled_at"
+    t.index ["alert_next_attempt_at", "id"], name: "idx_study_helper_flags_alert_due", where: "((alert_state)::text = 'pending'::text)"
     t.index ["message_id"], name: "idx_study_helper_flags_message", where: "(message_id IS NOT NULL)"
     t.index ["metadata_expires_at"], name: "idx_study_helper_flags_metadata_expiry"
     t.index ["school_id", "thread_id"], name: "idx_study_helper_flags_thread"
+    t.index ["thread_id", "kind", "message_id"], name: "idx_study_helper_flags_reply_message", unique: true, where: "((kind)::text = 'blocked_reply'::text)"
     t.index ["thread_id", "kind"], name: "idx_study_helper_flags_once_per_thread", unique: true, where: "((kind)::text = ANY ((ARRAY['reached_step_4'::character varying, 'repeated_answer_requests'::character varying, 'many_new_threads'::character varying])::text[]))"
+    t.index ["thread_id", "turn_id"], name: "idx_study_helper_flags_worrying_turn", unique: true, where: "((kind)::text = 'worrying'::text)"
     t.index ["turn_id"], name: "idx_study_helper_flags_turn", where: "(turn_id IS NOT NULL)"
+    t.check_constraint "(kind::text = 'worrying'::text) = (alert_state::text <> 'none'::text)", name: "chk_study_helper_flags_worrying_alert"
+    t.check_constraint "alert_state::text = ANY (ARRAY['none'::character varying, 'in_app_only'::character varying, 'pending'::character varying, 'delivered'::character varying, 'failed'::character varying]::text[])", name: "chk_study_helper_flags_alert_state"
     t.check_constraint "kind::text = ANY (ARRAY['blocked_reply'::character varying, 'reached_step_4'::character varying, 'repeated_answer_requests'::character varying, 'many_new_threads'::character varying, 'worrying'::character varying, 'ask_leon'::character varying]::text[])", name: "chk_study_helper_flags_kind"
   end
 
@@ -3619,6 +3644,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_07_180000) do
   add_foreign_key "solid_queue_ready_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_recurring_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_scheduled_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
+  add_foreign_key "study_helper_alert_windows", "schools", name: "fk_study_helper_alert_windows_school"
+  add_foreign_key "study_helper_alert_windows", "study_helper_flags", column: "last_flag_id", name: "fk_study_helper_alert_windows_last_flag", on_delete: :nullify
+  add_foreign_key "study_helper_alert_windows", "users", name: "fk_study_helper_alert_windows_user", on_delete: :cascade
   add_foreign_key "study_helper_block_checks", "content_blocks", column: ["school_id", "curriculum_id", "content_block_id"], primary_key: ["school_id", "curriculum_id", "id"], name: "fk_study_helper_block_checks_block_school", on_delete: :cascade
   add_foreign_key "study_helper_block_checks", "curricula", column: ["school_id", "curriculum_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_block_checks_curriculum_school", on_delete: :cascade
   add_foreign_key "study_helper_block_checks", "schools", name: "fk_study_helper_block_checks_school"

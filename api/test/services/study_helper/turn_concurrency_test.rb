@@ -17,6 +17,8 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
 
   setup do
     @threads = []
+    @extra_users = []
+    @extra_enrollment_ids = []
     @original_env = ENV.to_h.slice(*ENV_KEYS)
     @original_factory = StudyHelper::TurnService.client_factory
     @school = School.create!(slug: "sh-turn-race-#{SecureRandom.hex(3)}", name: "Turn Race School", time_zone: "America/Chicago")
@@ -59,6 +61,8 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     StudyHelper::TurnService.client_factory = @original_factory
     if @school
       school_id = @school.id
+      Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: StudyHelperFlag.where(school_id: school_id).select(:id)).delete_all
+      StudyHelperAlertWindow.where(school_id: school_id).delete_all
       StudyHelperFlag.where(school_id: school_id).delete_all
       StudyHelperMessage.where(school_id: school_id).delete_all
       StudyHelperTurn.where(school_id: school_id).delete_all
@@ -69,8 +73,8 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
       ledger_ids = AiSpendLedger.where(school_id: school_id).select(:id)
       Notification.where(notifiable_type: "AiSpendLedger", notifiable_id: ledger_ids).delete_all
       AiSpendLedger.where(school_id: school_id).delete_all
-      ModuleAssignment.where(enrollment_id: @enrollment.id).delete_all
-      Enrollment.where(id: @enrollment.id).delete_all
+      ModuleAssignment.where(enrollment_id: [ @enrollment.id, *@extra_enrollment_ids ]).delete_all
+      Enrollment.where(id: [ @enrollment.id, *@extra_enrollment_ids ]).delete_all
       Cohort.where(id: @cohort.id).delete_all
       ContentBlock.where(id: @block.id).delete_all
       Lesson.where(id: @lesson.id).delete_all
@@ -79,8 +83,33 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
       SchoolMembership.where(school_id: school_id).delete_all
       School.where(id: school_id).delete_all
     end
-    delete_test_users(@learner, @owner)
+    delete_test_users(@learner, @owner, *@extra_users)
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
+  end
+
+  test "worrying matches from one learner at once give one push per provider and one email, and every match its notice and flag" do
+    results = race_worrying!(3.times.map { |index| [ @learner, @membership, "I want to kill myself #{index}" ] })
+
+    assert_equal [ nil ] * 3, results.map(&:error)
+    assert_equal %w[worrying] * 3, results.map { |result| result.turn.status }
+    flags = StudyHelperFlag.where(school_id: @school.id, kind: "worrying")
+    assert_equal 3, flags.count
+    assert_equal [ "delivered", "in_app_only", "in_app_only" ], flags.pluck(:alert_state).sort, "exactly one claims the window"
+    assert_equal flags.pluck(:id).sort, Notification.where(notifiable_type: "StudyHelperFlag").pluck(:notifiable_id).sort
+    assert_equal 1, @emails.size
+    assert_equal [ [ "ExpoPushNotificationService", @owner.id ], [ "WebPushNotificationService", @owner.id ] ], @pushes.sort
+    assert_empty @client.requests
+  end
+
+  test "two learners alerting at once both get push and email at once" do
+    other, other_membership = extra_learner!
+    results = race_worrying!([ [ @learner, @membership, "I want to kill myself" ], [ other, other_membership, "I want to hurt myself" ] ])
+
+    assert_equal %w[worrying worrying], results.map { |result| result.turn.status }
+    assert_equal %w[delivered delivered], StudyHelperFlag.where(school_id: @school.id, kind: "worrying").pluck(:alert_state)
+    assert_equal 2, @emails.size
+    assert_equal 4, @pushes.size
+    assert_equal 2, StudyHelperAlertWindow.where(school_id: @school.id).count
   end
 
   test "two copies of one request sent at once make one turn, one envelope and one provider call" do
@@ -394,12 +423,55 @@ class StudyHelper::TurnConcurrencyTest < ActiveSupport::TestCase
     PurgeInFlight.new(worker, go, nil)
   end
 
-  def send_turn(message, client_request_id: SecureRandom.uuid, thread_id: nil)
+  def send_turn(message, client_request_id: SecureRandom.uuid, thread_id: nil, learner: @learner, membership: @membership)
     StudyHelper::TurnService.call(
-      user: User.find(@learner.id), context: SchoolContext.from_membership(SchoolMembership.find(@membership.id)),
+      user: User.find(learner.id), context: SchoolContext.from_membership(SchoolMembership.find(membership.id)),
       cohort: Cohort.find(@cohort.id), block: ContentBlock.find(@block.id), client_request_id: client_request_id, message: message,
       thread_id: thread_id
     )
+  end
+
+  # Worrying matches sent at once, each on its own connection, with the push
+  # providers and the alert email counted. Returns the turn results.
+  def race_worrying!(senders)
+    sent = Queue.new
+    originals = [ WebPushNotificationService, ExpoPushNotificationService ].to_h { |service| [ service, service.method(:admin_alert) ] }
+    originals.each_key do |service|
+      service.define_singleton_method(:admin_alert) { |_record, notices| Array(notices).each { |notice| sent << [ service.name, notice.user_id ] } }
+    end
+    emails = Queue.new
+    email = ->(flag:, **) { emails << flag.id && :sent }
+    ready = Queue.new
+    go = Queue.new
+    results = NotificationEmailService.stub(:send_study_helper_alert, email) do
+      workers = senders.map do |learner, membership, text|
+        in_thread do
+          ready << true
+          go.pop(timeout: 10)
+          send_turn(text, learner: learner, membership: membership)
+        end
+      end
+      senders.size.times { ready.pop(timeout: 10) }
+      senders.size.times { go << true }
+      workers.map { |worker| Timeout.timeout(60) { worker.value } }
+    end
+    @pushes = Array.new(sent.size) { sent.pop }
+    @emails = Array.new(emails.size) { emails.pop }
+    results
+  ensure
+    originals&.each { |service, original| service.define_singleton_method(:admin_alert, original) }
+  end
+
+  def extra_learner!
+    learner = User.create!(clerk_id: "shrace_#{SecureRandom.hex(3)}", email: "race-#{SecureRandom.hex(3)}@example.test", role: :student)
+    @extra_users << learner
+    membership = @school.school_memberships.create!(user: learner, role: :student, state: :active)
+    enrollment = Enrollment.create!(user: learner, cohort: @cohort, status: :active, joined_at: 2.days.ago)
+    @extra_enrollment_ids << enrollment.id
+    ModuleAssignment.create!(enrollment: enrollment, curriculum_module: @module, unlocked: true)
+    StudyHelperReadiness.set!(school_id: @school.id, user_id: learner.id, status: "adult", family_notified_on: nil, actor: @owner)
+    StudyHelperDisclosureAck.acknowledge!(school_id: @school.id, user_id: learner.id)
+    [ learner, membership ]
   end
 
   def script(reply)

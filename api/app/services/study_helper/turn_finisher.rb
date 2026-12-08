@@ -9,8 +9,8 @@ module StudyHelper
   #    is interrupted.
   # 2. Keep every model reply no learner sees for staff (TurnRecorder), each
   #    flagged, with the student's message once beside them. A committed
-  #    turn already wrote them with its reply. Turns without a model reply
-  #    store no messages.
+  #    turn already wrote them with its reply, and a worrying one with the
+  #    fixed text. Turns without a model reply store no messages.
   # 3. Release the turn's daily hold unless its commit used it, so a turn
   #    that showed no reply uses no message. A failed release is logged; the
   #    hold expires shortly after the turn's deadline, and the learner's next
@@ -25,7 +25,7 @@ module StudyHelper
 
     def finish!(turn, outcome:, subject:, thread_id:, now: Time.current)
       status, error_code = terminal_status(turn, outcome, now)
-      if outcome.staff_only? && !outcome.completed?
+      if outcome.staff_only? && !outcome.recorded?
         keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
       else
         end_turn!(turn, status, error_code, now)

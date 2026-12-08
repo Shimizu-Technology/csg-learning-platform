@@ -18575,7 +18575,7 @@ export interface components {
             id: number;
             /** @enum {string} */
             role: "student" | "assistant";
-            /** @description student for the learner's message; reply for the helper's checked reply; corrective for the checked reply written again after the check blocked the first one; fallback for the fixed reply shown when the check blocked both. */
+            /** @description student for the learner's message; reply for the helper's checked reply; corrective for the checked reply written again after the check blocked the first one; fallback for the fixed reply shown when the check blocked both; worrying_fixed for the fixed text with a crisis line shown in place of a hint when a message is worrying. */
             kind: string;
             /** Format: date-time */
             created_at: string;
@@ -18725,7 +18725,7 @@ export interface components {
             turn: {
                 client_request_id: string;
                 /**
-                 * @description completed: the reply is in thread and used one of today's messages. Any other status shows no reply and doesn't count. limits says when a limit_reached or budget_stop turn's helper is back.
+                 * @description completed: the reply is in thread and used one of today's messages. worrying: the message was worrying, thread holds the fixed text in place of a hint, and it doesn't count. Any other status shows no reply and doesn't count. limits says when a limit_reached or budget_stop turn's helper is back.
                  * @enum {string}
                  */
                 status: "received" | "in_progress" | "completed" | "worrying" | "screen_blocked" | "too_long" | "burst_limited" | "another_in_flight" | "limit_reached" | "busy" | "budget_stop" | "unavailable" | "provider_failed" | "interrupted" | "discarded_late";

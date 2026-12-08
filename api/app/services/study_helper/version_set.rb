@@ -20,7 +20,8 @@ module StudyHelper
   # - REPLY_CHECK_VERSION: the reply check's own VERSION, read from it.
   # - HELPER_LOGIC_VERSION: server code that shapes replies without being the
   #   prompt or the check: ladder steps and message classification, the
-  #   example budget, payload trimming and context assembly.
+  #   example budget, payload trimming and context assembly, the fallback,
+  #   and the worrying-message detector and fixed text.
   # The model is the shared client's pinned model.
   module VersionSet
     MODEL_ID = Ai::AnthropicClient::MODEL_ID
@@ -28,7 +29,7 @@ module StudyHelper
     TEACHING_GUIDE = "2".freeze
     TEACHING_GUIDE_VERSION = StudyHelper::TeachingGuide.version_for(TEACHING_GUIDE).freeze
     REPLY_CHECK_VERSION = StudyHelper::ReplyCheck::VERSION
-    HELPER_LOGIC_VERSION = "5".freeze
+    HELPER_LOGIC_VERSION = "6".freeze
 
     KEYS = %w[model_id prompt_version teaching_guide_version reply_check_version helper_logic_version].freeze
     MAX_VALUE_LENGTH = 64

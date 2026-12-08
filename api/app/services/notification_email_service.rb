@@ -202,6 +202,60 @@ class NotificationEmailService
       :transient
     end
 
+    # Leon's email about a worrying hint helper message (design note G5),
+    # sent only by StudyHelper::AlertDelivery to the operational alert list
+    # (to). It carries the learner's name, the course and a link, never what
+    # they wrote. Like the scoped redo email it is one Resend request with a
+    # 5-second timeout and an Idempotency-Key, checks recipient suppression
+    # and never the school's email budget or send hold, so neither can drop
+    # it. Returns :sent, :transient, or a permanent outcome (:rejected,
+    # :suppressed, :not_configured, :no_sender, :invalid_idempotent_request).
+    def send_study_helper_alert(flag:, copy:, to:, idempotency_key:)
+      return :not_configured unless configured? && to.any?
+
+      school_brand = SchoolBranding.for_school(flag.school)
+      school_id = delivery_school_id(flag.school_id)
+      recipients = to.reject { |address| SchoolMailDelivery.suppressed?(school_id, address) }
+      return :suppressed if recipients.empty?
+      return :no_sender unless (sender = sender_for(school_brand))
+
+      link = frontend_path(copy.path)
+      payload = {
+        from: sender,
+        tags: [ { name: "application", value: "csg_learn" } ],
+        to: recipients,
+        subject: SchoolBranding.email_subject("#{copy.title} - #{school_brand.name}"),
+        text: study_helper_alert_text(copy, link),
+        html: school_brand.paint_email(study_helper_alert_html(copy, link, school_brand))
+      }
+      response = HTTParty.post(
+        URI.join(Resend::Request::BASE_URL, "emails").to_s,
+        headers: {
+          "Authorization" => "Bearer #{ENV.fetch('RESEND_API_KEY')}",
+          "Content-Type" => "application/json",
+          "Idempotency-Key" => idempotency_key
+        },
+        body: payload.to_json, timeout: 5, follow_redirects: false
+      )
+      code = response.code
+      return :invalid_idempotent_request if code == 409 && response.parsed_response.is_a?(Hash) && response.parsed_response["name"] == "invalid_idempotent_request"
+      if (400..499).cover?(code) && ![ 408, 409, 429 ].include?(code)
+        DeliverySignals.failure!(school_id, :email, detail: "study_helper_alert_rejected")
+        return :rejected
+      end
+      if (200..299).cover?(code) && (id = provider_message_id(response.parsed_response)).present?
+        recipients.each { |address| record_acceptance(school_id, address, id) }
+        return :sent
+      end
+
+      DeliverySignals.failure!(school_id, :email, detail: "study_helper_alert_transient")
+      :transient
+    rescue StandardError => e
+      DeliverySignals.failure!(school_id, :email, detail: "study_helper_alert_transient") if school_id
+      Rails.logger.error("[StudyHelperAlertEmail] delivery_failed flag_id=#{flag.id} error_class=#{e.class.name}")
+      :transient
+    end
+
     def send_message_mention(user:, message:)
       return false unless configured?
       return false if user.email.blank?
@@ -389,6 +443,54 @@ class NotificationEmailService
           feedback: feedback, destination: LearningDestination.submission(submission), school_brand: school_brand
         ))
       }
+    end
+
+    def study_helper_alert_text(copy, link)
+      [
+        "A learner sent the hint helper a message that may be worrying. The helper stopped and showed them the crisis text.",
+        "",
+        "Learner: #{copy.learner_name}",
+        "Course: #{copy.course_name}",
+        "",
+        "Open the conversation: #{link}",
+        "",
+        "The message isn't included here. Open the conversation to read it."
+      ].join("\n")
+    end
+
+    def study_helper_alert_html(copy, link, school_brand)
+      <<~HTML
+        <!doctype html>
+        <html>
+          <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+          <body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9;">
+              <tr><td align="center" style="padding: 40px 16px;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 500px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+                  <tr><td style="height: 4px; background-color: #9c292b; font-size: 0;">&nbsp;</td></tr>
+                  <tr><td style="padding: 32px 32px 0; text-align: center;">#{school_email_header(school_brand)}
+                    <h1 style="margin: 0; color: #0f172a; font-size: 22px; font-weight: 700;">#{h(copy.title)}</h1>
+                  </td></tr>
+                  <tr><td style="padding: 20px 32px 0;">
+                    <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.7; color: #334155;">A learner sent the hint helper a message that may be worrying. The helper stopped and showed them the crisis text.</p>
+                    <p style="margin: 0; font-size: 14px; line-height: 1.7; color: #334155;">Learner: <strong>#{h(copy.learner_name)}</strong><br>Course: #{h(copy.course_name)}</p>
+                  </td></tr>
+                  <tr><td style="padding: 24px 32px 0;" align="center">
+                    <table role="presentation" cellspacing="0" cellpadding="0">
+                      <tr><td style="border-radius: 6px; background-color: #9c292b;">
+                        <a href="#{h(link)}" target="_blank" style="display: inline-block; padding: 13px 36px; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700;">Open the conversation</a>
+                      </td></tr>
+                    </table>
+                  </td></tr>
+                  <tr><td style="padding: 24px 32px 32px;">
+                    <p style="margin: 0; font-size: 12px; line-height: 1.6; color: #64748b;">The message isn't included here. Open the conversation to read it.</p>
+                  </td></tr>
+                </table>
+              </td></tr>
+            </table>
+          </body>
+        </html>
+      HTML
     end
 
     def log_redo_failure(user, submission, error)

@@ -2,8 +2,11 @@ module StudyHelper
   # The helper's user-content purger for Ai::OperatorPurger: one learner's
   # study helper records at one school (design note section 12). It deletes
   # the turns, then the threads, whose deletion cascades to their messages (the
-  # student's text and every reply, staff-only ones too) and flags, then the
-  # learner's exercise counters and disclosure acknowledgements. Nothing is
+  # student's text and every reply, staff-only ones too) and flags, after
+  # deleting the notifications whose notifiable is one of those flags (Leon's
+  # worrying-message alerts, which have no foreign key to cascade), then the
+  # learner's exercise counters, alert windows and disclosure
+  # acknowledgements. Nothing is
   # written back, so no message text reaches a log. The order matches
   # TurnRecorder's (turn, thread, then counter), so a send in flight or a
   # staff ladder reset can't deadlock with it. Ai::OperatorPurger already holds the
@@ -28,13 +31,16 @@ module StudyHelper
       thread_ids = StudyHelperThread.where(school_id: school_id, user_id: user_id).order(:id).lock.pluck(:id)
       if thread_ids.any?
         total += StudyHelperMessage.where(school_id: school_id, thread_id: thread_ids).count
-        total += StudyHelperFlag.where(school_id: school_id, thread_id: thread_ids).count
+        flags = StudyHelperFlag.where(school_id: school_id, thread_id: thread_ids)
+        total += Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flags.select(:id)).delete_all
+        total += flags.count
         total += StudyHelperThread.where(id: thread_ids).delete_all
       end
 
       counter_ids = StudyHelperExerciseCounter.where(school_id: school_id, user_id: user_id).order(:id).lock.pluck(:id)
       total += StudyHelperExerciseCounter.where(id: counter_ids).delete_all if counter_ids.any?
 
+      total += StudyHelperAlertWindow.where(school_id: school_id, user_id: user_id).delete_all
       total + StudyHelperDisclosureAck.where(school_id: school_id, user_id: user_id).delete_all
     end
   end

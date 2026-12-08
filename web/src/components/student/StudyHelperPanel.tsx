@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { AlertCircle, ChevronDown, CirclePause, Clock, Code2, History, Info, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
+import { AlertCircle, ChevronDown, CirclePause, Clock, Code2, History, Info, LifeBuoy, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
 import { formatShortDate, formatShortDateTime, formatTime } from '../../lib/format'
 import { resolveTimeZone } from '../../lib/schoolTime'
@@ -138,7 +138,7 @@ function resetPhrase(resetsAt: string) {
 // What the panel says at the daily limit or the school's monthly stop, or
 // null while the learner can send. Never an amount: learners don't see money.
 export function limitMessage(limits: Limits): string | null {
-  if (limits.state === 'daily_limit') return `You've used today's ${limits.daily_limit} hint messages. ${resetPhrase(limits.resets_at)}`
+  if (limits.state === 'daily_limit') return `You've used today's ${limits.daily_limit} hint ${limits.daily_limit === 1 ? 'message' : 'messages'}. ${resetPhrase(limits.resets_at)}`
   if (limits.state === 'budget_stop') return `The hint helper is taking a break until ${formatShortDate(limits.resumes_on)}.`
   return null
 }
@@ -268,7 +268,26 @@ export function redactionNote(kinds: Message['redacted']) {
   return `We removed ${list} before sending.`
 }
 
+// The fixed text a worrying message gets in place of a hint: server text with
+// a crisis line, set apart from hints so it reads as a person's message.
+function WorryingNotice({ message }: { message: Message }) {
+  return (
+    <li className="flex flex-col items-start">
+      <div data-study-helper-worrying className="flex min-w-0 max-w-[90%] items-start gap-2 rounded-2xl border border-action-primary/30 bg-action-primary/5 px-3 py-2 text-sm leading-6 text-ink">
+        <LifeBuoy aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-action-primary" />
+        <div className="min-w-0">
+          <span className="sr-only">Hint helper:</span>
+          {message.expired || message.body == null
+            ? <p className="italic text-ink-muted">This message has expired.</p>
+            : <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{message.body}</p>}
+        </div>
+      </div>
+    </li>
+  )
+}
+
 function MessageBubble({ message }: { message: Message }) {
+  if (message.kind === 'worrying_fixed') return <WorryingNotice message={message} />
   const mine = message.role === 'student'
   const note = mine && !message.expired && message.body != null ? redactionNote(message.redacted ?? []) : null
   return (
@@ -452,7 +471,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (status === 'limit_reached' || status === 'budget_stop') {
       // The limit box says what happened and when the helper is back.
       setNotice(null)
-    } else if (status === 'completed' && data.thread) {
+    } else if ((status === 'completed' || status === 'worrying') && data.thread) {
       // A readback can bring back a conversation listed under Earlier
       // questions (another tab went on to a newer one): it leaves the list,
       // and the one it replaces joins it.
