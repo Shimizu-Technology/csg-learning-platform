@@ -847,7 +847,19 @@ module Api
           if CohortSetupChecklist.available?(@cohort, context: current_school_context, school_features: detail[:features])
             detail[:class_setup_available] = true
           end
+          detail[:study_helper_conversations_available] = true if study_helper_conversations_available?(@cohort)
         end
+      end
+
+      # The cohort's Hint helper tab: for staff who may read its conversations
+      # (ConversationAccess's rule), while the cohort has the helper on or
+      # keeps conversations from when it did. The switch itself is server-only.
+      def study_helper_conversations_available?(cohort)
+        context = current_school_context
+        return false unless context && context.staff? && context.for_user?(current_user) && SchoolContext.active_slugs.include?(context.school_slug)
+        return false unless current_user.can_teach_cohort?(cohort, context: context)
+
+        FeatureSwitches.enabled?(:ai_study_helper, cohort: cohort) || StudyHelperThread.exists?(school_id: context.school_id, cohort_id: cohort.id)
       end
 
       def school_invite_state(expires_at, delivery_status)

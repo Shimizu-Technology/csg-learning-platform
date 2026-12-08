@@ -84,9 +84,8 @@ export function useCohortWorkspace({ cohortId }: { cohortId: number }) {
   const enabled = (key: string) => features?.[key] !== false
   const scheduleContentEnabled = enabled('office_hours') || enabled('private_meetings') || features?.attendance === true || skipDatesEnabled
   const canEditQuietWindow = Boolean(schoolSlug && (user?.is_admin || user?.role === 'instructor'))
-  // Staff read hint helper conversations while the school has the helper on, so a cohort that
-  // turned it off still shows the conversations it kept.
-  const hintHelperEnabled = Boolean(schoolSlug && user?.is_staff && (features?.ai_study_helper === true || schoolFeatures?.ai_study_helper === true))
+  // The server says when this viewer may read the cohort's hint helper conversations (the switch is server-only).
+  const hintHelperEnabled = cohort?.study_helper_conversations_available === true
   const visibleTabs = tabs.filter(
     (tab) =>
       (tab.id !== 'team' || user?.is_admin) &&

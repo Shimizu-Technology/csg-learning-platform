@@ -141,6 +141,20 @@ class StudyHelperConversationsTest < ActionDispatch::IntegrationTest
     assert_empty reads, "a learner rereading their own conversation isn't a staff read"
   end
 
+  test "the cohort page offers the Hint helper tab only to staff who may read its conversations" do
+    [ @admin, @instructor ].each do |staff|
+      as_user(staff) { get "/api/v1/cohorts/#{@cohort.id}", headers: @headers }
+      assert_response :success
+      assert_equal true, response.parsed_body.dig("cohort", "study_helper_conversations_available"), staff.email
+    end
+    empty = cohort!("Empty Cohort")
+    as_user(@admin) { get "/api/v1/cohorts/#{empty.id}", headers: @headers }
+    assert_response :success
+    refute response.parsed_body["cohort"].key?("study_helper_conversations_available"), "no conversations and the helper off"
+    as_user(@learner) { get "/api/v1/cohorts/#{@cohort.id}", headers: @headers }
+    refute response.parsed_body.fetch("cohort", {}).key?("study_helper_conversations_available"), "a learner never gets the tab"
+  end
+
   # The owner's alert path (#794).
 
   test "the platform owner, with no membership at the learner's school, opens the alerted conversation read-only, logged" do

@@ -31213,6 +31213,10 @@
                 "type": "boolean",
                 "description": "Whether this staff cohort can use the class-template setup checklist."
               },
+              "study_helper_conversations_available": {
+                "type": "boolean",
+                "description": "Present and true when this viewer may read the cohort's hint helper conversations and the cohort has the helper on or has conversations."
+              },
               "grade_progress_csv_available": {
                 "type": "boolean",
                 "description": "Whether this viewer can download the cohort's grades and progress."

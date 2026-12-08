@@ -16879,6 +16879,8 @@ export interface components {
                 };
                 /** @description Whether this staff cohort can use the class-template setup checklist. */
                 class_setup_available?: boolean;
+                /** @description Present and true when this viewer may read the cohort's hint helper conversations and the cohort has the helper on or has conversations. */
+                study_helper_conversations_available?: boolean;
                 /** @description Whether this viewer can download the cohort's grades and progress. */
                 grade_progress_csv_available?: boolean;
                 name: string;

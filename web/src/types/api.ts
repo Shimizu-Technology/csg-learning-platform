@@ -482,6 +482,7 @@ export interface CohortModule {
 
 export interface CohortDetail extends CohortSummary, Pick<CohortSettingsFields, 'grade_progress_csv_available'> {
   class_setup_available?: boolean;
+  study_helper_conversations_available?: boolean;
   features?: Record<string, boolean>;
   instructor_assigned?: boolean;
   students: CohortStudent[];

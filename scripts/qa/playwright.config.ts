@@ -5,7 +5,9 @@ if (!existsSync(stateFile)) throw new Error('QA harness state is missing; run sc
 const state = JSON.parse(readFileSync(stateFile, 'utf8'))
 const schoolSwitcher = process.env.QA_SPEC === 'school-switcher.spec.ts'
 const gradingComposer = process.env.QA_SPEC === 'grading-composer.spec.ts'
-const browsers = gradingComposer || (schoolSwitcher && process.env.QA_CHROMIUM_ONLY !== '1')
+// p1.21 measures at 390×844 and 1280×800 in both engines.
+const hintConversations = process.env.QA_SPEC === 'study-helper-conversations.spec.ts'
+const browsers = gradingComposer || ((schoolSwitcher || hintConversations) && process.env.QA_CHROMIUM_ONLY !== '1')
   ? ['chromium', 'webkit'] as const
   : ['chromium'] as const
 const widths = process.env.QA_SPEC === 'recording-sections.spec.ts' ? [1280, 390, 430] : [1280, 390]
@@ -13,7 +15,7 @@ const projects = browsers.flatMap(browserName => widths.map(width => ({
   name: `${browserName}-${width}`,
   use: {
     browserName,
-    viewport: { width, height: (schoolSwitcher || gradingComposer) && width === 1280 ? 800 : 844 },
+    viewport: { width, height: (schoolSwitcher || gradingComposer || hintConversations) && width === 1280 ? 800 : 844 },
     ...(gradingComposer && width === 390 ? { hasTouch: true, isMobile: true } : {}),
   },
 })))

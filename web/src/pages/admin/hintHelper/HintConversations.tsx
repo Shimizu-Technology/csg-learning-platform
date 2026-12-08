@@ -92,7 +92,7 @@ export function HintConversations({ cohortId, cohortName }: { cohortId: number; 
                 aria-current={active ? 'page' : undefined}
                 onClick={() => choose({ flag: id })}
                 className={
-                  'inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm font-semibold ' +
+                  'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3 text-sm font-semibold ' +
                   'transition-colors duration-150 ' +
                   (active ? 'tab-selected' : 'text-ink-secondary hover:bg-surface-sunken hover:text-ink')
                 }
