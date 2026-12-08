@@ -34,6 +34,9 @@ module StudyHelper
     EMAIL_REPLAY_WINDOW = SubmissionGradeNotificationIntent::EMAIL_REPLAY_WINDOW
     PERMANENT_EMAIL = %w[rejected suppressed not_configured no_sender invalid_idempotent_request].freeze
     BATCH_LIMIT = 50
+    # Reported in place of a flag id when the missing notices couldn't be
+    # looked up at all.
+    NOTICES_UNCHECKED = "notices_unchecked".freeze
     BUDGET_SECONDS = 120
 
     # Raised by the tick when a flag it ran is still pending or failed, so the
@@ -122,7 +125,9 @@ module StudyHelper
     # however old: matches recorded while no owner was configured, repeats in
     # the app only included. Push and email stay with the flag's alert state.
     # Each flag on its own: one that fails is logged with ids only and its id
-    # added to failed. Returns the number made.
+    # added to failed. When the lookup itself fails, NOTICES_UNCHECKED is
+    # added, so the tick still reports it once the due alerts have gone out.
+    # Returns the number made.
     def reconcile_notices!(limit: BATCH_LIMIT, failed: [])
       return 0 unless PlatformOwner.user
 
@@ -135,8 +140,9 @@ module StudyHelper
         false
       end
     rescue StandardError => e
-      # The query itself: the due alerts still go out.
+      # The lookup itself: the due alerts still go out first.
       Rails.logger.warn("study_helper.alert_notices_failed error=#{e.class.name}")
+      failed << NOTICES_UNCHECKED
       0
     end
 

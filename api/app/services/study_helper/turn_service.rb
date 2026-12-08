@@ -224,7 +224,7 @@ module StudyHelper
         TurnFinisher.finish!(turn, outcome: outcome, subject: @subject, thread_id: @thread_id)
       end
       WorryingAlert.deliver(@worrying_flag)
-      result = finished(turn)
+      result = worrying_read(turn, outcome)
       # A worrying outcome is answered with the fixed text whatever became
       # of the row: the cohort's deletion took it, or it was already
       # interrupted by a later send when the match couldn't be recorded.
@@ -236,6 +236,18 @@ module StudyHelper
       raise if StudyHelperTurn.exists?(id: turn.id)
 
       turn_gone
+    end
+
+    # The turn read back as the answer (finished). For a worrying outcome a
+    # database error reading the row falls back to the fixed text
+    # (worrying_answer), logged with ids and the error class only.
+    def worrying_read(turn, outcome)
+      finished(turn)
+    rescue ActiveRecord::ActiveRecordError => e
+      raise unless outcome.status == "worrying"
+
+      Rails.logger.warn("study_helper.worrying_read_failed turn_id=#{turn.id} error=#{e.class.name}")
+      worrying_answer(turn)
     end
 
     # A worrying turn's answer from the turn as this request last read it,

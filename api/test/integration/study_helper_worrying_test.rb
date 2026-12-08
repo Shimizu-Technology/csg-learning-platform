@@ -740,6 +740,82 @@ class StudyHelperWorryingTest < ActionDispatch::IntegrationTest
     assert_match(/\Aturn_id=\d+ school_id=\d+ user_id=\d+ cohort_id=\d+ turn_update_error=ActiveRecord::LockWaitTimeout\z/, text)
   end
 
+  test "a turn row that keeps failing still leaves the learner the fixed text, with the hold and claims released" do
+    armed = false
+    script(lambda do |args|
+      armed = true
+      StudyHelperScriptedClient.structured("Are you ok?", worrying: true, args: args)
+    end)
+    turn_statuses = [ StudyHelper::TurnRecorder::WORRYING_FROM, StudyHelperTurn::ACTIVE_STATUSES ]
+    original_where = StudyHelperTurn.method(:where)
+    failing_where = lambda do |*args, **conditions|
+      relation = original_where.call(*args, **conditions)
+      if armed && turn_statuses.include?(conditions[:status])
+        relation.define_singleton_method(:update_all) { |*| raise ActiveRecord::LockWaitTimeout, "lock timeout" }
+      end
+      relation
+    end
+    original_find_by = StudyHelperTurn.method(:find_by)
+    failing_reload = lambda do |*args, **conditions|
+      original_find_by.call(*args, **conditions)&.tap do |turn|
+        turn.define_singleton_method(:reload) { |*options| armed ? raise(ActiveRecord::LockWaitTimeout, "lock timeout") : super(*options) }
+      end
+    end
+    gone = ->(*) { raise ActiveRecord::RecordNotFound }
+    ops = []
+    body = OpsAlerts.stub(:deliver, ->(subject:, text:) { ops << [ subject, text ] && :sent }) do
+      StudyHelper::TurnRecorder.stub(:lock_cohort_and_block!, gone) do
+        StudyHelperTurn.stub(:where, failing_where) { StudyHelperTurn.stub(:find_by, failing_reload) { send_turn("Is my loop right?") } }
+      end
+    end
+
+    assert_equal [ "worrying", StudyHelper::WorryingText.text ], [ body.dig("turn", "status"), body["fixed_text"] ]
+    assert_equal 1, @client.requests.size, "no corrective call"
+    turn = StudyHelperTurn.sole
+    assert_equal "in_progress", turn.status, "left for the learner's next send to expire after its deadline"
+    assert_equal "released", AiThrottleHold.find_by!(hold_token: turn.quota_hold_token).status, "the hold is released"
+    assert_equal %w[settled released_unsent], StudyHelper::TurnEnvelope.claims_for(turn.envelope_id).map(&:status), "claim 2 is released"
+    subject, text = ops.sole
+    assert_equal "Hint helper: worrying message not recorded", subject
+    assert_includes text, "turn_update_error=ActiveRecord::LockWaitTimeout"
+  end
+
+  test "a recorded worrying turn whose row can't be ended is reported with ids" do
+    send_turn(WORRYING)
+    turn = StudyHelperTurn.sole
+    ops = []
+    OpsAlerts.stub(:deliver, ->(subject:, text:) { ops << [ subject, text ] && :sent }) do
+      StudyHelper::TurnFinisher.stub(:end_turn!, ->(*) { raise ActiveRecord::LockWaitTimeout, "lock timeout" }) do
+        StudyHelper::TurnFinisher.finish!(turn, outcome: StudyHelper::TurnOutcome.new.end_as("worrying"), subject: nil, thread_id: nil)
+      end
+    end
+
+    assert_equal [ [ "Hint helper: worrying turn not ended",
+      "turn_id=#{turn.id} school_id=#{@school.id} user_id=#{@learner.id} turn_update_error=ActiveRecord::LockWaitTimeout" ] ], ops
+  end
+
+  test "a failed lookup of missing notices still delivers the due alert, then marks the tick in error" do
+    @email_statuses = [ 500 ]
+    send_turn(WORRYING)
+    flag = StudyHelperFlag.sole
+    assert_equal "pending", flag.alert_state
+    travel 1.hour
+    original = Notification.method(:where)
+    broken = lambda do |*args, **conditions|
+      lookup = conditions[:notifiable_type] == "StudyHelperFlag" && conditions.key?(:notification_type) && !conditions.key?(:id)
+      lookup ? raise(ActiveRecord::StatementInvalid, "lookup failed") : original.call(*args, **conditions)
+    end
+    signals = []
+    Notification.stub(:where, broken) do
+      DeliverySignals.stub(:failure!, ->(school_id, channel, **) { signals << [ school_id, channel.to_s ] }) { refute run_tick! }
+    end
+
+    assert_equal "delivered", flag.reload.alert_state, "the due alert went out first"
+    run = ScheduledTaskRun.find_by!(name: "study_helper_alerts")
+    assert_equal [ "error", "StudyHelper::AlertDelivery::AlertDeliveryIncomplete" ], run.last_result.values_at("status", "error")
+    assert_includes signals, [ nil, "scheduled_task" ]
+  end
+
   private
 
   # Counts every record a turn could leave, before and after.
