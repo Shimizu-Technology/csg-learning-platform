@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -22,7 +22,20 @@ const cohorts = vi.hoisted(() => {
   }
 })
 vi.mock('../../lib/api', () => ({ api: { getLesson: state.getLesson, getHelpRequests: vi.fn().mockResolvedValue({ data: { help_requests: [] } }) } }))
-vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: { id: 9, is_staff: state.staff } }) }))
+// The signed-in account, which a test can switch after the page mounts.
+const account = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  let id = 9
+  return {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    get: () => id,
+    set: (next: number) => { id = next; listeners.forEach((listener) => listener()) },
+  }
+})
+vi.mock('../../contexts/AuthContext', async () => {
+  const { useSyncExternalStore } = await import('react')
+  return { useAuthContext: () => ({ user: { id: useSyncExternalStore(account.subscribe, account.get), is_staff: state.staff } }) }
+})
 vi.mock('../../contexts/CohortContext', async () => {
   const { useSyncExternalStore } = await import('react')
   return { useCohortContext: () => useSyncExternalStore(cohorts.subscribe, cohorts.get) }
@@ -52,6 +65,7 @@ afterEach(() => {
   state.arrivals.clear()
   state.closers.clear()
   cohorts.reset()
+  account.set(9)
   handoffMemory.discard()
 })
 
@@ -78,12 +92,12 @@ function holdCode(lessonId = 42, blockId = 8) {
   takeHintHandoff()
 }
 
-async function land(entry: string, response = lesson()) {
+async function land(entry: string, response = lesson(), { strict = false } = {}) {
   state.getLesson.mockResolvedValue(response)
   const router = createMemoryRouter([{ path: '/lessons/:id', element: <LessonView /> }], { initialEntries: [entry] })
   const container = document.createElement('div'); document.body.appendChild(container)
   const root = createRoot(container)
-  await act(async () => root.render(<RouterProvider router={router} />))
+  await act(async () => root.render(strict ? <StrictMode><RouterProvider router={router} /></StrictMode> : <RouterProvider router={router} />))
   await act(async () => {})
   const address = () => router.state.location.pathname + router.state.location.search + router.state.location.hash
   return { address, unmount: () => { act(() => root.unmount()); container.remove() } }
@@ -215,4 +229,29 @@ it("keeps the arrival when another block's panel closes", async () => {
     await act(async () => state.closers.get(8)?.(8))
     expect(state.arrivals.get(8)).toBeUndefined()
   } finally { view.unmount() }
+})
+
+it('drops the attached code when another account signs in on the page', async () => {
+  holdCode()
+  const view = await land('/lessons/42?cohort_id=2&hint=1#block-8')
+  try {
+    expect(state.arrivals.get(8)).toEqual({ kind: 'attached', payload: `z.${CANARY}` })
+    await act(async () => account.set(10))
+    expect(state.arrivals.get(8)).toBeUndefined()
+    // The first account coming back doesn't bring it back.
+    await act(async () => account.set(9))
+    expect(state.arrivals.get(8)).toBeUndefined()
+  } finally { view.unmount() }
+})
+
+it('lets held code go when the page leaves without taking it, but not on a development double mount', async () => {
+  holdCode()
+  cohorts.set({ selectedCohortId: null, ready: false, selectedCohort: null })
+  const view = await land('/lessons/42?hint=1#block-8', lesson(), { strict: true })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  expect(handoffMemory.holding()).toBe(true)
+  view.unmount()
+  expect(handoffMemory.holding()).toBe(true)
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  expect(handoffMemory.holding()).toBe(false)
 })

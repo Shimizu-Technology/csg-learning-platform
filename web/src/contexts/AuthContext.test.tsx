@@ -14,6 +14,7 @@ import { applySchoolBrand, identityTag, isSchoolBrandPending, resetSchoolBrand, 
 import { resetRealtimeConnection, subscribeToUserMessages } from '../lib/realtime'
 import { readPlaybackRate, rememberPlaybackRate } from '../lib/playbackRate'
 import { deviceTimeZone } from '../lib/schoolTime'
+import { HINT_HANDOFF_GLOBAL, handoffMemory, takeHintHandoff } from '../lib/hintHandoff'
 
 const authState = vi.hoisted(() => ({
   isLoaded: true,
@@ -1176,4 +1177,54 @@ it('falls back to read-only GET /api/v1/session on 503 maintenance and preserves
   expect(probe.current?.accessDenied).toBe(false)
   expect(localStorage.getItem(gradingDraftKey(41, 99))).not.toBeNull()
   expect(localStorage.getItem(localDraftKey(41, 12))).not.toBeNull()
+})
+
+describe("Hafa Code's attached code in page memory", () => {
+  // The code index.html's first script kept, moved into page memory as main.tsx does.
+  function holdCode() {
+    ;(window as unknown as Record<string, unknown>)[HINT_HANDOFF_GLOBAL] = { lesson: '42', block: '8', payload: 'z.CANARY7f3a', loadedAt: Date.now() }
+    takeHintHandoff()
+  }
+  const renderProvider = async () => {
+    await act(async () => {
+      root?.render(<AuthProvider><SessionProbe onUser={() => undefined} /></AuthProvider>)
+    })
+  }
+  afterEach(() => handoffMemory.discard())
+
+  it('is dropped when another account signs in, and on sign-out', async () => {
+    createSession.mockResolvedValue({ data: { user: { id: 41, role: 'student' }, enrollments: [] }, error: null })
+    container = document.createElement('div')
+    root = createRoot(container)
+    holdCode()
+    await renderProvider()
+    expect(handoffMemory.holding()).toBe(true)
+
+    authState.clerkUserId = 'other-clerk-user'
+    createSession.mockResolvedValue({ data: { user: { id: 42, role: 'student' }, enrollments: [] }, error: null })
+    await renderProvider()
+    expect(handoffMemory.holding()).toBe(false)
+
+    holdCode()
+    await renderProvider()
+    expect(handoffMemory.holding()).toBe(true)
+    authState.isSignedIn = false
+    authState.clerkUserId = ''
+    await renderProvider()
+    expect(handoffMemory.holding()).toBe(false)
+  })
+
+  it('is dropped whenever the signed-in account is an observer, acknowledged or not', async () => {
+    for (const accepted of [false, true]) {
+      createSession.mockResolvedValue({ data: { user: { id: 7, role: 'observer', observer_acknowledgement: { version: 'v1', accepted } }, enrollments: [] }, error: null })
+      container = document.createElement('div')
+      root = createRoot(container)
+      holdCode()
+      await renderProvider()
+      expect(handoffMemory.holding()).toBe(false)
+      act(() => root?.unmount())
+      root = null
+      container.remove()
+    }
+  })
 })

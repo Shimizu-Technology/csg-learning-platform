@@ -24,6 +24,7 @@ import { signOutViewer } from '../lib/signOutViewer'
 import { applyServerEditorPreferences } from '../lib/editorPreferences'
 import { readSchoolSelection, rememberSchoolSelection } from '../lib/schoolContext'
 import { clearSchoolInvitation, readSchoolInvitation, type SchoolInvitation } from '../lib/schoolInvitation'
+import { handoffMemory } from '../lib/hintHandoff'
 import type { SelectableSchool, SessionEnrollment, User } from '../types/api'
 
 type UserData = User
@@ -398,6 +399,18 @@ function ClerkAuthProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('storage', onStorage)
     }
   }, [clerkUserId, isLoaded, syncSession])
+
+  // Code from Hafa Code's Get a hint (lib/hintHandoff) is only for the learner
+  // who arrived with it: page memory drops it on sign-out, when another
+  // account signs in, and whenever the signed-in account is an observer.
+  const handoffAccountRef = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (!isLoaded) return
+    const account = isSignedIn ? clerkUserId ?? null : null
+    const changed = handoffAccountRef.current !== undefined && handoffAccountRef.current !== account
+    handoffAccountRef.current = account
+    if (!account || changed || user?.role === 'observer') handoffMemory.discard()
+  }, [isLoaded, isSignedIn, clerkUserId, user?.role])
 
   const signOut = useCallback(async () => {
     if (!clerkSignOut) return
