@@ -1,6 +1,6 @@
 require "test_helper"
-require Rails.root.join("db/migrate/20261209010000_create_study_helper_help_request_links").to_s
-require Rails.root.join("db/migrate/20261209010100_validate_study_helper_help_request_link_keys").to_s
+require Rails.root.join("db/migrate/20261209020000_create_study_helper_help_request_links").to_s
+require Rails.root.join("db/migrate/20261209020100_validate_study_helper_help_request_link_keys").to_s
 
 class CreateStudyHelperHelpRequestLinksTest < ActiveSupport::TestCase
   test "both directions set transactional timeouts and reverse the links table, the flag column, its indexes and key" do

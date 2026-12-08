@@ -1,7 +1,7 @@
 require "test_helper"
 require Rails.root.join("db/migrate/20261117040500_create_help_request_replies").to_s
 require Rails.root.join("db/migrate/20261117050000_add_client_request_id_to_help_request_replies").to_s
-require Rails.root.join("db/migrate/20261209010000_create_study_helper_help_request_links").to_s
+require Rails.root.join("db/migrate/20261209020000_create_study_helper_help_request_links").to_s
 
 # PR #282 fix round 1: requests answered before replies existed get their one
 # response as a reply, exactly once, however often the migration runs.
