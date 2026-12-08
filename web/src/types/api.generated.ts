@@ -18575,7 +18575,7 @@ export interface components {
             id: number;
             /** @enum {string} */
             role: "student" | "assistant";
-            /** @description student for the learner's message; reply for the helper's checked reply. */
+            /** @description student for the learner's message; reply for the helper's checked reply; corrective for the checked reply written again after the check blocked the first one; fallback for the fixed reply shown when the check blocked both. */
             kind: string;
             /** Format: date-time */
             created_at: string;

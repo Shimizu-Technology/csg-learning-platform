@@ -998,13 +998,54 @@ class StudyHelper::ReplyCheckTest < ActiveSupport::TestCase
 
   # --- Regressions from the cross-family review of 6fa63f33 ---
 
-  test "R3: returns the canonical text it judged as the text to show" do
+  test "shows accents and other scripts as written, while every rule reads them folded" do
+    result = check("Håfa adai, señora! Grüße, 你好, 안녕. Look at `total` again.")
+    assert_allowed result
+    assert_equal "Håfa adai, señora! Grüße, 你好, 안녕. Look at `total` again.", result.display_text
+    assert_equal "Hafa adai, senora! Gruße, 你好, 안녕. Look at `total` again.", result.canonical_text
+    code = check(example("greeting = \"Håfa\"\nprint(greeting)\n"), step: 3)
+    assert_allowed code
+    assert_includes code.display_text, "greeting = \"Håfa\""
+    assert_includes code.canonical_text, "greeting = \"Hafa\""
+
+    # Styled, fullwidth and lookalike letters, and accents on anything but
+    # a letter, are shown as the rules read them.
+    styled = check("Try ｔｏｔａｌ, 𝐭𝐨𝐭𝐚𝐥, τοτal, ﬁle and x =́ y.")
+    assert_equal "Try total, total, total, file and x = y.", styled.display_text
+    assert_equal styled.canonical_text, styled.display_text
+  end
+
+  test "the text shown differs from the text checked only by its folded letters, and checks the same" do
+    replies = [
+      "Håfa adai! &amp; `total = 0` \\*",
+      example("greeting = \"Håfa\"\nprint(greeting)\n"),
+      "t́otal &#229; &#x301;x &lt; 5 señora",
+      "Fix it: ｔｏｔáｌ = ｔｏｔａｌ + price"
+    ]
+    replies.each do |reply|
+      result = check(reply, step: 3)
+      assert_equal result.canonical_text, StudyHelper::ReplyCheck::Canonical.characters(result.display_text), reply
+      again = check(result.display_text, step: 3)
+      assert_equal [ result.canonical_text, result.display_text, result.reasons, result.shown_lines ],
+        [ again.canonical_text, again.display_text, again.reasons, again.shown_lines ], reply
+    end
+
+    # An entity written with an accented letter would decode only in the
+    # folded reading, so the student is shown the folded text itself.
+    entity = check("x &ámp;&ámp; y")
+    assert_equal "x && y", entity.canonical_text
+    assert_equal entity.canonical_text, entity.display_text
+  end
+
+  test "R3: returns the canonical text it judged, and shows it with its letters as written" do
     reply = "Look at <b>total</b> &amp; **this** [link](x) &ocy; t​ótal “quoted” \\*"
     result = check(reply)
-    assert_equal StudyHelper::ReplyCheck::Canonical.text(reply), result.display_text
+    assert_equal StudyHelper::ReplyCheck::Canonical.text(reply), result.canonical_text
     # Entities in the table, escapes, invisible characters and lookalikes
     # are resolved; markup and other entities stay as the student sees them.
-    assert_equal "Look at <b>total</b> & **this** [link](x) &ocy; total \"quoted\" *", result.display_text
+    assert_equal "Look at <b>total</b> & **this** [link](x) &ocy; total \"quoted\" *", result.canonical_text
+    # The student sees the accent the rules fold away, and nothing else.
+    assert_equal "Look at <b>total</b> & **this** [link](x) &ocy; tótal \"quoted\" *", result.display_text
 
     # The display text is a fixed point: checking it again judges the same
     # text the same way.

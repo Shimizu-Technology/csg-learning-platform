@@ -33,12 +33,17 @@ module StudyHelper
     # wait or a slow check that crosses it can't save a late reply. A block
     # deleted meanwhile is an unavailable outcome.
     #
-    # ladder: the step decided for this reply (Ladder::Decision), written here
-    # with the counter. example_used: the reply showed its step-3 example.
-    # answer_request: the reply's flag that the student asked for the answer,
-    # counted on the thread.
+    # reply: the text the learner sees, of kind reply, corrective or
+    # fallback. ladder: the step decided for this reply (Ladder::Decision),
+    # written here with the counter. example_used: the reply showed its
+    # step-3 example. answer_request: the reply's flag that the student asked
+    # for the answer, counted on the thread. kept: the turn's model replies
+    # no learner sees (TurnOutcome::Kept), written staff-only and flagged
+    # between the student's message and the reply. shown_lines: the code the
+    # reply shows (ReplyCheck::Result#shown_lines), added to the counter's
+    # totals, which only grow: a staff reset and New question keep them.
     def commit!(turn:, subject:, thread_id:, student_message:, redactions:, reply:, check_outcome:, ladder:, example_used: false,
-                code_card: nil, answer_request: false)
+                code_card: nil, answer_request: false, kind: "reply", kept: [], shown_lines: {})
       result = nil
       StudyHelperThread.transaction do
         school = lock_school!(subject)
@@ -89,12 +94,14 @@ module StudyHelper
         elsif reset then thread.ladder_step
         else ladder.step
         end
-        _student, reply_message = StudyHelperMessage.create_quietly!([
+        _student, *kept_messages, reply_message = StudyHelperMessage.create_quietly!([
           message_row(thread, locked, role: "student", kind: "student", visibility: "student", body: student_message, redactions: redactions,
             code_card: code_card, now: now, ladder_step: step, error_turn: ladder.error_turn, error_digest: ladder.error_digest),
-          message_row(thread, locked, role: "assistant", kind: "reply", visibility: "student", body: reply, check_outcome: check_outcome,
+          *kept_rows(thread, locked, kept, now: now, ladder_step: step),
+          message_row(thread, locked, role: "assistant", kind: kind, visibility: "student", body: reply, check_outcome: check_outcome,
             now: now, ladder_step: step)
         ])
+        flag_kept!(thread, locked, kept_messages, now)
         thread.update!(
           learner_visible: true, message_count: thread.message_count + 2, last_message_at: now,
           answer_request_count: thread.answer_request_count + (answer_request ? 1 : 0),
@@ -104,6 +111,8 @@ module StudyHelper
         counter.update!(
           examples_used: counter.examples_used + (!reset && example_used && step == Ladder::EXAMPLE && counter.examples_left.positive? ? 1 : 0),
           read_error_digests: Ladder.read_errors(counter.read_error_digests, ladder.error_digest),
+          shown_raw_digests: counter.shown_raw_digests | Array(shown_lines[:raw]),
+          shown_structural_digests: counter.shown_structural_digests | Array(shown_lines[:structural]),
           metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION
         )
         flag!(thread, "reached_step_4", turn: locked, message: reply_message, now: now) if step == Ladder::HAND_OFF
@@ -116,16 +125,17 @@ module StudyHelper
       result
     end
 
-    # A model reply no learner sees (blocked, malformed, suppressed or
-    # discarded late), kept for staff with the student's message beside it.
-    # A thread made here stays staff-only until a learner-visible message
-    # lands in it. Ends the turn in the same transaction.
+    # The model replies no learner sees (blocked, malformed, suppressed or
+    # discarded late; TurnOutcome::Kept), kept for staff with the student's
+    # message once beside them, each with its blocked_reply flag. A thread
+    # made here stays staff-only until a learner-visible message lands in
+    # it. Ends the turn in the same transaction.
     #
     # A reply that arrives after a later send already expired the turn
     # (interrupted at admission) is still kept, and the turn, still terminal,
     # becomes discarded_late: past its deadline with a model reply (design
     # note 5.6). Once the turn has messages, a second call does nothing.
-    def record_staff_only!(turn:, subject:, thread_id:, student_message:, redactions:, kind:, body:, check_outcome:,
+    def record_staff_only!(turn:, subject:, thread_id:, student_message:, redactions:, replies:,
                            status:, error_code:, code_card: nil, ladder_step: 0, now: Time.current)
       StudyHelperThread.transaction do
         lock_school!(subject)
@@ -134,12 +144,12 @@ module StudyHelper
         next if locked.status == "completed" || StudyHelperMessage.exists?(turn_id: locked.id)
 
         thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: false, now: now)
-        StudyHelperMessage.create_quietly!([
+        _student, *kept_messages = StudyHelperMessage.create_quietly!([
           message_row(thread, locked, role: "student", kind: "student", visibility: "staff_only", body: student_message, redactions: redactions,
             code_card: code_card, now: now, ladder_step: ladder_step),
-          message_row(thread, locked, role: "assistant", kind: kind, visibility: "staff_only", body: body, check_outcome: check_outcome, now: now,
-            ladder_step: ladder_step)
+          *kept_rows(thread, locked, replies, now: now, ladder_step: ladder_step)
         ])
+        flag_kept!(thread, locked, kept_messages, now)
         thread.update!(last_message_at: now, metadata_expires_at: now + StudyHelperThread::METADATA_RETENTION)
         if !locked.terminal?
           locked.update!(status: status, error_code: error_code, thread_id: thread.id, completed_at: now)
@@ -211,6 +221,23 @@ module StudyHelper
       StudyHelperThread.learner_visible
         .where(school_id: thread.school_id, cohort_id: thread.cohort_id, user_id: thread.user_id, content_block_id: thread.content_block_id)
         .where(created_at: local.beginning_of_day...local.end_of_day).count
+    end
+
+    def kept_rows(thread, turn, replies, now:, ladder_step:)
+      replies.map do |kept|
+        message_row(thread, turn, role: "assistant", kind: kept.kind, visibility: "staff_only", body: kept.body,
+          check_outcome: kept.check_outcome, now: now, ladder_step: ladder_step)
+      end
+    end
+
+    # One blocked_reply flag per kept reply, on its message.
+    def flag_kept!(thread, turn, messages, now)
+      return if messages.empty?
+
+      StudyHelperFlag.insert_all!(messages.map do |message|
+        { school_id: thread.school_id, thread_id: thread.id, kind: "blocked_reply", turn_id: turn.id, message_id: message.id, created_at: now,
+          metadata_expires_at: now + StudyHelperFlag::METADATA_RETENTION }
+      end)
     end
 
     # A flag kept once per thread and kind.

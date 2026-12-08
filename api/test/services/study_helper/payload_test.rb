@@ -70,6 +70,17 @@ class StudyHelper::PayloadTest < ActiveSupport::TestCase
     assert_equal built.estimate, StudyHelper::Payload.measure(built.request)[0], "the estimate is the shared client's, over the body it sends"
   end
 
+  test "the corrective call is call 1's request plus instructions that fit in the room kept for them" do
+    built = build(ceiling: estimate + StudyHelper::Payload::CORRECTIVE_RESERVE)
+    assert built.fits?
+    corrective = built.request.merge(system: StudyHelper::Prompt.corrective_system(built.request[:system]))
+    assert_operator estimate_of(corrective) - built.estimate, :<=, StudyHelper::Payload::CORRECTIVE_RESERVE
+    with_ceiling(estimate + StudyHelper::Payload::CORRECTIVE_RESERVE) do
+      assert Ai::AnthropicClient.new(api_key: "test-key").preflight_check(**corrective, feature_key: "study_helper").ok?,
+        "a call 1 that fits leaves a corrective call that passes preflight"
+    end
+  end
+
   test "only the most recent turns are sent, however long the thread" do
     history = (1..10).map { |turn| [ "Question #{turn}.", "Hint #{turn}." ] }
     built = build(ceiling: HUGE, history: history)

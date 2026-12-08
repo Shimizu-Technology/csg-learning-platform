@@ -28,7 +28,7 @@ module StudyHelper
     TEACHING_GUIDE = "2".freeze
     TEACHING_GUIDE_VERSION = StudyHelper::TeachingGuide.version_for(TEACHING_GUIDE).freeze
     REPLY_CHECK_VERSION = StudyHelper::ReplyCheck::VERSION
-    HELPER_LOGIC_VERSION = "4".freeze
+    HELPER_LOGIC_VERSION = "5".freeze
 
     KEYS = %w[model_id prompt_version teaching_guide_version reply_check_version helper_logic_version].freeze
     MAX_VALUE_LENGTH = 64

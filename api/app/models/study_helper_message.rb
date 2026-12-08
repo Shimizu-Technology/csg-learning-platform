@@ -9,6 +9,8 @@ class StudyHelperMessage < ApplicationRecord
     student reply corrective fallback worrying_fixed blocked malformed discarded_worrying suppressed discarded_late
   ].freeze
   VISIBILITIES = %w[student staff_only].freeze
+  # How staff see a model reply the learner never saw.
+  NEVER_SHOWN_LABEL = "Blocked: never shown to the student".freeze
 
   belongs_to :school
   belongs_to :thread, class_name: "StudyHelperThread", inverse_of: :messages
@@ -40,6 +42,12 @@ class StudyHelperMessage < ApplicationRecord
   end
 
   def worrying? = reply_flags&.fetch("worrying", false) == true
+
+  # NEVER_SHOWN_LABEL for a staff-only model reply, nil for anything the
+  # learner saw and for the student's own message.
+  def staff_label
+    NEVER_SHOWN_LABEL if role == "assistant" && visibility == "staff_only"
+  end
 
   def answer_request? = reply_flags&.fetch("answer_request", false) == true
 

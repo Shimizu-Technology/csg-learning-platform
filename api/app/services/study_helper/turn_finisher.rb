@@ -7,9 +7,10 @@ module StudyHelper
   #    turn still in progress past its deadline is discarded_late when it
   #    kept a reply and interrupted when not, and one ended by an exception
   #    is interrupted.
-  # 2. Keep any model reply no learner sees for staff (TurnRecorder), with
-  #    the student's message beside it. Turns without a model reply store
-  #    no messages.
+  # 2. Keep every model reply no learner sees for staff (TurnRecorder), each
+  #    flagged, with the student's message once beside them. A committed
+  #    turn already wrote them with its reply. Turns without a model reply
+  #    store no messages.
   # 3. Release every claim of the turn's envelope still reserved. Outside any
   #    transaction, because it locks the school's ledger row. A failed release
   #    never replaces the turn's answer (a committed reply stays the answer)
@@ -20,7 +21,7 @@ module StudyHelper
 
     def finish!(turn, outcome:, subject:, thread_id:, now: Time.current)
       status, error_code = terminal_status(turn, outcome, now)
-      if outcome.staff_only?
+      if outcome.staff_only? && !outcome.completed?
         keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
       else
         end_turn!(turn, status, error_code, now)
@@ -47,8 +48,8 @@ module StudyHelper
     def keep_for_staff!(turn, outcome, subject, thread_id, status, error_code, now)
       TurnRecorder.record_staff_only!(
         turn: turn, subject: subject, thread_id: thread_id, student_message: outcome.student_message,
-        redactions: outcome.redactions, code_card: outcome.code_card, kind: outcome.staff_only_kind, body: outcome.staff_only_body,
-        check_outcome: outcome.check_outcome, status: status, error_code: error_code, ladder_step: outcome.ladder&.step || Ladder::ASK, now: now
+        redactions: outcome.redactions, code_card: outcome.code_card, replies: outcome.kept,
+        status: status, error_code: error_code, ladder_step: outcome.ladder&.step || Ladder::ASK, now: now
       )
     rescue ActiveRecord::RecordNotFound
       # The block or cohort is gone; there is nowhere to keep the reply.
