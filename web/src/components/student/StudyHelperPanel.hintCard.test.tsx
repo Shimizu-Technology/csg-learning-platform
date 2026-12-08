@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { deflateRawSync } from 'node:zlib'
-import { act, useState } from 'react'
+import { act, useCallback, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { formatTime } from '../../lib/format'
@@ -66,10 +66,12 @@ afterEach(async () => {
   consoleError.mockRestore()
 })
 
-// The panel area as LessonView holds it: Remove drops the arrival.
+// The panel area as LessonView holds it: Remove drops the arrival, through a
+// stable callback as LessonView's closeArrival is.
 function Arrived({ initial }: { initial?: HintArrival }) {
   const [arrival, setArrival] = useState(initial)
-  return <StudyHelperPanelArea block={{ id: 7, body: '', study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" arrival={arrival} onArrivalClosed={() => { removed(); setArrival(undefined) }} />
+  const drop = useCallback(() => { removed(); setArrival(undefined) }, [])
+  return <StudyHelperPanelArea block={{ id: 7, body: '', study_helper_panel: 'available' }} cohortId={3} savedData={false} helpAt="top" arrival={arrival} onArrivalClosed={drop} />
 }
 
 async function arrive(arrival?: HintArrival) {
@@ -179,6 +181,31 @@ it('Remove drops the card and its code, and brings back the paste option', async
   await type('a general question')
   await submit()
   expect(mocks.send.mock.calls[0][0]).not.toHaveProperty('code')
+})
+
+it('New question drops the card and its code, so the next turn goes without it', async () => {
+  const earlier = { id: 5, messages: [
+    { id: 1, role: 'student', kind: 'student', created_at: '2026-12-07T01:00:00Z', body: 'Why?', expired: false },
+    { id: 2, role: 'assistant', kind: 'reply', created_at: '2026-12-07T01:00:01Z', body: 'What did you try?', expired: false },
+  ] }
+  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: earlier, earlier_threads: [] }, error: null, status: 200 })
+  await arrive({ kind: 'attached', payload: encode(payload) })
+  expect(card()).not.toBeNull()
+
+  await act(async () => button('New question')!.click())
+  expect(removed).toHaveBeenCalledTimes(1)
+  expect(card()).toBeNull()
+  expect(host.textContent).not.toContain(CANARY)
+  expect(button('Add code or an error')).toBeDefined()
+
+  mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'completed' }, screen_found: [], thread: { id: 6, messages: [] } }, error: null, status: 200 })
+  await type('a different problem', host.querySelector<HTMLTextAreaElement>('#hint-helper-message-7')!)
+  await submit()
+  const [request] = mocks.send.mock.calls[0]
+  expect(request).not.toHaveProperty('code')
+  expect(request).not.toHaveProperty('thread_id')
+  expect(JSON.stringify(mocks.send.mock.calls)).not.toContain(CANARY)
+  expect(leaks()).not.toContain(CANARY)
 })
 
 it.each([

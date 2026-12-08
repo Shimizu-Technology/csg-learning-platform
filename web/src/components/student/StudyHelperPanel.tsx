@@ -551,6 +551,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (!thread || turnBusy.current) return
     const current = thread
     readSeq.current += 1
+    // A new question is a different problem: Hafa Code's card goes, as Remove drops it.
+    if (card) removeCard()
     setEarlier((list) => [summarize(current), ...list.filter((item) => item.id !== current.id)])
     delete openTokens.current[current.id]
     setOpenThreads((open) => ({ ...open, [current.id]: current }))
