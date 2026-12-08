@@ -5,6 +5,8 @@ import { api, type ApiResponse } from '../../lib/api'
 import { formatShortDateTime } from '../../lib/format'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
+import { keepFieldAboveKeyboard } from '../../lib/revealAboveKeyboard'
+import { PHONE_LAYOUT_QUERY } from '../../lib/useHelperEngagement'
 import { CodeBlock } from '../shared/CodeBlock'
 import { Button } from '../ui/Button'
 import type { components } from '../../types/api.generated'
@@ -273,8 +275,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // only once.
   const [pasted, setPasted] = useState('')
   const [pasteOpen, setPasteOpen] = useState(false)
-  // Which box last cut an edit at its limit, so the learner knows the end is gone.
-  const [cutOff, setCutOff] = useState<'message' | 'paste' | null>(null)
+  // Which boxes cut an edit at their limit, so the learner knows the end is gone.
+  const [cutOff, setCutOff] = useState({ message: false, paste: false })
   const [sending, setSending] = useState(false)
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
@@ -362,7 +364,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       })
       setThread(next)
       setDraft('')
-      setCutOff(null)
+      setCutOff((current) => ({ ...current, message: false }))
     } else if (status === 'unavailable') {
       onUnavailable()
     } else if (status === 'screen_blocked') {
@@ -491,10 +493,17 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     }
   }
 
-  // On a phone the keyboard covers the bottom of the screen: keep the box in
-  // view once it opens. FIELD_SCROLL_MARGIN makes room for Send below it.
+  // On a phone the keyboard covers the bottom of the screen: keep the box,
+  // its counter and any note above it while the box has focus, and Send too
+  // when it fits (it can be scrolled to otherwise). Desktop centres the box.
   const keepInView = (box: HTMLTextAreaElement) => {
-    window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }), 300)
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
+    const group = box.closest<HTMLElement>('[data-study-helper-field]')
+    if (group && window.matchMedia?.(PHONE_LAYOUT_QUERY).matches) {
+      keepFieldAboveKeyboard(box, group, box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null, behavior)
+      return
+    }
+    window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior }), 300)
   }
 
   // Focus the new code box inside the tap itself: mobile Safari ignores a
@@ -507,12 +516,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const removePaste = () => {
     setPasted('')
     setPasteOpen(false)
-    setCutOff(null)
+    setCutOff((current) => ({ ...current, paste: false }))
   }
 
   // Shown when an edit was cut at the limit; cleared by the next edit that fits.
   const noteCut = (box: 'message' | 'paste', cut: boolean) => {
-    setCutOff((current) => (cut ? box : current === box ? null : current))
+    setCutOff((current) => (current[box] === cut ? current : { ...current, [box]: cut }))
   }
 
   // New question: the next send starts a new conversation, whose hints start
@@ -647,26 +656,30 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       </div>
       <form data-study-helper-form onSubmit={(event) => void send(event)}>
         <label htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>
-        <textarea
-          ref={attachBox}
-          id={`hint-helper-message-${blockId}`}
-          value={draft}
-          onChange={(event) => {
-            const replaced = replacedRef.current ?? undefined
-            replacedRef.current = null
-            const edit = clampEdit(event.target.value, draft, panel.message_max, replaced)
-            setCaret(edit.caret === null ? null : { at: edit.caret })
-            setDraft(edit.text)
-            noteCut('message', edit.text !== event.target.value)
-          }}
-          onFocus={(event) => keepInView(event.currentTarget)}
-          rows={3}
-          disabled={sending}
-          placeholder="What are you stuck on? Say what you tried and what happened."
-          className={`app-control mt-2 block w-full leading-6 ${FIELD_SCROLL_MARGIN}`}
-        />
-        <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
-        <p role="status" data-study-helper-cut="message" className="mt-1 text-xs leading-5 text-ink-secondary empty:hidden">{cutOff === 'message' ? cutOffNote(panel.message_max) : ''}</p>
+        <div data-study-helper-field>
+          <textarea
+            ref={attachBox}
+            id={`hint-helper-message-${blockId}`}
+            value={draft}
+            onChange={(event) => {
+              const replaced = replacedRef.current ?? undefined
+              replacedRef.current = null
+              const edit = clampEdit(event.target.value, draft, panel.message_max, replaced)
+              setCaret(edit.caret === null ? null : { at: edit.caret })
+              setDraft(edit.text)
+              noteCut('message', edit.text !== event.target.value)
+            }}
+            onFocus={(event) => keepInView(event.currentTarget)}
+            rows={3}
+            disabled={sending}
+            placeholder="What are you stuck on? Say what you tried and what happened."
+            className={`app-control mt-2 block w-full leading-6 ${FIELD_SCROLL_MARGIN}`}
+          />
+          <p className="mt-1 text-xs tabular-nums text-ink-muted">{count.toLocaleString()}/{panel.message_max.toLocaleString()}</p>
+          <div role="status" data-study-helper-cut="message">
+            {cutOff.message && <p className="mt-1 text-xs leading-5 text-ink-secondary">{cutOffNote(panel.message_max)}</p>}
+          </div>
+        </div>
         {pasteOpen || pasted ? (
           <div className="mt-3">
             <div className="flex items-center justify-between gap-2">
@@ -675,36 +688,40 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
                 <X className="h-4 w-4" aria-hidden="true" />Remove
               </Button>
             </div>
-            <textarea
-              ref={attachPaste}
-              id={pasteId}
-              value={pasted}
-              onChange={(event) => {
-                const replaced = pasteReplacedRef.current ?? undefined
-                pasteReplacedRef.current = null
-                const edit = clampEdit(event.target.value, pasted, PASTE_MAX, replaced)
-                setPasteCaret(edit.caret === null ? null : { at: edit.caret })
-                setPasted(edit.text)
-                noteCut('paste', edit.text !== event.target.value)
-              }}
-              onFocus={(event) => keepInView(event.currentTarget)}
-              rows={6}
-              disabled={sending}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              aria-describedby={`${pasteId}-note`}
-              placeholder="Paste your code or the error message here."
-              className={`app-control mt-2 block w-full font-mono text-sm leading-6 ${FIELD_SCROLL_MARGIN}`}
-            />
-            <div id={`${pasteId}-note`} className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-ink-muted">
-              <p>Sent with your message.</p>
-              <p className="tabular-nums">{messageCharacterCount(pasted).toLocaleString()}/{PASTE_MAX.toLocaleString()}</p>
+            <div data-study-helper-field>
+              <textarea
+                ref={attachPaste}
+                id={pasteId}
+                value={pasted}
+                onChange={(event) => {
+                  const replaced = pasteReplacedRef.current ?? undefined
+                  pasteReplacedRef.current = null
+                  const edit = clampEdit(event.target.value, pasted, PASTE_MAX, replaced)
+                  setPasteCaret(edit.caret === null ? null : { at: edit.caret })
+                  setPasted(edit.text)
+                  noteCut('paste', edit.text !== event.target.value)
+                }}
+                onFocus={(event) => keepInView(event.currentTarget)}
+                rows={6}
+                disabled={sending}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                aria-describedby={`${pasteId}-note`}
+                placeholder="Paste your code or the error message here."
+                className={`app-control mt-2 block w-full font-mono text-sm leading-6 ${FIELD_SCROLL_MARGIN}`}
+              />
+              <div id={`${pasteId}-note`} className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-ink-muted">
+                <p>Sent with your message.</p>
+                <p className="tabular-nums">{messageCharacterCount(pasted).toLocaleString()}/{PASTE_MAX.toLocaleString()}</p>
+              </div>
+              <div role="status" data-study-helper-cut="paste">
+                {cutOff.paste && <p className="mt-1 text-xs leading-5 text-ink-secondary">{cutOffNote(PASTE_MAX)} If the error is at the end, paste just that part.</p>}
+              </div>
             </div>
-            <p role="status" data-study-helper-cut="paste" className="mt-1 text-xs leading-5 text-ink-secondary empty:hidden">{cutOff === 'paste' ? `${cutOffNote(PASTE_MAX)} If the error is at the end, paste just that part.` : ''}</p>
           </div>
         ) : null}
-        <div data-study-helper-send-row className={`mt-3 flex flex-wrap items-center gap-2 ${SEND_ROW_STICKY}`}>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           {!pasteOpen && !pasted && (
             <Button variant="secondary" onClick={openPaste} disabled={sending}>
               <Code2 className="h-4 w-4" aria-hidden="true" />Add code or an error
@@ -718,18 +735,13 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   )
 }
 
-// Scroll room around a focused field. On a phone the margin below covers the
-// count line, Send and the bottom tab bar (68px plus the safe area), and the
-// margin above clears the sticky app header. The lesson's sticky "Next" bar
+// Scroll room around a focused field, for the browser's own focus scrolling
+// (keepInView does the exact reveal). On a phone the margin below covers the
+// count line, Send, the bottom tab bar (68px plus the safe area) and the
+// keyboard inset, and the margin above clears the sticky app header. The lesson's sticky "Next" bar
 // steps aside while the learner writes here (`data-study-helper-form`, see
 // lib/useHelperEngagement). Desktop keeps its original margin.
-const FIELD_SCROLL_MARGIN = 'scroll-mb-24 max-lg:scroll-mt-16 max-lg:scroll-mb-[calc(10rem+env(safe-area-inset-bottom,0px))]'
-
-// With the code box open, the message box, the code box and Send don't all fit
-// above a phone keyboard. While the learner writes here on a phone, the Send
-// row sticks above the bottom tab bar (or the keyboard, which hides the tab
-// bar), so Send stays in reach from either box. Desktop is unchanged.
-const SEND_ROW_STICKY = 'max-lg:[[data-helper-engaged]_&]:sticky max-lg:[[data-helper-engaged]_&]:z-10 max-lg:[[data-helper-engaged]_&]:bg-surface-raised max-lg:[[data-helper-engaged]_&]:bottom-[calc(4.75rem+1px+env(safe-area-inset-bottom,0px))] max-lg:[html[data-keyboard=open]_[data-helper-engaged]_&]:bottom-[calc(var(--keyboard-inset,0px)+0.5rem)]'
+const FIELD_SCROLL_MARGIN = 'scroll-mb-24 max-lg:scroll-mt-16 max-lg:scroll-mb-[calc(10rem+var(--keyboard-inset,0px)+env(safe-area-inset-bottom,0px))]'
 
 function cutOffNote(max: number) {
   return `That was longer than ${max.toLocaleString()} characters, so the end was cut off.`

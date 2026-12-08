@@ -50,6 +50,7 @@ function setLayout(phone: boolean) {
 beforeEach(async () => {
   mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 })
   Element.prototype.scrollIntoView = vi.fn()
+  window.scrollBy = vi.fn() as unknown as typeof window.scrollBy
 })
 afterEach(async () => {
   await act(async () => root.unmount())
