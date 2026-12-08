@@ -163,6 +163,53 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
     sockets&.each { |opened| opened.close unless opened.closed? }
   end
 
+  test "a block given to an allowed socket runs outside the permitted scope" do
+    WebMock.disable!
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    guard = StudyHelperEval::NetworkGuard
+    nested = {
+      "Addrinfo#connect" => -> { Addrinfo.tcp("127.0.0.1", 9).connect },
+      "Ethon::Easy#perform" => -> { Ethon::Easy.new(url: "https://exp.host/").perform }
+    }
+    guard.during(allowed: [ "127.0.0.1" ]) do
+      opened = []
+      Socket.tcp("127.0.0.1", port) do |socket|
+        opened << socket
+        nested.each { |name, connect| assert_raises(StudyHelperEval::NetworkGuard::Blocked, "Socket.tcp: #{name}") { connect.call } }
+      end
+      TCPSocket.open("127.0.0.1", port) do |socket|
+        opened << socket
+        nested.each { |name, connect| assert_raises(StudyHelperEval::NetworkGuard::Blocked, "TCPSocket.open: #{name}") { connect.call } }
+      end
+      assert_equal 2, opened.size
+      assert opened.all?(&:closed?), "each socket is closed after its block"
+      refute Thread.current[StudyHelperEval::NetworkGuard::PERMITTED]
+    end
+  ensure
+    server&.close
+  end
+
+  test "the network guard refuses datagram sends to any destination outside an allowed connection" do
+    WebMock.disable!
+    address = Socket.sockaddr_in(9, "127.0.0.1")
+    sockets = []
+    datagram = -> { Socket.new(:INET, :DGRAM).tap { |opened| sockets << opened } }
+    udp = -> { UDPSocket.new.tap { |opened| sockets << opened } }
+    StudyHelperEval::NetworkGuard.during do
+      {
+        "Socket#send" => -> { datagram.().send("x", 0, address) },
+        "Socket#sendmsg" => -> { datagram.().sendmsg("x", 0, address) },
+        "Socket#sendmsg_nonblock" => -> { datagram.().sendmsg_nonblock("x", 0, address) },
+        "UDPSocket#sendmsg" => -> { udp.().sendmsg("x", 0, address) },
+        "UDPSocket#sendmsg_nonblock" => -> { udp.().sendmsg_nonblock("x", 0, address) },
+        "BasicSocket#send on an unaddressed datagram socket" => -> { datagram.().send("x", 0) }
+      }.each { |name, send| assert_raises(StudyHelperEval::NetworkGuard::Blocked, name) { send.call } }
+    end
+  ensure
+    sockets&.each { |opened| opened.close unless opened.closed? }
+  end
+
   test "the network guard never runs in production" do
     original = ENV["AI_ENV_MODE"]
     ENV["AI_ENV_MODE"] = "production"
@@ -173,13 +220,76 @@ class StudyHelperEvalSafetyTest < ActiveSupport::TestCase
     ENV["AI_ENV_MODE"] = original
   end
 
+  # The cohort email delivery path: the classes that reach Transport, the
+  # app's only libcurl user.
+  DELIVERY_PATH = /CohortEmails::(?:Transport|TickRunner|Dispatcher|DeliveryAttempt|MaintenancePass|Settlement|DueWorkSelector)\b/
+
   test "no code a helper turn runs reaches Ethon, whose native libcurl the guard can't hook" do
-    files = Dir[Rails.root.join("app/services/study_helper/**/*.rb")] + Dir[Rails.root.join("app/models/study_helper_*.rb")] +
-      %w[app/services/notification_email_service.rb app/services/ops_alerts.rb app/jobs/push_notification_job.rb
-         app/services/expo_push_notification_service.rb app/services/web_push_notification_service.rb app/services/platform_owner.rb]
-        .map { |path| Rails.root.join(path).to_s }
-    reaching = files.select { |path| File.read(path).match?(/Ethon|Typhoeus|CohortEmails/) }
-    assert_empty reaching.map { |path| Pathname(path).relative_path_from(Rails.root).to_s }
+    relative = ->(paths) { paths.map { |path| Pathname(path).relative_path_from(Rails.root).to_s }.sort }
+    code = ->(path) { File.readlines(path).reject { |line| line.lstrip.start_with?("#") }.join }
+    sources = Dir[Rails.root.join("{app,lib}/**/*.rb")]
+
+    # Only the cohort email transport loads Ethon or Typhoeus.
+    assert_equal [ "app/services/cohort_emails/transport.rb" ], relative.(sources.select { |path| File.read(path).match?(/ethon|typhoeus/i) })
+
+    # It is entered only through the cohort email tick, which only the
+    # scheduled tick runs.
+    outside = sources.reject { |path| path.include?("/app/services/cohort_emails/") }
+    assert_equal [ "app/services/scheduled_tick.rb" ], relative.(outside.select { |path| File.read(path).match?(DELIVERY_PATH) })
+
+    # Nothing a turn, its alerts or its pushes run mentions cohort emails at
+    # all, and no model reaches their delivery path or the scheduled tick.
+    turn_path = Dir[Rails.root.join("app/{services,jobs,models}/**/*.rb")].select do |path|
+      path.match?(%r{/study_helper|/ai/|/ai_|alert|push|notification}) && !path.include?("/cohort_emails/")
+    end
+    assert_operator turn_path.size, :>, 50
+    assert_empty relative.(turn_path.select { |path| code.(path).match?(/CohortEmails|ScheduledTick/) } - [ Rails.root.join("app/models/notification.rb").to_s ])
+    models = Dir[Rails.root.join("app/models/**/*.rb")]
+    assert_empty relative.(models.select { |path| code.(path).match?(Regexp.union(DELIVERY_PATH, /ScheduledTick/)) })
+    # notification.rb reads cohort email attention items for the bell; it
+    # names no delivery class.
+    assert_match(/CohortEmails::AttentionManager/, File.read(Rails.root.join("app/models/notification.rb")))
+  end
+
+  test "a reservation renamed into place stays counted when the directory sync after it fails" do
+    path = File.join(@eval_dir, "history.json")
+    history = StudyHelperEval::History.open(path)
+    history.record!("run-1", status: "running")
+    counter = StudyHelperEval::History::Counter.new(history: history, run_id: "run-1", allowance_microdollars: 1_000_000)
+    original_open = File.method(:open)
+    directory = File.dirname(path)
+    failing_dir = Object.new
+    def failing_dir.fsync = raise(Errno::EIO)
+
+    File.stub(:open, ->(target, *rest, **options, &block) { target == directory ? block.call(failing_dir) : original_open.call(target, *rest, **options, &block) }) do
+      assert_raises(StudyHelperEval::History::Unsynced) { counter.reserve!(700) }
+    end
+
+    on_disk = JSON.parse(File.read(path))["runs"].sole["reservations"]
+    assert_equal [ 700 ], on_disk.values.map { |item| item["microdollars"] }
+    assert_equal 700, counter.snapshot[:held_microdollars], "the counter keeps the hold the file records"
+    history.record!("run-1", status: "interrupted")
+    assert_equal [ 0, 700 ], history.prior(nil), "it counts as spent until settled"
+    assert_empty Dir[File.join(@eval_dir, "*.tmp")]
+  ensure
+    history&.close
+  end
+
+  test "a new history directory is created durably, each level's parent synced" do
+    path = File.join(@eval_dir, "spend", "phase-1", "history.json")
+    synced = []
+    original = StudyHelperEval::History.method(:sync_directory)
+    StudyHelperEval::History.stub(:sync_directory, ->(directory) { synced << directory; original.call(directory) }) do
+      history = StudyHelperEval::History.open(path)
+      history.record!("run-1", status: "running")
+      history.close
+    end
+    parent = File.realpath(@eval_dir)
+    expected = [ File.join(parent, "spend"), File.join(parent, "spend", "phase-1") ]
+    assert_equal [ parent, expected.first, expected.last ], synced.first(3).map { |directory| File.realpath(directory) },
+      "each new directory's parent is synced as it is made, before any write"
+    assert_equal expected.last, File.realpath(synced.last), "and the history's directory after the write"
+    assert expected.all? { |directory| File.directory?(directory) }
   end
 
   test "a history write that fails leaves no temp file and the history as it was" do

@@ -15,8 +15,13 @@ module StudyHelperEval
   class History
     VERSION = 1
 
+    # The new history was renamed into place but its directory couldn't be
+    # synced: what it holds is on disk, and is kept in memory to match, but
+    # it may not survive a crash, so the run stops before sending anything.
+    class Unsynced < StandardError; end
+
     def self.open(path)
-      FileUtils.mkdir_p(File.dirname(path))
+      make_directories!(File.dirname(path))
       lock = File.open("#{path}.lock", File::RDWR | File::CREAT, 0o600)
       unless lock.flock(File::LOCK_EX | File::LOCK_NB)
         lock.close
@@ -28,6 +33,29 @@ module StudyHelperEval
         lock.close
         raise
       end
+    end
+
+    # Creates each missing directory above the history, top down, syncing
+    # its parent after each, so a new directory's entry is on disk before
+    # any reservation is written into it.
+    def self.make_directories!(dir)
+      missing = []
+      current = File.expand_path(dir)
+      until File.directory?(current)
+        missing.unshift(current)
+        parent = File.dirname(current)
+        break if parent == current
+
+        current = parent
+      end
+      missing.each do |directory|
+        Dir.mkdir(directory, 0o700)
+        sync_directory(File.dirname(directory))
+      end
+    end
+
+    def self.sync_directory(directory)
+      File.open(directory) { |handle| handle.fsync }
     end
 
     def initialize(path, lock)
@@ -51,10 +79,14 @@ module StudyHelperEval
     end
 
     # A reservation that couldn't be written isn't kept in memory either: its
-    # request is never sent (Counter#reserve!).
+    # request is never sent (Counter#reserve!). One that reached the file
+    # stays, in memory and in the counter, even when the directory sync
+    # after it failed (Unsynced): it counts as spent until settled.
     def reserve!(run_id, token, microdollars)
       reservations(run_id)[token] = { "microdollars" => microdollars, "at" => Time.current.utc.iso8601 }
       write!
+    rescue Unsynced
+      raise
     rescue StandardError
       reservations(run_id).delete(token)
       raise
@@ -89,6 +121,9 @@ module StudyHelperEval
         token = super
         begin
           @history.reserve!(@run_id, token, reserved_microdollars)
+        rescue Unsynced
+          # On disk already: the hold stays, and the call is never sent.
+          raise
         rescue StandardError
           super_release(token)
           raise
@@ -125,20 +160,29 @@ module StudyHelperEval
 
     # Atomic and durable: a private temp file, flushed and synced, renamed
     # over the history, then the directory synced so the rename itself
-    # survives a crash. Any failure removes the temp file and leaves the
-    # history as it was.
+    # survives a crash. A failure before the rename removes the temp file
+    # and leaves the history as it was; a failed directory sync after it
+    # raises Unsynced, with the new history in place.
     def write!
       temp = "#{@path}.#{SecureRandom.hex(4)}.tmp"
-      File.open(temp, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |file|
-        file.write(JSON.pretty_generate(@data))
-        file.flush
-        file.fsync
+      begin
+        File.open(temp, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |file|
+          file.write(JSON.pretty_generate(@data))
+          file.flush
+          file.fsync
+        end
+        File.rename(temp, @path)
+      rescue StandardError
+        FileUtils.rm_f(temp)
+        raise
       end
-      File.rename(temp, @path)
-      File.open(File.dirname(@path)) { |dir| dir.fsync }
-    rescue StandardError
-      FileUtils.rm_f(temp)
-      raise
+      sync_directory!
+    end
+
+    def sync_directory!
+      self.class.sync_directory(File.dirname(@path))
+    rescue StandardError => e
+      raise Unsynced, "The spend history was written but its directory couldn't be synced: #{e.class}"
     end
   end
 end

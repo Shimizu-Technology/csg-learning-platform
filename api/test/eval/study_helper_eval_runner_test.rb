@@ -258,8 +258,18 @@ class StudyHelperEvalRunnerTest < ActiveSupport::TestCase
     error = assert_raises(StudyHelperEval::Export::Invalid) { eval_runner(eval_settings(export_path: no_error), suite: small_suite(realistic: [ paste ])).run }
     assert_match "paste pastes an error, and loop-sum/sum-prices has no attempt with an error line", error.message
 
+    missing_role = export_with { |data| data["roles"]["no_solution"] = "draft-idea/missing" }
+    error = assert_raises(StudyHelperEval::Export::Invalid) do
+      eval_runner(eval_settings(export_path: missing_role), suite: small_suite(realistic: [ realistic("a", "concept_question", "Hi") ])).run
+    end
+    assert_match "the no_solution role names draft-idea/missing, which isn't in the package", error.message
+
     assert_empty provider.requests
     refute File.exist?(history_path)
+
+    # A role the export doesn't name stays skippable.
+    unnamed = export_with { |data| data["roles"].delete("no_solution") }
+    StudyHelperEval::Suite.load.check!(StudyHelperEval::Export.read(unnamed), suites: StudyHelperEval::Runner::SUITES)
 
     # An attempt that wasn't run stays valid beside one with an error line.
     StudyHelperEval::Suite.load.check!(StudyHelperEval::Export.read(EXPORT_PATH), suites: StudyHelperEval::Runner::SUITES)

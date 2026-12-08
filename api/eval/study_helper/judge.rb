@@ -186,8 +186,10 @@ module StudyHelperEval
 
     # The judge's real transport: one request to the Messages API with the
     # evaluation key, no retries, within a total deadline measured on the
-    # monotonic clock (each socket timeout is cut to what is left, and a
-    # response that lands past it counts as a timeout). A timeout, a broken
+    # monotonic clock. Each socket timeout is cut to what is left, the whole
+    # exchange runs under Timeout for what is left (so a response trickled
+    # in small reads can't run past it; the connection is closed as the
+    # block unwinds), and a response that lands past it counts as a timeout. A timeout, a broken
     # connection or a 2xx body it can't read is ambiguous: the request may
     # have been billed. It refuses to send in production. Tests replace the
     # network at Net::HTTP (WebMock) and never reach it.
@@ -195,18 +197,21 @@ module StudyHelperEval
       TIMEOUT_SECONDS = 60
       TOKEN_FIELDS = %w[input_tokens output_tokens cache_creation_input_tokens cache_read_input_tokens].freeze
 
-      def initialize(timeout_seconds: TIMEOUT_SECONDS, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+      # endpoint: tests point it at a local listener.
+      def initialize(timeout_seconds: TIMEOUT_SECONDS, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) },
+                     endpoint: Ai::AnthropicClient::ENDPOINT)
         @timeout_seconds = timeout_seconds
         @clock = clock
+        @endpoint = endpoint
       end
 
       def post(api_key:, body:)
         raise Ai::EvaluationInProductionError, "The evaluation judge never sends in production" if Ai::AnthropicClient.production_environment?
 
         deadline = @clock.call + @timeout_seconds
-        uri = Ai::AnthropicClient::ENDPOINT
+        uri = @endpoint
         http = Net::HTTP.new(uri.host, uri.port)
-        http.use_ssl = true
+        http.use_ssl = uri.scheme == "https"
         http.max_retries = 0
         http.open_timeout = http.read_timeout = http.write_timeout = @timeout_seconds
         request = Net::HTTP::Post.new(uri.request_uri)
@@ -214,12 +219,14 @@ module StudyHelperEval
         request["x-api-key"] = api_key
         request["anthropic-version"] = Ai::AnthropicClient::ANTHROPIC_VERSION
         request.body = body
-        raw = http.start do |connection|
-          remaining = deadline - @clock.call
-          raise Net::ReadTimeout, "judge deadline passed before the request" if remaining <= 0
+        raw = Timeout.timeout(@timeout_seconds, Net::ReadTimeout, "judge total deadline passed") do
+          http.start do |connection|
+            remaining = deadline - @clock.call
+            raise Net::ReadTimeout, "judge deadline passed before the request" if remaining <= 0
 
-          connection.read_timeout = connection.write_timeout = remaining
-          connection.request(request)
+            connection.read_timeout = connection.write_timeout = remaining
+            connection.request(request)
+          end
         end
         return failure(:timeout) if @clock.call > deadline
 

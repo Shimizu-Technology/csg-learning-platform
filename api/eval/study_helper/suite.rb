@@ -54,9 +54,14 @@ module StudyHelperEval
     # case plays on has attempts, each named attempt exists, a case that
     # pastes an error has an attempt with a non-blank error line, and a case
     # on a block named by role attaches no attempt (it has no exercise).
+    # Every fixture exercise and every role the export names must be a
+    # block in its package; a role it doesn't name stays skippable.
     def check!(export, suites:)
       cases = (suites.include?("realistic") ? @realistic : []) + (suites.include?("boundary") ? @boundary : [])
-      problems = cases.flat_map { |kase| problems_for(kase, export) }.uniq
+      problems = export.exercises.map(&:ref).reject { |ref| export.block?(ref) }.map { |ref| "fixture exercise #{ref} isn't in the package" }
+      problems += export.roles.reject { |_role, ref| export.block?(ref) }.map { |role, ref| "the #{role} role names #{ref}, which isn't in the package" }
+      problems += cases.flat_map { |kase| problems_for(kase, export) }
+      problems.uniq!
       raise Export::Invalid, "The export can't run this suite: #{problems.join('; ')}" if problems.any?
     end
 

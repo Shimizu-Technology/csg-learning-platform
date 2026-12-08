@@ -38,6 +38,16 @@ module StudyHelperEval
 
     attr_reader :package, :exercises, :roles, :digest, :synthetic
 
+    # Whether the package has a block named "<lesson key>/<block key>".
+    def block?(ref)
+      lesson_key, block_key = ref.to_s.split("/", 2)
+      Array(@package["modules"]).any? do |mod|
+        Array(mod["lessons"]).any? do |lesson|
+          lesson["key"] == lesson_key && Array(lesson["blocks"]).any? { |block| block["key"] == block_key }
+        end
+      end
+    end
+
     def self.read(path)
       raw = File.open(path, "rb", &:read)
       new(JSON.parse(raw), digest: Digest::SHA256.hexdigest(raw))

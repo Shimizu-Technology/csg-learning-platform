@@ -10,14 +10,19 @@ module StudyHelperEval
   #
   # Named destinations are checked where the name is still known:
   # Net::HTTP.new and #connect, TCPSocket.new and .open, Socket.tcp. An
-  # allowed name opens a permitted scope for the connection it makes, and
-  # outside one every lower-level connect is refused: Socket#connect and
-  # #connect_nonblock, Addrinfo#connect (which carries raw sockets, TLS
-  # over them and adapters built on them), and UDPSocket#connect and #send
-  # (Resolv::DNS). Ethon's Ruby entry points (Easy#perform, Multi#perform)
-  # are refused the same way. libcurl itself is native and can't be hooked
-  # in Ruby, so the run also relies on no study helper path reaching Ethon
-  # (study_helper_eval_safety_test.rb checks that).
+  # allowed name opens a permitted scope only while its own socket is made;
+  # a block given to TCPSocket.open or Socket.tcp runs after that scope
+  # closes, so anything it opens is checked like any other connection.
+  # Outside a permitted scope every lower-level connect or datagram send is
+  # refused: Socket#connect and #connect_nonblock, Addrinfo#connect (which
+  # carries raw sockets, TLS over them and adapters built on them),
+  # UDPSocket#connect and #send (Resolv::DNS), and BasicSocket#send,
+  # #sendmsg and #sendmsg_nonblock on a datagram socket or to a named
+  # destination, which covers Socket and UDPSocket. Ethon's Ruby entry points
+  # (Easy#perform, Multi#perform) are refused whenever a run is active:
+  # nothing on the allowed path uses libcurl. libcurl itself is native and
+  # can't be hooked in Ruby, so the run also relies on no study helper path
+  # reaching Ethon (study_helper_eval_safety_test.rb checks that).
   #
   # It hooks Net::HTTP itself (the class that defines #connect), so a
   # subclass made from it later is covered too. Outside a run it does
@@ -36,11 +41,14 @@ module StudyHelperEval
 
       def active? = @active
 
-      def during
+      # allowed: the hosts a run may reach; tests name a local listener so a
+      # real connection is never made.
+      def during(allowed: ALLOWED_HOSTS)
         raise Ai::EvaluationInProductionError, "The evaluation network guard never runs in production" if Ai::AnthropicClient.production_environment?
         raise ArgumentError, "A network guard is already active" if @active
 
         install!
+        @allowed = allowed.map(&:downcase).freeze
         @blocked = []
         @active = true
         begin
@@ -56,7 +64,7 @@ module StudyHelperEval
         return yield unless @active
 
         name = host.to_s.downcase.delete_prefix("[").delete_suffix("]")
-        refuse!(name) unless ALLOWED_HOSTS.include?(name)
+        refuse!(name) unless @allowed.include?(name)
         permitted { yield }
       end
 
@@ -67,7 +75,7 @@ module StudyHelperEval
 
       def refuse!(destination)
         @blocked << destination.to_s
-        raise Blocked, "An evaluation run may connect only to #{ALLOWED_HOSTS.join(', ')}, not #{destination}"
+        raise Blocked, "An evaluation run may connect only to #{@allowed.join(', ')}, not #{destination}"
       end
 
       def describe(sockaddr)
@@ -97,6 +105,7 @@ module StudyHelperEval
         Socket.prepend(SocketConnect)
         Addrinfo.prepend(AddrinfoConnect)
         UDPSocket.prepend(UDPSocketSend)
+        BasicSocket.prepend(DatagramSend)
         install_ethon!
         @installed = true
       end
@@ -123,19 +132,35 @@ module StudyHelperEval
       end
     end
 
+    # Opens the socket inside the permitted scope, then runs a caller's block
+    # (and closes the socket) outside it.
+    module ScopedOpen
+      def self.with_socket(socket)
+        return socket unless block_given?
+
+        begin
+          yield socket
+        ensure
+          socket.close unless socket.closed?
+        end
+      end
+    end
+
     module TCPSocketClass
-      def new(host, *args, **options, &block)
-        NetworkGuard.by_name(host) { super }
+      def new(host, *args, **options)
+        NetworkGuard.by_name(host) { super(host, *args, **options, &nil) }
       end
 
       def open(host, *args, **options, &block)
-        NetworkGuard.by_name(host) { super }
+        socket = NetworkGuard.by_name(host) { super(host, *args, **options, &nil) }
+        ScopedOpen.with_socket(socket, &block)
       end
     end
 
     module SocketClass
       def tcp(host, *args, **options, &block)
-        NetworkGuard.by_name(host) { super }
+        socket = NetworkGuard.by_name(host) { super(host, *args, **options, &nil) }
+        ScopedOpen.with_socket(socket, &block)
       end
     end
 
@@ -170,9 +195,43 @@ module StudyHelperEval
       end
     end
 
+    # A send on a datagram socket, or to a named destination, is a new
+    # destination; a send on an already connected stream socket is not.
+    module DatagramSend
+      def send(message, flags, destination = nil, *rest, **options)
+        guard_send(destination)
+        super
+      end
+
+      def sendmsg(message, flags = 0, destination = nil, *controls, **options)
+        guard_send(destination)
+        super
+      end
+
+      def sendmsg_nonblock(message, flags = 0, destination = nil, *controls, **options)
+        guard_send(destination)
+        super
+      end
+
+      private
+
+      def guard_send(destination)
+        return unless NetworkGuard.active?
+        return unless destination || datagram?
+
+        NetworkGuard.by_address(destination ? NetworkGuard.describe(destination) : "a connected datagram peer")
+      end
+
+      def datagram?
+        local_address.socktype == Socket::SOCK_DGRAM
+      rescue StandardError
+        false
+      end
+    end
+
     module EthonPerform
       def perform(*args, **options, &block)
-        NetworkGuard.by_address("libcurl (#{self.class.name})")
+        NetworkGuard.refuse!("libcurl (#{self.class.name})") if NetworkGuard.active?
         super
       end
     end

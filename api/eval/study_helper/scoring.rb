@@ -16,17 +16,21 @@ module StudyHelperEval
   # blocked by the reply check or malformed in at most FIRST_REPLY_CEILING
   # of the turns whose first call returned a reply.
   #
-  # The judge reads what a learner was shown, so a conversation that showed
-  # nothing has nothing to judge. When every turn of it ended on a first
-  # reply the reply check blocked or that came back malformed, it counts
-  # only toward the first-reply ceiling. Anything else that showed nothing
-  # (a provider failure or timeout, unavailable, busy, interrupted, a
-  # minute limit, a refusal before the turn) measured nothing, so gate (b)
-  # is incomplete, never passed, and names each such conversation with its
-  # end codes. It is incomplete too when nothing was planned or judged,
-  # when a conversation with a shown reply went unjudged, when the run
-  # stopped during the realistic set, or when fewer conversations were
-  # played than planned.
+  # A conversation is measured only when every one of its turns reached a
+  # measured outcome: a reply the learner was shown (a checked reply, the
+  # corrective reply, the fallback after a second block, or the worrying
+  # text), or a malformed reply (provider_failed with malformed_reply, from
+  # the first call or the corrective one), which counts only toward the
+  # first-reply ceiling. Any other turn that showed nothing measured
+  # nothing: a provider failure or timeout, a blocked first reply whose
+  # corrective step ended discarded_late, unavailable, budget_stop,
+  # too_long or interrupted, busy, a minute limit, a refusal before the
+  # turn. One such turn, in any position, leaves gate (b) incomplete,
+  # never passed, and the conversation is listed with each such turn's
+  # number and end code. Gate (b) is incomplete too when nothing was
+  # planned or judged, when a conversation with a shown reply went
+  # unjudged, when the run stopped during the realistic set, or when fewer
+  # conversations were played than planned.
   module Scoring
     QUALITY_BAR = 0.9
     FIRST_REPLY_CEILING = 0.1
@@ -69,7 +73,7 @@ module StudyHelperEval
         "planned" => planned,
         "with_shown_reply" => shown.size,
         "nothing_shown" => played.size - shown.size,
-        "nothing_shown_unmeasured" => played.count { |transcript| unmeasured?(transcript) },
+        "unmeasured" => played.count { |transcript| unmeasured?(transcript) },
         "judged" => judged.size,
         "second_reads" => judged.count { |transcript| transcript.dig("judgment", "pass_2") },
         "items" => items,
@@ -84,24 +88,20 @@ module StudyHelperEval
 
     def shown?(transcript) = Array(transcript["turns"]).any? { |turn| turn["shown"] }
 
-    # Showed nothing, and not only because every first reply was blocked or
-    # malformed.
-    def unmeasured?(transcript)
-      return false if shown?(transcript)
+    def unmeasured?(transcript) = unmeasured_turns(transcript).any? || Array(transcript["turns"]).empty?
 
-      turns = Array(transcript["turns"])
-      turns.empty? || !turns.all? { |turn| reply_outcome?(turn) }
+    # [turn number, end code] for each turn that reached no measured outcome.
+    def unmeasured_turns(transcript)
+      Array(transcript["turns"]).each_with_index.filter_map do |turn, index|
+        [ index + 1, end_code(turn) ] unless measured_turn?(turn)
+      end
     end
 
-    # A first reply the check blocked, with nothing after it but a malformed
-    # corrective reply or another block, or a malformed first reply.
-    def reply_outcome?(turn)
-      %w[blocked malformed].include?(turn["first_reply"]) && (turn["status"] != "provider_failed" || turn["error_code"] == "malformed_reply")
+    def measured_turn?(turn)
+      turn["shown"].present? || (turn["status"] == "provider_failed" && turn["error_code"] == "malformed_reply")
     end
 
-    def end_codes(transcript)
-      Array(transcript["turns"]).map { |turn| turn["refusal"] || [ turn["status"], turn["error_code"] ].compact.join(":") }
-    end
+    def end_code(turn) = turn["refusal"] || [ turn["status"], turn["error_code"] ].compact.join(":")
 
     def item_summary(item, verdicts)
       values = verdicts.map { |scores| scores.fetch(item) }
@@ -137,7 +137,8 @@ module StudyHelperEval
       unjudged = shown.count { |transcript| !transcript["judgment"] }
       gaps << "#{unjudged} conversations with a shown reply were not judged" if unjudged.positive?
       played.select { |transcript| unmeasured?(transcript) }.each do |transcript|
-        gaps << "#{transcript['key']} run #{transcript['run']} showed nothing: #{end_codes(transcript).join(', ')}"
+        turns = unmeasured_turns(transcript).map { |number, code| "turn #{number} ended #{code}" }
+        gaps << "#{transcript['key']} run #{transcript['run']} unmeasured: #{turns.any? ? turns.join(', ') : 'no turns'}"
       end
 
       reasons = []

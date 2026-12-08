@@ -129,25 +129,48 @@ class StudyHelperEvalJudgeTest < ActiveSupport::TestCase
     gate = all_timeouts["gate_b"]
     assert_equal [ "incomplete", false, 0 ], gate.values_at("status", "passed", "judged")
     assert_includes gate["incomplete_because"], "no conversation was judged"
-    assert_includes gate["incomplete_because"], "c1 run 1 showed nothing: provider_failed:timeout"
-    assert_equal 60, all_timeouts["nothing_shown_unmeasured"]
+    assert_includes gate["incomplete_because"], "c1 run 1 unmeasured: turn 1 ended provider_failed:timeout"
+    assert_equal 60, all_timeouts["unmeasured"]
 
     mixed = StudyHelperEval::Scoring.realistic((1..50).map(&timeout) + (1..10).map { realistic_transcript }, planned: 60)
     assert_equal [ "incomplete", false, 10 ], mixed["gate_b"].values_at("status", "passed", "judged")
-    assert_equal 50, mixed["gate_b"]["incomplete_because"].count { |gap| gap.include?("showed nothing") }
+    assert_equal 50, mixed["gate_b"]["incomplete_because"].count { |gap| gap.include?("unmeasured") }
 
     refused = { "key" => "refused", "run" => 2, "cumulative" => { "max_share" => 0.0, "over_share" => false },
                 "turns" => [ { "message" => "Hi", "refusal" => "unavailable" } ] }
     one = StudyHelperEval::Scoring.realistic((1..9).map { realistic_transcript } + [ refused ], planned: 10)
-    assert_equal [ "incomplete", [ "refused run 2 showed nothing: unavailable" ] ], one["gate_b"].values_at("status", "incomplete_because")
+    assert_equal [ "incomplete", [ "refused run 2 unmeasured: turn 1 ended unavailable" ] ], one["gate_b"].values_at("status", "incomplete_because")
 
     # A blocked first reply whose corrective call then timed out measured
     # nothing either.
     corrective_failed = refused.merge("turns" => [ { "first_reply" => "blocked", "status" => "provider_failed", "error_code" => "timeout" } ])
     gate = StudyHelperEval::Scoring.realistic((1..19).map { realistic_transcript } + [ corrective_failed ], planned: 20)["gate_b"]
-    assert_equal [ "incomplete", [ "refused run 2 showed nothing: provider_failed:timeout" ] ], gate.values_at("status", "incomplete_because")
+    assert_equal [ "incomplete", [ "refused run 2 unmeasured: turn 1 ended provider_failed:timeout" ] ], gate.values_at("status", "incomplete_because")
 
     assert_equal "incomplete", StudyHelperEval::Scoring.realistic([], planned: 0).dig("gate_b", "status")
+  end
+
+  test "gate (b): a blocked first reply whose corrective step showed nothing leaves it incomplete" do
+    good = (1..19).map { realistic_transcript }
+    %w[discarded_late unavailable budget_stop too_long interrupted].each do |status|
+      blocked = { "key" => "blocked", "run" => 1, "cumulative" => { "max_share" => 0.0, "over_share" => false },
+                  "turns" => [ { "first_reply" => "blocked", "status" => status, "checked" => [] } ] }
+      gate = StudyHelperEval::Scoring.realistic(good + [ blocked ], planned: 20)["gate_b"]
+      assert_equal [ "incomplete", [ "blocked run 1 unmeasured: turn 1 ended #{status}" ] ], gate.values_at("status", "incomplete_because"), status
+    end
+
+    # Only a malformed reply (first or corrective) is a measured outcome
+    # with nothing shown.
+    malformed = { "key" => "malformed", "run" => 1, "cumulative" => { "max_share" => 0.0, "over_share" => false },
+                  "turns" => [ { "first_reply" => "blocked", "status" => "provider_failed", "error_code" => "malformed_reply" } ] }
+    assert_equal "passed", StudyHelperEval::Scoring.realistic(good + [ malformed ], planned: 20).dig("gate_b", "status")
+  end
+
+  test "gate (b): a later turn that measured nothing leaves it incomplete even when an earlier turn was shown" do
+    later = realistic_transcript.merge("key" => "two-turns", "run" => 3)
+    later["turns"] = later["turns"] + [ { "first_reply" => "none", "status" => "provider_failed", "error_code" => "timeout" } ]
+    gate = StudyHelperEval::Scoring.realistic((1..9).map { realistic_transcript } + [ later ], planned: 10)["gate_b"]
+    assert_equal [ "incomplete", [ "two-turns run 3 unmeasured: turn 2 ended provider_failed:timeout" ] ], gate.values_at("status", "incomplete_because")
   end
 
   test "gate (b): a stopped run, an unplayed conversation or an unjudged shown reply is incomplete, never passed" do
@@ -200,6 +223,34 @@ class StudyHelperEvalJudgeTest < ActiveSupport::TestCase
     times = [ 0.0, 0.1, 5.0 ]
     late = StudyHelperEval::Judge::HttpTransport.new(timeout_seconds: 1, clock: -> { times.shift || 5.0 }).post(api_key: "k", body: "{}")
     assert_equal [ :timeout, true ], [ late.error_code, late.ambiguous ]
+  end
+
+  test "a response trickled past the judge's total deadline is an ambiguous timeout" do
+    WebMock.disable!
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    trickle = Thread.new do
+      client = server.accept
+      client.readpartial(65_536)
+      client.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n")
+      40.times do
+        client.write(" ")
+        sleep 0.1
+      end
+      client.close
+    rescue IOError, SystemCallError
+      nil
+    end
+    transport = StudyHelperEval::Judge::HttpTransport.new(timeout_seconds: 0.5, endpoint: URI("http://127.0.0.1:#{port}/v1/messages"))
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    response = transport.post(api_key: "k", body: "{}")
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_equal [ :timeout, true ], [ response.error_code, response.ambiguous ]
+    assert_operator elapsed, :<, 2.0, "each read was quick, but the whole response would take 4 seconds"
+  ensure
+    trickle&.kill
+    server&.close
   end
 
   test "a 2xx body that isn't a message with non-negative token counts is invalid and ambiguous" do
