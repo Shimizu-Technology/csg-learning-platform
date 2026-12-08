@@ -371,3 +371,15 @@ it('lets the composer schedule an update with its confirmed email', async () => 
     cohort_email: { enabled: true, preview_digest: 'digest-local', send_time: 'learner_local' },
   })
 })
+
+it('asks to confirm a scheduled update’s stored email again when its send time or type of email changes', async () => {
+  await render({ scheduling: true, status: status({ send_time: 'learner_local' }) })
+  expect(choice).toEqual({ request: undefined, problem: '' })
+  await choose('Send each copy', 'school')
+  expect(choice).toEqual({ request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' })
+  await choose('Send each copy', 'learner_local')
+  expect(choice).toEqual({ request: undefined, problem: '' })
+  await choose('Type of email', 'optional')
+  expect(choice.request).toBeUndefined()
+  expect(choice.problem).toBe('Preview and confirm the email, or turn off “Also email”.')
+})

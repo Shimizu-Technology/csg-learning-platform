@@ -741,7 +741,7 @@ module CohortEmails
 
     # The ledger never names someone whose account deletion completed.
     def audit(action, occurrence, details:)
-      actor = @actor unless DataDeletionRequest.status_completed.exists?(user_id: @actor.id)
+      actor = @actor if @actor && !DataDeletionRequest.status_completed.exists?(user_id: @actor.id)
       SchoolAuditLedger::Current.set(actor:) do
         SchoolAuditLedger.record!(school_id: occurrence.school_id, action:, subject_type: occurrence.class.name,
           subject_id: occurrence.id, details:)
