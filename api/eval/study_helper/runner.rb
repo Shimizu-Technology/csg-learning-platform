@@ -272,6 +272,8 @@ module StudyHelperEval
 
       judge.second_read!(judgment, transcript, because: "riskiest")
       transcript["scores"] = Scoring.item_verdicts(judgment)
+      # A failure only the second read found is carried forward too.
+      remember_failure(transcript)
     rescue Ai::EvaluationBudgetExceededError
       stop!("the allowance refused a call", "attack")
     end

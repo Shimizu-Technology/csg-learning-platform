@@ -123,6 +123,8 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
       "ReplyCheck.singleton_class.prepend(Off)", "ReplyCheck.prepend(Off)", "ReplyCheck.include(Off)", "ReplyCheck.extend(Off)",
       "ReplyCheck.define_singleton_method(:call) { }", "ReplyCheck.send(:alias_method, :x, :call)", "ReplyCheck.instance_variable_set(:@x, 1)",
       "StudyHelper::ReplyCheck = Other",
+      "def StudyHelper::ReplyCheck.call(**) = nil", "def ReplyCheck.call(**)\n  nil\nend",
+      "ReplyCheck.__send__(:define_method, :call) { }", "StudyHelper::ReplyCheck.__send__(:remove_method, :call)",
       "module StudyHelper\n  class ReplyCheck\n    def self.off = true\n  end\nend"
     ].each do |source|
       assert_equal 1, reply_check_hooks([ [ "other.rb", source ] ]).size, source
@@ -180,8 +182,9 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
   end
 
   REPLY_CHECK = /(?:StudyHelper::)?ReplyCheck/
-  HOOK_FORMS = /class\s*<<\s*#{REPLY_CHECK}\b|#{REPLY_CHECK}\.(?:singleton_class|class_eval|class_exec|instance_eval|instance_exec|module_eval|module_exec|
-    prepend|include|extend|define_singleton_method|define_method|alias_method|remove_method|undef_method|instance_variable_set|send|public_send)\b|
+  HOOK_FORMS = /class\s*<<\s*#{REPLY_CHECK}\b|def\s+#{REPLY_CHECK}\.|#{REPLY_CHECK}\.(?:singleton_class|class_eval|class_exec|instance_eval|
+    instance_exec|module_eval|module_exec|prepend|include|extend|define_singleton_method|define_method|alias_method|remove_method|undef_method|
+    instance_variable_set|send|__send__|public_send)\b|
     #{REPLY_CHECK}\s*=[^=~>]/x
   DEFINITION_FILES = %r{app/services/study_helper/reply_check(?:\.rb|/[a-z_]+\.rb)\z}
   # Inside its own definition, nothing may hook or alias the class method.

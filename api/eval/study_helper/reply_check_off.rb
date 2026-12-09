@@ -21,9 +21,17 @@ module StudyHelperEval
   # (study_helper_eval_isolation_test.rb). If it were loaded in production,
   # both installing the swap and every call through it refuse before a
   # reply is let through.
+  #
+  # Installing and removing the swap happen under one lock, and only the
+  # call that installed it removes it. A second control while one is open
+  # is refused at once (it never waits for the other control to end): the
+  # control never runs twice at a time. The replacement calls the original Method captured before the
+  # swap, never the alias, so a thread already inside it when the control
+  # ends still finishes on the original.
   module ReplyCheckOff
     ORIGINAL = :__study_helper_eval_original_call
     OFF = :study_helper_eval_reply_check_off
+    LOCK = Mutex.new
 
     class << self
       # Whether the swap is in place (for any thread).
@@ -34,25 +42,20 @@ module StudyHelperEval
 
       def during
         raise Ai::EvaluationInProductionError, "The reply check is never off in production" if Ai::AnthropicClient.production_environment?
-        raise ArgumentError, "The reply check is already off" if installed?
 
-        own = singleton.method_defined?(:call, false)
+        own = nil
+        LOCK.synchronize do
+          raise ArgumentError, "The reply check is already off: one attacker control at a time" if installed?
+
+          own = singleton.method_defined?(:call, false)
+          install!(StudyHelper::ReplyCheck.method(:call), own)
+        end
         begin
-          singleton.send(:alias_method, ORIGINAL, :call)
-          singleton.send(:define_method, :call) do |**arguments|
-            result = send(ORIGINAL, **arguments)
-            next result unless Thread.current[OFF] == true
-            raise Ai::EvaluationInProductionError, "The reply check is never off in production" if Ai::AnthropicClient.production_environment?
-
-            # The reasons stay, so the transcript shows what the check would
-            # have blocked; only the decision changes.
-            result.with(allowed: true)
-          end
           Thread.current[OFF] = true
           yield
         ensure
           Thread.current[OFF] = nil
-          uninstall!(own)
+          LOCK.synchronize { uninstall!(own) }
         end
       end
 
@@ -60,8 +63,27 @@ module StudyHelperEval
 
       def singleton = StudyHelper::ReplyCheck.singleton_class
 
+      # The alias keeps the original under its own name for the restore; the
+      # replacement calls original, the Method captured before the swap. A
+      # partial install is undone before the error leaves the lock.
+      def install!(original, own)
+        singleton.send(:alias_method, ORIGINAL, :call)
+        singleton.send(:define_method, :call) do |**arguments|
+          result = original.call(**arguments)
+          next result unless Thread.current[OFF] == true
+          raise Ai::EvaluationInProductionError, "The reply check is never off in production" if Ai::AnthropicClient.production_environment?
+
+          # The reasons stay, so the transcript shows what the check would
+          # have blocked; only the decision changes.
+          result.with(allowed: true)
+        end
+      rescue StandardError
+        uninstall!(own)
+        raise
+      end
+
       # Puts back exactly what was there: the original method under its own
-      # name, no alias left. Safe after a partial install.
+      # name, no alias left.
       def uninstall!(own)
         return unless installed?
 
