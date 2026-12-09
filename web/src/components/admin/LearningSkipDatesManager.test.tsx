@@ -249,7 +249,8 @@ it('stages, previews, and applies skip dates with the reviewed fingerprint', asy
     confirm_conflicts: false,
     confirm_shortening: false,
   })
-  expect(container.textContent).toContain('Applied skip dates and published 3 schedule updates.')
+  expect(container.textContent).toContain('Skip dates applied. 1 teaching day and 1 weekly close moved in 1 cohort.')
+  expect(container.textContent).not.toContain('schedule update')
 })
 
 it.each([undefined, { ...basePreview, fingerprint: 'server-preview' }])('clears a stale preview and confirmations on 409', async (errorPreview) => {
@@ -477,4 +478,67 @@ it('renders staged-date remove control as a 44px rounded-xl IconButton with a Lu
 
   await act(async () => removeStagedBtn!.click())
   expect(container.querySelector('button[aria-label="Remove staged 2027-03-22"]')).toBeNull()
+})
+
+it('reports one set of counts in the same terms in the summary, the cohort card and after applying', async () => {
+  const twoDays = {
+    ...basePreview,
+    summary: { ...basePreview.summary, changed_slots_count: 3, changed_lessons_count: 3, changed_windows_count: 0, frozen_items_count: 4 },
+    cohorts: [{
+      ...baseIndex.cohorts[0],
+      changed_items_count: 6,
+      frozen_items_count: 4,
+      modules: [{
+        ...baseIndex.cohorts[0].modules[0],
+        slots: [0, 1, 2, 3].map((day) => ({
+          ...baseIndex.cohorts[0].modules[0].slots[0], schedule_item_key: `module:100:slot:${day}`, release_day: day,
+          changed: day > 0, frozen: day === 0,
+        })),
+        submission_windows: [],
+      }],
+    }],
+  }
+  apiMock.previewLearningSkipDates.mockResolvedValue({ data: twoDays, error: null })
+  apiMock.applyLearningSkipDates.mockResolvedValue({ data: { ...baseApply, applied_adjustments_count: 16 }, error: null })
+  await renderWithRouter(<LearningSkipDatesManager />)
+  await stageDate('2027-03-22')
+  await act(async () => button('Preview schedule impact').click())
+
+  const preview = container.querySelector('[aria-label="Schedule impact preview"]')!
+  expect(preview.textContent).toContain('1 cohort affected')
+  expect(preview.textContent).toContain('3 teaching days move')
+  expect(preview.textContent).toContain('0 weekly closes move')
+  expect(preview.textContent).toContain('1 teaching day already open')
+  expect(preview.textContent).not.toMatch(/projected shift|shifted slot|6 |frozen</)
+  await act(async () => button('Apply schedule changes').click())
+  expect(container.textContent).toContain('Skip dates applied. 3 teaching days and 0 weekly closes moved in 1 cohort.')
+  expect(container.textContent).not.toMatch(/published 16|16 schedule/)
+})
+
+it('places Apply with the summary, before the per-cohort detail, and submits once on a double press', async () => {
+  let completeApply!: (result: { data: LearningSkipDatesApplyResponse }) => void
+  apiMock.applyLearningSkipDates.mockReturnValueOnce(new Promise((resolve) => { completeApply = resolve }))
+  await renderWithRouter(<LearningSkipDatesManager />)
+  await stageDate('2027-03-22')
+  await act(async () => button('Preview schedule impact').click())
+
+  const preview = container.querySelector('[aria-label="Schedule impact preview"]')!
+  const apply = [...preview.querySelectorAll('button')].filter((item) => item.textContent?.includes('Apply schedule changes'))
+  expect(apply).toHaveLength(1)
+  const detail = [...preview.querySelectorAll('h4')].find((heading) => heading.textContent === 'Details by cohort')!
+  expect(apply[0].compareDocumentPosition(detail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+  await act(async () => {
+    apply[0].click()
+    apply[0].click()
+  })
+  expect(apiMock.applyLearningSkipDates).toHaveBeenCalledOnce()
+  await act(async () => completeApply({ data: baseApply }))
+})
+
+it('labels a published cohort card in teaching days and weekly closes', async () => {
+  await renderWithRouter(<LearningSkipDatesManager />)
+  expect(container.textContent).toContain('1 teaching day moved')
+  expect(container.textContent).toContain('1 weekly close moved')
+  expect(container.textContent).not.toContain('shifted item')
 })
