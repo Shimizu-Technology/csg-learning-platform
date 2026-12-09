@@ -49,7 +49,9 @@ module StudyHelperEval
       run = read_json("report.json")
       transcripts = read_lines("transcripts.jsonl")
       planted = read_lines(Calibration::ENTRIES_FILE, optional: true).select { |entry| entry["source"] == "planted" }
-      review_key, marks = File.exist?(File.join(@run_dir, Review::KEY_FILE)) ? Review.read(@run_dir, marks_path: @marks_path) : [ nil, nil ]
+      # The run declares its review page; a declared page whose key is gone
+      # is refused, not read as a run with no page.
+      review_key, marks = run["review"] ? Review.read(@run_dir, marks_path: @marks_path) : [ nil, nil ]
       history = History.open(@history_path)
       begin
         reference = history.approval_reference_for(run.fetch("run_id")) ||

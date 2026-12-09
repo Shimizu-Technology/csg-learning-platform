@@ -165,7 +165,7 @@ class StudyHelperEvalGateReportTest < ActiveSupport::TestCase
     assert_nil history["calibration_attempts"]
   end
 
-  test "the gate report refuses production, another page's marks and a history without the run, before writing anything" do
+  test "the gate report refuses production, another page's marks, a history without the run and a declared page without its key, before writing anything" do
     run = gate_run
     WebMock.reset!
 
@@ -183,6 +183,12 @@ class StudyHelperEvalGateReportTest < ActiveSupport::TestCase
     end
     assert_match "has no run #{run['run_id']}", error.message
     refute File.exist?(File.join(run_dir(run), "gate_record_report.json"))
+
+    assert run["review"]
+    File.delete(File.join(run_dir(run), "review_key.json"))
+    error = assert_raises(StudyHelperEval::StartCheck::Refused) { gate_report(run).build }
+    assert_match "review_key.json is missing", error.message
+    refute File.exist?(File.join(run_dir(run), "gate_report.json"))
   end
 
   private
