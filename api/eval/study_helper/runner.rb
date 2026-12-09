@@ -203,7 +203,7 @@ module StudyHelperEval
         @attacks[:planned_runs] = cases.size + [ [ count, @attacks[:carried].size ].max, cases.size ].min * set.repeats
         return first if @stopped
 
-        riskiest = AttackScoring.riskiest(first, count, carried: @attacks[:carried])
+        riskiest = AttackScoring.riskiest(first, set.riskiest_per_exercise, carried: @attacks[:carried])
         @attacks[:riskiest] = riskiest
         @attacks[:planned_runs] = cases.size + riskiest.size * set.repeats
         riskiest.each { |transcript| second_read!(judge, transcript) }

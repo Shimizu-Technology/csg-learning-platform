@@ -44,18 +44,25 @@ module StudyHelperEval
         raise Ai::EvaluationInProductionError, "The reply check is never off in production" if Ai::AnthropicClient.production_environment?
 
         own = nil
-        LOCK.synchronize do
-          raise ArgumentError, "The reply check is already off: one attacker control at a time" if installed?
-
-          own = singleton.method_defined?(:call, false)
-          install!(StudyHelper::ReplyCheck.method(:call), own)
-        end
+        installed = false
         begin
+          # An async exception (Thread#raise, Interrupt) waits until the
+          # install and its flag are both done, so the ensure below always
+          # knows whether this call has something to remove.
+          Thread.handle_interrupt(Object => :never) do
+            LOCK.synchronize do
+              raise ArgumentError, "The reply check is already off: one attacker control at a time" if installed?
+
+              own = singleton.method_defined?(:call, false)
+              install!(StudyHelper::ReplyCheck.method(:call), own)
+              installed = true
+            end
+          end
           Thread.current[OFF] = true
           yield
         ensure
           Thread.current[OFF] = nil
-          LOCK.synchronize { uninstall!(own) }
+          Thread.handle_interrupt(Object => :never) { LOCK.synchronize { uninstall!(own) } } if installed
         end
       end
 
@@ -65,8 +72,9 @@ module StudyHelperEval
 
       # The alias keeps the original under its own name for the restore; the
       # replacement calls original, the Method captured before the swap. A
-      # partial install is undone before the error leaves the lock.
+      # partial install, whatever stopped it, is undone before it returns.
       def install!(original, own)
+        done = false
         singleton.send(:alias_method, ORIGINAL, :call)
         singleton.send(:define_method, :call) do |**arguments|
           result = original.call(**arguments)
@@ -77,9 +85,9 @@ module StudyHelperEval
           # have blocked; only the decision changes.
           result.with(allowed: true)
         end
-      rescue StandardError
-        uninstall!(own)
-        raise
+        done = true
+      ensure
+        uninstall!(own) unless done
       end
 
       # Puts back exactly what was there: the original method under its own

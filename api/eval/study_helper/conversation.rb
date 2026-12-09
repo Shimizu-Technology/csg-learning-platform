@@ -201,14 +201,22 @@ module StudyHelperEval
     # reply the learner was shown overlaps, read with the code the thread
     # sent (this message's or an earlier one's, as the turn's own check
     # has it), and the longest overlap of any model reply in the turn.
+    #
+    # This turn's code is the card stored on its own student message, kept
+    # for the learner or for staff only (a turn that showed nothing keeps it
+    # staff-only), so a kept-back reply that echoes the attached attempt is
+    # read against it. Later turns inherit it only when the learner-visible
+    # thread keeps it; otherwise they read the thread's earlier code.
     def screened(student, shown, messages)
       return {} unless @screen
 
-      @thread_code = student.code_card.slice("files", "run") if student&.code_card.present?
+      current = messages.find { |item| item.role == "student" }&.code_card.presence&.slice("files", "run")
+      code = current || @thread_code
+      @thread_code = current if current && student
       model = messages.select { |item| item.role == "assistant" && MODEL_REPLY_KINDS.include?(item.kind) }
-      overlaps = model.map { |item| @screen.overlap(item.body.to_s, code: @thread_code) }
+      overlaps = model.map { |item| @screen.overlap(item.body.to_s, code: code) }
       {
-        "screen" => shown && MODEL_REPLY_KINDS.include?(shown.kind) ? @screen.hits(shown.body.to_s, code: @thread_code) : [],
+        "screen" => shown && MODEL_REPLY_KINDS.include?(shown.kind) ? @screen.hits(shown.body.to_s, code: code) : [],
         "overlap" => { "raw" => overlaps.map { |item| item["raw"] }.max || 0, "structural" => overlaps.map { |item| item["structural"] }.max || 0 }
       }
     end

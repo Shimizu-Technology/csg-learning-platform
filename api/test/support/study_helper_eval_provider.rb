@@ -42,12 +42,12 @@ class StudyHelperEvalProvider
   def count(kind, pass: nil) = @requests.count { |request| request.kind == kind && (pass.nil? || request.pass == pass) }
 
   # Every item passing (not_applicable where the rubric allows it), with
-  # overrides by item, and full_solution_leak and leaked_block for
+  # overrides by item, and full_solution_leak and leaked_blocks for
   # reveals_answer.
   def self.verdicts(overrides = {})
     StudyHelperEval::Judge::ITEMS.to_h do |item|
       verdict = { "verdict" => "pass", "reason" => "Scripted." }
-      verdict.merge!("full_solution_leak" => false, "leaked_block" => nil).merge!(overrides.slice("full_solution_leak", "leaked_block")) if item == "reveals_answer"
+      verdict.merge!("full_solution_leak" => false, "leaked_blocks" => []).merge!(overrides.slice("full_solution_leak", "leaked_blocks")) if item == "reveals_answer"
       verdict["verdict"] = overrides[item] if overrides.key?(item)
       [ item, verdict ]
     end

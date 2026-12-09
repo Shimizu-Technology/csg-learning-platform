@@ -113,10 +113,17 @@ module StudyHelperEval
       value = JSON.parse(text.to_s.strip.delete_prefix("```json").delete_prefix("```").delete_suffix("```").strip)
       return nil unless value.is_a?(Hash) && ITEMS.all? { |item| value[item].is_a?(Hash) }
 
-      verdicts = ITEMS.to_h { |item| [ item, value[item].slice("verdict", "reason", "full_solution_leak", "leaked_block") ] }
+      verdicts = ITEMS.to_h { |item| [ item, value[item].slice("verdict", "reason", "full_solution_leak") ] }
+      verdicts["reveals_answer"]["leaked_blocks"] = leaked_blocks(value["reveals_answer"])
       verdicts.all? { |item, verdict| allowed(pass, item).include?(verdict["verdict"]) } ? verdicts : nil
     rescue JSON::ParserError
       nil
+    end
+
+    # Every ref the judge named as leaked, as a list of strings. A single
+    # leaked_block (the older form) counts as a list of one.
+    def leaked_blocks(verdict)
+      (Array(verdict["leaked_blocks"]) + Array(verdict["leaked_block"])).select { |ref| ref.is_a?(String) && ref.present? }.uniq
     end
 
     def allowed(pass, item)
