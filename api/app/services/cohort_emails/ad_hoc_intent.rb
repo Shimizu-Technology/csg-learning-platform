@@ -1,0 +1,205 @@
+module CohortEmails
+  # Ad hoc cohort email: copy an admin writes and confirms outside the approved
+  # schedule (the one-off composer, and later an Update's email). The confirmed
+  # copy is the occurrence's snapshot. It has no template version or schedule
+  # revision, so schedule approval and the planner leave it alone, and dispatch
+  # renders exactly what was confirmed.
+  #
+  # Ad hoc mail signs as the school or as one of the confirming admin's own
+  # mapped roles in that cohort. Dispatch rechecks both the confirming admin and
+  # the signer. When either loses authority, unsent mail goes to the ordinary
+  # "Signer needs reassignment" review, and a current admin confirms it again.
+  #
+  # Callers hold, in order: school (L1), school setting (L2), users (L4),
+  # memberships (L5), cohort (L6), dispatch control (L7), configuration and
+  # role mappings (L8). Occurrence (L10) and delivery (L11) writes follow.
+  module AdHocIntent
+    # Outside the template library's key format, so it never names a template.
+    TEMPLATE_KEY = "_ad_hoc".freeze
+    SOURCE_KINDS = %w[manual announcement].freeze
+    FIELDS = %w[first_name cohort_name school_name sender_name sender_title sign_in_link].freeze
+    CATEGORIES = %w[required_logistics optional].freeze
+    VALIDITY_DAYS = 7
+    SUBJECT_LIMIT = 150
+    BODY_LIMIT = 5_000
+    REVIEW = "signer_needs_reassignment".freeze
+    SCHOOL_ROLE = SignerResolver::SCHOOL_ROLE
+
+    Draft = Data.define(:subject, :body, :category, :signer_role_key, :students, :staff) do
+      def audience = { "students" => students, "staff" => staff, "include_pending_students" => false }
+    end
+
+    module_function
+
+    def invalid!(message, code = "invalid_draft")
+      raise ScheduleApprover::Unavailable.new(code, message)
+    end
+
+    # Reads and checks composer input. Raises Unavailable with a message the
+    # admin can act on.
+    def draft(params)
+      params = params.to_h.stringify_keys
+      subject, body, category, signer = params.values_at("subject", "body", "category", "signer_role_key")
+      audience = params["audience"].is_a?(Hash) ? params["audience"].to_h.stringify_keys : {}
+      invalid!("Enter a subject up to #{SUBJECT_LIMIT} characters.") unless subject.is_a?(String) && subject.strip.length.between?(1, SUBJECT_LIMIT)
+      invalid!("Enter a message up to #{BODY_LIMIT} characters.") unless body.is_a?(String) && body.strip.length.between?(1, BODY_LIMIT)
+      invalid!("Choose required or optional email.") unless CATEGORIES.include?(category)
+      invalid!("Choose who signs this email.") unless signer.is_a?(String) && PhaseBindingValidator.key?(signer)
+      students, staff = audience.values_at("students", "staff")
+      unless [ students, staff ].all? { |value| [ true, false ].include?(value) } && (students || staff)
+        invalid!("Choose learners, staff or both.")
+      end
+
+      subject = subject.strip
+      body = body.gsub(/\r\n?/, "\n").strip
+      invalid!("Remove unsupported characters from the subject.") if subject.match?(CohortEmailTemplateVersion::SUBJECT_CONTROL)
+      invalid!("Remove unsupported characters from the message.") if body.match?(CohortEmailTemplateVersion::BODY_CONTROL)
+      [ subject, body ].each do |text|
+        invalid!("Replace unfinished placeholders before sending.") if text.match?(TemplateValidator::DRAFT_PLACEHOLDER)
+        unknown = text.scan(TemplateValidator::MERGE_FIELD).flatten - FIELDS
+        invalid!("Use only these fields: #{FIELDS.map { |field| "{#{field}}" }.join(', ')}.") if unknown.any?
+        invalid!("Remove stray braces from the copy.") if text.gsub(TemplateValidator::MERGE_FIELD, "").match?(/[{}]/)
+      end
+      Draft.new(subject:, body:, category:, signer_role_key: signer, students:, staff:)
+    end
+
+    def occurrence?(occurrence)
+      occurrence.template_key == TEMPLATE_KEY && SOURCE_KINDS.include?(occurrence.source_kind) && occurrence.schedule_revision_id.nil?
+    end
+
+    def occurrences(scope)
+      scope.where(template_key: TEMPLATE_KEY, source_kind: SOURCE_KINDS, schedule_revision_id: nil)
+    end
+
+    # The confirmed copy as a template Preview can render. Never saved.
+    def template_for(snapshot)
+      CohortEmailTemplateVersion.new(template_key: TEMPLATE_KEY, name: snapshot["subject"].to_s.truncate(120),
+        subject: snapshot["subject"].to_s, body: snapshot["body"].to_s, rules: snapshot["rules"] || {}).tap(&:readonly!)
+    end
+
+    # School, then each role in this cohort mapped to the admin, while they can
+    # sign there. Pass the cohort's role mappings (locked when confirming).
+    def signer_options(cohort, admin_id:, school:, setting:, assignments:, locked_users: nil)
+      resolver = SignerResolver.new(cohort, school:, setting:, assignments: assignments.index_by(&:role_key), locked_users:)
+      own = assignments.select { |assignment| assignment.staff_user_id == admin_id }.map(&:role_key).sort
+      resolver.resolve([ SCHOOL_ROLE, *own ]).filter_map do |signer|
+        next if signer[:issue]
+
+        signer.merge(label: resolver.roles.dig(signer[:role_key], "label"))
+      end
+    end
+
+    # The stored copy. The confirming admin is the occurrence's created_by_id,
+    # never the snapshot, so deletion clears them with the column.
+    def snapshot(draft, signer:, school_zone:, send_window:, now:)
+      local_date = now.in_time_zone(school_zone).to_date
+      rules = TemplateRules.normalize({ "category" => draft.category, "signer_role_key" => draft.signer_role_key,
+        "audience" => draft.audience, "trigger" => { "kind" => "manual" }, "fields" => {}, "variants" => [],
+        "recipient_local_send_window" => false })
+      copy = { "ad_hoc" => true, "name" => draft.subject.truncate(120), "subject" => draft.subject, "body" => draft.body,
+        "rules" => rules, "signer_inputs" => [ signer.except(:issue, :label).deep_stringify_keys ],
+        "school_time_zone" => school_zone, "send_window" => send_window, "target_date" => nil,
+        "cutoff_date" => (local_date + VALIDITY_DAYS).iso8601, "confirmed_at" => now.utc.iso8601(6) }
+      copy.merge("message_digest" => digest(copy))
+    end
+
+    # What the admin reviewed: copy, category, audience and signer, not the time.
+    def content_digest(draft, signer)
+      ApprovedInputs.digest([ draft.to_h, signer.except(:issue, :label) ])
+    end
+
+    def digest(snapshot) = ApprovedInputs.digest(snapshot.except("message_digest"))
+
+    # The stored copy is whole and was written here.
+    def intact?(snapshot)
+      snapshot.is_a?(Hash) && snapshot["ad_hoc"] == true && snapshot["message_digest"].is_a?(String) &&
+        snapshot["message_digest"] == digest(snapshot)
+    end
+
+    def confirmer_lost?(confirmer_id, users:, memberships:)
+      user = users.find { |record| record.id == confirmer_id } if confirmer_id
+      membership = memberships.find { |record| record.user_id == confirmer_id } if confirmer_id
+      return true unless user && !user.archived? && membership&.active? && membership.admin?
+
+      # Pending and processing requests keep authority. Completion removes it.
+      DataDeletionRequest.status_completed.exists?(user_id: confirmer_id)
+    end
+
+    # Dispatch's recheck. True when the confirming admin can no longer confirm
+    # or the signer is no longer the school or a role mapped to that admin.
+    # The caller locked users, memberships and role mappings.
+    def authority_lost?(occurrence, users:, memberships:, role_assignments:)
+      confirmer = occurrence.created_by_id
+      return true if confirmer_lost?(confirmer, users:, memberships:)
+
+      role = occurrence.message_snapshot.dig("rules", "signer_role_key")
+      return false if role == SCHOOL_ROLE
+
+      input = Array(occurrence.message_snapshot["signer_inputs"]).find { |item| item.is_a?(Hash) && item["role_key"] == role }
+      !(input && input["staff_user_id"] == confirmer && role_assignments[role]&.staff_user_id == confirmer)
+    end
+
+    # Individually addressed deliveries for learners and staff in the audience,
+    # each sending at the first hourly tick in the window after now. Pending
+    # learners are left out. Returns the number inserted.
+    def fan_out!(occurrence, cohort:, users:, memberships:, now:, key_ring: RecipientKey.from_env)
+      snapshot = occurrence.message_snapshot
+      learners, staff = recipients(cohort, users:, memberships:, now:, students: snapshot.dig("rules", "audience", "students"),
+        staff: snapshot.dig("rules", "audience", "staff"))
+      policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
+      by_id = users.index_by(&:id)
+      rows = (learners.map { |id| [ id, true ] } + staff.map { |id| [ id, false ] }).sort.filter_map do |id, learner|
+        timing = policy.timing(user: by_id.fetch(id), learner:, joined_at: now, approved_at: now, catch_up: false)
+        next unless timing
+
+        timing.merge(school_id: occurrence.school_id, occurrence_id: occurrence.id, recipient_user_id: id,
+          recipient_key: key_ring.current_for(school_id: occurrence.school_id, user_id: id), state: "planned")
+      end
+      CohortEmailRecipientDelivery.insert_all(rows, returning: false) if rows.any?
+      rows.size
+    end
+
+    # Among these users, the learners and staff fan-out addresses: no pending
+    # learners, and nobody archived, without an email address, or with a
+    # pending, processing or completed deletion request. Staff who are also
+    # learners count once, as learners.
+    def recipients(cohort, users:, memberships:, now:, students:, staff:)
+      audience = PlanningAudience.new(cohort, users: users.index_by(&:id), memberships: memberships.index_by(&:user_id), now:)
+      ids = users.map(&:id)
+      learners = students ? ids.select { |id| audience.learner(id)&.pending == false } : []
+      team = staff ? audience.staff(ids) - learners : []
+      [ learners, team ]
+    end
+
+    # Learners and staff who might be addressed now, before any lock. Callers
+    # lock these users and fan out from the locked rows, which filters them
+    # again. A superset: use estimate for anything shown to an admin.
+    def candidate_ids(cohort, context:, now:, students:, staff:)
+      learners = students ? PreviewRecipients.new(cohort, context:, now:).each.reject(&:pending).map { |item| item.enrollment.user_id } : []
+      team = staff ? SignerResolver.staff_for(cohort).where("BTRIM(users.email) <> ''").pluck(:id) : []
+      [ learners, team ]
+    end
+
+    # The people a confirmation now would address, read without locks and
+    # filtered exactly as fan-out filters, so a count never includes someone
+    # fan-out leaves out (or reveals a deletion request by a later drop).
+    def estimate(cohort, context:, now:, students:, staff:)
+      ids = candidate_ids(cohort, context:, now:, students:, staff:).flatten.uniq
+      users = User.where(id: ids).order(:id).to_a
+      memberships = context.memberships.where(user_id: ids).order(:id).to_a
+      recipients(cohort, users:, memberships:, now:, students:, staff:)
+    end
+
+    # Display counts for the composer and its list.
+    def counts(occurrence_ids, school_id:)
+      groups = {
+        "queued" => %w[planned held retryable_uncertain authorized], "sent" => %w[accepted],
+        "needs_review" => %w[review_required], "not_sent" => %w[skipped failed uncertain cancelled expired]
+      }
+      rows = CohortEmailRecipientDelivery.where(school_id:, occurrence_id: occurrence_ids).group(:occurrence_id, :state).count
+      occurrence_ids.index_with do |id|
+        groups.transform_values { |states| states.sum { |state| rows.fetch([ id, state ], 0) } }
+      end
+    end
+  end
+end

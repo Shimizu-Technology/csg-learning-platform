@@ -6168,6 +6168,46 @@ api/v1/cohort_email_schedules#confirm_manual:
   tests: ["test/integration/cohort_email_manual_certificate_test.rb"]
   reviewed_lookups: *clerk_authentication_lookups
 
+api/v1/cohort_email_one_offs#index:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Lists the admin's own signer choices, audience counts without learner identities, and this cohort's recent one-off emails."
+  routes:
+    - "GET /api/v1/cohorts/:cohort_id/email_one_offs(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_one_offs#preview:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Renders the draft for a sample learner with the admin's own signer choice. Writes nothing."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_one_offs/preview(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_one_offs#create:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Rechecks activation, the admin's membership and signer choice and the previewed copy inside the cohort fence. A repeated request id reuses its occasion."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_one_offs(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
+api/v1/cohort_email_one_offs#reconfirm:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "Current school admin only, in an enabled school. Finds the one-off email within the selected cohort and school, and rechecks activation and the admin's own signer choice inside the cohort fence."
+  routes:
+    - "POST /api/v1/cohorts/:cohort_id/email_one_offs/:id/confirm(.:format)"
+  tests: ["test/integration/cohort_email_one_off_test.rb"]
+  reviewed_lookups: *clerk_authentication_lookups
+
 api/v1/cohort_email_schedules#pause:
   observer: deny
   scope: school_scoped

@@ -341,7 +341,7 @@ module CohortEmails
     end
 
     def approved_message_digest(occurrence)
-      return unless occurrence.schedule_revision_id && DueWorkSelector.scheduled?(occurrence)
+      return unless (occurrence.schedule_revision_id && DueWorkSelector.scheduled?(occurrence)) || AdHocIntent.occurrence?(occurrence)
 
       digest = occurrence.message_snapshot["message_digest"]
       digest if digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/)
