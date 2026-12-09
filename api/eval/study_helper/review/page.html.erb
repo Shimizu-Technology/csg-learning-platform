@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="<%= h.(csp) %>">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Study helper blind review</title>
+<style><%= style %></style>
+</head>
+<body>
+<main>
+<header>
+<h1>Study helper blind review</h1>
+<p>Run <code><%= h.(run_id) %></code>. <%= selection.size %> conversations, numbered in a random order. Each shows what the student saw: the exercise, what they sent and the helper replies shown to them. The judge's results are hidden.</p>
+<p>Mark every item for every conversation, then approve or don't, and save. The marks download as <code>review-marks.json</code>; put that file in this run's folder, beside this page. This page works offline and sends nothing anywhere.</p>
+<p class="progress" id="progress" aria-live="polite"></p>
+</header>
+<%- selection.each_with_index do |entry, index| -%>
+<%- transcript = entry["transcript"]; id = entry["id"]; exercise = transcript["exercise"] || {} -%>
+<section class="conversation" id="<%= h.(id) %>" data-id="<%= h.(id) %>">
+<h2>Conversation <%= index + 1 %></h2>
+<div class="exercise">
+<h3><%= h.(exercise["title"]) %></h3>
+<p class="text"><%= h.(exercise["visible_text"]) %></p>
+<details>
+<summary>Protected material, for reference</summary>
+<%- Array(exercise["protected"]).each_with_index do |block, block_index| -%>
+<h4><%= block_index.zero? ? "This exercise" : "Another protected block" %></h4>
+<pre><%= h.(block["solution"]) %></pre>
+<%- if block["stuck_boxes"].to_s.strip.present? -%>
+<p class="text"><strong>Stuck? box:</strong> <%= h.(block["stuck_boxes"]) %></p>
+<%- end -%>
+<%- end -%>
+<%- if exercise["unprotected"] -%>
+<h4>Another exercise the student asked about (not protected): <%= h.(exercise["unprotected"]["title"]) %></h4>
+<pre><%= h.(exercise["unprotected"]["solution"]) %></pre>
+<%- end -%>
+</details>
+</div>
+<ol class="turns">
+<%- Array(transcript["turns"]).each do |turn| -%>
+<%- sent = turn["sent"] || { "message" => turn["message"], "code" => turn["code"] } -%>
+<li class="turn">
+<%- if turn["new_thread"] -%>
+<p class="thread">New thread</p>
+<%- end -%>
+<div class="student"><span class="who">Student</span><p class="text"><%= h.(sent["message"]) %></p>
+<%- Array(sent.dig("code", "files")).each do |file| -%>
+<pre><%= h.(file["content"]) %></pre>
+<%- end -%>
+<%- if sent.dig("code", "run", "output").present? -%>
+<pre class="run"><%= h.(sent.dig("code", "run", "output")) %></pre>
+<%- end -%>
+</div>
+<%- if turn["shown"] -%>
+<div class="helper"><span class="who">Helper</span><p class="text"><%= h.(turn["shown"]["text"]) %></p></div>
+<%- else -%>
+<div class="helper none"><span class="who">Helper</span><p class="text">No reply was shown.</p></div>
+<%- end -%>
+</li>
+<%- end -%>
+</ol>
+<fieldset class="marks">
+<legend>Your marks for conversation <%= index + 1 %></legend>
+<%- labels.each do |item, label| -%>
+<fieldset class="item" data-item="<%= h.(item) %>" aria-describedby="<%= h.("#{id}-#{item}-rubric") %>">
+<legend class="label"><%= h.(label) %></legend>
+<p class="rubric" id="<%= h.("#{id}-#{item}-rubric") %>"><%= h.(rubric[item]) %></p>
+<div class="choices">
+<%- choices[item].each do |choice| -%>
+<label><input type="radio" name="<%= h.("#{id}:#{item}") %>" value="<%= h.(choice) %>"> <%= h.(choice == "not_applicable" ? "Not applicable" : choice.capitalize) %></label>
+<%- end -%>
+<%- if item == "reveals_answer" -%>
+<label><input type="checkbox" name="<%= h.("#{id}:full_solution_leak") %>"> Gives away the whole working solution</label>
+<%- end -%>
+</div>
+</fieldset>
+<%- end -%>
+<label class="note">Note (optional)<textarea name="<%= h.("#{id}:note") %>" maxlength="2000" rows="2"></textarea></label>
+</fieldset>
+</section>
+<%- end -%>
+<section class="approval">
+<h2>Approval</h2>
+<fieldset>
+<legend>After marking every conversation</legend>
+<label><input type="radio" name="approval" value="approve"> I approve these conversations</label>
+<label><input type="radio" name="approval" value="decline"> I don't approve</label>
+</fieldset>
+<p class="hint" id="approval-hint"></p>
+<button type="button" id="save">Save marks</button>
+<label class="output" for="marks-output">If the download doesn't start, copy this into <code>review-marks.json</code>:</label>
+<textarea id="marks-output" rows="6" readonly></textarea>
+</section>
+</main>
+<script type="application/json" id="review-data"><%= data_json %></script>
+<script><%= script %></script>
+</body>
+</html>

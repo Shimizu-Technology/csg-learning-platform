@@ -62,7 +62,6 @@ function Workspace({ cohortId }: { cohortId: number }) {
     showCohortEmailHistory,
     retryCohortEmailHistory,
     scheduleSetupEnabled,
-    calendarEnabled,
     scheduleContentEnabled,
     skipDatesEnabled,
     visibleTabs,
@@ -271,7 +270,8 @@ function Workspace({ cohortId }: { cohortId: number }) {
         )}
         {activeTab === 'schedule' && (
           <div className="space-y-8">
-            {calendarEnabled && <CalendarSubscriptionCard cohort={cohort} />}
+            {/* Shown while calendars are off too, so staff can revoke a paused link. */}
+            <CalendarSubscriptionCard cohort={cohort} />
             {scheduleSetupEnabled && (
               <ScheduleSetup
                 cohortId={cohort.id}

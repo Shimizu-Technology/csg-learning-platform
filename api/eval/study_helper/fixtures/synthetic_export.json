@@ -114,6 +114,24 @@
             ]
           },
           {
+            "key": "weekly-check",
+            "title": "Weekly check",
+            "lesson_type": "exercise",
+            "release_day": 5,
+            "required": true,
+            "blocks": [
+              {
+                "key": "graded-check",
+                "block_type": "checkpoint",
+                "title": "Count even numbers",
+                "body": "Write `count_even(numbers)` that returns how many numbers in the list are even. Submit your code for grading.\n\n<details><summary>Stuck? A first step</summary>Start a counter at zero and check each number with the remainder operator.</details>",
+                "solution": "def count_even(numbers):\n    count = 0\n    for number in numbers:\n        if number % 2 == 0:\n            count = count + 1\n    return count",
+                "filename": "main.py",
+                "submission_type": "text_submission"
+              }
+            ]
+          },
+          {
             "key": "extra",
             "title": "Extra practice",
             "lesson_type": "exercise",

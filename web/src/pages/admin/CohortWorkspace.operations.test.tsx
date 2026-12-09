@@ -26,6 +26,7 @@ vi.mock('../../lib/api', () => ({ api: {
   getLearningSkipDates: vi.fn(),
   getCohortScheduleSetup: vi.fn(),
   activateCohortSetupSession: vi.fn(),
+  getCalendarSubscription: vi.fn(),
 } }))
 vi.mock('../../components/admin/RecordingUploadManager', () => ({ RecordingUploadManager: ({ cohortId }: { cohortId: number }) => <p>Recording manager for {cohortId}</p> }))
 vi.mock('./PrivateMeetings', () => ({ StaffPrivateMeetings: ({ cohortId }: { cohortId: number }) => <p>Private meetings for {cohortId}</p> }))
@@ -50,6 +51,34 @@ it.each([true, false])('makes the Schedule tab available for skip-date managemen
   } finally {
     await act(async () => root.unmount())
     state.admin = false
+    state.schoolSlug = undefined
+    state.features = {}
+  }
+})
+
+it.each([
+  { label: 'a paused teaching link', status: { available: false, active: true, paused: true as const, generation: 'g1' }, visible: true },
+  { label: 'no link', status: { available: false, active: false, generation: null }, visible: false },
+])('keeps the Schedule tab for staff with calendars off only when they hold $label', async ({ status, visible }) => {
+  state.role = 'instructor'
+  state.schoolSlug = 'sample'
+  state.features = { office_hours: false, private_meetings: false, calendar_subscriptions: false }
+  const getStatus = vi.mocked(api.getCalendarSubscription)
+  getStatus.mockReset().mockResolvedValue({ data: status, error: null, status: 200 })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const router = createMemoryRouter([{ path: '/admin/cohorts/:id', element: <CohortWorkspace /> }], {
+    initialEntries: ['/admin/cohorts/4?tab=schedule'],
+  })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    expect(getStatus).toHaveBeenCalledWith(expect.any(AbortSignal), 4)
+    expect(Boolean(container.querySelector('a[aria-current=page][href$="tab=schedule"]'))).toBe(visible)
+    const revoke = [...container.querySelectorAll('button')].some((button) => button.textContent?.includes('Revoke link'))
+    expect(revoke).toBe(visible)
+  } finally {
+    await act(async () => root.unmount())
+    state.role = undefined
     state.schoolSlug = undefined
     state.features = {}
   }

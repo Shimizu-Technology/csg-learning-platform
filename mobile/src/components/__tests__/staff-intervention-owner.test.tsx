@@ -1,6 +1,7 @@
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render } from '@testing-library/react-native';
-import { ScrollView } from 'react-native';
+import { Dimensions, ScrollView, StyleSheet } from 'react-native';
+import { fontScaleLimits } from '@/constants/csg-theme';
 import { demoInterventions } from '@/lib/demo-staff';
 import type { Intervention } from '@/lib/types';
 import StaffInterventionScreen from '../../app/(app)/staff/intervention/[id]';
@@ -127,4 +128,32 @@ it('keeps the private note and resolution summary inputs clear of the keyboard',
   expect(typeof resolution?.props.onScroll).toBe('function');
   expect(typeof screen.getByLabelText('Resolution summary input').props.onContentSizeChange).toBe('function');
   expect(resolution!.findByProps({ accessibilityLabel: 'Confirm resolve follow-up plan' })).toBeTruthy();
+});
+
+it.each([
+  { fontScale: 1, flexDirection: 'row', flex: 1 },
+  { fontScale: 3.57, flexDirection: 'column', flex: undefined },
+] as const)('lays out the student relationship cards as a $flexDirection at font scale $fontScale', async ({ fontScale, flexDirection, flex }) => {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, fontScale }, screen: { ...Dimensions.get('screen'), fontScale } });
+  try {
+    const { screen, intervention } = await show({ owner_valid: true });
+    expect(screen.getByTestId('intervention-relationship-row')).toHaveStyle({ flexDirection });
+    const healthButton = screen.getByRole('button', { name: `Open ${intervention.enrollment.student.full_name}'s student health` });
+    const messageButton = screen.getByRole('button', { name: `Message ${intervention.enrollment.student.full_name}` });
+    for (const button of [healthButton, messageButton]) {
+      const style = StyleSheet.flatten(button.props.style);
+      expect(style.flex).toBe(flex);
+      expect(style.paddingHorizontal).toBeGreaterThan(0);
+      expect(style.paddingVertical).toBeGreaterThan(0);
+    }
+    for (const label of ['Student health', 'Message']) {
+      const text = screen.getByText(label);
+      expect(text.props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+      expect(StyleSheet.flatten(text.props.style).flexShrink).toBe(1);
+    }
+  } finally {
+    cleanup();
+    Dimensions.set({ window, screen: Dimensions.get('screen') });
+  }
 });

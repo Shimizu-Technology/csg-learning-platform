@@ -66,6 +66,8 @@ const TERM_EXCEPTIONS: Record<string, string> = {
   'src/lib/glossary.ts Check-in': 'Small-class check-ins are optional live sessions. Follow-up remains the term for a staff action on a learner.',
   'src/components/shared/CommandPalette.tsx Record (developer word)': 'L-0.9 explicitly names the command palette sections Records, Pages and Actions; individual results use glossary labels',
   'src/pages/Legal.tsx Record (developer word)': 'Legal text: "learning records" is the defined data category in the privacy policy and terms',
+  'src/pages/Legal.tsx At risk': 'Approved privacy policy text: "completion at risk" names a required cohort email occasion, not a learner status label',
+  'src/pages/Legal.tsx Private meetings': 'Approved privacy policy text: "learner names in private meetings" describes what calendar feeds leave out, not a meeting label',
   'src/components/auth/CommunityStandardsGate.tsx Record (developer word)': 'Quotes the privacy policy category "learning records"',
   'src/components/auth/ObserverAcknowledgementGate.tsx Record (developer word)': '"Student records" names the confidential information covered by the observer acknowledgement',
   'src/pages/student/Profile.tsx Record (developer word)': 'Account deletion request: "class records" matches the privacy policy wording',

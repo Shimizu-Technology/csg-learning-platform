@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertCircle, ChevronDown, CirclePause, Clock, Code2, History, Info, LifeBuoy, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
@@ -8,7 +8,7 @@ import type { HintCard } from '../../lib/hintCard'
 import type { HintArrival } from '../../lib/hintHandoff'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
-import { keepFieldAboveKeyboard } from '../../lib/revealAboveKeyboard'
+import { keepFieldAboveKeyboard, revealElement } from '../../lib/revealAboveKeyboard'
 import { PHONE_LAYOUT_QUERY } from '../../lib/useHelperEngagement'
 import { CodeBlock } from '../shared/CodeBlock'
 import { Button } from '../ui/Button'
@@ -290,9 +290,9 @@ export function redactionNote(kinds: Message['redacted']) {
 
 // The fixed text a worrying message gets in place of a hint: server text with
 // a crisis line, set apart from hints so it reads as a person's message.
-function WorryingNotice({ body, expired = false }: { body: string | null; expired?: boolean }) {
+function WorryingNotice({ body, expired = false, itemRef }: { body: string | null; expired?: boolean; itemRef?: Ref<HTMLLIElement> }) {
   return (
-    <li className="flex flex-col items-start">
+    <li ref={itemRef} className="flex flex-col items-start">
       <div data-study-helper-worrying className="flex min-w-0 max-w-[90%] items-start gap-2 rounded-2xl border border-action-primary/30 bg-action-primary/5 px-3 py-2 text-sm leading-6 text-ink">
         <LifeBuoy aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-action-primary" />
         <div className="min-w-0">
@@ -306,12 +306,12 @@ function WorryingNotice({ body, expired = false }: { body: string | null; expire
   )
 }
 
-function MessageBubble({ message }: { message: Message }) {
-  if (message.kind === 'worrying_fixed') return <WorryingNotice body={message.body} expired={message.expired} />
+function MessageBubble({ message, itemRef }: { message: Message; itemRef?: Ref<HTMLLIElement> }) {
+  if (message.kind === 'worrying_fixed') return <WorryingNotice body={message.body} expired={message.expired} itemRef={itemRef} />
   const mine = message.role === 'student'
   const note = mine && !message.expired && message.body != null ? redactionNote(message.redacted ?? []) : null
   return (
-    <li className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+    <li ref={itemRef} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
       <div className={`min-w-0 max-w-[90%] rounded-2xl px-3 py-2 text-sm leading-6 ${mine ? 'bg-action-primary/10 text-ink' : 'border border-line bg-surface text-ink-secondary'}`}>
         <span className="sr-only">{mine ? 'You:' : 'Hint helper:'}</span>
         {message.expired || message.body == null
@@ -375,6 +375,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const [helperFailed, setHelperFailed] = useState(false)
   // The fixed text of a worrying turn whose conversation couldn't be kept.
   const [worryingText, setWorryingText] = useState<string | null>(null)
+  // Incremented when a turn yields a new reply so the effect reveals it clear
+  // of the sticky lesson bar without scrolling on initial panel load.
+  const [revealReply, setRevealReply] = useState(0)
+  const latestReplyRef = useRef<HTMLLIElement | null>(null)
   // The fixed text of a new worrying answer, for screen readers, whether it
   // came in the conversation or on its own. Earlier conversations are never
   // announced again.
@@ -444,6 +448,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     askName.current = ask ? ask.instructorName || 'your instructor' : null
   }, [panel, limits])
   const close = useCallback(() => onUnavailable(askLeonContext(panelRef.current, limitsRef.current, threadRef.current)), [onUnavailable])
+  useEffect(() => {
+    if (!revealReply || !latestReplyRef.current) return
+    revealElement(latestReplyRef.current, prefersReducedMotion() ? 'auto' : 'smooth')
+  }, [revealReply])
 
   // Decoding runs in its own chunk, loaded only when code arrived. Any
   // failure, a load error included, becomes the paste note: nothing is
@@ -535,10 +543,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         return [summarize(current), ...rest.filter((item) => item.id !== current.id)]
       })
       setThread(next)
+      if (next.messages.length > 0) setRevealReply((count) => count + 1)
       setDraft('')
       setCutOff((current) => ({ ...current, message: false }))
     } else if (status === 'worrying') {
       // No conversation could be kept: the fixed text shows on its own.
+      if (data.fixed_text) setRevealReply((count) => count + 1)
       setNotice(null)
       setDraft('')
     } else if (status === 'unavailable') {
@@ -850,12 +860,18 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       )}
       {thread && thread.messages.length > 0 && (
         <ol className="mb-3 space-y-2" aria-label="Your conversation with the hint helper">
-          {thread.messages.map((message) => <MessageBubble key={message.id} message={message} />)}
+          {thread.messages.map((message, index) => (
+            <MessageBubble
+              key={message.id}
+              message={message}
+              itemRef={!worryingText && index === thread.messages.length - 1 ? latestReplyRef : undefined}
+            />
+          ))}
         </ol>
       )}
       {worryingText && (
         <ol className="mb-3" aria-label="The hint helper's reply">
-          <WorryingNotice body={worryingText} />
+          <WorryingNotice body={worryingText} itemRef={latestReplyRef} />
         </ol>
       )}
       <p data-study-helper-announcement role="status" aria-live="polite" className="sr-only">{announcement}</p>

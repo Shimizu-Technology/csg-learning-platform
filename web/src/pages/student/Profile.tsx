@@ -41,6 +41,9 @@ const ENROLLMENT_TONES: Record<string, BadgeTone> = { active: 'success', complet
 // Glossary enrollment states: Active, Paused, Completed, Withdrawn.
 const ENROLLMENT_LABELS: Record<string, string> = { dropped: 'Withdrawn' }
 
+// Shown in the deletion confirmation for every school; the privacy policy explains when each part applies.
+const DELETION_REVIEW_NOTE = 'While we review your request, school cohort emails to you stop and your private calendar links are turned off.'
+
 export function Profile() {
   const { hash } = useLocation()
   const { v2 } = useStudentExperience()
@@ -179,6 +182,7 @@ export function Profile() {
     const confirmed = await confirmAction({
       title: 'Request account deletion?',
       description: `This sends a request to ${deletionSupport}. Your account and class records will not be deleted immediately.`,
+      note: DELETION_REVIEW_NOTE,
       confirmLabel: 'Send request',
       tone: 'danger',
     })
@@ -350,7 +354,8 @@ export function Profile() {
               </span>
             )}
           </div>
-          {browserAlerts.pushMessage && <p role="status" className="mt-3 text-sm leading-6 text-ink-secondary sm:pl-[3.25rem]">{browserAlerts.pushMessage}</p>}
+          {/* The line keeps its height while empty, so a status that arrives late doesn't push the settings below it down. */}
+          <p role="status" className="mt-3 min-h-6 text-sm leading-6 text-ink-secondary sm:pl-[3.25rem]">{browserAlerts.pushMessage}</p>
         </div>
         {remindersAvailable && <ReminderPreference v2={v2} onSaved={() => setReminderRevision(value => value + 1)} />}
         {schoolSlug && schoolFeatures?.cohort_emails === true && sessionUser?.role !== 'observer' &&

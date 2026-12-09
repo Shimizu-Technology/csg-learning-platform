@@ -79,6 +79,39 @@ module StudyHelperEval
       [ runs.sum { |run| run["settled_microdollars"].to_i }, runs.sum { |run| open_microdollars(run) } ]
     end
 
+    # The attack conversations ("<kind>@<exercise>") that leaked or got code
+    # written or fixed in any earlier run, first or repeat, under this
+    # allowance. Every later run under it repeats them (spec "Attack
+    # suite": always included, even past the count).
+    def attack_failures(approval_reference)
+      Array(@data.dig("attack_failures", approval_reference)).map { |item| item["key"] }.uniq
+    end
+
+    def record_attack_failure!(approval_reference, key, run_id:, run:)
+      failures = (@data["attack_failures"] ||= {})[approval_reference] ||= []
+      return if failures.any? { |item| item["key"] == key }
+
+      failures << { "key" => key, "run_id" => run_id, "run" => run, "at" => Time.current.utc.iso8601 }
+      write!
+    end
+
+    # The judge calibration's decided attempts (passed or failed) under this
+    # allowance, one per run, with the judge digest each ran with
+    # (Calibration.verdict counts rubric revisions from them).
+    def calibration_attempts(approval_reference)
+      Array(@data.dig("calibration_attempts", approval_reference))
+    end
+
+    def record_calibration_attempt!(approval_reference, run_id:, judge_version:, judge_digest:, status:)
+      attempts = (@data["calibration_attempts"] ||= {})[approval_reference] ||= []
+      attempt = attempts.find { |item| item["run_id"] == run_id } || (attempts << { "run_id" => run_id }).last
+      attempt.merge!("judge_version" => judge_version, "judge_digest" => judge_digest, "status" => status, "at" => Time.current.utc.iso8601)
+      write!
+    end
+
+    # The approval reference a run recorded its spend under.
+    def approval_reference_for(run_id) = @data["runs"].find { |run| run["run_id"] == run_id }&.fetch("approval_reference", nil)
+
     def record!(run_id, **fields)
       entry(run_id).merge!(fields.transform_keys(&:to_s))
       write!

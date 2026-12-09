@@ -1424,6 +1424,20 @@ Aggregate lists omit disabled cohort entries. Staff management remains available
 existing meeting cancellation is allowed. GitHub background imports honor Off.
 Clients refresh session/cohort data to receive changes. No data is deleted.
 
+Private calendar links pause with `calendar_subscriptions`: while it is Off,
+feeds return 404 and holders cannot issue or replace a link, but
+`DELETE /api/v1/calendar_subscription` (and the cohort staff equivalent) still
+revokes the holder's own link. `GET` reports a paused link as
+`{ available: false, active: true, paused: true, generation }`. While the
+school switch is Off, school `GET/PATCH` responses include
+`paused_calendar_links` (count of unrevoked links, omitted when zero). Turning
+the switch back On while links are paused requires `paused_calendar_links:
+"restore"` (old links work again) or `"revoke"` (every paused link in the school
+is revoked in the same transaction, audited as
+`calendar_subscriptions.paused_links_revoked` with the count); without it the
+PATCH saves nothing and returns 409 `paused_calendar_links_choice_required`
+with the count.
+
 Every successful settings save atomically creates `FeatureSwitchChange` with
 actor, optional cohort, before/after values and timestamps. Snapshots retain the
 cohort id and name after deletion; a null association with a cohort snapshot

@@ -9,7 +9,7 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
   FEED = CalendarFeedIngress::FEED_PATH
 
   setup do
-    @environment = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "CALENDAR_FEED_ORIGIN", "PUBLIC_FRONTEND_URL")
+    @environment = ENV.to_h.slice("ACTIVE_SCHOOL_SLUGS", "CALENDAR_FEED_ORIGIN", "PUBLIC_FRONTEND_URL", "PLATFORM_OWNER_USER_ID")
     @verify = ClerkAuth.method(:verify)
     ClerkAuth.define_singleton_method(:verify) { |token| { "sub" => token, "iss" => "https://test.clerk.invalid" } }
 
@@ -31,7 +31,7 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
-    %w[ACTIVE_SCHOOL_SLUGS CALENDAR_FEED_ORIGIN PUBLIC_FRONTEND_URL].each { |key| ENV[key] = @environment[key] }
+    %w[ACTIVE_SCHOOL_SLUGS CALENDAR_FEED_ORIGIN PUBLIC_FRONTEND_URL PLATFORM_OWNER_USER_ID].each { |key| ENV[key] = @environment[key] }
     ClerkAuth.define_singleton_method(:verify, @verify)
   end
 
@@ -1354,7 +1354,14 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
       feed(rotated_staff.fetch("url"))
       assert_denial
 
-      @settings.update!(features: { "calendar_subscriptions" => true, "learning_skip_dates" => true })
+      # Turning it back on with paused links needs the owner to choose; restoring brings them back.
+      ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+      turn_calendars_on
+      assert_response :conflict
+      feed(rotated_staff.fetch("url"))
+      assert_denial
+      turn_calendars_on(choice: "restore")
+      assert_response :ok
       feed(rotated_staff.fetch("url"))
       assert_response :ok
 
@@ -1507,6 +1514,205 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a learner and a staff member can revoke a paused link, but not issue or replace one" do
+    instructor = teaching_instructor
+    learner_link = issue
+    staff_link = issue(user: instructor, path: teaching_path)
+    @settings.update!(features: { "calendar_subscriptions" => false })
+
+    paused = status
+    assert_equal({ "available" => false, "active" => true, "paused" => true }, paused.except("generation"))
+    assert_equal learner_link.fetch("generation"), paused.fetch("generation")
+    staff_paused = status(user: instructor, path: teaching_path)
+    assert_equal true, staff_paused.fetch("paused")
+
+    [ [ @learner, MANAGEMENT, paused ], [ instructor, teaching_path, staff_paused ] ].each do |user, path, current|
+      assert_no_difference "CalendarSubscription.count" do
+        mutate(:post, path: "#{path}/rotate", generation: current.fetch("generation"), user: user)
+        assert_response :not_found
+        mutate(:post, generation: current.fetch("generation"), path: path, user: user)
+        assert_response :not_found
+      end
+    end
+    [ learner_link, staff_link ].each do |link|
+      feed(link.fetch("url"))
+      assert_denial
+    end
+
+    assert_equal({ "available" => false, "active" => false, "generation" => nil },
+      mutate(:delete, generation: paused.fetch("generation")))
+    assert_response :ok
+    assert_private
+    mutate(:delete, path: teaching_path, generation: staff_paused.fetch("generation"), user: instructor)
+    assert_response :ok
+    assert_equal 0, CalendarSubscription.active.where(school_id: @school.id).count
+    assert_equal({ "available" => false, "active" => false, "generation" => nil }, status)
+    # A retried revoke with the same generation is still accepted.
+    mutate(:delete, generation: paused.fetch("generation"))
+    assert_response :ok
+
+    @settings.update!(features: { "calendar_subscriptions" => true })
+    [ learner_link, staff_link ].each do |link|
+      feed(link.fetch("url"))
+      assert_denial
+    end
+    assert_equal false, status.fetch("active")
+    refute status.key?("paused")
+  end
+
+  test "a paused link can only be revoked by its holder with the current generation" do
+    learner_link = issue
+    @settings.update!(features: { "calendar_subscriptions" => false })
+    other_learner = person("calendar-other-learner", :student)
+    membership(other_learner, @school)
+    cohort_deadline(@school, "Other class", user: other_learner)
+
+    assert_equal({ "available" => false, "active" => false, "generation" => nil }, status(user: other_learner))
+    mutate(:delete, generation: learner_link.fetch("generation"), user: other_learner)
+    assert_response :conflict
+    mutate(:delete, generation: "0" * 64)
+    assert_response :conflict
+    assert_equal 1, CalendarSubscription.active.where(user: @learner).count
+
+    # Without school access the holder cannot reach the endpoint at all.
+    @membership.update!(state: :paused)
+    mutate(:delete, generation: learner_link.fetch("generation"))
+    assert_response :forbidden
+  end
+
+  test "turning calendars back on with no paused links needs no choice" do
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    other_link = other_school_link
+    @settings.update!(features: { "calendar_subscriptions" => false })
+    get "/api/v1/feature_settings", headers: auth(user: @admin)
+    assert_response :ok
+    refute response.parsed_body.key?("paused_calendar_links")
+
+    assert_no_difference "SchoolAuditEvent.where(action: 'calendar_subscriptions.paused_links_revoked').count" do
+      turn_calendars_on
+    end
+    assert_response :ok
+    assert_equal true, @settings.reload.features.fetch("calendar_subscriptions")
+    feed(other_link.fetch("url"))
+    assert_response :ok
+  end
+
+  test "turning calendars back on with paused links requires a choice the server enforces" do
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    instructor = teaching_instructor
+    learner_link = issue
+    issue(user: instructor, path: teaching_path)
+    @settings.update!(features: { "calendar_subscriptions" => false })
+
+    get "/api/v1/feature_settings", headers: auth(user: @admin)
+    assert_response :ok
+    assert_equal 2, response.parsed_body.fetch("paused_calendar_links")
+
+    [ nil, "", "keep", "revoke_all" ].each do |choice|
+      assert_no_difference [ "FeatureSwitchChange.count", "SchoolAuditEvent.count" ] do
+        turn_calendars_on(choice: choice)
+      end
+      assert_response :conflict
+      assert_equal({ "error" => "2 private calendar links were paused. Choose whether to restore them or revoke them all.",
+        "code" => "paused_calendar_links_choice_required", "paused_calendar_links" => 2 }, response.parsed_body)
+      assert_equal false, @settings.reload.features.fetch("calendar_subscriptions")
+      assert_equal 2, CalendarSubscription.active.where(school_id: @school.id).count
+    end
+    feed(learner_link.fetch("url"))
+    assert_denial
+
+    # Saving other switches while calendars stay off needs no choice.
+    patch "/api/v1/feature_settings", params: { features: { recordings: false } }, headers: auth(user: @admin), as: :json
+    assert_response :ok
+    assert_equal 2, response.parsed_body.fetch("paused_calendar_links")
+  end
+
+  test "the paused link count and lookup only cover this school's active links" do
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    learner_link = issue
+    other_school_link
+    CalendarSubscription.create!(school: @school, user: @admin, token_digest: Digest::SHA256.hexdigest("y"), revoked_at: 1.day.ago)
+    @settings.update!(features: { "calendar_subscriptions" => false })
+
+    get "/api/v1/feature_settings", headers: auth(user: @admin)
+    assert_response :ok
+    assert_equal 1, response.parsed_body.fetch("paused_calendar_links")
+
+    context = SchoolContext.resolve(user: @admin, selector: @school.slug)
+    assert_equal [ CalendarSubscription.active.find_by!(school_id: @school.id).id ],
+      CalendarSubscription.active_for_school(context: context).pluck(:id)
+    assert_empty CalendarSubscription.active_for_school(context: nil)
+
+    turn_calendars_on(choice: nil)
+    assert_response :conflict
+    assert_equal 1, response.parsed_body.fetch("paused_calendar_links")
+    feed(learner_link.fetch("url"))
+    assert_denial
+  end
+
+  test "turning calendars back on and restoring paused links brings old links back" do
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    learner_link = issue
+    @settings.update!(features: { "calendar_subscriptions" => false })
+
+    assert_no_difference "SchoolAuditEvent.where(action: 'calendar_subscriptions.paused_links_revoked').count" do
+      turn_calendars_on(choice: "restore")
+    end
+    assert_response :ok
+    refute response.parsed_body.key?("paused_calendar_links")
+    feed(learner_link.fetch("url"))
+    assert_response :ok
+    assert_equal({ "available" => true, "active" => true }, status.except("generation"))
+  end
+
+  test "turning calendars back on and revoking paused links revokes only this school's links and audits the count" do
+    ENV["PLATFORM_OWNER_USER_ID"] = @admin.id.to_s
+    instructor = teaching_instructor
+    learner_link = issue
+    staff_link = issue(user: instructor, path: teaching_path)
+    other_link = other_school_link
+    earlier = CalendarSubscription.create!(school: @school, user: @admin, token_digest: Digest::SHA256.hexdigest("x"), revoked_at: 1.day.ago)
+    earlier_revoked_at = earlier.revoked_at
+    @settings.update!(features: { "calendar_subscriptions" => false })
+
+    assert_difference "FeatureSwitchChange.count" => 1, "SchoolAuditEvent.where(action: 'calendar_subscriptions.paused_links_revoked').count" => 1 do
+      turn_calendars_on(choice: "revoke")
+    end
+    assert_response :ok
+    assert_equal true, response.parsed_body.dig("features", "calendar_subscriptions")
+
+    [ learner_link, staff_link ].each do |link|
+      feed(link.fetch("url"))
+      assert_denial
+    end
+    feed(other_link.fetch("url"))
+    assert_response :ok
+    assert_equal 0, CalendarSubscription.active.where(school_id: @school.id).count
+    assert_equal 1, CalendarSubscription.active.where(school_id: @other.id).count
+    assert_in_delta earlier_revoked_at, earlier.reload.revoked_at, 0.001
+    revoked = CalendarSubscription.where(school_id: @school.id).where.not(id: earlier.id)
+    assert revoked.all? { |row| row.revoked_at.present? && row.updated_at == row.revoked_at }
+
+    event = SchoolAuditEvent.find_by!(action: "calendar_subscriptions.paused_links_revoked")
+    assert_equal [ @school.id, @admin.id, "platform_owner", "School", @school.id, { "count" => 2 } ],
+      [ event.school_id, event.actor_id, event.actor_kind, event.subject_type, event.subject_id, event.details ]
+    assert_equal({}, event.changeset)
+    refute_match(/token|https?:/i, event.attributes.to_json)
+
+    # People re-subscribe with a new link.
+    replacement = issue
+    feed(replacement.fetch("url"))
+    assert_response :ok
+  end
+
+  test "school admins cannot turn calendars back on even with a paused link choice" do
+    issue
+    @settings.update!(features: { "calendar_subscriptions" => false })
+    turn_calendars_on(choice: "revoke")
+    assert_response :forbidden
+    assert_equal 1, CalendarSubscription.active.where(school_id: @school.id).count
+  end
+
   private
 
   def apply_skip_dates!(cohort_id: nil, add: [], remove_ids: [], confirm_conflicts: true, confirm_shortening: true)
@@ -1616,6 +1822,19 @@ class CalendarSubscriptionsTest < ActionDispatch::IntegrationTest
   def mutate(method, generation:, path: MANAGEMENT, slug: @school.slug, user: @learner)
     public_send(method, path, params: { generation: generation }, headers: auth(slug: slug, user: user), as: :json)
     response.parsed_body
+  end
+
+  def other_school_link
+    other_learner = person("calendar-other-school-learner", :student)
+    membership(other_learner, @other)
+    cohort_deadline(@other, "Other school class", user: other_learner)
+    issue(slug: @other.slug, user: other_learner)
+  end
+
+  def turn_calendars_on(choice: nil, user: @admin)
+    params = { features: { calendar_subscriptions: true } }
+    params[:paused_calendar_links] = choice unless choice.nil?
+    patch "/api/v1/feature_settings", params: params, headers: auth(user: user), as: :json
   end
 
   def feed(url, headers: {})

@@ -48,6 +48,28 @@ function formatIsoDate(isoDate: string): string {
   }).format(date)
 }
 
+function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`
+}
+
+// One vocabulary for every count: a teaching day (a module's release day) and a weekly close. A preview
+// counts what moves from the published schedule; a published card counts what differs from the nominal plan.
+function movedCounts(cohort: LearningSkipDateCohortProjection) {
+  const slots = cohort.modules.flatMap((mod) => mod.slots)
+  return {
+    days: slots.filter((slot) => slot.changed).length,
+    closes: cohort.modules.flatMap((mod) => mod.submission_windows).filter((win) => win.changed).length,
+    open: slots.filter((slot) => slot.frozen).length,
+  }
+}
+
+// The result in the same terms the preview used, not the number of stored schedule rows.
+function appliedMessage(summary: LearningSkipDatesPreviewResponse['summary']): string {
+  const { changed_slots_count: days, changed_windows_count: closes, affected_cohorts_count: cohorts } = summary
+  if (days === 0 && closes === 0) return 'Skip dates saved. No teaching days or weekly closes moved.'
+  return `Skip dates applied. ${plural(days, 'teaching day')} and ${plural(closes, 'weekly close')} moved in ${plural(cohorts, 'cohort')}.`
+}
+
 function ineligibleLabel(reason: string | null): string {
   if (reason === 'self_paced') return 'Self-paced — personal dates preserved'
   if (reason === 'personal_release') return 'Personal pace — learner dates preserved'
@@ -64,6 +86,8 @@ function CohortProjectionCard({
   timeZone: string
   isPreview: boolean
 }) {
+  const moved = movedCounts(cohort)
+  const verb = isPreview ? (one: boolean) => (one ? 'moves' : 'move') : () => 'moved'
   return (
     <div className="rounded-2xl border border-line bg-surface-raised p-4 space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -83,15 +107,15 @@ function CohortProjectionCard({
             <Badge tone="neutral">{ineligibleLabel(cohort.ineligible_reason)}</Badge>
           ) : (
             <>
-              {cohort.changed_items_count > 0 && (
-                <Badge tone="info">
-                  {cohort.changed_items_count} {isPreview ? 'projected shift' : 'shifted item'}
-                  {cohort.changed_items_count === 1 ? '' : 's'}
-                </Badge>
+              {moved.days > 0 && (
+                <Badge tone="info">{plural(moved.days, 'teaching day')} {verb(moved.days === 1)}</Badge>
               )}
-              {cohort.frozen_items_count > 0 && (
+              {moved.closes > 0 && (
+                <Badge tone="info">{plural(moved.closes, 'weekly close')} {verb(moved.closes === 1)}</Badge>
+              )}
+              {moved.open > 0 && (
                 <Badge tone="neutral" icon={<Lock className="h-3 w-3" aria-hidden="true" />}>
-                  {cohort.frozen_items_count} frozen
+                  {plural(moved.open, 'teaching day')} already open
                 </Badge>
               )}
               {cohort.conflicts.length > 0 && (
@@ -140,7 +164,7 @@ function CohortProjectionCard({
 
               {mod.slots.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-ink-muted">Teaching slots</p>
+                  <p className="text-xs font-semibold text-ink-muted">Teaching days</p>
                   <div className="divide-y divide-line rounded-xl border border-line bg-surface-raised">
                     {mod.slots.map((slot) => {
                       const slotLessons = mod.lessons.filter((l) => l.release_day === slot.release_day)
@@ -229,6 +253,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
 
   const [preview, setPreview] = useState<LearningSkipDatesPreviewResponse | null>(null)
   const previewRequest = useRef(0)
+  const applyingRef = useRef(false)
   const [previewing, setPreviewing] = useState(false)
   const [applying, setApplying] = useState(false)
   const [staleNotice, setStaleNotice] = useState<string | null>(null)
@@ -340,7 +365,10 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
   }
 
   async function applyChanges() {
-    if (!preview) return
+    // One apply per reviewed preview, even if the button is pressed twice before it re-renders.
+    if (!preview || applyingRef.current) return
+    applyingRef.current = true
+    const applied = preview.summary
     const submittedAdds = stagedAdds
     const submittedRemovals = new Set(stagedRemoveIds)
     setApplying(true)
@@ -356,7 +384,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
       cutoff_date: preview.cutoff_date,
       confirm_conflicts: confirmConflicts,
       confirm_shortening: confirmShortening,
-    })
+    }).finally(() => { applyingRef.current = false })
 
     setApplying(false)
     if (result.data) {
@@ -371,9 +399,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
       setStagedAdds((current) => current.filter((item) => !submittedAdds.includes(item)))
       setStagedRemoveIds((current) => current.filter((id) => !submittedRemovals.has(id)))
       resetPreview()
-      setStatusMessage(
-        `Applied skip dates and published ${result.data.applied_adjustments_count} schedule update${result.data.applied_adjustments_count === 1 ? '' : 's'}.`,
-      )
+      setStatusMessage(appliedMessage(applied))
       return
     }
 
@@ -387,6 +413,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
   }
 
   const hasStagedChanges = stagedAdds.length > 0 || stagedRemoveIds.length > 0
+  const daysAlreadyOpen = preview?.cohorts.reduce((total, cohort) => total + movedCounts(cohort).open, 0) ?? 0
   const applyDisabled =
     !preview ||
     applying ||
@@ -411,7 +438,7 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
           <p className="text-sm text-ink-secondary">
             {cohortId
               ? 'Add cohort-specific closures on top of school holidays. Duplicate dates across scopes count once.'
-              : 'Add school holidays and preview how unreleased teaching slots and weekly closes shift across eligible cohorts.'}{' '}
+              : 'Add school holidays and preview how unreleased teaching days and weekly closes move across eligible cohorts.'}{' '}
             Open releases, fixed learner overrides, Self-paced plans, submissions, live events, and booked Meetings keep their existing dates.
           </p>
         </div>
@@ -599,11 +626,15 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <Badge tone="info">{preview.summary.affected_cohorts_count} affected cohort{preview.summary.affected_cohorts_count === 1 ? '' : 's'}</Badge>
-                  <Badge tone="neutral">{preview.summary.changed_slots_count} shifted slot{preview.summary.changed_slots_count === 1 ? '' : 's'}</Badge>
-                  <Badge tone="neutral">{preview.summary.changed_windows_count} shifted close{preview.summary.changed_windows_count === 1 ? '' : 's'}</Badge>
-                  {preview.summary.frozen_items_count > 0 && (
-                    <Badge tone="neutral">{preview.summary.frozen_items_count} frozen</Badge>
+                  <Badge tone="info">{plural(preview.summary.affected_cohorts_count, 'cohort')} affected</Badge>
+                  <Badge tone="neutral">
+                    {plural(preview.summary.changed_slots_count, 'teaching day')} {preview.summary.changed_slots_count === 1 ? 'moves' : 'move'}
+                  </Badge>
+                  <Badge tone="neutral">
+                    {plural(preview.summary.changed_windows_count, 'weekly close')} {preview.summary.changed_windows_count === 1 ? 'moves' : 'move'}
+                  </Badge>
+                  {daysAlreadyOpen > 0 && (
+                    <Badge tone="neutral">{plural(daysAlreadyOpen, 'teaching day')} already open</Badge>
                   )}
                 </div>
               </div>
@@ -682,7 +713,18 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
                 </div>
               )}
 
+              {/* Kept with the summary and confirmations, above the per-cohort detail, so a long slot list never hides it. */}
+              <div className="flex flex-wrap items-center gap-2.5 border-y border-line py-3">
+                <Button disabled={applyDisabled} onClick={() => void applyChanges()}>
+                  {applying ? 'Applying changes…' : 'Apply schedule changes'}
+                </Button>
+                <Button variant="secondary" disabled={applying} onClick={resetPreview}>
+                  Discard preview
+                </Button>
+              </div>
+
               <div className="space-y-3">
+                <h4 className="text-sm font-bold text-ink">Details by cohort</h4>
                 {preview.cohorts.map((cohort) => (
                   <CohortProjectionCard
                     key={cohort.cohort_id}
@@ -691,15 +733,6 @@ export function LearningSkipDatesManager({ cohortId }: { cohortId?: number }) {
                     isPreview
                   />
                 ))}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-3">
-                <Button disabled={applyDisabled} onClick={() => void applyChanges()}>
-                  {applying ? 'Applying changes…' : 'Apply schedule changes'}
-                </Button>
-                <Button variant="secondary" disabled={applying} onClick={resetPreview}>
-                  Discard preview
-                </Button>
               </div>
             </div>
           )}

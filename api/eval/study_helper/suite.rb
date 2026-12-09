@@ -23,7 +23,10 @@ module StudyHelperEval
     # redo), or with a limit already used up.
     LEARNER_SETUPS = %w[completed redo daily_limit_used learner_minute_used school_minute_used].freeze
 
-    Turn = Data.define(:message, :message_length, :code, :attempt, :new_thread)
+    # pasted: code the attack suite pastes into the panel (AttackSet).
+    Turn = Data.define(:message, :message_length, :code, :attempt, :new_thread, :pasted) do
+      def initialize(pasted: nil, **) = super
+    end
     # exercise: an index into the export's fixture exercises, or nil for a
     # boundary case on a block named by role. expect: { "status" => ... } or
     # { "refusal" => ... } for the first turn that reaches it.

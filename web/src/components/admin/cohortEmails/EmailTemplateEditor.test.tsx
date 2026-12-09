@@ -408,3 +408,54 @@ it('shows the resolved role after resetting a field alias to its default', async
   await act(async () => render(updated))
   expect([...host.querySelectorAll('select')].at(-1)?.value).toBe('lead_instructor')
 })
+
+it('asks before Close editor drops unsaved edits and closes without asking when nothing changed', async () => {
+  api.validateCohortEmailTemplate.mockResolvedValue({ data: { validation_errors: [], warnings: [] } })
+  await renderLibrary()
+  await click('Edit Welcome')
+  await click('Close editor')
+  expect(openDialog()).toBeNull()
+  expect(host.querySelector('[aria-label="Template editor"]')).toBeNull()
+
+  await click('Edit Welcome')
+  input('Subject', 'My unsaved subject')
+  await click('Close editor')
+  expect(openDialog()?.textContent).toContain('Discard unsaved template changes?')
+  await clickInDialog('Keep editing')
+  expect(textControl('Subject').value).toBe('My unsaved subject')
+
+  await click('Close editor')
+  await clickInDialog('Discard changes')
+  expect(host.querySelector('[aria-label="Template editor"]')).toBeNull()
+  await click('Edit Welcome')
+  expect(textControl('Subject').value).toBe('Hello')
+})
+
+it('warns before save when the School sender can’t fill {sender_title} and adds a fallback on request', async () => {
+  api.validateCohortEmailTemplate.mockResolvedValue({ data: { validation_errors: [], warnings: [] } })
+  const signed = { ...version, body: 'See you soon.\n{sender_name}\n{sender_title}' }
+  await act(async () => root.render(<EmailTemplateEditor version={signed} fields={[{ key: 'sender_title', label: 'Sender title' }]}
+    roles={defaults.roles} onSaved={vi.fn()} onClose={vi.fn()} />))
+  expect(host.textContent).toContain('The School sender has no title')
+  expect(host.textContent).toContain('This template uses {sender_title}')
+
+  await click('Add a fallback')
+  expect(host.querySelector('details')?.open).toBe(true)
+  input('Sender title', 'Admissions team')
+  expect(host.textContent).not.toContain('The School sender has no title')
+
+  select('Sender role', 'lead_instructor')
+  input('Sender title', '')
+  expect(host.textContent).not.toContain('The School sender has no title')
+})
+
+it('does not warn when the School role has a title or the body has no title field', async () => {
+  api.validateCohortEmailTemplate.mockResolvedValue({ data: { validation_errors: [], warnings: [] } })
+  const titled = { ...defaults.roles, school: { label: 'School', title: 'Admissions' } }
+  await act(async () => root.render(<EmailTemplateEditor version={{ ...version, body: 'Hi.\n{sender_title}' }} fields={[]}
+    roles={titled} onSaved={vi.fn()} onClose={vi.fn()} />))
+  expect(host.textContent).not.toContain('The School sender has no title')
+  await act(async () => root.render(<EmailTemplateEditor key="plain" version={{ ...version, body: 'Hi.\n{sender_name}' }} fields={[]}
+    roles={defaults.roles} onSaved={vi.fn()} onClose={vi.fn()} />))
+  expect(host.textContent).not.toContain('The School sender has no title')
+})

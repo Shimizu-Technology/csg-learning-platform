@@ -3575,6 +3575,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Turning calendar_subscriptions back on while private calendar links are paused, without paused_calendar_links set to restore or revoke. Nothing is saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PausedCalendarLinksChoiceRequiredError"
+                }
+              }
+            }
           }
         }
       }
@@ -13664,6 +13674,11 @@
             ],
             "pattern": "^[0-9a-f]{64}$",
             "description": "Opaque generation from the current status or write response."
+          },
+          "paused": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present only when the school has paused calendar subscriptions while this link is active. The link can be revoked but not issued or replaced, and its feed is closed until the school turns subscriptions back on."
           }
         }
       },
@@ -22517,9 +22532,36 @@
         ],
         "additionalProperties": false
       },
+      "PausedCalendarLinksChoiceRequiredError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "code",
+          "paused_calendar_links"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "const": "paused_calendar_links_choice_required"
+          },
+          "paused_calendar_links": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
       "FeatureSettingsData": {
         "type": "object",
         "properties": {
+          "paused_calendar_links": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "School settings only, while calendar_subscriptions is off: how many private calendar links are paused. Turning the switch back on then requires paused_calendar_links set to restore or revoke."
+          },
           "features": {
             "type": "object",
             "description": "Resolved boolean switches (including default-Off cohort opt-in switches github_app, github_webhooks, github_reconciliation, github_issue_delivery_v2, github_grade_suggestions, self_paced_peer_space, learner_nudges, and certificates).",
@@ -47687,7 +47729,10 @@
           "recipient",
           "template_key",
           "occurrence_key",
+          "email_name",
+          "source_kind",
           "variant_key",
+          "variant_label",
           "scheduled_at",
           "attempted_at",
           "settled_at",
@@ -47743,11 +47788,35 @@
           "occurrence_key": {
             "type": "string"
           },
+          "email_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The approved email's template name."
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "fixed_schedule",
+              "event_trigger",
+              "manual",
+              "announcement"
+            ],
+            "description": "How the email was occasioned. Manual sends were confirmed by school staff."
+          },
           "variant_key": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "variant_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A readable name for the variant's progress condition."
           },
           "scheduled_at": {
             "type": [
@@ -48052,6 +48121,25 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "signer_role": {
+                      "type": "object",
+                      "description": "The sender role the version signs with.",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label"
+                      ]
                     }
                   },
                   "required": [
@@ -48203,6 +48291,25 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "signer_role": {
+                      "type": "object",
+                      "description": "The sender role the version signs with.",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label"
+                      ]
                     }
                   },
                   "required": [
@@ -48579,6 +48686,10 @@
           "recipients": {
             "type": "integer",
             "description": "Individually addressed deliveries planned so far."
+          },
+          "skipped_recipients": {
+            "type": "integer",
+            "description": "Addressed deliveries that were skipped rather than sent (for example, not eligible)."
           }
         },
         "required": [
@@ -48587,7 +48698,8 @@
           "name",
           "state",
           "confirmed_at",
-          "recipients"
+          "recipients",
+          "skipped_recipients"
         ]
       },
       "CohortEmailManualSendRequest": {

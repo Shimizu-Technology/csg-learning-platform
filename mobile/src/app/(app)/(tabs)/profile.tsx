@@ -312,7 +312,7 @@ export default function ProfileScreen() {
   };
   const requestDeletion = () => Alert.alert(
     'Request account deletion?',
-    `This sends a request to the ${brand.schoolShortName} team. Your account and class records will not be deleted immediately.`,
+    `This sends a request to the ${brand.schoolShortName} team. Your account and class records will not be deleted immediately.\n\nWhile we review your request, school cohort emails to you stop and your private calendar links are turned off.`,
     [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Send request', style: 'destructive', onPress: async () => {

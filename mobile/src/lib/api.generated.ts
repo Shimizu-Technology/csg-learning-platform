@@ -3364,6 +3364,15 @@ export interface paths {
                         "application/json": components["schemas"]["FeatureSettingsData"];
                     };
                 };
+                /** @description Turning calendar_subscriptions back on while private calendar links are paused, without paused_calendar_links set to restore or revoke. Nothing is saved. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PausedCalendarLinksChoiceRequiredError"];
+                    };
+                };
             };
         };
         trace?: never;
@@ -13112,6 +13121,11 @@ export interface components {
             active: boolean;
             /** @description Opaque generation from the current status or write response. */
             generation: string | null;
+            /**
+             * @description Present only when the school has paused calendar subscriptions while this link is active. The link can be revoked but not issued or replaced, and its feed is closed until the school turns subscriptions back on.
+             * @constant
+             */
+            paused?: true;
         };
         CalendarSubscriptionLink: {
             /** @constant */
@@ -15071,7 +15085,15 @@ export interface components {
                 last_seen_at: string;
             };
         };
+        PausedCalendarLinksChoiceRequiredError: {
+            error: string;
+            /** @constant */
+            code: "paused_calendar_links_choice_required";
+            paused_calendar_links: number;
+        };
         FeatureSettingsData: {
+            /** @description School settings only, while calendar_subscriptions is off: how many private calendar links are paused. Turning the switch back on then requires paused_calendar_links set to restore or revoke. */
+            paused_calendar_links?: number;
             /** @description Resolved boolean switches (including default-Off cohort opt-in switches github_app, github_webhooks, github_reconciliation, github_issue_delivery_v2, github_grade_suggestions, self_paced_peer_space, learner_nudges, and certificates). */
             features: {
                 [key: string]: boolean;
@@ -20792,7 +20814,16 @@ export interface components {
             } | null;
             template_key: string;
             occurrence_key: string;
+            /** @description The approved email's template name. */
+            email_name: string | null;
+            /**
+             * @description How the email was occasioned. Manual sends were confirmed by school staff.
+             * @enum {string}
+             */
+            source_kind: "fixed_schedule" | "event_trigger" | "manual" | "announcement";
             variant_key: string | null;
+            /** @description A readable name for the variant's progress condition. */
+            variant_label: string | null;
             /** Format: date-time */
             scheduled_at: string | null;
             /** Format: date-time */
@@ -20873,6 +20904,11 @@ export interface components {
                     };
                     recipient_local?: boolean;
                     variant_keys?: string[];
+                    /** @description The sender role the version signs with. */
+                    signer_role?: {
+                        key: string;
+                        label: string | null;
+                    };
                 } | null;
                 newer_template: {
                     id: number;
@@ -20911,6 +20947,11 @@ export interface components {
                     };
                     recipient_local?: boolean;
                     variant_keys?: string[];
+                    /** @description The sender role the version signs with. */
+                    signer_role?: {
+                        key: string;
+                        label: string | null;
+                    };
                 } | null;
                 trigger: {
                     /** @enum {string} */
@@ -21005,6 +21046,8 @@ export interface components {
             confirmed_at: string;
             /** @description Individually addressed deliveries planned so far. */
             recipients: number;
+            /** @description Addressed deliveries that were skipped rather than sent (for example, not eligible). */
+            skipped_recipients: number;
         };
         CohortEmailManualSendRequest: {
             entry_key: string;

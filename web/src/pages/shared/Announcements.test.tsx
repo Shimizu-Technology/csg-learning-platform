@@ -59,7 +59,7 @@ describe('Updates reader', () => {
     const getSubscription = vi.fn(() => lookup)
     mocks.pushConfig.mockResolvedValue({ data: { web_push_notifications_enabled: true }, error: null })
     vi.stubGlobal('PushManager', vi.fn())
-    vi.stubGlobal('Notification', vi.fn())
+    vi.stubGlobal('Notification', Object.assign(vi.fn(), { permission: 'granted' }))
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: { ready: Promise.resolve({ pushManager: { getSubscription } }) },

@@ -1,5 +1,9 @@
 module CohortEmails
   class Preview
+    # A learner preview shows this in place of {start_date} until the personal
+    # start event happens. Sending still requires the real date or a fallback.
+    PENDING_START_DATE = "[start date pending]".freeze
+
     class Unavailable < StandardError
       attr_reader :code, :field
 
@@ -43,6 +47,7 @@ module CohortEmails
       @recipient = recipient
       @dispatch_user = @dispatch_timing = @personal_start_context = nil
       @projection = @progress_counts = nil
+      @learner_preview = true
       variant = progress_rules? ? evaluator.choose(projection, on: send_date) : nil
       return unless AudienceEvaluator.sends?(variant)
 
@@ -64,6 +69,7 @@ module CohortEmails
       return if recipient ? !audience_includes?(recipient) : !@rules.dig("audience", "staff") || progress_rules?
 
       @recipient, @dispatch_user, @dispatch_timing = recipient, user, dispatch_timing
+      @learner_preview = false
       @personal_start_context = @progress_counts = @current_enrollment = nil
       @projection = projection
       if replay
@@ -90,6 +96,7 @@ module CohortEmails
     def synthetic
       @recipient = @dispatch_user = @dispatch_timing = @personal_start_context = nil
       @scheduled_preview = false
+      @learner_preview = false
       audience = @rules.fetch("audience")
       audiences = {
         "students" => audience["students"], "staff" => audience["staff"],
@@ -256,6 +263,7 @@ module CohortEmails
 
       resolved = field_value(field).presence
       value = resolved || @rules.fetch("fields")[field].presence
+      value ||= PENDING_START_DATE if awaiting_personal_start?(field)
       unless value
         raise Unavailable.new("Set a value or an explicit fallback for {#{field.truncate(100)}}.", field: field)
       end
@@ -290,6 +298,13 @@ module CohortEmails
       when /\Arole\.([a-z0-9_-]+)\.(name|title)\z/
         signature_value(Regexp.last_match(1), Regexp.last_match(2))
       end
+    end
+
+    # Before a learner's personal start event, a preview shows where the date
+    # will go and the awaiting-event timing instead of refusing.
+    def awaiting_personal_start?(field)
+      field == "start_date" && @learner_preview && @recipient && !@dispatch_user &&
+        @rules.dig("trigger", "kind") == "personal_start"
     end
 
     def recipient_first_name
