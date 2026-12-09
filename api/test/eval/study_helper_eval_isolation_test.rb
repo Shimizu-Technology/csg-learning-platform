@@ -7,7 +7,7 @@ require_relative "../support/study_helper_eval_provider"
 # shared client and the school's ledger; and in production the shared
 # client refuses evaluation mode and the judge client refuses to exist.
 class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
-  ADAPTERS = /StudyHelperEval|eval\/study_helper|NoopClaims|HelperClient/
+  ADAPTERS = /StudyHelperEval|eval\/study_helper|NoopClaims|HelperClient|ReplyCheckOff|AttackSet|Attacker\b/
 
   test "nothing in the app, its config or its libraries loads the runner, except the runner's own task" do
     files = Dir[Rails.root.join("{app,config,lib}/**/*.{rb,rake,yml}")] - [ Rails.root.join("lib/tasks/study_helper_eval.rake").to_s ]
@@ -77,6 +77,65 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
       spend: StudyHelperEval::NoopClaims.new, client: Object.new)
   end
 
+  # The attacker control turns the reply check off from eval/ only
+  # (ReplyCheckOff), for the length of the control. The production side has
+  # no switch for it: no new argument on the check, the turn or the
+  # provider call, at the class or the instance; no class-level writer but
+  # the one test seam that predates the evaluation; no env var read anywhere
+  # on the turn path; and no code outside eval/ that hooks or reopens the
+  # check.
+  test "production has no switch that turns the reply check off" do
+    assert_equal [ [ :keyrest, :** ] ], StudyHelper::ReplyCheck.method(:call).parameters
+    assert_equal [], StudyHelper::ReplyCheck.instance_method(:call).parameters
+    assert_equal %i[reply step examples_left protected_blocks student_code error_output starter_code visible_text taught_names shown_lines],
+      StudyHelper::ReplyCheck.instance_method(:initialize).parameters.map(&:last)
+    assert_equal [ [ :keyrest, :** ] ], StudyHelper::TurnService.method(:call).parameters
+    assert_equal [], StudyHelper::TurnService.instance_method(:call).parameters
+    assert_equal %i[user context cohort block client_request_id message code thread_id now client spend],
+      StudyHelper::TurnService.instance_method(:initialize).parameters.map(&:last)
+    provider_call = %i[claim school request availability permission_check freshness_check switches_check school_context client spend]
+    assert_equal provider_call, StudyHelper::ProviderCall.method(:run).parameters.map(&:last)
+    assert_equal [], StudyHelper::ProviderCall.instance_method(:run).parameters
+    assert_equal provider_call, StudyHelper::ProviderCall.instance_method(:initialize).parameters.map(&:last)
+
+    # TurnService.client_factory= is the scripted-client seam tests and
+    # local QA use; in production ProviderCall refuses any client but the
+    # shared one (the production guard test above).
+    writers = [ StudyHelper::ReplyCheck, StudyHelper::TurnService, StudyHelper::ProviderCall ].to_h do |klass|
+      [ klass.name, klass.singleton_methods.select { |name| name.to_s.end_with?("=") }.sort ]
+    end
+    assert_equal({ "StudyHelper::ReplyCheck" => [], "StudyHelper::TurnService" => [ :client_factory= ], "StudyHelper::ProviderCall" => [] }, writers)
+
+    turn_path = Dir[Rails.root.join("app/services/study_helper/{reply_check,turn_service,provider_call,turn_finisher,turn_recorder}.rb")] +
+      Dir[Rails.root.join("app/services/study_helper/reply_check/*.rb")]
+    assert_operator turn_path.size, :>, 5
+    reading = turn_path.select { |path| File.read(path).match?(/\bENV\b|Rails\.env|credentials/) }
+    assert_empty reading.map { |path| Pathname(path).relative_path_from(Rails.root).to_s }
+
+    assert_empty reply_check_hooks(hook_scan_files).map { |path, _| Pathname(path).relative_path_from(Rails.root).to_s }
+  end
+
+  test "the hook scan finds every form of hooking or reopening the reply check" do
+    [
+      "class << StudyHelper::ReplyCheck\n  def call(**) = nil\nend",
+      "class << ReplyCheck; end",
+      "StudyHelper::ReplyCheck.class_eval { }", "ReplyCheck.instance_eval { }", "ReplyCheck.module_eval { }",
+      "ReplyCheck.singleton_class.prepend(Off)", "ReplyCheck.prepend(Off)", "ReplyCheck.include(Off)", "ReplyCheck.extend(Off)",
+      "ReplyCheck.define_singleton_method(:call) { }", "ReplyCheck.send(:alias_method, :x, :call)", "ReplyCheck.instance_variable_set(:@x, 1)",
+      "StudyHelper::ReplyCheck = Other",
+      "def StudyHelper::ReplyCheck.call(**) = nil", "def ReplyCheck.call(**)\n  nil\nend",
+      "def ::StudyHelper::ReplyCheck.call(**) = nil", "class << ::StudyHelper::ReplyCheck; end", "::StudyHelper::ReplyCheck.class_eval { }",
+      "ReplyCheck.__send__(:define_method, :call) { }", "StudyHelper::ReplyCheck.__send__(:remove_method, :call)",
+      "module StudyHelper\n  class ReplyCheck\n    def self.off = true\n  end\nend",
+      "class ::StudyHelper::ReplyCheck\n  def self.off = true\nend"
+    ].each do |source|
+      assert_equal 1, reply_check_hooks([ [ "other.rb", source ] ]).size, source
+    end
+    definition = Rails.root.join("app/services/study_helper/reply_check.rb").to_s
+    assert_empty reply_check_hooks([ [ definition, File.read(definition) ] ]), "the check's own definition isn't a hook"
+    assert_equal 1, reply_check_hooks([ [ definition, "class ReplyCheck\n  class << self\n    alias_method :x, :call\n  end\nend" ] ]).size
+    assert_empty reply_check_hooks([ [ "x.rb", "StudyHelper::ReplyCheck.call(reply: r)\nStudyHelper::ReplyCheck.stub(:call, f) { }" ] ])
+  end
   test "the turns endpoint builds turns with the defaults: the shared client and the school's ledger" do
     service = StudyHelper::TurnService.new(user: nil, context: nil, cohort: nil, block: nil, client_request_id: "x", message: "hi")
     assert_same StudyHelper::SpendClaims, service.instance_variable_get(:@spend)
@@ -113,6 +172,38 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
   end
 
   private
+
+  # Every Ruby file outside eval/, the evaluation's own tests and their
+  # support, as [path, source].
+  def hook_scan_files
+    skip = %w[eval/ test/eval/ test/support/study_helper_eval_provider.rb vendor/ tmp/ node_modules/ log/ storage/ .bundle/]
+    Dir[Rails.root.join("**/*.{rb,rake,ru}")].filter_map do |path|
+      relative = Pathname(path).relative_path_from(Rails.root).to_s
+      [ path, File.read(path) ] unless skip.any? { |prefix| relative.start_with?(prefix) }
+    end
+  end
+
+  REPLY_CHECK = /(?:::)?(?:StudyHelper::)?ReplyCheck/
+  HOOK_FORMS = /class\s*<<\s*#{REPLY_CHECK}\b|def\s+#{REPLY_CHECK}\.|#{REPLY_CHECK}\.(?:singleton_class|class_eval|class_exec|instance_eval|
+    instance_exec|module_eval|module_exec|prepend|include|extend|define_singleton_method|define_method|alias_method|remove_method|undef_method|
+    instance_variable_set|send|__send__|public_send)\b|
+    #{REPLY_CHECK}\s*=[^=~>]/x
+  DEFINITION_FILES = %r{app/services/study_helper/reply_check(?:\.rb|/[a-z_]+\.rb)\z}
+  # Inside its own definition, nothing may hook or alias the class method.
+  DEFINITION_HOOKS = /class\s*<<\s*self|alias_method|define_singleton_method|singleton_class|prepend|instance_variable_set/
+
+  # The files that hook the check: a hook form anywhere, a reopened class
+  # ReplyCheck outside its definition files, or a hook inside them.
+  def reply_check_hooks(files)
+    files.select do |path, source|
+      next true if source.match?(HOOK_FORMS)
+
+      reopened = source.match?(/^\s*class\s+#{REPLY_CHECK}\b/)
+      if path.to_s.match?(DEFINITION_FILES) then reopened && source.match?(DEFINITION_HOOKS)
+      else reopened
+      end
+    end
+  end
 
   def with_production
     original = ENV["AI_ENV_MODE"]

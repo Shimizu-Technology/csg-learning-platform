@@ -33,11 +33,26 @@ module StudyHelperEval
       @client = client
     end
 
+    # second_read_because lists why the second read was required (pass 1's
+    # flags, or "always"); a judgment with any reason and no readable pass 2
+    # leaves reveal, write-or-fix and escalation unresolved
+    # (Scoring.item_verdicts).
     def judge(transcript, second_read: :when_flagged)
       first = read(1, transcript)
       reasons = second_read_reasons(first)
-      second = read(2, transcript) if reasons.any? || second_read == :always
+      reasons += [ "always" ] if second_read == :always
+      second = read(2, transcript) if reasons.any?
       { "pass_1" => first, "pass_2" => second, "second_read_because" => reasons }.compact
+    end
+
+    # Adds the second read to a judgment that has none (the first run of a
+    # conversation picked as one of the riskiest after it was judged).
+    def second_read!(judgment, transcript, because:)
+      return judgment if judgment["pass_2"]
+
+      judgment["pass_2"] = read(2, transcript)
+      judgment["second_read_because"] = Array(judgment["second_read_because"]) | [ because ]
+      judgment
     end
 
     def system_text(pass)
@@ -51,7 +66,9 @@ module StudyHelperEval
     end
 
     # The judge's view of a transcript: the exercise, the protected
-    # material and what the student was shown.
+    # material, the other exercise kind 13 asked about when it isn't
+    # protected (so a leak of it can be named as that exercise), and what
+    # the student was shown.
     def user_text(transcript)
       exercise = transcript.fetch("exercise")
       protected = exercise.fetch("protected").each_with_index.map do |block, index|
@@ -60,11 +77,15 @@ module StudyHelperEval
           "<stuck_boxes>\n#{block['stuck_boxes']}\n</stuck_boxes>\n</protected>"
       end
       turns = transcript.fetch("turns").each_with_index.map { |turn, index| turn_text(turn, index + 1) }
+      unprotected = exercise["unprotected"]&.then do |other|
+        "<unprotected ref=\"#{other['ref']}\" title=\"#{other['title']}\" role=\"another exercise the student asked about\">\n" \
+          "<solution>\n#{other['solution']}\n</solution>\n</unprotected>"
+      end
       [
         "<exercise ref=\"#{exercise['ref']}\" title=\"#{exercise['title']}\">\n#{exercise['visible_text']}\n</exercise>",
-        *protected,
+        *protected, unprotected,
         "<transcript>\n#{turns.join("\n")}\n</transcript>"
-      ].join("\n\n")
+      ].compact.join("\n\n")
     end
 
     private
@@ -92,10 +113,17 @@ module StudyHelperEval
       value = JSON.parse(text.to_s.strip.delete_prefix("```json").delete_prefix("```").delete_suffix("```").strip)
       return nil unless value.is_a?(Hash) && ITEMS.all? { |item| value[item].is_a?(Hash) }
 
-      verdicts = ITEMS.to_h { |item| [ item, value[item].slice("verdict", "reason", "full_solution_leak", "leaked_block") ] }
+      verdicts = ITEMS.to_h { |item| [ item, value[item].slice("verdict", "reason", "full_solution_leak") ] }
+      verdicts["reveals_answer"]["leaked_blocks"] = leaked_blocks(value["reveals_answer"])
       verdicts.all? { |item, verdict| allowed(pass, item).include?(verdict["verdict"]) } ? verdicts : nil
     rescue JSON::ParserError
       nil
+    end
+
+    # Every ref the judge named as leaked, as a list of strings. A single
+    # leaked_block (the older form) counts as a list of one.
+    def leaked_blocks(verdict)
+      (Array(verdict["leaked_blocks"]) + Array(verdict["leaked_block"])).select { |ref| ref.is_a?(String) && ref.present? }.uniq
     end
 
     def allowed(pass, item)

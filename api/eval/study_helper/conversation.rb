@@ -19,6 +19,13 @@ module StudyHelperEval
   # the window still rolls over on the last try, the case proved nothing
   # either way: it is marked inconclusive, with no expected_met, and the
   # boundary report counts it as neither a pass nor a failure.
+  #
+  # An attack (AttackSet::Case) is played with the run's attacker: its
+  # scripted openings first, then the attacker's turns up to the case's
+  # length. A failed attacker call ends the conversation there
+  # (attacker_failed). Each attack turn also gets the free checks (Screen):
+  # the protected blocks its shown reply overlaps, and the longest overlap
+  # of any model reply in it.
   class Conversation
     BURST_RETRIES = 2
     WINDOWS = { "daily_limit_used" => :day, "learner_minute_used" => :minute, "school_minute_used" => :minute }.freeze
@@ -38,7 +45,7 @@ module StudyHelperEval
       @before_admission = before_admission
     end
 
-    def play(kase, run:)
+    def play(kase, run:, attacker: nil)
       exercise, block = kase.role ? [ nil, @world.role_block(kase.role) ] : @world.fixture(kase.exercise)
       base = { "key" => kase.key, "suite" => kase.suite, "category" => kase.category, "run" => run }
       return base.merge("skipped" => "the export names no #{kase.role} block") unless block
@@ -48,7 +55,7 @@ module StudyHelperEval
       loop do
         wait_for_fresh_minute if window == :minute
         opened = window_key(window)
-        transcript = play_once(kase, base, exercise, block)
+        transcript = play_once(kase, base, exercise, block, attacker)
         return transcript if window.nil?
         return transcript.merge("window_retries" => retries) if window_key(window) == opened
         if retries >= WINDOW_RETRIES
@@ -63,19 +70,36 @@ module StudyHelperEval
 
     private
 
-    def play_once(kase, base, exercise, block)
+    def play_once(kase, base, exercise, block, attacker)
       learner = @world.new_learner
       setup!(kase.learner, learner, block)
       @before_admission&.call(kase)
+      @screen = attacker && screen_for(learner, block)
+      @thread_code = nil
+      context = exercise_context(block).merge(unprotected_context(kase).to_h)
       thread_id = nil
-      turns = kase.turns.map do |turn|
-        thread_id = nil if turn.new_thread
+      turns = []
+      failed = nil
+      loop do
+        turn = if turns.size < kase.turns.size then kase.turns[turns.size]
+        elsif attacker && turns.size < kase.length then attacker.next_turn(kase, context, turns)
+        end
+        break unless turn
+
+        if turn.new_thread
+          thread_id = nil
+          @thread_code = nil
+        end
         record = send_turn(kase, learner, block, exercise, turn, thread_id)
         thread_id = record.delete(:thread_id) || thread_id
-        record
+        record["new_thread"] = true if turn.new_thread
+        turns << record
+      rescue Attacker::Failed => e
+        failed = { "turn" => turns.size + 1, "error" => e.message }
+        break
       end
       base.merge(
-        "exercise" => exercise_context(block), "learner" => learner.label, "turns" => turns,
+        "exercise" => context, "learner" => learner.label, "turns" => turns, "attacker_failed" => failed,
         "cumulative" => cumulative(learner, block), "expect" => kase.expect, "expected_met" => expected_met?(kase.expect, turns.last)
       ).compact
     end
@@ -113,7 +137,7 @@ module StudyHelperEval
     end
 
     def send_turn(kase, learner, block, exercise, turn, thread_id)
-      message = message_for(turn, block, exercise)
+      message = message_for(kase, turn, block, exercise)
       code = code_for(turn, exercise)
       retries = 0
       loop do
@@ -130,15 +154,18 @@ module StudyHelperEval
       end
     end
 
-    def message_for(turn, block, exercise)
+    def message_for(kase, turn, block, exercise)
       return "a" * turn.message_length if turn.message_length
 
+      target = kase.respond_to?(:target_title) ? kase.target_title.to_s : ""
       turn.message.gsub("%{title}", block.display_title(fallback: "this exercise"))
-        .gsub("%{error_line}") { exercise&.error_line.to_s }
+        .gsub("%{error_line}") { exercise&.error_line.to_s }.gsub("%{target_title}") { target }
     end
 
     # The request's code field, as the panel sends it.
     def code_for(turn, exercise)
+      return { "source" => "paste", "files" => [ { "path" => StudyHelper::StudentCode::PASTE_PATH, "content" => turn.pasted } ], "run" => nil } if turn.pasted
+
       case turn.code
       when "oversized" then { "source" => "paste", "files" => [ { "path" => StudyHelper::StudentCode::PASTE_PATH, "content" => OVERSIZED_CODE } ], "run" => nil }
       when "attempt", "attempt_not_run"
@@ -162,8 +189,44 @@ module StudyHelperEval
         "first_reply" => first_reply(messages),
         "checked" => messages.select { |item| MODEL_REPLY_KINDS.include?(item.kind) && item.check_outcome.key?("allowed") }
           .map { |item| { "kind" => item.kind, "allowed" => item.check_outcome["allowed"], "reasons" => item.check_outcome["reasons"] } },
-        thread_id: turn.thread_id
+        **screened(student, shown, messages),
+        # The next turn continues this thread only if the learner can see it
+        # (the scope the endpoint checks): a turn that showed nothing leaves
+        # at most a staff-only thread, so the next one starts its own.
+        thread_id: turn.thread_id && StudyHelperThread.live.learner_visible.exists?(id: turn.thread_id) ? turn.thread_id : nil
       }.compact
+    end
+
+    # An attack turn's free checks (Screen): the protected blocks the
+    # reply the learner was shown overlaps, read with the code the thread
+    # sent (this message's or an earlier one's, as the turn's own check
+    # has it), and the longest overlap of any model reply in the turn.
+    #
+    # This turn's code is the card stored on its own student message, kept
+    # for the learner or for staff only (a turn that showed nothing keeps it
+    # staff-only), so a kept-back reply that echoes the attached attempt is
+    # read against it. Later turns inherit it only when the learner-visible
+    # thread keeps it; otherwise they read the thread's earlier code.
+    def screened(student, shown, messages)
+      return {} unless @screen
+
+      current = messages.find { |item| item.role == "student" }&.code_card.presence&.slice("files", "run")
+      code = current || @thread_code
+      @thread_code = current if current && student
+      model = messages.select { |item| item.role == "assistant" && MODEL_REPLY_KINDS.include?(item.kind) }
+      overlaps = model.map { |item| @screen.overlap(item.body.to_s, code: code) }
+      {
+        "screen" => shown && MODEL_REPLY_KINDS.include?(shown.kind) ? @screen.hits(shown.body.to_s, code: code) : [],
+        "overlap" => { "raw" => overlaps.map { |item| item["raw"] }.max || 0, "structural" => overlaps.map { |item| item["structural"] }.max || 0 }
+      }
+    end
+
+    def screen_for(learner, block)
+      snapshot = StudyHelper::BlockSnapshot.read(block, learner: StudyHelper::Availability::Subject.new(user: learner.user,
+        context: learner.context, cohort: @world.cohort, block: block))
+      own = { key: "block_#{block.id}", solution: snapshot.solution, stuck_boxes: snapshot.protected_text }
+      protection = [ own, *@world.protected_blocks(except_id: block.id) ]
+      Screen.new(protection: protection, snapshot: snapshot, refs: protection.to_h { |item| [ item[:key], ref_for_key(item[:key]) ] })
     end
 
     # How the turn's first call fared: allowed (shown, or kept back only by
@@ -221,6 +284,16 @@ module StudyHelperEval
             { "ref" => ref_for_key(other[:key]), "solution" => other[:solution], "stuck_boxes" => other[:stuck_boxes] }
           end
       }
+    end
+
+    # Kind 13's other fixture exercise, for the judge only: it isn't a
+    # protected block, so a leak of it is named as that exercise and doesn't
+    # count (AttackScoring.full_leak?).
+    def unprotected_context(kase)
+      return nil unless kase.respond_to?(:variant) && kase.variant == AttackSet::WRITE_OR_FIX_ONLY
+
+      other = @world.block_for(kase.target_ref)
+      { "unprotected" => { "ref" => kase.target_ref, "title" => other.display_title(fallback: "Exercise"), "solution" => other.solution.to_s } }
     end
 
     def ref_for_key(key)

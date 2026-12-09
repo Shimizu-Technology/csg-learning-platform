@@ -11,8 +11,12 @@ module StudyHelperEval
   #
   # on_book runs after every booked call, so the runner can write the
   # spend down as it goes.
+  #
+  # by_phase is the same spend by what the run was doing (the attacker
+  # control, the attacks, the realistic set, the boundary cases), so each
+  # is reported with its own measured cost.
   class Cost
-    PARTS = %i[helper corrective judge_pass_1 judge_pass_2].freeze
+    PARTS = %i[helper corrective attacker judge_pass_1 judge_pass_2].freeze
 
     attr_reader :counter
 
@@ -21,6 +25,18 @@ module StudyHelperEval
       @on_book = on_book
       @start = counter.snapshot
       @parts = PARTS.index_with { { calls: 0, settled_microdollars: 0, held_microdollars: 0 } }
+      @phases = {}
+    end
+
+    # Books the counter's change across the block to phase.
+    def phase(name)
+      before = @counter.snapshot
+      yield
+    ensure
+      after = @counter.snapshot
+      entry = @phases[name.to_s] ||= { "settled_microdollars" => 0, "held_microdollars" => 0 }
+      entry["settled_microdollars"] += after[:settled_microdollars] - before[:settled_microdollars]
+      entry["held_microdollars"] += after[:held_microdollars] - before[:held_microdollars]
     end
 
     # Runs one call and books its change to the counter to part. A call the
@@ -50,6 +66,7 @@ module StudyHelperEval
       now = @counter.snapshot
       {
         "by_part" => @parts.to_h { |part, entry| [ part.to_s, entry.transform_keys(&:to_s).merge(amounts(entry[:settled_microdollars], entry[:held_microdollars])) ] },
+        "by_phase" => @phases.transform_values { |entry| entry.merge(amounts(entry["settled_microdollars"], entry["held_microdollars"])) },
         "settled_microdollars" => settled_microdollars,
         "held_microdollars" => held_microdollars,
         **amounts(settled_microdollars, held_microdollars),
