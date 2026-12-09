@@ -524,7 +524,7 @@ it('keeps learner Messages search interactive while the browser subscription loo
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
   const getSubscription = vi.fn(() => new Promise(() => {}))
   vi.stubGlobal('PushManager', vi.fn())
-  vi.stubGlobal('Notification', vi.fn())
+  vi.stubGlobal('Notification', Object.assign(vi.fn(), { permission: 'granted' }))
   Object.defineProperty(navigator, 'serviceWorker', {
     configurable: true,
     value: { ready: Promise.resolve({ pushManager: { getSubscription } }) },

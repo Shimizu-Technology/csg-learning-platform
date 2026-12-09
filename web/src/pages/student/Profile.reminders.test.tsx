@@ -156,9 +156,11 @@ it('shows the active automatic zone separately from the detected device zone', a
   expect(container.textContent).toContain('Detected device zone · Guam time')
 })
 
-function mockBrowserSubscription(getSubscription: () => Promise<unknown>) {
+const alertsStatus = () => container.querySelector('button[aria-label="Browser alerts"]')?.closest('.border-t')?.querySelector('p[role="status"]')
+
+function mockBrowserSubscription(getSubscription: () => Promise<unknown>, permission: NotificationPermission = 'granted') {
   vi.stubGlobal('PushManager', vi.fn())
-  vi.stubGlobal('Notification', vi.fn())
+  vi.stubGlobal('Notification', Object.assign(vi.fn(), { permission }))
   Object.defineProperty(navigator, 'serviceWorker', {
     configurable: true,
     value: { ready: Promise.resolve({ pushManager: { getSubscription } }) },
@@ -191,10 +193,16 @@ it.each(['pending', 'resolved', 'late'])('keeps Profile usable with a %s browser
       return
     }
 
+    const statusLine = alertsStatus()
+    expect(statusLine?.textContent).toBe('')
+    expect(statusLine?.className).toContain('min-h-6')
     await act(async () => reminderSwitch()!.click())
     expect(reminderSwitch()?.getAttribute('aria-checked')).toBe('false')
     await act(async () => vi.advanceTimersByTimeAsync(3000))
     expect(container.textContent).toContain('Browser alert status couldn’t be checked.')
+    // The late status fills the line that was already there instead of adding one.
+    expect(alertsStatus()).toBe(statusLine)
+    expect(statusLine?.textContent).toBe('Browser alert status couldn’t be checked.')
     if (status === 'late') {
       await act(async () => resolveLookup({}))
       expect(alerts?.getAttribute('aria-checked')).toBe('false')
@@ -203,6 +211,27 @@ it.each(['pending', 'resolved', 'late'])('keeps Profile usable with a %s browser
     await act(async () => reminderSwitch()!.click())
     expect(reminderSwitch()?.getAttribute('aria-checked')).toBe('true')
     expect(getSubscription).toHaveBeenCalledTimes(1)
+  } finally {
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it.each<NotificationPermission>(['default', 'denied'])('skips the browser subscription lookup when notification permission is %s', async (permission) => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  const getSubscription = vi.fn(() => new Promise(() => {}))
+  mockBrowserSubscription(getSubscription, permission)
+  try {
+    vi.mocked(api.getNudgePreference).mockResolvedValue({ data: { learner_nudges_enabled: true }, error: null })
+    vi.mocked(api.updateNudgePreference).mockReset().mockResolvedValue({ data: { learner_nudges_enabled: false }, error: null })
+    await mount([{ ...enrollment, learner_nudges_enabled: true }])
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    expect(getSubscription).not.toHaveBeenCalled()
+    expect(container.querySelector('button[aria-label="Browser alerts"]')?.getAttribute('aria-checked')).toBe('false')
+    expect(alertsStatus()?.textContent).toBe('')
+    await act(async () => reminderSwitch()!.click())
+    expect(reminderSwitch()?.getAttribute('aria-checked')).toBe('false')
   } finally {
     Reflect.deleteProperty(navigator, 'serviceWorker')
     vi.unstubAllGlobals()

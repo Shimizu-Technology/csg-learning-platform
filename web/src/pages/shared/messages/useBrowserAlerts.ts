@@ -22,6 +22,11 @@ export function useBrowserAlerts(options: { config?: PushConfigResponse | null }
 
   useEffect(() => {
     if ((provided && !providedConfig) || !pushSupported()) return
+    // Without permission this device can't show alerts, so they're off and
+    // there's nothing to look up. Skipping the lookup also keeps the page clear
+    // of a push service that never answers: a stalled one can block the whole
+    // page, which no timeout here can interrupt.
+    if (Notification.permission !== 'granted') return
     const cancel = afterPushCheckPaint(async (signal) => {
       const lookup = lookupBrowserSubscription(signal).catch(() => null).then((result) => {
         if (!signal.aborted && result === undefined) setPushMessage(SUBSCRIPTION_UNKNOWN_MESSAGE)
