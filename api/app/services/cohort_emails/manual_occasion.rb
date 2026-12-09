@@ -17,13 +17,18 @@ module CohortEmails
       return [] if rows.empty?
 
       counts = context.scope(CohortEmailRecipientDelivery).where(occurrence_id: rows.map(&:id))
-        .group(:occurrence_id).count
-      rows.map { |row| as_json(row, recipients: counts.fetch(row.id, 0)) }
+        .group(:occurrence_id, :state).count
+      rows.map do |row|
+        by_state = counts.select { |(id, _state), _count| id == row.id }.transform_keys(&:last)
+        as_json(row, recipients: by_state.values.sum, skipped: by_state.fetch("skipped", 0))
+      end
     end
 
-    def self.as_json(row, recipients:)
+    # Skipped recipients were addressed but not sent (for example, not
+    # eligible), so the timeline can say so in step with the send history.
+    def self.as_json(row, recipients:, skipped: 0)
       { id: row.id, entry_key: row.sequence_entry_key, name: row.message_snapshot["name"], state: row.state,
-        confirmed_at: row.created_at, recipients: recipients }
+        confirmed_at: row.created_at, recipients: recipients, skipped_recipients: skipped }
     end
 
     # A signed 64-bit key for pg_advisory_xact_lock, namespaced to this use.
@@ -121,8 +126,8 @@ module CohortEmails
         raise ScheduleApprover::Conflict.new("request_reused", "This confirmation was already used for another email. Confirm again.")
       end
 
-      recipients = CohortEmailRecipientDelivery.where(school_id: occurrence.school_id, occurrence_id: occurrence.id).count
-      { manual_send: self.class.as_json(occurrence, recipients:), replayed: true }
+      states = CohortEmailRecipientDelivery.where(school_id: occurrence.school_id, occurrence_id: occurrence.id).group(:state).count
+      { manual_send: self.class.as_json(occurrence, recipients: states.values.sum, skipped: states.fetch("skipped", 0)), replayed: true }
     end
 
     # The approved copy is what goes out. A signer who is no longer mapped or

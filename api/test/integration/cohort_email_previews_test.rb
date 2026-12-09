@@ -693,6 +693,29 @@ class CohortEmailPreviewsTest < ActionDispatch::IntegrationTest
     assert_equal "Start: March 10, 2027", payload.fetch("body")
   end
 
+  test "a personal start preview before the event shows the start date as pending while sending still needs the date" do
+    @cohort.update!(course_delivery: :self_paced, start_date: Date.new(2027, 3, 1), learner_pace_weeks: nil)
+    @enrollment.update!(starts_on: nil)
+    template("personal-pending", body: "Start: {start_date}", rules: {
+      "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 3 }
+    })
+
+    preview(template_key: "personal-pending")
+    assert_response :ok
+    OpenapiContract.validate_request!(request)
+    assert_equal "Start: [start date pending]", payload.fetch("body")
+    assert_equal "awaiting_event", payload.dig("timing", "status")
+    assert_nil payload.dig("timing", "trigger_date")
+    assert_nil payload.dig("timing", "personal_start_date")
+
+    context = SchoolContext.resolve(selector: @school.slug, user: @admin)
+    renderer = CohortEmails::Preview.new(@cohort, school: @school, context:, setting: @setting,
+      template_key: "personal-pending", entry_key: nil)
+    recipient = CohortEmails::PreviewRecipients.new(@cohort, context:, now: Time.current).find(@learner.id)
+    error = assert_raises(CohortEmails::Preview::Unavailable) { renderer.dispatch(recipient:, user: @learner) }
+    assert_equal "start_date", error.field
+  end
+
   test "the learner preview appends the full signature unless the body ends with a sign-off" do
     assign("program_lead", @admin)
     rules = { "signer_role_key" => "program_lead" }

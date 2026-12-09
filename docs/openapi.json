@@ -47411,7 +47411,10 @@
           "recipient",
           "template_key",
           "occurrence_key",
+          "email_name",
+          "source_kind",
           "variant_key",
+          "variant_label",
           "scheduled_at",
           "attempted_at",
           "settled_at",
@@ -47467,11 +47470,35 @@
           "occurrence_key": {
             "type": "string"
           },
+          "email_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The approved email's template name."
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "fixed_schedule",
+              "event_trigger",
+              "manual",
+              "announcement"
+            ],
+            "description": "How the email was occasioned. Manual sends were confirmed by school staff."
+          },
           "variant_key": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "variant_label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A readable name for the variant's progress condition."
           },
           "scheduled_at": {
             "type": [
@@ -47776,6 +47803,25 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "signer_role": {
+                      "type": "object",
+                      "description": "The sender role the version signs with.",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label"
+                      ]
                     }
                   },
                   "required": [
@@ -47927,6 +47973,25 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "signer_role": {
+                      "type": "object",
+                      "description": "The sender role the version signs with.",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "label"
+                      ]
                     }
                   },
                   "required": [
@@ -48303,6 +48368,10 @@
           "recipients": {
             "type": "integer",
             "description": "Individually addressed deliveries planned so far."
+          },
+          "skipped_recipients": {
+            "type": "integer",
+            "description": "Addressed deliveries that were skipped rather than sent (for example, not eligible)."
           }
         },
         "required": [
@@ -48311,7 +48380,8 @@
           "name",
           "state",
           "confirmed_at",
-          "recipients"
+          "recipients",
+          "skipped_recipients"
         ]
       },
       "CohortEmailManualSendRequest": {

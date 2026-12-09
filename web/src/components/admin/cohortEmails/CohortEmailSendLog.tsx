@@ -26,6 +26,13 @@ function HistoryTime({ value }: { value: string | null }) {
   return value ? <time dateTime={value}>{formatShortDateTime(value)}</time> : <span>—</span>
 }
 
+// The email's own name, never its internal keys. A manual send says staff sent it.
+function occasionLabel(delivery: components['schemas']['CohortEmailHistoryDelivery']) {
+  // A generated key (a UUID) means nothing to a reader, so it never stands in for the name.
+  const name = delivery.email_name || (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(delivery.template_key) ? 'Cohort email' : humanize(delivery.template_key))
+  return delivery.source_kind === 'manual' ? `Sent by staff · ${name}` : name
+}
+
 function HistoryRow({ delivery }: { delivery: Delivery }) {
   const cell = 'px-3 py-3 align-top'
   if (delivery.scrubbed) {
@@ -43,10 +50,9 @@ function HistoryRow({ delivery }: { delivery: Delivery }) {
         {delivery.recipient?.name || delivery.recipient?.email || 'Recipient unavailable'}
         {delivery.recipient?.name && <span className="block font-normal text-ink-muted">{delivery.recipient.email}</span>}
       </th>
-      <td className={`${cell} max-w-48 [overflow-wrap:anywhere]`}>
-        <p className="font-medium">{humanize(delivery.template_key)}</p>
-        <p className="text-ink-muted">{delivery.occurrence_key}</p>
-        {delivery.variant_key && <p className="mt-1">Variant: {delivery.variant_key}</p>}
+      <td className={`${cell} max-w-56 [overflow-wrap:anywhere]`}>
+        <p className="font-medium">{occasionLabel(delivery)}</p>
+        {delivery.variant_key && <p className="mt-1 text-ink-muted">Variant: {delivery.variant_label ?? 'Message variant'}</p>}
       </td>
       <td className={cell}><HistoryTime value={delivery.scheduled_at} /></td>
       <td className={cell}>
@@ -93,7 +99,7 @@ export function CohortEmailSendLog({ cohortId, emailEnabled, refreshKey = 0 }: {
                 <table className="w-full min-w-[48rem] text-left text-sm text-ink">
                   <thead className="bg-surface-sunken">
                     <tr>
-                      {['Recipient', 'Occasion and variant', 'Planned', 'Actual times', 'Outcome'].map((heading) => (
+                      {['Recipient', 'Email and variant', 'Planned', 'Actual times', 'Outcome'].map((heading) => (
                         <th key={heading} scope="col" className="whitespace-nowrap px-3 py-2 font-semibold">{heading}</th>
                       ))}
                     </tr>

@@ -7,8 +7,9 @@ type Sequence = EmailConfiguration['sequence_overrides']
 type Entry = Sequence['entries'][number]
 type Template = EmailConfiguration['templates'][number]
 
+// Short enough that a phone's native select keeps the version in view. The full details show below it.
 function templateLabel(template: Template) {
-  return `${template.name} · Version ${template.version}${template.cohort_id ? ' · Cohort' : ''}`
+  return `v${template.version} · ${template.name}${template.cohort_id ? ' (cohort)' : ''}`
 }
 
 export function CohortEmailSequenceEditor({
@@ -94,8 +95,9 @@ export function CohortEmailSequenceEditor({
                   </div>
                 </div>
                 {selected && (
-                  <p className="text-sm text-ink-muted">
-                    {selected.recipient_local_send_window ? 'Recipient’s local time' : 'School time'}
+                  <p className="break-words text-sm text-ink-muted">
+                    {selected.name} · Version {selected.version}{selected.cohort_id ? ' · Cohort version' : ''}
+                    {' · '}{selected.recipient_local_send_window ? 'Recipient’s local time' : 'School time'}
                   </p>
                 )}
                 {selected?.variants.map((variant) => (

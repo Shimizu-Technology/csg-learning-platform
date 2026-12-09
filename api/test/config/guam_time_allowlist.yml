@@ -503,6 +503,10 @@ web/src/components/admin/UxAdminOps.test.tsx:
   count: 1
   signature: 721334b36ef5c7b0e22fe8f3e351a013c76a08cf3c16ddaa6a47efd66da73a7e
   reason: Test fixture or assertion for CSG legacy behavior, IANA formatting, or school isolation.
+web/src/components/admin/cohortEmails/CohortEmailAttention.test.tsx:
+  count: 1
+  signature: 80195e50e3460740220f89c8e789bd0f4f137beaa812b5362eb936409ddca333
+  reason: Synthetic fixture checks the cutoff uses the configured school zone label.
 web/src/components/admin/cohortEmails/CohortEmailSetupPanel.test.tsx:
   count: 2
   signature: 9951708eeba067a7c849ace067cfce83ed01a10d8a925ce5bcfddd9638a2de80

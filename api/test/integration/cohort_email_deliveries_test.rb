@@ -35,6 +35,9 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
     row = page.fetch("deliveries").sole
     assert_equal({ "name" => "Jordan", "email" => recipient.email }, row.fetch("recipient"))
     assert_equal "welcome_back", row.fetch("variant_key")
+    assert_nil row.fetch("variant_label")
+    assert_nil row.fetch("email_name")
+    assert_equal "fixed_schedule", row.fetch("source_kind")
     assert_equal "welcome", row.fetch("template_key")
     assert_equal "schedule:welcome", row.fetch("occurrence_key")
     assert_equal "accepted", row.fetch("state")
@@ -193,6 +196,26 @@ class CohortEmailDeliveriesTest < ActionDispatch::IntegrationTest
       assert_response :ok
     end
     refute_includes response.body, "test-feedback"
+  end
+
+  test "names each email from its approved copy and labels the variant by its progress condition" do
+    manual = CohortEmailOccurrence.create!(school_id: @school.id, cohort: @cohort, template_key: SecureRandom.uuid,
+      occurrence_key: "manual:#{SecureRandom.uuid}", source_key: "manual", source_kind: "manual", sequence_entry_key: "check-in",
+      activation_version: 0, state: "active", message_snapshot: { "name" => "Progress check-in now", "rules" => { "variants" => [
+        { "key" => "great_start", "progress_filter" => "started" }, { "key" => SecureRandom.uuid, "progress_filter" => "not_started" }
+      ] } })
+    not_started_key = manual.message_snapshot.dig("rules", "variants", 1, "key")
+    delivery(occ: manual, recipient: person("Started", :student), variant_key: "great_start")
+    delivery(occ: manual, recipient: person("Waiting", :student), variant_key: not_started_key, state: "skipped",
+      reason_code: "not_eligible_for_email")
+    delivery(occ: manual, recipient: person("Unknown variant", :student), variant_key: "retired")
+    delivery(occ: manual)
+    rows = read.fetch("deliveries")
+    assert_response :ok
+    # Newest first: no variant, a variant the copy no longer names, then the two named conditions.
+    assert_equal [ [ nil, nil ], [ "retired", nil ], [ not_started_key, "Hasn’t started" ], [ "great_start", "Already started" ] ],
+      rows.map { |row| row.values_at("variant_key", "variant_label") }
+    assert_equal [ [ "Progress check-in now", "manual" ] ], rows.map { |row| row.values_at("email_name", "source_kind") }.uniq
   end
 
   private
