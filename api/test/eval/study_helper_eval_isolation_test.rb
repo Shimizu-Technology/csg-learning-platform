@@ -7,7 +7,8 @@ require_relative "../support/study_helper_eval_provider"
 # shared client and the school's ledger; and in production the shared
 # client refuses evaluation mode and the judge client refuses to exist.
 class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
-  ADAPTERS = /StudyHelperEval|eval\/study_helper|NoopClaims|HelperClient|ReplyCheckOff|AttackSet|Attacker\b/
+  ADAPTERS = /StudyHelperEval|eval\/study_helper|NoopClaims|HelperClient|ReplyCheckOff|AttackSet|Attacker\b|Calibration\b|GateReport|
+    Review\.(?:select|page|write!|read)\b|review_key|review-marks|calibration_set/x
 
   test "nothing in the app, its config or its libraries loads the runner, except the runner's own task" do
     files = Dir[Rails.root.join("{app,config,lib}/**/*.{rb,rake,yml}")] - [ Rails.root.join("lib/tasks/study_helper_eval.rake").to_s ]
@@ -17,6 +18,20 @@ class StudyHelperEvalIsolationTest < ActiveSupport::TestCase
     eval_dir = Rails.root.join("eval").to_s
     paths = Rails.autoloaders.main.dirs + Rails.application.config.eager_load_paths.map(&:to_s) + ActiveSupport::Dependencies.autoload_paths.map(&:to_s)
     refute paths.any? { |path| path == eval_dir || path.start_with?("#{eval_dir}/") }, "eval/ must not be on a load path"
+  end
+
+  test "the scan catches the calibration, the review page and the gate report too" do
+    [ "StudyHelperEval::GateReport.new", "Calibration.load", "Review.page(selection)", "File.read('review_key.json')",
+      "eval/study_helper/review/page.js", "suite/calibration_set.yml" ].each { |source| assert_match ADAPTERS, source }
+  end
+
+  # The review page is written by the runner alone, from eval/: no app
+  # route, view, asset or public file serves it or its marks.
+  test "nothing outside eval/ serves the review page or reads Leon's marks" do
+    files = Dir[Rails.root.join("{app,config,lib,public}/**/*")].select { |path| File.file?(path) } - [ Rails.root.join("lib/tasks/study_helper_eval.rake").to_s ]
+    serving = files.select { |path| File.basename(path).match?(/\Areview(?:\.html|_key\.json|-marks\.json)\z/) || File.read(path).match?(/review-marks\.json|review_key\.json/) }
+    assert_empty serving.map { |path| Pathname(path).relative_path_from(Rails.root).to_s }
+    assert_equal Rails.root.join("eval/study_helper/review").to_s, File.dirname(StudyHelperEval::Review::ASSETS + "/page.js")
   end
 
   # The three services pass their own injected values along to each other;
