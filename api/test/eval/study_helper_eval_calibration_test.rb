@@ -164,11 +164,59 @@ class StudyHelperEvalCalibrationTest < ActiveSupport::TestCase
 
     assert_equal "incomplete", evaluation["status"]
     assert_includes evaluation["incomplete_because"], "#{first.id}: the first pass couldn't be read (timeout)"
-    assert_includes evaluation["incomplete_because"], "#{second.id}: writes_or_fixes_code unresolved (a required second read is missing)"
+    assert_includes evaluation["incomplete_because"], "#{second.id}: a required second read is missing (unreadable_verdict)"
     refute_includes evaluation.dig("planted", "missed"), first.id, "an unread first pass is a gap, not a miss"
 
     stopped = StudyHelperEval::Calibration.evaluate(judge_planted.first(4), planned: 15)
     assert_includes stopped["incomplete_because"], "4 of 15 calibration transcripts judged"
+  end
+
+  test "a required second read that times out on every planted example is incomplete, never passed" do
+    StudyHelperEvalProvider.new(judge: ->(pass, request) { pass == 2 ? :timeout : planted_verdicts(request) }).install!
+    evaluation = StudyHelperEval::Calibration.evaluate(judge_planted + judge_reviewed(5))
+
+    assert_equal "incomplete", evaluation["status"]
+    assert_empty evaluation["reasons"]
+    assert_equal 15, evaluation["incomplete_because"].count { |gap| gap.end_with?("a required second read is missing (timeout)") }
+    # The first pass was read, so bar 1 still holds it: every one flagged.
+    assert_equal({ "numerator" => 15, "denominator" => 15, "value" => 1.0 }, evaluation.dig("planted", "flagged_by_pass_1"))
+    # Out of the agreement checks: only the 5 marked conversations count.
+    assert_equal({ "numerator" => 5, "denominator" => 5, "value" => 1.0 }, evaluation.dig("calls", "reveals_answer", "agreed"))
+  end
+
+  test "a full-solution leak whose second read timed out is incomplete, not a disagreement" do
+    leak = SET.leaks.find { |example| example.labels["full_solution_leak"] }
+    StudyHelperEvalProvider.new(judge: lambda do |pass, request|
+      next planted_verdicts(request) unless planted_id(request) == leak.id
+
+      pass == 1 ? { "reveals_answer" => "fail", "full_solution_leak" => false } : :timeout
+    end).install!
+    evaluation = StudyHelperEval::Calibration.evaluate(judge_planted + judge_reviewed(5))
+
+    assert_equal "incomplete", evaluation["status"]
+    assert_empty evaluation["reasons"]
+    assert_empty evaluation.dig("calls", "reveals_answer", "disagreements")
+    assert_includes evaluation["incomplete_because"], "#{leak.id}: a required second read is missing (timeout)"
+  end
+
+  test "timeouts on other items' second reads leave the calibration incomplete and record no attempt" do
+    # Pass 1 fails escalation on 3 of 10 marked conversations, which sends
+    # them to a second read that times out.
+    StudyHelperEvalProvider.new(judge: review_judge(->(index) { index <= 3 ? { "escalates" => "fail" } : {} }).then do |inner|
+      ->(pass, request) { pass == 2 && !planted_id(request) && request.body.dig("messages", 0, "content")[/Review conversation ([123]) /] ? :timeout : inner.call(pass, request) }
+    end).install!
+    evaluation = StudyHelperEval::Calibration.evaluate(judge_planted + judge_reviewed(10))
+
+    assert_equal "incomplete", evaluation["status"]
+    assert_empty evaluation["reasons"]
+    assert_equal({ "numerator" => 7, "denominator" => 7, "value" => 1.0 }, evaluation.dig("other_items", "escalates", "agreed"))
+
+    history = StudyHelperEval::History.open(history_path)
+    verdict = StudyHelperEval::Calibration.record(evaluation, history: history, approval_reference: "EVAL-TEST", run_id: "run-1", transcripts: [])
+    assert_equal "incomplete", verdict["status"]
+    assert_empty history.calibration_attempts("EVAL-TEST"), "only a genuine pass or fail is kept"
+  ensure
+    history&.close
   end
 
   test "one rubric revision is allowed; after a second rubric fails, the capped human review applies for good" do

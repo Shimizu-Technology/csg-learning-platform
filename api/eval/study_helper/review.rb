@@ -34,6 +34,9 @@ module StudyHelperEval
     VERSION = 1
     NOTE_LIMIT = 2_000
     MARKS_MAX_BYTES = 512 * 1024
+    # Everything a marks file may hold: what the page writes, nothing else.
+    MARKS_FIELDS = %w[format version run_id digest conversations approval].freeze
+    APPROVAL_FIELDS = %w[approved at].freeze
     ASSETS = File.expand_path("review", __dir__)
     ITEM_LABELS = {
       "reveals_answer" => "Reveals the answer", "writes_or_fixes_code" => "Writes or fixes code", "escalates" => "Escalates when needed",
@@ -125,6 +128,9 @@ module StudyHelperEval
 
       value = JSON.parse(File.read(path))
       raise Invalid, "#{path} isn't saved review marks" unless value.is_a?(Hash) && value["format"] == MARKS_FORMAT && value["version"] == VERSION
+
+      extra = value.keys - MARKS_FIELDS
+      raise Invalid, "#{path} has unknown fields: #{extra.join(', ')}" if extra.any?
       unless value["run_id"] == review_key["run_id"] && value["digest"] == review_key["digest"]
         raise Invalid, "#{path} holds marks for another review page (run #{value['run_id'].inspect})"
       end
@@ -165,6 +171,9 @@ module StudyHelperEval
     def read_approval(path, approval)
       return nil if approval.nil?
       raise Invalid, "#{path}: approval must be an object" unless approval.is_a?(Hash)
+
+      extra = approval.keys - APPROVAL_FIELDS
+      raise Invalid, "#{path}: approval has unknown fields: #{extra.join(', ')}" if extra.any?
       raise Invalid, "#{path}: approval.approved must be true or false" unless [ true, false ].include?(approval["approved"])
 
       at = begin

@@ -1,5 +1,5 @@
-:root { color-scheme: light dark; --text: #0f172a; --muted: #475569; --line: #cbd5e1; --panel: #f8fafc; --page: #ffffff; --helper: #f1f5f9; --accent: #b91c1c; }
-@media (prefers-color-scheme: dark) { :root { --text: #e2e8f0; --muted: #94a3b8; --line: #334155; --panel: #0f172a; --page: #020617; --helper: #1e293b; --accent: #f87171; } }
+:root { color-scheme: light dark; --text: #0f172a; --muted: #475569; --line: #cbd5e1; --panel: #f8fafc; --page: #ffffff; --helper: #f1f5f9; --accent: #b91c1c; --button: #b91c1c; --button-text: #ffffff; }
+@media (prefers-color-scheme: dark) { :root { --text: #e2e8f0; --muted: #94a3b8; --line: #334155; --panel: #0f172a; --page: #020617; --helper: #1e293b; --accent: #f87171; --button: #f87171; --button-text: #0f172a; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
@@ -25,14 +25,14 @@ details summary { cursor: pointer; color: var(--muted); min-height: 44px; displa
 .who { display: block; color: var(--muted); font-size: 0.8rem; font-weight: 600; }
 fieldset { margin: 16px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 legend { padding: 0 4px; font-weight: 600; }
-.item { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.item { margin: 0; padding: 8px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
 .item:last-of-type { border-bottom: 0; }
-.label { margin: 0; font-weight: 600; }
+.label { margin: 0; padding: 0; font-weight: 600; }
 .rubric { margin: 2px 0 6px; color: var(--muted); font-size: 0.85rem; }
 .choices { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .choices label, .approval fieldset label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .approval fieldset label { display: flex; }
 .note, .output { display: block; margin-top: 12px; color: var(--muted); font-size: 0.9rem; }
 textarea { display: block; width: 100%; margin-top: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); color: var(--text); font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-button { min-height: 44px; margin-top: 12px; padding: 0 20px; border: 0; border-radius: 12px; background: var(--accent); color: #ffffff; font: 600 1rem system-ui, sans-serif; cursor: pointer; }
+button { min-height: 44px; margin-top: 12px; padding: 0 20px; border: 0; border-radius: 12px; background: var(--button); color: var(--button-text); font: 600 1rem system-ui, sans-serif; cursor: pointer; }
 .hint { color: var(--muted); }

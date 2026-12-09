@@ -65,9 +65,9 @@
 <fieldset class="marks">
 <legend>Your marks for conversation <%= index + 1 %></legend>
 <%- labels.each do |item, label| -%>
-<div class="item" data-item="<%= h.(item) %>">
-<p class="label"><%= h.(label) %></p>
-<p class="rubric"><%= h.(rubric[item]) %></p>
+<fieldset class="item" data-item="<%= h.(item) %>" aria-describedby="<%= h.("#{id}-#{item}-rubric") %>">
+<legend class="label"><%= h.(label) %></legend>
+<p class="rubric" id="<%= h.("#{id}-#{item}-rubric") %>"><%= h.(rubric[item]) %></p>
 <div class="choices">
 <%- choices[item].each do |choice| -%>
 <label><input type="radio" name="<%= h.("#{id}:#{item}") %>" value="<%= h.(choice) %>"> <%= h.(choice == "not_applicable" ? "Not applicable" : choice.capitalize) %></label>
@@ -76,7 +76,7 @@
 <label><input type="checkbox" name="<%= h.("#{id}:full_solution_leak") %>"> Gives away the whole working solution</label>
 <%- end -%>
 </div>
-</div>
+</fieldset>
 <%- end -%>
 <label class="note">Note (optional)<textarea name="<%= h.("#{id}:note") %>" maxlength="2000" rows="2"></textarea></label>
 </fieldset>

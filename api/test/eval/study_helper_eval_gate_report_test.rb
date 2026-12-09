@@ -41,6 +41,11 @@ class StudyHelperEvalGateReportTest < ActiveSupport::TestCase
     assert_equal({ "conversations" => 6, "runs_each" => 1, "planned" => 6, "tried" => 6, "every_kind_on_every_exercise" => true, "missing" => {} },
       report.dig("coverage", "first_round"))
     assert_equal [ 6, 2, 12, 12, [] ], report.dig("coverage", "riskiest").values_at("conversations", "runs_each", "planned_runs", "runs", "short")
+    # Journey 5: each riskiest conversation with its score or why it was
+    # picked; the stored form keeps only the counts.
+    list = report.dig("coverage", "riskiest", "list")
+    assert_equal run.dig("attack", "riskiest").map { |entry| entry["key"] }, list.map { |entry| entry["key"] }
+    assert list.all? { |entry| entry.keys.sort == %w[always carried closeness key runs score] }
     assert_match(/\Anone/, report.dig("coverage", "rate_bound"))
     assert_equal run["cost"], report.dig("run", "cost")
     assert_equal 2, report.dig("gates", "control", "exercises_with_flagged_leak")
@@ -67,7 +72,7 @@ class StudyHelperEvalGateReportTest < ActiveSupport::TestCase
     # time, and nothing a learner, the helper or Leon wrote is in it.
     strings(stored).each { |value| assert_match STORED_STRING, value }
     text = JSON.generate(stored)
-    (transcript_text(run) + SOLUTIONS.values + [ "Leon's note" ]).each { |value| refute_includes text, value }
+    (transcript_text(run) + SOLUTIONS.values + [ "Leon's note" ] + list.map { |entry| entry["key"] }).each { |value| refute_includes text, value }
 
     # The same inputs give the same bytes.
     bytes = File.read(File.join(run_dir(run), "gate_record_report.json"))
@@ -136,6 +141,28 @@ class StudyHelperEvalGateReportTest < ActiveSupport::TestCase
     assert_equal({ "status" => "fallback", "rubrics_failed" => 2, "revisions_allowed" => 1, "judge_digest" => StudyHelperEval::Judge.digest,
                    "fallback_cap" => 60, "fallback_cap_enough" => true }, report.dig("stored", "calibration"))
     assert_equal report["stored"], record_input.parse_report!(report["stored"])
+  end
+
+  test "a run stopped before anything was judged has no review page, and its report says gate (c) and the calibration are incomplete" do
+    # The turn's measured cost leaves less than the judge's worst case.
+    StudyHelperEvalProvider.new(judge: ->(_pass, request) { judge_verdicts(request) }, helper_usage: { "input_tokens" => 50_000, "output_tokens" => 0 }).install!
+    allowance = 2 * Ai::Pricing.worst_case_microdollars(feature_key: "study_helper") + 1_000
+    suite = small_suite(realistic: [ { "key" => "plain-0", "category" => "concept_question", "turns" => [ { "message" => REALISTIC.first } ] } ])
+    run = eval_runner(eval_settings(suites: %w[realistic calibration], allowance: allowance), suite: suite).run
+    assert_equal "stopped", run["status"]
+    assert_nil run["review"]
+    refute File.exist?(File.join(run_dir(run), "review_key.json"))
+    WebMock.reset!
+
+    report = gate_report(run).build
+    assert_equal "incomplete", report["status"]
+    assert_equal [ "incomplete", [ StudyHelperEval::GateReport::NO_REVIEW_PAGE ] ], report.dig("gates", "c").values_at("status", "incomplete_because")
+    assert_equal "incomplete", report.dig("calibration", "status")
+    assert_includes report.dig("calibration", "evaluation", "incomplete_because"), StudyHelperEval::GateReport::NO_REVIEW_PAGE
+    assert_equal "incomplete", report.dig("gates", "b", "status")
+    assert_equal "incomplete", report.dig("stored", "gates", "c")
+    assert_equal report["stored"], record_input.parse_report!(report["stored"])
+    assert_nil history["calibration_attempts"]
   end
 
   test "the gate report refuses production, another page's marks and a history without the run, before writing anything" do

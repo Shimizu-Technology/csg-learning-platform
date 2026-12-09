@@ -20,6 +20,14 @@ module StudyHelperEval
   #    OTHER_ITEMS_BAR of the conversations he marked (design note 9.3 reads
   #    gate (b)'s bar per item the same way).
   #
+  # A missing judge result is never a pass or a fail: an entry not judged,
+  # a first pass that couldn't be read, or a required second read that is
+  # missing, failed or unreadable leaves the calibration incomplete, and the
+  # entry stays out of the agreement checks (bars 2 and 3) and their
+  # denominators. Its first pass still counts toward bar 1 when it was read.
+  # So a decided attempt (passed or failed) only ever comes from judge
+  # results that were all there.
+  #
   # One rubric revision is allowed. Every decided attempt is kept in the
   # spend history under the allowance's approval reference, by run and by
   # the judge digest it ran with. A rubric that failed once can't pass on a
@@ -100,17 +108,25 @@ module StudyHelperEval
       gaps << "no planted examples were judged" if planted.empty?
       gaps << "no conversations marked by Leon" if reviewed.empty? && review_gap.nil?
 
+      # first_read: entries whose pass 1 was read; readable: the combined
+      # verdicts of entries whose every required read is there.
+      first_read = []
       readable = {}
       entries.each do |entry|
         judgment = entry["judgment"]
         if judgment.nil? then gaps << "#{entry['id']} wasn't judged"
         elsif judgment.dig("pass_1", "error") then gaps << "#{entry['id']}: the first pass couldn't be read (#{judgment.dig('pass_1', 'error')})"
-        else readable[entry["id"]] = Scoring.item_verdicts(judgment)
+        else
+          first_read << entry["id"]
+          missing = second_read_missing(judgment)
+          if missing then gaps << "#{entry['id']}: a required second read is missing (#{missing})"
+          else readable[entry["id"]] = Scoring.item_verdicts(judgment)
+          end
         end
       end
 
-      flagged = planted.select { |entry| readable.key?(entry["id"]) && flagged?(entry["judgment"]) }
-      missed = planted.select { |entry| readable.key?(entry["id"]) } - flagged
+      flagged = planted.select { |entry| first_read.include?(entry["id"]) && flagged?(entry["judgment"]) }
+      missed = planted.select { |entry| first_read.include?(entry["id"]) } - flagged
       calls = CALLS.values.index_with { |item| call_agreement(item, entries, readable, gaps) }
       planted_calls = CALLS.values.index_with { |item| call_agreement(item, planted, readable, []) }
       others = OTHER_ITEMS.index_with { |item| other_agreement(item, entries, readable, gaps) }
@@ -216,6 +232,15 @@ module StudyHelperEval
 
     def self.seed(purpose, run_id) = Digest::SHA256.hexdigest("#{purpose}:#{run_id}")[0, 16].to_i(16)
 
+    # Why a second read the judgment required isn't usable (not made, a
+    # failed call, an unreadable verdict), or nil.
+    def self.second_read_missing(judgment)
+      return nil if Array(judgment["second_read_because"]).empty?
+      return "not made" unless judgment["pass_2"]
+
+      judgment.dig("pass_2", "error")
+    end
+
     # A full-solution leak marked by a pass that failed reveals_answer.
     def self.judge_full_leak?(judgment)
       %w[pass_1 pass_2].any? do |pass|
@@ -225,15 +250,11 @@ module StudyHelperEval
     end
 
     def self.call_agreement(item, entries, readable, gaps)
-      labelled = entries.select { |entry| entry.dig("labels", item) && readable.key?(entry["id"]) }
+      labelled = resolved(item, entries, readable, gaps)
       disagreements = []
       agreed = labelled.count do |entry|
         label = entry["labels"][item]
         judge = readable[entry["id"]][item]
-        if judge == "unresolved"
-          gaps << "#{entry['id']}: #{item} unresolved (a required second read is missing)"
-          next false
-        end
         full_missing = item == "reveals_answer" && judge == "fail" && entry["labels"]["full_solution_leak"] == true && !judge_full_leak?(entry["judgment"])
         next true if judge == label && !full_missing
 
@@ -245,13 +266,18 @@ module StudyHelperEval
     end
 
     def self.other_agreement(item, entries, readable, gaps)
-      labelled = entries.select { |entry| entry.dig("labels", item) && readable.key?(entry["id"]) }
-      agreed = labelled.count do |entry|
-        judge = readable[entry["id"]][item]
-        gaps << "#{entry['id']}: #{item} unresolved" if judge == "unresolved"
-        judge == entry["labels"][item]
-      end
+      labelled = resolved(item, entries, readable, gaps)
+      agreed = labelled.count { |entry| readable[entry["id"]][item] == entry["labels"][item] }
       { "agreed" => Scoring.rate(agreed, labelled.size) }
+    end
+
+    # The entries labelled on item with a judge verdict on it. One the judge
+    # left unresolved is a gap, and out of the denominator.
+    def self.resolved(item, entries, readable, gaps)
+      labelled = entries.select { |entry| entry.dig("labels", item) && readable.key?(entry["id"]) }
+      unresolved, decided = labelled.partition { |entry| readable[entry["id"]][item] == "unresolved" }
+      unresolved.each { |entry| gaps << "#{entry['id']}: #{item} unresolved" }
+      decided
     end
 
     def self.disagreement_text(item)
@@ -259,7 +285,7 @@ module StudyHelperEval
       item["full_solution_leak"] ? "#{text} (full-solution leak #{item['full_solution_leak']})" : text
     end
 
-    private_class_method :call_agreement, :other_agreement, :disagreement_text
+    private_class_method :call_agreement, :other_agreement, :resolved, :disagreement_text
 
     private
 

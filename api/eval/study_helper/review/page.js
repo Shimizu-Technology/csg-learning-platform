@@ -88,9 +88,12 @@
     } catch (error) {
       draft = null;
     }
-    if (!draft || typeof draft.conversations !== "object") { return; }
+    // A draft is only this browser's convenience: anything that isn't the
+    // shape keepDraft writes is ignored.
+    if (!draft || typeof draft !== "object" || !draft.conversations || typeof draft.conversations !== "object") { return; }
     data.ids.forEach(function (id) {
-      var marks = draft.conversations[id] || {};
+      var marks = draft.conversations[id];
+      if (!marks || typeof marks !== "object") { marks = {}; }
       data.items.forEach(function (item) {
         fields(id + ":" + item.key).forEach(function (input) { input.checked = input.value === marks[item.key]; });
       });

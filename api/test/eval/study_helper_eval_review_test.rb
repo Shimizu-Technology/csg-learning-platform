@@ -128,7 +128,9 @@ class StudyHelperEvalReviewTest < ActiveSupport::TestCase
       ->(value) { value["conversations"]["c01"]["api_key"] = "secret" } => "c01 has unknown fields: api_key",
       ->(value) { value["approval"] = { "approved" => "yes" } } => "approval.approved must be true or false",
       ->(value) { value["approval"] = { "approved" => true, "at" => "soon" } } => "approval.at must be an ISO 8601 time",
-      ->(value) { value["format"] = "other" } => "isn't saved review marks"
+      ->(value) { value["format"] = "other" } => "isn't saved review marks",
+      ->(value) { value["reviewer_token"] = "secret" } => "has unknown fields: reviewer_token",
+      ->(value) { value["approval"] = { "approved" => true, "at" => "2026-12-09T01:02:03Z", "signature" => "x" } } => "approval has unknown fields: signature"
     }.each do |change, message|
       write_marks(key, &change)
       error = assert_raises(StudyHelperEval::Review::Invalid) { StudyHelperEval::Review.read(@eval_dir) }
