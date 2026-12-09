@@ -8,7 +8,8 @@ import { CohortProvider, useCohort } from '@/providers/cohort-provider';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { AppState, ScrollView, Text } from 'react-native';
+import { AppState, Dimensions, ScrollView, StyleSheet, Text } from 'react-native';
+import { fontScaleLimits } from '@/constants/csg-theme';
 import { expectKeptAboveKeyboard } from '@/test-utils/keyboard';
 import ActivityScreen from '../../app/(app)/activity';
 import UpdatesScreen from '../../app/(app)/(tabs)/updates';
@@ -557,4 +558,52 @@ it('opens the editor for the lesson returned by the API', async () => {
   const screen = render(<StaffLessonEditorScreen />, { wrapper: Wrapper });
   fireEvent.press(await screen.findByText('Open full editor on web'));
   expect(mockHandoff).toHaveBeenCalledWith(mockApi, '/admin/lessons/42/edit');
+});
+
+it.each([
+  { fontScale: 1, flexDirection: 'row', flex: 1, messageLines: 2 },
+  { fontScale: 3.57, flexDirection: 'column', flex: undefined, messageLines: undefined },
+] as const)('lays out help-request relationship cards as a $flexDirection at font scale $fontScale', async ({ fontScale, flexDirection, flex, messageLines }) => {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, fontScale }, screen: { ...Dimensions.get('screen'), fontScale } });
+  try {
+    mockStaff = true;
+    mockParams = { id: '41' };
+    mockApi.helpRequest.mockResolvedValue({
+      help_request: {
+        id: 41,
+        cohort: { id: 2, name: 'QA Program' },
+        student: { id: 18, full_name: 'Maya Santos' },
+        context_type: 'lesson',
+        context_id: 42,
+        context_path: '/lessons/42?cohort_id=2',
+        context_label: 'Loops',
+        status: 'open',
+        category: 'concept',
+        urgency: 'normal',
+        created_at: '2026-10-22',
+        message: 'Help',
+      },
+    });
+    const screen = render(<SupportScreen />, { wrapper: Wrapper });
+    const row = await screen.findByTestId('support-relationship-row');
+    expect(row).toHaveStyle({ flexDirection });
+    const healthButton = screen.getByRole('button', { name: "Open Maya Santos's student health" });
+    const messageButton = screen.getByRole('button', { name: 'Message Maya Santos in QA Program' });
+    for (const button of [healthButton, messageButton]) {
+      const style = StyleSheet.flatten(button.props.style);
+      expect(style.flex).toBe(flex);
+      expect(style.paddingHorizontal).toBeGreaterThan(0);
+      expect(style.paddingVertical).toBeGreaterThan(0);
+    }
+    const healthText = screen.getByText('Student health');
+    const messageText = screen.getByText('Message in QA Program');
+    for (const text of [healthText, messageText]) {
+      expect(text.props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+      expect(StyleSheet.flatten(text.props.style).flexShrink).toBe(1);
+    }
+    expect(messageText.props.numberOfLines).toBe(messageLines);
+  } finally {
+    act(() => { Dimensions.set({ window, screen: Dimensions.get('screen') }); });
+  }
 });

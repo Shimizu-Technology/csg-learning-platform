@@ -2,7 +2,7 @@ jest.mock('expo-router/react-navigation', () => ({ usePreventRemove: jest.fn() }
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render } from '@testing-library/react-native';
 import { themedAlert } from '@/lib/alerts';
-import { demoStaffSubmissions } from '@/lib/demo-staff';
+import { demoStaffSubmissions, demoStudentProgress } from '@/lib/demo-staff';
 import { fontScaleLimits } from '@/constants/csg-theme';
 import { learningKeys } from '@/lib/learning';
 import StaffSubmissionScreen from '../../app/(app)/staff/submission/[id]';
@@ -14,11 +14,12 @@ import { Dimensions, StyleSheet } from 'react-native';
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 let mockQueue: string | undefined;
-const mockApi = { submission: jest.fn(), feedbackSnippets: jest.fn(), gradeSubmission: jest.fn() };
+let mockCohortId: string | undefined;
+const mockApi = { submission: jest.fn(), studentProgress: jest.fn(), feedbackSnippets: jest.fn(), gradeSubmission: jest.fn() };
 let mockRole = 'instructor';
 const mockMarkSent = jest.fn();
 jest.mock('@/components/ui/pressable-scale', () => ({ PressableScale: jest.requireActual('react-native').Pressable }));
-jest.mock('expo-router', () => ({ useNavigation: () => ({ dispatch: jest.fn() }), usePathname: () => '/', useLocalSearchParams: () => ({ id: '41', queue: mockQueue }), useRouter: () => ({ canGoBack: () => false, push: mockPush, replace: mockReplace, back: jest.fn() }) }));
+jest.mock('expo-router', () => ({ useNavigation: () => ({ dispatch: jest.fn() }), usePathname: () => '/', useLocalSearchParams: () => ({ id: '41', queue: mockQueue, cohort_id: mockCohortId }), useRouter: () => ({ canGoBack: () => false, push: mockPush, replace: mockReplace, back: jest.fn() }) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
 jest.mock('lucide-react-native', () => new Proxy({}, { get: (_target, name) => name === '__esModule' ? false : () => null }));
 jest.mock('@/providers/auth-provider', () => ({ useCsgAuth: () => ({ demo: false }) }));
@@ -33,7 +34,7 @@ jest.mock('@/components/voice-draft-controls', () => ({ VoiceDraftButton: () => 
 jest.mock('@/components/message-code-block', () => ({ MessageCodeBlock: () => null }));
 jest.mock('@/components/authored-content', () => ({ AuthoredContent: () => null }));
 const clients: QueryClient[] = [];
-beforeEach(() => { mockQueue = undefined; jest.clearAllMocks(); notifyManager.setScheduler((callback) => callback()); });
+beforeEach(() => { mockQueue = undefined; mockCohortId = undefined; jest.clearAllMocks(); notifyManager.setScheduler((callback) => callback()); });
 afterEach(() => { cleanup(); clients.forEach((client) => client.clear()); clients.length = 0; notifyManager.setScheduler((callback) => setTimeout(callback, 0)); });
 
 it('keeps each criterion feedback box above the keyboard below a header that stops growing', async () => {
@@ -221,6 +222,42 @@ it.each([
     expect(screen.getByText('1 of 1').props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
     for (const label of ['Previous', 'Next']) expect(screen.getByText(label).props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
   } finally {
+    Dimensions.set({ window, screen: Dimensions.get('screen') });
+  }
+});
+
+it.each([
+  { fontScale: 1, flexDirection: 'row', flex: 1 },
+  { fontScale: 3.57, flexDirection: 'column', flex: undefined },
+] as const)('lays out the student relationship cards as a $flexDirection at font scale $fontScale', async ({ fontScale, flexDirection, flex }) => {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, fontScale }, screen: { ...Dimensions.get('screen'), fontScale } });
+  try {
+    mockCohortId = String(demoStudentProgress.cohort.id);
+    const submission = { ...demoStaffSubmissions[0], id: 41, latest_submission_id: 41, grade: null, feedback: null, rubric: null };
+    mockApi.submission.mockResolvedValue({ submission });
+    mockApi.studentProgress.mockResolvedValue(demoStudentProgress);
+    mockApi.feedbackSnippets.mockResolvedValue({ feedback_snippets: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+    clients.push(client);
+    const screen = render(<QueryClientProvider client={client}><StaffSubmissionScreen /></QueryClientProvider>);
+    await act(async () => {});
+    expect(screen.getByTestId('submission-relationship-row')).toHaveStyle({ flexDirection });
+    const healthButton = screen.getByRole('button', { name: `Open ${submission.user_name}'s student health` });
+    const messageButton = screen.getByRole('button', { name: `Message ${submission.user_name} in ${demoStudentProgress.cohort.name}` });
+    for (const button of [healthButton, messageButton]) {
+      const style = StyleSheet.flatten(button.props.style);
+      expect(style.flex).toBe(flex);
+      expect(style.paddingHorizontal).toBeGreaterThan(0);
+      expect(style.paddingVertical).toBeGreaterThan(0);
+    }
+    for (const label of ['Student health', `Message in ${demoStudentProgress.cohort.name}`]) {
+      const text = screen.getByText(label);
+      expect(text.props.maxFontSizeMultiplier).toBe(fontScaleLimits.utility);
+      expect(StyleSheet.flatten(text.props.style).flexShrink).toBe(1);
+    }
+  } finally {
+    cleanup();
     Dimensions.set({ window, screen: Dimensions.get('screen') });
   }
 });
