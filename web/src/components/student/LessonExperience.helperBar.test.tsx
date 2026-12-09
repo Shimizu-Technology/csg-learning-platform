@@ -8,8 +8,8 @@ import { StudyHelperPanel } from './StudyHelperPanel'
 import { HELPER_RELEASE_MS, PHONE_LAYOUT_QUERY } from '../../lib/useHelperEngagement'
 import type { LessonDetail } from '../../types/api'
 
-const mocks = vi.hoisted(() => ({ updateProgress: vi.fn(), getPanel: vi.fn() }))
-vi.mock('../../lib/api', () => ({ api: { updateProgress: mocks.updateProgress, getStudyHelperPanel: mocks.getPanel } }))
+const mocks = vi.hoisted(() => ({ updateProgress: vi.fn(), getPanel: vi.fn(), send: vi.fn() }))
+vi.mock('../../lib/api', () => ({ api: { updateProgress: mocks.updateProgress, getStudyHelperPanel: mocks.getPanel, sendStudyHelperMessage: mocks.send } }))
 vi.mock('./PersonActions', () => ({ PersonActions: () => null }))
 vi.mock('./ContextualHelp', () => ({ ContextualHelp: () => <button>Ask for help</button> }))
 vi.mock('../shared/LearningObjectivesPanel', () => ({ LearningObjectivesPanel: () => null }))
@@ -211,4 +211,51 @@ it('stops listening and clears its timers on unmount', async () => {
   await act(async () => root.unmount())
   expect(vi.getTimerCount()).toBe(0)
   root = createRoot(host)
+})
+
+it('scrolls a worrying reply clear of the lesson bar while the bar is stepped aside, before it returns 300ms later', async () => {
+  await render()
+  const originalViewport = window.visualViewport
+  const scrollBy = vi.fn()
+  window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+  Object.defineProperty(window, 'visualViewport', {
+    configurable: true,
+    value: { offsetTop: 0, height: 844, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+  })
+  bar().style.position = 'sticky'
+  vi.spyOn(bar(), 'getBoundingClientRect').mockReturnValue({ top: 706, bottom: 768, height: 62 } as DOMRect)
+  const rectSpy = vi.spyOn(HTMLLIElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 565, bottom: 727, height: 162 } as DOMRect)
+  try {
+    // Focus composer -> #779 steps the bar aside.
+    act(() => box().focus())
+    expect(hidden()).toBe(true)
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(box(), 'I want to hurt myself today')
+      box().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // Press Send -> blur starts 300ms release, worrying reply arrives immediately while bar is still opacity: 0.
+    pointer('pointerdown', send())
+    act(() => box().blur())
+    pointer('pointerup', send())
+    expect(hidden()).toBe(true)
+    const worrying = { id: 2, role: 'assistant' as const, kind: 'worrying_fixed', created_at: '2026-12-09T00:00:01Z', body: 'Fixed crisis line text.', expired: false, redacted: [] }
+    const student = { id: 1, role: 'student' as const, kind: 'student', created_at: '2026-12-09T00:00:00Z', body: 'I want to hurt myself today', expired: false, redacted: [] }
+    mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'w1', status: 'worrying' }, screen_found: [], thread: { id: 1, messages: [student, worrying] }, fixed_text: worrying.body }, error: null, status: 200 })
+    await act(async () => {
+      host.querySelector('form[data-study-helper-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+
+    // Reply scrolled clear of bar.top (706) with 8px gap even though bar is still at opacity: 0.
+    expect(scrollBy).toHaveBeenCalledWith({ top: 727 - (706 - 8), behavior: 'smooth' })
+    expect(hidden()).toBe(true)
+
+    // 300ms later the bar returns as #779 expects.
+    await wait(HELPER_RELEASE_MS)
+    expect(hidden()).toBe(false)
+  } finally {
+    rectSpy.mockRestore()
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalViewport })
+  }
 })
