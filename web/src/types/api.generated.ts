@@ -3364,6 +3364,15 @@ export interface paths {
                         "application/json": components["schemas"]["FeatureSettingsData"];
                     };
                 };
+                /** @description Turning calendar_subscriptions back on while private calendar links are paused, without paused_calendar_links set to restore or revoke. Nothing is saved. */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PausedCalendarLinksChoiceRequiredError"];
+                    };
+                };
             };
         };
         trace?: never;
@@ -12924,6 +12933,11 @@ export interface components {
             active: boolean;
             /** @description Opaque generation from the current status or write response. */
             generation: string | null;
+            /**
+             * @description Present only when the school has paused calendar subscriptions while this link is active. The link can be revoked but not issued or replaced, and its feed is closed until the school turns subscriptions back on.
+             * @constant
+             */
+            paused?: true;
         };
         CalendarSubscriptionLink: {
             /** @constant */
@@ -14881,7 +14895,15 @@ export interface components {
                 last_seen_at: string;
             };
         };
+        PausedCalendarLinksChoiceRequiredError: {
+            error: string;
+            /** @constant */
+            code: "paused_calendar_links_choice_required";
+            paused_calendar_links: number;
+        };
         FeatureSettingsData: {
+            /** @description School settings only, while calendar_subscriptions is off: how many private calendar links are paused. Turning the switch back on then requires paused_calendar_links set to restore or revoke. */
+            paused_calendar_links?: number;
             /** @description Resolved boolean switches (including default-Off cohort opt-in switches github_app, github_webhooks, github_reconciliation, github_issue_delivery_v2, github_grade_suggestions, self_paced_peer_space, learner_nudges, and certificates). */
             features: {
                 [key: string]: boolean;

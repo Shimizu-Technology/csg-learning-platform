@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { beforeEach, afterEach, it, expect, vi } from 'vitest'
+import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { FeatureSettings } from './FeatureSettings'
 const api = vi.hoisted(() => ({ getFeatureSettings: vi.fn(), saveFeatureSettings: vi.fn() }))
 const useAuthContext = vi.hoisted(() => vi.fn())
@@ -298,4 +298,114 @@ it('lets a school admin turn off dictation while reserving enable for the platfo
   expect(api.saveFeatureSettings).toHaveBeenLastCalledWith({
     features: { recordings: true, voice_dictation: false }, public_catalog_mode: 'automatic',
   }, undefined)
+})
+
+describe('turning private calendars back on', () => {
+  const owner = { user: { is_platform_owner: true }, schoolSlug: 'sample-school', syncSession: vi.fn() }
+  const off = { ...data, features: { ...data.features, calendar_subscriptions: false } }
+  const button = (label: string) =>
+    // Modal exit copies left in document.body are inert, so look only in the live tree.
+    Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.includes(label)) as HTMLButtonElement | undefined
+
+  async function turnOnAndSave() {
+    const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-calendar_subscriptions]')!
+    expect(select.disabled).toBe(false)
+    await act(async () => { select.value = 'on'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => button('Save features')!.click())
+  }
+
+  it.each([
+    ['Turn back on and restore them', 'restore'],
+    ['Turn back on and revoke them all', 'revoke'],
+  ] as const)('asks the owner what happens to paused links, then saves the choice (%s)', async (label, choice) => {
+    useAuthContext.mockReturnValue(owner)
+    api.getFeatureSettings.mockResolvedValue({ data: { ...off, paused_calendar_links: 3 } })
+    api.saveFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, calendar_subscriptions: true } } })
+    await act(async () => root.render(<FeatureSettings />))
+
+    await turnOnAndSave()
+    expect(api.saveFeatureSettings).not.toHaveBeenCalled()
+    const dialog = container.querySelector('[role=dialog]')!
+    expect(dialog.textContent).toContain('3 private calendar links were paused.')
+    expect(button('Turn back on and restore them')).toBeTruthy()
+    expect(button('Turn back on and revoke them all')).toBeTruthy()
+
+    await act(async () => button(label)!.click())
+    expect(api.saveFeatureSettings).toHaveBeenCalledWith({
+      features: { recordings: true, calendar_subscriptions: true },
+      public_catalog_mode: 'automatic',
+      paused_calendar_links: choice,
+    }, undefined)
+    expect(container.querySelector('[role=dialog]')).toBeNull()
+    expect(container.textContent).toContain(choice === 'revoke' ? 'Paused calendar links were revoked' : 'Features saved.')
+  })
+
+  it('cancelling the choice saves nothing', async () => {
+    useAuthContext.mockReturnValue(owner)
+    api.getFeatureSettings.mockResolvedValue({ data: { ...off, paused_calendar_links: 1 } })
+    await act(async () => root.render(<FeatureSettings />))
+
+    await turnOnAndSave()
+    expect(container.querySelector('[role=dialog]')!.textContent).toContain('1 private calendar link was paused.')
+    await act(async () => button('Cancel')!.click())
+    expect(container.querySelector('[role=dialog]')).toBeNull()
+    expect(api.saveFeatureSettings).not.toHaveBeenCalled()
+  })
+
+  it('turns calendars back on without asking when no links are paused', async () => {
+    useAuthContext.mockReturnValue(owner)
+    api.getFeatureSettings.mockResolvedValue({ data: off })
+    await act(async () => root.render(<FeatureSettings />))
+
+    await turnOnAndSave()
+    expect(container.querySelector('[role=dialog]')).toBeNull()
+    expect(api.saveFeatureSettings).toHaveBeenCalledWith({
+      features: { recordings: true, calendar_subscriptions: true }, public_catalog_mode: 'automatic',
+    }, undefined)
+  })
+
+  it('refreshes the session after the calendar switch changes, so staff screens see it', async () => {
+    const syncSession = vi.fn()
+    useAuthContext.mockReturnValue({ ...owner, syncSession })
+    api.getFeatureSettings.mockResolvedValue({ data: off })
+    api.saveFeatureSettings.mockResolvedValue({ data: { ...data, features: { ...data.features, calendar_subscriptions: true } } })
+    await act(async () => root.render(<FeatureSettings />))
+
+    await turnOnAndSave()
+    expect(syncSession).toHaveBeenCalledOnce()
+
+    // Saving again with the switch unchanged leaves the session alone.
+    await act(async () => button('Save features')!.click())
+    expect(api.saveFeatureSettings).toHaveBeenCalledTimes(2)
+    expect(syncSession).toHaveBeenCalledOnce()
+  })
+
+  it('asks when the server reports links paused after the page loaded', async () => {
+    useAuthContext.mockReturnValue(owner)
+    api.getFeatureSettings
+      .mockResolvedValueOnce({ data: off })
+      .mockResolvedValueOnce({ data: { ...off, paused_calendar_links: 2 } })
+    api.saveFeatureSettings
+      .mockResolvedValueOnce({ data: null, error: '2 private calendar links were paused.', status: 409, errorCode: 'paused_calendar_links_choice_required' })
+      .mockResolvedValueOnce({ data: { ...data, features: { ...data.features, calendar_subscriptions: true } } })
+    await act(async () => root.render(<FeatureSettings />))
+
+    await turnOnAndSave()
+    expect(container.querySelector('[role=dialog]')!.textContent).toContain('2 private calendar links were paused.')
+    await act(async () => button('Turn back on and restore them')!.click())
+    expect(api.saveFeatureSettings).toHaveBeenLastCalledWith(expect.objectContaining({ paused_calendar_links: 'restore' }), undefined)
+  })
+
+  it('shows Private calendars to school admins as owner-only', async () => {
+    useAuthContext.mockReturnValue({ user: { is_platform_owner: false }, schoolSlug: 'sample-school', syncSession: vi.fn() })
+    api.getFeatureSettings.mockResolvedValue({ data: { ...off, paused_calendar_links: 4 } })
+    await act(async () => root.render(<FeatureSettings />))
+
+    const select = container.querySelector<HTMLSelectElement>('select[aria-describedby=feature-help-calendar_subscriptions]')!
+    expect(select.disabled).toBe(true)
+    expect(container.querySelector('#feature-help-calendar_subscriptions')?.textContent).toBe('Not available for schools yet')
+    await act(async () => button('Save features')!.click())
+    expect(container.querySelector('[role=dialog]')).toBeNull()
+    expect(api.saveFeatureSettings).toHaveBeenCalledWith({ features: { recordings: true }, public_catalog_mode: 'automatic' }, undefined)
+  })
 })

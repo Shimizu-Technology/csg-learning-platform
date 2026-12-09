@@ -1724,8 +1724,11 @@ process-local limiter store before increasing Puma processes or instances.
 Set `CALENDAR_FEED_ORIGIN` to the canonical HTTPS origin that serves
 `/api/v1/calendar/feed.ics` directly. Link creation is unavailable until this
 origin is configured. Each activated school opts in through
-`features.calendar_subscriptions`. Turning the switch off stops refreshes.
-Still-eligible links can resume when the switch is back on. Revoked links
+`features.calendar_subscriptions`. Turning the switch off pauses links: feeds
+stop refreshing and nobody can create or replace a link, but holders can still
+revoke their own. Turning it back on while links are paused asks the platform
+owner to restore them (still-eligible links resume) or revoke them all (people
+re-subscribe); the server refuses the change without that choice. Revoked links
 stay invalid.
 
 Before enabling a school, use a disposable fixture token to verify that

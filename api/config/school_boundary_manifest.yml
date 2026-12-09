@@ -2534,8 +2534,8 @@ api/v1/feature_settings#show:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "Selected school admin or assigned instructor for class settings; instructor writes are limited to voice dictation."
-  tests: ["test/integration/school_membership_authorization_test.rb"]
+  policy: "Selected school admin or assigned instructor for class settings; instructor writes are limited to voice dictation. The paused calendar link count comes from CalendarSubscription.active_for_school(context: current_school_context)."
+  tests: ["test/integration/school_membership_authorization_test.rb", "test/integration/calendar_subscriptions_test.rb"]
   routes:
     - "GET /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
     - "GET /api/v1/feature_settings(.:format)"
@@ -2555,8 +2555,8 @@ api/v1/feature_settings#update:
   observer: deny
   scope: school_scoped
   school_path: membership
-  policy: "Selected school admin or assigned instructor for class settings; instructor writes are limited to voice dictation."
-  tests: ["test/integration/school_membership_authorization_test.rb"]
+  policy: "Selected school admin or assigned instructor for class settings; instructor writes are limited to voice dictation. Turning calendar subscriptions back on counts and revokes paused links only through CalendarSubscription.active_for_school(context: current_school_context)."
+  tests: ["test/integration/school_membership_authorization_test.rb", "test/integration/calendar_subscriptions_test.rb"]
   routes:
     - "PATCH /api/v1/cohorts/:cohort_id/feature_settings(.:format)"
     - "PATCH /api/v1/feature_settings(.:format)"
