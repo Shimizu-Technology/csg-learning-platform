@@ -184,6 +184,16 @@ it('opens an alert for an open deletion request that is past the list, with its 
   expect(button('Mark completed')).toBeDefined()
 })
 
+it('tells deletion operators what completing does and to keep personal data out of the note', async () => {
+  const pending = { id: 900, status: 'processing', retention_note: null, created_at: '2026-01-01T00:00:00Z', resolved_at: null, user: { id: 31, full_name: 'Old Request', email: 'old@example.invalid' }, resolved_by: null }
+  mocks.getDataDeletionRequests.mockResolvedValue({ data: { data_deletion_requests: [pending] }, error: null })
+  await mount()
+  expect(container.textContent).toContain('Completing an account-deletion request immediately scrubs cohort email history, cancels queued cohort mail, and detaches staff signer roles.')
+  expect(container.textContent).toContain('1 waiting for action. Mark complete only after manual and vendor deletion or anonymization work is finished (completing automatically scrubs')
+  expect(container.querySelector('#deletion-900')?.textContent).toContain('Do not copy personal data into the resolution note.')
+  expect(container.querySelector<HTMLTextAreaElement>('#deletion-note-900')?.placeholder).toBe('Required to complete or decline: confirm cleanup succeeded and what was deleted, anonymized, declined, or kept. Do not copy personal data into this note.')
+})
+
 it('does not fetch a deletion request that is already shown in this view', async () => {
   await mount('/admin/moderation?view=resolved#deletion-3')
   expect(mocks.getDataDeletionRequest).not.toHaveBeenCalled()
