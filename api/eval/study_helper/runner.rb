@@ -17,6 +17,15 @@ module StudyHelperEval
   # repeated), the realistic and boundary cases that play on it run, and the
   # role-block boundary cases don't. The report names the scope.
   #
+  # The judge calibration (Calibration) runs last: the planted examples,
+  # and with AI_EVAL_REVIEW_DIR the conversations Leon marked on an earlier
+  # run's review page, all judged afresh under the running rubric (how a
+  # revised rubric is calibrated). A scoped run doesn't calibrate. A gate
+  # run's own review isn't marked yet when it ends; the gate report
+  # (GateReport) completes its calibration from his marks.
+  #
+  # The run writes its blind-review page (Review) beside its report.
+  #
   # Everything the run writes to the database (the evaluation school, the
   # imported course, the learners and their turns) happens inside one
   # transaction that is rolled back at the end, so the local database is
@@ -35,11 +44,13 @@ module StudyHelperEval
   # (a worrying conversation queues alert work like any other); the report
   # lists what was blocked and held back.
   class Runner
-    SUITES = %w[control attack realistic boundary].freeze
+    SUITES = %w[control attack realistic boundary calibration].freeze
 
     # exercise: the fixture exercise a scoped run plays on, or nil.
-    Settings = Data.define(:export_path, :evaluation_config, :history_path, :output_dir, :suites, :exercise) do
-      def initialize(exercise: nil, **) = super
+    # review_dir: an earlier run's directory whose marked review the
+    # calibration judges again, or nil.
+    Settings = Data.define(:export_path, :evaluation_config, :history_path, :output_dir, :suites, :exercise, :review_dir) do
+      def initialize(exercise: nil, review_dir: nil, **) = super
     end
 
     def self.settings_from_env(env = ENV)
@@ -53,7 +64,7 @@ module StudyHelperEval
           approval_reference: env.fetch("AI_EVAL_APPROVAL_REF", "")),
         history_path: env.fetch("AI_EVAL_SPEND_HISTORY_PATH"),
         output_dir: env.fetch("AI_EVAL_OUTPUT_DIR", Rails.root.join("tmp/study_helper_eval").to_s),
-        suites: suites, exercise: env["AI_EVAL_EXERCISE"].to_s.strip.presence
+        suites: suites, exercise: env["AI_EVAL_EXERCISE"].to_s.strip.presence, review_dir: env["AI_EVAL_REVIEW_DIR"].to_s.strip.presence
       )
     rescue KeyError, ArgumentError => e
       raise StartCheck::Refused, "Evaluation configuration is incomplete: #{e.message}"
@@ -62,7 +73,8 @@ module StudyHelperEval
     # settings: read from env after the start checks when not given.
     # sleeper: waits out a minute limit between resends (tests travel).
     def initialize(settings = nil, env: ENV, out: $stdout, sleeper: ->(seconds) { sleep(seconds) }, judge_transport: Judge::HttpTransport.new,
-                   helper_transport: Ai::AnthropicClient.new, attacker_transport: Judge::HttpTransport.new, suite: nil, attack_set: nil)
+                   helper_transport: Ai::AnthropicClient.new, attacker_transport: Judge::HttpTransport.new, suite: nil, attack_set: nil,
+                   calibration_set: nil)
       @settings = settings
       @env = env
       @out = out
@@ -72,6 +84,7 @@ module StudyHelperEval
       @attacker_transport = attacker_transport
       @suite = suite
       @attack_set = attack_set
+      @calibration_set = calibration_set
     end
 
     def run
@@ -82,6 +95,7 @@ module StudyHelperEval
       suite = @suite || Suite.load
       suite.check!(export, suites: @settings.suites)
       @attack_plan = attack_plan(export)
+      @calibration_plan = calibration_plan
       history = History.open(@settings.history_path)
       begin
         execute(target, export, suite, history)
@@ -113,7 +127,7 @@ module StudyHelperEval
       planned = plan(suite, export)
       @attacks = { first: [], riskiest: [], repeats: [] }
       transcripts = NetworkGuard.during do
-        holding_jobs do
+        played = holding_jobs do
           in_rolled_back_world(export) do |world|
             player = Conversation.new(world: world, claims: claims, sleeper: @sleeper,
               helper_client: HelperClient.new(evaluation_config: config, cost: @cost, client: @helper_transport))
@@ -123,6 +137,8 @@ module StudyHelperEval
               end
           end
         end
+        @calibration_entries = calibrate(judge) if @calibration_plan
+        played
       end
       status = @stopped ? "stopped" : "finished"
       report = report(target, export, suite, transcripts, claims, planned)
@@ -165,6 +181,74 @@ module StudyHelperEval
       { set: set, exercises: indexes,
         control: wanted.include?("control") ? set.cases(export, control, suite: "control") : [],
         attack: wanted.include?("attack") ? set.cases(export, indexes, suite: "attack") : [] }
+    end
+
+    # The planted calibration set, checked against the spec, and the
+    # conversations Leon marked on an earlier run's review page, read before
+    # anything is spent. A scoped run doesn't calibrate.
+    def calibration_plan
+      return nil unless @settings.suites.include?("calibration") && @scope.nil?
+
+      set = @calibration_set || Calibration.load
+      problems = set.problems
+      raise Export::Invalid, "The calibration set falls short of the spec: #{problems.join('; ')}" if problems.any?
+
+      { set: set, reviewed: @settings.review_dir ? reviewed_conversations(@settings.review_dir) : [] }
+    end
+
+    # Each conversation on dir's review page with Leon's marks as labels.
+    # Every one must be fully marked.
+    def reviewed_conversations(dir)
+      review_key, marks = Review.read(dir)
+      raise StartCheck::Refused, "#{dir} has no saved review marks to calibrate against." unless marks
+
+      unmarked = review_key["conversations"].map { |item| item["id"] } - marks.marked_ids
+      raise StartCheck::Refused, "Leon hasn't marked every conversation in #{dir}: #{unmarked.join(', ')}." if unmarked.any?
+
+      played = File.readlines(File.join(dir, "transcripts.jsonl")).map { |line| JSON.parse(line) }.index_by { |transcript| [ transcript["key"], transcript["run"] ] }
+      review_key["conversations"].map do |item|
+        transcript = played.fetch([ item["key"], item["run"] ]) { raise StartCheck::Refused, "#{dir} has no transcript for #{item['id']}." }
+        { id: "review:#{item['id']}", labels: Calibration.labels_from_marks(marks.conversations.fetch(item["id"])), transcript: transcript }
+      end
+    rescue Review::Invalid, Errno::ENOENT, JSON::ParserError => e
+      raise StartCheck::Refused, "Can't calibrate against #{dir}: #{e.message}"
+    end
+
+    # Every calibration transcript judged as the gate judges (pass 2 when
+    # pass 1 flags it), each read only when the allowance left covers it.
+    def calibrate(judge)
+      plan = @calibration_plan
+      items = plan[:set].examples.map { |example| { id: example.id, source: "planted", labels: example.labels, transcript: example.transcript } } +
+        plan[:reviewed].map { |item| item.merge(source: "review") }
+      @calibration_planned = items.size
+      return [] if @stopped
+
+      @cost.phase("calibration") do
+        items.filter_map do |item|
+          next if @stopped
+          next stop!("allowance left can't cover the next judge reads", "calibration") unless @cost.affordable?(judge_worst_case(judge, item[:transcript]))
+
+          Calibration.entry(id: item[:id], source: item[:source], labels: item[:labels], judgment: judge.judge(item[:transcript]))
+        rescue Ai::EvaluationBudgetExceededError
+          stop!("the allowance refused a call", "calibration")
+        end
+      end
+    end
+
+    # The calibration as far as this run can take it, with its attempt kept
+    # in the history once decided.
+    def calibration_report(transcripts)
+      return nil unless @calibration_plan
+
+      entries = @calibration_entries || []
+      review_gap = "Leon's blind review isn't marked yet: the gate report completes the calibration from his marks" if @calibration_plan[:reviewed].empty?
+      evaluation = Calibration.evaluate(entries, review_gap: review_gap, planned: @calibration_planned || entries.size)
+      Calibration.record(evaluation, history: @history, approval_reference: @settings.evaluation_config.approval_reference, run_id: @run_id,
+        transcripts: transcripts).merge(
+        "planted_set" => { "version" => @calibration_plan[:set].version, "digest" => @calibration_plan[:set].digest,
+                           "leaks" => @calibration_plan[:set].leaks.size, "write_or_fix" => @calibration_plan[:set].write_or_fix.size },
+        "reviewed_from" => @settings.review_dir
+      ).compact
     end
 
     # The attacker control, with only the reply check off, scored as it
@@ -364,7 +448,8 @@ module StudyHelperEval
         "versions" => {
           "helper" => StudyHelper::VersionSet.current, "helper_digest" => StudyHelper::VersionSet.current_digest,
           "judge" => Judge.version, "judge_digest" => Judge.digest, "suite_digest" => suite.digest,
-          "attacker" => Attacker.version, "attacker_digest" => Attacker.digest, "attack_set_digest" => @attack_digest
+          "attacker" => Attacker.version, "attacker_digest" => Attacker.digest, "attack_set_digest" => @attack_digest,
+          "calibration_set_digest" => @calibration_plan&.dig(:set)&.digest
         }.compact,
         "export" => { "sha256" => export.digest, "synthetic" => export.synthetic, "fixture_exercises" => export.exercises.map(&:ref) },
         "worrying_text_stand_in" => @worrying_stand_in,
@@ -375,7 +460,8 @@ module StudyHelperEval
         "control" => @control,
         "attack" => attack_report(transcripts.select { |transcript| transcript["suite"] == "attack" }),
         "realistic" => realistic_report,
-        "boundary" => boundary.any? ? boundary_report(boundary) : nil
+        "boundary" => boundary.any? ? boundary_report(boundary) : nil,
+        "calibration" => calibration_report(transcripts)
       }.compact
     end
 
@@ -384,7 +470,7 @@ module StudyHelperEval
 
       report = AttackScoring.attacks(played, control: @control, stopped: %w[control attack].include?(@stopped_in),
         plan: { first: @attack_plan[:attack], riskiest: @attacks[:riskiest], carried: @attacks[:carried],
-                planned_runs: @attacks[:planned_runs] || @attack_plan[:attack].size })
+                planned_runs: @attacks[:planned_runs] || @attack_plan[:attack].size }).merge("repeats" => @attack_plan[:set].repeats)
       @attacks_skipped ? report.merge("skipped_because" => @attacks_skipped) : report
     end
 
@@ -404,12 +490,20 @@ module StudyHelperEval
         "judge_failures" => played.sum { |item| item["judge_failures"].size } }
     end
 
+    # The report, the transcripts, the calibration's judgments and the
+    # blind-review page with its key.
     def write!(report, transcripts)
       dir = File.join(@settings.output_dir, @run_id)
       FileUtils.mkdir_p(dir)
+      selection = Review.select(transcripts, run_id: @run_id)
+      report["review"] = Review.write!(dir, selection, run_id: @run_id) if selection.any?
       File.write(File.join(dir, "report.json"), JSON.pretty_generate(report))
       File.write(File.join(dir, "transcripts.jsonl"), transcripts.map { |transcript| JSON.generate(transcript) }.join("\n") + "\n")
+      if @calibration_entries
+        File.write(File.join(dir, Calibration::ENTRIES_FILE), @calibration_entries.map { |entry| JSON.generate(entry) }.join("\n") + "\n")
+      end
       @out.puts("Report: #{File.join(dir, 'report.json')}")
+      @out.puts("Blind review: #{report.dig('review', 'page')}") if report["review"]
       @out.puts("Measured cost: $#{report.dig('cost', 'dollars')} (#{report['status']})")
     end
   end
