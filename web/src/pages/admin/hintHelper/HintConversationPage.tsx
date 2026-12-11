@@ -142,29 +142,29 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
       />
       <CopyTranscriptStatus copy={copy} />
 
-      <section className="app-surface p-4 sm:p-6" aria-label="Conversation details">
-        <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+      <section className="app-surface p-3.5 sm:p-6" aria-label="Conversation details">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:gap-x-6 sm:gap-y-3 sm:text-sm lg:grid-cols-4">
           <Detail term="Started">{formatShortDateTime(conversation.started_at)}</Detail>
           <Detail term="Last message">{formatShortDateTime(conversation.last_message_at)}</Detail>
           <Detail term="Highest step">{STEP_LABELS[conversation.highest_step]}</Detail>
           <Detail term="Requests for the answer">{conversation.answer_request_count}</Detail>
         </dl>
         {conversation.flags.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-2" aria-label="Flags">
+          <div className="mt-3 flex flex-wrap gap-1.5 sm:mt-4 sm:gap-2" aria-label="Flags">
             {[...new Set(conversation.flags.map((flag) => flag.kind))].map((kind) => (
               <Badge key={kind} tone={FLAG_TONES[kind]}>{FLAG_LABELS[kind]}</Badge>
             ))}
           </div>
         )}
         {worrying.length > 0 && (
-          <ul className="mt-3 space-y-1 text-sm text-ink-secondary">
+          <ul className="mt-2.5 space-y-1 text-xs text-ink-secondary sm:mt-3 sm:text-sm">
             {worrying.map((flag) => (
               <li key={flag.id}>Worrying message alert, {formatShortDateTime(flag.created_at)}: {flag.alert && alertLabel(flag.alert)}</li>
             ))}
           </ul>
         )}
         {!conversation.learner_visible && (
-          <p className="mt-3 text-sm text-ink-muted">The learner saw no messages in this conversation.</p>
+          <p className="mt-2.5 text-xs text-ink-muted sm:mt-3 sm:text-sm">The learner saw no messages in this conversation.</p>
         )}
       </section>
 
@@ -187,8 +187,8 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
 function Detail({ term, children }: { term: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs font-semibold text-ink-muted">{term}</dt>
-      <dd className="mt-0.5 text-ink tabular-nums">{children}</dd>
+      <dt className="text-[11px] font-semibold leading-4 text-ink-muted sm:text-xs">{term}</dt>
+      <dd className="mt-0.5 text-ink tabular-nums [overflow-wrap:anywhere]">{children}</dd>
     </div>
   )
 }

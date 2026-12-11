@@ -1039,6 +1039,21 @@ it('scrolls newly arrived worrying and ordinary replies clear of a sticky lesson
     await type('Why does my loop stop early?')
     await submit()
     expect(scrollBy).toHaveBeenLastCalledWith({ top: 717 - (706 - 8), behavior: 'auto' })
+
+    // When the composer and its label sit under the bar after a reply, scrolls far enough to clear them too.
+    scrollBy.mockClear()
+    const labelSpy = vi.spyOn(HTMLLabelElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(713, 732))
+    const boxSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(742, 836))
+    try {
+      rectSpy.mockReturnValue(rect(536, 698))
+      mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'w3', status: 'worrying' }, screen_found: [], thread: { id: 5, messages: [student, { ...worrying, id: 12 }] }, fixed_text: worrying.body }, error: null, status: 200 })
+      await type('Still feeling stuck')
+      await submit()
+      expect(scrollBy).toHaveBeenLastCalledWith({ top: 836 - (706 - 8), behavior: 'auto' })
+    } finally {
+      labelSpy.mockRestore()
+      boxSpy.mockRestore()
+    }
   } finally {
     rectSpy.mockRestore()
     bar.remove()

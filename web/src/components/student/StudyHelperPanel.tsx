@@ -356,6 +356,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // of the sticky lesson bar without scrolling on initial panel load.
   const [revealReply, setRevealReply] = useState(0)
   const latestReplyRef = useRef<HTMLLIElement | null>(null)
+  const labelRef = useRef<HTMLLabelElement | null>(null)
+  const limitRef = useRef<HTMLDivElement | null>(null)
   // The fixed text of a new worrying answer, for screen readers, whether it
   // came in the conversation or on its own. Earlier conversations are never
   // announced again.
@@ -415,7 +417,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   useEffect(() => { threadRef.current = thread }, [thread])
   useEffect(() => {
     if (!revealReply || !latestReplyRef.current) return
-    revealElement(latestReplyRef.current, prefersReducedMotion() ? 'auto' : 'smooth')
+    revealElement(
+      latestReplyRef.current,
+      prefersReducedMotion() ? 'auto' : 'smooth',
+      [boxRef.current, labelRef.current, limitRef.current],
+    )
   }, [revealReply])
 
   // Decoding runs in its own chunk, loaded only when code arrived. Any
@@ -835,7 +841,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           </p>
         )}
         {limits && stop && (
-          <div data-study-helper-limit={limits.state} className="mb-3 flex gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-sm leading-6 text-ink">
+          <div ref={limitRef} data-study-helper-limit={limits.state} className="mb-3 flex gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-sm leading-6 text-ink">
             {limits.state === 'budget_stop'
               ? <CirclePause className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
               : <Clock className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />}
@@ -848,7 +854,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         {left && <p data-study-helper-left className="mb-3 text-sm text-ink-secondary">{left}</p>}
       </div>
       <form data-study-helper-form onSubmit={(event) => void send(event)}>
-        <label htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>
+        <label ref={labelRef} htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>
         <div data-study-helper-field>
           <textarea
             ref={attachBox}
