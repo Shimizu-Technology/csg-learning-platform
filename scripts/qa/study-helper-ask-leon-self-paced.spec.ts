@@ -106,10 +106,12 @@ test('self-paced Ask Leon opens prefilled DM with conversation attached, sends, 
   expect(sent.message.source?.id).toBe(fixture.active_thread_id)
   expect(sent.message.source?.learner_path).toBe(expectedLearnerPath)
 
-  const learnerCard = page.locator(`[data-message-source]:has(a[href="${expectedLearnerPath}"])`).last()
+  const learnerCard = page.locator(`div:has(> #message-${sentMessageId}) > [data-message-source]`)
+  const learnerCardLink = learnerCard.locator('a')
   await expect(learnerCard).toBeVisible({ timeout: 20_000 })
   await expect(learnerCard).toContainText('About Reflect · your hint conversation')
-  await measure(page, 'self-paced-dm-learner-card', info.project.name, '[data-message-source]')
+  await expect(learnerCardLink).toHaveAttribute('href', expectedLearnerPath)
+  await measure(page, 'self-paced-dm-learner-card', info.project.name, `div:has(> #message-${sentMessageId}) > [data-message-source]`)
 
   // Extract DM id so the instructor (persona 2) opens the same DM and clicks the exact card for sentMessageId.
   const dmMatch = page.url().match(/\/messages\/dm\/(\d+)/)
