@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LessonExperience } from './LessonExperience'
 import { StudyHelperPanel } from './StudyHelperPanel'
 import { HELPER_RELEASE_MS, PHONE_LAYOUT_QUERY } from '../../lib/useHelperEngagement'
+import { REVEAL_DELAY_MS, REVEAL_GAP_PX } from '../../lib/revealAboveKeyboard'
 import type { LessonDetail } from '../../types/api'
 
 const mocks = vi.hoisted(() => ({ updateProgress: vi.fn(), getPanel: vi.fn(), send: vi.fn() }))
@@ -48,7 +49,26 @@ function setLayout(phone: boolean) {
 }
 
 beforeEach(async () => {
-  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [] }, error: null, status: 200 })
+  mocks.getPanel.mockResolvedValue({
+    data: {
+      available: true,
+      disclosure,
+      message_max: 1500,
+      thread: null,
+      earlier_threads: [],
+      limits: {
+        state: 'open',
+        daily_limit: 30,
+        remaining_today: 20,
+        resets_at: '2026-12-11T00:00:00+10:00',
+        resumes_on: null,
+        support: { mode: 'available', instructor_first_name: 'Leon', ended_on: null, route: 'help_request' },
+      },
+      ask_leon: { exercise_label: 'Loops', open_help_request_id: null },
+    },
+    error: null,
+    status: 200,
+  })
   Element.prototype.scrollIntoView = vi.fn()
   window.scrollBy = vi.fn() as unknown as typeof window.scrollBy
 })
@@ -265,6 +285,57 @@ it('scrolls a worrying reply clear of the lesson bar while the bar is stepped as
     labelSpy.mockRestore()
     boxSpy.mockRestore()
     actionsSpy.mockRestore()
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalViewport })
+  }
+})
+
+it('steps the bar aside while the Ask Leon field has focus, keeps Cancel and Send above the keyboard, and returns 300ms after blur', async () => {
+  await render()
+  const originalViewport = window.visualViewport
+  const scrollBy = vi.fn()
+  window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+  Object.defineProperty(window, 'visualViewport', {
+    configurable: true,
+    value: { offsetTop: 0, height: 508, addEventListener: vi.fn(), removeEventListener: vi.fn() },
+  })
+  const divSpy = vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLDivElement) {
+    if (this.hasAttribute('data-study-helper-field') && this.closest('[data-study-helper-ask-leon]')) {
+      return { top: 380, bottom: 520, height: 140 } as DOMRect
+    }
+    return { top: 0, bottom: 0, height: 0 } as DOMRect
+  })
+  const buttonSpy = vi.spyOn(HTMLButtonElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLButtonElement) {
+    if (this.type === 'submit' && this.closest('[data-study-helper-ask-leon]')) {
+      return { top: 532, bottom: 576, height: 44 } as DOMRect
+    }
+    return { top: 0, bottom: 0, height: 0 } as DOMRect
+  })
+  try {
+    expect(hidden()).toBe(false)
+    act(() => buttonNamed('Ask Leon')!.click())
+    const askBox = host.querySelector<HTMLTextAreaElement>('#hint-helper-ask-7')!
+    const askSend = host.querySelector<HTMLButtonElement>('[data-study-helper-ask-leon] button[type="submit"]')!
+    expect(document.activeElement).toBe(askBox)
+    expect(askBox.form?.hasAttribute('data-study-helper-form')).toBe(true)
+    expect(hidden()).toBe(true)
+
+    // After REVEAL_DELAY_MS, keepFieldAboveKeyboard scrolls the Ask Leon field + Cancel/Send above the keyboard (508 - 8 = 500).
+    await wait(REVEAL_DELAY_MS)
+    expect(scrollBy).toHaveBeenCalledWith({ top: 576 - (508 - REVEAL_GAP_PX), behavior: 'smooth' })
+
+    // Mobile Safari press on Ask Leon Send blurs the box without focusing the button; bar stays aside until 300ms after release.
+    pointer('pointerdown', askSend)
+    act(() => askBox.blur())
+    await wait(HELPER_RELEASE_MS * 2)
+    expect(hidden()).toBe(true)
+    pointer('pointerup', askSend)
+    await wait(HELPER_RELEASE_MS - 1)
+    expect(hidden()).toBe(true)
+    await wait(1)
+    expect(hidden()).toBe(false)
+  } finally {
+    divSpy.mockRestore()
+    buttonSpy.mockRestore()
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalViewport })
   }
 })

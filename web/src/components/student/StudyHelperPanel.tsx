@@ -422,10 +422,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // can go away or be disabled without a blur, so it also runs on the next
   // focus, on blur, while sending and on unmount.
   const stopKeepInView = useRef<(() => void) | null>(null)
-  const endKeepInView = () => {
+  const endKeepInView = useCallback(() => {
     stopKeepInView.current?.()
     stopKeepInView.current = null
-  }
+  }, [])
 
   useEffect(() => {
     mounted.current = true
@@ -716,7 +716,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       stopKeepInView.current = keepFieldAboveKeyboard(box, group, box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null, behavior)
       return
     }
-    const timer = window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior }), 300)
+    const timer = window.setTimeout(() => box.scrollIntoView?.({ block: 'center', behavior }), 300)
     stopKeepInView.current = () => window.clearTimeout(timer)
   }
 
