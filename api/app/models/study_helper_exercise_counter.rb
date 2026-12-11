@@ -18,7 +18,7 @@ class StudyHelperExerciseCounter < ApplicationRecord
 
   # Counters whose metadata hasn't expired; an expired counter reads as gone
   # before the purge deletes it.
-  scope :live, ->(now = Time.current) { where(arel_table[:metadata_expires_at].gt(now)) }
+  scope :unexpired, ->(now = Time.current) { where(arel_table[:metadata_expires_at].gt(now)) }
 
   def examples_left = [ EXAMPLE_BUDGET - examples_used, 0 ].max
 

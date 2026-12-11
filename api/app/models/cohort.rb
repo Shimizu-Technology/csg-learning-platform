@@ -769,6 +769,6 @@ class Cohort < ApplicationRecord
   end
 
   def purge_study_helper_for_deleted_cohort
-    StudyHelper::Purger.cleanup_for_deleted_cohort!(id)
+    StudyHelper::Purger.cleanup_for_deleted_cohort!(id, school_id: school_id)
   end
 end

@@ -22,15 +22,18 @@ module StudyHelper
   #
   # Its retention purgers for Ai::RetentionPurger (hourly):
   # - Content purge (with retained_probe for /privacy): nulls expired message
-  #   bodies and code cards and expired weekly review notes at content_expires_at
-  #   (90 days, or a shorter school expiry).
-  # - Metadata purge: deletes expired turns, review marks, threads (deleting
-  #   their worrying flags' notifications first and cascading messages, flags
-  #   and review marks), remaining expired flags (with their notifications),
-  #   expired exercise counters (flags before counters, turn -> thread ->
-  #   counter order), and alert windows older than 24 hours.
-  # Each step runs in short batched transactions with FOR UPDATE SKIP LOCKED,
-  # and a step that fails is reported without stopping the steps after it; the
+  #   bodies and code cards and expired weekly review notes at each row's
+  #   content_expires_at (90 days by default).
+  # - Metadata purge: deletes expired turns, review marks, threads (taking
+  #   school FOR SHARE and locking referencing turns before locking threads so
+  #   ON DELETE SET NULL on study_helper_turns.thread_id never waits on a
+  #   concurrent operator purge or turn write, then deleting worrying flags'
+  #   notifications and threads), remaining expired flags (with their
+  #   notifications), expired exercise counters (flags before counters,
+  #   turn -> thread -> counter order), and alert windows older than 24 hours.
+  # Each step runs in short batched transactions with FOR UPDATE SKIP LOCKED
+  # (skipping rows held by concurrent transactions rather than blocking), and
+  # a step that fails is reported without stopping the steps after it; the
   # first failure is raised once every step has run, so the task reports it.
   module Purger
     FEATURE_KEY = TurnEnvelope::FEATURE_KEY
@@ -158,20 +161,55 @@ module StudyHelper
 
     def delete_expired_threads!(now:, batch_size:)
       total = 0
+      after_id = 0
       loop do
-        batch_count = 0
-        deleted = StudyHelperThread.transaction do
-          ids = StudyHelperThread.where(metadata_expires_at: ..now)
-            .order(:id).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").pluck(:id)
-          next 0 if ids.empty?
+        candidates = StudyHelperThread.where(metadata_expires_at: ..now)
+          .where("id > ?", after_id).order(:id).limit(batch_size).pluck(:id, :school_id)
+        break if candidates.empty?
 
-          batch_count = ids.size
-          flag_ids = StudyHelperFlag.where(thread_id: ids).order(:id).lock.pluck(:id)
+        after_id = candidates.last.first
+        candidate_school_ids = candidates.map(&:last).uniq.sort
+        total += StudyHelperThread.transaction do
+          # Take School FOR SHARE (SKIP LOCKED) in id order first so this batch
+          # does not collide with Ai::OperatorPurger (which holds School FOR NO
+          # KEY UPDATE). Then lock referencing turns (FOR UPDATE SKIP LOCKED)
+          # BEFORE locking threads, matching TurnRecorder and purge_user_content
+          # (school -> turn -> thread -> flag): any thread with a turn locked by
+          # another transaction is dropped from this batch so ON DELETE SET NULL
+          # on study_helper_turns.thread_id never blocks or deadlocks on that turn.
+          locked_school_ids = School.where(id: candidate_school_ids).order(:id).lock("FOR SHARE SKIP LOCKED").pluck(:id)
+          next 0 if locked_school_ids.empty?
+
+          eligible_ids = candidates.filter_map { |id, school_id| id if locked_school_ids.include?(school_id) }
+          all_turns = StudyHelperTurn.where(school_id: locked_school_ids, thread_id: eligible_ids).pluck(:id, :thread_id)
+          locked_turn_ids = if all_turns.any?
+            StudyHelperTurn.where(id: all_turns.map(&:first)).order(:id).lock("FOR UPDATE SKIP LOCKED").pluck(:id).to_set
+          else
+            Set.new
+          end
+          busy_thread_ids = all_turns.each_with_object(Set.new) do |(turn_id, thread_id), busy|
+            busy << thread_id unless locked_turn_ids.include?(turn_id)
+          end
+
+          lockable_ids = eligible_ids.reject { |id| busy_thread_ids.include?(id) }
+          next 0 if lockable_ids.empty?
+
+          locked_rows = StudyHelperThread.where(id: lockable_ids).order(:id).lock("FOR UPDATE SKIP LOCKED").pluck(:id, :school_id)
+          next 0 if locked_rows.empty?
+
+          locked_ids = locked_rows.map(&:first)
+          locked_thread_schools = locked_rows.map(&:last).uniq
+          # Recheck after locking threads in case a turn attached between the turn check and the thread lock.
+          new_turn_threads = StudyHelperTurn.where(school_id: locked_thread_schools, thread_id: locked_ids)
+            .where.not(id: locked_turn_ids.to_a).distinct.pluck(:thread_id)
+          locked_ids -= new_turn_threads
+          next 0 if locked_ids.empty?
+
+          flag_ids = StudyHelperFlag.where(school_id: locked_thread_schools, thread_id: locked_ids).order(:id).lock.pluck(:id)
           notifications = flag_ids.any? ? Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flag_ids).delete_all : 0
-          notifications + StudyHelperThread.where(id: ids).delete_all
+          notifications + StudyHelperThread.where(id: locked_ids).delete_all
         end
-        total += deleted
-        break if batch_count < batch_size
+        break if candidates.size < batch_size
       end
       total
     end
@@ -273,17 +311,21 @@ module StudyHelper
     # Called from Cohort#before_destroy, before DELETE FROM cohorts cascades
     # the cohort's threads and their flags. Deletes notifications whose
     # polymorphic notifiable is one of those flags.
-    def cleanup_for_deleted_cohort!(cohort_id)
+    def cleanup_for_deleted_cohort!(cohort_id, school_id: nil)
       return 0 unless cohort_id
 
-      delete_flag_notifications_for_threads!(StudyHelperThread.where(cohort_id: cohort_id))
+      scope = StudyHelperThread.where(cohort_id: cohort_id)
+      scope = scope.where(school_id: school_id) if school_id
+      delete_flag_notifications_for_threads!(scope)
     end
 
     def delete_flag_notifications_for_threads!(thread_scope)
-      thread_ids = thread_scope.order(:id).lock.pluck(:id)
-      return 0 if thread_ids.empty?
+      rows = thread_scope.order(:id).lock.pluck(:id, :school_id)
+      return 0 if rows.empty?
 
-      flag_ids = StudyHelperFlag.where(thread_id: thread_ids).order(:id).lock.pluck(:id)
+      thread_ids = rows.map(&:first)
+      school_ids = rows.map(&:last).uniq
+      flag_ids = StudyHelperFlag.where(school_id: school_ids, thread_id: thread_ids).order(:id).lock.pluck(:id)
       return 0 if flag_ids.empty?
 
       Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flag_ids).delete_all

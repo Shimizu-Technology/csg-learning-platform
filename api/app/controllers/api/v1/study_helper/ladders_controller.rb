@@ -22,7 +22,7 @@ module Api
           return if performed?
 
           threads = StudyHelperThread.live.learner_visible.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id)
-          counters = StudyHelperExerciseCounter.live.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id).index_by(&:content_block_id)
+          counters = StudyHelperExerciseCounter.unexpired.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id).index_by(&:content_block_id)
           blocks = ContentBlock.where(id: threads.select(:content_block_id), curriculum_id: cohort.curriculum_id).includes(:lesson).index_by(&:id)
           by_block = threads.order(last_message_at: :desc, id: :desc).to_a.group_by(&:content_block_id)
           ladders = by_block.filter_map do |block_id, block_threads|
@@ -46,7 +46,7 @@ module Api
           ::StudyHelper::TurnRecorder.reset_ladder!(context: current_school_context, cohort: cohort, user: learner, block: block, actor: current_user)
           threads = StudyHelperThread.live.learner_visible.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)
             .order(last_message_at: :desc, id: :desc).to_a
-          counter = StudyHelperExerciseCounter.live.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)
+          counter = StudyHelperExerciseCounter.unexpired.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)
 
           render json: { ladder: ladder_json(block, threads, counter) }
         end

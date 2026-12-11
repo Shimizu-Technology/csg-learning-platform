@@ -4961,8 +4961,8 @@ api/v1/study_helper/ladders#reset:
       guard: "Finds the exercise only on the curriculum of the cohort already found in this school; any other block is a 404."
     - lookup: "reset: StudyHelperThread.live.learner_visible.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
       guard: "Reads only the authorized learner's live threads in this school's cohort on the block already found there."
-    - lookup: "reset: StudyHelperExerciseCounter.live.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
-      guard: "Reads only the authorized learner's live counter in this school's cohort on the block already found there."
+    - lookup: "reset: StudyHelperExerciseCounter.unexpired.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
+      guard: "Reads only the authorized learner's unexpired counter in this school's cohort on the block already found there."
 api/v1/study_helper/alert_conversations#show:
   observer: deny
   scope: platform_global

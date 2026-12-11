@@ -114,6 +114,7 @@ module StudyHelper
 
       turn, created = admit_turn
       return turn_gone unless turn
+      return refuse("turn_not_found", :not_found) if !created && turn.metadata_expires_at <= @now
       return refuse("turn_conflict", :conflict) if turn.request_digest != request_digest
       return finished(turn) unless created
 
@@ -406,8 +407,9 @@ module StudyHelper
     # counter on its exercise, as read now. The model is told the step; its
     # reply can't move it.
     def decide_ladder(outcome)
-      thread = @thread_id.present? ? StudyHelperThread.find_by(id: @thread_id, school_id: @context.school_id, user_id: @user.id) : nil
-      counter = StudyHelperExerciseCounter.find_by(
+      now = Time.current
+      thread = @thread_id.present? ? StudyHelperThread.live(now).find_by(id: @thread_id, school_id: @context.school_id, user_id: @user.id) : nil
+      counter = StudyHelperExerciseCounter.unexpired(now).find_by(
         school_id: @context.school_id, cohort_id: @cohort.id, user_id: @user.id, content_block_id: thread&.content_block_id || @block.id
       )
       # The code shown so far on this exercise, across every thread. Read

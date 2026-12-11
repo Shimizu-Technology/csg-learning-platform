@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 require "stringio"
 
 # End-to-end scheduled retention purge for study helper records (p1.37; #707).
@@ -87,7 +88,7 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
 
   test "end-to-end scheduled purge with time travel enforces 24h, 90d content, and 12m metadata expiry while keeping tidy links and unsettled holds" do
     data = build_full_conversation!(at: NOW)
-    # A second alert window created 10 minutes before the 24h check stays alive.
+    # A second alert window claimed 12 hours after NOW is still within 24 hours at the 24h+1m check.
     other_learner = member!(:student, @school, first_name: "Recent")
     recent_window = StudyHelperAlertWindow.create!(
       school: @school, user: other_learner, last_claimed_at: NOW + 12.hours, last_flag: nil
@@ -295,7 +296,7 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
     assert_empty response.parsed_body.fetch("disclosures")
   end
 
-  test "shorter school retention timestamps expire and purge before default 90-day and 12-month rows" do
+  test "honours per-row expiry" do
     short = build_full_conversation!(at: NOW, content_retention: 30.days, metadata_retention: 180.days)
     standard_learner = member!(:student, @school, first_name: "Standard")
     Enrollment.create!(user: standard_learner, cohort: @cohort, status: :active)
@@ -323,35 +324,229 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
     assert Notification.exists?(standard[:notification].id)
   end
 
-  test "metadata purge deletes expired flags on still-live threads together with their notifications, runs flags before counters, and batches cleanly" do
-    # Live thread with an older expired worrying flag (e.g., multi-day thread extended thread.metadata_expires_at).
+  test "exact boundary: rows survive at expires_at - 1s and are purged at exact expires_at" do
     data = build_full_conversation!(at: NOW)
-    data[:thread].update_columns(metadata_expires_at: NOW + 18.months)
-    data[:worrying_flag].update_columns(metadata_expires_at: NOW + 12.months)
-    data[:counter].update_columns(metadata_expires_at: NOW + 12.months)
+    content_cutoff = NOW + 90.days
+    window_cutoff = NOW + 24.hours
+    meta_cutoff = NOW + 12.months
 
-    # Track exact step execution order in purge_expired_metadata.
-    step_order = []
-    original_run_steps = StudyHelper::Purger.method(:run_steps)
-    StudyHelper::Purger.define_singleton_method(:run_steps) do |kind, steps|
-      step_order.concat(steps.keys) if kind == "metadata"
-      original_run_steps.call(kind, steps)
+    # Alert window: survives at +24h - 1s, purged at exact +24h.
+    Ai::RetentionPurger.new.call(now: window_cutoff - 1.second)
+    assert StudyHelperAlertWindow.exists?(data[:alert_window].id), "alert window must survive 1s before 24h"
+    Ai::RetentionPurger.new.call(now: window_cutoff)
+    assert_not StudyHelperAlertWindow.exists?(data[:alert_window].id), "alert window must purge at exact 24h"
+
+    # Content: survives at content_expires_at - 1s, nulled at exact content_expires_at.
+    Ai::RetentionPurger.new.call(now: content_cutoff - 1.second)
+    assert data[:messages].all? { |m| m.reload.body.present? }, "message content must survive 1s before expiry"
+    assert data[:messages].first.code_card.present?, "code_card must survive 1s before expiry"
+    assert_equal SECRET_NOTE, data[:review_mark].reload.note, "review note must survive 1s before expiry"
+
+    Ai::RetentionPurger.new.call(now: content_cutoff)
+    assert data[:messages].all? { |m| m.reload.body.nil? && m.code_card.nil? }, "message content must purge at exact expiry"
+    assert_nil data[:review_mark].reload.note, "review note must purge at exact expiry"
+
+    # Metadata: survives at metadata_expires_at - 1s, deleted at exact metadata_expires_at.
+    Ai::RetentionPurger.new.call(now: meta_cutoff - 1.second)
+    assert StudyHelperTurn.exists?(data[:turn].id)
+    assert StudyHelperReviewMark.exists?(data[:review_mark].id)
+    assert StudyHelperThread.exists?(data[:thread].id)
+    assert StudyHelperFlag.exists?(data[:worrying_flag].id)
+    assert Notification.exists?(data[:notification].id)
+    assert StudyHelperExerciseCounter.exists?(data[:counter].id)
+
+    Ai::RetentionPurger.new.call(now: meta_cutoff)
+    assert_not StudyHelperTurn.exists?(data[:turn].id)
+    assert_not StudyHelperReviewMark.exists?(data[:review_mark].id)
+    assert_not StudyHelperThread.exists?(data[:thread].id)
+    assert_not StudyHelperFlag.exists?(data[:worrying_flag].id)
+    assert_not Notification.exists?(data[:notification].id)
+    assert_not StudyHelperExerciseCounter.exists?(data[:counter].id)
+  end
+
+  test "unexpired rows at another school survive both content and metadata purges" do
+    expired = build_full_conversation!(at: NOW)
+
+    other_curriculum = Curriculum.create!(name: "Other Python", school_id: @other_school.id)
+    other_mod = CurriculumModule.create!(curriculum: other_curriculum, name: "Week 1", position: 0, day_offset: 0, schedule_days: "daily")
+    other_lesson = Lesson.create!(curriculum_module: other_mod, title: "Lists", position: 0, release_day: 0)
+    other_block = other_lesson.content_blocks.create!(
+      block_type: :exercise, position: 0, title: "Count", study_helper_setting: :hints_on,
+      body: "Count items.", solution: "len(items)"
+    )
+    other_cohort = Cohort.create!(
+      name: "Other Cohort", curriculum: other_curriculum, school_id: @other_school.id,
+      start_date: NOW.to_date - 7, status: :active
+    )
+    other_learner = member!(:student, @other_school, first_name: "Other")
+    Enrollment.create!(user: other_learner, cohort: other_cohort, status: :active)
+    future = NOW + 18.months
+    other_thread = StudyHelperThread.create!(
+      school: @other_school, cohort: other_cohort, user: other_learner, curriculum: other_curriculum, content_block: other_block,
+      learner_visible: true, message_count: 1, last_message_at: NOW, created_at: NOW, metadata_expires_at: future
+    )
+    other_turn = StudyHelperTurn.create!(
+      envelope_id: SecureRandom.uuid, school: @other_school, user: other_learner, cohort: other_cohort, thread: other_thread,
+      client_request_id: SecureRandom.hex(8), request_digest: "a" * 64, block_fingerprint: "b" * 64,
+      status: "completed", deadline_at: NOW + 1.minute, completed_at: NOW, metadata_expires_at: future
+    )
+    other_msg = StudyHelperMessage.create_quietly!([ {
+      school_id: @other_school.id, thread_id: other_thread.id, turn_id: other_turn.id, role: "student", kind: "student",
+      visibility: "student", body: "Other school body", code_card: { "source" => "paste", "files" => [] },
+      content_expires_at: future, created_at: NOW, **StudyHelper::VersionSet.current.transform_keys(&:to_sym)
+    } ]).sole
+    other_flag = StudyHelperFlag.create!(
+      school: @other_school, thread: other_thread, kind: "worrying", turn: other_turn, message: other_msg,
+      alert_state: "delivered", alert_attempts: 1, alert_settled_at: NOW, created_at: NOW, metadata_expires_at: future
+    )
+    other_notification = StudyHelper::WorryingAlert.notify!(other_flag, owner: @owner, path: StudyHelper::WorryingAlert.path(other_flag.id))
+    other_counter = StudyHelperExerciseCounter.create!(
+      school: @other_school, cohort: other_cohort, user: other_learner, curriculum: other_curriculum, content_block: other_block,
+      examples_used: 1, metadata_expires_at: future
+    )
+    other_mark = StudyHelperReviewMark.create!(
+      school: @other_school, thread: other_thread, reviewer: @owner,
+      sample_week: NOW.to_date.beginning_of_week(:monday), verdict: "fine", note: "Other school note",
+      marked_at: NOW, content_expires_at: future, metadata_expires_at: future
+    )
+    other_window = StudyHelperAlertWindow.create!(
+      school: @other_school, user: other_learner, last_claimed_at: NOW + 12.months, last_flag: other_flag
+    )
+
+    travel_to NOW + 12.months + 1.minute
+    Ai::RetentionPurger.new.call(now: Time.current)
+
+    assert_not StudyHelperThread.exists?(expired[:thread].id)
+    assert_not StudyHelperTurn.exists?(expired[:turn].id)
+    assert_not StudyHelperExerciseCounter.exists?(expired[:counter].id)
+
+    assert StudyHelperThread.exists?(other_thread.id)
+    assert StudyHelperTurn.exists?(other_turn.id)
+    assert_equal "Other school body", other_msg.reload.body
+    assert other_msg.code_card.present?
+    assert StudyHelperFlag.exists?(other_flag.id)
+    assert Notification.exists?(other_notification.id)
+    assert StudyHelperExerciseCounter.exists?(other_counter.id)
+    assert_equal "Other school note", other_mark.reload.note
+    assert StudyHelperAlertWindow.exists?(other_window.id)
+  end
+
+  test "expired exercise counters are ignored by TurnService and reset to fresh defaults by TurnRecorder before purge runs" do
+    expired_counter = StudyHelperExerciseCounter.create!(
+      school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
+      examples_used: StudyHelperExerciseCounter::EXAMPLE_BUDGET,
+      read_error_digests: [ "a" * 64 ],
+      shown_raw_digests: [ "b" * 64 ],
+      shown_structural_digests: [ "c" * 64 ],
+      ladder_reset_at: NOW - 1.day,
+      metadata_expires_at: NOW - 1.minute
+    )
+
+    # LaddersController hides the expired counter.
+    as_user(@instructor) { get "/api/v1/study_helper/ladders", params: { cohort_id: @cohort.id, user_id: @learner.id }, headers: @headers }
+    assert_response :success
+    assert_empty response.parsed_body.fetch("ladders")
+
+    # TurnService#decide_ladder ignores the expired counter: on a live thread at
+    # step 2, an active counter with examples_used == 2 would skip step 3 to
+    # HAND_OFF, whereas ignoring the expired counter advances to EXAMPLE and
+    # starts with empty shown_before digests.
+    live_thread = StudyHelperThread.create!(
+      school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
+      learner_visible: true, ladder_step: StudyHelper::Ladder::BIGGER_HINT, highest_step: StudyHelper::Ladder::BIGGER_HINT,
+      message_count: 4, last_message_at: NOW, created_at: NOW, metadata_expires_at: NOW + 12.months
+    )
+    learner_context = SchoolContext.from_membership(@school.school_memberships.find_by!(user: @learner))
+    service = StudyHelper::TurnService.new(
+      user: @learner, context: learner_context, cohort: @cohort, block: @block, thread_id: live_thread.id,
+      client_request_id: SecureRandom.uuid, message: "Give me another hint", now: NOW
+    )
+    outcome = StudyHelper::TurnOutcome.new
+    outcome.student_message = "Give me another hint"
+    decision = service.send(:decide_ladder, outcome)
+    assert_equal StudyHelper::Ladder::EXAMPLE, decision.step
+    assert_equal({ raw: [], structural: [] }, service.instance_variable_get(:@shown_before))
+
+    # TurnRecorder resets the expired counter in place to fresh defaults under its row lock.
+    fresh = StudyHelper::TurnRecorder.lock_or_create_counter_for!(
+      school_id: @school.id, cohort_id: @cohort.id, user_id: @learner.id,
+      curriculum_id: @curriculum.id, content_block_id: @block.id, now: NOW
+    )
+    assert_equal expired_counter.id, fresh.id
+    assert_equal 0, fresh.examples_used
+    assert_empty fresh.read_error_digests
+    assert_empty fresh.shown_raw_digests
+    assert_empty fresh.shown_structural_digests
+    assert_nil fresh.ladder_reset_at
+    assert_equal NOW + StudyHelperExerciseCounter::METADATA_RETENTION, fresh.metadata_expires_at
+  end
+
+  test "replaying a POST for an expired screen_blocked turn returns turn_not_found before purge runs" do
+    client_request_id = SecureRandom.uuid
+    expired_turn = StudyHelperTurn.create!(
+      envelope_id: SecureRandom.uuid, school: @school, user: @learner, cohort: @cohort,
+      client_request_id: client_request_id, request_digest: "a" * 64, block_fingerprint: "b" * 64,
+      status: "screen_blocked", error_code: "unredactable_secret_structure",
+      deadline_at: NOW - 12.months, completed_at: NOW - 12.months, metadata_expires_at: NOW - 1.minute
+    )
+    StudyHelperDisclosureAck.acknowledge!(school_id: @school.id, user_id: @learner.id, now: NOW)
+    learner_context = SchoolContext.from_membership(@school.school_memberships.find_by!(user: @learner))
+    service = StudyHelper::TurnService.new(
+      user: @learner, context: learner_context, cohort: @cohort, block: @block,
+      client_request_id: client_request_id, message: "Replay message", now: NOW
+    )
+    expired_turn.update_columns(request_digest: service.send(:request_digest))
+
+    result = StudyHelper::Availability.stub(:check, StudyHelper::Availability::Result.available) { service.call }
+    assert_equal "turn_not_found", result.error
+    assert_equal :not_found, result.http_status
+    assert_nil result.turn
+    assert_empty result.screen_found
+  end
+
+  test "metadata purge executes deletes in turn -> review_mark -> thread -> flag -> counter -> alert_window order, deletes expired flags on live threads with their notifications, and batches cleanly" do
+    # Expired thread + expired rows in every metadata table, plus a second live thread
+    # with an older expired worrying flag so the dedicated flags step executes too.
+    expired = build_full_conversation!(at: NOW)
+    live_learner = member!(:student, @school, first_name: "Live")
+    Enrollment.create!(user: live_learner, cohort: @cohort, status: :active)
+    live_data = build_full_conversation!(at: NOW, learner: live_learner)
+    live_data[:thread].update_columns(metadata_expires_at: NOW + 18.months)
+    live_data[:worrying_flag].update_columns(metadata_expires_at: NOW + 12.months)
+    live_data[:counter].update_columns(metadata_expires_at: NOW + 12.months)
+
+    # Observe actual SQL DELETE table order executed during metadata purge.
+    deleted_tables = []
+    callback = lambda do |_name, _started, _finished, _id, payload|
+      sql = payload[:sql].to_s
+      if (match = sql.match(/\ADELETE FROM "(study_helper_\w+)"/))
+        table = match[1]
+        deleted_tables << table unless deleted_tables.last == table
+      end
     end
 
     travel_to NOW + 12.months + 1.minute
-    Ai::RetentionPurger.new.call(now: Time.current, batch_size: 1)
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      Ai::RetentionPurger.new.call(now: Time.current, batch_size: 1)
+    end
 
-    assert_equal %i[turns review_marks threads flags counters alert_windows], step_order
-    assert_operator step_order.index(:turns), :<, step_order.index(:threads)
-    assert_operator step_order.index(:threads), :<, step_order.index(:counters)
-    assert_operator step_order.index(:flags), :<, step_order.index(:counters)
+    assert_equal %w[
+      study_helper_turns
+      study_helper_review_marks
+      study_helper_threads
+      study_helper_flags
+      study_helper_exercise_counters
+      study_helper_alert_windows
+    ], deleted_tables
+    assert_operator deleted_tables.index("study_helper_turns"), :<, deleted_tables.index("study_helper_threads")
+    assert_operator deleted_tables.index("study_helper_threads"), :<, deleted_tables.index("study_helper_exercise_counters")
+    assert_operator deleted_tables.index("study_helper_flags"), :<, deleted_tables.index("study_helper_exercise_counters")
 
-    assert StudyHelperThread.exists?(data[:thread].id), "live thread stays"
-    assert_not StudyHelperFlag.exists?(data[:worrying_flag].id), "expired flag on live thread is deleted"
-    assert_not Notification.exists?(data[:notification].id), "expired flag's notification is deleted"
-    assert_not StudyHelperExerciseCounter.exists?(data[:counter].id), "expired counter is deleted"
-  ensure
-    StudyHelper::Purger.define_singleton_method(:run_steps, original_run_steps) if original_run_steps
+    assert_not StudyHelperThread.exists?(expired[:thread].id)
+    assert StudyHelperThread.exists?(live_data[:thread].id), "live thread stays"
+    assert_not StudyHelperFlag.exists?(live_data[:worrying_flag].id), "expired flag on live thread is deleted"
+    assert_not Notification.exists?(live_data[:notification].id), "expired flag's notification is deleted"
+    assert_not StudyHelperExerciseCounter.exists?(live_data[:counter].id), "expired counter is deleted"
   end
 
   test "a failing purge step is reported without blocking remaining content or metadata steps" do
