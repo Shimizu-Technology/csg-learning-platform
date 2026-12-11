@@ -19971,7 +19971,48 @@ export interface components {
             anchor: string;
             offset_days: number;
         };
+        /** @description Cohort email defaults a class template applies to new cohort drafts. Staff signers are chosen on each cohort. */
+        ClassTemplateEmailDefaults: {
+            sequence: components["schemas"]["CohortEmailSequenceEntry"][];
+            phase_bindings: {
+                [key: string]: components["schemas"]["CohortEmailPhaseBinding"];
+            };
+            roles: {
+                [key: string]: {
+                    label: string;
+                    title?: string;
+                };
+            };
+        };
+        ClassTemplateEmailOption: {
+            id: number;
+            template_key: string;
+            version: number;
+            name: string;
+            selectable: boolean;
+            signer_role_key: string | null;
+            trigger: {
+                /** @enum {string} */
+                kind: "manual" | "first_enrollment" | "date_offset" | "previous_weekday" | "next_weekday" | "phase_weekday" | "personal_start" | "certificate_issued";
+                /** @enum {string} */
+                anchor?: "cohort_start" | "cohort_end" | "phase_start" | "phase_end";
+                phase_key?: string;
+                offset_days?: number;
+                /** @enum {string} */
+                weekday?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+                week?: number;
+                /** @enum {string} */
+                event?: "purchase_fulfillment" | "first_course_open";
+            };
+            variants: {
+                key: string;
+                /** @enum {string} */
+                progress_filter: "not_started" | "started";
+                enabled: boolean;
+            }[];
+        };
         ClassTemplateDefaults: {
+            cohort_email?: components["schemas"]["ClassTemplateEmailDefaults"];
             /** @enum {string} */
             course_delivery: "program" | "guided" | "self_paced";
             require_end_date: boolean;
@@ -20050,6 +20091,16 @@ export interface components {
             defaults: components["schemas"]["ClassTemplateDefaults"];
         };
         ClassTemplateLibrary: {
+            /** @description Present only while cohort email is on for the selected school. */
+            email?: {
+                templates: components["schemas"]["ClassTemplateEmailOption"][];
+                roles: {
+                    [key: string]: {
+                        label: string;
+                        title?: string;
+                    };
+                };
+            };
             templates: components["schemas"]["ClassTemplate"][];
             staff: {
                 id: number;
@@ -20188,6 +20239,10 @@ export interface components {
             };
         };
         ClassTemplateCohortSetup: {
+            /** @description Present while cohort email is on and the class template supplied email defaults. The cohort's email is an unapproved draft. */
+            email?: {
+                emails: number;
+            };
             source: {
                 template_key: string;
                 version: number;

@@ -40,6 +40,10 @@ class ClassTemplateCohortSetup
       setup_needed << { "key" => key, "label" => chat_issue_needed_label(issue) }
     end
 
+    email = snapshot.dig("applied_defaults", "cohort_email")
+    email = nil unless email.is_a?(Hash) && Array(email["sequence"]).any? &&
+      ClassTemplateEmailDefaults.enabled?(cohort.school_id)
+
     {
       source: snapshot.fetch("source"), time_zone: snapshot.fetch("time_zone"),
       setup_needed: setup_needed, phases: snapshot.fetch("applied_defaults").fetch("phases"),
@@ -52,7 +56,7 @@ class ClassTemplateCohortSetup
         channels: active_channels.as_json(only: %i[id name visibility position]),
         issues: chat_issues
       }
-    }
+    }.merge(email ? { email: { emails: Array(email["sequence"]).size } } : {})
   end
 
   def self.chat_issue_needed_label(issue)

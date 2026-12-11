@@ -42368,6 +42368,174 @@
           }
         }
       },
+      "ClassTemplateEmailDefaults": {
+        "type": "object",
+        "description": "Cohort email defaults a class template applies to new cohort drafts. Staff signers are chosen on each cohort.",
+        "properties": {
+          "sequence": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/CohortEmailSequenceEntry"
+            }
+          },
+          "phase_bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CohortEmailPhaseBinding"
+            }
+          },
+          "roles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "sequence",
+          "phase_bindings",
+          "roles"
+        ],
+        "additionalProperties": false
+      },
+      "ClassTemplateEmailOption": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "template_key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "selectable": {
+            "type": "boolean"
+          },
+          "signer_role_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "first_enrollment",
+                  "date_offset",
+                  "previous_weekday",
+                  "next_weekday",
+                  "phase_weekday",
+                  "personal_start",
+                  "certificate_issued"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "enum": [
+                  "cohort_start",
+                  "cohort_end",
+                  "phase_start",
+                  "phase_end"
+                ]
+              },
+              "phase_key": {
+                "type": "string"
+              },
+              "offset_days": {
+                "type": "integer"
+              },
+              "weekday": {
+                "type": "string",
+                "enum": [
+                  "monday",
+                  "tuesday",
+                  "wednesday",
+                  "thursday",
+                  "friday",
+                  "saturday",
+                  "sunday"
+                ]
+              },
+              "week": {
+                "type": "integer"
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "purchase_fulfillment",
+                  "first_course_open"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,79}$"
+                },
+                "progress_filter": {
+                  "type": "string",
+                  "enum": [
+                    "not_started",
+                    "started"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "progress_filter",
+                "enabled"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "template_key",
+          "version",
+          "name",
+          "selectable",
+          "signer_role_key",
+          "trigger",
+          "variants"
+        ],
+        "additionalProperties": false
+      },
       "ClassTemplateDefaults": {
         "type": "object",
         "required": [
@@ -42385,6 +42553,9 @@
           "reminders"
         ],
         "properties": {
+          "cohort_email": {
+            "$ref": "#/components/schemas/ClassTemplateEmailDefaults"
+          },
           "course_delivery": {
             "type": "string",
             "enum": [
@@ -42743,6 +42914,41 @@
           "time_zone"
         ],
         "properties": {
+          "email": {
+            "type": "object",
+            "description": "Present only while cohort email is on for the selected school.",
+            "properties": {
+              "templates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ClassTemplateEmailOption"
+                }
+              },
+              "roles": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "templates",
+              "roles"
+            ],
+            "additionalProperties": false
+          },
           "templates": {
             "type": "array",
             "items": {
@@ -43353,6 +43559,19 @@
           "chat"
         ],
         "properties": {
+          "email": {
+            "type": "object",
+            "description": "Present while cohort email is on and the class template supplied email defaults. The cohort's email is an unapproved draft.",
+            "properties": {
+              "emails": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "emails"
+            ],
+            "additionalProperties": false
+          },
           "source": {
             "anyOf": [
               {

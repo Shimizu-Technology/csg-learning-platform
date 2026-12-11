@@ -545,6 +545,8 @@ class CurriculumCopyForCohort
     end
     settings = remap_module_settings(cohort.settings)
     cohort.update_columns(settings: settings) if settings != cohort.settings
+    snapshot = ClassSetupSnapshotRemap.call(cohort.class_setup_snapshot, @module_map)
+    cohort.update_columns(class_setup_snapshot: snapshot) if snapshot != cohort.class_setup_snapshot
     if cohort.school_id && CohortEmailConfiguration.table_exists?
       CohortEmailConfiguration.find_by(school_id: cohort.school_id, cohort_id: cohort.id)&.remap_phase_modules!(@module_map)
     end

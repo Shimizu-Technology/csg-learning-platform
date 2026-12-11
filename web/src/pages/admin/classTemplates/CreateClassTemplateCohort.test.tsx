@@ -198,6 +198,27 @@ it('shows conflicting Class chat defaults in both preview and confirmation for r
   expect(container.textContent).toContain('Multiple conversations are configured as "Team" with conflicting visibility settings.')
 })
 
+it('says the cohort email from the template is an unapproved draft and links to it', async () => {
+  const emailClone = { ...clone, class_setup: { ...clone.class_setup!, email: { emails: 2 } } }
+  vi.spyOn(api, 'createCohortFromTemplate').mockResolvedValue({ data: { clone: emailClone, replayed: false }, error: null, status: 201 })
+
+  await renderDialog()
+  setDatesAndName()
+  await act(async () => button('Create draft cohort').click())
+  expect(container.textContent).toContain('Cohort email · 2 emails from the template, saved as a draft.')
+  expect(container.textContent).toContain('Choose signers and approve the schedule before anything is sent.')
+  const link = container.querySelector<HTMLAnchorElement>('a[href="/admin/cohorts/9?tab=communication"]')
+  expect(link?.textContent).toBe('Review cohort email')
+  expect(link?.className).toContain('min-h-11')
+})
+
+it('leaves cohort email out of the confirmation when the summary has none', async () => {
+  await renderDialog()
+  setDatesAndName()
+  await act(async () => button('Create draft cohort').click())
+  expect(container.textContent).not.toContain('Cohort email')
+})
+
 it('shows the self-paced peer-space review issue linked to cohort settings', async () => {
   const selfPacedLibrary: components['schemas']['ClassTemplateLibrary'] = {
     ...library,

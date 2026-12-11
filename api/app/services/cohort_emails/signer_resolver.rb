@@ -20,7 +20,7 @@ module CohortEmails
       @school = school
       @assignments = assignments
       @locked_users = locked_users
-      @roles = SchoolDefaults.new(setting&.cohort_email_defaults).roles
+      @roles = SchoolDefaults.new(setting&.cohort_email_defaults).roles.deep_merge(ClassDefaults.for(cohort).fetch("roles", {}))
     end
 
     attr_reader :roles
