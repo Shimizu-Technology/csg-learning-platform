@@ -1040,19 +1040,52 @@ it('scrolls newly arrived worrying and ordinary replies clear of a sticky lesson
     await submit()
     expect(scrollBy).toHaveBeenLastCalledWith({ top: 717 - (706 - 8), behavior: 'auto' })
 
-    // When the composer and its label sit under the bar after a reply, scrolls far enough to clear them too.
+    // When the composer and its action row sit under the bar after a reply, scrolls far enough to clear Send too.
     scrollBy.mockClear()
+    const header = document.createElement('header')
+    header.className = 'hide-with-keyboard'
+    header.style.position = 'sticky'
+    vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(rect(0, 56))
+    document.body.append(header)
     const labelSpy = vi.spyOn(HTMLLabelElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(713, 732))
     const boxSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(742, 836))
+    let actionsBounds = rect(868, 912)
+    const actionsSpy = vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLDivElement) {
+      if (this.hasAttribute('data-study-helper-actions')) return actionsBounds
+      return rect(0, 0)
+    })
     try {
       rectSpy.mockReturnValue(rect(536, 698))
       mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'w3', status: 'worrying' }, screen_found: [], thread: { id: 5, messages: [student, { ...worrying, id: 12 }] }, fixed_text: worrying.body }, error: null, status: 200 })
       await type('Still feeling stuck')
       await submit()
-      expect(scrollBy).toHaveBeenLastCalledWith({ top: 836 - (706 - 8), behavior: 'auto' })
+      expect(scrollBy).toHaveBeenLastCalledWith({ top: 912 - (706 - 8), behavior: 'auto' })
+
+      // Tall reply where reply + action row exceed the 634px reading room: falls back to clearing the box.
+      scrollBy.mockClear()
+      rectSpy.mockReturnValue(rect(200, 698))
+      boxSpy.mockReturnValue(rect(742, 834))
+      actionsBounds = rect(866, 910)
+      mocks.send.mockResolvedValueOnce(completed('c2', [student, { ...reply, id: 13 }]))
+      await type('Longer question')
+      await submit()
+      expect(scrollBy).toHaveBeenLastCalledWith({ top: 834 - (706 - 8), behavior: 'auto' })
+
+      // Very tall reply that fills the reading room on its own: reply wins and keeps its top in view.
+      scrollBy.mockClear()
+      rectSpy.mockReturnValue(rect(120, 780))
+      labelSpy.mockReturnValue(rect(795, 814))
+      boxSpy.mockReturnValue(rect(824, 918))
+      actionsBounds = rect(950, 994)
+      mocks.send.mockResolvedValueOnce(completed('c3', [student, { ...reply, id: 14 }]))
+      await type('Very long reply')
+      await submit()
+      expect(scrollBy).toHaveBeenLastCalledWith({ top: 120 - (56 + 8), behavior: 'auto' })
     } finally {
+      header.remove()
       labelSpy.mockRestore()
       boxSpy.mockRestore()
+      actionsSpy.mockRestore()
     }
   } finally {
     rectSpy.mockRestore()

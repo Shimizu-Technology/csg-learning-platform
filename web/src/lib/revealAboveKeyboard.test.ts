@@ -135,7 +135,7 @@ describe('visibleReadingArea and revealElement', () => {
     expect(scrollBy).not.toHaveBeenCalled()
   })
 
-  it('brings the composer box or its label clear of the sticky bar when they fit with the reply', () => {
+  it('brings the composer action row, box or label clear of the sticky bar when they fit with the reply', () => {
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: { offsetTop: 0, height: 844 } })
     const scrollBy = vi.fn()
     window.scrollBy = scrollBy as unknown as typeof window.scrollBy
@@ -149,21 +149,33 @@ describe('visibleReadingArea and revealElement', () => {
     const reply = document.createElement('li')
     const label = document.createElement('label')
     const box = document.createElement('textarea')
-    document.body.append(reply, label, box)
+    const actions = document.createElement('div')
+    document.body.append(reply, label, box, actions)
 
-    // Reply clears the bar on its own, but label and composer sit under it: scrolls to clear the composer.
+    // Reply clears the bar on its own, while label, composer and action row sit under it: scrolls to clear the action row.
     const replyRect = vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 536, bottom: 698, height: 162 } as DOMRect)
     const labelRect = vi.spyOn(label, 'getBoundingClientRect').mockReturnValue({ top: 713, bottom: 732, height: 19 } as DOMRect)
     const boxRect = vi.spyOn(box, 'getBoundingClientRect').mockReturnValue({ top: 742, bottom: 836, height: 94 } as DOMRect)
-    revealElement(reply, 'smooth', [box, label])
-    expect(scrollBy).toHaveBeenCalledWith({ top: 836 - (706 - REVEAL_GAP_PX), behavior: 'smooth' })
+    const actionsRect = vi.spyOn(actions, 'getBoundingClientRect').mockReturnValue({ top: 868, bottom: 912, height: 44 } as DOMRect)
+    revealElement(reply, 'smooth', [actions, box, label])
+    expect(scrollBy).toHaveBeenCalledWith({ top: 912 - (706 - REVEAL_GAP_PX), behavior: 'smooth' })
 
-    // Long reply + composer exceed the 634px reading room, but reply + label still fit: falls back to the label.
+    // Tall reply + action row exceed the 634px reading room, but reply + box still fit: falls back to the box.
+    scrollBy.mockClear()
+    replyRect.mockReturnValue({ top: 200, bottom: 698, height: 498 } as DOMRect)
+    labelRect.mockReturnValue({ top: 713, bottom: 732, height: 19 } as DOMRect)
+    boxRect.mockReturnValue({ top: 742, bottom: 834, height: 92 } as DOMRect)
+    actionsRect.mockReturnValue({ top: 866, bottom: 910, height: 44 } as DOMRect)
+    revealElement(reply, 'auto', [actions, box, label])
+    expect(scrollBy).toHaveBeenCalledWith({ top: 834 - (706 - REVEAL_GAP_PX), behavior: 'auto' })
+
+    // Longer reply + box exceed the 634px reading room, but reply + label still fit: falls back to the label.
     scrollBy.mockClear()
     replyRect.mockReturnValue({ top: 150, bottom: 703, height: 553 } as DOMRect)
     labelRect.mockReturnValue({ top: 715, bottom: 735, height: 20 } as DOMRect)
     boxRect.mockReturnValue({ top: 743, bottom: 831, height: 88 } as DOMRect)
-    revealElement(reply, 'auto', [box, label])
+    actionsRect.mockReturnValue({ top: 863, bottom: 907, height: 44 } as DOMRect)
+    revealElement(reply, 'auto', [actions, box, label])
     expect(scrollBy).toHaveBeenCalledWith({ top: 735 - (706 - REVEAL_GAP_PX), behavior: 'auto' })
 
     // Very tall reply that fills the reading room on its own: reply wins and keeps its top in view.
@@ -171,7 +183,8 @@ describe('visibleReadingArea and revealElement', () => {
     replyRect.mockReturnValue({ top: 120, bottom: 780, height: 660 } as DOMRect)
     labelRect.mockReturnValue({ top: 792, bottom: 812, height: 20 } as DOMRect)
     boxRect.mockReturnValue({ top: 820, bottom: 908, height: 88 } as DOMRect)
-    revealElement(reply, 'auto', [box, label])
+    actionsRect.mockReturnValue({ top: 940, bottom: 984, height: 44 } as DOMRect)
+    revealElement(reply, 'auto', [actions, box, label])
     expect(scrollBy).toHaveBeenCalledWith({ top: 120 - (56 + REVEAL_GAP_PX), behavior: 'auto' })
   })
 })
