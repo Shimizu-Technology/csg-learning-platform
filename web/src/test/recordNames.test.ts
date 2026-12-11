@@ -46,6 +46,8 @@ const EXCEPTIONS: Record<string, RecordNameException> = {
   // The platform owner's alert view reads a conversation at a school they may not belong to, so its links wouldn't open; staff get links.
   'src/pages/admin/hintHelper/HintConversationPage.tsx conversation.exercise.lesson_title': 'Owner alert view: the lesson is at a school the owner may not belong to; the staff view links it',
   'src/pages/admin/hintHelper/HintConversationPage.tsx conversation.cohort.name': 'Owner alert view: the cohort is at a school the owner may not belong to; the staff view links it',
+  'src/pages/admin/hintHelper/WeeklyReview.tsx conversation.exercise.lesson_title': "Owner's weekly review: the lesson is at a school the owner may not belong to; the row links the conversation",
+  'src/pages/admin/hintHelper/WeeklyReview.tsx mark.cohort.name': "Owner's weekly review: the cohort is at a school the owner may not belong to; the row links the conversation",
   // Rendered inside a row link through a JSX variable.
   'src/components/admin/StudentCommunication.tsx channel.name': 'Rendered inside the local SeeAll Link wrapper to the channel conversation',
   'src/pages/student/Dashboard.tsx mod.name': 'Row content of the module row link (plain when locked)',

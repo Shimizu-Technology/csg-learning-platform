@@ -3,6 +3,8 @@ require "test_helper"
 # The study helper's registered Ai::OperatorPurger handler: one learner's
 # helper records at one school, and nothing else.
 class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
+  include PurgerRegistrySnapshot
+
   ENV_KEYS = %w[ACTIVE_SCHOOL_SLUGS PLATFORM_OWNER_USER_ID].freeze
   SECRET = "otter-lantern-purge".freeze
 
@@ -18,6 +20,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     ENV["PLATFORM_OWNER_USER_ID"] = @owner.id.to_s
     @school.school_memberships.create!(user: @owner, role: :admin, state: :active)
 
+    @registries = purger_registries
     Ai::OperatorPurger.reset_user_content_purgers!
     StudyHelper::Purger.register!
     @mine = records_for(@school, @learner)
@@ -26,8 +29,10 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
-    Ai::OperatorPurger.reset_user_content_purgers!
-    StudyHelper::Purger.register!
+    # Every feature's purgers go back exactly as they were, the grading
+    # purger's included, so no later test runs without them.
+    restore_purger_registries(@registries)
+    assert_equal @registries, purger_registries
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
   end
 
@@ -36,8 +41,8 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
 
     assert result.ok?
     assert_equal [ "study_helper" ], result.feature_keys
-    assert_equal 9, result.counts[:user_content_purged],
-      "three messages (one staff-only), two flags (one Ask Leon), a turn, a thread, an exercise counter and an acknowledgement"
+    assert_equal 10, result.counts[:user_content_purged],
+      "three messages (one staff-only), two flags (one Ask Leon), a review mark, a turn, a thread, an exercise counter and an acknowledgement"
     assert_purged @mine
     assert_untouched @classmates
     assert_untouched @elsewhere
@@ -73,6 +78,13 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_untouched @elsewhere
   ensure
     ClerkAuth.define_singleton_method(:verify, original)
+  end
+
+  test "purging the reviewer clears them from the school's review marks and leaves the marks" do
+    Ai::OperatorPurger.new.call(school: @school, target_user_id: @owner.id, actor: @owner, feature_key: "study_helper")
+    assert_nil StudyHelperReviewMark.find(@classmates[:mark].id).reviewer_user_id
+    assert_equal @owner.id, StudyHelperReviewMark.find(@elsewhere[:mark].id).reviewer_user_id, "another school's marks are untouched"
+    assert_untouched @classmates
   end
 
   test "message text stays out of the logs while the helper's rows are purged" do
@@ -117,6 +129,8 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     counter = StudyHelperExerciseCounter.create!(school: school, cohort: cohort, user: user, curriculum: curriculum, content_block: block,
       examples_used: 1, read_error_digests: [ "c" * 64 ], metadata_expires_at: now + 1.year)
     ack = StudyHelperDisclosureAck.acknowledge!(school_id: school.id, user_id: user.id)
+    mark = StudyHelperReviewMark.create!(school: school, thread: thread, reviewer: @owner, sample_week: now.to_date.beginning_of_week(:monday),
+      verdict: "problem", note: "#{SECRET} note", marked_at: now, content_expires_at: now + 90.days, metadata_expires_at: now + 1.year)
     # Ask Leon: a help request linking the thread, with its flag.
     school.school_memberships.find_or_create_by!(user: user) { |membership| membership.assign_attributes(role: :student, state: :active) }
     Enrollment.create!(user: user, cohort: cohort, status: :active)
@@ -124,7 +138,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
       context_label: "Sum", context_path: "/lessons/#{lesson.id}", category: :concept, message: "Still stuck.")
     link = StudyHelperHelpRequestLink.create!(school: school, help_request: request, thread: thread, created_at: now)
     StudyHelperFlag.create!(school: school, thread: thread, kind: "ask_leon", help_request: request, created_at: now, metadata_expires_at: now + 1.year)
-    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter, request: request, link: link }
+    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter, mark: mark, request: request, link: link }
   end
 
   def assert_purged(records)
@@ -133,6 +147,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_nil StudyHelperDisclosureAck.find_by(id: records[:ack].id)
     assert_nil StudyHelperFlag.find_by(id: records[:flag].id)
     assert_nil StudyHelperExerciseCounter.find_by(id: records[:counter].id)
+    assert_nil StudyHelperReviewMark.find_by(id: records[:mark].id)
     assert_empty StudyHelperMessage.where(id: records[:message_ids])
     assert_empty StudyHelperFlag.where(thread_id: records[:thread].id)
     assert HelpRequest.exists?(records[:request].id), "the help request is the Support queue's, not the helper's"
@@ -145,6 +160,7 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert StudyHelperDisclosureAck.exists?(records[:ack].id)
     assert StudyHelperFlag.exists?(records[:flag].id)
     assert StudyHelperExerciseCounter.exists?(records[:counter].id)
+    assert_equal "#{SECRET} note", StudyHelperReviewMark.find(records[:mark].id).note
     assert_equal records[:message_ids].sort, StudyHelperMessage.where(id: records[:message_ids]).pluck(:id).sort
     assert_equal 3, StudyHelperMessage.where(id: records[:message_ids]).where("body LIKE ?", "#{SECRET}%").count, "message content is intact"
     assert_equal records[:thread].id, records[:link].reload.thread_id

@@ -8887,6 +8887,193 @@
         }
       }
     },
+    "/api/v1/study_helper/review": {
+      "get": {
+        "summary": "The weekly review",
+        "description": "For the platform owner only, at every school without a membership there: this week's sample (each school's school-local week) and how many conversations were sampled, reviewed and marked a problem in each recent week. Anyone else gets 404.",
+        "responses": {
+          "200": {
+            "description": "The review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReviewResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/review/sample": {
+      "post": {
+        "summary": "Sample conversations for this week's review",
+        "description": "For the platform owner only. Tops the week's open sample up to 10, drawn at random from live conversations whose last message is in each school's last seven local days and that aren't already in that school's review week, so sampling again never duplicates a mark. Anyone else gets 404.",
+        "responses": {
+          "200": {
+            "description": "The review after sampling",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReviewSampleResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/review/problems": {
+      "get": {
+        "summary": "The evaluation backlog: every Problem mark",
+        "description": "For the platform owner only: every live Problem mark from every week, most recently marked first, 25 to a page. Anyone else gets 404.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of Problem marks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReviewProblemsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner"
+          },
+          "422": {
+            "description": "Unknown page (invalid_page)"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/review/marks/{id}": {
+      "put": {
+        "summary": "Mark a sampled conversation Fine or Problem",
+        "description": "For the platform owner only. Sets the verdict and an optional short note. A change writes one review_marked audit event with the conversation id and verdict, never the note. Anyone else gets 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "A review mark",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyHelperReviewMarkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The mark as saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReviewMarkResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner, or no live mark on a live conversation"
+          },
+          "422": {
+            "description": "Invalid verdict or note (invalid_verdict, invalid_note)"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/review/marks/{id}/conversation": {
+      "get": {
+        "summary": "Open a sampled conversation",
+        "description": "For the platform owner only, at any school: the staff view of the conversation, read only. Logged (conversation_read, weekly_review) before anything is returned. Anyone else gets 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "A review mark",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation and its mark",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperReviewConversationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner, or no live mark on a live conversation"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/review/marks/{id}/transcript": {
+      "get": {
+        "summary": "Copy the transcript of a sampled conversation",
+        "description": "For the platform owner only: plain text of what the learner saw, without staff-only messages. Logged (conversation_read, transcript_copy). Anyone else gets 404.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "A review mark",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTranscriptResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the platform owner, or no live mark on a live conversation"
+          }
+        }
+      }
+    },
     "/api/v1/study_helper/ladders": {
       "get": {
         "summary": "List a learner's hint ladder per exercise in a cohort",
@@ -41318,6 +41505,267 @@
         },
         "required": [
           "conversation"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewVerdict": {
+        "type": "string",
+        "enum": [
+          "fine",
+          "problem"
+        ]
+      },
+      "StudyHelperReviewMark": {
+        "type": "object",
+        "description": "A conversation sampled into the platform owner's weekly review, and its mark.",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "sample_week": {
+            "type": "string",
+            "format": "date",
+            "description": "Monday of the school-local review week the conversation was sampled in."
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudyHelperReviewVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until the conversation is marked."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "The short note. Null when none was written or once it is past its 90-day expiry."
+          },
+          "marked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "school": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "cohort": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/StudyHelperConversationSummary"
+          }
+        },
+        "required": [
+          "id",
+          "sample_week",
+          "verdict",
+          "note",
+          "marked_at",
+          "school",
+          "cohort",
+          "conversation"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewWeek": {
+        "type": "object",
+        "properties": {
+          "sample_week": {
+            "type": "string",
+            "format": "date"
+          },
+          "sampled_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reviewed_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Conversations marked Fine or Problem."
+          },
+          "problem_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sample_week",
+          "sampled_count",
+          "reviewed_count",
+          "problem_count"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReview": {
+        "type": "object",
+        "properties": {
+          "sample_size": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many open conversations Sample tops the week up to."
+          },
+          "sample": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperReviewMark"
+            },
+            "description": "Every school's current review week, open and marked, oldest sampled first."
+          },
+          "weeks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperReviewWeek"
+            },
+            "description": "The last 12 review weeks with any sample, newest first."
+          }
+        },
+        "required": [
+          "sample_size",
+          "sample",
+          "weeks"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewResponse": {
+        "type": "object",
+        "properties": {
+          "review": {
+            "$ref": "#/components/schemas/StudyHelperReview"
+          }
+        },
+        "required": [
+          "review"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewSampleResponse": {
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Conversations added to the week's sample by this request."
+          },
+          "review": {
+            "$ref": "#/components/schemas/StudyHelperReview"
+          }
+        },
+        "required": [
+          "added",
+          "review"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewProblemsResponse": {
+        "type": "object",
+        "properties": {
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudyHelperReviewMark"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "per_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "total_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Problem marks in the backlog."
+          }
+        },
+        "required": [
+          "marks",
+          "page",
+          "per_page",
+          "total_count"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewMarkRequest": {
+        "type": "object",
+        "properties": {
+          "verdict": {
+            "$ref": "#/components/schemas/StudyHelperReviewVerdict"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "Optional. Stripped; blank means no note. Tab and line breaks are the only control characters allowed."
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewConversationResponse": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/StudyHelperConversation"
+          },
+          "mark": {
+            "$ref": "#/components/schemas/StudyHelperReviewMark"
+          }
+        },
+        "required": [
+          "conversation",
+          "mark"
+        ],
+        "additionalProperties": false
+      },
+      "StudyHelperReviewMarkResponse": {
+        "type": "object",
+        "properties": {
+          "mark": {
+            "$ref": "#/components/schemas/StudyHelperReviewMark"
+          }
+        },
+        "required": [
+          "mark"
         ],
         "additionalProperties": false
       },

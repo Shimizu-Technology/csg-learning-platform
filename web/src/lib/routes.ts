@@ -16,6 +16,14 @@ export function hintAlertPath(flagId: number) {
   return `/hint-helper/alerts/${flagId}`
 }
 
+/** The platform owner's weekly review of conversations at every school. */
+export const HINT_REVIEW_PATH = '/hint-helper/review'
+
+/** A conversation sampled into the weekly review, opened by its review mark. */
+export function hintReviewConversationPath(markId: number) {
+  return `${HINT_REVIEW_PATH}/${markId}`
+}
+
 export function announcementPath(announcementId: number) {
   return `/announcements/${announcementId}`
 }

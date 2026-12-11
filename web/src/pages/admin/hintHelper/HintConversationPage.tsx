@@ -13,8 +13,9 @@ import { copyLoadedText } from '../../../lib/clipboard'
 import { formatShortDateTime } from '../../../lib/format'
 import { humanize } from '../../../lib/glossary'
 import { useBackLink, type BackLink } from '../../../lib/recordOrigin'
-import { cohortPath } from '../../../lib/routes'
+import { cohortPath, HINT_REVIEW_PATH } from '../../../lib/routes'
 import type { components } from '../../../types/api.generated'
+import { ReviewMarkEditor, type ReviewMark } from './ReviewMarkEditor'
 import { alertLabel, FLAG_LABELS, FLAG_TONES, NEVER_SHOWN_REASONS, REDACTION_LABELS, STEP_LABELS } from './labels'
 
 type Conversation = components['schemas']['StudyHelperConversation']
@@ -22,8 +23,8 @@ type Message = components['schemas']['StudyHelperConversationMessage']
 type CodeCard = components['schemas']['StudyHelperConversationCodeCard']
 type VersionSet = components['schemas']['StudyHelperVersionSet']
 
-interface Source {
-  load: () => ReturnType<typeof api.getStudyHelperConversation>
+interface Source<T extends { conversation: Conversation } = { conversation: Conversation }> {
+  load: () => Promise<{ data?: T | null; error?: string | null; status?: number }>
   transcript: () => ReturnType<typeof api.getStudyHelperTranscript>
 }
 
@@ -67,7 +68,52 @@ export function AlertHintConversation() {
   )
 }
 
-function HintConversation({ back, source, alert = false }: { back: BackLink; source: Source; alert?: boolean }) {
+/**
+ * The platform owner: a conversation sampled into the weekly review, at any
+ * school, with its mark. The whole page is keyed by the mark, so going from
+ * one sampled conversation to another starts fresh: a late answer for the
+ * one left behind lands on an unmounted page, and an answer for any other
+ * mark is ignored, so the editor always belongs to the conversation shown.
+ */
+export function ReviewHintConversation() {
+  const markId = Number(useParams<{ markId: string }>().markId)
+  return <ReviewConversation key={markId} markId={markId} />
+}
+
+function ReviewConversation({ markId }: { markId: number }) {
+  const back = useBackLink({ returnTo: HINT_REVIEW_PATH, returnLabel: 'Weekly review' })
+  const [mark, setMark] = useState<ReviewMark | null>(null)
+  return (
+    <HintConversation
+      back={back}
+      alert
+      source={{
+        load: () => api.getStudyHelperReviewConversation(markId),
+        transcript: () => api.getStudyHelperReviewTranscript(markId),
+      }}
+      onLoaded={(data) => { if (data.mark.id === markId) setMark(data.mark) }}
+      extra={mark && (
+        <section className="app-surface p-4 sm:p-6" aria-labelledby="review-mark-heading">
+          <h2 id="review-mark-heading" className="text-lg font-bold text-ink">Weekly review</h2>
+          <p className="mt-1 mb-3 text-sm text-ink-muted">Mark this conversation fine or a problem. Problems are the evaluation backlog.</p>
+          <ReviewMarkEditor mark={mark} learnerName={mark.conversation.learner.full_name} onSaved={setMark} />
+        </section>
+      )}
+    />
+  )
+}
+
+/**
+ * onLoaded gets the whole answer, after the cancellation check, so a page
+ * that keeps more of it (the review's mark) never takes a stale one.
+ */
+function HintConversation<T extends { conversation: Conversation }>({ back, source, alert = false, extra, onLoaded }: {
+  back: BackLink
+  source: Source<T>
+  alert?: boolean
+  extra?: ReactNode
+  onLoaded?: (data: T) => void
+}) {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [error, setError] = useState<{ message: string; missing: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -81,6 +127,7 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
       if (result.data) {
         setConversation(result.data.conversation)
         setError(null)
+        onLoaded?.(result.data)
       } else {
         setError({ message: result.error || 'The conversation could not be loaded.', missing: result.status === 404 || result.status === 403 })
       }
@@ -180,6 +227,8 @@ function HintConversation({ back, source, alert = false }: { back: BackLink; sou
           <p className="mt-2.5 text-xs text-ink-muted sm:mt-3 sm:text-sm">The learner saw no messages in this conversation.</p>
         )}
       </section>
+
+      {extra}
 
       <section aria-labelledby="hint-turns-heading" className="space-y-3">
         <h2 id="hint-turns-heading" className="text-lg font-bold text-ink">Messages</h2>

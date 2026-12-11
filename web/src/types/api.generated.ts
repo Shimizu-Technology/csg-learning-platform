@@ -9135,6 +9135,311 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/study_helper/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The weekly review
+         * @description For the platform owner only, at every school without a membership there: this week's sample (each school's school-local week) and how many conversations were sampled, reviewed and marked a problem in each recent week. Anyone else gets 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The review */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReviewResponse"];
+                    };
+                };
+                /** @description Not the platform owner */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/review/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sample conversations for this week's review
+         * @description For the platform owner only. Tops the week's open sample up to 10, drawn at random from live conversations whose last message is in each school's last seven local days and that aren't already in that school's review week, so sampling again never duplicates a mark. Anyone else gets 404.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The review after sampling */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReviewSampleResponse"];
+                    };
+                };
+                /** @description Not the platform owner */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/review/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The evaluation backlog: every Problem mark
+         * @description For the platform owner only: every live Problem mark from every week, most recently marked first, 25 to a page. Anyone else gets 404.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    page?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of Problem marks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReviewProblemsResponse"];
+                    };
+                };
+                /** @description Not the platform owner */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unknown page (invalid_page) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/review/marks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark a sampled conversation Fine or Problem
+         * @description For the platform owner only. Sets the verdict and an optional short note. A change writes one review_marked audit event with the conversation id and verdict, never the note. Anyone else gets 404.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A review mark */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["StudyHelperReviewMarkRequest"];
+                };
+            };
+            responses: {
+                /** @description The mark as saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReviewMarkResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no live mark on a live conversation */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid verdict or note (invalid_verdict, invalid_note) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/review/marks/{id}/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a sampled conversation
+         * @description For the platform owner only, at any school: the staff view of the conversation, read only. Logged (conversation_read, weekly_review) before anything is returned. Anyone else gets 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A review mark */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The conversation and its mark */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperReviewConversationResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no live mark on a live conversation */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/review/marks/{id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Copy the transcript of a sampled conversation
+         * @description For the platform owner only: plain text of what the learner saw, without staff-only messages. Logged (conversation_read, transcript_copy). Anyone else gets 404.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description A review mark */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The transcript */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTranscriptResponse"];
+                    };
+                };
+                /** @description Not the platform owner, or no live mark on a live conversation */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/study_helper/ladders": {
         parameters: {
             query?: never;
@@ -19340,6 +19645,75 @@ export interface components {
         };
         StudyHelperConversationResponse: {
             conversation: components["schemas"]["StudyHelperConversation"];
+        };
+        /** @enum {string} */
+        StudyHelperReviewVerdict: "fine" | "problem";
+        /** @description A conversation sampled into the platform owner's weekly review, and its mark. */
+        StudyHelperReviewMark: {
+            id: number;
+            /**
+             * Format: date
+             * @description Monday of the school-local review week the conversation was sampled in.
+             */
+            sample_week: string;
+            /** @description Null until the conversation is marked. */
+            verdict: components["schemas"]["StudyHelperReviewVerdict"] | null;
+            /** @description The short note. Null when none was written or once it is past its 90-day expiry. */
+            note: string | null;
+            /** Format: date-time */
+            marked_at: string | null;
+            school: {
+                id: number;
+                name: string;
+            };
+            cohort: {
+                id: number;
+                name: string;
+            };
+            conversation: components["schemas"]["StudyHelperConversationSummary"];
+        };
+        StudyHelperReviewWeek: {
+            /** Format: date */
+            sample_week: string;
+            sampled_count: number;
+            /** @description Conversations marked Fine or Problem. */
+            reviewed_count: number;
+            problem_count: number;
+        };
+        StudyHelperReview: {
+            /** @description How many open conversations Sample tops the week up to. */
+            sample_size: number;
+            /** @description Every school's current review week, open and marked, oldest sampled first. */
+            sample: components["schemas"]["StudyHelperReviewMark"][];
+            /** @description The last 12 review weeks with any sample, newest first. */
+            weeks: components["schemas"]["StudyHelperReviewWeek"][];
+        };
+        StudyHelperReviewResponse: {
+            review: components["schemas"]["StudyHelperReview"];
+        };
+        StudyHelperReviewSampleResponse: {
+            /** @description Conversations added to the week's sample by this request. */
+            added: number;
+            review: components["schemas"]["StudyHelperReview"];
+        };
+        StudyHelperReviewProblemsResponse: {
+            marks: components["schemas"]["StudyHelperReviewMark"][];
+            page: number;
+            per_page: number;
+            /** @description Problem marks in the backlog. */
+            total_count: number;
+        };
+        StudyHelperReviewMarkRequest: {
+            verdict: components["schemas"]["StudyHelperReviewVerdict"];
+            /** @description Optional. Stripped; blank means no note. Tab and line breaks are the only control characters allowed. */
+            note?: string | null;
+        };
+        StudyHelperReviewConversationResponse: {
+            conversation: components["schemas"]["StudyHelperConversation"];
+            mark: components["schemas"]["StudyHelperReviewMark"];
+        };
+        StudyHelperReviewMarkResponse: {
+            mark: components["schemas"]["StudyHelperReviewMark"];
         };
         StudyHelperTranscriptResponse: {
             /** @description Plain text of what the learner saw, with no message kept for staff. */

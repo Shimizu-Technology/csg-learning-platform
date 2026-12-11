@@ -2892,6 +2892,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_020100) do
     t.check_constraint "status::text = ANY (ARRAY['adult'::character varying, 'minor_family_notified'::character varying]::text[])", name: "chk_study_helper_readiness_status"
   end
 
+  create_table "study_helper_review_marks", force: :cascade do |t|
+    t.bigint "school_id", null: false
+    t.bigint "thread_id", null: false
+    t.bigint "reviewer_user_id"
+    t.date "sample_week", null: false
+    t.string "verdict", limit: 16
+    t.text "note"
+    t.datetime "marked_at"
+    t.datetime "content_expires_at", null: false
+    t.datetime "metadata_expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["content_expires_at"], name: "idx_study_helper_review_marks_content_expiry", where: "(note IS NOT NULL)"
+    t.index ["marked_at", "id"], name: "idx_study_helper_review_marks_problems", where: "((verdict)::text = 'problem'::text)"
+    t.index ["metadata_expires_at"], name: "idx_study_helper_review_marks_metadata_expiry"
+    t.index ["reviewer_user_id"], name: "idx_study_helper_review_marks_reviewer", where: "(reviewer_user_id IS NOT NULL)"
+    t.index ["sample_week", "verdict"], name: "idx_study_helper_review_marks_week"
+    t.index ["school_id", "thread_id"], name: "idx_study_helper_review_marks_thread"
+    t.index ["thread_id", "sample_week"], name: "idx_study_helper_review_marks_thread_week", unique: true
+    t.check_constraint "(verdict IS NULL) = (marked_at IS NULL)", name: "chk_study_helper_review_marks_marked_at"
+    t.check_constraint "EXTRACT(isodow FROM sample_week) = 1::numeric", name: "chk_study_helper_review_marks_sample_week"
+    t.check_constraint "content_expires_at <= metadata_expires_at", name: "chk_study_helper_review_marks_expiry"
+    t.check_constraint "note IS NULL OR verdict IS NOT NULL AND char_length(note) >= 1 AND char_length(note) <= 500", name: "chk_study_helper_review_marks_note"
+    t.check_constraint "verdict IS NULL OR (verdict::text = ANY (ARRAY['fine'::character varying, 'problem'::character varying]::text[]))", name: "chk_study_helper_review_marks_verdict"
+  end
+
   create_table "study_helper_test_cohorts", force: :cascade do |t|
     t.bigint "school_id", null: false
     t.bigint "cohort_id", null: false
@@ -3692,6 +3718,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_020100) do
   add_foreign_key "study_helper_readiness", "schools", name: "fk_study_helper_readiness_school"
   add_foreign_key "study_helper_readiness", "users", column: "set_by_user_id", name: "fk_study_helper_readiness_set_by", on_delete: :nullify
   add_foreign_key "study_helper_readiness", "users", name: "fk_study_helper_readiness_user", on_delete: :cascade
+  add_foreign_key "study_helper_review_marks", "schools", name: "fk_study_helper_review_marks_school"
+  add_foreign_key "study_helper_review_marks", "study_helper_threads", column: ["school_id", "thread_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_review_marks_thread_school", on_delete: :cascade
+  add_foreign_key "study_helper_review_marks", "users", column: "reviewer_user_id", name: "fk_study_helper_review_marks_reviewer", on_delete: :nullify
   add_foreign_key "study_helper_test_cohorts", "cohorts", column: ["school_id", "cohort_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_test_cohorts_cohort_school", on_delete: :cascade
   add_foreign_key "study_helper_test_cohorts", "schools", name: "fk_study_helper_test_cohorts_school"
   add_foreign_key "study_helper_test_cohorts", "users", column: "set_by_user_id", name: "fk_study_helper_test_cohorts_set_by", on_delete: :nullify

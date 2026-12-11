@@ -29,6 +29,7 @@ require_relative "support/non_transactional_test_cleanup"
 require_relative "support/openapi_contract"
 
 require_relative "support/pooler_migration_connections"
+require_relative "support/purger_registry_snapshot"
 
 # Keep the dedicated async fan-out deterministic; tests drain it explicitly.
 AnnouncementFanoutJob.queue_adapter = :test

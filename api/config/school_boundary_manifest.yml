@@ -5191,6 +5191,108 @@ api/v1/study_helper/test_cohorts#update:
       guard: "Finds the cohort strictly inside current_school_context.cohorts after verifying PlatformOwner access."
     - lookup: "update: current_school_context.scope(StudyHelperTestCohort).lock(\"FOR UPDATE\").find_by(cohort_id: cohort.id)"
       guard: "Locks the test-cohort row strictly inside current_school_context.scope(StudyHelperTestCohort) for a cohort already found in this school."
+api/v1/study_helper/weekly_review#show:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + each school's current review week of live StudyHelperReviewMark rows on live threads at every school; read only"
+  routes:
+    - "GET /api/v1/study_helper/review(.:format)"
+  tests:
+    - test/integration/study_helper_weekly_review_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/weekly_review#sample:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + transaction-scoped advisory lock + random live threads in each school's local seven-day window not already in that school's review week, inserted ON CONFLICT DO NOTHING"
+  routes:
+    - "POST /api/v1/study_helper/review/sample(.:format)"
+  tests:
+    - test/integration/study_helper_weekly_review_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/weekly_review#problems:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + live problem StudyHelperReviewMark rows on live threads at every school; read only"
+  routes:
+    - "GET /api/v1/study_helper/review/problems(.:format)"
+  tests:
+    - test/integration/study_helper_weekly_review_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/weekly_review#mark:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + live StudyHelperReviewMark by id on a live thread + locked mark update and review_marked audit (conversation id and verdict, no note)"
+  routes:
+    - "PUT /api/v1/study_helper/review/marks/:id(.:format)"
+  tests:
+    - test/integration/study_helper_weekly_review_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/weekly_review#conversation:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + live StudyHelperReviewMark by id + its live thread at the mark's school + conversation_read audit (weekly_review) before the response; read only"
+  routes:
+    - "GET /api/v1/study_helper/review/marks/:id/conversation(.:format)"
+  tests:
+    - test/integration/study_helper_weekly_review_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
+api/v1/study_helper/weekly_review#transcript:
+  observer: deny
+  scope: platform_global
+  school_path: cohort
+  policy: "school_access :account + PlatformOwner.granted_to? (anyone else 404) + live StudyHelperReviewMark by id + its live thread at the mark's school + conversation_read audit (transcript_copy) before the response; learner-visible messages only"
+  routes:
+    - "GET /api/v1/study_helper/review/marks/:id/transcript(.:format)"
+  tests:
+    - test/integration/study_helper_weekly_review_test.rb
+  reviewed_lookups:
+    - *clerk_attach_subject
+    - *clerk_attach_subject
+    - *clerk_verified_email
+    - *clerk_verified_external_id
+    - *clerk_recover_user
+    - *clerk_issuer_subject
+    - *clerk_legacy_subject
 api/v1/submission_audits#index:
   observer: deny
   scope: school_scoped

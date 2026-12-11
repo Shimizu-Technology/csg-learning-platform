@@ -118,6 +118,7 @@ class User < ApplicationRecord
   has_many :study_helper_disclosure_acks, dependent: :delete_all
   has_many :study_helper_exercise_counters, dependent: :delete_all
   has_many :study_helper_alert_windows, dependent: :delete_all
+  has_many :study_helper_review_marks, foreign_key: :reviewer_user_id, dependent: :nullify
 
   validates :clerk_id, presence: true, uniqueness: true
   validates :email, presence: true, uniqueness: { case_sensitive: false }
@@ -290,6 +291,7 @@ class User < ApplicationRecord
     study_helper_gate_records.recorded_by_user_id
     study_helper_readiness.set_by_user_id
     study_helper_readiness.user_id
+    study_helper_review_marks.reviewer_user_id
     study_helper_test_cohorts.set_by_user_id
     study_helper_threads.user_id
     study_helper_turns.user_id

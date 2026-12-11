@@ -16,11 +16,11 @@ import { ObserverAcknowledgementGate } from './ObserverAcknowledgementGate'
 import { SchoolSelectionPage } from './SchoolPicker'
 import { MaintenanceBanner } from '../shared/MaintenanceBanner'
 
-// The platform owner's worrying-message alert opens at any school: the API
-// serves only the owner, whatever school is selected. A school in its link
-// (an older push or email) is dropped instead of switching schools or
-// showing No access.
-const SCHOOL_INDEPENDENT_PATH = /^\/hint-helper\/alerts\/[1-9]\d*$/
+// The platform owner's worrying-message alert and weekly review open at any
+// school: the API serves only the owner, whatever school is selected. A
+// school in their link (an older push or email) is dropped instead of
+// switching schools or showing No access.
+const SCHOOL_INDEPENDENT_PATH = /^\/hint-helper\/(?:alerts\/[1-9]\d*|review(?:\/[1-9]\d*)?)$/
 
 interface ProtectedRouteProps {
   requiredRole?: 'admin' | 'instructor' | 'staff'

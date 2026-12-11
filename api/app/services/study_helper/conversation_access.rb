@@ -7,7 +7,10 @@ module StudyHelper
   #   cohorts they're assigned to), blocked replies included;
   # - the platform owner reads the conversation behind a worrying flag they were
   #   alerted to, at any school, read-only (owner_alert_thread). That path
-  #   takes a flag id, not a thread id, and widens no one else's access.
+  #   takes a flag id, not a thread id, and widens no one else's access;
+  # - the platform owner reads a conversation sampled into their weekly review,
+  #   at any school, read-only (owner_review_mark). That path takes a review
+  #   mark's id, not a thread id, and serves no one else either.
   # A help request's linked conversation (Ask Leon) opens through
   # help_request_link: the same staff rule, on a link whose request the viewer
   # can see; anyone who can see the request but not the conversation gets
@@ -18,7 +21,7 @@ module StudyHelper
   # their own isn't.
   module ConversationAccess
     # How a read reached the conversation, kept in the audit event.
-    ACCESS_PATHS = %w[thread transcript_copy alert_link help_request_link].freeze
+    ACCESS_PATHS = %w[thread transcript_copy alert_link weekly_review help_request_link].freeze
 
     module_function
 
@@ -44,6 +47,15 @@ module StudyHelper
 
       flag = StudyHelperFlag.live.where(kind: "worrying").find_by(id: flag_id)
       flag && StudyHelperThread.live.find_by(id: flag.thread_id)
+    end
+
+    # A mark in the weekly review, with its thread, for the platform owner
+    # only. Nil for anyone else, and for a mark or thread that is gone or past
+    # its metadata expiry.
+    def owner_review_mark(viewer, mark_id, now: Time.current)
+      return nil unless mark_id && PlatformOwner.granted_to?(viewer)
+
+      StudyHelperReviewMark.live(now).where(thread_id: StudyHelperThread.live(now).select(:id)).find_by(id: mark_id)
     end
 
     # The conversation a help-request link points to, for staff who may read

@@ -75,3 +75,31 @@ it.each([['instructor', true], ['observer', false]] as const)('checks school ema
     act(() => root.unmount())
   }
 })
+
+it.each([['admin', true], ['instructor', true], ['observer', false]] as const)('offers the weekly review to a platform owner with the %s role', (role, allowed) => {
+  auth.schoolSlug = 'demo'
+  auth.user = { role, is_platform_owner: true, is_admin: role === 'admin' }
+  const wrapper = document.createElement('div')
+  const root = createRoot(wrapper)
+  try {
+    act(() => root.render(<MemoryRouter><AccountMenu name="QA User" role={role} /></MemoryRouter>))
+    act(() => wrapper.querySelector('button')?.click())
+    expect(Boolean(wrapper.querySelector('a[href="/hint-helper/review"]'))).toBe(allowed)
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+it('keeps the weekly review from anyone but the platform owner', () => {
+  auth.schoolSlug = 'demo'
+  auth.user = { role: 'admin', is_platform_owner: false, is_admin: true }
+  const wrapper = document.createElement('div')
+  const root = createRoot(wrapper)
+  try {
+    act(() => root.render(<MemoryRouter><AccountMenu name="QA User" role="admin" /></MemoryRouter>))
+    act(() => wrapper.querySelector('button')?.click())
+    expect(wrapper.querySelector('a[href="/hint-helper/review"]')).toBeNull()
+  } finally {
+    act(() => root.unmount())
+  }
+})
