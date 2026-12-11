@@ -384,3 +384,191 @@ it('drops a weekly-counts answer from before a newer sample', async () => {
   await act(async () => finishCounts({ data: { review: older }, error: null, status: 200 }))
   expect(counts(), 'the stale answer is dropped').toContain('2 of 12')
 })
+
+it('keeps a newer save when a delayed sample response arrives, then refetches so new sample rows appear', async () => {
+  mocks.review.mockResolvedValueOnce(review())
+  await render()
+
+  // Start Sample 10 and hold its response.
+  let finishSample: (value: unknown) => void = () => {}
+  mocks.sample.mockReturnValueOnce(new Promise((resolve) => { finishSample = resolve }))
+  await act(async () => button('Sample 10')!.click())
+
+  // Save an existing mark while Sample 10 is still pending.
+  const row = host.querySelector('[data-review-mark="1"]')!
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Gave the fix away')
+  const savedMark = mark(1, 'problem', 'Gave the fix away')
+  const afterSaveWeeks = [{ sample_week: '2026-12-07', sampled_count: 2, reviewed_count: 2, problem_count: 1 }]
+  mocks.mark.mockResolvedValueOnce({ data: { mark: savedMark }, error: null, status: 200 })
+  mocks.review.mockResolvedValueOnce({ data: { review: { sample_size: 10, sample: [savedMark, mark(2, 'fine')], weeks: afterSaveWeeks } }, error: null, status: 200 })
+  await act(async () => button('Save as problem', row)!.click())
+
+  const counts = () => host.querySelector('[aria-labelledby="review-weeks-heading"] tbody')!.textContent
+  expect(button('Problem', row)!.getAttribute('aria-pressed')).toBe('true')
+  expect(row.textContent).toContain('Gave the fix away')
+  expect(counts()).toContain('2 of 2')
+
+  // Sample 10 returns a stale snapshot built before the save, plus a new sampled row.
+  let finishRefetch: (value: unknown) => void = () => {}
+  mocks.review.mockReturnValueOnce(new Promise((resolve) => { finishRefetch = resolve }))
+  const staleSample = {
+    sample_size: 10,
+    sample: [mark(1, null, null), mark(2, 'fine'), mark(3, null, null)],
+    weeks: [{ sample_week: '2026-12-07', sampled_count: 3, reviewed_count: 1, problem_count: 0 }],
+  }
+  await act(async () => finishSample({ data: { added: 1, review: staleSample }, error: null, status: 200 }))
+
+  // Before the refetch lands, the saved mark and counts are not overwritten.
+  expect(button('Problem', host.querySelector('[data-review-mark="1"]')!)!.getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('[data-review-mark="1"]')!.textContent).toContain('Gave the fix away')
+  expect(counts()).toContain('2 of 2')
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('Added 1 conversation.')
+
+  // Once the refetch lands, the saved state stays and the newly sampled row appears.
+  const freshReview = {
+    sample_size: 10,
+    sample: [savedMark, mark(2, 'fine'), mark(3, null, null)],
+    weeks: [{ sample_week: '2026-12-07', sampled_count: 3, reviewed_count: 2, problem_count: 1 }],
+  }
+  await act(async () => finishRefetch({ data: { review: freshReview }, error: null, status: 200 }))
+  expect(button('Problem', host.querySelector('[data-review-mark="1"]')!)!.getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('[data-review-mark="1"]')!.textContent).toContain('Gave the fix away')
+  expect(host.querySelector('[data-review-mark="3"]')).toBeTruthy()
+  expect(counts()).toContain('2 of 3')
+})
+
+it('keeps a newer save when a pending page load finishes with a stale review snapshot, then refetches', async () => {
+  mocks.review.mockResolvedValueOnce(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Too direct')]))
+  await render('/hint-helper/review?view=problems')
+
+  // Switch back to This week and hold load()'s review response.
+  let finishLoad: (value: unknown) => void = () => {}
+  mocks.review.mockReturnValueOnce(new Promise((resolve) => { finishLoad = resolve }))
+  await act(async () => button('This week')!.click())
+
+  // Save mark 1 while load() is still in flight.
+  const row = host.querySelector('[data-review-mark="1"]')!
+  await act(async () => button('Fine', row)!.click())
+  await setNote(row, 'Clear hint')
+  const savedMark = mark(1, 'fine', 'Clear hint')
+  mocks.mark.mockResolvedValueOnce({ data: { mark: savedMark }, error: null, status: 200 })
+  mocks.review.mockResolvedValueOnce({
+    data: { review: { sample_size: 10, sample: [savedMark, mark(2, 'fine')], weeks: [{ sample_week: '2026-12-07', sampled_count: 2, reviewed_count: 2, problem_count: 0 }] } },
+    error: null,
+    status: 200,
+  })
+  await act(async () => button('Save as fine', row)!.click())
+
+  // load() resolves with a stale snapshot where mark 1 is still unmarked; it triggers a refetch instead of overwriting.
+  let finishRefetch: (value: unknown) => void = () => {}
+  mocks.review.mockReturnValueOnce(new Promise((resolve) => { finishRefetch = resolve }))
+  await act(async () => finishLoad(review()))
+
+  expect(button('Fine', host.querySelector('[data-review-mark="1"]')!)!.getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('[data-review-mark="1"]')!.textContent).toContain('Clear hint')
+
+  const freshReview = {
+    sample_size: 10,
+    sample: [savedMark, mark(2, 'fine'), mark(4, null, null)],
+    weeks: [{ sample_week: '2026-12-07', sampled_count: 3, reviewed_count: 2, problem_count: 0 }],
+  }
+  await act(async () => finishRefetch({ data: { review: freshReview }, error: null, status: 200 }))
+  expect(button('Fine', host.querySelector('[data-review-mark="1"]')!)!.getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelector('[data-review-mark="1"]')!.textContent).toContain('Clear hint')
+  expect(host.querySelector('[data-review-mark="4"]')).toBeTruthy()
+})
+
+it('defers Retry while an open draft exists on Problems and runs it once the draft is discarded', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Too direct'), mark(4, 'problem', 'Other')]))
+  await render('/hint-helper/review?view=problems')
+
+  // Save mark 3 as Fine and let the backlog refresh fail.
+  const row = host.querySelector('[data-review-mark="3"]')!
+  await act(async () => button('Fine', row)!.click())
+  mocks.mark.mockResolvedValueOnce({ data: { mark: mark(3, 'fine', 'Too direct') }, error: null, status: 200 })
+  mocks.problems.mockResolvedValueOnce({ data: null, error: 'Server error', status: 500 })
+  await act(async () => button('Save as fine', row)!.click())
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe("Couldn't refresh the list.")
+
+  // Reopen the Fine row, choose Problem, type a new note, then click Retry.
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Wait, still leaked the fix')
+  const callsBeforeRetry = mocks.problems.mock.calls.length
+  await act(async () => button('Retry')!.click())
+
+  expect(mocks.problems.mock.calls.length, 'replacement waits for the open draft').toBe(callsBeforeRetry)
+  expect(host.querySelector('[data-review-mark="3"]')).toBeTruthy()
+  expect(button('Problem', row)!.getAttribute('aria-pressed')).toBe('true')
+  expect(row.querySelector('textarea')!.value).toBe('Wait, still leaked the fix')
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('Save or discard your change first.')
+  expect(button('Retry')).toBeUndefined()
+
+  // Discarding the draft runs the deferred backlog refresh cleanly.
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(4, 'problem', 'Other')]))
+  await act(async () => button('Cancel', row)!.click())
+  expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
+  expect(host.querySelector('[data-review-mark="4"]')).toBeTruthy()
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('')
+})
+
+it('preserves an open draft across Retry when the owner saves the draft instead of discarding it', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Too direct'), mark(4, 'problem', 'Other')]))
+  await render('/hint-helper/review?view=problems')
+
+  const row = host.querySelector('[data-review-mark="3"]')!
+  await act(async () => button('Fine', row)!.click())
+  mocks.mark.mockResolvedValueOnce({ data: { mark: mark(3, 'fine', 'Too direct') }, error: null, status: 200 })
+  mocks.problems.mockResolvedValueOnce({ data: null, error: 'Server error', status: 500 })
+  await act(async () => button('Save as fine', row)!.click())
+
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Actually still broken')
+  await act(async () => button('Retry')!.click())
+  expect(row.querySelector('textarea')!.value).toBe('Actually still broken')
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('Save or discard your change first.')
+
+  const updated = mark(3, 'problem', 'Actually still broken')
+  mocks.mark.mockResolvedValueOnce({ data: { mark: updated }, error: null, status: 200 })
+  mocks.problems.mockResolvedValueOnce(problemsPage([updated, mark(4, 'problem', 'Other')]))
+  await act(async () => button('Save as problem', row)!.click())
+
+  expect(mocks.mark).toHaveBeenLastCalledWith(3, { verdict: 'problem', note: 'Actually still broken' })
+  expect(host.querySelector('[data-review-mark="3"]')!.textContent).toContain('Actually still broken')
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('')
+})
+
+it('protects a draft opened while Retry is already in flight if the response would remove its row', async () => {
+  mocks.review.mockResolvedValue(review())
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(3, 'problem', 'Too direct'), mark(4, 'problem', 'Other')]))
+  await render('/hint-helper/review?view=problems')
+
+  const row = host.querySelector('[data-review-mark="3"]')!
+  await act(async () => button('Fine', row)!.click())
+  mocks.mark.mockResolvedValueOnce({ data: { mark: mark(3, 'fine', 'Too direct') }, error: null, status: 200 })
+  mocks.problems.mockResolvedValueOnce({ data: null, error: 'Server error', status: 500 })
+  await act(async () => button('Save as fine', row)!.click())
+
+  let finishRetry: (value: unknown) => void = () => {}
+  mocks.problems.mockReturnValueOnce(new Promise((resolve) => { finishRetry = resolve }))
+  await act(async () => button('Retry')!.click())
+
+  // Open a draft while Retry is in flight.
+  await act(async () => button('Problem', row)!.click())
+  await setNote(row, 'Changed my mind mid-retry')
+
+  // Retry returns without mark 3; replacement is deferred so the draft is kept.
+  await act(async () => finishRetry(problemsPage([mark(4, 'problem', 'Other')])))
+  expect(host.querySelector('[data-review-mark="3"]')).toBeTruthy()
+  expect(row.querySelector('textarea')!.value).toBe('Changed my mind mid-retry')
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('Save or discard your change first.')
+
+  // Cancelling the draft runs the deferred refresh.
+  mocks.problems.mockResolvedValueOnce(problemsPage([mark(4, 'problem', 'Other')]))
+  await act(async () => button('Cancel', row)!.click())
+  expect(host.querySelector('[data-review-mark="3"]')).toBeNull()
+  expect(host.querySelector('[data-sample-status]')!.textContent).toBe('')
+})
