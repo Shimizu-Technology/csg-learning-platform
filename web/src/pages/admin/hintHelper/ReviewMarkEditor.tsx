@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AlertTriangle, Check } from 'lucide-react'
 import { useUnsavedChangesGuard } from '../../../components/shared/UnsavedChangesGuard'
 import { Button } from '../../../components/ui/Button'
@@ -24,10 +24,12 @@ export const VERDICT_LABELS: Record<ReviewVerdict, string> = { fine: 'Fine', pro
  * the draft. An unsaved draft is registered with the app's leave guard, so
  * following a link, going back or changing the list's filter asks first.
  */
-export function ReviewMarkEditor({ mark, learnerName, onSaved, busy = false }: {
+export function ReviewMarkEditor({ mark, learnerName, onSaved, onDraftChange, busy = false }: {
   mark: ReviewMark
   learnerName: string
   onSaved: (mark: ReviewMark) => void
+  /** Called when an unsaved draft opens or closes; `cancelled` is true only when discarded in place. */
+  onDraftChange?: (open: boolean, cancelled?: boolean) => void
   /** The list is reconciling after this mark's save: the controls wait for it. */
   busy?: boolean
 }) {
@@ -36,16 +38,42 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved, busy = false }: {
   const [saving, setSaving] = useState(false)
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
+  const onDraftChangeRef = useRef(onDraftChange)
+  onDraftChangeRef.current = onDraftChange
+  const hasDraftRef = useRef(false)
+  hasDraftRef.current = draft !== null
   const noteId = useId()
   const hintId = useId()
   const shown = draft ?? mark.verdict
   const locked = saving || busy
   const dirty = draft !== null && (draft !== mark.verdict || note.trim() !== (mark.note ?? ''))
-  const leave = useUnsavedChangesGuard({ dirty, pathnameOnly: false, onDiscard: () => { setDraft(null); setNote(mark.note ?? '') } })
+  const leave = useUnsavedChangesGuard({
+    dirty,
+    pathnameOnly: false,
+    onDiscard: () => {
+      if (hasDraftRef.current) {
+        hasDraftRef.current = false
+        onDraftChangeRef.current?.(false, false)
+      }
+      setDraft(null)
+      setNote(mark.note ?? '')
+    },
+  })
+
+  useEffect(() => () => {
+    if (hasDraftRef.current) {
+      hasDraftRef.current = false
+      onDraftChangeRef.current?.(false, false)
+    }
+  }, [])
 
   function choose(verdict: ReviewVerdict) {
     if (locked) return
-    if (draft === null) setNote(mark.note ?? '')
+    if (draft === null) {
+      setNote(mark.note ?? '')
+      hasDraftRef.current = true
+      onDraftChange?.(true)
+    }
     setDraft(verdict)
     setStatus(null)
     // The note opens right below the choice; focusing it never scrolls.
@@ -53,6 +81,10 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved, busy = false }: {
   }
 
   function cancel() {
+    if (draft !== null) {
+      hasDraftRef.current = false
+      onDraftChange?.(false, true)
+    }
     setDraft(null)
     setNote(mark.note ?? '')
     setStatus(null)
@@ -65,10 +97,12 @@ export function ReviewMarkEditor({ mark, learnerName, onSaved, busy = false }: {
     const result = await api.markStudyHelperReview(mark.id, { verdict: draft, note: note.trim() || null })
     setSaving(false)
     if (result.data) {
-      onSaved(result.data.mark)
+      hasDraftRef.current = false
       setDraft(null)
       setNote(result.data.mark.note ?? '')
       setStatus({ text: 'Saved', error: false })
+      onSaved(result.data.mark)
+      onDraftChange?.(false, false)
     } else {
       setStatus({ text: result.error || "The mark couldn't be saved. Try again.", error: true })
     }

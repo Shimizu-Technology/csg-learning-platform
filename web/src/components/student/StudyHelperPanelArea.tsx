@@ -1,9 +1,12 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { StudyHelperPanel, type HelpPlacement, type UnavailableAsk } from './StudyHelperPanel'
 import { StudyHelperAskLeon, StudyHelperCourseQuestionAsk } from './StudyHelperAskLeon'
 import type { ContentBlockSummary } from '../../types/api'
 import type { HintArrival } from '../../lib/hintHandoff'
+import { prefersReducedMotion } from '../../lib/motion'
+import { keepFieldAboveKeyboard } from '../../lib/revealAboveKeyboard'
+import { PHONE_LAYOUT_QUERY } from '../../lib/useHelperEngagement'
 
 // An exercise's own If you get stuck section, as course pages write it: a
 // heading ("## If you get stuck", "### Common errors and if you get stuck"),
@@ -33,6 +36,23 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
   // support goes to the Support queue, Ask Leon stays, prominent.
   const [closed, setClosed] = useState(false)
   const [ask, setAsk] = useState<UnavailableAsk | null>(null)
+  const stopKeepInView = useRef<(() => void) | null>(null)
+  const endKeepInView = useCallback(() => {
+    stopKeepInView.current?.()
+    stopKeepInView.current = null
+  }, [])
+  useEffect(() => endKeepInView, [endKeepInView])
+  const keepInView = useCallback((box: HTMLTextAreaElement) => {
+    endKeepInView()
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
+    const group = box.closest<HTMLElement>('[data-study-helper-field]')
+    if (group && window.matchMedia?.(PHONE_LAYOUT_QUERY).matches) {
+      stopKeepInView.current = keepFieldAboveKeyboard(box, group, box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null, behavior)
+      return
+    }
+    const timer = window.setTimeout(() => box.scrollIntoView?.({ block: 'center', behavior }), 300)
+    stopKeepInView.current = () => window.clearTimeout(timer)
+  }, [endKeepInView])
   const close = useCallback((next: UnavailableAsk | null) => {
     setClosed(true)
     setAsk(next)
@@ -74,6 +94,8 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
               instructorName={ask.instructorName}
               prominent
               onSent={(data) => setAsk((current) => current && current.route === 'help_request' ? { ...current, openRequestId: data.help_request.id } : current)}
+              onFieldFocus={keepInView}
+              onFieldBlur={endKeepInView}
             />
           ) : (
             <StudyHelperCourseQuestionAsk

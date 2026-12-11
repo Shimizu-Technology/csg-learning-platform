@@ -40,10 +40,18 @@ const sent = { data: { help_request: { id: 90 }, outcome: 'followed_up', replaye
 
 it('focuses the message box inside the tap, with no timer, so mobile Safari opens the keyboard', async () => {
   vi.useFakeTimers()
+  const onFieldFocus = vi.fn()
+  const onFieldBlur = vi.fn()
   try {
-    await render(41)
+    await act(async () => root.render(
+      <StudyHelperAskLeon cohortId={3} blockId={7} threadId={41} exerciseLabel="Sum a list" openRequestId={null} instructorName="Leon" prominent={false} onSent={vi.fn()} onFieldFocus={onFieldFocus} onFieldBlur={onFieldBlur} />,
+    ))
     act(() => button('Ask Leon')!.click())
     expect(document.activeElement).toBe(box())
+    expect(box().form?.hasAttribute('data-study-helper-form')).toBe(true)
+    expect(onFieldFocus).toHaveBeenCalledWith(box())
+    act(() => box().blur())
+    expect(onFieldBlur).toHaveBeenCalled()
   } finally {
     vi.useRealTimers()
   }

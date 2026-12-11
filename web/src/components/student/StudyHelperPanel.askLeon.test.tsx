@@ -324,8 +324,10 @@ it('scrolls prominent Ask Leon clear of the sticky lesson bar after a hand-off r
   const pSpy = vi.spyOn(HTMLParagraphElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(420, 500))
   const labelSpy = vi.spyOn(HTMLLabelElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(515, 534))
   const boxSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(544, 638))
+  let actionsBounds = rect(670, 714)
   const sectionSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.hasAttribute('data-study-helper-ask-leon')) return rect(730, 840)
+    if (this.hasAttribute('data-study-helper-actions')) return actionsBounds
     return rect(0, 0)
   })
   try {
@@ -344,7 +346,7 @@ it('scrolls prominent Ask Leon clear of the sticky lesson bar after a hand-off r
     expect(scrollBy).toHaveBeenLastCalledWith({ top: 840 - (706 - 8), behavior: 'smooth' })
     expect(document.activeElement).toBe(focusBefore)
 
-    // Quiet Ask Leon after an ordinary reply: does not scroll past the composer (box 544..638 already clears 698).
+    // Quiet Ask Leon after an ordinary reply: scrolls to clear the composer action row (714), not quiet Ask Leon (840).
     scrollBy.mockClear()
     mocks.send.mockResolvedValueOnce({
       data: { turn: { client_request_id: 'o1', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(false), limits: limits() },
@@ -352,10 +354,22 @@ it('scrolls prominent Ask Leon clear of the sticky lesson bar after a hand-off r
     })
     await type(host.querySelector('textarea')!, 'Another hint')
     await submit(host.querySelector('form')!)
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 714 - (706 - 8), behavior: 'smooth' })
+
+    // Quiet Ask Leon when the composer action row already clears 698: does not scroll.
+    scrollBy.mockClear()
+    actionsBounds = rect(650, 694)
+    mocks.send.mockResolvedValueOnce({
+      data: { turn: { client_request_id: 'o2', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(false), limits: limits() },
+      error: null, status: 200,
+    })
+    await type(host.querySelector('textarea')!, 'One more hint')
+    await submit(host.querySelector('form')!)
     expect(scrollBy).not.toHaveBeenCalled()
 
     // Helper failure: reveals the failure notice and prominent Ask Leon clear of the bar, respecting reduced motion.
     scrollBy.mockClear()
+    actionsBounds = rect(670, 714)
     window.matchMedia = vi.fn((query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' })) as unknown as typeof window.matchMedia
     mocks.send.mockResolvedValueOnce({
       data: { turn: { client_request_id: 'f1', status: 'provider_failed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: limits() },
@@ -366,13 +380,28 @@ it('scrolls prominent Ask Leon clear of the sticky lesson bar after a hand-off r
     expect(scrollBy).toHaveBeenLastCalledWith({ top: 840 - (706 - 8), behavior: 'auto' })
     expect(document.activeElement).toBe(focusBefore)
 
-    // Tall hand-off reply where reply + Ask Leon exceed the 634px reading room: falls back to the composer box.
+    // Tall hand-off reply where reply + Ask Leon exceed 634px, but reply + action row still fit: falls back to the action row.
+    scrollBy.mockClear()
+    liSpy.mockReturnValue(rect(160, 600))
+    labelSpy.mockReturnValue(rect(615, 634))
+    boxSpy.mockReturnValue(rect(644, 738))
+    actionsBounds = rect(750, 794)
+    mocks.send.mockResolvedValueOnce({
+      data: { turn: { client_request_id: 'h2', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(true), limits: limits() },
+      error: null, status: 200,
+    })
+    await type(host.querySelector('textarea')!, 'Medium long reply')
+    await submit(host.querySelector('form')!)
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 794 - (706 - 8), behavior: 'auto' })
+
+    // Even taller hand-off reply where reply + action row also exceed 634px: falls back to the composer box.
     scrollBy.mockClear()
     liSpy.mockReturnValue(rect(160, 620))
     labelSpy.mockReturnValue(rect(635, 654))
     boxSpy.mockReturnValue(rect(664, 758))
+    actionsBounds = rect(790, 834)
     mocks.send.mockResolvedValueOnce({
-      data: { turn: { client_request_id: 'h2', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(true), limits: limits() },
+      data: { turn: { client_request_id: 'h3', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(true), limits: limits() },
       error: null, status: 200,
     })
     await type(host.querySelector('textarea')!, 'Long reply')
