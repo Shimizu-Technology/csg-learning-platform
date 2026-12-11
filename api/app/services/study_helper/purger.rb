@@ -164,24 +164,36 @@ module StudyHelper
       after_id = 0
       loop do
         candidates = StudyHelperThread.where(metadata_expires_at: ..now)
-          .where("id > ?", after_id).order(:id).limit(batch_size).pluck(:id, :school_id)
+          .where("id > ?", after_id).order(:id).limit(batch_size).pluck(:id, :school_id, :cohort_id)
         break if candidates.empty?
 
         after_id = candidates.last.first
-        candidate_school_ids = candidates.map(&:last).uniq.sort
+        candidate_school_ids = candidates.map { |_, school_id, _| school_id }.uniq.sort
         total += StudyHelperThread.transaction do
-          # Take School FOR SHARE (SKIP LOCKED) in id order first so this batch
-          # does not collide with Ai::OperatorPurger (which holds School FOR NO
-          # KEY UPDATE). Then lock referencing turns (FOR UPDATE SKIP LOCKED)
-          # BEFORE locking threads, matching TurnRecorder and purge_user_content
-          # (school -> turn -> thread -> flag): any thread with a turn locked by
-          # another transaction is dropped from this batch so ON DELETE SET NULL
-          # on study_helper_turns.thread_id never blocks or deadlocks on that turn.
-          locked_school_ids = School.where(id: candidate_school_ids).order(:id).lock("FOR SHARE SKIP LOCKED").pluck(:id)
+          # Take School FOR SHARE (SKIP LOCKED) and Cohort FOR SHARE (SKIP LOCKED)
+          # in id order first so this batch does not collide with Ai::OperatorPurger
+          # (which holds School FOR NO KEY UPDATE) or Cohort#destroy (which holds
+          # Cohort FOR NO KEY UPDATE, deletes DMs/help requests that lock Ask Leon
+          # flags via ON DELETE SET NULL, and then locks threads). Then lock
+          # referencing turns (FOR UPDATE SKIP LOCKED) BEFORE locking threads,
+          # matching TurnRecorder and purge_user_content (school -> cohort -> turn
+          # -> thread -> flag): any thread with a locked cohort, turn, or flag is
+          # dropped from this batch so ON DELETE SET NULL/CASCADE never blocks or
+          # deadlocks on that row.
+          locked_school_ids = School.where(id: candidate_school_ids).order(:id).lock("FOR SHARE SKIP LOCKED").pluck(:id).to_set
           next 0 if locked_school_ids.empty?
 
-          eligible_ids = candidates.filter_map { |id, school_id| id if locked_school_ids.include?(school_id) }
-          all_turns = StudyHelperTurn.where(school_id: locked_school_ids, thread_id: eligible_ids).pluck(:id, :thread_id)
+          school_candidates = candidates.select { |_, school_id, _| locked_school_ids.include?(school_id) }
+          candidate_cohort_ids = school_candidates.map { |_, _, cohort_id| cohort_id }.uniq.sort
+          locked_cohort_ids = Cohort.where(id: candidate_cohort_ids).order(:id).lock("FOR SHARE SKIP LOCKED").pluck(:id).to_set
+          next 0 if locked_cohort_ids.empty?
+
+          eligible_candidates = school_candidates.select { |_, _, cohort_id| locked_cohort_ids.include?(cohort_id) }
+          next 0 if eligible_candidates.empty?
+
+          eligible_ids = eligible_candidates.map(&:first)
+          eligible_school_ids = eligible_candidates.map { |_, school_id, _| school_id }.uniq.sort
+          all_turns = StudyHelperTurn.where(school_id: eligible_school_ids, thread_id: eligible_ids).pluck(:id, :thread_id)
           locked_turn_ids = if all_turns.any?
             StudyHelperTurn.where(id: all_turns.map(&:first)).order(:id).lock("FOR UPDATE SKIP LOCKED").pluck(:id).to_set
           else
@@ -194,7 +206,8 @@ module StudyHelper
           lockable_ids = eligible_ids.reject { |id| busy_thread_ids.include?(id) }
           next 0 if lockable_ids.empty?
 
-          locked_rows = StudyHelperThread.where(id: lockable_ids).order(:id).lock("FOR UPDATE SKIP LOCKED").pluck(:id, :school_id)
+          locked_rows = StudyHelperThread.where(id: lockable_ids, metadata_expires_at: ..now)
+            .order(:id).lock("FOR UPDATE SKIP LOCKED").pluck(:id, :school_id)
           next 0 if locked_rows.empty?
 
           locked_ids = locked_rows.map(&:first)
@@ -205,9 +218,22 @@ module StudyHelper
           locked_ids -= new_turn_threads
           next 0 if locked_ids.empty?
 
-          flag_ids = StudyHelperFlag.where(school_id: locked_thread_schools, thread_id: locked_ids).order(:id).lock.pluck(:id)
-          notifications = flag_ids.any? ? Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flag_ids).delete_all : 0
-          notifications + StudyHelperThread.where(id: locked_ids).delete_all
+          all_flags = StudyHelperFlag.where(school_id: locked_thread_schools, thread_id: locked_ids).pluck(:id, :thread_id)
+          locked_flag_ids = if all_flags.any?
+            StudyHelperFlag.where(id: all_flags.map(&:first)).order(:id).lock("FOR UPDATE SKIP LOCKED").pluck(:id).to_set
+          else
+            Set.new
+          end
+          busy_flag_threads = all_flags.each_with_object(Set.new) do |(flag_id, thread_id), busy|
+            busy << thread_id unless locked_flag_ids.include?(flag_id)
+          end
+          deletable_ids = locked_ids.reject { |id| busy_flag_threads.include?(id) }
+          next 0 if deletable_ids.empty?
+
+          deletable_set = deletable_ids.to_set
+          deletable_flag_ids = all_flags.filter_map { |flag_id, thread_id| flag_id if deletable_set.include?(thread_id) }
+          notifications = deletable_flag_ids.any? ? Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: deletable_flag_ids).delete_all : 0
+          notifications + StudyHelperThread.where(id: deletable_ids).delete_all
         end
         break if candidates.size < batch_size
       end

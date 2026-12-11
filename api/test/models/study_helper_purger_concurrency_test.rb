@@ -2,8 +2,10 @@ require "test_helper"
 
 # Two-connection concurrency tests for StudyHelper::Purger and TurnRecorder:
 # - An in-flight or locked turn is skipped by FOR UPDATE SKIP LOCKED without blocking.
-# - delete_expired_threads! avoids deadlocking with a concurrent turn lock or
-#   operator purge (School FOR NO KEY UPDATE + Turn FOR UPDATE -> Thread FOR UPDATE).
+# - delete_expired_threads! avoids deadlocking with a concurrent turn lock,
+#   operator purge (School FOR NO KEY UPDATE + Turn FOR UPDATE -> Thread FOR UPDATE),
+#   cohort deletion (Cohort FOR NO KEY UPDATE -> Flag FOR UPDATE -> Thread FOR UPDATE),
+#   or standalone flag lock.
 # - TurnRecorder.lock_or_create_counter_for! survives a concurrent retention
 #   purge deleting an expired counter between insert_all and lock.find_by.
 class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
@@ -12,6 +14,8 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
 
   setup do
     @threads = []
+    @extra_cohorts = []
+    @extra_users = []
     @school = School.create!(slug: "sh-purge-conc-#{SecureRandom.hex(4)}", name: "Purge Concurrency", time_zone: "UTC")
     @learner = User.create!(clerk_id: "shpc_lrn_#{SecureRandom.hex(4)}", email: "shpc-lrn-#{SecureRandom.hex(4)}@example.test", role: :student)
     @curriculum = Curriculum.create!(school_id: @school.id, name: "Concurrency Cur")
@@ -30,19 +34,24 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
   teardown do
     finish_test_threads(@threads)
     if @school
+      flag_ids = StudyHelperFlag.where(school_id: @school.id).pluck(:id)
+      Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flag_ids).delete_all if flag_ids.any?
+      StudyHelperFlag.where(school_id: @school.id).delete_all
       StudyHelperExerciseCounter.where(school_id: @school.id).delete_all
       StudyHelperTurn.where(school_id: @school.id).delete_all
       StudyHelperThread.where(school_id: @school.id).delete_all
+      @extra_cohorts.each { |cohort| cohort.destroy! if Cohort.exists?(cohort.id) }
       @cohort&.destroy!
       @curriculum&.destroy!
       SchoolAuditEvent.where(school_id: @school.id).delete_all
       @school.destroy!
     end
+    @extra_users.each { |user| user.destroy! if User.exists?(user.id) }
     @learner&.destroy!
   end
 
   test "purge skips an in-flight turn locked FOR UPDATE by another connection without blocking" do
-    now = Time.current
+    now = Time.current.change(usec: 0)
     in_flight = StudyHelperTurn.create!(
       envelope_id: SecureRandom.uuid, school: @school, user: @learner, cohort: @cohort,
       client_request_id: SecureRandom.hex(8), request_digest: "a" * 64, block_fingerprint: "b" * 64,
@@ -90,7 +99,7 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
   end
 
   test "delete_expired_threads! skips a thread whose turn is locked elsewhere and does not deadlock with operator purge lock order" do
-    now = Time.current
+    now = Time.current.change(usec: 0)
     thread_x = StudyHelperThread.create!(
       school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
       learner_visible: true, message_count: 1, last_message_at: now - 13.months,
@@ -163,8 +172,103 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     assert_nil turn_x.reload.thread_id
   end
 
+  test "delete_expired_threads! skips a cohort being deleted and skips threads with locked flags without deadlocking" do
+    now = Time.current.change(usec: 0)
+    owner = User.create!(clerk_id: "shpc_own_#{SecureRandom.hex(4)}", email: "shpc-own-#{SecureRandom.hex(4)}@example.test", role: :instructor)
+    @extra_users << owner
+    other_cohort = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "Other Concurrency Cohort",
+      start_date: Date.current, status: :active
+    )
+    @extra_cohorts << other_cohort
+
+    thread_x = StudyHelperThread.create!(
+      school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
+      learner_visible: true, message_count: 1, last_message_at: now - 13.months,
+      metadata_expires_at: now - 1.minute
+    )
+    thread_z = StudyHelperThread.create!(
+      school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
+      learner_visible: true, message_count: 1, last_message_at: now - 13.months,
+      metadata_expires_at: now - 1.minute
+    )
+    thread_y = StudyHelperThread.create!(
+      school: @school, cohort: other_cohort, user: @learner, curriculum: @curriculum, content_block: @block,
+      learner_visible: true, message_count: 1, last_message_at: now - 13.months,
+      metadata_expires_at: now - 1.minute
+    )
+    flag_x = StudyHelperFlag.create!(
+      school: @school, thread: thread_x, kind: "worrying",
+      alert_state: "delivered", alert_attempts: 1, alert_settled_at: now - 13.months,
+      created_at: now - 13.months, metadata_expires_at: now - 1.minute
+    )
+    notification_x = StudyHelper::WorryingAlert.notify!(flag_x, owner: owner, path: StudyHelper::WorryingAlert.path(flag_x.id))
+
+    # Case 1: Connection 1 mimics Cohort#destroy (Cohort FOR NO KEY UPDATE ->
+    # Flag FOR UPDATE via DM/help-request ON DELETE SET NULL -> Thread FOR UPDATE).
+    # delete_expired_threads! skips @cohort via Cohort FOR SHARE SKIP LOCKED and
+    # still deletes other_cohort's expired thread_y without deadlocking.
+    cohort_locked = Queue.new
+    cohort_release = Queue.new
+    cohort_result = Queue.new
+    @threads << Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        Cohort.transaction do
+          Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
+          StudyHelperFlag.lock.find(flag_x.id)
+          cohort_locked << :cohort_and_flag_locked
+          cohort_release.pop
+          StudyHelperThread.lock.find(thread_x.id)
+          cohort_result << :ok
+        end
+      rescue StandardError => e
+        cohort_result << e
+      end
+    end
+
+    assert_equal :cohort_and_flag_locked, cohort_locked.pop
+    assert_equal 1, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert StudyHelperThread.exists?(thread_x.id), "thread in deleting cohort is skipped"
+    assert StudyHelperThread.exists?(thread_z.id), "other thread in deleting cohort is skipped"
+    assert Notification.exists?(notification_x.id), "notification for skipped thread stays intact"
+    assert_not StudyHelperThread.exists?(thread_y.id), "expired thread in another cohort still purges"
+    cohort_release << :go
+    assert_equal :ok, cohort_result.pop
+    finish_test_threads(@threads)
+
+    # Case 2: Connection 1 holds ONLY flag_x FOR UPDATE (e.g. a concurrent DM or
+    # help-request delete outside cohort destruction). delete_expired_threads!
+    # skips thread_x via Flag FOR UPDATE SKIP LOCKED (keeping its notification)
+    # and purges thread_z in the same cohort.
+    flag_locked = Queue.new
+    flag_release = Queue.new
+    @threads << Thread.new do
+      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+        StudyHelperFlag.transaction do
+          StudyHelperFlag.lock.find(flag_x.id)
+          flag_locked << :flag_locked
+          flag_release.pop
+        end
+      end
+    end
+
+    assert_equal :flag_locked, flag_locked.pop
+    assert_equal 1, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert StudyHelperThread.exists?(thread_x.id), "thread with a locked flag is skipped"
+    assert Notification.exists?(notification_x.id), "notification stays when its thread is skipped"
+    assert_not StudyHelperThread.exists?(thread_z.id), "unlocked sibling thread purges cleanly"
+    flag_release << :go
+    finish_test_threads(@threads)
+
+    # Once unlocked, thread_x and its worrying notification purge cleanly.
+    assert_equal 2, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert_not StudyHelperThread.exists?(thread_x.id)
+    assert_not StudyHelperFlag.exists?(flag_x.id)
+    assert_not Notification.exists?(notification_x.id)
+  end
+
   test "TurnRecorder retries cleanly when a concurrent retention purge deletes an expired counter" do
-    now = Time.current
+    now = Time.current.change(usec: 0)
     expired = StudyHelperExerciseCounter.create!(
       school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
       examples_used: 2, read_error_digests: [ "a" * 64 ], metadata_expires_at: now - 1.minute
@@ -172,7 +276,7 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
 
     purge_locked = Queue.new
     release_purge = Queue.new
-    recorder_started = Queue.new
+    recorder_pid = Queue.new
     recorder_result = Queue.new
 
     # Connection 1 locks the expired counter (simulating delete_expired_counters! mid-batch).
@@ -193,7 +297,7 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     @threads << Thread.new do
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StudyHelperExerciseCounter.transaction do
-          recorder_started << :go
+          recorder_pid << ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
           counter = StudyHelper::TurnRecorder.lock_or_create_counter_for!(
             school_id: @school.id, cohort_id: @cohort.id, user_id: @learner.id,
             curriculum_id: @curriculum.id, content_block_id: @block.id, now: now
@@ -205,9 +309,10 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
       end
     end
 
-    assert_equal :go, recorder_started.pop
-    # Give Connection 2 a moment to enter insert_all / lock wait on the expired row, then delete & commit.
-    sleep 0.1
+    conn2_pid = recorder_pid.pop
+    # Wait until Connection 2 is actually blocked on Connection 1's row lock in
+    # pg_stat_activity so the post-delete retry path is deterministically exercised.
+    assert wait_for_lock_wait(conn2_pid), "expected recorder connection (pid #{conn2_pid}) to block on the expired counter lock"
     release_purge << :delete_and_commit
 
     outcome = recorder_result.pop
@@ -216,5 +321,21 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     assert_equal 0, outcome.examples_used
     assert_empty outcome.read_error_digests
     assert_equal now + StudyHelperExerciseCounter::METADATA_RETENTION, outcome.metadata_expires_at
+  end
+
+  private
+
+  def wait_for_lock_wait(pid, timeout: 5.0)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    sql = ActiveRecord::Base.sanitize_sql_array([
+      "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?",
+      pid
+    ])
+    while Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+      return true if ActiveRecord::Base.connection.select_value(sql) == "Lock"
+
+      sleep 0.01
+    end
+    false
   end
 end

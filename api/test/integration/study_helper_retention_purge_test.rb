@@ -1,19 +1,20 @@
 require "test_helper"
 require "minitest/mock"
 require "stringio"
+require_relative "../support/study_helper_scripted_client"
 
 # End-to-end scheduled retention purge for study helper records (p1.37; #707).
 #
 # Covers:
 # - Boot registration of content (with retained_probe) and metadata purgers.
-# - Content expiry (90 days, or a shorter school expiry): unreadable at
-#   content_expires_at before the purge runs, then body, code_card and review
+# - Content expiry (90 days, honouring each row's content_expires_at): unreadable
+#   at content_expires_at before the purge runs, then body, code_card and review
 #   note nulled by ScheduledTick's ai_retention_purge with zero text in SQL logs.
-# - Metadata expiry (12 months, or a shorter school expiry; 24 hours for alert
-#   windows): unreadable at metadata_expires_at before the purge runs, then
-#   deleted in turn -> review_mark -> thread -> flag -> counter -> alert_window
-#   order (flags before counters), deleting worrying flag notifications without
-#   touching unsettled spend holds.
+# - Metadata expiry (12 months, honouring each row's metadata_expires_at; 24
+#   hours for alert windows): unreadable at metadata_expires_at before the purge
+#   runs, then deleted in turn -> review_mark -> thread -> flag -> counter ->
+#   alert_window order (flags before counters), deleting worrying flag
+#   notifications without touching unsettled spend holds.
 # - After purge: help-request links show state "expired" ("Conversation
 #   expired"), DM message cards show "Shared item unavailable", endpoints return
 #   404 instead of erroring, and /privacy's retained_probe clears once content
@@ -31,6 +32,7 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
 
   setup do
     @original_env = ENV.to_h.slice(*ENV_KEYS)
+    @original_factory = StudyHelper::TurnService.client_factory
     CsgSchoolBootstrap.new(apply: true).run unless School.csg
     @school = School.create!(slug: "sh-ret-#{SecureRandom.hex(3)}", name: "Retention School", time_zone: "America/Chicago")
     @other_school = School.create!(slug: "sh-ret-b-#{SecureRandom.hex(3)}", name: "Other Retention School", time_zone: "Asia/Tokyo")
@@ -73,6 +75,7 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
+    StudyHelper::TurnService.client_factory = @original_factory
     travel_back
     restore_purger_registries(@registries)
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
@@ -431,7 +434,7 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
     assert StudyHelperAlertWindow.exists?(other_window.id)
   end
 
-  test "expired exercise counters are ignored by TurnService and reset to fresh defaults by TurnRecorder before purge runs" do
+  test "expired exercise counters are ignored by LaddersController and TurnService and stay reset after a non-example send before purge runs" do
     expired_counter = StudyHelperExerciseCounter.create!(
       school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
       examples_used: StudyHelperExerciseCounter::EXAMPLE_BUDGET,
@@ -442,43 +445,84 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
       metadata_expires_at: NOW - 1.minute
     )
 
-    # LaddersController hides the expired counter.
-    as_user(@instructor) { get "/api/v1/study_helper/ladders", params: { cohort_id: @cohort.id, user_id: @learner.id }, headers: @headers }
-    assert_response :success
-    assert_empty response.parsed_body.fetch("ladders")
-
-    # TurnService#decide_ladder ignores the expired counter: on a live thread at
-    # step 2, an active counter with examples_used == 2 would skip step 3 to
-    # HAND_OFF, whereas ignoring the expired counter advances to EXAMPLE and
-    # starts with empty shown_before digests.
+    # Create the live thread BEFORE reading /ladders so LaddersController returns
+    # a ladder entry for @block and we verify it ignores the expired counter.
     live_thread = StudyHelperThread.create!(
       school: @school, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: @block,
       learner_visible: true, ladder_step: StudyHelper::Ladder::BIGGER_HINT, highest_step: StudyHelper::Ladder::BIGGER_HINT,
       message_count: 4, last_message_at: NOW, created_at: NOW, metadata_expires_at: NOW + 12.months
     )
-    learner_context = SchoolContext.from_membership(@school.school_memberships.find_by!(user: @learner))
-    service = StudyHelper::TurnService.new(
-      user: @learner, context: learner_context, cohort: @cohort, block: @block, thread_id: live_thread.id,
-      client_request_id: SecureRandom.uuid, message: "Give me another hint", now: NOW
-    )
-    outcome = StudyHelper::TurnOutcome.new
-    outcome.student_message = "Give me another hint"
-    decision = service.send(:decide_ladder, outcome)
-    assert_equal StudyHelper::Ladder::EXAMPLE, decision.step
-    assert_equal({ raw: [], structural: [] }, service.instance_variable_get(:@shown_before))
 
-    # TurnRecorder resets the expired counter in place to fresh defaults under its row lock.
-    fresh = StudyHelper::TurnRecorder.lock_or_create_counter_for!(
-      school_id: @school.id, cohort_id: @cohort.id, user_id: @learner.id,
-      curriculum_id: @curriculum.id, content_block_id: @block.id, now: NOW
+    as_user(@instructor) { get "/api/v1/study_helper/ladders", params: { cohort_id: @cohort.id, user_id: @learner.id }, headers: @headers }
+    assert_response :success
+    ladders = response.parsed_body.fetch("ladders")
+    assert_equal 1, ladders.size
+    assert_equal @block.id, ladders.sole.fetch("content_block_id")
+    assert_equal 0, ladders.sole.fetch("examples_used")
+    assert_nil ladders.sole.fetch("ladder_reset_at")
+
+    # Open the helper and complete a real turn on live_thread without a code
+    # example. Because TurnService#decide_ladder ignores expired_counter, a
+    # thread at BIGGER_HINT advances to step 3 (EXAMPLE) instead of HAND_OFF;
+    # because TurnRecorder wipes expired_counter under lock before writing, the
+    # non-example reply leaves examples_used at 0 rather than resurrecting 2.
+    AiFeatureApproval.create!(
+      school: @school, feature_key: "study_helper", status: "active", approval_reference: "APR-#{@school.slug}",
+      permitted_use: "Hints for learners", policy_version: "2026-12-06", effective_on: NOW.to_date,
+      disclosure_summary: "Approved disclosure summary", approved_by_user: @owner
     )
-    assert_equal expired_counter.id, fresh.id
-    assert_equal 0, fresh.examples_used
-    assert_empty fresh.read_error_digests
-    assert_empty fresh.shown_raw_digests
-    assert_empty fresh.shown_structural_digests
-    assert_nil fresh.ladder_reset_at
-    assert_equal NOW + StudyHelperExerciseCounter::METADATA_RETENTION, fresh.metadata_expires_at
+    AiFeatureBudget.create!(school: @school, feature_key: "study_helper", monthly_limit_microdollars: 10_000_000)
+    SchoolSetting.create!(school_id: @school.id, features: { "ai_study_helper" => true })
+    @cohort.update!(settings: { "features" => { "ai_study_helper" => true } })
+    version_set = StudyHelper::VersionSet.current
+    StudyHelperGateRecord.create!(
+      school_id: @school.id, curriculum: @curriculum, version_set: version_set,
+      version_set_digest: StudyHelper::VersionSet.digest(version_set), report: {},
+      approved_at: NOW, recorded_by_user: @owner
+    )
+    StudyHelperBlockCheck.create!(
+      school_id: @school.id, curriculum_id: @curriculum.id, content_block: @block, kind: "block_check",
+      version_set_digest: StudyHelper::VersionSet.digest(version_set),
+      fingerprint: StudyHelper::BlockFingerprint.for(@block),
+      fingerprint_version: StudyHelper::BlockFingerprint::VERSION, passed: true, recorded_at: NOW
+    )
+    enrollment = Enrollment.find_by!(user: @learner, cohort: @cohort)
+    ModuleAssignment.create!(enrollment: enrollment, curriculum_module: @mod, unlocked: true)
+    StudyHelperReadiness.set!(school_id: @school.id, user_id: @learner.id, status: "adult", family_notified_on: nil, actor: @owner)
+    StudyHelperDisclosureAck.acknowledge!(school_id: @school.id, user_id: @learner.id, now: NOW)
+
+    client = StudyHelperScriptedClient.new(reply: "What does total hold after the first pass of the loop?")
+    StudyHelper::TurnService.client_factory = -> { client }
+
+    as_user(@learner) do
+      post "/api/v1/study_helper/turns",
+        params: {
+          cohort_id: @cohort.id, content_block_id: @block.id, thread_id: live_thread.id,
+          client_request_id: SecureRandom.uuid, message: "Give me another hint"
+        },
+        headers: @headers, as: :json
+    end
+    assert_response :success
+    assert_equal "completed", response.parsed_body.dig("turn", "status")
+    told_step = client.requests.sole[:messages].sole[:content][/ladder_step="(\d)"/, 1].to_i
+    assert_equal StudyHelper::Ladder::EXAMPLE, told_step
+
+    # After the non-example send, /ladders still reports examples_used: 0 and
+    # the counter row has fresh defaults and an extended metadata_expires_at.
+    as_user(@instructor) { get "/api/v1/study_helper/ladders", params: { cohort_id: @cohort.id, user_id: @learner.id }, headers: @headers }
+    assert_response :success
+    ladders_after = response.parsed_body.fetch("ladders")
+    assert_equal 1, ladders_after.size
+    assert_equal 0, ladders_after.sole.fetch("examples_used")
+    assert_nil ladders_after.sole.fetch("ladder_reset_at")
+
+    expired_counter.reload
+    assert_equal 0, expired_counter.examples_used
+    assert_empty expired_counter.read_error_digests
+    assert_empty expired_counter.shown_raw_digests
+    assert_empty expired_counter.shown_structural_digests
+    assert_nil expired_counter.ladder_reset_at
+    assert_equal NOW + StudyHelperExerciseCounter::METADATA_RETENTION, expired_counter.metadata_expires_at
   end
 
   test "replaying a POST for an expired screen_blocked turn returns turn_not_found before purge runs" do
