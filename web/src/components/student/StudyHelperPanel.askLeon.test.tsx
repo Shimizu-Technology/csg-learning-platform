@@ -230,3 +230,92 @@ it('when a send finds the helper unavailable, hands Ask Leon the exercise and th
   await submit(host.querySelector('form')!)
   expect(onUnavailable).toHaveBeenCalledWith({ exerciseLabel: 'Sum a list', openRequestId: 5, instructorName: 'Leon', threadId: 41 })
 })
+
+it('scrolls prominent Ask Leon clear of the sticky lesson bar after a hand-off reply or helper failure, without scrolling on load or moving focus', async () => {
+  const original = { matchMedia: window.matchMedia, viewport: window.visualViewport, scrollBy: window.scrollBy }
+  const scrollBy = vi.fn()
+  const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top } as DOMRect)
+  window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: { offsetTop: 0, height: 844 } })
+  window.matchMedia = vi.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia
+  const header = document.createElement('header')
+  header.className = 'hide-with-keyboard'
+  header.style.position = 'sticky'
+  vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(rect(0, 56))
+  const bar = document.createElement('nav')
+  bar.className = 'lesson-action-bar hide-with-keyboard'
+  bar.style.position = 'sticky'
+  bar.style.opacity = '0'
+  vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(rect(706, 768))
+  document.body.append(header, bar)
+  const liSpy = vi.spyOn(HTMLLIElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(400, 500))
+  const pSpy = vi.spyOn(HTMLParagraphElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(420, 500))
+  const labelSpy = vi.spyOn(HTMLLabelElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(515, 534))
+  const boxSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(544, 638))
+  const sectionSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute('data-study-helper-ask-leon')) return rect(730, 840)
+    return rect(0, 0)
+  })
+  try {
+    // Initial load at hand-off must not scroll.
+    await renderPanel({ thread: conversation(true) })
+    expect(scrollBy).not.toHaveBeenCalled()
+
+    // Hand-off reply: reply (400..500) + prominent Ask Leon (730..840) = 440px <= 634px room -> clears Ask Leon too.
+    const focusBefore = document.activeElement
+    mocks.send.mockResolvedValueOnce({
+      data: { turn: { client_request_id: 'h1', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(true), limits: limits() },
+      error: null, status: 200,
+    })
+    await type(host.querySelector('textarea')!, 'Still stuck')
+    await submit(host.querySelector('form')!)
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 840 - (706 - 8), behavior: 'smooth' })
+    expect(document.activeElement).toBe(focusBefore)
+
+    // Quiet Ask Leon after an ordinary reply: does not scroll past the composer (box 544..638 already clears 698).
+    scrollBy.mockClear()
+    mocks.send.mockResolvedValueOnce({
+      data: { turn: { client_request_id: 'o1', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(false), limits: limits() },
+      error: null, status: 200,
+    })
+    await type(host.querySelector('textarea')!, 'Another hint')
+    await submit(host.querySelector('form')!)
+    expect(scrollBy).not.toHaveBeenCalled()
+
+    // Helper failure: reveals the failure notice and prominent Ask Leon clear of the bar, respecting reduced motion.
+    scrollBy.mockClear()
+    window.matchMedia = vi.fn((query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' })) as unknown as typeof window.matchMedia
+    mocks.send.mockResolvedValueOnce({
+      data: { turn: { client_request_id: 'f1', status: 'provider_failed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: limits() },
+      error: null, status: 200,
+    })
+    await type(host.querySelector('textarea')!, 'Try again')
+    await submit(host.querySelector('form')!)
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 840 - (706 - 8), behavior: 'auto' })
+    expect(document.activeElement).toBe(focusBefore)
+
+    // Tall hand-off reply where reply + Ask Leon exceed the 634px reading room: falls back to the composer box.
+    scrollBy.mockClear()
+    liSpy.mockReturnValue(rect(160, 620))
+    labelSpy.mockReturnValue(rect(635, 654))
+    boxSpy.mockReturnValue(rect(664, 758))
+    mocks.send.mockResolvedValueOnce({
+      data: { turn: { client_request_id: 'h2', status: 'completed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: conversation(true), limits: limits() },
+      error: null, status: 200,
+    })
+    await type(host.querySelector('textarea')!, 'Long reply')
+    await submit(host.querySelector('form')!)
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 758 - (706 - 8), behavior: 'auto' })
+  } finally {
+    liSpy.mockRestore()
+    pSpy.mockRestore()
+    labelSpy.mockRestore()
+    boxSpy.mockRestore()
+    sectionSpy.mockRestore()
+    header.remove()
+    bar.remove()
+    window.matchMedia = original.matchMedia
+    window.scrollBy = original.scrollBy
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: original.viewport })
+  }
+})

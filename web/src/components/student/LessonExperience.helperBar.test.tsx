@@ -224,7 +224,9 @@ it('scrolls a worrying reply clear of the lesson bar while the bar is stepped as
   })
   bar().style.position = 'sticky'
   vi.spyOn(bar(), 'getBoundingClientRect').mockReturnValue({ top: 706, bottom: 768, height: 62 } as DOMRect)
-  const rectSpy = vi.spyOn(HTMLLIElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 565, bottom: 727, height: 162 } as DOMRect)
+  const rectSpy = vi.spyOn(HTMLLIElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 536, bottom: 698, height: 162 } as DOMRect)
+  const labelSpy = vi.spyOn(HTMLLabelElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 713, bottom: 732, height: 19 } as DOMRect)
+  const boxSpy = vi.spyOn(HTMLTextAreaElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 742, bottom: 836, height: 94 } as DOMRect)
   try {
     // Focus composer -> #779 steps the bar aside.
     act(() => box().focus())
@@ -247,8 +249,8 @@ it('scrolls a worrying reply clear of the lesson bar while the bar is stepped as
       host.querySelector('form[data-study-helper-form]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     })
 
-    // Reply scrolled clear of bar.top (706) with 8px gap even though bar is still at opacity: 0.
-    expect(scrollBy).toHaveBeenCalledWith({ top: 727 - (706 - 8), behavior: 'smooth' })
+    // Reply and composer scrolled clear of bar.top (706) with 8px gap even though bar is still at opacity: 0.
+    expect(scrollBy).toHaveBeenCalledWith({ top: 836 - (706 - 8), behavior: 'smooth' })
     expect(hidden()).toBe(true)
 
     // 300ms later the bar returns as #779 expects.
@@ -256,6 +258,8 @@ it('scrolls a worrying reply clear of the lesson bar while the bar is stepped as
     expect(hidden()).toBe(false)
   } finally {
     rectSpy.mockRestore()
+    labelSpy.mockRestore()
+    boxSpy.mockRestore()
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalViewport })
   }
 })

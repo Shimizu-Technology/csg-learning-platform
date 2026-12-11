@@ -71,13 +71,32 @@ export function visibleReadingArea(): Span {
 
 /**
  * Scrolls `element` into the readable area above any sticky lesson bar so a
- * newly arrived helper reply isn't obscured when the bar returns. Never moves
- * focus.
+ * newly arrived helper reply isn't obscured when the bar returns. When `extra`
+ * elements are given (in preference order, furthest first), also brings the
+ * first one that fits together with `element` inside the reading area — such
+ * as the composer box, falling back to its label on a long reply — while
+ * always letting `element` win when they don't fit together. Never moves focus.
  */
-export function revealElement(element: HTMLElement, behavior: ScrollBehavior) {
+export function revealElement(
+  element: HTMLElement,
+  behavior: ScrollBehavior,
+  extra?: HTMLElement | null | ReadonlyArray<HTMLElement | null | undefined>,
+) {
   const rect = element.getBoundingClientRect()
   if (!rect.height) return
-  const delta = revealDelta({ top: rect.top, bottom: rect.bottom }, visibleReadingArea())
+  const area = visibleReadingArea()
+  const room = area.bottom - area.top - REVEAL_GAP_PX * 2
+  const candidates = Array.isArray(extra) ? extra : extra ? [extra] : []
+  let extraBottom: number | null = null
+  for (const candidate of candidates) {
+    if (!candidate?.isConnected) continue
+    const candidateRect = candidate.getBoundingClientRect()
+    if (candidateRect.height > 0 && candidateRect.bottom > rect.bottom && candidateRect.bottom - rect.top <= room) {
+      extraBottom = candidateRect.bottom
+      break
+    }
+  }
+  const delta = revealDelta({ top: rect.top, bottom: rect.bottom }, area, extraBottom)
   if (delta) window.scrollBy({ top: delta, behavior })
 }
 

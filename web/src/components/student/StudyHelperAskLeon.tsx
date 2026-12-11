@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertCircle, CheckCircle2, LifeBuoy, Send } from 'lucide-react'
 import { api } from '../../lib/api'
@@ -21,7 +21,7 @@ export function askLeonPrefill(exerciseLabel: string) {
 // with the conversation linked. prominent: the hand-off step, a limit or a
 // helper failure. Sending keeps the form where it is and puts "Sent" in the
 // row the buttons were in, so nothing around it moves.
-export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel, openRequestId, instructorName, prominent, onSent, onFieldFocus, onFieldBlur }: {
+export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel, openRequestId, instructorName, prominent, onSent, onFieldFocus, onFieldBlur, sectionRef }: {
   cohortId: number
   blockId: number
   threadId: number | null
@@ -32,6 +32,7 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
   onSent: (data: AskLeonResponse) => void
   onFieldFocus?: (box: HTMLTextAreaElement) => void
   onFieldBlur?: () => void
+  sectionRef?: Ref<HTMLElement>
 }) {
   const [phase, setPhase] = useState<'closed' | 'open' | 'sent'>('closed')
   const [draft, setDraft] = useState(() => askLeonPrefill(exerciseLabel))
@@ -96,6 +97,7 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
 
   return (
     <section
+      ref={sectionRef}
       aria-label={`Ask ${name}`}
       data-study-helper-ask-leon={prominent ? 'prominent' : 'normal'}
       className={`mt-4 ${prominent ? 'rounded-xl border border-action-primary/30 bg-action-primary/5 p-3' : 'border-t border-line pt-3'}`}

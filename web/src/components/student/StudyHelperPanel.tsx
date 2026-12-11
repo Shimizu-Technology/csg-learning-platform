@@ -375,10 +375,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const [helperFailed, setHelperFailed] = useState(false)
   // The fixed text of a worrying turn whose conversation couldn't be kept.
   const [worryingText, setWorryingText] = useState<string | null>(null)
-  // Incremented when a turn yields a new reply so the effect reveals it clear
-  // of the sticky lesson bar without scrolling on initial panel load.
-  const [revealReply, setRevealReply] = useState(0)
+  // Incremented when a turn yields a new reply, limit stop or failure notice
+  // so the effect reveals it (and the composer / prominent Ask Leon control)
+  // clear of the sticky lesson bar without scrolling on initial panel load.
+  const [revealReply, setRevealReply] = useState<{ seq: number; target: 'reply' | 'notice' | 'limit' }>({ seq: 0, target: 'reply' })
   const latestReplyRef = useRef<HTMLLIElement | null>(null)
+  const noticeRef = useRef<HTMLParagraphElement | null>(null)
+  const labelRef = useRef<HTMLLabelElement | null>(null)
+  const limitRef = useRef<HTMLDivElement | null>(null)
+  const askLeonRef = useRef<HTMLElement | null>(null)
   // The fixed text of a new worrying answer, for screen readers, whether it
   // came in the conversation or on its own. Earlier conversations are never
   // announced again.
@@ -449,8 +454,16 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   }, [panel, limits])
   const close = useCallback(() => onUnavailable(askLeonContext(panelRef.current, limitsRef.current, threadRef.current)), [onUnavailable])
   useEffect(() => {
-    if (!revealReply || !latestReplyRef.current) return
-    revealElement(latestReplyRef.current, prefersReducedMotion() ? 'auto' : 'smooth')
+    if (!revealReply.seq) return
+    const primary = revealReply.target === 'notice' ? noticeRef.current
+      : revealReply.target === 'limit' ? limitRef.current
+      : latestReplyRef.current
+    if (!primary) return
+    const ask = askLeonRef.current?.dataset.studyHelperAskLeon === 'prominent' ? askLeonRef.current : null
+    const extras = revealReply.target === 'reply'
+      ? [ask, boxRef.current, labelRef.current, limitRef.current]
+      : [ask, boxRef.current, labelRef.current]
+    revealElement(primary, prefersReducedMotion() ? 'auto' : 'smooth', extras)
   }, [revealReply])
 
   // Decoding runs in its own chunk, loaded only when code arrived. Any
@@ -516,6 +529,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const fail = useCallback((text: string) => {
     setNotice(text)
     setHelperFailed(true)
+    setRevealReply((current) => ({ seq: current.seq + 1, target: 'notice' }))
   }, [])
 
   const showTurn = useCallback((data: TurnResponse) => {
@@ -531,6 +545,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (status === 'limit_reached' || status === 'budget_stop') {
       // The limit box says what happened and when the helper is back.
       setNotice(null)
+      setRevealReply((current) => ({ seq: current.seq + 1, target: 'limit' }))
     } else if ((status === 'completed' || status === 'worrying') && data.thread) {
       // A readback can bring back a conversation listed under Earlier
       // questions (another tab went on to a newer one): it leaves the list,
@@ -543,12 +558,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         return [summarize(current), ...rest.filter((item) => item.id !== current.id)]
       })
       setThread(next)
-      if (next.messages.length > 0) setRevealReply((count) => count + 1)
+      if (next.messages.length > 0) setRevealReply((current) => ({ seq: current.seq + 1, target: 'reply' }))
       setDraft('')
       setCutOff((current) => ({ ...current, message: false }))
     } else if (status === 'worrying') {
       // No conversation could be kept: the fixed text shows on its own.
-      if (data.fixed_text) setRevealReply((count) => count + 1)
+      if (data.fixed_text) setRevealReply((current) => ({ seq: current.seq + 1, target: 'reply' }))
       setNotice(null)
       setDraft('')
     } else if (status === 'unavailable') {
@@ -882,12 +897,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           </p>
         )}
         {notice && (
-          <p role="alert" className="mb-3 flex gap-2 rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-ink">
+          <p ref={noticeRef} role="alert" className="mb-3 flex gap-2 rounded-xl border border-warning-line bg-warning-soft p-3 text-sm text-ink">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{notice}</span>
           </p>
         )}
         {limits && stop && (
-          <div data-study-helper-limit={limits.state} className="mb-3 flex gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-sm leading-6 text-ink">
+          <div ref={limitRef} data-study-helper-limit={limits.state} className="mb-3 flex gap-2 rounded-xl border border-line bg-surface-sunken p-3 text-sm leading-6 text-ink">
             {limits.state === 'budget_stop'
               ? <CirclePause className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
               : <Clock className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />}
@@ -900,7 +915,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         {left && <p data-study-helper-left className="mb-3 text-sm text-ink-secondary">{left}</p>}
       </div>
       <form data-study-helper-form onSubmit={(event) => void send(event)}>
-        <label htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>
+        <label ref={labelRef} htmlFor={`hint-helper-message-${blockId}`} className="text-sm font-medium text-ink">Ask for a hint</label>
         <div data-study-helper-field>
           <textarea
             ref={attachBox}
@@ -980,6 +995,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       </form>
       {askLeon && support && panel.ask_leon && (
         <StudyHelperAskLeon
+          sectionRef={askLeonRef}
           cohortId={cohortId}
           blockId={blockId}
           threadId={hasConversation && thread ? thread.id : null}

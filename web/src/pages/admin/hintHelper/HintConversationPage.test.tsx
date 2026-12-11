@@ -172,6 +172,19 @@ it('keeps a way back when the conversation fails to load', async () => {
   expect(host.querySelector('[data-back-link]')?.textContent).toContain('Cohorts')
 })
 
+it('uses a compact two-column metadata grid at phone width while keeping all details and the alert delivery line', async () => {
+  mocks.alertConversation.mockResolvedValue({ data: { conversation }, error: null, status: 200 })
+  await render('/hint-helper/alerts/6')
+  const details = host.querySelector('section[aria-label="Conversation details"]')!
+  const dl = details.querySelector('dl')!
+  expect(dl.className).toContain('grid-cols-2')
+  expect(dl.className).toContain('lg:grid-cols-4')
+  const terms = [...dl.querySelectorAll('dt')].map((node) => node.textContent)
+  expect(terms).toEqual(['Started', 'Last message', 'Highest step', 'Requests for the answer'])
+  expect(details.textContent).toContain('Worrying message alert')
+  expect(details.textContent).toContain('Not delivered: email rejected')
+})
+
 it('opens a help request\'s linked conversation through the link, with its transcript, and back to the request', async () => {
   mocks.linkConversation.mockResolvedValue({ data: { conversation }, error: null, status: 200 })
   mocks.linkTranscript.mockResolvedValue({ data: { transcript: TRANSCRIPT }, error: null, status: 200 })
