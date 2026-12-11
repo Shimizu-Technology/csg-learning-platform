@@ -148,7 +148,7 @@ test('when the helper closes mid-session, the closed card keeps Ask Leon, promin
     await editSolution(page, `${fixture.block_solution}\n# Edited while the learner works.`)
     const hint = page.getByRole('textbox', { name: 'Ask for a hint' })
     await hint.fill('Why is my total 0?')
-    await page.locator('[data-study-helper-form]').getByRole('button', { name: 'Send' }).click()
+    await page.locator('[data-study-helper-form]').filter({ has: hint }).getByRole('button', { name: 'Send' }).click()
     const card = page.locator('[data-study-helper-panel="unavailable"]').filter({ has: page.locator('[data-study-helper-ask-leon]') })
     await expect(card).toContainText("The hint helper isn't available for this exercise.", { timeout: 20_000 })
     const section = card.locator('[data-study-helper-ask-leon]')

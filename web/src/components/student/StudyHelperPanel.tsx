@@ -382,6 +382,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const latestReplyRef = useRef<HTMLLIElement | null>(null)
   const noticeRef = useRef<HTMLParagraphElement | null>(null)
   const labelRef = useRef<HTMLLabelElement | null>(null)
+  const actionsRef = useRef<HTMLDivElement | null>(null)
   const limitRef = useRef<HTMLDivElement | null>(null)
   const askLeonRef = useRef<HTMLElement | null>(null)
   // The fixed text of a new worrying answer, for screen readers, whether it
@@ -421,10 +422,10 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // can go away or be disabled without a blur, so it also runs on the next
   // focus, on blur, while sending and on unmount.
   const stopKeepInView = useRef<(() => void) | null>(null)
-  const endKeepInView = () => {
+  const endKeepInView = useCallback(() => {
     stopKeepInView.current?.()
     stopKeepInView.current = null
-  }
+  }, [])
 
   useEffect(() => {
     mounted.current = true
@@ -461,8 +462,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (!primary) return
     const ask = askLeonRef.current?.dataset.studyHelperAskLeon === 'prominent' ? askLeonRef.current : null
     const extras = revealReply.target === 'reply'
-      ? [ask, boxRef.current, labelRef.current, limitRef.current]
-      : [ask, boxRef.current, labelRef.current]
+      ? [ask, actionsRef.current, boxRef.current, labelRef.current, limitRef.current]
+      : [ask, actionsRef.current, boxRef.current, labelRef.current]
     revealElement(primary, prefersReducedMotion() ? 'auto' : 'smooth', extras)
   }, [revealReply])
 
@@ -715,7 +716,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       stopKeepInView.current = keepFieldAboveKeyboard(box, group, box.form?.querySelector<HTMLElement>('button[type="submit"]') ?? null, behavior)
       return
     }
-    const timer = window.setTimeout(() => box.scrollIntoView({ block: 'center', behavior }), 300)
+    const timer = window.setTimeout(() => box.scrollIntoView?.({ block: 'center', behavior }), 300)
     stopKeepInView.current = () => window.clearTimeout(timer)
   }
 
@@ -983,7 +984,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
             </div>
           </div>
         ) : null}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div ref={actionsRef} data-study-helper-actions className="mt-3 flex flex-wrap items-center gap-2">
           {!pasteOpen && !pasted && !card && (
             <Button variant="secondary" onClick={openPaste} disabled={sending}>
               <Code2 className="h-4 w-4" aria-hidden="true" />Add code or an error

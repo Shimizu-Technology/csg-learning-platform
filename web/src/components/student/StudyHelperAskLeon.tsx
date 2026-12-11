@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type Ref } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertCircle, CheckCircle2, LifeBuoy, Send } from 'lucide-react'
 import { api } from '../../lib/api'
@@ -46,6 +46,21 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
   // and the same text from another conversation is a new send.
   const attempt = useRef<{ text: string; threadId: number | null; id: string } | null>(null)
   const boxRef = useRef<HTMLTextAreaElement | null>(null)
+  const focusedRef = useRef(false)
+  const blurRef = useRef(onFieldBlur)
+  useEffect(() => { blurRef.current = onFieldBlur }, [onFieldBlur])
+  useEffect(() => {
+    if ((sending || phase !== 'open') && focusedRef.current) {
+      focusedRef.current = false
+      blurRef.current?.()
+    }
+  }, [phase, sending])
+  useEffect(() => () => {
+    if (focusedRef.current) {
+      focusedRef.current = false
+      blurRef.current?.()
+    }
+  }, [])
   const name = instructorName || 'your instructor'
   const Name = instructorName || 'Your instructor'
   const fieldId = `hint-helper-ask-${blockId}`
@@ -113,7 +128,7 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
           </Button>
         </div>
       ) : (
-        <form onSubmit={(event) => void send(event)}>
+        <form data-study-helper-form onSubmit={(event) => void send(event)}>
           <div data-study-helper-field>
             <label htmlFor={fieldId} className="text-sm font-medium text-ink">Message to {name}</label>
             <textarea
@@ -121,13 +136,19 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
               id={fieldId}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              onFocus={(event) => onFieldFocus?.(event.currentTarget)}
-              onBlur={onFieldBlur}
+              onFocus={(event) => {
+                focusedRef.current = true
+                onFieldFocus?.(event.currentTarget)
+              }}
+              onBlur={() => {
+                focusedRef.current = false
+                onFieldBlur?.()
+              }}
               readOnly={phase === 'sent'}
               disabled={sending}
               rows={3}
               aria-describedby={noteId}
-              className="app-control mt-2 block w-full leading-6 scroll-mb-24"
+              className="app-control mt-2 block w-full leading-6 scroll-mb-24 max-lg:scroll-mt-16 max-lg:scroll-mb-[calc(10rem+var(--keyboard-inset,0px)+env(safe-area-inset-bottom,0px))]"
             />
             <div id={noteId} className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-ink-muted">
               <p className="min-w-0 break-words">{note}</p>
