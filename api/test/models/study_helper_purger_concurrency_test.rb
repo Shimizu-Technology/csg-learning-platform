@@ -14,6 +14,7 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
 
   setup do
     @threads = []
+    @releases = []
     @extra_cohorts = []
     @extra_users = []
     @school = School.create!(slug: "sh-purge-conc-#{SecureRandom.hex(4)}", name: "Purge Concurrency", time_zone: "UTC")
@@ -32,6 +33,7 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
   end
 
   teardown do
+    @releases.each { |queue| queue << :teardown }
     finish_test_threads(@threads)
     if @school
       flag_ids = StudyHelperFlag.where(school_id: @school.id).pluck(:id)
@@ -72,28 +74,36 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     )
 
     locked = Queue.new
-    release = Queue.new
+    release = new_release_queue
+    worker_result = Queue.new
     @threads << Thread.new do
+      signaled = false
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StudyHelperTurn.transaction do
           StudyHelperTurn.where(id: [ in_flight.id, locked_expired.id ]).order(:id).lock.pluck(:id)
           locked << :ready
-          release.pop
+          signaled = true
+          raise "timed out waiting for release signal" unless release.pop(timeout: 10)
         end
       end
+      worker_result << :ok
+    rescue StandardError => e
+      locked << e unless signaled
+      worker_result << e
     end
 
-    assert_equal :ready, locked.pop
-    deleted = StudyHelper::Purger.delete_expired_turns!(now: now, batch_size: 200)
+    assert_equal :ready, pop_with_timeout(locked, "in-flight turn lock")
+    deleted = with_lock_timeout { StudyHelper::Purger.delete_expired_turns!(now: now, batch_size: 200) }
     assert_equal 1, deleted
     assert StudyHelperTurn.exists?(in_flight.id), "unexpired in-flight turn stays"
     assert StudyHelperTurn.exists?(locked_expired.id), "locked expired turn is skipped without blocking"
     assert_not StudyHelperTurn.exists?(unlocked_expired.id), "unlocked expired turn is deleted"
 
     release << :go
+    assert_equal :ok, pop_with_timeout(worker_result, "in-flight turn worker")
     finish_test_threads(@threads)
 
-    assert_equal 1, StudyHelper::Purger.delete_expired_turns!(now: now, batch_size: 200)
+    assert_equal 1, with_lock_timeout { StudyHelper::Purger.delete_expired_turns!(now: now, batch_size: 200) }
     assert StudyHelperTurn.exists?(in_flight.id)
     assert_not StudyHelperTurn.exists?(locked_expired.id)
   end
@@ -120,54 +130,66 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     # Case 1: Connection 1 holds turn_x FOR UPDATE; delete_expired_threads! must skip thread_x
     # (so ON DELETE SET NULL on turns.thread_id never blocks) and still delete thread_y.
     locked = Queue.new
-    release = Queue.new
+    release = new_release_queue
+    worker_result = Queue.new
     @threads << Thread.new do
+      signaled = false
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StudyHelperTurn.transaction do
           StudyHelperTurn.lock.find(turn_x.id)
           locked << :turn_locked
-          release.pop
+          signaled = true
+          raise "timed out waiting for release signal" unless release.pop(timeout: 10)
         end
       end
+      worker_result << :ok
+    rescue StandardError => e
+      locked << e unless signaled
+      worker_result << e
     end
 
-    assert_equal :turn_locked, locked.pop
-    deleted = StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert_equal :turn_locked, pop_with_timeout(locked, "turn_x lock")
+    deleted = with_lock_timeout { StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200) }
     assert_equal 1, deleted
     assert StudyHelperThread.exists?(thread_x.id), "thread with a locked turn is skipped instead of blocking"
     assert_not StudyHelperThread.exists?(thread_y.id), "thread without a locked turn is purged"
 
     release << :go
+    assert_equal :ok, pop_with_timeout(worker_result, "turn_x lock worker")
     finish_test_threads(@threads)
 
     # Case 2: Connection 1 mimics Ai::OperatorPurger (School FOR NO KEY UPDATE -> Turn -> Thread).
     # delete_expired_threads! running concurrently skips the locked school instead of deadlocking.
     op_locked = Queue.new
-    op_release = Queue.new
+    op_release = new_release_queue
     op_result = Queue.new
     @threads << Thread.new do
+      signaled = false
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         School.transaction do
           School.lock("FOR NO KEY UPDATE").find(@school.id)
           StudyHelperTurn.lock.find(turn_x.id)
           op_locked << :school_and_turn_locked
-          op_release.pop
+          signaled = true
+          raise "timed out waiting for op_release signal" unless op_release.pop(timeout: 10)
+
           StudyHelperThread.lock.find(thread_x.id)
           op_result << :ok
         end
-      rescue StandardError => e
-        op_result << e
       end
+    rescue StandardError => e
+      op_locked << e unless signaled
+      op_result << e
     end
 
-    assert_equal :school_and_turn_locked, op_locked.pop
-    assert_equal 0, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert_equal :school_and_turn_locked, pop_with_timeout(op_locked, "operator purge lock")
+    assert_equal 0, with_lock_timeout { StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200) }
     op_release << :go
-    assert_equal :ok, op_result.pop
+    assert_equal :ok, pop_with_timeout(op_result, "operator purge worker")
     finish_test_threads(@threads)
 
     # Once locks are released, thread_x purges cleanly and turn_x.thread_id becomes nil.
-    assert_equal 1, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert_equal 1, with_lock_timeout { StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200) }
     assert_not StudyHelperThread.exists?(thread_x.id)
     assert_nil turn_x.reload.thread_id
   end
@@ -209,31 +231,35 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     # delete_expired_threads! skips @cohort via Cohort FOR SHARE SKIP LOCKED and
     # still deletes other_cohort's expired thread_y without deadlocking.
     cohort_locked = Queue.new
-    cohort_release = Queue.new
+    cohort_release = new_release_queue
     cohort_result = Queue.new
     @threads << Thread.new do
+      signaled = false
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         Cohort.transaction do
           Cohort.lock("FOR NO KEY UPDATE").find(@cohort.id)
           StudyHelperFlag.lock.find(flag_x.id)
           cohort_locked << :cohort_and_flag_locked
-          cohort_release.pop
+          signaled = true
+          raise "timed out waiting for cohort_release signal" unless cohort_release.pop(timeout: 10)
+
           StudyHelperThread.lock.find(thread_x.id)
           cohort_result << :ok
         end
-      rescue StandardError => e
-        cohort_result << e
       end
+    rescue StandardError => e
+      cohort_locked << e unless signaled
+      cohort_result << e
     end
 
-    assert_equal :cohort_and_flag_locked, cohort_locked.pop
-    assert_equal 1, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert_equal :cohort_and_flag_locked, pop_with_timeout(cohort_locked, "cohort deletion lock")
+    assert_equal 1, with_lock_timeout { StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200) }
     assert StudyHelperThread.exists?(thread_x.id), "thread in deleting cohort is skipped"
     assert StudyHelperThread.exists?(thread_z.id), "other thread in deleting cohort is skipped"
     assert Notification.exists?(notification_x.id), "notification for skipped thread stays intact"
     assert_not StudyHelperThread.exists?(thread_y.id), "expired thread in another cohort still purges"
     cohort_release << :go
-    assert_equal :ok, cohort_result.pop
+    assert_equal :ok, pop_with_timeout(cohort_result, "cohort deletion worker")
     finish_test_threads(@threads)
 
     # Case 2: Connection 1 holds ONLY flag_x FOR UPDATE (e.g. a concurrent DM or
@@ -241,27 +267,35 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     # skips thread_x via Flag FOR UPDATE SKIP LOCKED (keeping its notification)
     # and purges thread_z in the same cohort.
     flag_locked = Queue.new
-    flag_release = Queue.new
+    flag_release = new_release_queue
+    flag_result = Queue.new
     @threads << Thread.new do
+      signaled = false
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StudyHelperFlag.transaction do
           StudyHelperFlag.lock.find(flag_x.id)
           flag_locked << :flag_locked
-          flag_release.pop
+          signaled = true
+          raise "timed out waiting for flag_release signal" unless flag_release.pop(timeout: 10)
         end
       end
+      flag_result << :ok
+    rescue StandardError => e
+      flag_locked << e unless signaled
+      flag_result << e
     end
 
-    assert_equal :flag_locked, flag_locked.pop
-    assert_equal 1, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert_equal :flag_locked, pop_with_timeout(flag_locked, "flag_x lock")
+    assert_equal 1, with_lock_timeout { StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200) }
     assert StudyHelperThread.exists?(thread_x.id), "thread with a locked flag is skipped"
     assert Notification.exists?(notification_x.id), "notification stays when its thread is skipped"
     assert_not StudyHelperThread.exists?(thread_z.id), "unlocked sibling thread purges cleanly"
     flag_release << :go
+    assert_equal :ok, pop_with_timeout(flag_result, "flag_x lock worker")
     finish_test_threads(@threads)
 
     # Once unlocked, thread_x and its worrying notification purge cleanly.
-    assert_equal 2, StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200)
+    assert_equal 2, with_lock_timeout { StudyHelper::Purger.delete_expired_threads!(now: now, batch_size: 200) }
     assert_not StudyHelperThread.exists?(thread_x.id)
     assert_not StudyHelperFlag.exists?(flag_x.id)
     assert_not Notification.exists?(notification_x.id)
@@ -275,47 +309,60 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
     )
 
     purge_locked = Queue.new
-    release_purge = Queue.new
+    release_purge = new_release_queue
+    purge_result = Queue.new
     recorder_pid = Queue.new
     recorder_result = Queue.new
 
     # Connection 1 locks the expired counter (simulating delete_expired_counters! mid-batch).
     @threads << Thread.new do
+      signaled = false
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StudyHelperExerciseCounter.transaction do
           StudyHelperExerciseCounter.lock.find(expired.id)
           purge_locked << :locked
-          release_purge.pop
+          signaled = true
+          raise "timed out waiting for release_purge signal" unless release_purge.pop(timeout: 10)
+
           StudyHelperExerciseCounter.where(id: expired.id).delete_all
         end
       end
+      purge_result << :ok
+    rescue StandardError => e
+      purge_locked << e unless signaled
+      purge_result << e
     end
 
-    assert_equal :locked, purge_locked.pop
+    assert_equal :locked, pop_with_timeout(purge_locked, "counter purge lock")
 
     # Connection 2 runs lock_or_create_counter_for! while Connection 1 holds the expired row.
     @threads << Thread.new do
+      signaled = false
       ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
         StudyHelperExerciseCounter.transaction do
           recorder_pid << ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
+          signaled = true
           counter = StudyHelper::TurnRecorder.lock_or_create_counter_for!(
             school_id: @school.id, cohort_id: @cohort.id, user_id: @learner.id,
             curriculum_id: @curriculum.id, content_block_id: @block.id, now: now
           )
           recorder_result << counter
         end
-      rescue StandardError => e
-        recorder_result << e
       end
+    rescue StandardError => e
+      recorder_pid << e unless signaled
+      recorder_result << e
     end
 
-    conn2_pid = recorder_pid.pop
+    conn2_pid = pop_with_timeout(recorder_pid, "recorder backend pid")
+    assert_kind_of Integer, conn2_pid, "recorder worker failed before lock wait: #{conn2_pid.inspect}"
     # Wait until Connection 2 is actually blocked on Connection 1's row lock in
     # pg_stat_activity so the post-delete retry path is deterministically exercised.
     assert wait_for_lock_wait(conn2_pid), "expected recorder connection (pid #{conn2_pid}) to block on the expired counter lock"
     release_purge << :delete_and_commit
+    assert_equal :ok, pop_with_timeout(purge_result, "counter purge worker")
 
-    outcome = recorder_result.pop
+    outcome = pop_with_timeout(recorder_result, "recorder counter result")
     assert_instance_of StudyHelperExerciseCounter, outcome, "recorder must not raise RecordNotFound: #{outcome.inspect}"
     assert_not_equal expired.id, outcome.id, "fresh counter row created after concurrent purge deleted expired one"
     assert_equal 0, outcome.examples_used
@@ -324,6 +371,23 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
   end
 
   private
+
+  def new_release_queue
+    Queue.new.tap { |queue| @releases << queue }
+  end
+
+  def pop_with_timeout(queue, label = "worker signal")
+    value = queue.pop(timeout: 10)
+    assert_not_nil value, "timed out waiting for #{label}"
+    value
+  end
+
+  def with_lock_timeout(timeout: "5s")
+    ActiveRecord::Base.transaction do
+      ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = '#{timeout}'")
+      yield
+    end
+  end
 
   def wait_for_lock_wait(pid, timeout: 5.0)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
