@@ -1,5 +1,5 @@
 import { markdownToEditorDoc } from '../components/shared/MarkdownEditor/markdownToEditorJson'
-import { MESSAGE_BODY_LIMIT, MESSAGE_SOURCE_TITLE_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft, type StoredMessageSource } from './messageComposerState'
+import { MESSAGE_BODY_LIMIT, MESSAGE_SOURCE_DESTINATION_LIMIT, MESSAGE_SOURCE_TITLE_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft, type StoredMessageSource } from './messageComposerState'
 import { editorJsonToMarkdown } from './messageFormat'
 
 /**
@@ -42,11 +42,15 @@ function hasCourseQuestionContext(body: string, url: string) {
   return false
 }
 
-function normalizedDraftSource(source: StoredMessageSource | undefined): StoredMessageSource | undefined {
+function normalizedDraftSource(source: StoredMessageSource | undefined, destination: string): StoredMessageSource | undefined {
   if (!source) return undefined
-  return source.title.length <= MESSAGE_SOURCE_TITLE_LIMIT
-    ? source
-    : { ...source, title: source.title.slice(0, MESSAGE_SOURCE_TITLE_LIMIT) }
+  const title = source.title.length <= MESSAGE_SOURCE_TITLE_LIMIT
+    ? source.title
+    : source.title.slice(0, MESSAGE_SOURCE_TITLE_LIMIT)
+  const storedDestination = destination.length > 0 && destination.length <= MESSAGE_SOURCE_DESTINATION_LIMIT
+    ? destination
+    : undefined
+  return storedDestination ? { ...source, title, destination: storedDestination } : { ...source, title }
 }
 
 /** Uses the same root-DM draft contract as Messages; never sends a message. */
@@ -60,12 +64,22 @@ export function prefillCourseQuestion(
 ) {
   const key = composerDestinationKey(userId, { type: 'dm', id: conversationId }, null)
   const previous = readComposerDraft(key, storage)
-  const nextSource = normalizedDraftSource(options?.source)
+  const destination = linkDestination(url)
+  const nextSource = normalizedDraftSource(options?.source, destination)
   if (previous?.body && hasCourseQuestionContext(previous.body, url)) {
-    if (!nextSource) return true
+    if (!nextSource) {
+      // Keep an existing attached source only when it belongs to this same exercise.
+      if (!previous.source || previous.source.destination === destination) return true
+      writeComposerDraft(key, { version: previous.version, body: previous.body, content: previous.content }, storage)
+      const saved = readComposerDraft(key, storage)
+      return saved?.body === previous.body && saved?.source === undefined
+    }
     writeComposerDraft(key, { ...previous, source: nextSource }, storage)
     const saved = readComposerDraft(key, storage)
-    return saved?.body === previous.body && saved?.source?.type === nextSource.type && saved?.source?.id === nextSource.id
+    return saved?.body === previous.body
+      && saved?.source?.type === nextSource.type
+      && saved?.source?.id === nextSource.id
+      && saved?.source?.destination === nextSource.destination
   }
   // A new exercise's Ask never carries over an older exercise's attached source.
   const context = courseQuestionContext(label, url)

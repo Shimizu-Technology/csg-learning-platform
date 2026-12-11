@@ -112,7 +112,12 @@ it('opens the course-question DM prefilled with the exercise link, text and atta
 
   const draft = readComposerDraft(composerDestinationKey(7, { type: 'dm', id: 55 }, null), localStorage)!
   expect(draft.body).toBe(`Question about: [Sum a list](${window.location.origin}/lessons/2?cohort_id=3#block-7)\n\nI'm still stuck on Sum a list after the hints.`)
-  expect(draft.source).toEqual({ type: 'study_helper_thread', id: 41, title: 'Sum a list' })
+  expect(draft.source).toEqual({
+    type: 'study_helper_thread',
+    id: 41,
+    title: 'Sum a list',
+    destination: `${window.location.origin}/lessons/2?cohort_id=3#block-7`,
+  })
 })
 
 it('keeps self-paced Ask Leon on the closed card when the helper becomes unavailable', async () => {
@@ -134,7 +139,12 @@ it('keeps self-paced Ask Leon on the closed card when the helper becomes unavail
   await act(async () => { askButton.click() })
   expect(host.querySelector('[data-location]')?.getAttribute('data-location')).toBe('/messages/dm/56?cohort_id=3')
   const draft = readComposerDraft(composerDestinationKey(7, { type: 'dm', id: 56 }, null), localStorage)!
-  expect(draft.source).toEqual({ type: 'study_helper_thread', id: 41, title: 'Sum a list' })
+  expect(draft.source).toEqual({
+    type: 'study_helper_thread',
+    id: 41,
+    title: 'Sum a list',
+    destination: `${window.location.origin}/lessons/2?cohort_id=3#block-7`,
+  })
 })
 
 it('without a conversation, prefills the exercise link and text with no source attached', async () => {

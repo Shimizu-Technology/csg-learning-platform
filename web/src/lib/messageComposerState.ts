@@ -2,6 +2,7 @@ import type { JSONContent } from '@tiptap/core'
 
 export const MESSAGE_BODY_LIMIT = 5_000
 export const MESSAGE_SOURCE_TITLE_LIMIT = 500
+export const MESSAGE_SOURCE_DESTINATION_LIMIT = 2_000
 
 export type MessageTargetIdentity = {
   type: 'channel' | 'dm'
@@ -28,6 +29,8 @@ export type StoredMessageSource = {
   type: 'lesson' | 'submission' | 'help_request' | 'intervention' | 'study_helper_thread'
   id: number
   title: string
+  /** Normalized exercise/lesson destination URL that staged this draft source, used to prevent cross-exercise carryover. */
+  destination?: string
 }
 
 export type StoredFailedSend = {
@@ -53,6 +56,10 @@ function isStoredMessageSource(value: unknown): value is StoredMessageSource {
     && (source.id as number) > 0
     && typeof source.title === 'string'
     && source.title.length <= MESSAGE_SOURCE_TITLE_LIMIT
+    && (
+      source.destination === undefined
+      || (typeof source.destination === 'string' && source.destination.length > 0 && source.destination.length <= MESSAGE_SOURCE_DESTINATION_LIMIT)
+    )
 }
 
 function storageAvailable(storage?: Storage | null): storage is Storage {
