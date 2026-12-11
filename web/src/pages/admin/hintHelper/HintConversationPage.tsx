@@ -40,6 +40,19 @@ export function StaffHintConversation() {
   )
 }
 
+/** Staff: a conversation Ask Leon linked to a help request, opened from the request. */
+export function HelpRequestHintConversation() {
+  const id = Number(useParams<{ id: string }>().id)
+  const back = useBackLink({ returnTo: '/admin/support', returnLabel: 'Support' })
+  return (
+    <HintConversation
+      key={id}
+      back={back}
+      source={{ load: () => api.getStudyHelperHelpRequestLink(id), transcript: () => api.getStudyHelperHelpRequestLinkTranscript(id) }}
+    />
+  )
+}
+
 /** The platform owner: the conversation behind a worrying-message alert, at any school. */
 export function AlertHintConversation() {
   const flagId = Number(useParams<{ flagId: string }>().flagId)

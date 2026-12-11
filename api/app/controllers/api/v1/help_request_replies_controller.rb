@@ -89,7 +89,8 @@ module Api
       def render_reply(help_request, reply)
         record = school_help_requests.includes(:cohort, :student, :owner, replies: :author).find(help_request.id)
         render json: {
-          help_request: HelpRequestSerializer.as_json(record, include_student: current_school_staff?, include_follow_up: current_school_staff?),
+          help_request: HelpRequestSerializer.as_json(record, include_student: current_school_staff?, include_follow_up: current_school_staff?,
+            viewer: current_user, context: current_school_context),
           reply: HelpRequestSerializer.reply_json(reply),
           replayed: reply.replayed == true
         }, status: :created

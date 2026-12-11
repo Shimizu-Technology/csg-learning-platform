@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Info } from 'lucide-react'
-import { StudyHelperPanel, type HelpPlacement } from './StudyHelperPanel'
+import { StudyHelperPanel, type HelpPlacement, type UnavailableAsk } from './StudyHelperPanel'
+import { StudyHelperAskLeon } from './StudyHelperAskLeon'
 import type { ContentBlockSummary } from '../../types/api'
 import type { HintArrival } from '../../lib/hintHandoff'
 
@@ -28,10 +29,13 @@ export type { HintArrival }
 export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arrival, onArrivalClosed, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; helpAt: HelpPlacement; arrival?: HintArrival; onArrivalClosed?: (blockId: number) => void; className?: string }) {
   // The server can close the helper after the page loaded (a send or the
   // panel read answers unavailable); the panel then shows the closed state,
-  // and anything Hafa Code attached is dropped unsent.
+  // and anything Hafa Code attached is dropped unsent. While the course's
+  // support goes to the Support queue, Ask Leon stays, prominent.
   const [closed, setClosed] = useState(false)
-  const close = useCallback(() => {
+  const [ask, setAsk] = useState<UnavailableAsk | null>(null)
+  const close = useCallback((next: UnavailableAsk | null) => {
     setClosed(true)
+    setAsk(next)
     onArrivalClosed?.(block.id)
   }, [onArrivalClosed, block.id])
   // Removing Hafa Code's code card drops the arrival, and with it the code.
@@ -56,9 +60,21 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
   return (
     <div data-study-helper-panel="unavailable" className={`flex gap-3 rounded-2xl border border-line bg-surface-raised p-4 text-sm text-ink-secondary ${className}`}>
       <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-      <div className="space-y-1">
+      <div className="min-w-0 flex-1 space-y-1">
         <p className="font-medium text-ink">The hint helper isn't available for this exercise.</p>
         {hasStuckSection(block.body) && <p>Try the If you get stuck section in this exercise.</p>}
+        {closed && ask && cohortId && (
+          <StudyHelperAskLeon
+            cohortId={cohortId}
+            blockId={block.id}
+            threadId={ask.threadId}
+            exerciseLabel={ask.exerciseLabel}
+            openRequestId={ask.openRequestId}
+            instructorName={ask.instructorName}
+            prominent
+            onSent={(data) => setAsk((current) => current && { ...current, openRequestId: data.help_request.id })}
+          />
+        )}
       </div>
     </div>
   )

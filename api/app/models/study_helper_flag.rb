@@ -3,8 +3,11 @@
 # many_new_threads (the learner's third or later new thread on the exercise
 # that school-local day), each at most once per thread, blocked_reply once
 # per model reply the learner never saw (blocked, malformed or discarded), on
-# that reply's message, and worrying once per worrying turn. Only
-# StudyHelper::TurnRecorder writes flags. A flag goes with its thread.
+# that reply's message, worrying once per worrying turn, and ask_leon once
+# per thread and help request the learner sent it to. StudyHelper::TurnRecorder
+# writes the turn's flags and StudyHelper::AskLeon the ask_leon ones. A flag
+# goes with its thread; a deleted help request leaves its flag with a null
+# help_request_id.
 #
 # A worrying flag also carries Leon's alert (design note G5): in_app_only
 # when the learner's 12-hour alert window was already claimed, otherwise
@@ -21,6 +24,7 @@ class StudyHelperFlag < ApplicationRecord
   belongs_to :thread, class_name: "StudyHelperThread", inverse_of: :flags
   belongs_to :turn, class_name: "StudyHelperTurn", optional: true
   belongs_to :message, class_name: "StudyHelperMessage", optional: true
+  belongs_to :help_request, optional: true
   has_many :notifications, as: :notifiable
 
   validates :kind, inclusion: { in: KINDS }

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ReturnOrigin } from '../../contexts/PreviewNavigationContext'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ClipboardCheck, LifeBuoy, MessageSquareText, RefreshCw, ShieldAlert, UserRound, UserRoundCheck } from 'lucide-react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { ClipboardCheck, LifeBuoy, MessageSquareText, MessagesSquare, RefreshCw, ShieldAlert, UserRound, UserRoundCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { trimBlankLines } from '../../lib/messageFormat'
-import { cohortPath, cohortStudentPath, directMessagePath, helpRequestPath } from '../../lib/routes'
+import { cohortPath, cohortStudentPath, directMessagePath, helpRequestPath, hintHelpRequestLinkPath } from '../../lib/routes'
 import { useBackLink } from '../../lib/recordOrigin'
 import { filterSupportRequests, queuePositionLabel, queueStep, scrollToRecordTop, supportQueueSource, withFreshRequest } from '../../lib/recordQueue'
 import { RESTORE_LIST_STATE } from '../../lib/navigationContext'
@@ -230,6 +230,7 @@ function HelpRequestRecord({ requestId }: { requestId: number }) {
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-start">
       <div className="min-w-0 space-y-5">
         <section className="app-surface p-5 sm:p-6"><div className="flex flex-wrap gap-2"><Badge>{humanize(request.category)}</Badge><Badge>{humanize(request.context_type)}</Badge></div><h2 className="mt-5 text-sm font-semibold text-ink-muted">Student message</h2><p className="mt-2 whitespace-pre-wrap text-base leading-7 text-ink [overflow-wrap:anywhere]">{request.message}</p></section>
+        {request.conversation_links && request.conversation_links.length > 0 && <HintConversationLinks links={request.conversation_links} returnTo={`${location.pathname}${location.search}`} returnLabel={`Help request · ${request.student?.full_name || 'Student'}`} />}
         <HelpReplyThread request={request} />
         {request.status === 'resolved' && <p className="px-2 text-xs font-semibold tabular-nums text-success-ink">Resolved {formatShortDateTime(request.resolved_at)}</p>}
         {!terminal && <section aria-label="Reply" className="app-surface space-y-3 p-5 sm:p-6">
@@ -243,4 +244,21 @@ function HelpRequestRecord({ requestId }: { requestId: number }) {
 
     {request.student && <StudentContextDrawer open={showStudent} cohortId={request.cohort.id} studentId={request.student.id} source={source} onClose={() => setShowStudent(false)} />}
   </div></ReturnOrigin>
+}
+
+/** The hint helper conversations the learner's Ask Leon linked, oldest first. An expired one keeps its row with nothing to open. */
+function HintConversationLinks({ links, returnTo, returnLabel }: { links: NonNullable<HelpRequest['conversation_links']>; returnTo: string; returnLabel: string }) {
+  return <section aria-labelledby="help-hint-conversations" className="app-surface p-5 sm:p-6">
+    <h2 id="help-hint-conversations" className="text-sm font-semibold text-ink-muted">Hint helper {links.length === 1 ? 'conversation' : 'conversations'}</h2>
+    <ul className="mt-2 divide-y divide-line">
+      {links.map((link) => <li key={link.id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+        {link.state === 'available'
+          ? <Link to={hintHelpRequestLinkPath(link.id)} state={{ returnTo, returnLabel }} className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-action-primary hover:underline">
+            <MessagesSquare className="h-4 w-4 shrink-0" aria-hidden="true" />Open conversation
+          </Link>
+          : <span data-hint-link-expired className="inline-flex min-h-11 items-center gap-2 text-sm text-ink-muted"><MessagesSquare className="h-4 w-4 shrink-0" aria-hidden="true" />Conversation expired</span>}
+        <span className="text-xs tabular-nums text-ink-muted">{link.from_follow_up ? 'Linked by a follow-up' : 'Linked with the request'} · {formatShortDateTime(link.linked_at)}</span>
+      </li>)}
+    </ul>
+  </section>
 }

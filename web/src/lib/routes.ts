@@ -6,6 +6,11 @@ export function hintConversationPath(threadId: number) {
   return `/admin/hint-helper/conversations/${threadId}`
 }
 
+/** A hint helper conversation linked to a help request by Ask Leon, opened from the request. */
+export function hintHelpRequestLinkPath(linkId: number) {
+  return `/admin/hint-helper/help-request-links/${linkId}`
+}
+
 /** The conversation behind a worrying-message alert, opened by the platform owner at any school. */
 export function hintAlertPath(flagId: number) {
   return `/hint-helper/alerts/${flagId}`

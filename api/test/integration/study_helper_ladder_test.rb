@@ -97,6 +97,14 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     assert_equal third[:id], panel.dig("thread", "id"), "the newest thread is the panel's"
     assert_equal [ second[:id], first[:id] ], panel["earlier_threads"].map { |item| item["id"] }, "earlier threads stay listed, newest first"
     assert_equal 10, panel["earlier_threads"].first["message_count"]
+    assert_equal true, panel.dig("thread", "at_handoff"), "at the hand-off, the panel makes Ask Leon prominent"
+    assert_equal({ "exercise_label" => @block.title, "open_help_request_id" => nil }, panel["ask_leon"])
+
+    request = HelpRequest.create!(student: @learner, cohort: @cohort, context_type: :exercise, context_source: :primary, context_id: @block.id,
+      context_label: @block.title, context_path: "/lessons/#{@block.lesson_id}", category: :concept, message: "Stuck.")
+    assert_equal request.id, get_panel.dig("ask_leon", "open_help_request_id"), "a send would follow up the open request"
+    StudyHelperThread.find(third[:id]).update_columns(ladder_step: 2)
+    assert_equal false, get_panel.dig("thread", "at_handoff")
   end
 
   test "three requests for the answer in one thread raise the repeated-requests flag once, by the model's flag or the phrase list" do

@@ -4,7 +4,7 @@ module Api
       # What the hint helper panel shows a learner on one exercise: whether
       # the helper is available now, the disclosure and whether they accepted
       # it, their latest conversation on the exercise, their earlier ones to
-      # reopen (owner read), and their limits today.
+      # reopen (owner read), their limits today, and what Ask Leon prefills.
       class PanelController < ApplicationController
         self.school_access = :required
 
@@ -31,7 +31,8 @@ module Api
             message_max: ::StudyHelper::TurnService::MESSAGE_MAX,
             thread: thread_json(thread),
             earlier_threads: earlier.map { |earlier_thread| thread_summary_json(earlier_thread) },
-            limits: limits_json(cohort)
+            limits: limits_json(cohort),
+            ask_leon: ask_leon_json(cohort, block)
           }
         end
       end
