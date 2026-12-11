@@ -67,6 +67,7 @@ Rails.application.routes.draw do
         resources :disclosure_acks, only: [ :create ]
         resources :turns, only: [ :create, :show ], param: :client_request_id
         resources :threads, only: [ :show ]
+        post "ask_leon", to: "ask_leon#create", as: :ask_leon
       end
 
       # Staff: a learner's hint ladder per exercise in a cohort, and its reset
@@ -76,13 +77,17 @@ Rails.application.routes.draw do
       end
 
       # Staff: a cohort's hint helper conversations, one conversation and its
-      # transcript; the platform owner: the conversation behind an alert
+      # transcript, and a help request's linked one; the platform owner: the
+      # conversation behind an alert
       namespace :study_helper do
         resources :conversations, only: [ :index, :show ] do
           member { get :transcript }
         end
         get "alert_conversations/:flag_id", to: "alert_conversations#show", as: :alert_conversation
         get "alert_conversations/:flag_id/transcript", to: "alert_conversations#transcript", as: :alert_conversation_transcript
+        resources :help_request_links, only: [ :show ] do
+          member { get :transcript }
+        end
       end
 
       namespace :public do

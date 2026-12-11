@@ -1,6 +1,8 @@
 class HelpRequestSerializer
   # Lists pass `blocks: LearningDestination.help_request_blocks(requests)`.
-  def self.as_json(help_request, include_student: false, include_follow_up: false, blocks: nil)
+  # The staff record page passes its `viewer` and school `context` too, for
+  # the hint helper conversations Ask Leon linked.
+  def self.as_json(help_request, include_student: false, include_follow_up: false, blocks: nil, viewer: nil, context: nil)
     context_path = LearningDestination.help_request(help_request, blocks: blocks)
     context_destination = RecordDestination.from_path(context_path)
     payload = {
@@ -41,6 +43,9 @@ class HelpRequestSerializer
     end
     # The record page only (one request), so lists never load plans per row.
     payload[:follow_up] = follow_up_json(help_request) if include_student && include_follow_up
+    if include_student && include_follow_up && viewer && context
+      payload[:conversation_links] = StudyHelper::ConversationAccess.help_request_links(viewer, context, help_request)
+    end
     payload
   end
 

@@ -36,7 +36,8 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
 
     assert result.ok?
     assert_equal [ "study_helper" ], result.feature_keys
-    assert_equal 8, result.counts[:user_content_purged], "three messages (one staff-only), a flag, a turn, a thread, an exercise counter and an acknowledgement"
+    assert_equal 9, result.counts[:user_content_purged],
+      "three messages (one staff-only), two flags (one Ask Leon), a turn, a thread, an exercise counter and an acknowledgement"
     assert_purged @mine
     assert_untouched @classmates
     assert_untouched @elsewhere
@@ -116,7 +117,14 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     counter = StudyHelperExerciseCounter.create!(school: school, cohort: cohort, user: user, curriculum: curriculum, content_block: block,
       examples_used: 1, read_error_digests: [ "c" * 64 ], metadata_expires_at: now + 1.year)
     ack = StudyHelperDisclosureAck.acknowledge!(school_id: school.id, user_id: user.id)
-    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter }
+    # Ask Leon: a help request linking the thread, with its flag.
+    school.school_memberships.find_or_create_by!(user: user) { |membership| membership.assign_attributes(role: :student, state: :active) }
+    Enrollment.create!(user: user, cohort: cohort, status: :active)
+    request = HelpRequest.create!(student: user, cohort: cohort, context_type: :exercise, context_source: :primary, context_id: block.id,
+      context_label: "Sum", context_path: "/lessons/#{lesson.id}", category: :concept, message: "Still stuck.")
+    link = StudyHelperHelpRequestLink.create!(school: school, help_request: request, thread: thread, created_at: now)
+    StudyHelperFlag.create!(school: school, thread: thread, kind: "ask_leon", help_request: request, created_at: now, metadata_expires_at: now + 1.year)
+    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter, request: request, link: link }
   end
 
   def assert_purged(records)
@@ -126,6 +134,9 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_nil StudyHelperFlag.find_by(id: records[:flag].id)
     assert_nil StudyHelperExerciseCounter.find_by(id: records[:counter].id)
     assert_empty StudyHelperMessage.where(id: records[:message_ids])
+    assert_empty StudyHelperFlag.where(thread_id: records[:thread].id)
+    assert HelpRequest.exists?(records[:request].id), "the help request is the Support queue's, not the helper's"
+    assert_nil records[:link].reload.thread_id, "the link stays, with no conversation: staff see Conversation expired"
   end
 
   def assert_untouched(records)
@@ -136,5 +147,6 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert StudyHelperExerciseCounter.exists?(records[:counter].id)
     assert_equal records[:message_ids].sort, StudyHelperMessage.where(id: records[:message_ids]).pluck(:id).sort
     assert_equal 3, StudyHelperMessage.where(id: records[:message_ids]).where("body LIKE ?", "#{SECRET}%").count, "message content is intact"
+    assert_equal records[:thread].id, records[:link].reload.thread_id
   end
 end
