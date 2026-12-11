@@ -154,3 +154,99 @@ it('without a conversation, prefills the exercise link and text with no source a
   expect(draft.body).toContain("I'm still stuck on Sum a list after the hints.")
   expect(draft.source).toBeUndefined()
 })
+
+it('shows support-ended and unavailable sentences once at the daily limit without duplicating them in the limit box', async () => {
+  mocks.getPanel.mockResolvedValue({
+    data: {
+      available: true,
+      disclosure,
+      message_max: 1500,
+      thread: thread(false),
+      earlier_threads: [],
+      limits: limits('daily_limit', { mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', access_ends_on: '2027-10-15', route: null }),
+      ask_leon: null,
+    },
+    error: null, status: 200,
+  })
+  await renderInRouter(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />)
+  expect(host.querySelector('[data-study-helper-limit]')?.textContent).toBe("You've used today's 30 hint messages. They reset at midnight.")
+  expect(host.querySelector('[data-study-helper-support-status="ended"]')?.textContent).toContain('Instructor support for this course ended on Dec 1, 2026. You can keep using the hint helper until your access ends on Oct 15, 2027.')
+  expect(host.textContent?.match(/Instructor support for this course ended on/g)).toHaveLength(1)
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  mocks.getPanel.mockResolvedValue({
+    data: {
+      available: true,
+      disclosure,
+      message_max: 1500,
+      thread: thread(false),
+      earlier_threads: [],
+      limits: limits('daily_limit', { mode: 'unavailable', instructor_first_name: null, ended_on: null, access_ends_on: null, route: null }),
+      ask_leon: null,
+    },
+    error: null, status: 200,
+  })
+  await renderInRouter(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />)
+  expect(host.querySelector('[data-study-helper-limit]')?.textContent).toBe("You've used today's 30 hint messages. They reset at midnight.")
+  expect(host.querySelector('[data-study-helper-support-status="unavailable"]')?.textContent).toContain("Instructor help isn't available for this course right now.")
+  expect(host.textContent?.match(/Instructor help isn't available/g)).toHaveLength(1)
+})
+
+it('does not show unavailable support wording when support is available but ask_leon prefill is null', async () => {
+  mocks.getPanel.mockResolvedValue({
+    data: {
+      available: true,
+      disclosure,
+      message_max: 1500,
+      thread: thread(false),
+      earlier_threads: [],
+      limits: limits('open', { mode: 'available', instructor_first_name: 'Leon', ended_on: null, access_ends_on: null, route: 'help_request' }),
+      ask_leon: null,
+    },
+    error: null, status: 200,
+  })
+  await renderInRouter(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />)
+  expect(host.querySelector('[data-study-helper-ask-leon]')).toBeNull()
+  expect(host.querySelector('[data-study-helper-support-status]')).toBeNull()
+  expect(host.textContent).not.toContain("Instructor help isn't available")
+})
+
+it('forwards requestedThreadId to getStudyHelperPanel so a learner DM card opens the exact attached conversation', async () => {
+  mocks.getPanel.mockResolvedValue({
+    data: { available: true, disclosure, message_max: 1500, thread: thread(false), earlier_threads: [], limits: limits(), ask_leon: askPrefill },
+    error: null, status: 200,
+  })
+  await renderInRouter(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" requestedThreadId={41} onUnavailable={vi.fn()} />)
+  expect(mocks.getPanel).toHaveBeenCalledWith(3, 7, 41)
+})
+
+it('resets Opening message when New question changes context mid-flight and ignores the stale DM response', async () => {
+  mocks.getPanel.mockResolvedValue({
+    data: { available: true, disclosure, message_max: 1500, thread: thread(true), earlier_threads: [], limits: limits(), ask_leon: askPrefill },
+    error: null, status: 200,
+  })
+  let resolveDm!: (value: { data: { direct_conversation: { id: number; cohort_id: number } }; error: null; status: number }) => void
+  mocks.createDirectConversation.mockImplementation(() => new Promise((resolve) => { resolveDm = resolve }))
+
+  await renderInRouter(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />)
+  const askButton = () => [...host.querySelectorAll('[data-study-helper-ask-leon] button')][0] as HTMLButtonElement
+  expect(askButton().textContent).toBe('Ask Leon')
+
+  await act(async () => { askButton().click() })
+  expect(askButton().disabled).toBe(true)
+  expect(askButton().textContent).toBe('Opening message…')
+
+  // Clicking New question changes threadId from 41 to null while the DM request is pending.
+  const newQuestionButton = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('New question'))!
+  await act(async () => { newQuestionButton.click() })
+  expect(askButton().disabled).toBe(false)
+  expect(askButton().textContent).toBe('Ask Leon')
+
+  // When the stale DM response resolves later, it must not write a draft or navigate.
+  await act(async () => {
+    resolveDm({ data: { direct_conversation: { id: 88, cohort_id: 3 } }, error: null, status: 200 })
+  })
+  expect(host.querySelector('[data-location]')).toBeNull()
+  expect(readComposerDraft(composerDestinationKey(7, { type: 'dm', id: 88 }, null), localStorage)).toBeNull()
+})

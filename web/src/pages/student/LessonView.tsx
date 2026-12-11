@@ -349,6 +349,10 @@ export function LegacyLessonView() {
     ? <LessonStillToDo blocks={visibleBlocks} status={learnerStatus} onJump={jumpToStep} showFinished={showFinished} submissionsClosed={submissionsClosed} />
     : null
 
+  const rawThreadParam = new URLSearchParams(location.search).get('thread')
+  const requestedThreadId = rawThreadParam && /^[1-9]\d*$/.test(rawThreadParam) ? Number(rawThreadParam) : null
+  const requestedThreadFor = (blockId: number) => (!location.hash || location.hash === `#block-${blockId}` ? requestedThreadId : null)
+
   const videoLayout = { blocks: visibleBlocks, layout: lesson.video_layout, anchor: location.hash, anchorKey: location.hash ? location.key : undefined, staff: user?.is_staff }
   const redesigned = lesson.learning_navigation && <LessonExperience key={`${lesson.id}:${lesson.cohort_id}`} lesson={lesson} readOnly={readOnly} savedData={savedData} error={loadError} reload={() => loadLesson({ silent: true })} helpRequests={helpRequests} helpRequestsLoading={helpRequestsLoading} setHelpRequests={setHelpRequests} refreshHelp={loadHelpRequests} stillToDo={stillToDo(true)}>
     {redoBanner}
@@ -356,7 +360,7 @@ export function LegacyLessonView() {
     <div className="min-w-0 space-y-5"><LessonVideoLayout key={lesson.id} {...videoLayout} render={(block, playback) => <section key={block.id} id={`block-${block.id}`} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-4">
       <RubricPanel rubric={block.rubric} />
       <ContentBlockRenderer block={block} {...playback} enableVideoPageShortcuts={block.id === primaryVideoId} cohortId={lesson.cohort_id} isStaff={user?.is_staff} requiresGithub={lesson.requires_github} requiresSubmission={lesson.requires_submission} repositoryName={lesson.github_repository_status?.full_name || lesson.repository_name} githubSetupShown={githubSetupShown} readOnly={readOnly} submissionsLocked={lesson.submission_window?.submissions_closed || false} submissionsCloseAt={lesson.submission_window?.submissions_close_at || null} submissionWeekNumber={lesson.submission_window?.week_number} aiGradingNoticeActive={lesson.ai_grading_notice_active === true} analyticsContext={{ moduleId: lesson.module_id, lessonId: lesson.id }} lessonReturn={blockReturn(block)} onProgressUpdate={() => loadLesson({ silent: true })} completionInFooter reviewerName={lesson.instructor?.full_name} />
-      <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="top" className="mt-3" arrival={arrivalFor(block.id)} onArrivalClosed={closeArrival} />
+      <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="top" className="mt-3" arrival={arrivalFor(block.id)} requestedThreadId={requestedThreadFor(block.id)} onArrivalClosed={closeArrival} />
     </section>} /></div>
   </LessonExperience>
 
@@ -447,7 +451,7 @@ export function LegacyLessonView() {
               lessonReturn={blockReturn(block)}
               onProgressUpdate={() => loadLesson({ silent: true })}
             />
-            <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="below" arrival={arrivalFor(block.id)} onArrivalClosed={closeArrival} />
+            <StudyHelperPanelArea block={block} cohortId={lesson.cohort_id} savedData={savedData} helpAt="below" arrival={arrivalFor(block.id)} requestedThreadId={requestedThreadFor(block.id)} onArrivalClosed={closeArrival} />
             {!user?.is_staff && lesson.cohort_id && block.submission_type === 'manual_complete' && block.submissions?.[0]?.grade === 'R' && supportCapabilities?.support_mode === 'course_question' && <CourseSupport capabilities={supportCapabilities} cohortId={lesson.cohort_id} contextLabel={`${lesson.title} · feedback`} contextPath={`${window.location.origin}/lessons/${lesson.id}${cohortQuery}#block-${block.id}`} buttonLabel="Ask about this feedback" />}
             {!user?.is_staff && lesson.cohort_id && (['exercise', 'code_challenge'].includes(block.block_type) || block.submissions?.[0]?.grade === 'R') && (
               <div className="flex justify-end">

@@ -86,28 +86,44 @@ test('self-paced Ask Leon opens prefilled DM with conversation attached, sends, 
   await expect(attachedChip).toContainText('Attached hint conversation: Reflect')
   await measure(page, 'self-paced-dm-draft', info.project.name, '[data-composer-source]')
 
-  // 3. Learner sends the DM and sees their own conversation card link.
+  // 3. Learner sends the DM, waits for server 2xx with learner_path, and sees their own conversation card link.
   const sendButton = page.getByRole('button', { name: 'Send message' })
   await expect(sendButton).toBeEnabled({ timeout: 10_000 })
-  await sendButton.click()
-  const learnerCard = page.locator('[data-message-source]').last()
+  const [sendResponse] = await Promise.all([
+    page.waitForResponse((response) =>
+      /\/api\/v1\/direct_conversations\/\d+\/messages$/.test(new URL(response.url()).pathname)
+      && response.request().method() === 'POST',
+    ),
+    sendButton.click(),
+  ])
+  expect(sendResponse.status(), 'DM send should be accepted by the server').toBe(201)
+  const sent = await sendResponse.json() as {
+    message: { id: number; source: { type: string; id: number | null; learner_path: string | null } | null }
+  }
+  const sentMessageId = sent.message.id
+  const expectedLearnerPath = `/lessons/${fixture.lesson_id}?cohort_id=${fixture.cohort_id}&thread=${fixture.active_thread_id}#block-${fixture.block_id}`
+  expect(sent.message.source?.type).toBe('study_helper_thread')
+  expect(sent.message.source?.id).toBe(fixture.active_thread_id)
+  expect(sent.message.source?.learner_path).toBe(expectedLearnerPath)
+
+  const learnerCard = page.locator(`[data-message-source]:has(a[href="${expectedLearnerPath}"])`).last()
   await expect(learnerCard).toBeVisible({ timeout: 20_000 })
   await expect(learnerCard).toContainText('About Reflect · your hint conversation')
   await measure(page, 'self-paced-dm-learner-card', info.project.name, '[data-message-source]')
 
-  // Extract DM id so the instructor (persona 2) opens the same DM and clicks the source card.
+  // Extract DM id so the instructor (persona 2) opens the same DM and clicks the exact card for sentMessageId.
   const dmMatch = page.url().match(/\/messages\/dm\/(\d+)/)
   expect(dmMatch).not.toBeNull()
   const dmId = dmMatch![1]
 
   await page.goto(`/messages/dm/${dmId}?cohort_id=${fixture.cohort_id}&qa_user=2`)
-  const staffCard = page.locator('[data-message-source]').last()
-  await expect(staffCard).toBeVisible({ timeout: 20_000 })
-  await expect(staffCard).toContainText('About Reflect · Hint helper conversation')
+  const staffCardLink = page.locator(`[data-message-source] a[href*="/admin/hint-helper/dm-cards/${sentMessageId}"]`)
+  await expect(staffCardLink).toBeVisible({ timeout: 20_000 })
+  await expect(staffCardLink).toContainText('About Reflect · Hint helper conversation')
   await measure(page, 'self-paced-dm-staff-card', info.project.name, '[data-message-source]')
 
-  await staffCard.getByRole('link').click()
-  await page.waitForURL(/\/admin\/hint-helper\/dm-cards\/\d+/, { timeout: 20_000 })
+  await staffCardLink.click()
+  await page.waitForURL(new RegExp(`/admin/hint-helper/dm-cards/${sentMessageId}\\b`), { timeout: 20_000 })
   await expect(page.getByText('Still stuck? Ask your instructor.')).toBeVisible({ timeout: 20_000 })
   await expect(page.locator('[data-back-link]')).toContainText('Back to conversation')
   await measure(page, 'self-paced-staff-conversation', info.project.name)

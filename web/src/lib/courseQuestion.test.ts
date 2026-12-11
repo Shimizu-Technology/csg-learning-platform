@@ -122,5 +122,49 @@ describe('course question draft handoff', () => {
     const updated = readComposerDraft(key, localStorage)!
     expect(updated.body).toBe(first.body)
     expect(updated.source).toEqual({ type: 'study_helper_thread', id: 42, title: 'Sum a list' })
+
+    // Reopening the same exercise without a new source keeps the existing same-exercise source.
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', url, localStorage)).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.source).toEqual({ type: 'study_helper_thread', id: 42, title: 'Sum a list' })
+  })
+  it('drops a stale attached source when prefilling a different exercise with no conversation', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const urlA = 'https://learn.test/lessons/42?cohort_id=4#block-7'
+    const urlB = 'https://learn.test/lessons/42?cohort_id=4#block-8'
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', urlA, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+      source: { type: 'study_helper_thread', id: 5, title: 'Sum a list' },
+    })).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.source).toEqual({ type: 'study_helper_thread', id: 5, title: 'Sum a list' })
+
+    expect(prefillCourseQuestion(7, 20, 'Count items', urlB, localStorage, {
+      message: "I'm still stuck on Count items after the hints.",
+    })).toBe(true)
+    const afterB = readComposerDraft(key, localStorage)!
+    expect(afterB.body).toContain(urlB)
+    expect(afterB.source).toBeUndefined()
+  })
+  it('truncates source display titles over 500 characters on both new drafts and existing-context updates', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const url = 'https://learn.test/lessons/42?cohort_id=4#block-7'
+    const longTitle = `Exercise ${'a'.repeat(550)}`
+    const message = "I'm still stuck after the hints."
+
+    expect(prefillCourseQuestion(7, 20, longTitle, url, localStorage, {
+      message,
+      source: { type: 'study_helper_thread', id: 71, title: longTitle },
+    })).toBe(true)
+    const created = readComposerDraft(key, localStorage)!
+    expect(created.body).toContain(message)
+    expect(created.source).toEqual({ type: 'study_helper_thread', id: 71, title: longTitle.slice(0, 500) })
+
+    const updatedLongTitle = `Updated ${'b'.repeat(550)}`
+    expect(prefillCourseQuestion(7, 20, updatedLongTitle, url, localStorage, {
+      message,
+      source: { type: 'study_helper_thread', id: 72, title: updatedLongTitle },
+    })).toBe(true)
+    const updated = readComposerDraft(key, localStorage)!
+    expect(updated.body).toBe(created.body)
+    expect(updated.source).toEqual({ type: 'study_helper_thread', id: 72, title: updatedLongTitle.slice(0, 500) })
   })
 })

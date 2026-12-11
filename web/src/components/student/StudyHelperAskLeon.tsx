@@ -192,10 +192,19 @@ export function StudyHelperCourseQuestionAsk({ cohortId, threadId, exerciseLabel
   const [error, setError] = useState<string | null>(null)
   const currentContext = `${user?.id}:${cohortId}:${supportInstructorId}:${threadId}:${exerciseLabel}:${exercisePath}`
   const contextRef = useRef(currentContext)
+  const mountedRef = useRef(true)
   contextRef.current = currentContext
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      contextRef.current = ''
+    }
+  }, [])
+  useEffect(() => {
     contextRef.current = currentContext
-    return () => { contextRef.current = '' }
+    setOpening(false)
+    setError(null)
   }, [currentContext])
 
   const name = instructorName || 'your instructor'
@@ -208,7 +217,7 @@ export function StudyHelperCourseQuestionAsk({ cohortId, threadId, exerciseLabel
     setError(null)
     try {
       const response = await api.createDirectConversation({ cohort_id: cohortId, user_ids: [supportInstructorId] })
-      if (context !== contextRef.current) return
+      if (!mountedRef.current || context !== contextRef.current) return
       if (!response.data || response.fromCache) {
         throw new Error(response.error || 'Could not open your instructor conversation. Try again.')
       }
@@ -223,11 +232,11 @@ export function StudyHelperCourseQuestionAsk({ cohortId, threadId, exerciseLabel
       }
       navigate(conversationPath({ type: 'dm', id: conversation.id }, { cohortId }))
     } catch (failure) {
-      if (context === contextRef.current) {
+      if (mountedRef.current && context === contextRef.current) {
         setError(failure instanceof Error ? failure.message : 'Could not open your instructor conversation. Try again.')
       }
     } finally {
-      if (context === contextRef.current) setOpening(false)
+      if (mountedRef.current && context === contextRef.current) setOpening(false)
     }
   }
 

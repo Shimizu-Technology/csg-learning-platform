@@ -1,6 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 
 export const MESSAGE_BODY_LIMIT = 5_000
+export const MESSAGE_SOURCE_TITLE_LIMIT = 500
 
 export type MessageTargetIdentity = {
   type: 'channel' | 'dm'
@@ -51,7 +52,7 @@ function isStoredMessageSource(value: unknown): value is StoredMessageSource {
     && Number.isInteger(source.id)
     && (source.id as number) > 0
     && typeof source.title === 'string'
-    && source.title.length <= 500
+    && source.title.length <= MESSAGE_SOURCE_TITLE_LIMIT
 }
 
 function storageAvailable(storage?: Storage | null): storage is Storage {

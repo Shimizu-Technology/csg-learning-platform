@@ -361,7 +361,7 @@ function MessageBubble({ message, itemRef }: { message: Message; itemRef?: Ref<H
 // arrival is how the learner got here from Get a hint in Hafa Code: the code
 // card, or a note saying why the code isn't there, sits under the heading
 // whatever state the panel is in. onAttachmentRemoved drops the card's code.
-export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrival, onAttachmentRemoved }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: (ask: UnavailableAsk | null) => void; arrival?: HintArrival; onAttachmentRemoved?: () => void }) {
+export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrival, requestedThreadId, onAttachmentRemoved }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: (ask: UnavailableAsk | null) => void; arrival?: HintArrival; requestedThreadId?: number | null; onAttachmentRemoved?: () => void }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
@@ -519,7 +519,9 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const load = useCallback(async () => {
     const seq = ++readSeq.current
     setLoadError(false)
-    const result = await api.getStudyHelperPanel(cohortId, blockId)
+    const result = requestedThreadId
+      ? await api.getStudyHelperPanel(cohortId, blockId, requestedThreadId)
+      : await api.getStudyHelperPanel(cohortId, blockId)
     if (seq !== readSeq.current) return
     if (result.status === 403) return onUnavailable(null)
     if (!result.data) return setLoadError(true)
@@ -528,7 +530,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setLimits(result.data.limits)
     setThread(result.data.thread)
     setEarlier(result.data.earlier_threads)
-  }, [blockId, cohortId, onUnavailable])
+  }, [blockId, cohortId, onUnavailable, requestedThreadId])
 
   useEffect(() => { void load() }, [load])
 
@@ -852,6 +854,11 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   // the helper couldn't answer.
   const support = limits?.support
   const ask = askLeonContext(panel, limits, thread)
+  const supportStatus = !ask && support?.mode === 'ended' && support.ended_on
+    ? 'ended'
+    : !ask && support?.mode === 'unavailable'
+      ? 'unavailable'
+      : null
   const askProminent = Boolean(thread?.at_handoff || (limits && limits.state !== 'open') || helperFailed)
   return (
     <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
@@ -939,7 +946,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
               : <Clock className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />}
             <div className="min-w-0 space-y-1 break-words">
               <p>{stop}</p>
-              <p className="text-ink-secondary">{supportLine(limits)}</p>
+              {!supportStatus && <p className="text-ink-secondary">{supportLine(limits)}</p>}
             </div>
           </div>
         )}
@@ -1049,7 +1056,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           instructorName={ask.instructorName}
           prominent={askProminent}
         />
-      ) : support?.mode === 'ended' && support.ended_on ? (
+      ) : supportStatus === 'ended' && support?.ended_on ? (
         <StudyHelperSupportStatus
           sectionRef={askLeonRef}
           mode="ended"
@@ -1057,7 +1064,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
           accessEndsOn={support.access_ends_on}
           prominent={askProminent}
         />
-      ) : support ? (
+      ) : supportStatus === 'unavailable' ? (
         <StudyHelperSupportStatus
           sectionRef={askLeonRef}
           mode="unavailable"

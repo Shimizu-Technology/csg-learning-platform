@@ -1,5 +1,5 @@
 import { markdownToEditorDoc } from '../components/shared/MarkdownEditor/markdownToEditorJson'
-import { MESSAGE_BODY_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft, type StoredMessageSource } from './messageComposerState'
+import { MESSAGE_BODY_LIMIT, MESSAGE_SOURCE_TITLE_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft, type StoredMessageSource } from './messageComposerState'
 import { editorJsonToMarkdown } from './messageFormat'
 
 /**
@@ -42,6 +42,13 @@ function hasCourseQuestionContext(body: string, url: string) {
   return false
 }
 
+function normalizedDraftSource(source: StoredMessageSource | undefined): StoredMessageSource | undefined {
+  if (!source) return undefined
+  return source.title.length <= MESSAGE_SOURCE_TITLE_LIMIT
+    ? source
+    : { ...source, title: source.title.slice(0, MESSAGE_SOURCE_TITLE_LIMIT) }
+}
+
 /** Uses the same root-DM draft contract as Messages; never sends a message. */
 export function prefillCourseQuestion(
   userId: number,
@@ -53,13 +60,14 @@ export function prefillCourseQuestion(
 ) {
   const key = composerDestinationKey(userId, { type: 'dm', id: conversationId }, null)
   const previous = readComposerDraft(key, storage)
-  const nextSource = options?.source ?? previous?.source
+  const nextSource = normalizedDraftSource(options?.source)
   if (previous?.body && hasCourseQuestionContext(previous.body, url)) {
-    if (!options?.source) return true
-    writeComposerDraft(key, { ...previous, source: options.source }, storage)
+    if (!nextSource) return true
+    writeComposerDraft(key, { ...previous, source: nextSource }, storage)
     const saved = readComposerDraft(key, storage)
-    return saved?.body === previous.body && saved?.source?.type === options.source.type && saved?.source?.id === options.source.id
+    return saved?.body === previous.body && saved?.source?.type === nextSource.type && saved?.source?.id === nextSource.id
   }
+  // A new exercise's Ask never carries over an older exercise's attached source.
   const context = courseQuestionContext(label, url)
   const messageText = options?.message?.trim()
   const body = messageText

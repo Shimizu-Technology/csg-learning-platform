@@ -333,7 +333,7 @@ class MessageSource
         title: title,
         lesson_id: lesson&.id,
         cohort_id: source.cohort_id,
-        learner_path: lesson && block ? lesson_path(lesson.id, source.cohort_id, block_id: block.id) : nil
+        learner_path: lesson && block ? lesson_path(lesson.id, source.cohort_id, block_id: block.id, thread_id: source.id) : nil
       )
     end
 
@@ -353,9 +353,12 @@ class MessageSource
       }
     end
 
-    def lesson_path(lesson_id, cohort_id, block_id: nil)
+    def lesson_path(lesson_id, cohort_id, block_id: nil, thread_id: nil)
       path = "/lessons/#{lesson_id}"
-      path += "?cohort_id=#{cohort_id}" if cohort_id
+      query = []
+      query << "cohort_id=#{cohort_id}" if cohort_id
+      query << "thread=#{thread_id}" if thread_id
+      path += "?#{query.join('&')}" unless query.empty?
       path += "#block-#{block_id}" if block_id
       path
     end

@@ -15,14 +15,17 @@ module Api
         before_action :require_active_school_context!
         before_action :require_learner!
 
-        # GET /api/v1/study_helper/panel?cohort_id=&content_block_id=
+        # GET /api/v1/study_helper/panel?cohort_id=&content_block_id=&thread=
         def show
           cohort = panel_cohort
           block = panel_block
           return render_unavailable unless cohort && block
 
           available = ::StudyHelper::Availability.check(user: current_user, context: current_school_context, cohort: cohort, block: block).available?
-          thread, *earlier = learner_threads(cohort, block)
+          threads = learner_threads(cohort, block)
+          requested_id = parse_positive_integer(params[:thread])
+          thread = (requested_id && threads.find { |candidate| candidate.id == requested_id }) || threads.first
+          earlier = thread ? threads.reject { |candidate| candidate.id == thread.id } : []
           acknowledged = StudyHelperDisclosureAck.acknowledged?(school_id: current_school_context.school_id, user_id: current_user.id)
 
           render json: {

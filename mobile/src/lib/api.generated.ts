@@ -8439,6 +8439,8 @@ export interface paths {
                 query: {
                     cohort_id: number;
                     content_block_id: number;
+                    /** @description Optional conversation id to open instead of the latest conversation on this exercise, honoured only when it belongs to the learner and this exercise and has not expired. */
+                    thread?: number;
                 };
                 header?: never;
                 path?: never;

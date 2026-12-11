@@ -8,6 +8,7 @@ class StudyHelperAskLeonSelfPacedTest < ActionDispatch::IntegrationTest
   PLACEHOLDER = MessageSource::UNAVAILABLE_TITLE
 
   setup do
+    travel_to Time.utc(2026, 12, 11, 2, 0, 0)
     @original_env = ENV.to_h.slice(*ENV_KEYS)
     CsgSchoolBootstrap.new(apply: true).run unless School.csg
     @school = School.create!(slug: "sh-sp-ask-#{SecureRandom.hex(3)}", name: "Self Paced School", time_zone: School.csg.time_zone)
@@ -59,6 +60,7 @@ class StudyHelperAskLeonSelfPacedTest < ActionDispatch::IntegrationTest
 
   teardown do
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
+    travel_back
   end
 
   # Panel states: self-paced active, support ended (with and without access end date), and unavailable.
@@ -174,7 +176,7 @@ class StudyHelperAskLeonSelfPacedTest < ActionDispatch::IntegrationTest
       "title" => "Sum a list",
       "lesson_id" => @lesson.id,
       "cohort_id" => @cohort.id,
-      "learner_path" => "/lessons/#{@lesson.id}?cohort_id=#{@cohort.id}#block-#{@block.id}"
+      "learner_path" => "/lessons/#{@lesson.id}?cohort_id=#{@cohort.id}&thread=#{@thread.id}#block-#{@block.id}"
     }, source)
 
     flags = StudyHelperFlag.where(thread: @thread, kind: "ask_leon").to_a
@@ -278,8 +280,18 @@ class StudyHelperAskLeonSelfPacedTest < ActionDispatch::IntegrationTest
       card = MessageSource.json(message, viewer: reader, preloaded: preloaded, context: ctx)
       assert_equal @thread.id, card[:id], reader.email
       assert_equal "Sum a list", card[:title], reader.email
-      assert_equal "/lessons/#{@lesson.id}?cohort_id=#{@cohort.id}#block-#{@block.id}", card[:learner_path], reader.email
+      assert_equal "/lessons/#{@lesson.id}?cohort_id=#{@cohort.id}&thread=#{@thread.id}#block-#{@block.id}", card[:learner_path], reader.email
       assert_nil card[:unavailable], reader.email
+    end
+
+    # When the exercise block is absent, learner_path falls back to nil (no dead link).
+    owner_ctx = ctx_for.call(@learner)
+    message.association(:source).target = @thread
+    @thread.stub(:content_block, nil) do
+      blockless = MessageSource.json(message, viewer: @learner, context: owner_ctx)
+      assert_equal @thread.id, blockless[:id]
+      assert_equal "Hint helper conversation", blockless[:title]
+      assert_nil blockless[:learner_path]
     end
 
     # Another cohort's instructor, classmate, observer, and another school's admin see "Shared item unavailable".
@@ -411,6 +423,39 @@ class StudyHelperAskLeonSelfPacedTest < ActionDispatch::IntegrationTest
     as_user(@instructor) { get "/api/v1/study_helper/dm_cards/#{message.id}", headers: @headers }
     assert_response :not_found
     assert_empty AiAuditEvent.where(event_type: "conversation_read")
+  end
+
+  test "panel thread query parameter opens the requested owned live thread even when a newer thread exists on the same block" do
+    newer = thread!(@learner, @cohort)
+    newer.update_column(:last_message_at, 5.minutes.from_now)
+    classmate_thread = thread!(@classmate, @cohort)
+    other_block = @lesson.content_blocks.create!(block_type: :exercise, position: 2, title: "Count items", study_helper_setting: :hints_on, body: "Count.")
+    other_block_thread = StudyHelperThread.create!(school_id: @school.id, cohort: @cohort, user: @learner, curriculum: @curriculum, content_block: other_block,
+      learner_visible: true, ladder_step: 1, highest_step: 1, message_count: 2, last_message_at: Time.current, metadata_expires_at: 1.year.from_now)
+    expired_thread = thread!(@learner, @cohort, metadata_expires_at: 1.minute.ago)
+
+    # Without thread param, panel returns the newest thread and lists the older one under earlier_threads.
+    panel(@learner, @block)
+    assert_response :success
+    assert_equal newer.id, response.parsed_body.dig("thread", "id")
+    assert_equal [ @thread.id ], response.parsed_body.fetch("earlier_threads").map { |t| t["id"] }
+
+    # With thread=<older>, panel opens the older thread and lists the newer one under earlier_threads.
+    as_user(@learner) do
+      get "/api/v1/study_helper/panel", params: { cohort_id: @cohort.id, content_block_id: @block.id, thread: @thread.id }, headers: @headers
+    end
+    assert_response :success
+    assert_equal @thread.id, response.parsed_body.dig("thread", "id")
+    assert_equal [ newer.id ], response.parsed_body.fetch("earlier_threads").map { |t| t["id"] }
+
+    # Another learner's thread, another block's thread, expired thread, and malformed ids are ignored safely.
+    [ classmate_thread.id, other_block_thread.id, expired_thread.id, "abc", 0 ].each do |bad_id|
+      as_user(@learner) do
+        get "/api/v1/study_helper/panel", params: { cohort_id: @cohort.id, content_block_id: @block.id, thread: bad_id }, headers: @headers
+      end
+      assert_response :success
+      assert_equal newer.id, response.parsed_body.dig("thread", "id"), "ignored thread=#{bad_id}"
+    end
   end
 
   private

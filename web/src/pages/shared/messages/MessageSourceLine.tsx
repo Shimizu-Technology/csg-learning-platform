@@ -25,7 +25,7 @@ export function MessageSourceLine({ source, staff, messageId, returnTo }: { sour
         ? messageId && messageId > 0
           ? hintDmCardPath(messageId, returnTo)
           : source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id }, returnTo)
-        : source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id }, returnTo)
+        : source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id })
       : source.learner_path
   const kind = unavailable ? null : source.type === 'submission'
     ? staff ? `Submission #${source.id}` : 'your submission'

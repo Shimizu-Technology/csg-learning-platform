@@ -26,7 +26,7 @@ export type { HintArrival }
 // per block (study_helper_panel) and rechecks it on every helper request, so
 // this only reflects it. A saved copy of the lesson can't authorize anything,
 // so it shows no panel area.
-export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arrival, onArrivalClosed, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; helpAt: HelpPlacement; arrival?: HintArrival; onArrivalClosed?: (blockId: number) => void; className?: string }) {
+export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arrival, requestedThreadId, onArrivalClosed, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; helpAt: HelpPlacement; arrival?: HintArrival; requestedThreadId?: number | null; onArrivalClosed?: (blockId: number) => void; className?: string }) {
   // The server can close the helper after the page loaded (a send or the
   // panel read answers unavailable); the panel then shows the closed state,
   // and anything Hafa Code attached is dropped unsent. While the course's
@@ -51,7 +51,7 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
   if (state === 'available' && cohortId) {
     return (
       <section aria-labelledby={`hint-helper-${block.id}`} data-study-helper-panel="available" className={`min-w-0 rounded-2xl border border-line bg-surface-raised p-4 ${className}`}>
-        <StudyHelperPanel blockId={block.id} cohortId={cohortId} helpAt={helpAt} onUnavailable={close} arrival={arrival} onAttachmentRemoved={removeAttachment} />
+        <StudyHelperPanel blockId={block.id} cohortId={cohortId} helpAt={helpAt} onUnavailable={close} arrival={arrival} requestedThreadId={requestedThreadId} onAttachmentRemoved={removeAttachment} />
       </section>
     )
   }

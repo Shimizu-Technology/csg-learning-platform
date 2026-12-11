@@ -141,16 +141,21 @@ it('names no one when the instructor is unknown or blocked', async () => {
   expect(limitBox()?.textContent).toContain("If you're stuck now, ask your instructor.")
 })
 
-it('once support has ended, gives the date and points to the If you get stuck section, with no reply promised', async () => {
+it('once support has ended, gives the date and points to the If you get stuck section once, with no reply promised', async () => {
   await renderPanel(atLimit({ mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', access_ends_on: null, route: null }))
-  const text = limitBox()?.textContent ?? ''
-  expect(text).toContain('Instructor support for this course ended on Dec 1, 2026. The If you get stuck section below has other ways to get unstuck.')
-  expect(text).not.toMatch(/ask|reply|will get back/i)
+  const status = host.querySelector('[data-study-helper-support-status="ended"]')
+  expect(status?.textContent).toContain('Instructor support for this course ended on Dec 1, 2026. The If you get stuck section below has other ways to get unstuck.')
+  expect(limitBox()?.textContent).not.toContain('Instructor support for this course ended on')
+  expect(host.textContent?.match(/Instructor support for this course ended on/g)).toHaveLength(1)
+  expect(status?.textContent ?? '').not.toMatch(/ask|reply|will get back/i)
 })
 
-it('says instructor help is not available when there is no support for another reason', async () => {
+it('says instructor help is not available once when there is no support for another reason', async () => {
   await renderPanel(atLimit({ mode: 'unavailable', instructor_first_name: null, ended_on: null, access_ends_on: null, route: null }))
-  expect(limitBox()?.textContent).toContain("Instructor help isn't available for this course right now.")
+  const status = host.querySelector('[data-study-helper-support-status="unavailable"]')
+  expect(status?.textContent).toContain("Instructor help isn't available for this course right now.")
+  expect(limitBox()?.textContent).not.toContain("Instructor help isn't available")
+  expect(host.textContent?.match(/Instructor help isn't available/g)).toHaveLength(1)
 })
 
 it('uses the lowered limit of a test cohort in the message', async () => {
@@ -172,7 +177,8 @@ it('shows the stop a turn ran into instead of a failure notice', async () => {
   await send('Hint?')
   expect(host.querySelector('[role="alert"]')).toBeNull()
   expect(limitBox()?.textContent).toContain('The hint helper is taking a break until Jan 1, 2027.')
-  expect(limitBox()?.textContent).toContain('Instructor support for this course ended on Dec 1, 2026.')
+  expect(limitBox()?.textContent).not.toContain('Instructor support for this course ended on')
+  expect(host.querySelector('[data-study-helper-support-status="ended"]')?.textContent).toContain('Instructor support for this course ended on Dec 1, 2026.')
 })
 
 it('says the helper is busy and counts nothing when the slot is taken', async () => {

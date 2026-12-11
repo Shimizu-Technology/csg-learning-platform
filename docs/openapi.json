@@ -8431,6 +8431,16 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "thread",
+            "in": "query",
+            "required": false,
+            "description": "Optional conversation id to open instead of the latest conversation on this exercise, honoured only when it belongs to the learner and this exercise and has not expired.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         ],
         "responses": {

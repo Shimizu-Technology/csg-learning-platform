@@ -19,9 +19,6 @@ class AllowStudyHelperThreadMessageSource < ActiveRecord::Migration[8.1]
   def up
     set_timeouts
 
-    remove_check_constraint :messages, name: CONSTRAINT if check_constraint_exists?(:messages, name: CONSTRAINT)
-    add_check_constraint :messages, WITH_STUDY_HELPER_THREAD, name: CONSTRAINT, validate: false
-
     add_column :study_helper_flags, :dm_message_id, :bigint
     add_index :study_helper_flags, %i[thread_id dm_message_id], unique: true,
       where: "kind = 'ask_leon' AND dm_message_id IS NOT NULL",
@@ -30,18 +27,23 @@ class AllowStudyHelperThreadMessageSource < ActiveRecord::Migration[8.1]
       name: "idx_study_helper_flags_dm_message"
     add_foreign_key :study_helper_flags, :messages, column: :dm_message_id, on_delete: :nullify,
       name: "fk_study_helper_flags_dm_message", validate: false
+
+    remove_check_constraint :messages, name: CONSTRAINT if check_constraint_exists?(:messages, name: CONSTRAINT)
+    add_check_constraint :messages, WITH_STUDY_HELPER_THREAD, name: CONSTRAINT, validate: false
   end
 
   def down
     set_timeouts
+
+    # Clear study helper thread links before taking exclusive locks on messages.
+    # The messages stay; they just lose the study helper thread they were about.
+    execute "UPDATE messages SET source_type = NULL, source_id = NULL WHERE source_type = 'StudyHelperThread'"
 
     remove_foreign_key :study_helper_flags, name: "fk_study_helper_flags_dm_message"
     remove_index :study_helper_flags, name: "idx_study_helper_flags_dm_message"
     remove_index :study_helper_flags, name: "idx_study_helper_flags_ask_leon_dm_message"
     remove_column :study_helper_flags, :dm_message_id
 
-    # The messages stay; they just lose the study helper thread they were about.
-    execute "UPDATE messages SET source_type = NULL, source_id = NULL WHERE source_type = 'StudyHelperThread'"
     remove_check_constraint :messages, name: CONSTRAINT if check_constraint_exists?(:messages, name: CONSTRAINT)
     add_check_constraint :messages, WITHOUT_STUDY_HELPER_THREAD, name: CONSTRAINT, validate: false
   end

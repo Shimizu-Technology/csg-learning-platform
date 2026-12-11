@@ -67,3 +67,16 @@ it('renders Shared item unavailable with no link when access is denied or the co
   expect(host.querySelector('a')).toBeNull()
   expect(host.textContent).toBe('Shared item unavailable')
 })
+
+it('does not append return_to to non-hint staff source links', async () => {
+  await renderCard({
+    type: 'submission',
+    id: 19,
+    title: 'Loops',
+    lesson_id: 2,
+    cohort_id: 3,
+    learner_path: '/lessons/2?cohort_id=3#block-7',
+  }, true, 88, '/messages/dm/55?message_id=88')
+  const link = host.querySelector('a')!
+  expect(link.getAttribute('href')).toBe('/admin/submissions/19?cohort_id=3')
+})
