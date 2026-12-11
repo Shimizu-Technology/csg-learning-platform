@@ -1,3 +1,5 @@
+import { LESSON_BAR_SELECTOR } from './useHelperEngagement'
+
 /** Space kept between a revealed field and the edge of what's visible. */
 export const REVEAL_GAP_PX = 8
 /** Wait for the on-screen keyboard to finish opening before the first reveal. */
@@ -45,6 +47,38 @@ export function visibleArea(): Span {
     else if (rect.bottom >= bottom - 1 && rect.top < bottom) bottom = rect.top
   }
   return { top, bottom }
+}
+
+/**
+ * What a learner can read without the sticky lesson bar covering it. Unlike
+ * `visibleArea()` (which skips opacity-0 chrome while typing), this reserves
+ * space for `.lesson-action-bar` even while it is temporarily stepped aside,
+ * because the bar returns 300ms after the learner lets go of Send.
+ */
+export function visibleReadingArea(): Span {
+  const area = visibleArea()
+  const bar = document.querySelector<HTMLElement>(LESSON_BAR_SELECTOR)
+  if (!bar) return area
+  const style = getComputedStyle(bar)
+  if (style.display === 'none' || style.visibility === 'hidden') return area
+  if (style.position !== 'fixed' && style.position !== 'sticky') return area
+  const rect = bar.getBoundingClientRect()
+  if (rect.height > 0 && rect.top > area.top && rect.top < area.bottom) {
+    return { top: area.top, bottom: rect.top }
+  }
+  return area
+}
+
+/**
+ * Scrolls `element` into the readable area above any sticky lesson bar so a
+ * newly arrived helper reply isn't obscured when the bar returns. Never moves
+ * focus.
+ */
+export function revealElement(element: HTMLElement, behavior: ScrollBehavior) {
+  const rect = element.getBoundingClientRect()
+  if (!rect.height) return
+  const delta = revealDelta({ top: rect.top, bottom: rect.bottom }, visibleReadingArea())
+  if (delta) window.scrollBy({ top: delta, behavior })
 }
 
 /**

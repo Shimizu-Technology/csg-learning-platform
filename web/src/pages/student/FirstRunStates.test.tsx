@@ -4,11 +4,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { applySchoolBrand, resetSchoolBrand, type SessionSchoolBrand } from '../../lib/schoolBrand'
-const state = vi.hoisted(() => ({ v2: true, receipt: vi.fn(), profile: vi.fn(), auth: { isLoading: false, isSignedIn: true, user: { id: 1, role: 'student', is_staff: false } as { id: number; role: string; is_staff: boolean; community_policy?: { privacy_url: string; terms_url: string } } | null, schoolSlug: null as string | null, enrollments: [] } }))
+const state = vi.hoisted(() => ({ v2: true, receipt: vi.fn(), profile: vi.fn(), confirm: vi.fn(), auth: { isLoading: false, isSignedIn: true, user: { id: 1, role: 'student', is_staff: false } as { id: number; role: string; is_staff: boolean; community_policy?: { privacy_url: string; terms_url: string } } | null, schoolSlug: null as string | null, enrollments: [] } }))
 vi.mock('../../lib/studentExperience', () => ({ useStudentExperience: () => ({ ready: true, v2: state.v2 }) }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => state.auth }))
 vi.mock('../../contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }))
-vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => vi.fn() }))
+vi.mock('../../contexts/ConfirmContext', () => ({ useConfirm: () => state.confirm }))
 vi.mock('@clerk/clerk-react', () => ({ useClerk: () => ({ openUserProfile: vi.fn(), signOut: vi.fn() }) }))
 vi.mock('../../lib/api', () => ({ api: { getProfile: state.profile, getPushConfig: async () => ({ data: { notifications_enabled: true } }), getBlockedUsers: async () => ({ data: { blocked_users: [] } }), getActivityEvents: async () => ({ data: { activity_events: [], next_before_id: null } }), getCourseReceipt: state.receipt, getCohortHome: async () => ({ error: 'Offline' }), getDashboard: async () => ({ data: { dashboard: { enrolled: false } } }) } }))
 import { PrivacyPolicyPage } from '../Legal'
@@ -156,4 +156,17 @@ it.each([null, 'csg', 'demo'])('uses the expected Profile support, policy and de
   expect(href(demo ? 'demo@example.test' : 'codeschoolofguam@gmail.com'))
     .toBe(demo ? 'mailto:demo@example.test?subject=Demo%20School%20support' : 'mailto:codeschoolofguam@gmail.com?subject=CSG%20Learn%20support')
   expect(container.textContent).toContain(demo ? 'Ask Hafa Class support (Shimizu Technology) to delete' : 'Ask the Code School team to delete')
+})
+
+it.each([null, 'csg', 'demo'])('explains in the deletion confirmation that school email and calendar links pause during review for school %s', async (slug) => {
+  state.auth.schoolSlug = slug
+  if (slug === 'demo') applySchoolBrand({ source: 'school', name: 'Demo School', product_name: 'Demo School', short_name: 'Demo', abbreviation: 'DS', support_email: 'demo@example.test' } as SessionSchoolBrand)
+  state.confirm.mockResolvedValue(false)
+  await render(<Profile />)
+  const request = [...container.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Request account deletion'))!
+  await act(async () => request.click())
+  expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({
+    title: 'Request account deletion?',
+    note: 'While we review your request, school cohort emails to you stop and your private calendar links are turned off.',
+  }))
 })

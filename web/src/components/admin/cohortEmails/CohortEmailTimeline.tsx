@@ -33,6 +33,10 @@ function dateLabel(date: string | null | undefined) {
   return date ? dateFormat.format(new Date(`${date}T00:00:00Z`)) : '—'
 }
 
+function plural(value: number, one: string, many = `${one}s`) {
+  return `${value} ${value === 1 ? one : many}`
+}
+
 function capitalized(text = '') {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
@@ -106,13 +110,21 @@ function signerLabel(signer: Entry['signer']) {
   return [...new Set([signer.name, signer.title, signer.label].filter(Boolean))].join(' · ')
 }
 
+// Skipped recipients were addressed but not sent, as the email history shows.
+function recipientsLabel(send: ManualSend) {
+  const skipped = send.skipped_recipients ?? 0
+  const addressed = send.recipients - skipped
+  if (!skipped) return `${plural(send.recipients, 'recipient')} addressed`
+  const skippedLabel = `${plural(skipped, 'recipient')} skipped (reason in Cohort email history)`
+  return addressed ? `${plural(addressed, 'recipient')} addressed · ${skippedLabel}` : skippedLabel
+}
+
 function manualSendLabel(send: ManualSend) {
   const when = approvalFormat.format(new Date(send.confirmed_at))
-  const recipients = `${send.recipients} ${send.recipients === 1 ? 'recipient' : 'recipients'}`
   switch (send.state) {
     case 'planned':
-    case 'active': return `Queued ${when}${send.recipients ? ` · ${recipients} addressed` : ' · Addressed at the next email run'}`
-    case 'completed': return `Confirmed ${when} · ${recipients}`
+    case 'active': return `Queued ${when}${send.recipients ? ` · ${recipientsLabel(send)}` : ' · Addressed at the next email run'}`
+    case 'completed': return `Confirmed ${when} · ${recipientsLabel(send)}`
     case 'review_required': return `Confirmed ${when} · Needs review`
     case 'expired': return `Confirmed ${when} · Expired`
     case 'cancelled': return `Confirmed ${when} · Stopped`
@@ -160,6 +172,7 @@ function TemplateVersion({ version, phases, current }: { version: Template; phas
         humanize(audience.progress_filter, COHORT_EMAIL_PROGRESS_FILTER_LABELS),
         audience.threshold_percent && `${audience.threshold_percent}% threshold`,
       ].filter(Boolean).join(' · ')}</p>}
+      {version.signer_role && <p className="break-words text-sm">Sender role · {version.signer_role.label ?? version.signer_role.key}</p>}
       {version.category && <p className="text-sm">{version.category === 'optional' ? 'Optional' : 'Required logistics'}</p>}
       <p className="text-sm">{version.recipient_local ? 'Recipient’s local time for learners' : 'School time'}</p>
       {Boolean(version.variant_keys?.length) && <p className="break-words text-sm">Variants · {version.variant_keys?.join(', ')}</p>}
@@ -177,6 +190,8 @@ function ManualSendControls({ entry, sends, sendable, reviewing, disabled, onRev
   onConfirm: () => void
 }) {
   const audience = entry.audience
+  // An estimate of nobody leaves nothing to send, so there is nothing to confirm.
+  const nobody = audience ? audience.students + audience.pending_students + audience.staff === 0 : false
   return (
     <div className="space-y-3 text-sm">
       {entry.signer && <p className="break-words text-ink-secondary">Signed by {signerLabel(entry.signer)}</p>}
@@ -184,18 +199,29 @@ function ManualSendControls({ entry, sends, sendable, reviewing, disabled, onRev
         <Send className="size-4" aria-hidden="true" /> Review and send
       </Button>}
       {sendable && reviewing && <div className="space-y-3 rounded-xl border border-line bg-surface-sunken p-3" role="group" aria-label={`Confirm ${entry.template?.name ?? 'manual email'}`}>
-        <p className="font-bold text-ink">Send {entry.template?.name ?? 'this email'} now?</p>
-        <ul className="list-disc space-y-1 pl-5 text-ink-secondary">
-          <li className="break-words">Signed by {signerLabel(entry.signer)}</li>
-          <li>{audience
-            ? `About ${audience.students} learners and ${audience.staff} staff, including learners already enrolled`
-            : 'Everyone eligible in this email’s audience, including learners already enrolled'}</li>
-          <li>Each person gets their own copy of the approved email at the next email run in the send window.</li>
-        </ul>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button disabled={disabled} onClick={onConfirm}>Confirm send</Button>
-          <Button variant="secondary" disabled={disabled} onClick={() => onReview(false)}>Cancel</Button>
-        </div>
+        {nobody ? <>
+          <p className="font-bold text-ink">No one is eligible for {entry.template?.name ?? 'this email'} right now</p>
+          <p className="text-ink-secondary">
+            This email’s audience has 0 learners and 0 staff today, so there is nothing to send. Check the audience and progress
+            settings, or try again after learners join or make progress.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button variant="secondary" disabled={disabled} onClick={() => onReview(false)}>Close</Button>
+          </div>
+        </> : <>
+          <p className="font-bold text-ink">Send {entry.template?.name ?? 'this email'} now?</p>
+          <ul className="list-disc space-y-1 pl-5 text-ink-secondary">
+            <li className="break-words">Signed by {signerLabel(entry.signer)}</li>
+            <li>{audience
+              ? `About ${plural(audience.students, 'learner')}${audience.pending_students ? `, ${plural(audience.pending_students, 'pending learner')}` : ''} and ${audience.staff} staff, including learners already enrolled`
+              : 'Everyone eligible in this email’s audience, including learners already enrolled'}</li>
+            <li>Each person gets their own copy of the approved email at the next email run in the send window.</li>
+          </ul>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button disabled={disabled} onClick={onConfirm}>Confirm send</Button>
+            <Button variant="secondary" disabled={disabled} onClick={() => onReview(false)}>Cancel</Button>
+          </div>
+        </>}
       </div>}
       {sends.length > 0 && <ul className="space-y-1 text-ink-secondary" aria-label="Confirmed sends">
         {sends.map((send) => <li key={send.id}>{manualSendLabel(send)}</li>)}
@@ -411,7 +437,7 @@ export function CohortEmailTimeline({ cohortId, canEdit, refreshKey = 0, onTempl
                   {entry.late_joiner_policy === 'catch_up' ? 'Catch up before the cutoff' : 'Skip if enrollment is at or after the scheduled send'}
                 </dd></div>}
                 <div><dt className="font-semibold text-ink">Estimated audience</dt><dd className="text-ink-secondary">{entry.audience
-                  ? `${entry.audience.students} learners · ${entry.audience.pending_students} pending · ${entry.audience.staff} staff`
+                  ? `${plural(entry.audience.students, 'learner')} · ${entry.audience.pending_students} pending · ${entry.audience.staff} staff`
                   : 'Unavailable'}</dd></div>
                 <div><dt className="font-semibold text-ink">Category</dt><dd className="break-words text-ink-secondary">
                   {entry.category === 'optional' ? 'Optional' : 'Required logistics'}

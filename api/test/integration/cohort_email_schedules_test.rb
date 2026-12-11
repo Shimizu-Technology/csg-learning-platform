@@ -172,6 +172,8 @@ class CohortEmailSchedulesTest < ActionDispatch::IntegrationTest
     review = read
     assert_equal 1, review.dig("entries", 0, "template", "version")
     assert_equal "Updated copy", review.dig("entries", 0, "newer_template", "body")
+    assert_equal({ "key" => "school", "label" => "School" }, review.dig("entries", 0, "newer_template", "signer_role"))
+    assert_equal({ "key" => "school", "label" => "School" }, review.dig("entries", 0, "template", "signer_role"))
     assert review.dig("last_approval", "active")
     assert_empty review["changes"]
 

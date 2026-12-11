@@ -1,6 +1,7 @@
 require "test_helper"
 require Rails.root.join("db/migrate/20261117040500_create_help_request_replies").to_s
 require Rails.root.join("db/migrate/20261117050000_add_client_request_id_to_help_request_replies").to_s
+require Rails.root.join("db/migrate/20261209020000_create_study_helper_help_request_links").to_s
 
 # PR #282 fix round 1: requests answered before replies existed get their one
 # response as a reply, exactly once, however often the migration runs.
@@ -40,12 +41,16 @@ class CreateHelpRequestRepliesTest < ActiveSupport::TestCase
     assert_equal 1, HelpRequestReply.where(help_request: already).count, "a request that already has replies is left alone"
 
     # Down and up again rebuilds the table and copies the responses once more.
+    # Ask Leon's links reference replies, so they come off first and go back last.
+    links = CreateStudyHelperHelpRequestLinks.new
+    links.migrate(:down)
     dedupe.migrate(:down)
     create.migrate(:down)
     refute connection.table_exists?(:help_request_replies)
     create.migrate(:up)
     create.migrate(:up)
     dedupe.migrate(:up)
+    links.migrate(:up)
     connection.schema_cache.clear!
     HelpRequestReply.reset_column_information
     assert_equal 1, HelpRequestReply.where(help_request: answered).count
@@ -53,6 +58,7 @@ class CreateHelpRequestRepliesTest < ActiveSupport::TestCase
     assert connection.index_exists?(:help_request_replies, [ :help_request_id, :author_id, :client_request_id ], unique: true)
   ensure
     HelpRequestReply.reset_column_information
+    StudyHelperFlag.reset_column_information
     # Changing tables leaves prepared statements that point at the old ones (#283).
     ActiveRecord::Base.with_connection(&:clear_cache!)
   end

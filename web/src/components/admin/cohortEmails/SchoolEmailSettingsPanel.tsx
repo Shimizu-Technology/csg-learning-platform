@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { Mail } from 'lucide-react'
 import { useAuthContext } from '../../../contexts/AuthContext'
+import { useConfirm } from '../../../contexts/ConfirmContext'
 import { useToast } from '../../../contexts/ToastContext'
 import { api } from '../../../lib/api'
 import type { components } from '../../../types/api.generated'
@@ -21,6 +22,7 @@ function SchoolEmailSettingsForm({ children }: { children?: ReactNode }) {
   const headingId = useId()
   const inputId = useId()
   const toast = useToast()
+  const confirm = useConfirm()
   const [settings, setSettings] = useState<Settings | null>(null)
   const [address, setAddress] = useState('')
   const [loadingError, setLoadingError] = useState('')
@@ -55,6 +57,22 @@ function SchoolEmailSettingsForm({ children }: { children?: ReactNode }) {
     } finally {
       setSaving(false)
     }
+  }
+
+  // Turning off stops scheduled and queued sends and hides this panel from school admins,
+  // so say what happens before doing it.
+  async function turnOff(canEnable: boolean) {
+    const confirmed = await confirm({
+      title: 'Turn off cohort email?',
+      description: 'Cohort emails stop right away for every cohort in this school, including emails that are scheduled or queued. '
+        + 'A message already being handed to the email service may still go out. Emails already sent stay in each cohort’s history.',
+      note: (canEnable
+        ? 'School admins won’t see this panel or the email template library until you turn cohort email back on.'
+        : 'This panel and the email template library will be hidden for school admins. Only the platform owner can turn cohort email back on.')
+        + ' When it’s back on, each cohort’s email schedule needs to be approved again before anything sends.',
+      confirmLabel: 'Turn off cohort email', cancelLabel: 'Keep it on', tone: 'danger',
+    })
+    if (confirmed) await save({ enabled: false }, 'Cohort email turned off.')
   }
 
   function confirmAddress(event: FormEvent<HTMLFormElement>) {
@@ -109,7 +127,7 @@ function SchoolEmailSettingsForm({ children }: { children?: ReactNode }) {
           {saveError && <p role="alert" className="text-sm text-danger-ink">{saveError}</p>}
           {settings.enabled ? (
             <Button variant="danger" className="w-full sm:w-auto" disabled={saving}
-              onClick={() => void save({ enabled: false }, 'Cohort email turned off.')}>
+              onClick={() => void turnOff(settings.can_enable)}>
               Turn off cohort email
             </Button>
           ) : (

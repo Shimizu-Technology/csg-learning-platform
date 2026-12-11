@@ -20,9 +20,9 @@ function ruleBody(selector: RegExp) {
   return css.slice(open + 1, close)
 }
 
-it('styles single-select app controls to maintain their touch height on mobile WebKit', () => {
+it('styles single-select app controls to maintain their touch height on phones and touch screens in WebKit', () => {
   expect(ruleBody(/^ {2}select\.app-control:not\(\[multiple\]\):not\(\[size\]\)\s*\{/m))
-    .toMatch(/@apply[^;]*\bmax-sm:appearance-none\b[^;]*\bmax-sm:min-h-11\b/)
+    .toMatch(/@media \(width < 40rem\), \(pointer: coarse\)\s*\{\s*@apply[^;]*\bappearance-none\b[^;]*\bmin-h-11\b/)
 })
 
 const themeInline = declarations(ruleBody(/@theme inline\s*\{/))

@@ -78,6 +78,7 @@ import { CohortHomeRoute, LearnRoute, ModuleRoute, MyWorkRoute, TodayRoute } fro
 import { CourseCatalog } from './pages/CourseCatalog'
 const TakeAttendance = lazy(() => import('./pages/admin/TakeAttendance').then((module) => ({ default: module.TakeAttendance })))
 const StaffHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.StaffHintConversation })))
+const HelpRequestHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.HelpRequestHintConversation })))
 const AlertHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.AlertHintConversation })))
 const ReviewHintConversation = lazy(() => import('./pages/admin/hintHelper/HintConversationPage').then((module) => ({ default: module.ReviewHintConversation })))
 const WeeklyReview = lazy(() => import('./pages/admin/hintHelper/WeeklyReview').then((module) => ({ default: module.WeeklyReview })))
@@ -220,6 +221,7 @@ function AppRoutes() {
               <Route path="/admin/support" element={<SuspendedRoute><SupportQueue /></SuspendedRoute>} />
               <Route path="/admin/help-requests/:id" element={<SuspendedRoute><HelpRequestDetail /></SuspendedRoute>} />
               <Route path="/admin/hint-helper/conversations/:id" element={<SuspendedRoute><StaffHintConversation /></SuspendedRoute>} />
+              <Route path="/admin/hint-helper/help-request-links/:id" element={<SuspendedRoute><HelpRequestHintConversation /></SuspendedRoute>} />
               <Route path="/admin/interventions/:id" element={<SuspendedRoute><InterventionDetail /></SuspendedRoute>} />
               <Route path="/admin/cohorts/:cohortId/modules/:moduleId/grading" element={<SuspendedRoute><CohortModuleGrading /></SuspendedRoute>} />
               <Route path="/admin/content" element={<SuspendedRoute><ContentManagement /></SuspendedRoute>} />

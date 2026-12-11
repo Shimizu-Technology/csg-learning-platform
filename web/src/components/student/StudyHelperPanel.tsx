@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertCircle, ChevronDown, CirclePause, Clock, Code2, History, Info, LifeBuoy, Loader2, MessageSquarePlus, RotateCw, Send, X } from 'lucide-react'
 import { api, type ApiResponse } from '../../lib/api'
@@ -8,11 +8,12 @@ import type { HintCard } from '../../lib/hintCard'
 import type { HintArrival } from '../../lib/hintHandoff'
 import { createClientMessageId, messageCharacterCount } from '../../lib/messageComposerState'
 import { prefersReducedMotion } from '../../lib/motion'
-import { keepFieldAboveKeyboard } from '../../lib/revealAboveKeyboard'
+import { keepFieldAboveKeyboard, revealElement } from '../../lib/revealAboveKeyboard'
 import { PHONE_LAYOUT_QUERY } from '../../lib/useHelperEngagement'
 import { CodeBlock } from '../shared/CodeBlock'
 import { Button } from '../ui/Button'
 import { HintCodeCard } from './HintCodeCard'
+import { StudyHelperAskLeon } from './StudyHelperAskLeon'
 import type { components } from '../../types/api.generated'
 
 type Panel = components['schemas']['StudyHelperPanelResponse']
@@ -112,18 +113,37 @@ const ASK_FOR_HELP: Record<HelpPlacement, string> = {
   below: 'Ask for help below',
 }
 
-function failedNotice(helpAt: HelpPlacement) {
-  return `The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or use ${ASK_FOR_HELP[helpAt]} to reach your instructor.`
+// askName: who Ask Leon reaches when it's in the panel (the instructor's
+// first name, or "your instructor"); the notice then points to it.
+function failedNotice(helpAt: HelpPlacement, askName?: string | null) {
+  const next = askName ? `tap Ask ${askName} below` : `use ${ASK_FOR_HELP[helpAt]} to reach your instructor`
+  return `The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or ${next}.`
 }
 
-function turnNotice(status: TurnStatus, helpAt: HelpPlacement) {
+function turnNotice(status: TurnStatus, helpAt: HelpPlacement, askName?: string | null) {
   const notices: Partial<Record<TurnStatus, string>> = {
     busy: 'The helper is busy with another student. Try again in a few seconds.',
     too_long: "That's too long for the helper. Shorten your message or the code you attached.",
     another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
     burst_limited: 'The hint helper is getting a lot of messages right now. Wait a minute, then send again.',
   }
-  return notices[status] || failedNotice(helpAt)
+  return notices[status] || failedNotice(helpAt, askName)
+}
+
+// What Ask Leon needs to stay on the page once the helper closes: given only
+// while the course's support goes to the Support queue and the server named
+// the exercise for this learner.
+export type UnavailableAsk = { exerciseLabel: string; openRequestId: number | null; instructorName: string | null; threadId: number | null }
+
+export function askLeonContext(panel: Pick<Panel, 'ask_leon'> | null, limits: Limits | null, thread: Thread | null): UnavailableAsk | null {
+  const support = limits?.support
+  if (!panel?.ask_leon || support?.mode !== 'available' || support.route !== 'help_request') return null
+  return {
+    exerciseLabel: panel.ask_leon.exercise_label,
+    openRequestId: panel.ask_leon.open_help_request_id,
+    instructorName: support.instructor_first_name,
+    threadId: thread && thread.messages.length > 0 ? thread.id : null,
+  }
 }
 
 // When today's messages come back: the server's reset, the next midnight in
@@ -270,9 +290,9 @@ export function redactionNote(kinds: Message['redacted']) {
 
 // The fixed text a worrying message gets in place of a hint: server text with
 // a crisis line, set apart from hints so it reads as a person's message.
-function WorryingNotice({ body, expired = false }: { body: string | null; expired?: boolean }) {
+function WorryingNotice({ body, expired = false, itemRef }: { body: string | null; expired?: boolean; itemRef?: Ref<HTMLLIElement> }) {
   return (
-    <li className="flex flex-col items-start">
+    <li ref={itemRef} className="flex flex-col items-start">
       <div data-study-helper-worrying className="flex min-w-0 max-w-[90%] items-start gap-2 rounded-2xl border border-action-primary/30 bg-action-primary/5 px-3 py-2 text-sm leading-6 text-ink">
         <LifeBuoy aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-action-primary" />
         <div className="min-w-0">
@@ -286,12 +306,12 @@ function WorryingNotice({ body, expired = false }: { body: string | null; expire
   )
 }
 
-function MessageBubble({ message }: { message: Message }) {
-  if (message.kind === 'worrying_fixed') return <WorryingNotice body={message.body} expired={message.expired} />
+function MessageBubble({ message, itemRef }: { message: Message; itemRef?: Ref<HTMLLIElement> }) {
+  if (message.kind === 'worrying_fixed') return <WorryingNotice body={message.body} expired={message.expired} itemRef={itemRef} />
   const mine = message.role === 'student'
   const note = mine && !message.expired && message.body != null ? redactionNote(message.redacted ?? []) : null
   return (
-    <li className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+    <li ref={itemRef} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
       <div className={`min-w-0 max-w-[90%] rounded-2xl px-3 py-2 text-sm leading-6 ${mine ? 'bg-action-primary/10 text-ink' : 'border border-line bg-surface text-ink-secondary'}`}>
         <span className="sr-only">{mine ? 'You:' : 'Hint helper:'}</span>
         {message.expired || message.body == null
@@ -314,7 +334,7 @@ function MessageBubble({ message }: { message: Message }) {
 // arrival is how the learner got here from Get a hint in Hafa Code: the code
 // card, or a note saying why the code isn't there, sits under the heading
 // whatever state the panel is in. onAttachmentRemoved drops the card's code.
-export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrival, onAttachmentRemoved }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: () => void; arrival?: HintArrival; onAttachmentRemoved?: () => void }) {
+export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arrival, onAttachmentRemoved }: { blockId: number; cohortId: number; helpAt: HelpPlacement; onUnavailable: (ask: UnavailableAsk | null) => void; arrival?: HintArrival; onAttachmentRemoved?: () => void }) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [thread, setThread] = useState<Thread | null>(null)
@@ -350,8 +370,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const [accepting, setAccepting] = useState(false)
   const [acceptFailed, setAcceptFailed] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  // The helper couldn't answer the last send (a failure or busy, not
+  // something the learner can fix in the message): Ask Leon is prominent.
+  const [helperFailed, setHelperFailed] = useState(false)
   // The fixed text of a worrying turn whose conversation couldn't be kept.
   const [worryingText, setWorryingText] = useState<string | null>(null)
+  // Incremented when a turn yields a new reply so the effect reveals it clear
+  // of the sticky lesson bar without scrolling on initial panel load.
+  const [revealReply, setRevealReply] = useState(0)
+  const latestReplyRef = useRef<HTMLLIElement | null>(null)
   // The fixed text of a new worrying answer, for screen readers, whether it
   // came in the conversation or on its own. Earlier conversations are never
   // announced again.
@@ -409,6 +436,22 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     }
   }, [sending])
   useEffect(() => { threadRef.current = thread }, [thread])
+  // The panel and limits as last shown, for Ask Leon once the helper closes,
+  // and who Ask Leon reaches, for the failure notice.
+  const panelRef = useRef<Panel | null>(null)
+  const limitsRef = useRef<Limits | null>(null)
+  const askName = useRef<string | null>(null)
+  useEffect(() => {
+    panelRef.current = panel
+    limitsRef.current = limits
+    const ask = askLeonContext(panel, limits, null)
+    askName.current = ask ? ask.instructorName || 'your instructor' : null
+  }, [panel, limits])
+  const close = useCallback(() => onUnavailable(askLeonContext(panelRef.current, limitsRef.current, threadRef.current)), [onUnavailable])
+  useEffect(() => {
+    if (!revealReply || !latestReplyRef.current) return
+    revealElement(latestReplyRef.current, prefersReducedMotion() ? 'auto' : 'smooth')
+  }, [revealReply])
 
   // Decoding runs in its own chunk, loaded only when code arrived. Any
   // failure, a load error included, becomes the paste note: nothing is
@@ -439,9 +482,9 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     setLoadError(false)
     const result = await api.getStudyHelperPanel(cohortId, blockId)
     if (seq !== readSeq.current) return
-    if (result.status === 403) return onUnavailable()
+    if (result.status === 403) return onUnavailable(null)
     if (!result.data) return setLoadError(true)
-    if (!result.data.available) return onUnavailable()
+    if (!result.data.available) return onUnavailable(askLeonContext(result.data, result.data.limits, result.data.thread))
     setPanel(result.data)
     setLimits(result.data.limits)
     setThread(result.data.thread)
@@ -470,9 +513,15 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     if (pasteCaret) pasteRef.current?.setSelectionRange(pasteCaret.at, pasteCaret.at)
   }, [pasteCaret])
 
+  const fail = useCallback((text: string) => {
+    setNotice(text)
+    setHelperFailed(true)
+  }, [])
+
   const showTurn = useCallback((data: TurnResponse) => {
     const status = data.turn.status
     readSeq.current += 1
+    setHelperFailed(false)
     if (data.limits) setLimits(data.limits)
     setWorryingText(status === 'worrying' && !data.thread ? data.fixed_text : null)
     if (status === 'worrying') {
@@ -494,39 +543,45 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         return [summarize(current), ...rest.filter((item) => item.id !== current.id)]
       })
       setThread(next)
+      if (next.messages.length > 0) setRevealReply((count) => count + 1)
       setDraft('')
       setCutOff((current) => ({ ...current, message: false }))
     } else if (status === 'worrying') {
       // No conversation could be kept: the fixed text shows on its own.
+      if (data.fixed_text) setRevealReply((count) => count + 1)
       setNotice(null)
       setDraft('')
     } else if (status === 'unavailable') {
-      onUnavailable()
+      close()
     } else if (status === 'screen_blocked') {
       const where = sentCode.current ? 'your message or code includes' : 'it includes'
       setNotice(`Your message wasn't sent. It looks like ${where} ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
-    } else {
+    } else if (status === 'too_long') {
       setNotice(turnNotice(status, helpAt))
+    } else {
+      fail(turnNotice(status, helpAt, askName.current))
     }
-  }, [helpAt, onUnavailable])
+  }, [close, fail, helpAt])
 
   // What a send's answer settles. 'follow' when the turn may still be
   // running or its answer was lost (no response, a timeout, a server error).
   const settleSend = useCallback((result: ApiResponse<TurnResponse>): 'done' | 'follow' => {
     if (result.status === 403) {
-      onUnavailable()
+      close()
     } else if (result.errorCode === 'disclosure_required') {
       void load()
     } else if (result.data) {
       if (ACTIVE_STATUSES.includes(result.data.turn.status)) return 'follow'
       showTurn(result.data)
+    } else if (result.status === 422) {
+      setNotice(result.error)
     } else if (result.status && result.status < 500) {
-      setNotice(result.status === 422 ? result.error : failedNotice(helpAt))
+      fail(failedNotice(helpAt, askName.current))
     } else {
       return 'follow'
     }
     return 'done'
-  }, [helpAt, load, onUnavailable, showTurn])
+  }, [close, fail, helpAt, load, showTurn])
 
   // Keeps the turn's server deadline, here and for a reload, once an answer
   // says the turn is still running.
@@ -549,8 +604,8 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     while (mounted.current) {
       const result = await withinRecovery(pending, (signal) => api.getStudyHelperTurn(pending.id, signal))
       if (!mounted.current) return
-      if (!result) return setNotice(failedNotice(helpAt))
-      if (result.status === 403) return onUnavailable()
+      if (!result) return fail(failedNotice(helpAt, askName.current))
+      if (result.status === 403) return close()
       if (result.data && !ACTIVE_STATUSES.includes(result.data.turn.status)) return showTurn(result.data)
       pending = track(pending, result.data)
       if (result.status === 404 && again) {
@@ -558,14 +613,14 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         again = undefined
         const sent = await withinRecovery(pending, (signal) => api.sendStudyHelperMessage(request, signal))
         if (!mounted.current) return
-        if (!sent) return setNotice(failedNotice(helpAt))
+        if (!sent) return fail(failedNotice(helpAt, askName.current))
         if (settleSend(sent) === 'done') return
         pending = track(pending, sent.data)
         continue
       }
       await wait(Math.min(TURN_POLL_MS, recoveryEnds(pending) - Date.now()))
     }
-  }, [helpAt, onUnavailable, settleSend, showTurn, track])
+  }, [close, fail, helpAt, settleSend, showTurn, track])
 
   const endTurn = useCallback(() => {
     if (!mounted.current) return
@@ -611,6 +666,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     turnBusy.current = true
     setSending(true)
     setNotice(null)
+    setHelperFailed(false)
     setWorryingText(null)
     setAnnouncement('')
     const pending = { id: createClientMessageId(), at: Date.now() }
@@ -745,6 +801,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const left = limits && messagesLeft(limits)
   const hasConversation = Boolean(thread && thread.messages.length > 0)
   const earlierListId = `hint-helper-earlier-${blockId}`
+  // Ask Leon, while the course's support goes to the Support queue: always
+  // here, and prominent at the hand-off step, at a limit or when the helper
+  // couldn't answer.
+  const support = limits?.support
+  const askLeon = Boolean(panel.ask_leon) && support?.mode === 'available' && support.route === 'help_request'
+  const askProminent = Boolean(thread?.at_handoff || (limits && limits.state !== 'open') || helperFailed)
   return (
     <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
       {(earlier.length > 0 || hasConversation) && (
@@ -798,12 +860,18 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       )}
       {thread && thread.messages.length > 0 && (
         <ol className="mb-3 space-y-2" aria-label="Your conversation with the hint helper">
-          {thread.messages.map((message) => <MessageBubble key={message.id} message={message} />)}
+          {thread.messages.map((message, index) => (
+            <MessageBubble
+              key={message.id}
+              message={message}
+              itemRef={!worryingText && index === thread.messages.length - 1 ? latestReplyRef : undefined}
+            />
+          ))}
         </ol>
       )}
       {worryingText && (
         <ol className="mb-3" aria-label="The hint helper's reply">
-          <WorryingNotice body={worryingText} />
+          <WorryingNotice body={worryingText} itemRef={latestReplyRef} />
         </ol>
       )}
       <p data-study-helper-announcement role="status" aria-live="polite" className="sr-only">{announcement}</p>
@@ -910,6 +978,20 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         </div>
         <p className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
       </form>
+      {askLeon && support && panel.ask_leon && (
+        <StudyHelperAskLeon
+          cohortId={cohortId}
+          blockId={blockId}
+          threadId={hasConversation && thread ? thread.id : null}
+          exerciseLabel={panel.ask_leon.exercise_label}
+          openRequestId={panel.ask_leon.open_help_request_id}
+          instructorName={support.instructor_first_name}
+          prominent={askProminent}
+          onSent={(data) => setPanel((current) => current && current.ask_leon && { ...current, ask_leon: { ...current.ask_leon, open_help_request_id: data.help_request.id } })}
+          onFieldFocus={keepInView}
+          onFieldBlur={endKeepInView}
+        />
+      )}
     </PanelFrame>
   )
 }

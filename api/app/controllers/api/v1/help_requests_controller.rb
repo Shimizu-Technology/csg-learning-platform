@@ -86,7 +86,8 @@ module Api
       def show
         no_store_scoped_staff_response!
         render json: {
-          help_request: HelpRequestSerializer.as_json(@help_request, include_student: current_school_staff?, include_follow_up: current_school_staff?)
+          help_request: HelpRequestSerializer.as_json(@help_request, include_student: current_school_staff?, include_follow_up: current_school_staff?,
+            viewer: current_user, context: current_school_context)
         }
       end
 
@@ -136,7 +137,10 @@ module Api
           return
         end
 
-        render json: { help_request: HelpRequestSerializer.as_json(reloaded(@help_request), include_student: true, include_follow_up: true), status_changed: changed }
+        render json: {
+          help_request: HelpRequestSerializer.as_json(reloaded(@help_request), include_student: true, include_follow_up: true, viewer: current_user, context: current_school_context),
+          status_changed: changed
+        }
       end
 
       def update_as_student

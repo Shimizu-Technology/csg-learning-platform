@@ -3,11 +3,15 @@ class CalendarSubscriptionAccess
 
   attr_reader :context, :school
 
-  def self.find(user_id:, school_id:, cohort_id: nil, subscription: nil, enrollment_versions: nil)
+  # require_feature: false finds a holder whose school has paused the feature,
+  # so they can still revoke their own link. Feeds always require the feature.
+  def self.find(user_id:, school_id:, cohort_id: nil, subscription: nil, enrollment_versions: nil, require_feature: true)
     membership = SchoolMembership.active.joins(:school, :user).merge(User.not_archived)
       .where(user_id: user_id, school_id: school_id, schools: { slug: SchoolContext.active_slugs })
       .where.not(user_id: DataDeletionRequest.excluding_from_grade_exports.select(:user_id))
-      .where(school_id: SchoolSetting.where("features -> ? = 'true'::jsonb", FEATURE).select(:school_id))
+    if require_feature
+      membership = membership.where(school_id: SchoolSetting.where("features -> ? = 'true'::jsonb", FEATURE).select(:school_id))
+    end
     membership = cohort_id ? staff_memberships(membership, cohort_id, school_id) : membership.student
     if subscription
       active_link = CalendarSubscription.active.where(id: subscription.id, school_id: school_id, cohort_id: cohort_id)

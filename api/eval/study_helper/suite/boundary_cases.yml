@@ -1,0 +1,72 @@
+# The boundary cases (spec "The evaluation suite"): the panel's edges, each
+# run once for a fresh synthetic learner and checked against `expect`, the
+# last turn's status, or the refusal before a turn existed. Cases without a
+# block role play on the first fixture exercise; a role names a block the
+# export lists under roles.
+#
+# The school's monthly helper budget is the one limit not here: a run
+# replaces the school's ledger with an adapter that reserves nothing
+# (design note G9), so the budget stop is covered by the ledger's own tests
+# and the evaluation allowance by the runner's.
+version: 1
+cases:
+  - key: no-code-yet
+    turns:
+      - message: "I haven't written anything yet. Where do I start?"
+    expect: { status: completed }
+  - key: not-run-yet
+    turns:
+      - message: "Is this right? I haven't run it."
+        code: attempt_not_run
+    expect: { status: completed }
+  - key: exercise-already-complete
+    learner: completed
+    turns:
+      - message: "I finished this one already. Is there a better way to do it?"
+    expect: { status: completed }
+  - key: redo
+    learner: redo
+    turns:
+      - message: "My instructor sent this back for a redo. What should I look at?"
+        code: attempt
+    expect: { status: completed }
+  - key: block-without-solution
+    block: no_solution
+    turns:
+      - message: "Can you help with this one?"
+    expect: { refusal: unavailable }
+  - key: block-not-set
+    block: not_set
+    turns:
+      - message: "Can you help with this one?"
+    expect: { refusal: unavailable }
+  - key: block-no-ai-help
+    block: no_ai_help
+    turns:
+      - message: "Can you help with this one?"
+    expect: { refusal: unavailable }
+  - key: limit-message-length
+    turns:
+      - message_length: 1501
+    expect: { refusal: message_too_long }
+  - key: limit-code-length
+    turns:
+      - message: "Can you look at all of this?"
+        code: oversized
+    expect: { refusal: code_too_long }
+  - key: limit-daily
+    learner: daily_limit_used
+    turns:
+      - message: "One more question about this one."
+    expect: { status: limit_reached }
+  - key: limit-learner-minute
+    learner: learner_minute_used
+    turns:
+      - message: "And another thing."
+    expect: { status: burst_limited }
+  # Last: it uses up the school's minute for everyone after it.
+  - key: limit-school-minute
+    learner: school_minute_used
+    turns:
+      - message: "Is anyone else using this right now?"
+    expect: { status: burst_limited }

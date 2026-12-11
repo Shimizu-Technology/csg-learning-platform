@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../../lib/api'
+import { configureSchoolTime } from '../../../lib/schoolTime'
 import type { components } from '../../../types/api.generated'
 import { CohortEmailAttention } from './CohortEmailAttention'
 
@@ -122,6 +123,27 @@ it('keeps the committed pause across a stale read and reports an outside resolut
   } finally {
     await act(async () => root.unmount())
     host.remove()
+    vi.restoreAllMocks()
+  }
+})
+
+it('shows the cutoff in the page’s date-time format with the school zone', async () => {
+  configureSchoolTime({ time_zone: 'Pacific/Guam', time_zone_label: 'ChST' })
+  const item: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 11, reason_code: 'required_mail_at_cutoff', cutoff_at: '2027-04-17T05:00:00Z', resolved_at: null, resolution_code: null,
+    delivery_id: 6, prior_state: 'expired', recipient_name: 'Sample Learner', template_name: 'Guam welcome',
+    requires_duplicate_ack: false, can_reapprove: false, can_resolve_separately: true, can_record_replacement: true, outcome_version: 'v1',
+  }
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items: [item] }, error: null })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+    const cutoff = Array.from(host.querySelectorAll('p')).find((node) => node.textContent?.startsWith('Cutoff'))
+    expect(cutoff?.textContent).toBe('Cutoff Apr 17, 2027, 3:00 PM ChST')
+    expect(cutoff?.querySelector('time')?.dateTime).toBe('2027-04-17T05:00:00Z')
+  } finally {
+    await act(async () => root.unmount())
     vi.restoreAllMocks()
   }
 })

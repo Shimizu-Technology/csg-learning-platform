@@ -73,6 +73,7 @@ export const ROUTE_TITLES: Array<[path: string, name: string]> = [
   ['/admin/support', TERMS.support],
   ['/admin/help-requests/:id', 'Help request'],
   ['/admin/hint-helper/conversations/:id', 'Hint helper conversation'],
+  ['/admin/hint-helper/help-request-links/:id', 'Hint helper conversation'],
   ['/admin/interventions/:id', TERMS.followUpPlan],
   ['/admin/content', TERMS.content],
   ['/admin/curricula/:id', 'Curriculum'],

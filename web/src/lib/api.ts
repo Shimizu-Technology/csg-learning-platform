@@ -945,7 +945,7 @@ export const api = {
 
   getFeatureSettings: (cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { cache: 'no-store' }),
   getFeatureSwitchChanges: (cohortId?: number) => fetchApi<FeatureSwitchChangesResponse>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings/changes` : '/api/v1/feature_settings/changes', { cache: 'no-store' }),
-  saveFeatureSettings: (data: AttendanceSettings & { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
+  saveFeatureSettings: (data: AttendanceSettings & { features?: Record<string, boolean | null>; public_catalog_mode?: string; review_response_time?: string | null; paused_calendar_links?: 'restore' | 'revoke' }, cohortId?: number) => fetchApi<FeatureSettingsData>(cohortId ? `/api/v1/cohorts/${cohortId}/feature_settings` : '/api/v1/feature_settings', { method: 'PATCH', body: JSON.stringify(data) }),
   getLearningSkipDates: (cohortId?: number) =>
     fetchApi<LearningSkipDatesIndexResponse>(cohortId ? `/api/v1/learning_skip_dates?cohort_id=${cohortId}` : '/api/v1/learning_skip_dates', { cache: 'no-store' }),
   previewLearningSkipDates: (payload: { cohort_id?: number | null; add?: Array<{ skip_on: string; label?: string | null; cohort_id?: number | null }>; remove_ids?: number[] }) =>
@@ -1836,6 +1836,11 @@ export const api = {
     }, true, STUDY_HELPER_TURN_TIMEOUT_MS),
   getStudyHelperTurn: (clientRequestId: string, signal?: AbortSignal) =>
     fetchApi<components['schemas']['StudyHelperTurnResponse']>(`/api/v1/study_helper/turns/${encodeURIComponent(clientRequestId)}`, { cache: 'no-store', signal }),
+  askLeonFromStudyHelper: (data: components['schemas']['StudyHelperAskLeonRequest']) =>
+    fetchApi<components['schemas']['StudyHelperAskLeonResponse']>('/api/v1/study_helper/ask_leon', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   getStudyHelperThread: (threadId: number) =>
     fetchApi<components['schemas']['StudyHelperThreadResponse']>(`/api/v1/study_helper/threads/${threadId}`, { cache: 'no-store' }),
   getStudyHelperLadders: (cohortId: number, userId: number) =>
@@ -1884,6 +1889,10 @@ export const api = {
     fetchApi<components['schemas']['StudyHelperReviewConversationResponse']>(`/api/v1/study_helper/review/marks/${markId}/conversation`, { cache: 'no-store' }),
   getStudyHelperReviewTranscript: (markId: number) =>
     fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/review/marks/${markId}/transcript`, { cache: 'no-store' }),
+  getStudyHelperHelpRequestLink: (linkId: number) =>
+    fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/help_request_links/${linkId}`, { cache: 'no-store' }),
+  getStudyHelperHelpRequestLinkTranscript: (linkId: number) =>
+    fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/help_request_links/${linkId}/transcript`, { cache: 'no-store' }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

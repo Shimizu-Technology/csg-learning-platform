@@ -7,8 +7,11 @@ module StudyHelper
   # notifiable is one of those flags (Leon's worrying-message alerts, which
   # have no foreign key to cascade), then the learner's exercise counters,
   # alert windows and disclosure acknowledgements, and clears the user as the
-  # reviewer of any other review mark at the school. Nothing is written back,
-  # so no message text or note reaches a log. The order matches
+  # reviewer of any other review mark at the school. Deleting a thread also
+  # nulls the thread of any help request link Ask Leon made to it (the foreign
+  # key's ON DELETE SET NULL): the request is the Support queue's and stays,
+  # and staff see "Conversation expired" there. Nothing is written back, so
+  # no message text or note reaches a log. The order matches
   # TurnRecorder's (turn, thread, then counter), so a send in flight or a
   # staff ladder reset can't deadlock with it. Ai::OperatorPurger already holds the
   # school row FOR NO KEY UPDATE, which turn admission (FOR SHARE) waits on, so

@@ -1,13 +1,14 @@
 import { useAuthContext } from '../../contexts/AuthContext'
 import { useEffect, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router-dom'
-import { History, Settings2 } from 'lucide-react'
+import { CalendarDays, History, Settings2 } from 'lucide-react'
 import { api, type FeatureSettingsData } from '../../lib/api'
 import type { AttendanceSettings } from '../../types/attendance'
 import type { CohortSummary } from '../../types/api'
 import { humanize } from '../../lib/glossary'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Modal } from '../shared/Modal'
 import { ReviewResponseSettings } from './ReviewResponseSettings'
 
 // A cohort gets these only by turning them on itself (FeatureSwitches::COHORT_OPT_IN).
@@ -24,10 +25,14 @@ export const COHORT_OPT_IN_SWITCHES = new Set([
 ])
 
 // School-only switches cannot be overridden per cohort and require an activated school.
-export const SCHOOL_ONLY_SWITCHES = new Set(['class_templates', 'learning_skip_dates'])
+export const SCHOOL_ONLY_SWITCHES = new Set(['class_templates', 'learning_skip_dates', 'calendar_subscriptions'])
 
 // Keep in sync with the rollout gates in FeatureSwitches::OWNER_ENABLE_ONLY.
 const OWNER_ENABLE_ONLY_SWITCHES = new Set(['calendar_subscriptions', 'class_templates', 'learning_skip_dates'])
+// Switches the signed-in session reads from schoolFeatures; refresh it after they change.
+const SESSION_SWITCHES = ['class_templates', 'calendar_subscriptions'] as const
+
+type PausedCalendarLinksChoice = 'restore' | 'revoke'
 
 export interface FeatureSwitchInfo {
   label: string
@@ -52,7 +57,7 @@ export const FEATURE_SWITCH_GROUPS: Array<{
   {
     title: 'Learning experience and completion',
     description: 'Checkpoints, pacing plans, the student’s page layout, reminders, holidays, and certificates.',
-    keys: ['knowledge_checks', 'learning_plans', 'student_experience_v2', 'learner_nudges', 'learning_skip_dates', 'certificates', 'grade_progress_csv', 'class_templates'],
+    keys: ['knowledge_checks', 'learning_plans', 'student_experience_v2', 'learner_nudges', 'learning_skip_dates', 'certificates', 'grade_progress_csv', 'class_templates', 'calendar_subscriptions'],
   },
   {
     title: 'GitHub and automated checks',
@@ -165,6 +170,10 @@ export const FEATURE_SWITCH_META: Record<string, FeatureSwitchInfo> = {
     label: 'Holidays and skip dates',
     description: 'Lets school admins preview and apply school holidays and cohort skip dates to unreleased lesson schedules.',
   },
+  calendar_subscriptions: {
+    label: 'Private calendars',
+    description: 'Lets learners and staff subscribe to a private calendar link for their due dates and class sessions. Turning it off pauses existing links.',
+  },
 }
 
 export function featureSwitchLabel(key: string): string {
@@ -262,6 +271,8 @@ export function FeatureSettings({
   const [attendanceDraft, setAttendanceDraft] = useState<AttendanceSettings>({})
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  // Paused private calendar links waiting on the owner's restore-or-revoke choice.
+  const [pausedLinksPrompt, setPausedLinksPrompt] = useState<number | null>(null)
   const attendanceInherited = courseDelivery === undefined
     ? Boolean(data?.attendance_inherited)
     : Boolean(data?.defaults.attendance) && courseDelivery === 'program'
@@ -336,7 +347,15 @@ export function FeatureSettings({
     }
   }, [data, values, cohortId, attendanceInherited, onDraftChange, onEffectiveChange])
 
-  async function save() {
+  async function save(pausedLinksChoice?: PausedCalendarLinksChoice) {
+    const resumingCalendars = !cohortId && !ownerEnableRestricted &&
+      values.calendar_subscriptions === true && data?.features.calendar_subscriptions !== true
+    const pausedLinks = data?.paused_calendar_links ?? 0
+    if (!pausedLinksChoice && resumingCalendars && pausedLinks > 0) {
+      setPausedLinksPrompt(pausedLinks)
+      return
+    }
+    setPausedLinksPrompt(null)
     setSaving(true)
     setMessage('')
     try {
@@ -348,14 +367,29 @@ export function FeatureSettings({
         for (const key of OWNER_ENABLE_ONLY_SWITCHES) delete features[key]
       }
       const result = await api.saveFeatureSettings(
-        { features, ...attendanceDraft, ...(!cohortId ? { public_catalog_mode: mode } : {}) },
+        {
+          features,
+          ...attendanceDraft,
+          ...(!cohortId ? { public_catalog_mode: mode } : {}),
+          ...(pausedLinksChoice ? { paused_calendar_links: pausedLinksChoice } : {}),
+        },
         cohortId,
       )
       if (result.data) {
-        if (!cohortId && result.data.features.class_templates !== data?.features.class_templates) void syncSession()
+        if (!cohortId && SESSION_SWITCHES.some((key) => result.data!.features[key] !== data?.features[key])) void syncSession()
         setData(result.data)
         setAttendanceDraft({})
-        setMessage('Features saved. Changes appear when learners refresh.')
+        setMessage(
+          pausedLinksChoice === 'revoke'
+            ? 'Features saved. Paused calendar links were revoked; people can subscribe again.'
+            : 'Features saved. Changes appear when learners refresh.',
+        )
+      } else if (result.errorCode === 'paused_calendar_links_choice_required') {
+        // Links were paused after this page loaded: refresh the count and ask.
+        const fresh = await api.getFeatureSettings(cohortId)
+        if (fresh.data) setData(fresh.data)
+        setPausedLinksPrompt(fresh.data?.paused_calendar_links ?? null)
+        if (!fresh.data?.paused_calendar_links) setMessage(result.error || 'Could not save features. Try again.')
       } else {
         setMessage(result.error || 'Could not save features. Your choices are preserved; try again.')
       }
@@ -530,6 +564,40 @@ export function FeatureSettings({
           )}
         </>
       )}
+
+      <Modal
+        open={pausedLinksPrompt !== null}
+        onClose={() => setPausedLinksPrompt(null)}
+        title="Turn private calendars back on?"
+        subtitle={pausedLinksPrompt === 1
+          ? '1 private calendar link was paused.'
+          : `${pausedLinksPrompt ?? 0} private calendar links were paused.`}
+        icon={<span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-sunken text-ink-secondary"><CalendarDays className="h-5 w-5" aria-hidden="true" /></span>}
+        size="md"
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" onClick={() => setPausedLinksPrompt(null)}>Cancel</Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm leading-6 text-ink-secondary">
+            People who subscribed before calendars were turned off still have these links. Choose what happens to them when calendars come back on.
+          </p>
+          <div className="space-y-1.5">
+            <Button fullWidth disabled={saving} onClick={() => void save('restore')}>
+              Turn back on and restore them
+            </Button>
+            <p className="text-xs leading-5 text-ink-secondary">Existing links start updating again.</p>
+          </div>
+          <div className="space-y-1.5">
+            <Button fullWidth variant="danger" disabled={saving} onClick={() => void save('revoke')}>
+              Turn back on and revoke them all
+            </Button>
+            <p className="text-xs leading-5 text-ink-secondary">Every paused link stops working for good. People re-subscribe to get a new link.</p>
+          </div>
+        </div>
+      </Modal>
 
       {showReviewResponse && <ReviewResponseSettings key={cohortId || 'school'} cohortId={cohortId} />}
       {message && <p role="status" className="text-sm text-ink-secondary">{message}</p>}

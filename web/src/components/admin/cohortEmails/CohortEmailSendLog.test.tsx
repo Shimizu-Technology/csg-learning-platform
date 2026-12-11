@@ -10,7 +10,8 @@ import { CohortEmailSendLog } from './CohortEmailSendLog'
 
 const accepted: components['schemas']['CohortEmailHistoryDelivery'] = {
   scrubbed: false, state: 'accepted', recipient: { name: 'Jordan', email: 'jordan@example.test' },
-  template_key: 'welcome', occurrence_key: 'schedule:welcome', variant_key: 'returning',
+  template_key: 'welcome', occurrence_key: 'schedule:welcome', email_name: 'Welcome to class', source_kind: 'fixed_schedule',
+  variant_key: 'returning', variant_label: 'Already started',
   scheduled_at: '2027-03-15T14:00:00Z', attempted_at: '2027-03-15T14:01:00Z', settled_at: '2027-03-15T14:02:00Z',
   accepted_at: '2027-03-15T14:02:00Z', provider_feedback: null, reason_label: 'The email provider accepted the message for delivery.',
 }
@@ -51,8 +52,10 @@ it('renders planned and actual times, pages in both directions and keeps anonymo
   expect(region?.getAttribute('tabindex')).toBe('0')
   const rows = region?.querySelectorAll('tbody tr')
   expect(rows?.[0].textContent).toContain('jordan@example.test')
-  expect(rows?.[0].textContent).toContain('schedule:welcome')
-  expect(rows?.[0].textContent).toContain('Variant: returning')
+  expect(rows?.[0].textContent).toContain('Welcome to class')
+  expect(rows?.[0].textContent).toContain('Variant: Already started')
+  expect(rows?.[0].textContent).not.toContain('schedule:welcome')
+  expect(rows?.[0].textContent).not.toContain('returning')
   expect(rows?.[0].textContent).toContain('Accepted for delivery')
   expect(Array.from(rows?.[0].querySelectorAll('time') ?? [], (time) => time.dateTime))
     .toEqual([accepted.scheduled_at, accepted.attempted_at, accepted.accepted_at])
@@ -78,4 +81,24 @@ it('shows bounce and complaint alongside provider acceptance', async () => {
   const rows = Array.from(host.querySelectorAll('tbody tr'), (row) => row.textContent)
   expect(rows[0]).toContain('Accepted for deliveryBounced')
   expect(rows[1]).toContain('Accepted for deliveryComplaint reported')
+})
+
+it('names manual sends and variants without internal keys', async () => {
+  vi.spyOn(api, 'getCohortEmailHistory').mockResolvedValue({
+    data: { deliveries: [
+      { ...accepted, template_key: '029418de-bf74-4576-9d1a-1f0c6b7e2a11', occurrence_key: 'manual:4557ead4-0000-4000-8000-000000000000',
+        email_name: 'Progress check-in now', source_kind: 'manual', variant_key: 'great_start', variant_label: 'Already started' },
+      { ...accepted, template_key: 'blockers_follow_up', email_name: null, variant_key: '7b0c-unknown', variant_label: null },
+    ], next_cursor: null },
+    error: null,
+  })
+  await mount(true)
+  const rows = Array.from(host.querySelectorAll('tbody tr'), (row) => row.textContent ?? '')
+  expect(rows[0]).toContain('Sent by staff · Progress check-in now')
+  expect(rows[0]).toContain('Variant: Already started')
+  expect(rows[0]).not.toMatch(/029418de|manual:|great_start/)
+  expect(rows[1]).toContain('Blockers follow up')
+  expect(rows[1]).toContain('Variant: Message variant')
+  expect(rows[1]).not.toContain('7b0c-unknown')
+  expect(host.textContent).toContain('Email and variant')
 })

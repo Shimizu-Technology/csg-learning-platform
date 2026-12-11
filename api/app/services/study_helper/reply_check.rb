@@ -383,6 +383,9 @@ module StudyHelper
       shown
     end
 
+    # Each protected block's share of distinctive statements shown, per
+    # form, and how many of them that is (collected), which rule 3 needs
+    # to reach CUMULATIVE_MIN_LINES too.
     def check_cumulative(shown, reasons)
       excluded = statement_keys(@static_exempt)
       @protected.map do |block|
@@ -391,10 +394,13 @@ module StudyHelper
           raw: lines.select { |tokens| raw_distinctive?(tokens) }.map { |tokens| digest(:raw, raw_key(tokens)) }.to_set,
           structural: lines.select { |tokens| structural_distinctive?(tokens) }.map { |tokens| digest(:structural, structural_key(tokens)) }.to_set
         }
+        collected = {}
         share = distinctive.to_h do |form, digests|
+          collected[form] = 0
           next [ form, 0.0 ] if digests.empty?
 
           total = (@prior[form] | shown[form]) & digests
+          collected[form] = total.size
           new_lines = (shown[form] & digests) - @prior[form]
           value = total.size.fdiv(digests.size)
           if value > CUMULATIVE_SHARE && total.size >= CUMULATIVE_MIN_LINES && new_lines.any?
@@ -402,7 +408,7 @@ module StudyHelper
           end
           [ form, value.round(3) ]
         end
-        { block: block[:key], **share }
+        { block: block[:key], **share, collected: collected }
       end
     end
 

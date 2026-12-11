@@ -996,3 +996,54 @@ it('lays out the message box and paste field as blocks, so no baseline gap sits 
   expect(boxes).toHaveLength(2)
   for (const box of boxes) expect(box.classList.contains('block')).toBe(true)
 })
+
+it('scrolls newly arrived worrying and ordinary replies clear of a sticky lesson bar, without scrolling on initial load or moving focus', async () => {
+  const original = { matchMedia: window.matchMedia, viewport: window.visualViewport, scrollBy: window.scrollBy }
+  const scrollBy = vi.fn()
+  window.scrollBy = scrollBy as unknown as typeof window.scrollBy
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: { offsetTop: 0, height: 844 } })
+  window.matchMedia = vi.fn((query: string) => ({ matches: query === '(max-width: 1023.98px)' })) as unknown as typeof window.matchMedia
+  const bar = document.createElement('nav')
+  bar.className = 'lesson-action-bar hide-with-keyboard'
+  bar.style.position = 'sticky'
+  bar.style.opacity = '0'
+  vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(rect(706, 768))
+  document.body.append(bar)
+  const rectSpy = vi.spyOn(HTMLLIElement.prototype, 'getBoundingClientRect').mockReturnValue(rect(565, 727))
+  try {
+    // Initial load with an existing thread must not scroll.
+    await renderPanel({ disclosure: { ...disclosure, acknowledged: true }, thread: { id: 5, messages: [student, reply] } })
+    expect(scrollBy).not.toHaveBeenCalled()
+
+    // New worrying reply inside a thread: scrolls 29px down (727 - (706 - 8)) without moving focus.
+    const worrying = { id: 10, role: 'assistant' as const, kind: 'worrying_fixed', created_at: '2026-12-07T01:00:02Z', body: 'Crisis line notice.', expired: false, redacted: [] }
+    mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'w1', status: 'worrying' }, screen_found: [], thread: { id: 5, messages: [student, worrying] }, fixed_text: worrying.body }, error: null, status: 200 })
+    const focusBefore = document.activeElement
+    await type('I need help')
+    await submit()
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 727 - (706 - 8), behavior: 'smooth' })
+    expect(document.activeElement).toBe(focusBefore)
+
+    // Standalone worrying reply (when no conversation could be kept) also scrolls clear, respecting reduced motion.
+    scrollBy.mockClear()
+    window.matchMedia = vi.fn((query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' })) as unknown as typeof window.matchMedia
+    mocks.send.mockResolvedValueOnce({ data: { turn: { client_request_id: 'w2', status: 'worrying' }, screen_found: [], thread: null, fixed_text: 'Standalone crisis line notice.' }, error: null, status: 200 })
+    await type('Still struggling')
+    await submit()
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 727 - (706 - 8), behavior: 'auto' })
+
+    // Ordinary reply also scrolls clear of the sticky bar.
+    scrollBy.mockClear()
+    rectSpy.mockReturnValue(rect(627, 717))
+    mocks.send.mockResolvedValueOnce(completed('c1', [student, { ...reply, id: 11 }]))
+    await type('Why does my loop stop early?')
+    await submit()
+    expect(scrollBy).toHaveBeenLastCalledWith({ top: 717 - (706 - 8), behavior: 'auto' })
+  } finally {
+    rectSpy.mockRestore()
+    bar.remove()
+    window.matchMedia = original.matchMedia
+    window.scrollBy = original.scrollBy
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: original.viewport })
+  }
+})

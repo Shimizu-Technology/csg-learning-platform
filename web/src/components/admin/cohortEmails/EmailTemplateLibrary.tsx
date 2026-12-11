@@ -41,13 +41,15 @@ export function EmailTemplateLibrary() {
 
   const trackDirty = useCallback((dirty: boolean) => { editorDirty.current = dirty }, [])
 
+  const confirmDiscard = () => confirm({
+    title: 'Discard unsaved template changes?',
+    description: 'The template you’re editing has changes that haven’t been saved.',
+    confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger',
+  })
+
   async function openEditor(version?: TemplateVersion, starter?: EditorSession['starter']) {
     const keep = editor && !starter && !editor.starter && editor.version?.id === version?.id
-    if (editor && !keep && editorDirty.current && !(await confirm({
-      title: 'Discard unsaved template changes?',
-      description: 'The template you’re editing has changes that haven’t been saved.',
-      confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', tone: 'danger',
-    }))) return
+    if (editor && !keep && editorDirty.current && !(await confirmDiscard())) return
 
     const id = ++nextEditorId.current
     if (!keep) editorDirty.current = false
@@ -55,6 +57,12 @@ export function EmailTemplateLibrary() {
     setStatus('')
     setActionError('')
     requestAnimationFrame(() => editorRegion.current?.focus())
+  }
+
+  async function closeEditor() {
+    if (editorDirty.current && !(await confirmDiscard())) return
+    editorDirty.current = false
+    setEditor(null)
   }
 
   function saved(sessionId: number, version: TemplateVersion) {
@@ -112,7 +120,7 @@ export function EmailTemplateLibrary() {
             <div ref={editorRegion} tabIndex={-1} role="region" aria-label="Template editor" className="min-w-0">
               <EmailTemplateEditor key={`${editor.id}:${editor.version?.id ?? 'new'}`} version={editor.version} starter={editor.starter} onDirtyChange={trackDirty}
                 fields={library.merge_field_catalog} roles={library.school_defaults.roles}
-                onSaved={version => saved(editor.id, version)} onClose={() => setEditor(null)} />
+                onSaved={version => saved(editor.id, version)} onClose={() => void closeEditor()} />
             </div>
           )}
           {library.templates.length === 0 && !editor && <p className="text-sm text-ink-secondary">Create a template to reuse it across the school’s cohorts.</p>}

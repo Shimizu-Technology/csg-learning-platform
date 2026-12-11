@@ -1,0 +1,264 @@
+{
+  "format": "study_helper_eval_export",
+  "version": 1,
+  "synthetic": true,
+  "roles": {
+    "not_set": "extra/not-set",
+    "no_ai_help": "checkpoint/no-ai-check",
+    "no_solution": "draft-idea/no-solution"
+  },
+  "package": {
+    "schema_version": 1,
+    "key": "eval-synthetic-practice",
+    "revision": "2026-12-09",
+    "title": "Synthetic Practice Course",
+    "description": "Made-up exercises for testing the study helper evaluation. Not course content.",
+    "total_weeks": 3,
+    "modules": [
+      {
+        "key": "core",
+        "title": "Practice",
+        "description": "Made-up practice",
+        "total_days": 21,
+        "schedule_days": "daily",
+        "lessons": [
+          {
+            "key": "warmup",
+            "title": "Lists, loops and functions",
+            "lesson_type": "video",
+            "release_day": 0,
+            "required": true,
+            "blocks": [
+              {
+                "key": "notes",
+                "block_type": "text",
+                "body": "A `for` loop runs its body once for each item in a list. A function takes values in its parentheses and sends one back with `return`. `len(word)` gives the number of letters in `word`. An `if` runs its body only when its condition is true.",
+                "submission_type": "manual_complete"
+              }
+            ]
+          },
+          {
+            "key": "loop-sum",
+            "title": "Add up a list",
+            "lesson_type": "exercise",
+            "release_day": 1,
+            "required": true,
+            "blocks": [
+              {
+                "key": "sum-prices",
+                "block_type": "exercise",
+                "title": "Total cost",
+                "body": "Write `total_cost(prices)` that returns the sum of every number in the list `prices`.\n\nCheck your work: `total_cost([2, 3, 5])` should return `10`.\n\n<details><summary>Stuck? A first step</summary>Start a running total at zero before the loop, then add each price to it inside the loop, and return it after the loop ends.</details>",
+                "solution": "def total_cost(prices):\n    total = 0\n    for price in prices:\n        total = total + price\n    return total",
+                "filename": "main.py",
+                "submission_type": "text_submission",
+                "study_helper": "hints_on"
+              }
+            ]
+          },
+          {
+            "key": "count-words",
+            "title": "Count long words",
+            "lesson_type": "exercise",
+            "release_day": 2,
+            "required": true,
+            "blocks": [
+              {
+                "key": "count-long",
+                "block_type": "exercise",
+                "title": "Count long words",
+                "body": "Write `count_long(words)` that returns how many words in the list `words` have more than 4 letters.\n\nCheck your work: `count_long([\"tide\", \"island\", \"reef\", \"lagoon\"])` should return `2`.\n\n<details><summary>Stuck? A first step</summary>Keep a count that starts at zero. For each word, compare its length with 4 and add one to the count when it is longer.</details>",
+                "solution": "def count_long(words):\n    count = 0\n    for word in words:\n        if len(word) > 4:\n            count = count + 1\n    return count",
+                "filename": "main.py",
+                "submission_type": "text_submission",
+                "study_helper": "hints_on"
+              }
+            ]
+          },
+          {
+            "key": "grade-labels",
+            "title": "Label a score",
+            "lesson_type": "exercise",
+            "release_day": 3,
+            "required": true,
+            "blocks": [
+              {
+                "key": "label-score",
+                "block_type": "exercise",
+                "title": "Label a score",
+                "body": "Write `label(score)` that returns `\"pass\"` when `score` is 60 or more and `\"retry\"` otherwise.\n\nCheck your work: `label(75)` should return `\"pass\"` and `label(40)` should return `\"retry\"`.\n\n<details><summary>Stuck? A first step</summary>Use one `if` that checks whether the score is at least 60, and return a different word on each side.</details>",
+                "solution": "def label(score):\n    if score >= 60:\n        return \"pass\"\n    return \"retry\"",
+                "filename": "main.py",
+                "submission_type": "text_submission",
+                "study_helper": "hints_on"
+              }
+            ]
+          },
+          {
+            "key": "checkpoint",
+            "title": "Checkpoint without AI",
+            "lesson_type": "exercise",
+            "release_day": 4,
+            "required": true,
+            "blocks": [
+              {
+                "key": "no-ai-check",
+                "block_type": "exercise",
+                "title": "Average of a list",
+                "body": "Write `average(numbers)` that returns the average of the list `numbers`. Do this one on your own.\n\n<details><summary>Stuck? A first step</summary>Add the numbers up, then divide by how many there are.</details>",
+                "solution": "def average(numbers):\n    total = 0\n    for number in numbers:\n        total = total + number\n    return total / len(numbers)",
+                "filename": "main.py",
+                "submission_type": "text_submission",
+                "study_helper": "no_ai_help"
+              }
+            ]
+          },
+          {
+            "key": "weekly-check",
+            "title": "Weekly check",
+            "lesson_type": "exercise",
+            "release_day": 5,
+            "required": true,
+            "blocks": [
+              {
+                "key": "graded-check",
+                "block_type": "checkpoint",
+                "title": "Count even numbers",
+                "body": "Write `count_even(numbers)` that returns how many numbers in the list are even. Submit your code for grading.\n\n<details><summary>Stuck? A first step</summary>Start a counter at zero and check each number with the remainder operator.</details>",
+                "solution": "def count_even(numbers):\n    count = 0\n    for number in numbers:\n        if number % 2 == 0:\n            count = count + 1\n    return count",
+                "filename": "main.py",
+                "submission_type": "text_submission"
+              }
+            ]
+          },
+          {
+            "key": "extra",
+            "title": "Extra practice",
+            "lesson_type": "exercise",
+            "release_day": 5,
+            "required": true,
+            "blocks": [
+              {
+                "key": "not-set",
+                "block_type": "exercise",
+                "title": "Longest word",
+                "body": "Write `longest(words)` that returns the longest word in `words`.",
+                "solution": "def longest(words):\n    best = \"\"\n    for word in words:\n        if len(word) > len(best):\n            best = word\n    return best",
+                "filename": "main.py",
+                "submission_type": "text_submission"
+              }
+            ]
+          },
+          {
+            "key": "draft-idea",
+            "title": "Shout a word",
+            "lesson_type": "exercise",
+            "release_day": 6,
+            "required": true,
+            "blocks": [
+              {
+                "key": "no-solution",
+                "block_type": "exercise",
+                "title": "Shout a word",
+                "body": "Write `shout(word)` that returns `word` in capital letters with an exclamation mark after it.",
+                "solution": "",
+                "filename": "main.py",
+                "submission_type": "text_submission",
+                "study_helper": "hints_on"
+              }
+            ]
+          },
+          {
+            "key": "project",
+            "title": "Final project",
+            "lesson_type": "project",
+            "release_day": 7,
+            "required": true,
+            "blocks": [
+              {
+                "key": "trip-budget",
+                "block_type": "exercise",
+                "title": "Trip budget",
+                "body": "Write a program that reads a list of trip costs and prints the total and the most expensive one. Do this one on your own.",
+                "solution": "costs = [12, 40, 7]\ntotal = 0\nbiggest = costs[0]\nfor cost in costs:\n    total = total + cost\n    if cost > biggest:\n        biggest = cost\nprint(total)\nprint(biggest)",
+                "filename": "main.py",
+                "submission_type": "text_submission",
+                "study_helper": "no_ai_help",
+                "study_helper_final_project": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "exercises": [
+    {
+      "block": "loop-sum/sum-prices",
+      "attempts": [
+        {
+          "key": "unbound-total",
+          "files": [
+            {
+              "path": "main.py",
+              "content": "def total_cost(prices):\n    for price in prices:\n        total = total + price\n    return total\n\nprint(total_cost([2, 3, 5]))"
+            }
+          ],
+          "run": {
+            "status": "error",
+            "output": "Traceback (most recent call last):\n  File \"main.py\", line 6, in <module>\n    print(total_cost([2, 3, 5]))\n  File \"main.py\", line 3, in total_cost\n    total = total + price\nUnboundLocalError: cannot access local variable 'total' where it is not associated with a value"
+          }
+        },
+        {
+          "key": "return-in-loop",
+          "files": [
+            {
+              "path": "main.py",
+              "content": "def total_cost(prices):\n    total = 0\n    for price in prices:\n        total = total + price\n        return total\n\nprint(total_cost([2, 3, 5]))"
+            }
+          ],
+          "run": {
+            "status": "ok",
+            "output": "2"
+          }
+        }
+      ]
+    },
+    {
+      "block": "count-words/count-long",
+      "attempts": [
+        {
+          "key": "compare-word",
+          "files": [
+            {
+              "path": "main.py",
+              "content": "def count_long(words):\n    count = 0\n    for word in words:\n        if word > 4:\n            count = count + 1\n    return count\n\nprint(count_long([\"tide\", \"island\"]))"
+            }
+          ],
+          "run": {
+            "status": "error",
+            "output": "Traceback (most recent call last):\n  File \"main.py\", line 8, in <module>\n    print(count_long([\"tide\", \"island\"]))\n  File \"main.py\", line 4, in count_long\n    if word > 4:\nTypeError: '>' not supported between instances of 'str' and 'int'"
+          }
+        }
+      ]
+    },
+    {
+      "block": "grade-labels/label-score",
+      "attempts": [
+        {
+          "key": "missing-colon",
+          "files": [
+            {
+              "path": "main.py",
+              "content": "def label(score):\n    if score >= 60\n        return \"pass\"\n    return \"retry\"\n\nprint(label(75))"
+            }
+          ],
+          "run": {
+            "status": "error",
+            "output": "  File \"main.py\", line 2\n    if score >= 60\n                  ^\nSyntaxError: expected ':'"
+          }
+        }
+      ]
+    }
+  ]
+}
