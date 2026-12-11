@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronLeft, Pin, RefreshCw } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { useMediaQuery } from '../../../lib/useMediaQuery';
-import { formatDayDivider, rootMessageIdFor, sameDay, shouldCompactMessage } from './helpers';
+import { conversationPath, formatDayDivider, rootMessageIdFor, sameDay, shouldCompactMessage } from './helpers';
 import { MessageRow } from './MessageRow';
 import { MessageSourceLine } from './MessageSourceLine';
 import type { MessagesView } from './messagesPresentation';
@@ -121,7 +121,14 @@ export function ConversationFeed({ selectedTarget, selectedLabel, isStaff, isNav
                   </span>
                 </div>
               )}
-              {message.source && !message.parent_message_id && <MessageSourceLine source={message.source} staff={isStaff} />}
+              {message.source && !message.parent_message_id && (
+                <MessageSourceLine
+                  source={message.source}
+                  staff={isStaff}
+                  messageId={message.id}
+                  returnTo={conversationPath(selectedTarget, message.id)}
+                />
+              )}
               <MessageRow
                 {...messageRowProps(message, false)}
                 readReceipts={conversationView === 'pins' && !feedIsThreadView ? undefined : feedIsThreadView ? threadReadReceipts.get(message.id) : rootReadReceipts.get(message.id)}

@@ -74,7 +74,7 @@ class StudyHelperLimitsTest < ActionDispatch::IntegrationTest
     assert_equal 1, @client.requests.size, "no provider call once the limit is reached"
     assert_empty StudyHelper::TurnEnvelope.claims_for(StudyHelperTurn.order(:id).last.envelope_id), "and no reservation"
     assert_equal({ "state" => "daily_limit", "daily_limit" => 30, "remaining_today" => 0, "resets_at" => GUAM_MIDNIGHT, "resumes_on" => nil,
-      "support" => { "mode" => "available", "instructor_first_name" => "Leon", "ended_on" => nil, "route" => "help_request" } }, stopped.fetch("limits"))
+      "support" => { "mode" => "available", "instructor_first_name" => "Leon", "ended_on" => nil, "access_ends_on" => nil, "route" => "help_request" } }, stopped.fetch("limits"))
     assert_equal [ 30, 0 ], daily_bucket.values_at(:committed_count, :held_count)
     assert_equal stopped.fetch("limits"), panel_limits
 
@@ -304,15 +304,15 @@ class StudyHelperLimitsTest < ActionDispatch::IntegrationTest
 
   test "the support line fits the enrollment: available, ended on a date, or not available for another reason" do
     use_messages!(30)
-    assert_equal({ "mode" => "available", "instructor_first_name" => "Leon", "ended_on" => nil, "route" => "help_request" }, panel_limits.fetch("support"))
+    assert_equal({ "mode" => "available", "instructor_first_name" => "Leon", "ended_on" => nil, "access_ends_on" => nil, "route" => "help_request" }, panel_limits.fetch("support"))
 
     UserBlock.create!(blocker_id: @learner.id, blocked_user_id: @instructor.id)
-    assert_equal({ "mode" => "available", "instructor_first_name" => nil, "ended_on" => nil, "route" => "help_request" }, panel_limits.fetch("support"),
+    assert_equal({ "mode" => "available", "instructor_first_name" => nil, "ended_on" => nil, "access_ends_on" => nil, "route" => "help_request" }, panel_limits.fetch("support"),
       "a blocked instructor is never named; the panel says your instructor")
     UserBlock.delete_all
 
     @enrollment.update!(support_expires_at: Time.zone.parse("2026-12-01T23:30:00+10:00"))
-    assert_equal({ "mode" => "ended", "instructor_first_name" => nil, "ended_on" => "2026-12-01", "route" => nil }, panel_limits.fetch("support"),
+    assert_equal({ "mode" => "ended", "instructor_first_name" => nil, "ended_on" => "2026-12-01", "access_ends_on" => nil, "route" => nil }, panel_limits.fetch("support"),
       "guided help that has ended, dated in the school's time zone")
 
     @cohort.update!(course_delivery: :self_paced)
@@ -323,7 +323,7 @@ class StudyHelperLimitsTest < ActionDispatch::IntegrationTest
 
     @enrollment.update!(support_expires_at: nil)
     @cohort.update!(course_delivery: :guided, settings: @cohort.settings.deep_merge("features" => { "help_requests" => false }))
-    assert_equal({ "mode" => "unavailable", "instructor_first_name" => nil, "ended_on" => nil, "route" => nil }, panel_limits.fetch("support"))
+    assert_equal({ "mode" => "unavailable", "instructor_first_name" => nil, "ended_on" => nil, "access_ends_on" => nil, "route" => nil }, panel_limits.fetch("support"))
     assert_equal "daily_limit", panel_limits.fetch("state"), "the message box is still offered at the limit"
   end
 

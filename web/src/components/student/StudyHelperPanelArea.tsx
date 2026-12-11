@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { Info } from 'lucide-react'
 import { StudyHelperPanel, type HelpPlacement, type UnavailableAsk } from './StudyHelperPanel'
-import { StudyHelperAskLeon } from './StudyHelperAskLeon'
+import { StudyHelperAskLeon, StudyHelperCourseQuestionAsk } from './StudyHelperAskLeon'
 import type { ContentBlockSummary } from '../../types/api'
 import type { HintArrival } from '../../lib/hintHandoff'
 
@@ -64,16 +64,28 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
         <p className="font-medium text-ink">The hint helper isn't available for this exercise.</p>
         {hasStuckSection(block.body) && <p>Try the If you get stuck section in this exercise.</p>}
         {closed && ask && cohortId && (
-          <StudyHelperAskLeon
-            cohortId={cohortId}
-            blockId={block.id}
-            threadId={ask.threadId}
-            exerciseLabel={ask.exerciseLabel}
-            openRequestId={ask.openRequestId}
-            instructorName={ask.instructorName}
-            prominent
-            onSent={(data) => setAsk((current) => current && { ...current, openRequestId: data.help_request.id })}
-          />
+          ask.route === 'help_request' ? (
+            <StudyHelperAskLeon
+              cohortId={cohortId}
+              blockId={block.id}
+              threadId={ask.threadId}
+              exerciseLabel={ask.exerciseLabel}
+              openRequestId={ask.openRequestId}
+              instructorName={ask.instructorName}
+              prominent
+              onSent={(data) => setAsk((current) => current && current.route === 'help_request' ? { ...current, openRequestId: data.help_request.id } : current)}
+            />
+          ) : (
+            <StudyHelperCourseQuestionAsk
+              cohortId={cohortId}
+              threadId={ask.threadId}
+              exerciseLabel={ask.exerciseLabel}
+              exercisePath={ask.exercisePath}
+              supportInstructorId={ask.supportInstructorId}
+              instructorName={ask.instructorName}
+              prominent
+            />
+          )
         )}
       </div>
     </div>

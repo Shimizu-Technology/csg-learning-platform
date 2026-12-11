@@ -13,7 +13,7 @@ import { PHONE_LAYOUT_QUERY } from '../../lib/useHelperEngagement'
 import { CodeBlock } from '../shared/CodeBlock'
 import { Button } from '../ui/Button'
 import { HintCodeCard } from './HintCodeCard'
-import { StudyHelperAskLeon } from './StudyHelperAskLeon'
+import { StudyHelperAskLeon, StudyHelperCourseQuestionAsk, StudyHelperSupportStatus } from './StudyHelperAskLeon'
 import type { components } from '../../types/api.generated'
 
 type Panel = components['schemas']['StudyHelperPanelResponse']
@@ -114,36 +114,63 @@ const ASK_FOR_HELP: Record<HelpPlacement, string> = {
 }
 
 // askName: who Ask Leon reaches when it's in the panel (the instructor's
-// first name, or "your instructor"); the notice then points to it.
-function failedNotice(helpAt: HelpPlacement, askName?: string | null) {
+// first name, or "your instructor"); the notice then points to it. When
+// instructor support has ended or is unavailable, point to If you get stuck
+// and promise no instructor reply.
+function failedNotice(helpAt: HelpPlacement, askName?: string | null, supportMode?: Limits['support']['mode']) {
+  if (supportMode === 'ended' || supportMode === 'unavailable') {
+    return "The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or check the If you get stuck section below."
+  }
   const next = askName ? `tap Ask ${askName} below` : `use ${ASK_FOR_HELP[helpAt]} to reach your instructor`
   return `The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or ${next}.`
 }
 
-function turnNotice(status: TurnStatus, helpAt: HelpPlacement, askName?: string | null) {
+function turnNotice(status: TurnStatus, helpAt: HelpPlacement, askName?: string | null, supportMode?: Limits['support']['mode']) {
   const notices: Partial<Record<TurnStatus, string>> = {
     busy: 'The helper is busy with another student. Try again in a few seconds.',
     too_long: "That's too long for the helper. Shorten your message or the code you attached.",
     another_in_flight: 'Your last message is still being answered. Wait for the reply, then send again.',
     burst_limited: 'The hint helper is getting a lot of messages right now. Wait a minute, then send again.',
   }
-  return notices[status] || failedNotice(helpAt, askName)
+  return notices[status] || failedNotice(helpAt, askName, supportMode)
 }
 
-// What Ask Leon needs to stay on the page once the helper closes: given only
-// while the course's support goes to the Support queue and the server named
-// the exercise for this learner.
-export type UnavailableAsk = { exerciseLabel: string; openRequestId: number | null; instructorName: string | null; threadId: number | null }
+// What Ask Leon needs to render (and to stay on the page once the helper
+// closes): given only while instructor support is available and the server
+// named the exercise for this learner.
+export type UnavailableAsk =
+  | { route: 'help_request'; exerciseLabel: string; openRequestId: number | null; instructorName: string | null; threadId: number | null }
+  | { route: 'course_question'; exerciseLabel: string; exercisePath: string; supportInstructorId: number; instructorName: string | null; threadId: number | null }
 
 export function askLeonContext(panel: Pick<Panel, 'ask_leon'> | null, limits: Limits | null, thread: Thread | null): UnavailableAsk | null {
   const support = limits?.support
-  if (!panel?.ask_leon || support?.mode !== 'available' || support.route !== 'help_request') return null
-  return {
-    exerciseLabel: panel.ask_leon.exercise_label,
-    openRequestId: panel.ask_leon.open_help_request_id,
-    instructorName: support.instructor_first_name,
-    threadId: thread && thread.messages.length > 0 ? thread.id : null,
+  if (!panel?.ask_leon || support?.mode !== 'available') return null
+  const threadId = thread && thread.messages.length > 0 ? thread.id : null
+  if (support.route === 'help_request') {
+    return {
+      route: 'help_request',
+      exerciseLabel: panel.ask_leon.exercise_label,
+      openRequestId: panel.ask_leon.open_help_request_id,
+      instructorName: support.instructor_first_name,
+      threadId,
+    }
   }
+  if (support.route === 'course_question' && panel.ask_leon.support_instructor_id) {
+    return {
+      route: 'course_question',
+      exerciseLabel: panel.ask_leon.exercise_label,
+      exercisePath: panel.ask_leon.exercise_path,
+      supportInstructorId: panel.ask_leon.support_instructor_id,
+      instructorName: support.instructor_first_name,
+      threadId,
+    }
+  }
+  return null
+}
+
+function askLeonName(panel: Pick<Panel, 'ask_leon'> | null, limits: Limits | null) {
+  const ask = askLeonContext(panel, limits, null)
+  return ask ? ask.instructorName || 'your instructor' : null
 }
 
 // When today's messages come back: the server's reset, the next midnight in
@@ -441,18 +468,17 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     }
   }, [sending])
   useEffect(() => { threadRef.current = thread }, [thread])
-  // The panel and limits as last shown, for Ask Leon once the helper closes,
-  // and who Ask Leon reaches, for the failure notice.
+  // The panel and limits as last shown, for Ask Leon once the helper closes
+  // and for failure notices when a request has no fresh limits in its answer.
   const panelRef = useRef<Panel | null>(null)
   const limitsRef = useRef<Limits | null>(null)
-  const askName = useRef<string | null>(null)
   useEffect(() => {
     panelRef.current = panel
     limitsRef.current = limits
-    const ask = askLeonContext(panel, limits, null)
-    askName.current = ask ? ask.instructorName || 'your instructor' : null
   }, [panel, limits])
-  const close = useCallback(() => onUnavailable(askLeonContext(panelRef.current, limitsRef.current, threadRef.current)), [onUnavailable])
+  const close = useCallback((nextLimits?: Limits | null) => {
+    onUnavailable(askLeonContext(panelRef.current, nextLimits ?? limitsRef.current, threadRef.current))
+  }, [onUnavailable])
   useEffect(() => {
     if (!revealReply.seq) return
     const primary = revealReply.target === 'notice' ? noticeRef.current
@@ -534,9 +560,13 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
 
   const showTurn = useCallback((data: TurnResponse) => {
     const status = data.turn.status
+    const currentLimits = data.limits ?? limitsRef.current
     readSeq.current += 1
     setHelperFailed(false)
-    if (data.limits) setLimits(data.limits)
+    if (data.limits) {
+      limitsRef.current = data.limits
+      setLimits(data.limits)
+    }
     setWorryingText(status === 'worrying' && !data.thread ? data.fixed_text : null)
     if (status === 'worrying') {
       const fixed = [...(data.thread?.messages ?? [])].reverse().find((message) => message.kind === 'worrying_fixed')?.body
@@ -567,14 +597,14 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
       setNotice(null)
       setDraft('')
     } else if (status === 'unavailable') {
-      close()
+      close(currentLimits)
     } else if (status === 'screen_blocked') {
       const where = sentCode.current ? 'your message or code includes' : 'it includes'
       setNotice(`Your message wasn't sent. It looks like ${where} ${data.screen_found.join(' and ') || "something the helper can't send"}. Remove that part and send it again.`)
     } else if (status === 'too_long') {
       setNotice(turnNotice(status, helpAt))
     } else {
-      fail(turnNotice(status, helpAt, askName.current))
+      fail(turnNotice(status, helpAt, askLeonName(panelRef.current, currentLimits), currentLimits?.support.mode))
     }
   }, [close, fail, helpAt])
 
@@ -591,7 +621,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     } else if (result.status === 422) {
       setNotice(result.error)
     } else if (result.status && result.status < 500) {
-      fail(failedNotice(helpAt, askName.current))
+      fail(failedNotice(helpAt, askLeonName(panelRef.current, limitsRef.current), limitsRef.current?.support.mode))
     } else {
       return 'follow'
     }
@@ -619,7 +649,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
     while (mounted.current) {
       const result = await withinRecovery(pending, (signal) => api.getStudyHelperTurn(pending.id, signal))
       if (!mounted.current) return
-      if (!result) return fail(failedNotice(helpAt, askName.current))
+      if (!result) return fail(failedNotice(helpAt, askLeonName(panelRef.current, limitsRef.current), limitsRef.current?.support.mode))
       if (result.status === 403) return close()
       if (result.data && !ACTIVE_STATUSES.includes(result.data.turn.status)) return showTurn(result.data)
       pending = track(pending, result.data)
@@ -628,7 +658,7 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         again = undefined
         const sent = await withinRecovery(pending, (signal) => api.sendStudyHelperMessage(request, signal))
         if (!mounted.current) return
-        if (!sent) return fail(failedNotice(helpAt, askName.current))
+        if (!sent) return fail(failedNotice(helpAt, askLeonName(panelRef.current, limitsRef.current), limitsRef.current?.support.mode))
         if (settleSend(sent) === 'done') return
         pending = track(pending, sent.data)
         continue
@@ -816,11 +846,12 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
   const left = limits && messagesLeft(limits)
   const hasConversation = Boolean(thread && thread.messages.length > 0)
   const earlierListId = `hint-helper-earlier-${blockId}`
-  // Ask Leon, while the course's support goes to the Support queue: always
-  // here, and prominent at the hand-off step, at a limit or when the helper
-  // couldn't answer.
+  // Ask Leon when instructor support is available (guided Support queue or
+  // self-paced course questions); otherwise the support-ended or unavailable
+  // notice in its place. Prominent at the hand-off step, at a limit or when
+  // the helper couldn't answer.
   const support = limits?.support
-  const askLeon = Boolean(panel.ask_leon) && support?.mode === 'available' && support.route === 'help_request'
+  const ask = askLeonContext(panel, limits, thread)
   const askProminent = Boolean(thread?.at_handoff || (limits && limits.state !== 'open') || helperFailed)
   return (
     <PanelFrame headingId={headingId} arrivalNote={arrivalNote}>
@@ -993,21 +1024,46 @@ export function StudyHelperPanel({ blockId, cohortId, helpAt, onUnavailable, arr
         </div>
         <p className="mt-2 text-xs leading-5 text-ink-muted">{panel.disclosure.reminder}</p>
       </form>
-      {askLeon && support && panel.ask_leon && (
+      {ask?.route === 'help_request' ? (
         <StudyHelperAskLeon
           sectionRef={askLeonRef}
           cohortId={cohortId}
           blockId={blockId}
-          threadId={hasConversation && thread ? thread.id : null}
-          exerciseLabel={panel.ask_leon.exercise_label}
-          openRequestId={panel.ask_leon.open_help_request_id}
-          instructorName={support.instructor_first_name}
+          threadId={ask.threadId}
+          exerciseLabel={ask.exerciseLabel}
+          openRequestId={ask.openRequestId}
+          instructorName={ask.instructorName}
           prominent={askProminent}
           onSent={(data) => setPanel((current) => current && current.ask_leon && { ...current, ask_leon: { ...current.ask_leon, open_help_request_id: data.help_request.id } })}
           onFieldFocus={keepInView}
           onFieldBlur={endKeepInView}
         />
-      )}
+      ) : ask?.route === 'course_question' ? (
+        <StudyHelperCourseQuestionAsk
+          sectionRef={askLeonRef}
+          cohortId={cohortId}
+          threadId={ask.threadId}
+          exerciseLabel={ask.exerciseLabel}
+          exercisePath={ask.exercisePath}
+          supportInstructorId={ask.supportInstructorId}
+          instructorName={ask.instructorName}
+          prominent={askProminent}
+        />
+      ) : support?.mode === 'ended' && support.ended_on ? (
+        <StudyHelperSupportStatus
+          sectionRef={askLeonRef}
+          mode="ended"
+          endedOn={support.ended_on}
+          accessEndsOn={support.access_ends_on}
+          prominent={askProminent}
+        />
+      ) : support ? (
+        <StudyHelperSupportStatus
+          sectionRef={askLeonRef}
+          mode="unavailable"
+          prominent={askProminent}
+        />
+      ) : null}
     </PanelFrame>
   )
 }

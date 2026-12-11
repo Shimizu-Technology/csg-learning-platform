@@ -1893,6 +1893,10 @@ export const api = {
     fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/help_request_links/${linkId}`, { cache: 'no-store' }),
   getStudyHelperHelpRequestLinkTranscript: (linkId: number) =>
     fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/help_request_links/${linkId}/transcript`, { cache: 'no-store' }),
+  getStudyHelperDmCard: (messageId: number) =>
+    fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/dm_cards/${messageId}`, { cache: 'no-store' }),
+  getStudyHelperDmCardTranscript: (messageId: number) =>
+    fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/dm_cards/${messageId}/transcript`, { cache: 'no-store' }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

@@ -36,22 +36,64 @@ module Api
           }
         end
 
-        # What Ask Leon prefills and whether a send follows up: the exercise's
-        # name as the Support queue labels it, and the learner's open or
-        # acknowledged request on it, if any. Only when the learner could ask
-        # about this block now (HelpRequestContext: enrolled with guided help,
-        # an exercise on the cohort's course that the lesson page lets them
-        # read), so no other block's title is ever returned. Nil otherwise.
+        # What Ask Leon prefills and where it sends: the exercise's name and
+        # learner path, plus either the learner's open/acknowledged help
+        # request (guided cohorts) or the support instructor's id (self-paced
+        # courses). Only when the learner could ask about this block now
+        # (enrolled with active support, an exercise on the cohort's course
+        # that the lesson page lets them read), so no other block's title is
+        # ever returned. Nil otherwise.
         def ask_leon_json(cohort, block)
+          return self_paced_ask_leon_json(cohort, block) if cohort.self_paced?
+
           resolved = HelpRequestContext.resolve!(student: current_user, cohort_id: cohort.id, context_type: "exercise",
             context_id: block.id, context: current_school_context)
           request = HelpRequest.active_queue.where(
             school_id: current_school_context.school_id, student_id: current_user.id, cohort_id: resolved.cohort.id,
             context_type: "exercise", context_source: "primary", context_id: resolved.context_id
           ).pick(:id)
-          { exercise_label: resolved.label, open_help_request_id: request }
+          {
+            exercise_label: resolved.label,
+            exercise_path: resolved.path,
+            open_help_request_id: request,
+            support_instructor_id: nil
+          }
         rescue HelpRequestContext::InvalidContext
           nil
+        end
+
+        def self_paced_ask_leon_json(cohort, block)
+          context = current_school_context
+          enrollment = context.enrollments_for(current_user).active
+            .includes(:module_assignments, :lesson_assignments, cohort: :curriculum)
+            .find_by(cohort_id: cohort.id)
+          return nil unless enrollment
+
+          features = FeatureSwitches.for(cohort: cohort, school: FeatureSwitches.for_school_id(context.school_id))
+          capabilities = EnrollmentCapabilities.for(enrollment, features: features, context: context)
+          instructor_id = capabilities[:support_instructor_id]
+          return nil unless capabilities[:support_mode] == "course_question" && instructor_id
+
+          resolved_block_id = MovedContent.id_for(current_user, "ContentBlock", block.id, cohort_id: cohort.id, context: context)
+          resolved_block = context.scope(ContentBlock).includes(lesson: :curriculum_module).find_by(id: resolved_block_id)
+          return nil unless resolved_block&.exercise_like?
+
+          lesson = resolved_block.lesson
+          return nil unless lesson&.curriculum_module&.curriculum_id == cohort.curriculum_id &&
+            lesson.school_id == context.school_id && lesson.curriculum_id == enrollment.curriculum_id
+
+          module_assignments = enrollment.checked_teaching_assignments(enrollment.module_assignments, context: context)
+          lesson_assignments = enrollment.checked_teaching_assignments(enrollment.lesson_assignments, context: context)
+          module_assignment = module_assignments.find { |assignment| assignment.module_id == lesson.module_id }
+          lesson_assignment = lesson_assignments.find { |assignment| assignment.lesson_id == lesson.id }
+          return nil unless LessonReadAccess.readable?(enrollment, lesson, module_assignment, lesson_assignment)
+
+          {
+            exercise_label: resolved_block.title.presence || lesson.title,
+            exercise_path: LearningDestination.lesson(lesson_id: lesson.id, cohort_id: cohort.id, block_id: resolved_block.id),
+            open_help_request_id: nil,
+            support_instructor_id: instructor_id
+          }
         end
 
         # The learner's conversations on one exercise, newest first: the

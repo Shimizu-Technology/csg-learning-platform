@@ -8683,6 +8683,80 @@
         }
       }
     },
+    "/api/v1/study_helper/dm_cards/{id}": {
+      "get": {
+        "summary": "Open a hint helper conversation attached to a direct message",
+        "description": "For staff who can read the direct message and the conversation (school admins and staff assigned to its cohort): the same view as opening the conversation. Each open is logged with the reader and time (conversation_read, dm_card).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperConversationResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here"
+          },
+          "404": {
+            "description": "Not a direct message card the viewer may open, or its conversation has expired"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
+          }
+        }
+      }
+    },
+    "/api/v1/study_helper/dm_cards/{id}/transcript": {
+      "get": {
+        "summary": "Copy the transcript of a conversation attached to a direct message",
+        "description": "For the same readers as the direct message card: plain text of what the learner saw. Each copy is logged with the reader and time (conversation_read, transcript_copy).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyHelperTranscriptResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not staff here"
+          },
+          "404": {
+            "description": "Not a direct message card the viewer may open, or its conversation has expired"
+          },
+          "503": {
+            "description": "Maintenance: the read writes an audit event, so it waits until maintenance ends"
+          }
+        }
+      }
+    },
     "/api/v1/study_helper/conversations": {
       "get": {
         "summary": "List a cohort's hint helper conversations",
@@ -20773,6 +20847,10 @@
           {
             "const": "intervention",
             "description": "A follow-up plan. Staff only: learners receive `source: null` for these messages."
+          },
+          {
+            "const": "study_helper_thread",
+            "description": "A hint helper conversation attached to a direct message."
           }
         ]
       },
@@ -40589,7 +40667,7 @@
             "$ref": "#/components/schemas/StudyHelperLimits"
           },
           "ask_leon": {
-            "description": "Null unless the learner could ask about this exercise now: enrolled in the cohort with guided help, on an exercise of the cohort's course that the lesson page lets them read.",
+            "description": "Null unless the learner could ask about this exercise now: enrolled in the cohort with active guided help or self-paced course questions, on an exercise of the cohort's course that the lesson page lets them read.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/StudyHelperAskLeonPrefill"
@@ -40687,6 +40765,18 @@
                 ],
                 "description": "For ended: the day instructor support ended, in the school's time zone. Otherwise null."
               },
+              "access_ends_on": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For ended: the day the enrollment's course access ends in the school's time zone, or null when access has no end date. Otherwise null."
+              },
               "route": {
                 "anyOf": [
                   {
@@ -40707,6 +40797,7 @@
               "mode",
               "instructor_first_name",
               "ended_on",
+              "access_ends_on",
               "route"
             ],
             "additionalProperties": false
@@ -41406,11 +41497,15 @@
       },
       "StudyHelperAskLeonPrefill": {
         "type": "object",
-        "description": "What Ask Leon prefills and whether a send follows up an open request.",
+        "description": "What Ask Leon prefills and where it sends for this exercise.",
         "properties": {
           "exercise_label": {
             "type": "string",
-            "description": "The exercise's name, as the Support queue labels it."
+            "description": "The exercise's name, as Ask Leon labels it."
+          },
+          "exercise_path": {
+            "type": "string",
+            "description": "The internal learner path to this exercise block."
           },
           "open_help_request_id": {
             "anyOf": [
@@ -41421,12 +41516,25 @@
                 "type": "null"
               }
             ],
-            "description": "The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request."
+            "description": "The learner's open or acknowledged help request on this exercise, which a guided Ask Leon send follows up. Null when a send creates a request or uses course questions."
+          },
+          "support_instructor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The support instructor's user id for a self-paced course question. Null for guided cohorts."
           }
         },
         "required": [
           "exercise_label",
-          "open_help_request_id"
+          "exercise_path",
+          "open_help_request_id",
+          "support_instructor_id"
         ],
         "additionalProperties": false
       },

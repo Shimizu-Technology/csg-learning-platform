@@ -18,11 +18,13 @@ export type StoredComposerDraft = {
   version: 1
   body: string
   content: JSONContent
+  /** Optional record carried by a draft (for example a self-paced Ask Leon helper conversation), attached only when sent. */
+  source?: StoredMessageSource
 }
 
-/** The record a failed direct message is about (L-1.8), resent unchanged on retry. */
+/** The record a direct message is about (L-1.8), kept on drafts or resent unchanged on retry. */
 export type StoredMessageSource = {
-  type: 'lesson' | 'submission' | 'help_request' | 'intervention'
+  type: 'lesson' | 'submission' | 'help_request' | 'intervention' | 'study_helper_thread'
   id: number
   title: string
 }
@@ -45,7 +47,7 @@ export type StoredFailedSend = {
 function isStoredMessageSource(value: unknown): value is StoredMessageSource {
   if (!value || typeof value !== 'object') return false
   const source = value as Partial<StoredMessageSource>
-  return (source.type === 'lesson' || source.type === 'submission' || source.type === 'help_request' || source.type === 'intervention')
+  return (source.type === 'lesson' || source.type === 'submission' || source.type === 'help_request' || source.type === 'intervention' || source.type === 'study_helper_thread')
     && Number.isInteger(source.id)
     && (source.id as number) > 0
     && typeof source.title === 'string'
@@ -135,7 +137,8 @@ export function readComposerDraft(key: string, storage?: Storage | null): Stored
       || parsed.content?.type !== 'doc'
       || !Array.isArray(parsed.content.content)
     ) return null
-    return { version: 1, body: parsed.body, content: parsed.content }
+    const source = parsed.source !== undefined && isStoredMessageSource(parsed.source) ? parsed.source : undefined
+    return source ? { version: 1, body: parsed.body, content: parsed.content, source } : { version: 1, body: parsed.body, content: parsed.content }
   } catch {
     return null
   }

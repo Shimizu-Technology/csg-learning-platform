@@ -103,4 +103,24 @@ describe('course question draft handoff', () => {
     const storage = { getItem: vi.fn(() => null), setItem: vi.fn(() => { throw new Error('full') }) } as unknown as Storage
     expect(prefillCourseQuestion(7, 20, 'Lists', 'https://learn.test/lessons/42', storage)).toBe(false)
   })
+  it('prefills an Ask Leon message and attaches the study helper thread source locally, updating the source on reopen', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const url = 'https://learn.test/lessons/42?cohort_id=4#block-7'
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', url, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+      source: { type: 'study_helper_thread', id: 41, title: 'Sum a list' },
+    })).toBe(true)
+    const first = readComposerDraft(key, localStorage)!
+    expect(first.body).toBe(`Question about: [Sum a list](${url})\n\nI'm still stuck on Sum a list after the hints.`)
+    expect(first.source).toEqual({ type: 'study_helper_thread', id: 41, title: 'Sum a list' })
+
+    // Reopening from a newer conversation on the same exercise updates the attached source without duplicating text.
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', url, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+      source: { type: 'study_helper_thread', id: 42, title: 'Sum a list' },
+    })).toBe(true)
+    const updated = readComposerDraft(key, localStorage)!
+    expect(updated.body).toBe(first.body)
+    expect(updated.source).toEqual({ type: 'study_helper_thread', id: 42, title: 'Sum a list' })
+  })
 })

@@ -1,8 +1,14 @@
-import { useRef, useState, type FormEvent, type Ref } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { flushSync } from 'react-dom'
-import { AlertCircle, CheckCircle2, LifeBuoy, Send } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { AlertCircle, CheckCircle2, Info, LifeBuoy, Send } from 'lucide-react'
+import { useAuthContext } from '../../contexts/AuthContext'
 import { api } from '../../lib/api'
+import { brand } from '../../lib/brand'
+import { prefillCourseQuestion } from '../../lib/courseQuestion'
+import { formatShortDate } from '../../lib/format'
 import { createClientMessageId } from '../../lib/messageComposerState'
+import { conversationPath } from '../../lib/routes'
 import { Button } from '../ui/Button'
 import type { components } from '../../types/api.generated'
 
@@ -161,6 +167,126 @@ export function StudyHelperAskLeon({ cohortId, blockId, threadId, exerciseLabel,
           </div>
         </form>
       )}
+    </section>
+  )
+}
+
+// Still stuck? Ask Leon, for self-paced courses using course-question direct
+// messages. Opens the existing DM with the support instructor, prefilled with
+// the exercise link, message text and the hint conversation attached as the
+// draft's source. Nothing is sent, linked or flagged until the learner sends
+// the message in Messages.
+export function StudyHelperCourseQuestionAsk({ cohortId, threadId, exerciseLabel, exercisePath, supportInstructorId, instructorName, prominent, sectionRef }: {
+  cohortId: number
+  threadId: number | null
+  exerciseLabel: string
+  exercisePath: string
+  supportInstructorId: number
+  instructorName: string | null
+  prominent: boolean
+  sectionRef?: Ref<HTMLElement>
+}) {
+  const { user } = useAuthContext()
+  const navigate = useNavigate()
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const currentContext = `${user?.id}:${cohortId}:${supportInstructorId}:${threadId}:${exerciseLabel}:${exercisePath}`
+  const contextRef = useRef(currentContext)
+  contextRef.current = currentContext
+  useEffect(() => {
+    contextRef.current = currentContext
+    return () => { contextRef.current = '' }
+  }, [currentContext])
+
+  const name = instructorName || 'your instructor'
+  const Name = instructorName || 'Your instructor'
+
+  const openQuestion = async () => {
+    if (!user || opening) return
+    const context = currentContext
+    setOpening(true)
+    setError(null)
+    try {
+      const response = await api.createDirectConversation({ cohort_id: cohortId, user_ids: [supportInstructorId] })
+      if (context !== contextRef.current) return
+      if (!response.data || response.fromCache) {
+        throw new Error(response.error || 'Could not open your instructor conversation. Try again.')
+      }
+      const conversation = response.data.direct_conversation
+      if (conversation.cohort_id !== cohortId) {
+        throw new Error('Could not open a conversation for this course. Try again.')
+      }
+      const url = exercisePath.startsWith('/') ? `${window.location.origin}${exercisePath}` : exercisePath
+      const source = threadId ? { type: 'study_helper_thread' as const, id: threadId, title: exerciseLabel } : undefined
+      if (!prefillCourseQuestion(user.id, conversation.id, exerciseLabel, url, window.localStorage, { message: askLeonPrefill(exerciseLabel), source })) {
+        throw new Error(`Could not prepare your question on this device. Please try again or contact ${brand.schoolAbbreviation}.`)
+      }
+      navigate(conversationPath({ type: 'dm', id: conversation.id }, { cohortId }))
+    } catch (failure) {
+      if (context === contextRef.current) {
+        setError(failure instanceof Error ? failure.message : 'Could not open your instructor conversation. Try again.')
+      }
+    } finally {
+      if (context === contextRef.current) setOpening(false)
+    }
+  }
+
+  return (
+    <section
+      ref={sectionRef}
+      aria-label={`Ask ${name}`}
+      data-study-helper-ask-leon={prominent ? 'prominent' : 'normal'}
+      data-study-helper-ask-route="course_question"
+      className={`mt-4 ${prominent ? 'rounded-xl border border-action-primary/30 bg-action-primary/5 p-3' : 'border-t border-line pt-3'}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
+          <LifeBuoy className={`h-4 w-4 shrink-0 ${prominent ? 'text-action-primary' : 'text-ink-muted'}`} aria-hidden="true" />
+          <span className="min-w-0 break-words">Still stuck? {Name} can help with this exercise.</span>
+        </p>
+        <Button variant={prominent ? 'primary' : 'secondary'} disabled={opening} onClick={() => void openQuestion()} className="max-w-full">
+          <span className="truncate">{opening ? 'Opening message…' : `Ask ${name}`}</span>
+        </Button>
+      </div>
+      <div aria-live="polite">
+        {error && (
+          <p role="alert" className="mt-2 flex gap-2 text-sm text-ink">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-ink" aria-hidden="true" />
+            <span className="min-w-0 break-words">{error}</span>
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// Replaces the Ask Leon button when instructor support has ended (with or
+// without a course access end date) or is unavailable for another reason.
+// Never shows an Ask button, never names an instructor, and promises no reply.
+export function StudyHelperSupportStatus({ mode, endedOn, accessEndsOn, prominent, sectionRef }: {
+  mode: 'ended' | 'unavailable'
+  endedOn?: string | null
+  accessEndsOn?: string | null
+  prominent: boolean
+  sectionRef?: Ref<HTMLElement>
+}) {
+  const message = mode === 'ended' && endedOn
+    ? accessEndsOn
+      ? `Instructor support for this course ended on ${formatShortDate(endedOn)}. You can keep using the hint helper until your access ends on ${formatShortDate(accessEndsOn)}. The If you get stuck section below has other ways to get unstuck.`
+      : `Instructor support for this course ended on ${formatShortDate(endedOn)}. The If you get stuck section below has other ways to get unstuck.`
+    : "Instructor help isn't available for this course right now. The If you get stuck section below has other ways to get unstuck."
+
+  return (
+    <section
+      ref={sectionRef}
+      aria-label="Instructor support"
+      data-study-helper-support-status={mode}
+      className={`mt-4 ${prominent ? 'rounded-xl border border-line bg-surface-sunken p-3' : 'border-t border-line pt-3'}`}
+    >
+      <p className="flex min-w-0 items-start gap-2 text-sm leading-6 text-ink-secondary">
+        <Info className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+        <span className="min-w-0 break-words">{message}</span>
+      </p>
     </section>
   )
 }

@@ -1,5 +1,5 @@
 import { markdownToEditorDoc } from '../components/shared/MarkdownEditor/markdownToEditorJson'
-import { MESSAGE_BODY_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft } from './messageComposerState'
+import { MESSAGE_BODY_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft, type StoredMessageSource } from './messageComposerState'
 import { editorJsonToMarkdown } from './messageFormat'
 
 /**
@@ -43,16 +43,37 @@ function hasCourseQuestionContext(body: string, url: string) {
 }
 
 /** Uses the same root-DM draft contract as Messages; never sends a message. */
-export function prefillCourseQuestion(userId: number, conversationId: number, label: string, url: string, storage: Storage) {
+export function prefillCourseQuestion(
+  userId: number,
+  conversationId: number,
+  label: string,
+  url: string,
+  storage: Storage,
+  options?: { message?: string; source?: StoredMessageSource },
+) {
   const key = composerDestinationKey(userId, { type: 'dm', id: conversationId }, null)
   const previous = readComposerDraft(key, storage)
-  if (previous?.body && hasCourseQuestionContext(previous.body, url)) return true
+  const nextSource = options?.source ?? previous?.source
+  if (previous?.body && hasCourseQuestionContext(previous.body, url)) {
+    if (!options?.source) return true
+    writeComposerDraft(key, { ...previous, source: options.source }, storage)
+    const saved = readComposerDraft(key, storage)
+    return saved?.body === previous.body && saved?.source?.type === options.source.type && saved?.source?.id === options.source.id
+  }
   const context = courseQuestionContext(label, url)
-  const body = previous?.body.trim() ? `${previous.body}\n\n${context}\n\n` : `${context}\n\n`
+  const messageText = options?.message?.trim()
+  const body = messageText
+    ? (previous?.body.trim() ? `${previous.body}\n\n${context}\n\n${messageText}` : `${context}\n\n${messageText}`)
+    : (previous?.body.trim() ? `${previous.body}\n\n${context}\n\n` : `${context}\n\n`)
   if (messageCharacterCount(body) > MESSAGE_BODY_LIMIT) return false
+  const extraNodes = messageText
+    ? (markdownToEditorDoc(messageText).doc.content || [])
+    : [{ type: 'paragraph' }]
   writeComposerDraft(key, {
     version: 1, body,
-    content: { type: 'doc', content: [...(previous?.content.content || []), ...(markdownToEditorDoc(context).doc.content || []), { type: 'paragraph' }] },
+    content: { type: 'doc', content: [...(previous?.content.content || []), ...(markdownToEditorDoc(context).doc.content || []), ...extraNodes] },
+    ...(nextSource ? { source: nextSource } : {}),
   }, storage)
-  return readComposerDraft(key, storage)?.body === body
+  const saved = readComposerDraft(key, storage)
+  return saved?.body === body && (!nextSource || (saved?.source?.type === nextSource.type && saved?.source?.id === nextSource.id))
 }

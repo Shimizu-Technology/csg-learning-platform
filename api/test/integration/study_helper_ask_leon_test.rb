@@ -280,7 +280,12 @@ class StudyHelperAskLeonTest < ActionDispatch::IntegrationTest
   test "the panel gives Ask Leon the exercise's name and the open request, for the learner's own readable exercise" do
     panel(@learner, @block)
     assert_response :success
-    assert_equal({ "exercise_label" => "Sum a list", "open_help_request_id" => nil }, response.parsed_body["ask_leon"])
+    assert_equal({
+      "exercise_label" => "Sum a list",
+      "exercise_path" => "/lessons/#{@lesson.id}?cohort_id=#{@cohort.id}#block-#{@block.id}",
+      "open_help_request_id" => nil,
+      "support_instructor_id" => nil
+    }, response.parsed_body["ask_leon"])
     ask(@learner, thread: @thread)
     panel(@learner, @block)
     assert_equal response.parsed_body.dig("ask_leon", "open_help_request_id"), HelpRequest.where(student: @learner).sole.id

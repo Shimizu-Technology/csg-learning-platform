@@ -3,9 +3,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AlertHintConversation, HelpRequestHintConversation, StaffHintConversation } from './HintConversationPage'
+import { AlertHintConversation, DmCardHintConversation, HelpRequestHintConversation, StaffHintConversation } from './HintConversationPage'
 
-const mocks = vi.hoisted(() => ({ conversation: vi.fn(), transcript: vi.fn(), alertConversation: vi.fn(), alertTranscript: vi.fn(), linkConversation: vi.fn(), linkTranscript: vi.fn() }))
+const mocks = vi.hoisted(() => ({ conversation: vi.fn(), transcript: vi.fn(), alertConversation: vi.fn(), alertTranscript: vi.fn(), linkConversation: vi.fn(), linkTranscript: vi.fn(), dmCardConversation: vi.fn(), dmCardTranscript: vi.fn() }))
 vi.mock('../../../lib/api', () => ({
   api: {
     getStudyHelperConversation: mocks.conversation,
@@ -14,6 +14,8 @@ vi.mock('../../../lib/api', () => ({
     getStudyHelperAlertTranscript: mocks.alertTranscript,
     getStudyHelperHelpRequestLink: mocks.linkConversation,
     getStudyHelperHelpRequestLinkTranscript: mocks.linkTranscript,
+    getStudyHelperDmCard: mocks.dmCardConversation,
+    getStudyHelperDmCardTranscript: mocks.dmCardTranscript,
   },
 }))
 
@@ -72,6 +74,7 @@ async function render(path: string | { pathname: string; state: unknown } = '/ad
         <Route path="/admin/hint-helper/conversations/:id" element={<StaffHintConversation />} />
         <Route path="/hint-helper/alerts/:flagId" element={<AlertHintConversation />} />
         <Route path="/admin/hint-helper/help-request-links/:id" element={<HelpRequestHintConversation />} />
+        <Route path="/admin/hint-helper/dm-cards/:id" element={<DmCardHintConversation />} />
       </Routes>
     </MemoryRouter>,
   ))
@@ -203,6 +206,28 @@ it('opens a help request\'s linked conversation through the link, with its trans
   root = createRoot(host)
   mocks.linkConversation.mockResolvedValue({ data: null, error: 'Not found', status: 404 })
   await render('/admin/hint-helper/help-request-links/13')
+  expect(host.textContent).toContain('Conversation unavailable')
+  expect(host.textContent).not.toContain('My loop prints 0.')
+})
+
+it('opens a DM source card conversation through dm_cards, copies its transcript, and returns to the DM', async () => {
+  mocks.dmCardConversation.mockResolvedValue({ data: { conversation }, error: null, status: 200 })
+  mocks.dmCardTranscript.mockResolvedValue({ data: { transcript: TRANSCRIPT }, error: null, status: 200 })
+  const writeText = vi.fn(async () => {})
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  await render('/admin/hint-helper/dm-cards/88?return_to=%2Fmessages%2Fdm%2F55')
+  expect(mocks.dmCardConversation).toHaveBeenCalledWith(88)
+  expect(mocks.conversation).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('My loop prints 0.')
+  expect(host.querySelector('[data-back-link]')?.textContent).toContain('Back to conversation')
+  await act(async () => button('Copy transcript')!.click())
+  expect(mocks.dmCardTranscript).toHaveBeenCalledWith(88)
+  expect(writeText).toHaveBeenCalledWith(TRANSCRIPT)
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  mocks.dmCardConversation.mockResolvedValue({ data: null, error: 'Not found', status: 404 })
+  await render('/admin/hint-helper/dm-cards/89')
   expect(host.textContent).toContain('Conversation unavailable')
   expect(host.textContent).not.toContain('My loop prints 0.')
 })

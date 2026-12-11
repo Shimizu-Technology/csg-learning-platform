@@ -1,34 +1,41 @@
 import { Link2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { staffMessageSourcePath } from '../../../lib/routes';
+import { hintDmCardPath, staffMessageSourcePath } from '../../../lib/routes';
 import type { MessageSourceSummary } from '../../../types/api';
 
 const chipClass = 'inline-flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-line bg-surface-raised px-3 py-1.5 text-xs text-ink-secondary'
 
 /**
- * "About Make Decisions with JavaScript · your submission" above a message a
- * staff member sent from a record (L-1.8). Learners get their own view of the
- * lesson or submission; staff get the staff record. When the viewer has
- * somewhere to go the whole chip is the link (44px tall on touch screens,
- * compact on desktop); otherwise it's plain text, never a dead link. A lesson
- * the learner can't open yet arrives untitled and unlinked ("About a lesson").
- * A record the viewer can't open in their school arrives as `unavailable`: the
- * server's neutral title, no link and no record number.
+ * "About Make Decisions with JavaScript · your submission" above a message
+ * sent from a record (L-1.8) or a self-paced Ask Leon hint conversation
+ * (p1.24). Learners get their own view of the lesson, submission or hint
+ * conversation; staff get the staff record (or DM card conversation view).
+ * When the viewer has somewhere to go the whole chip is the link (44px tall on
+ * touch screens, compact on desktop); otherwise it's plain text, never a dead
+ * link. A lesson the learner can't open yet arrives untitled and unlinked
+ * ("About a lesson"). A record the viewer can't open in their school arrives
+ * as `unavailable`: the server's neutral title, no link and no record number.
  */
-export function MessageSourceLine({ source, staff }: { source: MessageSourceSummary; staff: boolean }) {
+export function MessageSourceLine({ source, staff, messageId, returnTo }: { source: MessageSourceSummary; staff: boolean; messageId?: number; returnTo?: string }) {
   const unavailable = source.unavailable === true
   const path = unavailable
     ? null
     : staff
-      ? source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id })
+      ? source.type === 'study_helper_thread'
+        ? messageId && messageId > 0
+          ? hintDmCardPath(messageId, returnTo)
+          : source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id }, returnTo)
+        : source.id === null ? null : staffMessageSourcePath({ ...source, id: source.id }, returnTo)
       : source.learner_path
   const kind = unavailable ? null : source.type === 'submission'
     ? staff ? `Submission #${source.id}` : 'your submission'
     : source.type === 'help_request'
       ? staff ? `Help request #${source.id}` : 'your help request'
-      // Staff only: the server never sends a follow-up plan source to learners.
-      : source.type === 'intervention' ? 'follow-up plan'
-      : null
+      : source.type === 'study_helper_thread'
+        ? staff ? 'Hint helper conversation' : 'your hint conversation'
+        // Staff only: the server never sends a follow-up plan source to learners.
+        : source.type === 'intervention' ? 'follow-up plan'
+        : null
   const title = source.title || (source.type === 'lesson' ? 'a lesson' : 'this item')
   const content = (
     <>
