@@ -201,6 +201,7 @@ class User < ApplicationRecord
   after_create :create_legacy_csg_membership, unless: :skip_legacy_csg_membership_on_create
   after_update :sync_legacy_csg_membership, if: -> { saved_change_to_role? || saved_change_to_archived_at? || saved_change_to_clerk_id? }
   before_destroy :purge_ai_grading_for_deleted_user, prepend: true
+  before_destroy :purge_study_helper_for_deleted_user, prepend: true
   before_destroy -> { preserve_accepted_admin(destroying: true) }, prepend: true
   # Open cable connections keep the user they authorized with; drop them so the
   # client reconnects under the new role or archive state.
@@ -467,6 +468,10 @@ class User < ApplicationRecord
 
   def purge_ai_grading_for_deleted_user
     Ai::Grading::Purger.cleanup_for_deleted_user!(id)
+  end
+
+  def purge_study_helper_for_deleted_user
+    StudyHelper::Purger.cleanup_for_deleted_user!(id)
   end
 
   def preserve_accepted_admin(destroying: false)

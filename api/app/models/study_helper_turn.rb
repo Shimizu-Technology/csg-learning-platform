@@ -25,6 +25,10 @@ class StudyHelperTurn < ApplicationRecord
 
   validates :status, inclusion: { in: STATUSES }
 
+  # Turns whose metadata hasn't expired; an expired turn reads as gone before
+  # the purge deletes it.
+  scope :live, ->(now = Time.current) { where(arel_table[:metadata_expires_at].gt(now)) }
+
   def terminal? = TERMINAL_STATUSES.include?(status)
   def in_progress? = status == "in_progress"
   def live?(now = Time.current) = in_progress? && now < deadline_at

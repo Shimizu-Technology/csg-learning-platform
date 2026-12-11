@@ -6,23 +6,31 @@ module StudyHelper
   # deleting the threads' weekly review marks and the notifications whose
   # notifiable is one of those flags (Leon's worrying-message alerts, which
   # have no foreign key to cascade), then the learner's exercise counters,
-  # alert windows and disclosure acknowledgements, and clears the user as the
-  # reviewer of any other review mark at the school. Deleting a thread also
-  # nulls the thread of any help request link Ask Leon made to it (the foreign
-  # key's ON DELETE SET NULL): the request is the Support queue's and stays,
-  # and staff see "Conversation expired" there. Nothing is written back, so
-  # no message text or note reaches a log. The order matches
-  # TurnRecorder's (turn, thread, then counter), so a send in flight or a
-  # staff ladder reset can't deadlock with it. Ai::OperatorPurger already holds the
-  # school row FOR NO KEY UPDATE, which turn admission (FOR SHARE) waits on, so
-  # no new turn appears after the purge selects the learner's turns. Other schools' rows, and other
-  # learners' at this school, are never touched.
+  # alert windows, readiness and disclosure acknowledgements, and clears the
+  # user's staff attribution (reviewer_user_id, set_by_user_id,
+  # recorded_by_user_id) across helper tables at the school. Deleting a thread
+  # also nulls the thread of any help request link Ask Leon made to it (the
+  # foreign key's ON DELETE SET NULL: staff see "Conversation expired") and
+  # leaves any DM whose source was that thread rendering "Shared item
+  # unavailable". Nothing writes content back, so no message text or note
+  # reaches a log. The order matches TurnRecorder's (turn, thread, then
+  # counter), so a send in flight or a staff ladder reset can't deadlock with
+  # it. Ai::OperatorPurger already holds the school row FOR NO KEY UPDATE,
+  # which turn admission and readiness writes wait on, so no new turn or
+  # readiness row appears after the purge selects them. Other schools' rows,
+  # other learners' at this school, and unsettled spend holds are untouched.
   #
-  # Its retention purgers for Ai::RetentionPurger (hourly): the content purge
-  # nulls each weekly review note at its content_expires_at (90 days), and the
-  # metadata purge deletes each review mark at its metadata_expires_at (12
-  # months). Each step runs in batches of its own short transactions, and a
-  # step that fails is reported without stopping the steps after it; the
+  # Its retention purgers for Ai::RetentionPurger (hourly):
+  # - Content purge (with retained_probe for /privacy): nulls expired message
+  #   bodies and code cards and expired weekly review notes at content_expires_at
+  #   (90 days, or a shorter school expiry).
+  # - Metadata purge: deletes expired turns, review marks, threads (deleting
+  #   their worrying flags' notifications first and cascading messages, flags
+  #   and review marks), remaining expired flags (with their notifications),
+  #   expired exercise counters (flags before counters, turn -> thread ->
+  #   counter order), and alert windows older than 24 hours.
+  # Each step runs in short batched transactions with FOR UPDATE SKIP LOCKED,
+  # and a step that fails is reported without stopping the steps after it; the
   # first failure is raised once every step has run, so the task reports it.
   module Purger
     FEATURE_KEY = TurnEnvelope::FEATURE_KEY
@@ -32,20 +40,49 @@ module StudyHelper
 
     def register!
       Ai::OperatorPurger.register_user_content_purger(FEATURE_KEY, method(:purge_user_content))
-      Ai::RetentionPurger.register_content_purger(FEATURE_KEY, method(:purge_expired_content))
+      Ai::RetentionPurger.register_content_purger(
+        FEATURE_KEY,
+        method(:purge_expired_content),
+        retained_probe: method(:retained_content?)
+      )
       Ai::RetentionPurger.register_metadata_purger(FEATURE_KEY, method(:purge_expired_metadata))
+    end
+
+    # Registered as RetentionPurger retained_probe so /privacy keeps a retired
+    # entry visible while any unpurged message text, code card, or review note
+    # remains at that school.
+    def retained_content?(school_id:, feature_key: FEATURE_KEY, now: Time.current)
+      _ = now
+      return false unless school_id && feature_key.to_s == FEATURE_KEY
+
+      StudyHelperMessage.where(school_id: school_id).where("body IS NOT NULL OR code_card IS NOT NULL").exists? ||
+        StudyHelperReviewMark.where(school_id: school_id).where.not(note: nil).exists?
     end
 
     # Registered on Ai::RetentionPurger: content past its expiry. Returns the
     # number of rows changed.
     def purge_expired_content(now: Time.current, batch_size: DEFAULT_BATCH_SIZE)
-      run_steps("content", review_notes: -> { null_expired_review_notes!(now: now, batch_size: batch_size) })
+      run_steps(
+        "content",
+        messages: -> { null_expired_message_content!(now: now, batch_size: batch_size) },
+        review_notes: -> { null_expired_review_notes!(now: now, batch_size: batch_size) }
+      )
     end
 
     # Registered on Ai::RetentionPurger: metadata past its expiry. Returns the
-    # number of rows deleted.
+    # number of rows deleted. Step order follows TurnRecorder and
+    # purge_user_content (turn -> thread -> flag -> counter), with flags
+    # deleted before counters.
     def purge_expired_metadata(now: Time.current, batch_size: DEFAULT_BATCH_SIZE)
-      run_steps("metadata", review_marks: -> { delete_expired_review_marks!(now: now, batch_size: batch_size) })
+      run_steps(
+        "metadata",
+        turns: -> { delete_expired_turns!(now: now, batch_size: batch_size) },
+        review_marks: -> { delete_expired_review_marks!(now: now, batch_size: batch_size) },
+        threads: -> { delete_expired_threads!(now: now, batch_size: batch_size) },
+        flags: -> { delete_expired_flags!(now: now, batch_size: batch_size) },
+        counters: -> { delete_expired_counters!(now: now, batch_size: batch_size) },
+        alert_windows: -> { delete_expired_alert_windows!(now: now, batch_size: batch_size) }
+      )
     end
 
     def run_steps(kind, steps)
@@ -62,6 +99,21 @@ module StudyHelper
       total
     end
 
+    def null_expired_message_content!(now:, batch_size:)
+      total = 0
+      loop do
+        changed = StudyHelperMessage.transaction do
+          ids = StudyHelperMessage.where("body IS NOT NULL OR code_card IS NOT NULL")
+            .where(content_expires_at: ..now)
+            .order(:id).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").pluck(:id)
+          ids.empty? ? 0 : StudyHelperMessage.where(id: ids).update_all(body: nil, code_card: nil)
+        end
+        total += changed
+        break if changed < batch_size
+      end
+      total
+    end
+
     def null_expired_review_notes!(now:, batch_size:)
       total = 0
       loop do
@@ -72,6 +124,20 @@ module StudyHelper
         end
         total += changed
         break if changed < batch_size
+      end
+      total
+    end
+
+    def delete_expired_turns!(now:, batch_size:)
+      total = 0
+      loop do
+        deleted = StudyHelperTurn.transaction do
+          ids = StudyHelperTurn.where(metadata_expires_at: ..now)
+            .order(:id).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").pluck(:id)
+          ids.empty? ? 0 : StudyHelperTurn.where(id: ids).delete_all
+        end
+        total += deleted
+        break if deleted < batch_size
       end
       total
     end
@@ -90,8 +156,76 @@ module StudyHelper
       total
     end
 
-    # Returns the number of rows deleted.
-    def purge_user_content(school_id:, user_id:)
+    def delete_expired_threads!(now:, batch_size:)
+      total = 0
+      loop do
+        batch_count = 0
+        deleted = StudyHelperThread.transaction do
+          ids = StudyHelperThread.where(metadata_expires_at: ..now)
+            .order(:id).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").pluck(:id)
+          next 0 if ids.empty?
+
+          batch_count = ids.size
+          flag_ids = StudyHelperFlag.where(thread_id: ids).order(:id).lock.pluck(:id)
+          notifications = flag_ids.any? ? Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flag_ids).delete_all : 0
+          notifications + StudyHelperThread.where(id: ids).delete_all
+        end
+        total += deleted
+        break if batch_count < batch_size
+      end
+      total
+    end
+
+    def delete_expired_flags!(now:, batch_size:)
+      total = 0
+      loop do
+        batch_count = 0
+        deleted = StudyHelperFlag.transaction do
+          ids = StudyHelperFlag.where(metadata_expires_at: ..now)
+            .order(:id).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").pluck(:id)
+          next 0 if ids.empty?
+
+          batch_count = ids.size
+          notifications = Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: ids).delete_all
+          notifications + StudyHelperFlag.where(id: ids).delete_all
+        end
+        total += deleted
+        break if batch_count < batch_size
+      end
+      total
+    end
+
+    def delete_expired_counters!(now:, batch_size:)
+      total = 0
+      loop do
+        deleted = StudyHelperExerciseCounter.transaction do
+          ids = StudyHelperExerciseCounter.where(metadata_expires_at: ..now)
+            .order(:id).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").pluck(:id)
+          ids.empty? ? 0 : StudyHelperExerciseCounter.where(id: ids).delete_all
+        end
+        total += deleted
+        break if deleted < batch_size
+      end
+      total
+    end
+
+    def delete_expired_alert_windows!(now:, batch_size:)
+      cutoff = now - StudyHelperAlertWindow::RETENTION
+      total = 0
+      loop do
+        deleted = StudyHelperAlertWindow.transaction do
+          ids = StudyHelperAlertWindow.where(last_claimed_at: ..cutoff)
+            .order(:id).limit(batch_size).lock("FOR UPDATE SKIP LOCKED").pluck(:id)
+          ids.empty? ? 0 : StudyHelperAlertWindow.where(id: ids).delete_all
+        end
+        total += deleted
+        break if deleted < batch_size
+      end
+      total
+    end
+
+    # Returns the number of rows deleted or cleared.
+    def purge_user_content(school_id:, user_id:, now: Time.current)
       total = 0
       turn_ids = StudyHelperTurn.where(school_id: school_id, user_id: user_id).order(:id).lock.pluck(:id)
       total += StudyHelperTurn.where(id: turn_ids).delete_all if turn_ids.any?
@@ -100,9 +234,11 @@ module StudyHelper
       if thread_ids.any?
         total += StudyHelperMessage.where(school_id: school_id, thread_id: thread_ids).count
         total += StudyHelperReviewMark.where(school_id: school_id, thread_id: thread_ids).delete_all
-        flags = StudyHelperFlag.where(school_id: school_id, thread_id: thread_ids)
-        total += Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flags.select(:id)).delete_all
-        total += flags.count
+        flag_ids = StudyHelperFlag.where(school_id: school_id, thread_id: thread_ids).order(:id).lock.pluck(:id)
+        if flag_ids.any?
+          total += Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flag_ids).delete_all
+          total += flag_ids.size
+        end
         total += StudyHelperThread.where(id: thread_ids).delete_all
       end
 
@@ -110,8 +246,47 @@ module StudyHelper
       total += StudyHelperExerciseCounter.where(id: counter_ids).delete_all if counter_ids.any?
 
       total += StudyHelperAlertWindow.where(school_id: school_id, user_id: user_id).delete_all
-      total += StudyHelperReviewMark.where(school_id: school_id, reviewer_user_id: user_id).update_all(reviewer_user_id: nil)
-      total + StudyHelperDisclosureAck.where(school_id: school_id, user_id: user_id).delete_all
+      readiness_ids = StudyHelperReadiness.where(school_id: school_id, user_id: user_id).order(:id).lock.pluck(:id)
+      total += StudyHelperReadiness.where(id: readiness_ids).delete_all if readiness_ids.any?
+      total += StudyHelperDisclosureAck.where(school_id: school_id, user_id: user_id).delete_all
+      total + clear_staff_refs!(school_id: school_id, user_id: user_id, now: now)
+    end
+
+    def clear_staff_refs!(school_id:, user_id:, now:)
+      cleared = 0
+      cleared += StudyHelperReviewMark.where(school_id: school_id, reviewer_user_id: user_id).update_all(reviewer_user_id: nil, updated_at: now)
+      cleared += StudyHelperReadiness.where(school_id: school_id, set_by_user_id: user_id).update_all(set_by_user_id: nil, updated_at: now)
+      cleared += StudyHelperTestCohort.where(school_id: school_id, set_by_user_id: user_id).update_all(set_by_user_id: nil, updated_at: now)
+      cleared += StudyHelperBlockCheck.where(school_id: school_id, recorded_by_user_id: user_id).update_all(recorded_by_user_id: nil)
+      cleared + StudyHelperGateRecord.where(school_id: school_id, recorded_by_user_id: user_id).update_all(recorded_by_user_id: nil, updated_at: now)
+    end
+
+    # Called from User#before_destroy (prepend: true), before dependent: :delete_all
+    # removes the user's threads and cascades their flags. Deletes notifications
+    # whose polymorphic notifiable is one of those flags.
+    def cleanup_for_deleted_user!(user_id)
+      return 0 unless user_id
+
+      delete_flag_notifications_for_threads!(StudyHelperThread.where(user_id: user_id))
+    end
+
+    # Called from Cohort#before_destroy, before DELETE FROM cohorts cascades
+    # the cohort's threads and their flags. Deletes notifications whose
+    # polymorphic notifiable is one of those flags.
+    def cleanup_for_deleted_cohort!(cohort_id)
+      return 0 unless cohort_id
+
+      delete_flag_notifications_for_threads!(StudyHelperThread.where(cohort_id: cohort_id))
+    end
+
+    def delete_flag_notifications_for_threads!(thread_scope)
+      thread_ids = thread_scope.order(:id).lock.pluck(:id)
+      return 0 if thread_ids.empty?
+
+      flag_ids = StudyHelperFlag.where(thread_id: thread_ids).order(:id).lock.pluck(:id)
+      return 0 if flag_ids.empty?
+
+      Notification.where(notifiable_type: "StudyHelperFlag", notifiable_id: flag_ids).delete_all
     end
   end
 end
