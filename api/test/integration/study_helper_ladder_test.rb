@@ -98,7 +98,12 @@ class StudyHelperLadderTest < ActionDispatch::IntegrationTest
     assert_equal [ second[:id], first[:id] ], panel["earlier_threads"].map { |item| item["id"] }, "earlier threads stay listed, newest first"
     assert_equal 10, panel["earlier_threads"].first["message_count"]
     assert_equal true, panel.dig("thread", "at_handoff"), "at the hand-off, the panel makes Ask Leon prominent"
-    assert_equal({ "exercise_label" => @block.title, "open_help_request_id" => nil }, panel["ask_leon"])
+    assert_equal({
+      "exercise_label" => @block.title,
+      "exercise_path" => "/lessons/#{@lesson.id}?cohort_id=#{@cohort.id}#block-#{@block.id}",
+      "open_help_request_id" => nil,
+      "support_instructor_id" => nil
+    }, panel["ask_leon"])
 
     request = HelpRequest.create!(student: @learner, cohort: @cohort, context_type: :exercise, context_source: :primary, context_id: @block.id,
       context_label: @block.title, context_path: "/lessons/#{@block.lesson_id}", category: :concept, message: "Stuck.")

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_020100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_030100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -1957,7 +1957,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_020100) do
     t.index ["school_id", "channel_id", "id"], name: "idx_messages_school_id_channel_id_id", unique: true
     t.index ["school_id", "direct_conversation_id", "id"], name: "idx_messages_school_id_dm_id_id", unique: true
     t.index ["school_id", "id"], name: "idx_messages_school_id_id", unique: true
-    t.check_constraint "(source_type IS NULL) = (source_id IS NULL) AND (source_type IS NULL OR (source_type::text = ANY (ARRAY['Lesson'::character varying::text, 'Submission'::character varying::text, 'HelpRequest'::character varying::text, 'Intervention'::character varying::text])))", name: "messages_source_pair"
+    t.check_constraint "(source_type IS NULL) = (source_id IS NULL) AND (source_type IS NULL OR (source_type::text = ANY (ARRAY['Lesson'::character varying::text, 'Submission'::character varying::text, 'HelpRequest'::character varying::text, 'Intervention'::character varying::text, 'StudyHelperThread'::character varying::text])))", name: "messages_source_pair"
     t.check_constraint "email_application IS NULL OR email_application::text = 'csg_learn'::text", name: "messages_email_application_valid"
   end
 
@@ -2796,11 +2796,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_020100) do
     t.datetime "alert_email_sent_at"
     t.datetime "alert_settled_at"
     t.bigint "help_request_id"
+    t.bigint "dm_message_id"
     t.index ["alert_next_attempt_at", "id"], name: "idx_study_helper_flags_alert_due", where: "((alert_state)::text = 'pending'::text)"
+    t.index ["dm_message_id"], name: "idx_study_helper_flags_dm_message", where: "(dm_message_id IS NOT NULL)"
     t.index ["help_request_id"], name: "idx_study_helper_flags_help_request", where: "(help_request_id IS NOT NULL)"
     t.index ["message_id"], name: "idx_study_helper_flags_message", where: "(message_id IS NOT NULL)"
     t.index ["metadata_expires_at"], name: "idx_study_helper_flags_metadata_expiry"
     t.index ["school_id", "thread_id"], name: "idx_study_helper_flags_thread"
+    t.index ["thread_id", "dm_message_id"], name: "idx_study_helper_flags_ask_leon_dm_message", unique: true, where: "(((kind)::text = 'ask_leon'::text) AND (dm_message_id IS NOT NULL))"
     t.index ["thread_id", "help_request_id"], name: "idx_study_helper_flags_ask_leon_help_request", unique: true, where: "((kind)::text = 'ask_leon'::text)"
     t.index ["thread_id", "kind", "message_id"], name: "idx_study_helper_flags_reply_message", unique: true, where: "((kind)::text = 'blocked_reply'::text)"
     t.index ["thread_id", "kind"], name: "idx_study_helper_flags_once_per_thread", unique: true, where: "((kind)::text = ANY ((ARRAY['reached_step_4'::character varying, 'repeated_answer_requests'::character varying, 'many_new_threads'::character varying])::text[]))"
@@ -3701,6 +3704,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_020100) do
   add_foreign_key "study_helper_exercise_counters", "schools", name: "fk_study_helper_exercise_counters_school"
   add_foreign_key "study_helper_exercise_counters", "users", name: "fk_study_helper_exercise_counters_user", on_delete: :cascade
   add_foreign_key "study_helper_flags", "help_requests", name: "fk_study_helper_flags_help_request", on_delete: :nullify
+  add_foreign_key "study_helper_flags", "messages", column: "dm_message_id", name: "fk_study_helper_flags_dm_message", on_delete: :nullify
   add_foreign_key "study_helper_flags", "schools", name: "fk_study_helper_flags_school"
   add_foreign_key "study_helper_flags", "study_helper_messages", column: "message_id", name: "fk_study_helper_flags_message", on_delete: :nullify
   add_foreign_key "study_helper_flags", "study_helper_threads", column: ["school_id", "thread_id"], primary_key: ["school_id", "id"], name: "fk_study_helper_flags_thread_school", on_delete: :cascade

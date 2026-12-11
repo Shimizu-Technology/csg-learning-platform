@@ -11,6 +11,12 @@ export function hintHelpRequestLinkPath(linkId: number) {
   return `/admin/hint-helper/help-request-links/${linkId}`
 }
 
+/** A hint helper conversation attached to a direct message by Ask Leon, opened from the DM card. */
+export function hintDmCardPath(messageId: number, returnTo?: string) {
+  const safe = returnTo ? safeInternalReturnPath(returnTo, '') : ''
+  return withQuery(`/admin/hint-helper/dm-cards/${messageId}`, { return_to: safe || undefined })
+}
+
 /** The conversation behind a worrying-message alert, opened by the platform owner at any school. */
 export function hintAlertPath(flagId: number) {
   return `/hint-helper/alerts/${flagId}`
@@ -218,10 +224,11 @@ export function directMessagePath(
 }
 
 /** Staff view of a message's source record (L-1.8). A follow-up plan is a staff-only source (L-2.5). */
-export function staffMessageSourcePath(source: { type: 'lesson' | 'submission' | 'help_request' | 'intervention'; id: number; cohort_id?: number | null }, returnTo?: string) {
+export function staffMessageSourcePath(source: { type: 'lesson' | 'submission' | 'help_request' | 'intervention' | 'study_helper_thread'; id: number; cohort_id?: number | null }, returnTo?: string) {
   if (source.type === 'submission') return submissionPath(source.id, { cohortId: source.cohort_id || undefined, returnTo })
   if (source.type === 'help_request') return helpRequestPath(source.id, returnTo)
   if (source.type === 'intervention') return interventionPath(source.id, returnTo)
+  if (source.type === 'study_helper_thread') return hintConversationPath(source.id)
   return lessonLearnerPath(source.id, source.cohort_id)
 }
 

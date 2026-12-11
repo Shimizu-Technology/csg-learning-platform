@@ -54,6 +54,19 @@ export function HelpRequestHintConversation() {
   )
 }
 
+/** Staff: a conversation Ask Leon attached to a direct message, opened from the DM source card. */
+export function DmCardHintConversation() {
+  const id = Number(useParams<{ id: string }>().id)
+  const back = useBackLink({ returnTo: '/messages', returnLabel: 'Messages' })
+  return (
+    <HintConversation
+      key={id}
+      back={back}
+      source={{ load: () => api.getStudyHelperDmCard(id), transcript: () => api.getStudyHelperDmCardTranscript(id) }}
+    />
+  )
+}
+
 /** The platform owner: the conversation behind a worrying-message alert, at any school. */
 export function AlertHintConversation() {
   const flagId = Number(useParams<{ flagId: string }>().flagId)

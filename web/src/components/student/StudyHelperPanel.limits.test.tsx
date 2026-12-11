@@ -18,7 +18,7 @@ vi.mock('../../lib/api', () => ({
 const disclosure = { version: '2026-12-07', text: 'This is an AI helper.', reminder: 'AI helper: hints, not answers.', acknowledged: true }
 // Midnight in the school's time zone (the page's school time, UTC+10).
 const RESETS_AT = '2026-12-11T00:00:00+10:00'
-const available = { mode: 'available', instructor_first_name: 'Leon', ended_on: null, route: 'help_request' } as const
+const available = { mode: 'available', instructor_first_name: 'Leon', ended_on: null, access_ends_on: null, route: 'help_request' } as const
 const open = (remaining: number, support: Limits['support'] = available): Limits => ({
   state: 'open', daily_limit: 30, remaining_today: remaining, resets_at: RESETS_AT, resumes_on: null, support,
 })
@@ -42,7 +42,7 @@ afterEach(async () => {
 })
 
 async function renderPanel(limits: Limits) {
-  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [], limits, ask_leon: { exercise_label: 'Sum a list', open_help_request_id: null } }, error: null, status: 200 })
+  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: null, earlier_threads: [], limits, ask_leon: { exercise_label: 'Sum a list', exercise_path: '/lessons/2?cohort_id=3#block-7', open_help_request_id: null, support_instructor_id: null } }, error: null, status: 200 })
   await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />))
 }
 
@@ -117,7 +117,7 @@ it('announces a new worrying answer to screen readers in either shape, and never
   const announced = () => host.querySelector('[data-study-helper-announcement]')
   const fixed = { id: 8, role: 'assistant' as const, kind: 'worrying_fixed', created_at: '2026-12-07T01:00:01Z', body: 'Fixed text with the crisis line. Leon has been told about your message.', expired: false, redacted: [] }
   const mine = { id: 7, role: 'student' as const, kind: 'student', created_at: '2026-12-07T01:00:00Z', body: 'Something worrying', expired: false, redacted: [] }
-  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: { id: 4, messages: [mine, fixed], at_handoff: false }, earlier_threads: [], limits: open(30), ask_leon: { exercise_label: 'Sum a list', open_help_request_id: null } }, error: null, status: 200 })
+  mocks.getPanel.mockResolvedValue({ data: { available: true, disclosure, message_max: 1500, thread: { id: 4, messages: [mine, fixed], at_handoff: false }, earlier_threads: [], limits: open(30), ask_leon: { exercise_label: 'Sum a list', exercise_path: '/lessons/2?cohort_id=3#block-7', open_help_request_id: null, support_instructor_id: null } }, error: null, status: 200 })
   await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />))
   expect(announced()?.getAttribute('aria-live')).toBe('polite')
   expect(announced()?.textContent).toBe('')
@@ -137,20 +137,25 @@ it('announces a new worrying answer to screen readers in either shape, and never
 })
 
 it('names no one when the instructor is unknown or blocked', async () => {
-  await renderPanel(atLimit({ mode: 'available', instructor_first_name: null, ended_on: null, route: 'help_request' }))
+  await renderPanel(atLimit({ mode: 'available', instructor_first_name: null, ended_on: null, access_ends_on: null, route: 'help_request' }))
   expect(limitBox()?.textContent).toContain("If you're stuck now, ask your instructor.")
 })
 
-it('once support has ended, gives the date and points to the If you get stuck section, with no reply promised', async () => {
-  await renderPanel(atLimit({ mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', route: null }))
-  const text = limitBox()?.textContent ?? ''
-  expect(text).toContain('Instructor support for this course ended on Dec 1, 2026. The If you get stuck section below has other ways to get unstuck.')
-  expect(text).not.toMatch(/ask|reply|will get back/i)
+it('once support has ended, gives the date and points to the If you get stuck section once, with no reply promised', async () => {
+  await renderPanel(atLimit({ mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', access_ends_on: null, route: null }))
+  const status = host.querySelector('[data-study-helper-support-status="ended"]')
+  expect(status?.textContent).toContain('Instructor support for this course ended on Dec 1, 2026. The If you get stuck section below has other ways to get unstuck.')
+  expect(limitBox()?.textContent).not.toContain('Instructor support for this course ended on')
+  expect(host.textContent?.match(/Instructor support for this course ended on/g)).toHaveLength(1)
+  expect(status?.textContent ?? '').not.toMatch(/ask|reply|will get back/i)
 })
 
-it('says instructor help is not available when there is no support for another reason', async () => {
-  await renderPanel(atLimit({ mode: 'unavailable', instructor_first_name: null, ended_on: null, route: null }))
-  expect(limitBox()?.textContent).toContain("Instructor help isn't available for this course right now.")
+it('says instructor help is not available once when there is no support for another reason', async () => {
+  await renderPanel(atLimit({ mode: 'unavailable', instructor_first_name: null, ended_on: null, access_ends_on: null, route: null }))
+  const status = host.querySelector('[data-study-helper-support-status="unavailable"]')
+  expect(status?.textContent).toContain("Instructor help isn't available for this course right now.")
+  expect(limitBox()?.textContent).not.toContain("Instructor help isn't available")
+  expect(host.textContent?.match(/Instructor help isn't available/g)).toHaveLength(1)
 })
 
 it('uses the lowered limit of a test cohort in the message', async () => {
@@ -168,11 +173,12 @@ it('at the monthly stop says when the helper is back, with the same support line
 
 it('shows the stop a turn ran into instead of a failure notice', async () => {
   await renderPanel(open(1))
-  mocks.send.mockResolvedValue(turn('budget_stop', atCap({ mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', route: null })))
+  mocks.send.mockResolvedValue(turn('budget_stop', atCap({ mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', access_ends_on: null, route: null })))
   await send('Hint?')
   expect(host.querySelector('[role="alert"]')).toBeNull()
   expect(limitBox()?.textContent).toContain('The hint helper is taking a break until Jan 1, 2027.')
-  expect(limitBox()?.textContent).toContain('Instructor support for this course ended on Dec 1, 2026.')
+  expect(limitBox()?.textContent).not.toContain('Instructor support for this course ended on')
+  expect(host.querySelector('[data-study-helper-support-status="ended"]')?.textContent).toContain('Instructor support for this course ended on Dec 1, 2026.')
 })
 
 it('says the helper is busy and counts nothing when the slot is taken', async () => {

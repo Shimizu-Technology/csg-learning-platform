@@ -8439,6 +8439,8 @@ export interface paths {
                 query: {
                     cohort_id: number;
                     content_block_id: number;
+                    /** @description Optional conversation id to open instead of the latest conversation on this exercise, honoured only when it belongs to the learner and this exercise and has not expired. */
+                    thread?: number;
                 };
                 header?: never;
                 path?: never;
@@ -8824,6 +8826,130 @@ export interface paths {
                     content?: never;
                 };
                 /** @description Not a link the viewer may open, or its conversation has expired */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/dm_cards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a hint helper conversation attached to a direct message
+         * @description For staff who can read the direct message and the conversation (school admins and staff assigned to its cohort): the same view as opening the conversation. Each open is logged with the reader and time (conversation_read, dm_card).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The conversation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperConversationResponse"];
+                    };
+                };
+                /** @description Not staff here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a direct message card the viewer may open, or its conversation has expired */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Maintenance: the read writes an audit event, so it waits until maintenance ends */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/study_helper/dm_cards/{id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Copy the transcript of a conversation attached to a direct message
+         * @description For the same readers as the direct message card: plain text of what the learner saw. Each copy is logged with the reader and time (conversation_read, transcript_copy).
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The transcript */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StudyHelperTranscriptResponse"];
+                    };
+                };
+                /** @description Not staff here */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not a direct message card the viewer may open, or its conversation has expired */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -15011,7 +15137,7 @@ export interface components {
             avatar_url: string | null;
             blocked_at: string;
         };
-        MessageSourceType: "lesson" | "submission" | "help_request" | "intervention";
+        MessageSourceType: "lesson" | "submission" | "help_request" | "intervention" | "study_helper_thread";
         MessageSourceSummary: {
             type: components["schemas"]["MessageSourceType"];
             id: number | null;
@@ -19408,7 +19534,7 @@ export interface components {
             /** @description The learner's other conversations on this exercise, newest first. thread is the latest. */
             earlier_threads: components["schemas"]["StudyHelperThreadSummary"][];
             limits: components["schemas"]["StudyHelperLimits"];
-            /** @description Null unless the learner could ask about this exercise now: enrolled in the cohort with guided help, on an exercise of the cohort's course that the lesson page lets them read. */
+            /** @description Null unless the learner could ask about this exercise now: enrolled in the cohort with active guided help or self-paced course questions, on an exercise of the cohort's course that the lesson page lets them read. */
             ask_leon: components["schemas"]["StudyHelperAskLeonPrefill"] | null;
         };
         /** @description The learner's hint messages today and any limit reached, with the support line to show beside it. It never carries amounts: a learner never sees money. */
@@ -19440,6 +19566,8 @@ export interface components {
                 instructor_first_name: string | null;
                 /** @description For ended: the day instructor support ended, in the school's time zone. Otherwise null. */
                 ended_on: string | null;
+                /** @description For ended: the day the enrollment's course access ends in the school's time zone, or null when access has no end date. Otherwise null. */
+                access_ends_on: string | null;
                 /** @description For available: where Ask Leon goes. help_request: a help request in the Support queue (guided help). course_question: a message to the support instructor (self-paced). Otherwise null. */
                 route: ("help_request" | "course_question") | null;
             };
@@ -19615,12 +19743,16 @@ export interface components {
              */
             state: "available" | "expired";
         };
-        /** @description What Ask Leon prefills and whether a send follows up an open request. */
+        /** @description What Ask Leon prefills and where it sends for this exercise. */
         StudyHelperAskLeonPrefill: {
-            /** @description The exercise's name, as the Support queue labels it. */
+            /** @description The exercise's name, as Ask Leon labels it. */
             exercise_label: string;
-            /** @description The learner's open or acknowledged help request on this exercise, which an Ask Leon send follows up. Null when a send creates a request. */
+            /** @description The internal learner path to this exercise block. */
+            exercise_path: string;
+            /** @description The learner's open or acknowledged help request on this exercise, which a guided Ask Leon send follows up. Null when a send creates a request or uses course questions. */
             open_help_request_id: number | null;
+            /** @description The support instructor's user id for a self-paced course question. Null for guided cohorts. */
+            support_instructor_id: number | null;
         };
         StudyHelperAskLeonRequest: {
             cohort_id: number;

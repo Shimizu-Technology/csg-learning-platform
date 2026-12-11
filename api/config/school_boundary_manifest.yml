@@ -4875,6 +4875,26 @@ api/v1/study_helper/disclosure_acks#create:
   tests:
     - test/integration/study_helper_first_turn_test.rb
   reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/dm_cards#show:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + visible non-deleted DM message at the context's school from DirectConversation.visible_for with StudyHelperThread source + thread from ConversationAccess.staff_scope + conversation_read audit (access path dm_card, ids only) before the response"
+  routes:
+    - "GET /api/v1/study_helper/dm_cards/:id(.:format)"
+  tests:
+    - test/integration/study_helper_ask_leon_self_paced_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
+api/v1/study_helper/dm_cards#transcript:
+  observer: deny
+  scope: school_scoped
+  school_path: cohort
+  policy: "authorize_school_request! (required) + require_active_school_context! + school staff + visible non-deleted DM message at the context's school from DirectConversation.visible_for with StudyHelperThread source + thread from ConversationAccess.staff_scope + conversation_read audit (access path transcript_copy, ids only) before the response; learner-visible messages only"
+  routes:
+    - "GET /api/v1/study_helper/dm_cards/:id/transcript(.:format)"
+  tests:
+    - test/integration/study_helper_ask_leon_self_paced_test.rb
+  reviewed_lookups: *clerk_authentication_lookups
 api/v1/study_helper/help_request_links#show:
   observer: deny
   scope: school_scoped

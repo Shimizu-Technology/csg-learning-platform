@@ -151,4 +151,21 @@ describe('useMessageMutations', () => {
     })
     expect(api.createDirectMessage).not.toHaveBeenCalled()
   })
+
+  it('attaches a draft study_helper_thread source when sent and preserves it across retry', async () => {
+    const hook = await mountMutations(root)
+    const draftSource = { type: 'study_helper_thread' as const, id: 41, title: 'Sum a list' }
+    api.createDirectMessage.mockResolvedValueOnce({ data: null, error: 'Temporary failure' })
+
+    await act(async () => {
+      expect(hook.current.sendComposerMessage({ body: "I'm still stuck on Sum a list after the hints.", mentionUserIds: [], source: draftSource })).toBe(true)
+    })
+    expect(sentPayload(0)).toMatchObject({ source_type: 'study_helper_thread', source_id: 41 })
+
+    const failed = hook.messages.find((message) => message.failed)!
+    expect(failed.retrySend?.source).toEqual(draftSource)
+    api.createDirectMessage.mockResolvedValueOnce({ data: { message: serverMessage(88, failed.client_message_id!, failed.body) }, error: null })
+    await act(async () => { await hook.current.retryFailedMessage(failed) })
+    expect(sentPayload(1)).toMatchObject({ client_message_id: failed.client_message_id, source_type: 'study_helper_thread', source_id: 41 })
+  })
 })

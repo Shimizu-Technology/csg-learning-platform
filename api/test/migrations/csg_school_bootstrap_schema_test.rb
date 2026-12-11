@@ -56,6 +56,8 @@ require Rails.root.join("db/migrate/20261208010100_validate_study_helper_flags_a
 require Rails.root.join("db/migrate/20261209010000_create_study_helper_review_marks").to_s
 require Rails.root.join("db/migrate/20261209020000_create_study_helper_help_request_links").to_s
 require Rails.root.join("db/migrate/20261209020100_validate_study_helper_help_request_link_keys").to_s
+require Rails.root.join("db/migrate/20261209030000_allow_study_helper_thread_message_source").to_s
+require Rails.root.join("db/migrate/20261209030100_validate_study_helper_thread_message_source").to_s
 
 class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   teardown { reset_cache }
@@ -115,6 +117,8 @@ class CsgSchoolBootstrapSchemaTest < ActiveSupport::TestCase
   # The incomplete bootstrap schema predates Wave 2 ownership references.
   def roll_back_school_ownership
     [
+      ValidateStudyHelperThreadMessageSource,
+      AllowStudyHelperThreadMessageSource,
       ValidateStudyHelperHelpRequestLinkKeys,
       CreateStudyHelperHelpRequestLinks,
       CreateStudyHelperReviewMarks,

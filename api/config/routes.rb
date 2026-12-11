@@ -88,6 +88,9 @@ Rails.application.routes.draw do
         resources :help_request_links, only: [ :show ] do
           member { get :transcript }
         end
+        resources :dm_cards, only: [ :show ] do
+          member { get :transcript }
+        end
       end
 
       # The platform owner: the weekly review of conversations at every school

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { StudyHelperPanel, type HelpPlacement, type UnavailableAsk } from './StudyHelperPanel'
-import { StudyHelperAskLeon } from './StudyHelperAskLeon'
+import { StudyHelperAskLeon, StudyHelperCourseQuestionAsk } from './StudyHelperAskLeon'
 import type { ContentBlockSummary } from '../../types/api'
 import type { HintArrival } from '../../lib/hintHandoff'
 import { prefersReducedMotion } from '../../lib/motion'
@@ -29,7 +29,7 @@ export type { HintArrival }
 // per block (study_helper_panel) and rechecks it on every helper request, so
 // this only reflects it. A saved copy of the lesson can't authorize anything,
 // so it shows no panel area.
-export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arrival, onArrivalClosed, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; helpAt: HelpPlacement; arrival?: HintArrival; onArrivalClosed?: (blockId: number) => void; className?: string }) {
+export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arrival, requestedThreadId, onArrivalClosed, className = '' }: { block: Pick<ContentBlockSummary, 'id' | 'body' | 'study_helper_panel'>; cohortId?: number | null; savedData: boolean; helpAt: HelpPlacement; arrival?: HintArrival; requestedThreadId?: number | null; onArrivalClosed?: (blockId: number) => void; className?: string }) {
   // The server can close the helper after the page loaded (a send or the
   // panel read answers unavailable); the panel then shows the closed state,
   // and anything Hafa Code attached is dropped unsent. While the course's
@@ -71,7 +71,7 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
   if (state === 'available' && cohortId) {
     return (
       <section aria-labelledby={`hint-helper-${block.id}`} data-study-helper-panel="available" className={`min-w-0 rounded-2xl border border-line bg-surface-raised p-4 ${className}`}>
-        <StudyHelperPanel blockId={block.id} cohortId={cohortId} helpAt={helpAt} onUnavailable={close} arrival={arrival} onAttachmentRemoved={removeAttachment} />
+        <StudyHelperPanel blockId={block.id} cohortId={cohortId} helpAt={helpAt} onUnavailable={close} arrival={arrival} requestedThreadId={requestedThreadId} onAttachmentRemoved={removeAttachment} />
       </section>
     )
   }
@@ -84,18 +84,30 @@ export function StudyHelperPanelArea({ block, cohortId, savedData, helpAt, arriv
         <p className="font-medium text-ink">The hint helper isn't available for this exercise.</p>
         {hasStuckSection(block.body) && <p>Try the If you get stuck section in this exercise.</p>}
         {closed && ask && cohortId && (
-          <StudyHelperAskLeon
-            cohortId={cohortId}
-            blockId={block.id}
-            threadId={ask.threadId}
-            exerciseLabel={ask.exerciseLabel}
-            openRequestId={ask.openRequestId}
-            instructorName={ask.instructorName}
-            prominent
-            onSent={(data) => setAsk((current) => current && { ...current, openRequestId: data.help_request.id })}
-            onFieldFocus={keepInView}
-            onFieldBlur={endKeepInView}
-          />
+          ask.route === 'help_request' ? (
+            <StudyHelperAskLeon
+              cohortId={cohortId}
+              blockId={block.id}
+              threadId={ask.threadId}
+              exerciseLabel={ask.exerciseLabel}
+              openRequestId={ask.openRequestId}
+              instructorName={ask.instructorName}
+              prominent
+              onSent={(data) => setAsk((current) => current && current.route === 'help_request' ? { ...current, openRequestId: data.help_request.id } : current)}
+              onFieldFocus={keepInView}
+              onFieldBlur={endKeepInView}
+            />
+          ) : (
+            <StudyHelperCourseQuestionAsk
+              cohortId={cohortId}
+              threadId={ask.threadId}
+              exerciseLabel={ask.exerciseLabel}
+              exercisePath={ask.exercisePath}
+              supportInstructorId={ask.supportInstructorId}
+              instructorName={ask.instructorName}
+              prominent
+            />
+          )
         )}
       </div>
     </div>

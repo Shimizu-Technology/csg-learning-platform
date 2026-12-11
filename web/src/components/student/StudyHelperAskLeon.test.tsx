@@ -85,12 +85,12 @@ it('starts the next message from the prefill after an edited one was sent', asyn
 
 it('when the helper closes, the closed card keeps Ask Leon, prominent, for the same exercise and conversation', async () => {
   const block = { id: 7, title: 'Sum a list', body: '', study_helper_panel: 'available' as const }
-  const support = { mode: 'available', instructor_first_name: 'Leon', ended_on: null, route: 'help_request' }
+  const support = { mode: 'available', instructor_first_name: 'Leon', ended_on: null, access_ends_on: null, route: 'help_request' }
   mocks.getPanel.mockResolvedValue({
     data: {
       available: false, disclosure: { version: 'v', text: 't', reminder: 'r', acknowledged: true }, message_max: 1500,
       thread: { id: 41, messages: [{ id: 1, role: 'student', kind: 'student', created_at: '2026-12-09T01:00:00Z', body: 'Why 0?', expired: false, redacted: [] }], at_handoff: false },
-      earlier_threads: [], ask_leon: { exercise_label: 'Sum a list', open_help_request_id: 77 },
+      earlier_threads: [], ask_leon: { exercise_label: 'Sum a list', exercise_path: '/lessons/2?cohort_id=3#block-7', open_help_request_id: 77, support_instructor_id: null },
       limits: { state: 'open', daily_limit: 30, remaining_today: 20, resets_at: '2026-12-11T00:00:00+10:00', resumes_on: null, support },
     },
     error: null, status: 200,
@@ -113,7 +113,7 @@ it('a closed card without Ask Leon (no Support queue, or no exercise name from t
     data: {
       available: false, disclosure: { version: 'v', text: 't', reminder: 'r', acknowledged: true }, message_max: 1500, thread: null,
       earlier_threads: [], ask_leon: null,
-      limits: { state: 'open', daily_limit: 30, remaining_today: 20, resets_at: '2026-12-11T00:00:00+10:00', resumes_on: null, support: { mode: 'available', instructor_first_name: 'Leon', ended_on: null, route: 'help_request' } },
+      limits: { state: 'open', daily_limit: 30, remaining_today: 20, resets_at: '2026-12-11T00:00:00+10:00', resumes_on: null, support: { mode: 'available', instructor_first_name: 'Leon', ended_on: null, access_ends_on: null, route: 'help_request' } },
     },
     error: null, status: 200,
   })

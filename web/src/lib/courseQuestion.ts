@@ -1,5 +1,5 @@
 import { markdownToEditorDoc } from '../components/shared/MarkdownEditor/markdownToEditorJson'
-import { MESSAGE_BODY_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft } from './messageComposerState'
+import { MESSAGE_BODY_LIMIT, MESSAGE_SOURCE_DESTINATION_LIMIT, MESSAGE_SOURCE_TITLE_LIMIT, messageCharacterCount, composerDestinationKey, readComposerDraft, writeComposerDraft, type StoredMessageSource } from './messageComposerState'
 import { editorJsonToMarkdown } from './messageFormat'
 
 /**
@@ -42,17 +42,60 @@ function hasCourseQuestionContext(body: string, url: string) {
   return false
 }
 
+function normalizedDraftSource(source: StoredMessageSource | undefined, destination: string): StoredMessageSource | undefined {
+  if (!source) return undefined
+  const title = source.title.length <= MESSAGE_SOURCE_TITLE_LIMIT
+    ? source.title
+    : source.title.slice(0, MESSAGE_SOURCE_TITLE_LIMIT)
+  const storedDestination = destination.length > 0 && destination.length <= MESSAGE_SOURCE_DESTINATION_LIMIT
+    ? destination
+    : undefined
+  return storedDestination ? { ...source, title, destination: storedDestination } : { ...source, title }
+}
+
 /** Uses the same root-DM draft contract as Messages; never sends a message. */
-export function prefillCourseQuestion(userId: number, conversationId: number, label: string, url: string, storage: Storage) {
+export function prefillCourseQuestion(
+  userId: number,
+  conversationId: number,
+  label: string,
+  url: string,
+  storage: Storage,
+  options?: { message?: string; source?: StoredMessageSource },
+) {
   const key = composerDestinationKey(userId, { type: 'dm', id: conversationId }, null)
   const previous = readComposerDraft(key, storage)
-  if (previous?.body && hasCourseQuestionContext(previous.body, url)) return true
+  const destination = linkDestination(url)
+  const nextSource = normalizedDraftSource(options?.source, destination)
+  if (previous?.body && hasCourseQuestionContext(previous.body, url)) {
+    if (!nextSource) {
+      // Keep an existing attached source only when it belongs to this same exercise.
+      if (!previous.source || previous.source.destination === destination) return true
+      writeComposerDraft(key, { version: previous.version, body: previous.body, content: previous.content }, storage)
+      const saved = readComposerDraft(key, storage)
+      return saved?.body === previous.body && saved?.source === undefined
+    }
+    writeComposerDraft(key, { ...previous, source: nextSource }, storage)
+    const saved = readComposerDraft(key, storage)
+    return saved?.body === previous.body
+      && saved?.source?.type === nextSource.type
+      && saved?.source?.id === nextSource.id
+      && saved?.source?.destination === nextSource.destination
+  }
+  // A new exercise's Ask never carries over an older exercise's attached source.
   const context = courseQuestionContext(label, url)
-  const body = previous?.body.trim() ? `${previous.body}\n\n${context}\n\n` : `${context}\n\n`
+  const messageText = options?.message?.trim()
+  const body = messageText
+    ? (previous?.body.trim() ? `${previous.body}\n\n${context}\n\n${messageText}` : `${context}\n\n${messageText}`)
+    : (previous?.body.trim() ? `${previous.body}\n\n${context}\n\n` : `${context}\n\n`)
   if (messageCharacterCount(body) > MESSAGE_BODY_LIMIT) return false
+  const extraNodes = messageText
+    ? (markdownToEditorDoc(messageText).doc.content || [])
+    : [{ type: 'paragraph' }]
   writeComposerDraft(key, {
     version: 1, body,
-    content: { type: 'doc', content: [...(previous?.content.content || []), ...(markdownToEditorDoc(context).doc.content || []), { type: 'paragraph' }] },
+    content: { type: 'doc', content: [...(previous?.content.content || []), ...(markdownToEditorDoc(context).doc.content || []), ...extraNodes] },
+    ...(nextSource ? { source: nextSource } : {}),
   }, storage)
-  return readComposerDraft(key, storage)?.body === body
+  const saved = readComposerDraft(key, storage)
+  return saved?.body === body && (!nextSource || (saved?.source?.type === nextSource.type && saved?.source?.id === nextSource.id))
 }

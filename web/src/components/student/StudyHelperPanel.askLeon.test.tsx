@@ -15,7 +15,7 @@ vi.mock('../../lib/api', () => ({
 
 const disclosure = { version: '2026-12-07', text: 'This is an AI helper.', reminder: 'AI helper: hints, not answers.', acknowledged: true }
 const RESETS_AT = '2026-12-11T00:00:00+10:00'
-const guided = { mode: 'available', instructor_first_name: 'Leon', ended_on: null, route: 'help_request' } as const
+const guided = { mode: 'available', instructor_first_name: 'Leon', ended_on: null, access_ends_on: null, route: 'help_request' } as const
 const limits = (state: Limits['state'] = 'open', support: Limits['support'] = guided): Limits => ({
   state, daily_limit: 30, remaining_today: state === 'daily_limit' ? 0 : 20, resets_at: RESETS_AT, resumes_on: state === 'budget_stop' ? '2027-01-01' : null, support,
 })
@@ -39,9 +39,12 @@ afterEach(async () => {
   host.remove()
 })
 
-async function renderPanel({ limit = limits(), thread = conversation(), openRequest = null }: { limit?: Limits; thread?: Thread | null; openRequest?: number | null } = {}) {
+async function renderPanel({ limit = limits(), thread = conversation(), openRequest = null, askLeon }: { limit?: Limits; thread?: Thread | null; openRequest?: number | null; askLeon?: components['schemas']['StudyHelperAskLeonPrefill'] | null } = {}) {
+  const prefill = askLeon === undefined
+    ? { exercise_label: 'Sum a list', exercise_path: '/lessons/2?cohort_id=3#block-7', open_help_request_id: openRequest, support_instructor_id: null }
+    : askLeon
   mocks.getPanel.mockResolvedValue({
-    data: { available: true, disclosure, message_max: 1500, thread, earlier_threads: [], limits: limit, ask_leon: { exercise_label: 'Sum a list', open_help_request_id: openRequest } },
+    data: { available: true, disclosure, message_max: 1500, thread, earlier_threads: [], limits: limit, ask_leon: prefill },
     error: null, status: 200,
   })
   await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={vi.fn()} />))
@@ -97,18 +100,43 @@ it('is prominent at the hand-off step, at a limit and when the helper could not 
   expect(section()?.getAttribute('data-study-helper-ask-leon')).toBe('prominent')
 })
 
-it('is not offered for self-paced courses, when support has ended, or when help is not available', async () => {
-  const lines: Limits['support'][] = [
-    { ...guided, route: 'course_question' },
-    { mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', route: null },
-    { mode: 'unavailable', instructor_first_name: null, ended_on: null, route: null },
-  ]
-  for (const support of lines) {
-    await act(async () => root.unmount())
-    root = createRoot(host)
-    await renderPanel({ limit: limits('daily_limit', support) })
-    expect(section()).toBeNull()
-  }
+it('replaces the Ask Leon button with plain wording when support has ended (with or without an access end date) or is unavailable, keeping the helper on', async () => {
+  await renderPanel({
+    limit: limits('open', { mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', access_ends_on: '2027-10-15', route: null }),
+    askLeon: null,
+  })
+  expect(section()).toBeNull()
+  const endedWithAccess = host.querySelector('[data-study-helper-support-status="ended"]')!
+  expect(endedWithAccess.textContent).toBe(
+    'Instructor support for this course ended on Dec 1, 2026. You can keep using the hint helper until your access ends on Oct 15, 2027. The If you get stuck section below has other ways to get unstuck.',
+  )
+  expect(endedWithAccess.querySelector('button')).toBeNull()
+  expect(host.querySelector('textarea')!.disabled).toBe(false)
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await renderPanel({
+    limit: limits('open', { mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', access_ends_on: null, route: null }),
+    askLeon: null,
+  })
+  const endedNoAccess = host.querySelector('[data-study-helper-support-status="ended"]')!
+  expect(endedNoAccess.textContent).toBe(
+    'Instructor support for this course ended on Dec 1, 2026. The If you get stuck section below has other ways to get unstuck.',
+  )
+  expect(endedNoAccess.textContent).not.toContain('until your access ends')
+  expect(endedNoAccess.querySelector('button')).toBeNull()
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  await renderPanel({
+    limit: limits('open', { mode: 'unavailable', instructor_first_name: null, ended_on: null, access_ends_on: null, route: null }),
+    askLeon: null,
+  })
+  const unavailable = host.querySelector('[data-study-helper-support-status="unavailable"]')!
+  expect(unavailable.textContent).toBe(
+    "Instructor help isn't available for this course right now. The If you get stuck section below has other ways to get unstuck.",
+  )
+  expect(unavailable.querySelector('button')).toBeNull()
 })
 
 it('opens a prefilled, editable form in place and sends it with the exercise and the conversation', async () => {
@@ -200,7 +228,7 @@ it('holds the message to the Support queue limit', async () => {
   expect(section()?.textContent).toContain('2,001/2,000')
 })
 
-it('points the failure notice to Ask Leon when it is in the panel, and to Ask for help otherwise', async () => {
+it('points the failure notice to Ask Leon when it is in the panel, to Ask for help when no inline Ask exists, and to If you get stuck when support ended', async () => {
   const failed = { data: { turn: { client_request_id: 'x', status: 'provider_failed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: limits() }, error: null, status: 200 }
   await renderPanel()
   mocks.send.mockResolvedValue(failed)
@@ -210,25 +238,69 @@ it('points the failure notice to Ask Leon when it is in the panel, and to Ask fo
 
   await act(async () => root.unmount())
   root = createRoot(host)
-  const selfPaced = limits('open', { ...guided, route: 'course_question' })
-  await renderPanel({ limit: selfPaced })
-  mocks.send.mockResolvedValue({ ...failed, data: { ...failed.data, limits: selfPaced } })
+  await renderPanel({ askLeon: null })
+  mocks.send.mockResolvedValue(failed)
   await type(host.querySelector('textarea')!, 'Hint?')
   await submit(host.querySelector('form')!)
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('or use Ask for help at the top of this lesson to reach your instructor.')
+
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  const ended = limits('open', { mode: 'ended', instructor_first_name: null, ended_on: '2026-12-01', access_ends_on: null, route: null })
+  await renderPanel({ limit: ended, askLeon: null })
+  mocks.send.mockResolvedValue({ ...failed, data: { ...failed.data, limits: ended } })
+  await type(host.querySelector('textarea')!, 'Hint?')
+  await submit(host.querySelector('form')!)
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or check the If you get stuck section below.")
 })
 
 it('when a send finds the helper unavailable, hands Ask Leon the exercise and the conversation for the closed card', async () => {
   const onUnavailable = vi.fn()
   mocks.getPanel.mockResolvedValue({
-    data: { available: true, disclosure, message_max: 1500, thread: conversation(), earlier_threads: [], limits: limits(), ask_leon: { exercise_label: 'Sum a list', open_help_request_id: 5 } },
+    data: { available: true, disclosure, message_max: 1500, thread: conversation(), earlier_threads: [], limits: limits(), ask_leon: { exercise_label: 'Sum a list', exercise_path: '/lessons/2?cohort_id=3#block-7', open_help_request_id: 5, support_instructor_id: null } },
     error: null, status: 200,
   })
   await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={onUnavailable} />))
   mocks.send.mockResolvedValue({ data: { turn: { client_request_id: 'x', status: 'unavailable', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: limits() }, error: null, status: 200 })
   await type(host.querySelector('textarea')!, 'Hint?')
   await submit(host.querySelector('form')!)
-  expect(onUnavailable).toHaveBeenCalledWith({ exerciseLabel: 'Sum a list', openRequestId: 5, instructorName: 'Leon', threadId: 41 })
+  expect(onUnavailable).toHaveBeenCalledWith({ route: 'help_request', exerciseLabel: 'Sum a list', openRequestId: 5, instructorName: 'Leon', threadId: 41 })
+})
+
+it('computes Ask Leon and failure notices from the turn response\'s fresh limits when support changes in the same turn', async () => {
+  const endedSupport: Limits['support'] = { mode: 'ended', instructor_first_name: null, ended_on: '2026-12-11', access_ends_on: '2027-10-15', route: null }
+  const endedLimits = limits('open', endedSupport)
+
+  // Case 1: support ended in the same turn as a provider failure — failure notice must not use stale askName ("tap Ask Leon below").
+  await renderPanel()
+  mocks.send.mockResolvedValueOnce({
+    data: { turn: { client_request_id: 'stale-fail', status: 'provider_failed', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: endedLimits },
+    error: null, status: 200,
+  })
+  await type(host.querySelector('textarea')!, 'Hint?')
+  await submit(host.querySelector('form')!)
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    "The hint helper couldn't answer just now. Your code, Run, Hafa Code and submitting still work. Try again in a moment, or check the If you get stuck section below.",
+  )
+  expect(section()).toBeNull()
+  expect(host.querySelector('[data-study-helper-support-status="ended"]')).not.toBeNull()
+
+  // Case 2: support ended in the same turn the helper closed — onUnavailable must receive null, not the stale Ask Leon context.
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  const onUnavailable = vi.fn()
+  mocks.getPanel.mockResolvedValue({
+    data: { available: true, disclosure, message_max: 1500, thread: conversation(), earlier_threads: [], limits: limits(), ask_leon: { exercise_label: 'Sum a list', exercise_path: '/lessons/2?cohort_id=3#block-7', open_help_request_id: 5, support_instructor_id: null } },
+    error: null, status: 200,
+  })
+  await act(async () => root.render(<StudyHelperPanel blockId={7} cohortId={3} helpAt="top" onUnavailable={onUnavailable} />))
+  mocks.send.mockResolvedValueOnce({
+    data: { turn: { client_request_id: 'stale-close', status: 'unavailable', deadline_at: RESETS_AT, deadline_ms: 0 }, screen_found: [], thread: null, limits: endedLimits },
+    error: null, status: 200,
+  })
+  await type(host.querySelector('textarea')!, 'Hint?')
+  await submit(host.querySelector('form')!)
+  expect(onUnavailable).toHaveBeenCalledWith(null)
 })
 
 it('scrolls prominent Ask Leon clear of the sticky lesson bar after a hand-off reply or helper failure, without scrolling on load or moving focus', async () => {

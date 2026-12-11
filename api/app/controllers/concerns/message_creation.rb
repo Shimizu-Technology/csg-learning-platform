@@ -21,7 +21,7 @@ module MessageCreation
 
     source = requested_source
     if source == :invalid
-      render json: { errors: [ "Message source must be a lesson, submission or help request" ] }, status: :unprocessable_entity
+      render json: { errors: [ "Message source must be a lesson, submission, help request or hint helper conversation" ] }, status: :unprocessable_entity
       return
     end
 
@@ -68,6 +68,7 @@ module MessageCreation
       Message.transaction(requires_new: true) do
         message.save!
         persist_files!(message, attachments)
+        flag_study_helper_ask_leon!(message)
       end
     rescue ActiveRecord::RecordNotUnique => e
       raise unless client_message_id_unique_violation?(e)
@@ -279,5 +280,29 @@ module MessageCreation
 
   def message_json(message)
     MessageJson.render(message, current_user: current_user, stream_url: true)
+  end
+
+  # When a learner sends a direct message with their own hint helper
+  # conversation attached as its source, raise the Ask Leon flag in the same
+  # transaction (design note G7). A staff member attaching a thread raises no
+  # flag, and an unsent draft never reaches this path.
+  def flag_study_helper_ask_leon!(message)
+    return unless message.source_type == "StudyHelperThread"
+
+    thread = message.source
+    return unless thread.is_a?(StudyHelperThread) && message.author_id == thread.user_id
+
+    now = Time.current
+    StudyHelperFlag.insert_all(
+      [ {
+        school_id: thread.school_id,
+        thread_id: thread.id,
+        kind: "ask_leon",
+        dm_message_id: message.id,
+        created_at: now,
+        metadata_expires_at: now + StudyHelperFlag::METADATA_RETENTION
+      } ],
+      unique_by: :idx_study_helper_flags_ask_leon_dm_message
+    )
   end
 end

@@ -41,8 +41,8 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
 
     assert result.ok?
     assert_equal [ "study_helper" ], result.feature_keys
-    assert_equal 10, result.counts[:user_content_purged],
-      "three messages (one staff-only), two flags (one Ask Leon), a review mark, a turn, a thread, an exercise counter and an acknowledgement"
+    assert_equal 11, result.counts[:user_content_purged],
+      "three messages (one staff-only), three flags (worrying, Ask Leon request, Ask Leon DM), a review mark, a turn, a thread, an exercise counter and an acknowledgement"
     assert_purged @mine
     assert_untouched @classmates
     assert_untouched @elsewhere
@@ -138,7 +138,14 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
       context_label: "Sum", context_path: "/lessons/#{lesson.id}", category: :concept, message: "Still stuck.")
     link = StudyHelperHelpRequestLink.create!(school: school, help_request: request, thread: thread, created_at: now)
     StudyHelperFlag.create!(school: school, thread: thread, kind: "ask_leon", help_request: request, created_at: now, metadata_expires_at: now + 1.year)
-    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter, mark: mark, request: request, link: link }
+    workspace = cohort.workspace || Workspace.create!(name: "Purge WS #{cohort.id}", slug: "purge-ws-#{cohort.id}", workspace_type: :cohort, cohort: cohort, school_id: school.id)
+    staff = User.create!(clerk_id: "shpurge_staff_#{SecureRandom.hex(3)}", email: "staff-#{SecureRandom.hex(3)}@example.test", role: :admin)
+    school.school_memberships.create!(user: staff, role: :admin, state: :active)
+    dm = DirectConversation.find_or_create_for!(workspace: workspace, users: [ user, staff ])
+    dm_message = dm.messages.new(school_id: school.id, author: user, body: "Still stuck.", source_type: "StudyHelperThread", source_id: thread.id)
+    dm_message.save!(validate: false)
+    StudyHelperFlag.create!(school: school, thread: thread, kind: "ask_leon", dm_message: dm_message, created_at: now, metadata_expires_at: now + 1.year)
+    { thread: thread, turn: turn, ack: ack, message_ids: thread.messages.pluck(:id), flag: flag, counter: counter, mark: mark, request: request, link: link, dm_message: dm_message, staff: staff }
   end
 
   def assert_purged(records)
@@ -152,6 +159,11 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_empty StudyHelperFlag.where(thread_id: records[:thread].id)
     assert HelpRequest.exists?(records[:request].id), "the help request is the Support queue's, not the helper's"
     assert_nil records[:link].reload.thread_id, "the link stays, with no conversation: staff see Conversation expired"
+    assert Message.exists?(records[:dm_message].id), "the DM stays, and its source card reads as Shared item unavailable"
+    membership = SchoolMembership.find_by!(school_id: records[:dm_message].school_id, user_id: records[:staff].id)
+    card = MessageSource.json(records[:dm_message].reload, viewer: records[:staff], context: SchoolContext.from_membership(membership))
+    assert_equal MessageSource::UNAVAILABLE_TITLE, card[:title]
+    assert_equal true, card[:unavailable]
   end
 
   def assert_untouched(records)

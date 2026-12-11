@@ -1821,8 +1821,11 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify(data),
     }),
-  getStudyHelperPanel: (cohortId: number, blockId: number) =>
-    fetchApi<components['schemas']['StudyHelperPanelResponse']>(`/api/v1/study_helper/panel?cohort_id=${cohortId}&content_block_id=${blockId}`, { cache: 'no-store' }),
+  getStudyHelperPanel: (cohortId: number, blockId: number, threadId?: number | null) =>
+    fetchApi<components['schemas']['StudyHelperPanelResponse']>(
+      `/api/v1/study_helper/panel?cohort_id=${cohortId}&content_block_id=${blockId}${threadId ? `&thread=${threadId}` : ''}`,
+      { cache: 'no-store' },
+    ),
   acceptStudyHelperDisclosure: (version: string) =>
     fetchApi<components['schemas']['StudyHelperDisclosureAckResponse']>('/api/v1/study_helper/disclosure_acks', {
       method: 'POST',
@@ -1893,6 +1896,10 @@ export const api = {
     fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/help_request_links/${linkId}`, { cache: 'no-store' }),
   getStudyHelperHelpRequestLinkTranscript: (linkId: number) =>
     fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/help_request_links/${linkId}/transcript`, { cache: 'no-store' }),
+  getStudyHelperDmCard: (messageId: number) =>
+    fetchApi<components['schemas']['StudyHelperConversationResponse']>(`/api/v1/study_helper/dm_cards/${messageId}`, { cache: 'no-store' }),
+  getStudyHelperDmCardTranscript: (messageId: number) =>
+    fetchApi<components['schemas']['StudyHelperTranscriptResponse']>(`/api/v1/study_helper/dm_cards/${messageId}/transcript`, { cache: 'no-store' }),
   resendInvite: (userId: number) =>
     fetchApi<{ message: string; invitation: { status: string; sent_at: string | null; error: string | null } }>(`/api/v1/users/${userId}/resend_invite`, {
       method: 'POST',

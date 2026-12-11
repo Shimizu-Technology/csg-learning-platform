@@ -1,5 +1,5 @@
 import { type JSONContent } from '@tiptap/core';
-import { AtSign, Paperclip, Send, Users } from 'lucide-react';
+import { AtSign, Link2, Paperclip, Send, Users, X } from 'lucide-react';
 import { forwardRef, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MarkdownEditor, ToolbarButton, isComposingKey, markdownToEditorDoc, type MarkdownEditorHandle } from '../../../components/shared/MarkdownEditor';
 import { VoiceDraftButton, VoiceDraftPanel } from '../../../components/shared/VoiceDraftControls';
@@ -8,7 +8,7 @@ import { Button } from '../../../components/ui/Button';
 import { RowButton } from '../../../components/ui/RowButton';
 import { useVoiceDraft } from '../../../hooks/useVoiceDraft';
 import { formatMaintenanceMessage, isMaintenanceWritePaused, useMaintenanceMode, useMaintenanceWritePaused } from '../../../lib/maintenance';
-import { MESSAGE_BODY_LIMIT, messageCharacterCount, readComposerDraft, safeLocalStorage, writeComposerDraft } from '../../../lib/messageComposerState';
+import { MESSAGE_BODY_LIMIT, messageCharacterCount, readComposerDraft, safeLocalStorage, writeComposerDraft, type StoredMessageSource } from '../../../lib/messageComposerState';
 import { normalizeMessageMarkdown } from '../../../lib/messageFormat';
 import { matchingPeople, personContext } from '../../../lib/person-context';
 import { FormattedMessage } from './FormattedMessage';
@@ -22,9 +22,9 @@ import { type MentionPattern, type MentionSuggestion, type MentionableUser } fro
  * another with the same key in a single commit: the new one mounts before the
  * old one's unmount saves to localStorage, so it takes the latest text from here.
  */
-const unsavedComposerDrafts = new Map<string, { body: string; content: JSONContent | null }>()
+const unsavedComposerDrafts = new Map<string, { body: string; content: JSONContent | null; source?: StoredMessageSource }>()
 
-export type MessageComposerSend = { body: string; mentionUserIds: number[] }
+export type MessageComposerSend = { body: string; mentionUserIds: number[]; source?: StoredMessageSource }
 
 export type MessageComposerHandle = { focus: () => void; insertMarkdown: (markdown: string) => void }
 
@@ -83,7 +83,8 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
    * The draft as of the last change. Saving reads this, not the editor: when
    * the composer unmounts, the editor's handle is gone before the save runs.
    */
-  const draftRef = useRef<{ body: string; content: JSONContent | null }>({ body: initialDraft?.body || '', content: initialDraft?.content || null })
+  const draftRef = useRef<{ body: string; content: JSONContent | null; source?: StoredMessageSource }>({ body: initialDraft?.body || '', content: initialDraft?.content || null, source: initialDraft?.source })
+  const [draftSource, setDraftSource] = useState<StoredMessageSource | null>(initialDraft?.source ?? null)
   /** Set while the composer unmounts, so the editor's last write only updates the draft. */
   const unmountingRef = useRef(false)
   const [hasContent, setHasContent] = useState(Boolean(normalizeMessageMarkdown(bodyRef.current)))
@@ -117,7 +118,16 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     draftTimerRef.current = null
     if (!key) return
     const draft = draftRef.current
-    writeComposerDraft(key, { version: 1, body: draft.body, content: draft.content ?? markdownToEditorDoc(draft.body).doc }, safeLocalStorage())
+    writeComposerDraft(
+      key,
+      {
+        version: 1,
+        body: draft.body,
+        content: draft.content ?? markdownToEditorDoc(draft.body).doc,
+        ...(draft.source ? { source: draft.source } : {}),
+      },
+      safeLocalStorage(),
+    )
     if (unsavedComposerDrafts.get(key) === draft) unsavedComposerDrafts.delete(key)
   }, [])
 
@@ -144,7 +154,8 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     editorRef.current?.setMarkdown(draft?.body || '', draft?.content || null)
     loadingDraftRef.current = false
     bodyRef.current = draft?.body || ''
-    draftRef.current = { body: draft?.body || '', content: draft?.content || null }
+    draftRef.current = { body: draft?.body || '', content: draft?.content || null, source: draft?.source }
+    setDraftSource(draft?.source ?? null)
     selectedMentionIdsRef.current = []
     setMentionToken(null)
     updateCounts(bodyRef.current)
@@ -168,6 +179,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     loadingDraftRef.current = false
     bodyRef.current = unsaved.body
     draftRef.current = unsaved
+    setDraftSource(unsaved.source ?? null)
     updateCounts(unsaved.body)
   }, [updateCounts])
 
@@ -184,7 +196,7 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
   const handleChange = useCallback((body: string, richContent?: JSONContent) => {
     bodyRef.current = body
     if (loadingDraftRef.current) return
-    draftRef.current = { body, content: richContent ?? null }
+    draftRef.current = { body, content: richContent ?? null, source: draftRef.current.source }
     if (draftKeyRef.current) unsavedComposerDrafts.set(draftKeyRef.current, draftRef.current)
     if (unmountingRef.current) return
     const content = updateCounts(body)
@@ -345,7 +357,8 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     if (!body && !hasAttachments) return
     if (messageCharacterCount(body) > MESSAGE_BODY_LIMIT) return
     const mentionUserIds = resolveMentionedUserIds(body, mentionableUsers, selectedMentionIdsRef.current)
-    if (!onSend({ body, mentionUserIds })) return
+    const source = draftRef.current.source
+    if (!onSend({ body, mentionUserIds, ...(source ? { source } : {}) })) return
     markVoiceSent(body)
     if (draftTimerRef.current !== null) window.clearTimeout(draftTimerRef.current)
     draftTimerRef.current = null
@@ -353,7 +366,8 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     editor.clear()
     loadingDraftRef.current = false
     bodyRef.current = ''
-    draftRef.current = { body: '', content: null }
+    draftRef.current = { body: '', content: null, source: undefined }
+    setDraftSource(null)
     selectedMentionIdsRef.current = []
     setMentionToken(null)
     updateCounts('')
@@ -382,8 +396,43 @@ export const MessageComposer = memo(forwardRef<MessageComposerHandle, {
     else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
   }, [activeMentionIndex, mentionSuggestions.length])
 
+  const removeDraftSource = useCallback(() => {
+    draftRef.current = { ...draftRef.current, source: undefined }
+    setDraftSource(null)
+    if (draftKeyRef.current) {
+      unsavedComposerDrafts.set(draftKeyRef.current, draftRef.current)
+      saveDraftNow(draftKeyRef.current)
+    }
+  }, [saveDraftNow])
+
   return (
     <div ref={containerRef} className="relative">
+      {draftSource && !inThreadPanel && (
+        <div
+          data-composer-source={draftSource.type}
+          className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-sunken px-3 py-1.5 text-xs text-ink-secondary"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Link2 className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
+            <span className="min-w-0 truncate">
+              {draftSource.type === 'study_helper_thread'
+                ? <>Attached hint conversation: <span className="font-semibold text-ink">{draftSource.title}</span></>
+                : <>Attached: <span className="font-semibold text-ink">{draftSource.title}</span></>}
+            </span>
+          </span>
+          <Button
+            variant="quiet"
+            size="sm"
+            onClick={removeDraftSource}
+            disabled={sending}
+            aria-label="Remove attached conversation"
+            className="shrink-0"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            Remove
+          </Button>
+        </div>
+      )}
       <VoiceDraftPanel
         state={voice.state}
         durationMillis={voice.durationMillis}

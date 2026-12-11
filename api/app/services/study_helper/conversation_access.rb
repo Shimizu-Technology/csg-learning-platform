@@ -14,14 +14,15 @@ module StudyHelper
   # A help request's linked conversation (Ask Leon) opens through
   # help_request_link: the same staff rule, on a link whose request the viewer
   # can see; anyone who can see the request but not the conversation gets
-  # nothing from it.
+  # nothing from it. A DM source card opens through dm_card_thread: the same
+  # staff rule on a visible direct message whose source is the thread.
   # An observer never reads one, even their own learner's. A thread past its
   # metadata expiry reads as gone to everyone, before the purge deletes it.
   # Every staff or owner read is logged (log_read!); a learner rereading
   # their own isn't.
   module ConversationAccess
     # How a read reached the conversation, kept in the audit event.
-    ACCESS_PATHS = %w[thread transcript_copy alert_link weekly_review help_request_link].freeze
+    ACCESS_PATHS = %w[thread transcript_copy alert_link weekly_review help_request_link dm_card].freeze
 
     module_function
 
@@ -67,6 +68,26 @@ module StudyHelper
 
       link = StudyHelperHelpRequestLink.where(school_id: context.school_id, help_request_id: help_requests.select(:id)).find_by(id: link_id)
       link&.thread_id && staff_scope(viewer, context).find_by(id: link.thread_id)
+    end
+
+    # The conversation a direct-message source card points to, for staff who
+    # may read both the DM (DirectConversation.visible_for) and the
+    # conversation (staff_scope). Nil when either is missing, the message is
+    # deleted or from a blocked author, belongs to another school, carries a
+    # different source type, or the conversation has expired or been purged.
+    def dm_card_thread(viewer, context, message_id)
+      return nil unless message_id && viewer && context&.for_user?(viewer) && context.staff?
+
+      visible_dms = DirectConversation.visible_for(viewer, context: context)
+      message = Message.visible.where(
+        school_id: context.school_id,
+        direct_conversation_id: visible_dms.select(:id),
+        source_type: "StudyHelperThread"
+      ).find_by(id: message_id)
+      return nil unless message&.source_id
+      return nil if message.author_id != viewer.id && viewer.blocked_relationship_with?(message.author)
+
+      staff_scope(viewer, context).find_by(id: message.source_id)
     end
 
     # How a help request's links read to staff, oldest first: available when

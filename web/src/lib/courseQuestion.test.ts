@@ -103,4 +103,106 @@ describe('course question draft handoff', () => {
     const storage = { getItem: vi.fn(() => null), setItem: vi.fn(() => { throw new Error('full') }) } as unknown as Storage
     expect(prefillCourseQuestion(7, 20, 'Lists', 'https://learn.test/lessons/42', storage)).toBe(false)
   })
+  it('prefills an Ask Leon message and attaches the study helper thread source locally, updating the source on reopen', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const url = 'https://learn.test/lessons/42?cohort_id=4#block-7'
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', url, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+      source: { type: 'study_helper_thread', id: 41, title: 'Sum a list' },
+    })).toBe(true)
+    const first = readComposerDraft(key, localStorage)!
+    expect(first.body).toBe(`Question about: [Sum a list](${url})\n\nI'm still stuck on Sum a list after the hints.`)
+    expect(first.source).toEqual({ type: 'study_helper_thread', id: 41, title: 'Sum a list', destination: url })
+
+    // Reopening from a newer conversation on the same exercise updates the attached source without duplicating text.
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', url, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+      source: { type: 'study_helper_thread', id: 42, title: 'Sum a list' },
+    })).toBe(true)
+    const updated = readComposerDraft(key, localStorage)!
+    expect(updated.body).toBe(first.body)
+    expect(updated.source).toEqual({ type: 'study_helper_thread', id: 42, title: 'Sum a list', destination: url })
+
+    // Reopening the same exercise without a new source keeps the existing same-exercise source.
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', url, localStorage)).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.source).toEqual({ type: 'study_helper_thread', id: 42, title: 'Sum a list', destination: url })
+  })
+  it('drops a stale attached source when prefilling a different exercise with no conversation', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const urlA = 'https://learn.test/lessons/42?cohort_id=4#block-7'
+    const urlB = 'https://learn.test/lessons/42?cohort_id=4#block-8'
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', urlA, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+      source: { type: 'study_helper_thread', id: 5, title: 'Sum a list' },
+    })).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.source).toEqual({ type: 'study_helper_thread', id: 5, title: 'Sum a list', destination: urlA })
+
+    expect(prefillCourseQuestion(7, 20, 'Count items', urlB, localStorage, {
+      message: "I'm still stuck on Count items after the hints.",
+    })).toBe(true)
+    const afterB = readComposerDraft(key, localStorage)!
+    expect(afterB.body).toContain(urlB)
+    expect(afterB.source).toBeUndefined()
+  })
+  it('drops exercise B\'s attached source when reopening exercise A without a thread (A -> B -> A)', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const urlA = 'https://learn.test/lessons/42?cohort_id=4#block-7'
+    const urlB = 'https://learn.test/lessons/42?cohort_id=4#block-8'
+
+    // 1. Open Ask on exercise A with no thread, leaving it unsent.
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', urlA, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+    })).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.source).toBeUndefined()
+
+    // 2. Open Ask on exercise B with thread 42.
+    expect(prefillCourseQuestion(7, 20, 'Count items', urlB, localStorage, {
+      message: "I'm still stuck on Count items after the hints.",
+      source: { type: 'study_helper_thread', id: 42, title: 'Count items' },
+    })).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.source).toEqual({
+      type: 'study_helper_thread', id: 42, title: 'Count items', destination: urlB,
+    })
+
+    // 3. Reopen Ask on exercise A with no thread: draft still mentions A, so it must drop B's thread 42.
+    const bodyBeforeReopen = readComposerDraft(key, localStorage)!.body
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', urlA, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+    })).toBe(true)
+    const afterReopenA = readComposerDraft(key, localStorage)!
+    expect(afterReopenA.body).toBe(bodyBeforeReopen)
+    expect(afterReopenA.source).toBeUndefined()
+
+    // 4. Reopening exercise A with A's own new thread replaces the source cleanly.
+    expect(prefillCourseQuestion(7, 20, 'Sum a list', urlA, localStorage, {
+      message: "I'm still stuck on Sum a list after the hints.",
+      source: { type: 'study_helper_thread', id: 99, title: 'Sum a list' },
+    })).toBe(true)
+    expect(readComposerDraft(key, localStorage)!.source).toEqual({
+      type: 'study_helper_thread', id: 99, title: 'Sum a list', destination: urlA,
+    })
+  })
+  it('truncates source display titles over 500 characters on both new drafts and existing-context updates', () => {
+    const key = composerDestinationKey(7, { type: 'dm', id: 20 }, null)
+    const url = 'https://learn.test/lessons/42?cohort_id=4#block-7'
+    const longTitle = `Exercise ${'a'.repeat(550)}`
+    const message = "I'm still stuck after the hints."
+
+    expect(prefillCourseQuestion(7, 20, longTitle, url, localStorage, {
+      message,
+      source: { type: 'study_helper_thread', id: 71, title: longTitle },
+    })).toBe(true)
+    const created = readComposerDraft(key, localStorage)!
+    expect(created.body).toContain(message)
+    expect(created.source).toEqual({ type: 'study_helper_thread', id: 71, title: longTitle.slice(0, 500), destination: url })
+
+    const updatedLongTitle = `Updated ${'b'.repeat(550)}`
+    expect(prefillCourseQuestion(7, 20, updatedLongTitle, url, localStorage, {
+      message,
+      source: { type: 'study_helper_thread', id: 72, title: updatedLongTitle },
+    })).toBe(true)
+    const updated = readComposerDraft(key, localStorage)!
+    expect(updated.body).toBe(created.body)
+    expect(updated.source).toEqual({ type: 'study_helper_thread', id: 72, title: updatedLongTitle.slice(0, 500), destination: url })
+  })
 })

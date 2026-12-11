@@ -32,7 +32,8 @@ class MessageSource
     "lesson" => "Lesson",
     "submission" => "Submission",
     "help_request" => "HelpRequest",
-    "intervention" => "Intervention"
+    "intervention" => "Intervention",
+    "study_helper_thread" => "StudyHelperThread"
   }.freeze
 
   class << self
@@ -83,6 +84,14 @@ class MessageSource
             source.curriculum_module&.curriculum_id == cohort.curriculum_id &&
             author.can_access_cohort?(cohort, context: context) &&
             (context.staff? || LessonReadAccess.allowed?(author, source, cohort_id: cohort.id, context: context))
+               when StudyHelperThread
+          owner_id = source.user_id
+          source.school_id == context.school_id &&
+            source.cohort_id == cohort.id &&
+            source.metadata_expires_at > Time.current &&
+            ((author.id == owner_id && !context.observer? && source.learner_visible?) ||
+              author.can_teach_cohort?(cohort, context: context)) &&
+            learners.all? { |learner| learner.id == owner_id }
                else
           false
                end
@@ -110,6 +119,13 @@ class MessageSource
           source.curriculum_module&.curriculum_id == cohort.curriculum_id &&
           author.can_access_cohort?(cohort) &&
           (author.staff? || LessonReadAccess.allowed?(author, source, cohort_id: cohort.id))
+      when StudyHelperThread
+        owner_id = source.user_id
+        source.cohort_id == cohort.id &&
+          source.metadata_expires_at > Time.current &&
+          ((author.id == owner_id && source.learner_visible?) ||
+            author.can_teach_cohort?(cohort)) &&
+          learners.all? { |learner| learner.id == owner_id }
       else
         false
       end
@@ -128,6 +144,8 @@ class MessageSource
       # SourceRecordAccess.submission? reads the cohort (observers compare its curriculum).
       ActiveRecord::Associations::Preloader.new(records: sources.grep(Submission).filter_map(&:enrollment), associations: :cohort).call if SchoolContext.enabled?
       ActiveRecord::Associations::Preloader.new(records: sources.grep(Intervention), associations: { enrollment: [ :user, :cohort ] }).call
+      threads = sources.grep(StudyHelperThread)
+      ActiveRecord::Associations::Preloader.new(records: threads, associations: [ :cohort, { content_block: :lesson } ]).call if threads.any?
       ActiveRecord::Associations::Preloader.new(records: messages, associations: :direct_conversation).call
 
       lesson_access = {}
@@ -193,7 +211,11 @@ class MessageSource
     # reveals more than the lesson page would.
     def json(message, viewer: nil, preloaded: nil, context: SchoolContext.current)
       source = message.source
-      return nil unless source
+      unless source
+        return unavailable(message) if message.source_type == "StudyHelperThread"
+
+        return nil
+      end
       return scoped_json(message, source, viewer: viewer, preloaded: preloaded, context: context) if SchoolContext.enabled?
 
       case source
@@ -213,6 +235,12 @@ class MessageSource
         payload(message, title: source.enrollment.user.full_name, lesson_id: nil, cohort_id: source.enrollment.cohort_id, learner_path: nil)
       when Lesson
         lesson_json(message, source, viewer: viewer, preloaded: preloaded, context: context)
+      when StudyHelperThread
+        allowed = viewer && source.metadata_expires_at > Time.current &&
+          (viewer.staff? ? viewer.can_teach_cohort?(source.cohort) : (source.user_id == viewer.id && source.learner_visible?))
+        return unavailable(message) unless allowed
+
+        study_helper_thread_payload(message, source)
       end
     end
 
@@ -254,6 +282,11 @@ class MessageSource
         return unavailable(message) unless context && source.school_id == context.school_id
 
         lesson_json(message, source, viewer: viewer, preloaded: preloaded, context: context)
+      when StudyHelperThread
+        return unavailable(message) unless context &&
+          SourceRecordAccess.study_helper_thread?(source, user: viewer, context: context, cohorts: opened_cohorts(source, viewer, context, preloaded))
+
+        study_helper_thread_payload(message, source)
       end
     end
 
@@ -287,8 +320,21 @@ class MessageSource
     def record_cohort_id(source)
       case source
       when Submission, Intervention then source.enrollment&.cohort_id
-      when HelpRequest then source.cohort_id
+      when HelpRequest, StudyHelperThread then source.cohort_id
       end
+    end
+
+    def study_helper_thread_payload(message, source)
+      block = source.content_block
+      lesson = block&.lesson
+      title = block&.title.presence || lesson&.title || "Hint helper conversation"
+      payload(
+        message,
+        title: title,
+        lesson_id: lesson&.id,
+        cohort_id: source.cohort_id,
+        learner_path: lesson && block ? lesson_path(lesson.id, source.cohort_id, block_id: block.id, thread_id: source.id) : nil
+      )
     end
 
     def unavailable(message)
@@ -307,9 +353,12 @@ class MessageSource
       }
     end
 
-    def lesson_path(lesson_id, cohort_id, block_id: nil)
+    def lesson_path(lesson_id, cohort_id, block_id: nil, thread_id: nil)
       path = "/lessons/#{lesson_id}"
-      path += "?cohort_id=#{cohort_id}" if cohort_id
+      query = []
+      query << "cohort_id=#{cohort_id}" if cohort_id
+      query << "thread=#{thread_id}" if thread_id
+      path += "?#{query.join('&')}" unless query.empty?
       path += "#block-#{block_id}" if block_id
       path
     end

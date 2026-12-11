@@ -75,6 +75,19 @@ module SourceRecordAccess
       enrollment&.school_id == context.school_id && cohorts.include?(enrollment.cohort_id)
   end
 
+  # StudyHelper::ConversationAccess: staff read conversations in the cohorts
+  # they can teach; the learner who owns a learner-visible thread reads it
+  # when not an observer; observers never read one, even their own. Expired
+  # conversations read as unavailable to everyone.
+  def study_helper_thread?(thread, user:, context:, cohorts:, now: Time.current)
+    return false unless context&.for_user?(user) && context.owns?(thread) && context.owns?(thread.cohort)
+    return false unless thread.metadata_expires_at && thread.metadata_expires_at > now
+    return false if context.observer?
+    return cohorts.include?(thread.cohort_id) if context.staff?
+
+    thread.user_id == user.id && thread.learner_visible?
+  end
+
   # The detail endpoints' lookups: the same rules as relations.
   def help_requests(context:, user:)
     scope = context.scope(HelpRequest)

@@ -52,22 +52,30 @@ export function useMessageMutations({ user, toast, sourceRecord, conversation, f
   const pendingSourceKeysRef = useRef(new Map<string, string>())
 
   /** Sends what the composer wrote. Returns false when nothing was sent, so the composer keeps the text. */
-  const sendComposerMessage = ({ body: submittedBody, mentionUserIds }: MessageComposerSend) => {
+  const sendComposerMessage = ({ body: submittedBody, mentionUserIds, source: draftSource }: MessageComposerSend) => {
     if (!selectedTarget || !user || sending) return false
     const submittedAttachments = pendingAttachments
     if (!submittedBody && submittedAttachments.length === 0) return false
     if (messageCharacterCount(submittedBody) > MESSAGE_BODY_LIMIT) return false
-    void deliverComposerMessage(submittedBody, mentionUserIds, submittedAttachments)
+    void deliverComposerMessage(submittedBody, mentionUserIds, submittedAttachments, draftSource)
     return true
   }
 
   /**
-   * The record a staff member opened this conversation from (a submission or
-   * help request), attached to the first top-level message they send here so
-   * the learner sees what it's about (L-1.8). Once per conversation and record.
+   * The record attached to a top-level direct message: either a draft source
+   * (such as a self-paced learner's Ask Leon hint conversation) or the record
+   * a staff member opened this conversation from (submission, help request,
+   * follow-up plan). Staff route sources go out once per conversation and
+   * record; draft sources are cleared by the composer once submitted.
    */
-  const messageSourceFor = (target: Target, threadRoot: LocalMessage | null, clientMessageId: string): StoredMessageSource | null => {
-    if (target.type !== 'dm' || threadRoot || !sourceRecord) return null
+  const messageSourceFor = (target: Target, threadRoot: LocalMessage | null, clientMessageId: string, draftSource?: StoredMessageSource): StoredMessageSource | null => {
+    if (target.type !== 'dm' || threadRoot) return null
+    if (draftSource) {
+      const key = `${targetKey(target)}:${draftSource.type}:${draftSource.id}:${clientMessageId}`
+      pendingSourceKeysRef.current.set(key, clientMessageId)
+      return draftSource
+    }
+    if (!sourceRecord) return null
     const key = `${targetKey(target)}:${sourceRecord.type}:${sourceRecord.id}`
     if (sentSourceKeysRef.current.has(key) || pendingSourceKeysRef.current.has(key) || messages.some((message) => message.source?.type === sourceRecord.type && message.source.id === sourceRecord.id)) return null
     pendingSourceKeysRef.current.set(key, clientMessageId)
@@ -90,13 +98,13 @@ export function useMessageMutations({ user, toast, sourceRecord, conversation, f
     }
   }
 
-  const deliverComposerMessage = async (submittedBody: string, mentionUserIds: number[], submittedAttachments: PendingAttachment[]) => {
+  const deliverComposerMessage = async (submittedBody: string, mentionUserIds: number[], submittedAttachments: PendingAttachment[], draftSource?: StoredMessageSource) => {
     if (!selectedTarget || !user) return
     const submittedTarget = selectedTarget
     const submittedDraftKey = composerDraftKey
     const threadRoot = activeThreadRoot
     const clientMessageId = createClientMessageId()
-    const source = messageSourceFor(submittedTarget, threadRoot, clientMessageId)
+    const source = messageSourceFor(submittedTarget, threadRoot, clientMessageId, draftSource)
     const retrySource = source ?? undefined
 
     tempMessageIdRef.current -= 1
