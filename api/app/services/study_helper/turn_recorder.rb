@@ -103,10 +103,11 @@ module StudyHelper
           raise ActiveRecord::Rollback
         end
 
-        thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: Time.current)
+        now = Time.current
+        thread = lock_or_create_thread!(subject, cohort, block, thread_id, learner_visible: true, now: now)
         created = thread.previously_new_record?
         newly_visible = created || !thread.learner_visible
-        counter = lock_or_create_counter!(thread, Time.current)
+        counter = lock_or_create_counter!(thread, now)
         now = Time.current
         unless locked.live?(now)
           result = Committed.new(status: :late, reason: nil)
@@ -276,7 +277,7 @@ module StudyHelper
         block_id = current_block_id(actor, context, cohort, block.id)
         ContentBlock.lock_for_learner_write!(block_id)
         block = ContentBlock.uncached { ContentBlock.find(block_id) }
-        threads = StudyHelperThread.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: user.id, content_block_id: block.id)
+        threads = StudyHelperThread.live(now).where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: user.id, content_block_id: block.id)
         thread_ids = threads.order(:id).lock.pluck(:id)
         StudyHelperThread.where(id: thread_ids).update_all(ladder_step: Ladder::ASK, updated_at: now) if thread_ids.any?
         counter = lock_or_create_counter_for!(school_id: cohort.school_id, cohort_id: cohort.id, user_id: user.id,
@@ -303,14 +304,33 @@ module StudyHelper
       lock_or_create_counter_for!(**thread.slice(:school_id, :cohort_id, :user_id, :curriculum_id, :content_block_id).symbolize_keys, now: now)
     end
 
+    # Locks the learner's counter on the exercise, creating one when absent.
+    # Retries once if a concurrent retention purge deleted an expired counter
+    # between insert_all and lock.find_by, and wipes an expired counter still
+    # waiting for the hourly purge to fresh defaults under its row lock so the
+    # recorder, TurnService and LaddersController agree on expiry.
     def lock_or_create_counter_for!(school_id:, cohort_id:, user_id:, curriculum_id:, content_block_id:, now:)
       key = { school_id: school_id, cohort_id: cohort_id, user_id: user_id, content_block_id: content_block_id }
-      StudyHelperExerciseCounter.insert_all(
-        [ key.merge(curriculum_id: curriculum_id, metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION,
-          created_at: now, updated_at: now) ],
-        unique_by: :idx_study_helper_exercise_counters_learner_block
-      )
-      StudyHelperExerciseCounter.lock.find_by!(key)
+      counter = nil
+      2.times do
+        StudyHelperExerciseCounter.insert_all(
+          [ key.merge(curriculum_id: curriculum_id, metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION,
+            created_at: now, updated_at: now) ],
+          unique_by: :idx_study_helper_exercise_counters_learner_block
+        )
+        counter = StudyHelperExerciseCounter.lock.find_by(key)
+        break if counter
+      end
+      raise ActiveRecord::RecordNotFound, "StudyHelperExerciseCounter missing after retry" unless counter
+
+      if counter.metadata_expires_at <= now
+        counter.update!(
+          curriculum_id: curriculum_id, examples_used: 0, read_error_digests: [], shown_raw_digests: [],
+          shown_structural_digests: [], ladder_reset_at: nil,
+          metadata_expires_at: now + StudyHelperExerciseCounter::METADATA_RETENTION
+        )
+      end
+      counter
     end
 
     # The learner's learner-visible threads on the thread's exercise (this

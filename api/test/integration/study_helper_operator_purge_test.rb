@@ -87,6 +87,96 @@ class StudyHelperOperatorPurgeTest < ActionDispatch::IntegrationTest
     assert_untouched @classmates
   end
 
+  test "operator purge removes readiness, alert windows, and worrying notifications, clears all staff refs at that school, keeps unsettled holds, and closes DM card reads" do
+    now = Time.current
+    readiness = StudyHelperReadiness.create!(school: @school, user: @learner, status: "adult", set_by_user: @owner)
+    other_school_readiness = StudyHelperReadiness.create!(school: @other_school, user: @learner, status: "adult", set_by_user: @owner)
+
+    worrying_flag = StudyHelperFlag.create!(
+      school: @school, thread: @mine[:thread], kind: "worrying", turn: @mine[:turn],
+      alert_state: "delivered", alert_attempts: 1, alert_settled_at: now, created_at: now,
+      metadata_expires_at: now + 12.months
+    )
+    worrying_notification = StudyHelper::WorryingAlert.notify!(worrying_flag, owner: @owner, path: StudyHelper::WorryingAlert.path(worrying_flag.id))
+    alert_window = StudyHelperAlertWindow.create!(school: @school, user: @learner, last_claimed_at: now, last_flag: worrying_flag)
+    other_window = StudyHelperAlertWindow.create!(school: @other_school, user: @learner, last_claimed_at: now)
+
+    ledger = AiSpendLedger.create!(
+      school: @school, feature_key: "study_helper", billing_month: "2026-12",
+      settled_microdollars: 0, held_microdollars: 48_000
+    )
+    open_hold = AiDispatchClaim.create!(
+      school: @school, feature_key: "study_helper", turn_envelope_id: @mine[:turn].envelope_id,
+      allocation_index: 1, claim_token: SecureRandom.uuid, billing_month: "2026-12",
+      status: "ambiguous_hold", requester_user: @learner, subject_user: @learner, cohort: @mine[:thread].cohort,
+      model_id: Ai::AnthropicClient::MODEL_ID, prompt_version: "v1",
+      price_schedule_version: Ai::Pricing::CURRENT_VERSION, reserved_microdollars: 48_000,
+      metadata_expires_at: now + 12.months
+    )
+
+    result = purge(feature_key: "study_helper")
+    assert result.ok?
+
+    assert_not StudyHelperReadiness.exists?(readiness.id)
+    assert StudyHelperReadiness.exists?(other_school_readiness.id)
+    assert_not StudyHelperFlag.exists?(worrying_flag.id)
+    assert_not Notification.exists?(worrying_notification.id)
+    assert_not StudyHelperAlertWindow.exists?(alert_window.id)
+    assert StudyHelperAlertWindow.exists?(other_window.id)
+
+    # Unsettled spend hold survives intact with personal fields scrubbed.
+    open_hold.reload
+    assert_equal "ambiguous_hold", open_hold.status
+    assert_equal 48_000, open_hold.reserved_microdollars
+    assert_nil open_hold.requester_user_id
+    assert_nil open_hold.subject_user_id
+    assert_nil open_hold.cohort_id
+    assert_equal 48_000, ledger.reload.held_microdollars
+
+    # Staff DM card endpoint returns 404 once the thread is purged.
+    staff = @mine[:staff]
+    staff_context = SchoolContext.from_membership(@school.school_memberships.find_by!(user: staff))
+    assert_nil StudyHelper::ConversationAccess.dm_card_thread(staff, staff_context, @mine[:dm_message].id)
+
+    # Purging a staff user nulls set_by_user_id and recorded_by_user_id across helper tables at that school only.
+    classmate_readiness = StudyHelperReadiness.create!(school: @school, user: @classmate, status: "adult", set_by_user: @owner)
+    test_cohort = StudyHelperTestCohort.create!(school: @school, cohort: @classmates[:thread].cohort, daily_limit_override: 6, set_by_user: @owner)
+    other_test_cohort = StudyHelperTestCohort.create!(school: @other_school, cohort: @elsewhere[:thread].cohort, daily_limit_override: 6, set_by_user: @owner)
+    gate_record = StudyHelperGateRecord.create!(
+      school: @school, curriculum: @classmates[:thread].curriculum, version_set: StudyHelper::VersionSet.current,
+      version_set_digest: StudyHelper::VersionSet.digest(StudyHelper::VersionSet.current),
+      report: { "ok" => true }, approved_at: now, recorded_by_user: @owner
+    )
+    other_gate_record = StudyHelperGateRecord.create!(
+      school: @other_school, curriculum: @elsewhere[:thread].curriculum, version_set: StudyHelper::VersionSet.current,
+      version_set_digest: StudyHelper::VersionSet.digest(StudyHelper::VersionSet.current),
+      report: { "ok" => true }, approved_at: now, recorded_by_user: @owner
+    )
+    block_check = StudyHelperBlockCheck.create!(
+      school: @school, curriculum: @classmates[:thread].curriculum, content_block: @classmates[:thread].content_block,
+      gate_record: gate_record, kind: "gate_fixture", version_set_digest: gate_record.version_set_digest,
+      fingerprint: "d" * 64, fingerprint_version: 1, passed: true, report: {}, recorded_by_user: @owner, recorded_at: now
+    )
+    other_block_check = StudyHelperBlockCheck.create!(
+      school: @other_school, curriculum: @elsewhere[:thread].curriculum, content_block: @elsewhere[:thread].content_block,
+      gate_record: other_gate_record, kind: "gate_fixture", version_set_digest: other_gate_record.version_set_digest,
+      fingerprint: "e" * 64, fingerprint_version: 1, passed: true, report: {}, recorded_by_user: @owner, recorded_at: now
+    )
+
+    staff_result = Ai::OperatorPurger.new.call(school: @school, target_user_id: @owner.id, actor: @owner, feature_key: "study_helper")
+    assert staff_result.ok?
+
+    assert_nil classmate_readiness.reload.set_by_user_id
+    assert_nil test_cohort.reload.set_by_user_id
+    assert_nil gate_record.reload.recorded_by_user_id
+    assert_nil block_check.reload.recorded_by_user_id
+
+    assert_equal @owner.id, other_school_readiness.reload.set_by_user_id
+    assert_equal @owner.id, other_test_cohort.reload.set_by_user_id
+    assert_equal @owner.id, other_gate_record.reload.recorded_by_user_id
+    assert_equal @owner.id, other_block_check.reload.recorded_by_user_id
+  end
+
   test "message text stays out of the logs while the helper's rows are purged" do
     io = StringIO.new
     original = ActiveRecord::Base.logger

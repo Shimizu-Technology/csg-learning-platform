@@ -90,6 +90,7 @@ class Cohort < ApplicationRecord
   # instead of being blocked by their cohort reference.
   before_destroy :detach_content_audit_events
   before_destroy :purge_ai_grading_for_deleted_cohort
+  before_destroy :purge_study_helper_for_deleted_cohort
   # Locks the cohort before its enrollments and files go, FOR NO KEY UPDATE:
   # - it conflicts with FOR SHARE, so a class-file import (CohortFileImport,
   #   which holds the cohort FOR SHARE while it inserts) either finishes
@@ -765,5 +766,9 @@ class Cohort < ApplicationRecord
 
   def purge_ai_grading_for_deleted_cohort
     Ai::Grading::Purger.cleanup_for_deleted_cohort!(id)
+  end
+
+  def purge_study_helper_for_deleted_cohort
+    StudyHelper::Purger.cleanup_for_deleted_cohort!(id, school_id: school_id)
   end
 end

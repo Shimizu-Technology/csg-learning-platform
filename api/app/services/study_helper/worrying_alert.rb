@@ -131,10 +131,11 @@ module StudyHelper
     end
 
     # The copy Leon sees, built from the live flag: the learner's name and
-    # course, never what they wrote. Nil once the flag's thread is gone.
-    def copy(flag)
+    # course, never what they wrote. Nil once the flag or its thread is gone
+    # or past its metadata expiry.
+    def copy(flag, now: Time.current)
       thread = flag&.thread
-      return nil unless thread
+      return nil unless thread && flag.metadata_expires_at > now && thread.metadata_expires_at > now
 
       learner = thread.user.full_name.presence || "A learner"
       course = thread.cohort.curriculum&.name.presence || thread.cohort.name

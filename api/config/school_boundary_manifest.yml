@@ -4959,10 +4959,10 @@ api/v1/study_helper/ladders#reset:
       guard: "Loads the learner only after Enrollment.roster_for_school confirms them on this school's roster in the cohort already found here; anyone else is a 404."
     - lookup: "reset: ContentBlock.find_by(id: block_id, school_id: cohort.school_id, curriculum_id: cohort.curriculum_id)"
       guard: "Finds the exercise only on the curriculum of the cohort already found in this school; any other block is a 404."
-    - lookup: "reset: StudyHelperThread.learner_visible.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
-      guard: "Reads only the authorized learner's threads in this school's cohort on the block already found there."
-    - lookup: "reset: StudyHelperExerciseCounter.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
-      guard: "Reads only the authorized learner's counter in this school's cohort on the block already found there."
+    - lookup: "reset: StudyHelperThread.live.learner_visible.where(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
+      guard: "Reads only the authorized learner's live threads in this school's cohort on the block already found there."
+    - lookup: "reset: StudyHelperExerciseCounter.unexpired.find_by(school_id: cohort.school_id, cohort_id: cohort.id, user_id: learner.id, content_block_id: block.id)"
+      guard: "Reads only the authorized learner's unexpired counter in this school's cohort on the block already found there."
 api/v1/study_helper/alert_conversations#show:
   observer: deny
   scope: platform_global
