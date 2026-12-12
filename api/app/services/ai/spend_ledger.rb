@@ -819,14 +819,17 @@ module Ai
         recipient_ids = budget_warning_recipient_ids(school_id: ledger.school_id)
         return if recipient_ids.empty?
 
-        member_user_ids = SchoolMembership.where(school_id: ledger.school_id, user_id: recipient_ids).pluck(:user_id).to_set
+        active_admin_user_ids = SchoolMembership.active
+          .where(school_id: ledger.school_id, role: "admin", user_id: recipient_ids)
+          .pluck(:user_id)
+          .to_set
         feature_label = FEATURE_LABELS.fetch(ledger.feature_key, ledger.feature_key)
         threshold_pct = format_threshold_percentage(budget.warning_threshold_bps)
         title = "#{feature_label} reached #{threshold_pct}% of monthly budget"
         body = "#{feature_label} usage for #{ledger.billing_month} has reached the #{threshold_pct}% monthly budget warning threshold."
 
         recipient_ids.each do |user_id|
-          notification_school_id = member_user_ids.include?(user_id) ? ledger.school_id : nil
+          notification_school_id = active_admin_user_ids.include?(user_id) ? ledger.school_id : nil
           Notification.transaction(requires_new: true) do
             Notification.create!(
               user_id: user_id,

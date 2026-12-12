@@ -544,6 +544,50 @@ class Ai::SpendLedgerTest < ActiveSupport::TestCase
     end
   end
 
+  test "budget warning keeps platform owner notification unscoped when owner holds an inactive or non-admin school membership" do
+    approve_feature!(@guam_school, "grading")
+    set_budget!(@guam_school, "grading", 100_000, warning_threshold_bps: 8000)
+    @chicago_school.school_memberships.create!(user: @owner, role: :admin, state: :active)
+    chicago_owner_ctx = SchoolContext.for_school(@owner, @chicago_school.id)
+
+    # 1. Inactive (paused) admin membership in the budget's school -> unscoped (nil school_id) and visible to owner
+    owner_guam_membership = @guam_school.school_memberships.create!(user: @owner, role: :admin, state: :paused)
+    dec_now = Time.utc(2026, 12, 15, 5, 0, 0)
+    dec_res = Ai::SpendLedger.reserve_single!(
+      school: @guam_school, feature_key: "grading", reserved_microdollars: 85_000, prompt_version: "v1", now: dec_now
+    )
+    assert dec_res.ok?
+    paused_notice = Notification.find_by!(user: @owner, notifiable: dec_res.ledger)
+    assert_nil paused_notice.school_id
+    assert Notification.visible_to(@owner, context: chicago_owner_ctx).exists?(id: paused_notice.id)
+
+    # 2. Active non-admin (instructor) membership in the budget's school -> unscoped (nil school_id) and not stripped by ADMIN_ONLY_NOTIFIABLES
+    owner_guam_membership.update!(role: :instructor, state: :active)
+    guam_instructor_ctx = SchoolContext.for_school(@owner, @guam_school.id)
+    jan_now = Time.utc(2027, 1, 15, 5, 0, 0)
+    jan_res = Ai::SpendLedger.reserve_single!(
+      school: @guam_school, feature_key: "grading", reserved_microdollars: 85_000, prompt_version: "v1", now: jan_now
+    )
+    assert jan_res.ok?
+    instructor_notice = Notification.find_by!(user: @owner, notifiable: jan_res.ledger)
+    assert_nil instructor_notice.school_id
+    assert Notification.visible_to(@owner, context: guam_instructor_ctx).exists?(id: instructor_notice.id)
+    assert Notification.visible_to(@owner, context: chicago_owner_ctx).exists?(id: instructor_notice.id)
+
+    # 3. Active non-admin (student) membership in the budget's school -> unscoped (nil school_id) and visible to owner
+    owner_guam_membership.update!(role: :student, state: :active)
+    guam_student_ctx = SchoolContext.for_school(@owner, @guam_school.id)
+    feb_now = Time.utc(2027, 2, 15, 5, 0, 0)
+    feb_res = Ai::SpendLedger.reserve_single!(
+      school: @guam_school, feature_key: "grading", reserved_microdollars: 85_000, prompt_version: "v1", now: feb_now
+    )
+    assert feb_res.ok?
+    student_notice = Notification.find_by!(user: @owner, notifiable: feb_res.ledger)
+    assert_nil student_notice.school_id
+    assert Notification.visible_to(@owner, context: guam_student_ctx).exists?(id: student_notice.id)
+    assert Notification.visible_to(@owner, context: chicago_owner_ctx).exists?(id: student_notice.id)
+  end
+
   test "AiAuditEvent accepts all seven study_helper audit event types in model and DB CHECK constraint" do
     helper_event_types = %w[
       readiness_set
