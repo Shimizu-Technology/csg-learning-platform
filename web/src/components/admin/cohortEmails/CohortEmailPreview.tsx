@@ -39,7 +39,7 @@ function templateOptions(draft: EmailConfiguration): { entries: PreviewOption[];
   }
   const library = [...defaults.values()].map((template) => ({
     value: `template:${template.template_key}`,
-    label: template.name,
+    label: `v${template.version} · ${template.name}`,
     name: template.name,
     sourceLabel: 'Template library',
     version: template.version,

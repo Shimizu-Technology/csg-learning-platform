@@ -51,6 +51,17 @@ const baseDraft: EmailConfiguration = {
       variants: [],
       recipient_local_send_window: true,
     },
+    {
+      id: 103,
+      template_key: 'other_purchase_check_in',
+      name: 'Purchase check-in',
+      version: 3,
+      cohort_id: null,
+      archived_at: null,
+      selectable: true,
+      variants: [],
+      recipient_local_send_window: true,
+    },
   ],
   modules: [],
   sessions: [],
@@ -129,8 +140,9 @@ it('uses compact native select options with wrapping selected detail and preview
     'Choose an email',
     'Email 1 · Purchase check-in',
     'Email 2 · Pre-course environment setup and orientation checklist',
-    'Purchase check-in',
-    'Pre-course environment setup and orientation checklist',
+    'v1 · Purchase check-in',
+    'v2 · Pre-course environment setup and orientation checklist',
+    'v3 · Purchase check-in',
   ])
 
   await selectOption('Email to preview', 'entry:entry_2')
@@ -149,6 +161,11 @@ it('uses compact native select options with wrapping selected detail and preview
   expect(previewSpy).toHaveBeenCalledWith(7, { entry_key: 'entry_2', recipient_user_id: 9 })
   expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain('Awaiting personal start event')
   expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain('Pre-course environment setup and orientation checklist')
+
+  await selectOption('Email to preview', 'template:other_purchase_check_in')
+  expect(recipientsSpy).toHaveBeenLastCalledWith(7, { template_key: 'other_purchase_check_in' }, expect.any(AbortSignal))
+  expect(document.getElementById(emailSelect.getAttribute('aria-describedby')!)?.textContent)
+    .toBe('Purchase check-in · Template library · Version 3')
 
   await selectOption('Email to preview', 'template:orientation_checklist')
   expect(document.getElementById(emailSelect.getAttribute('aria-describedby')!)?.textContent)
