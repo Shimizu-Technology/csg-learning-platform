@@ -1,4 +1,5 @@
 require "test_helper"
+require_relative "../support/lock_wait_helpers"
 
 # Two-connection concurrency tests for StudyHelper::Purger and TurnRecorder:
 # - An in-flight or locked turn is skipped by FOR UPDATE SKIP LOCKED without blocking.
@@ -11,6 +12,7 @@ require "test_helper"
 class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
   include NonTransactionalTestCleanup
+  include LockWaitHelpers
 
   setup do
     @threads = []
@@ -308,59 +310,39 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
       examples_used: 2, read_error_digests: [ "a" * 64 ], metadata_expires_at: now - 1.minute
     )
 
-    purge_locked = Queue.new
-    release_purge = new_release_queue
-    purge_result = Queue.new
-    recorder_pid = Queue.new
     recorder_result = Queue.new
+    recorder_thread = nil
 
-    # Connection 1 locks the expired counter (simulating delete_expired_counters! mid-batch).
-    @threads << Thread.new do
-      signaled = false
-      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
-        StudyHelperExerciseCounter.transaction do
-          StudyHelperExerciseCounter.lock.find(expired.id)
-          purge_locked << :locked
-          signaled = true
-          raise "timed out waiting for release_purge signal" unless release_purge.pop(timeout: 10)
+    # Connection 1 (this transaction) locks the expired counter (simulating
+    # delete_expired_counters! mid-batch) and reads its own pinned holder PID
+    # inside the open transaction, which stays pinned through PgBouncer
+    # transaction pooling until commit.
+    StudyHelperExerciseCounter.transaction do
+      StudyHelperExerciseCounter.lock.find(expired.id)
+      holder_pid = StudyHelperExerciseCounter.connection.select_value("SELECT pg_backend_pid()")
 
-          StudyHelperExerciseCounter.where(id: expired.id).delete_all
+      # Connection 2 runs lock_or_create_counter_for! while Connection 1 holds the expired row.
+      recorder_thread = Thread.new do
+        ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
+          StudyHelperExerciseCounter.transaction do
+            counter = StudyHelper::TurnRecorder.lock_or_create_counter_for!(
+              school_id: @school.id, cohort_id: @cohort.id, user_id: @learner.id,
+              curriculum_id: @curriculum.id, content_block_id: @block.id, now: now
+            )
+            recorder_result << counter
+          end
         end
+      rescue StandardError => e
+        recorder_result << e
       end
-      purge_result << :ok
-    rescue StandardError => e
-      purge_locked << e unless signaled
-      purge_result << e
+      @threads << recorder_thread
+
+      # Wait via pg_locks/pg_blocking_pids until Connection 2 is blocked on
+      # holder_pid (pooler-safe: observes any backend blocked on the holder,
+      # without relying on Connection 2's backend PID or pg_stat_activity).
+      wait_for_lock_waiters(holder_pid, workers: [ recorder_thread ], timeout: 10)
+      StudyHelperExerciseCounter.where(id: expired.id).delete_all
     end
-
-    assert_equal :locked, pop_with_timeout(purge_locked, "counter purge lock")
-
-    # Connection 2 runs lock_or_create_counter_for! while Connection 1 holds the expired row.
-    @threads << Thread.new do
-      signaled = false
-      ActiveRecord::Base.with_connection(prevent_permanent_checkout: true) do
-        StudyHelperExerciseCounter.transaction do
-          recorder_pid << ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()")
-          signaled = true
-          counter = StudyHelper::TurnRecorder.lock_or_create_counter_for!(
-            school_id: @school.id, cohort_id: @cohort.id, user_id: @learner.id,
-            curriculum_id: @curriculum.id, content_block_id: @block.id, now: now
-          )
-          recorder_result << counter
-        end
-      end
-    rescue StandardError => e
-      recorder_pid << e unless signaled
-      recorder_result << e
-    end
-
-    conn2_pid = pop_with_timeout(recorder_pid, "recorder backend pid")
-    assert_kind_of Integer, conn2_pid, "recorder worker failed before lock wait: #{conn2_pid.inspect}"
-    # Wait until Connection 2 is actually blocked on Connection 1's row lock in
-    # pg_stat_activity so the post-delete retry path is deterministically exercised.
-    assert wait_for_lock_wait(conn2_pid), "expected recorder connection (pid #{conn2_pid}) to block on the expired counter lock"
-    release_purge << :delete_and_commit
-    assert_equal :ok, pop_with_timeout(purge_result, "counter purge worker")
 
     outcome = pop_with_timeout(recorder_result, "recorder counter result")
     assert_instance_of StudyHelperExerciseCounter, outcome, "recorder must not raise RecordNotFound: #{outcome.inspect}"
@@ -387,19 +369,5 @@ class StudyHelperPurgerConcurrencyTest < ActiveSupport::TestCase
       ActiveRecord::Base.connection.execute("SET LOCAL lock_timeout = '#{timeout}'")
       yield
     end
-  end
-
-  def wait_for_lock_wait(pid, timeout: 5.0)
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-    sql = ActiveRecord::Base.sanitize_sql_array([
-      "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?",
-      pid
-    ])
-    while Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
-      return true if ActiveRecord::Base.connection.select_value(sql) == "Lock"
-
-      sleep 0.01
-    end
-    false
   end
 end
