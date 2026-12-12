@@ -102,3 +102,60 @@ it('names manual sends and variants without internal keys', async () => {
   expect(rows[1]).not.toContain('7b0c-unknown')
   expect(host.textContent).toContain('Email and variant')
 })
+
+it('renders stacked mobile cards with all five fields, breakable long emails, mixed states, and coarse scrubbed cards', async () => {
+  const longEmail = 'alexandra.montgomery-villanueva+orientation2027@engineering-fellowship.pacific-academy.example.test'
+  const longSegmentEmail = 'superlongunbrokenlocalpartsegmentwithoutdotsorhyphens1234567890@example.test'
+  vi.spyOn(api, 'getCohortEmailHistory').mockResolvedValue({
+    data: {
+      deliveries: [
+        { ...accepted, recipient: { name: 'Alexandra Montgomery-Villanueva', email: longEmail } },
+        {
+          ...accepted,
+          state: 'failed',
+          recipient: { name: '', email: longSegmentEmail },
+          source_kind: 'manual',
+          email_name: 'Pre-course setup checklist',
+          variant_key: null,
+          variant_label: null,
+          accepted_at: null,
+          provider_feedback: 'bounced',
+        },
+        { scrubbed: true, state: 'uncertain' },
+      ],
+      next_cursor: null,
+    },
+    error: null,
+  })
+  await mount(true)
+
+  const region = host.querySelector('[aria-label="Email deliveries"]')
+  expect(region?.getAttribute('tabindex')).toBe('0')
+  expect(host.textContent).not.toContain('Scroll across to see all delivery details.')
+
+  const cards = Array.from(region?.querySelectorAll('ul > li') ?? [])
+  expect(cards).toHaveLength(3)
+
+  const firstLabels = Array.from(cards[0].querySelectorAll('dt'), (dt) => dt.textContent)
+  expect(firstLabels).toEqual(['Recipient', 'Email and variant', 'Planned', 'Actual times', 'Outcome'])
+  expect(cards[0].textContent).toContain(longEmail)
+  expect(cards[0].querySelectorAll('wbr').length).toBeGreaterThanOrEqual(5)
+  expect(Array.from(cards[0].querySelectorAll('time'), (time) => time.dateTime))
+    .toEqual([accepted.scheduled_at, accepted.attempted_at, accepted.accepted_at])
+
+  expect(cards[1].textContent).toContain(longSegmentEmail)
+  expect(cards[1].textContent).toContain('Sent by staff · Pre-course setup checklist')
+  expect(cards[1].textContent).toContain('Failed')
+  expect(cards[1].textContent).toContain('Bounced')
+
+  const scrubbedLabels = Array.from(cards[2].querySelectorAll('dt'), (dt) => dt.textContent)
+  expect(scrubbedLabels).toEqual(['Recipient', 'Outcome'])
+  expect(cards[2].textContent).toContain('Anonymous recipient')
+  expect(cards[2].textContent).toContain('Acceptance unconfirmed, retries stopped')
+})
+
+it('shows the section error state when history fails to load', async () => {
+  vi.spyOn(api, 'getCohortEmailHistory').mockResolvedValue({ data: null, error: 'Could not load cohort email history.' })
+  await mount(true)
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load cohort email history.')
+})

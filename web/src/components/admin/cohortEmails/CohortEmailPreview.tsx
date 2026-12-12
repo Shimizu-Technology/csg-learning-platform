@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { api } from '../../../lib/api'
 import type { components } from '../../../types/api.generated'
 import { RecordLink } from '../../shared/RecordLink'
@@ -11,11 +11,25 @@ import { sendTimeLabel } from './sendTiming'
 type Recipient = components['schemas']['CohortEmailPreviewRecipients']['recipients'][number]
 type Preview = components['schemas']['CohortEmailPreview']
 
-function templateOptions(draft: EmailConfiguration) {
+type PreviewOption = {
+  value: string
+  label: string
+  name: string
+  sourceLabel: string
+  version: number
+}
+
+function templateOptions(draft: EmailConfiguration): { entries: PreviewOption[]; library: PreviewOption[] } {
   const byId = new Map(draft.templates.map((template) => [template.id, template]))
   const entries = draft.sequence_overrides.entries.flatMap((entry, index) => {
     const version = entry.template_version_id === null ? undefined : byId.get(entry.template_version_id)
-    return version ? [{ value: `entry:${entry.key}`, label: `Email ${index + 1} · ${version.name} · Version ${version.version}` }] : []
+    return version ? [{
+      value: `entry:${entry.key}`,
+      label: `Email ${index + 1} · ${version.name}`,
+      name: version.name,
+      sourceLabel: `Email ${index + 1}`,
+      version: version.version,
+    }] : []
   })
   const defaults = new Map<string, EmailConfiguration['templates'][number]>()
   for (const template of draft.templates.filter((version) => version.selectable)) {
@@ -24,7 +38,11 @@ function templateOptions(draft: EmailConfiguration) {
     }
   }
   const library = [...defaults.values()].map((template) => ({
-    value: `template:${template.template_key}`, label: `${template.name} · Version ${template.version}`,
+    value: `template:${template.template_key}`,
+    label: template.name,
+    name: template.name,
+    sourceLabel: 'Template library',
+    version: template.version,
   }))
   return { entries, library }
 }
@@ -42,6 +60,8 @@ export function CohortEmailPreview({ cohortId, draft, dirty, canSendTest }: {
 }) {
   const { entries, library } = templateOptions(draft)
   const [choice, setChoice] = useState('')
+  const selected = entries.find((item) => item.value === choice) ?? library.find((item) => item.value === choice)
+  const selectedDetailId = useId()
 
   return (
     <section aria-labelledby="cohort-email-preview-heading" className={configSection}>
@@ -49,18 +69,34 @@ export function CohortEmailPreview({ cohortId, draft, dirty, canSendTest }: {
       {dirty ? <p className="text-sm text-ink-secondary">Save the draft to preview your changes.</p>
         : entries.length || library.length ? (
           <>
-            <label className={configLabel}>
-              <span>Email to preview</span>
-              <select className={configControl} value={choice} onChange={(event) => setChoice(event.target.value)}>
-                <option value="">Choose an email</option>
-                {entries.length > 0 && <optgroup label="Saved sequence">
-                  {entries.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
-                </optgroup>}
-                {library.length > 0 && <optgroup label="Template library">
-                  {library.map((template) => <option key={template.value} value={template.value}>{template.label}</option>)}
-                </optgroup>}
-              </select>
-            </label>
+            <div className="min-w-0 space-y-2">
+              <label className={configLabel}>
+                <span>Email to preview</span>
+                <select
+                  className={configControl}
+                  value={choice}
+                  aria-describedby={selected ? selectedDetailId : undefined}
+                  onChange={(event) => setChoice(event.target.value)}
+                >
+                  <option value="">Choose an email</option>
+                  {entries.length > 0 && <optgroup label="Saved sequence">
+                    {entries.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+                  </optgroup>}
+                  {library.length > 0 && <optgroup label="Template library">
+                    {library.map((template) => <option key={template.value} value={template.value}>{template.label}</option>)}
+                  </optgroup>}
+                </select>
+              </label>
+              {selected && (
+                <p id={selectedDetailId} className="break-words text-sm text-ink-secondary">
+                  <span className="font-medium text-ink">{selected.name}</span>
+                  {' · '}
+                  {selected.sourceLabel}
+                  {' · '}
+                  Version {selected.version}
+                </p>
+              )}
+            </div>
             {canSendTest && choice && <CohortEmailTestSend cohortId={cohortId} selection={selector(choice)} />}
             {choice && <LearnerPreview key={choice} cohortId={cohortId} choice={choice} />}
           </>
