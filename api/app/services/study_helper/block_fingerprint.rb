@@ -25,7 +25,11 @@ module StudyHelper
     module_function
 
     def for(block)
-      payload = { "version" => VERSION, "solution" => normalize(block.solution), "boxed_text" => boxed_text(block.body) }
+      for_text(body: block.body, solution: block.solution)
+    end
+
+    def for_text(body:, solution:)
+      payload = { "version" => VERSION, "solution" => normalize(solution), "boxed_text" => boxed_text(body) }
       Digest::SHA256.hexdigest(JSON.generate(payload))
     end
 

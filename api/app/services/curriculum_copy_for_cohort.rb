@@ -443,14 +443,22 @@ class CurriculumCopyForCohort
       row["school_id"] = school_id
       row["curriculum_id"] = copy_curriculum_key
     end
+    @copied_block_fingerprints = {}
     @block_map = allocate_map(ContentBlock, @block_ids)
     @block_map = copy_rows(ContentBlock, content_block_scope.where(id: @block_ids), map: @block_map) do |row|
+      source_body = row["body"]
+      source_solution = row["solution"]
       row["lesson_id"] = @lesson_map.fetch(row["lesson_id"])
       row["rubric_id"] = @rubric_map.fetch(row["rubric_id"], row["rubric_id"])
       row["school_id"] = school_id
       row["curriculum_id"] = copy_curriculum_key
-      row["body"] = rewrite_links(LessonVideoMarkers.remap(row["body"], @block_map))
-      row["solution"] = rewrite_links(row["solution"])
+      row["body"] = rewrite_links(LessonVideoMarkers.remap(source_body, @block_map))
+      row["solution"] = rewrite_links(source_solution)
+      if row["body"] != source_body || row["solution"] != source_solution
+        source_fp = StudyHelper::BlockFingerprint.for_text(body: source_body, solution: source_solution)
+        copied_fp = StudyHelper::BlockFingerprint.for_text(body: row["body"], solution: row["solution"])
+        @copied_block_fingerprints[row["id"]] = [ source_fp, copied_fp ] if copied_fp != source_fp
+      end
     end
     Lesson.ensure_required_teaching_content!(lesson_scope.where(id: @lesson_map.values))
     @check_map = copy_rows(KnowledgeCheck, check_scope.where(content_block_id: @block_ids)) do |row|
@@ -495,8 +503,14 @@ class CurriculumCopyForCohort
     checks = copy_rows(StudyHelperBlockCheck, study_helper_check_scope(@source_id, @block_ids)) do |row|
       row["school_id"] = school_id
       row["curriculum_id"] = @copy.id
-      row["content_block_id"] = @block_map.fetch(row["content_block_id"])
+      copied_block_id = @block_map.fetch(row["content_block_id"])
+      row["content_block_id"] = copied_block_id
       row["gate_record_id"] = gate_map.fetch(row["gate_record_id"]) if row["gate_record_id"]
+      if row["fingerprint_version"] == StudyHelper::BlockFingerprint::VERSION &&
+          (remap = @copied_block_fingerprints[copied_block_id]) &&
+          row["fingerprint"] == remap.first
+        row["fingerprint"] = remap.last
+      end
     end
     @counts["study_helper_gate_records"] = gate_map.size
     @counts["study_helper_block_checks"] = checks.size
