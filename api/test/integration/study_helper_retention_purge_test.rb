@@ -19,6 +19,29 @@ require_relative "../support/study_helper_scripted_client"
 #   expired"), DM message cards show "Shared item unavailable", endpoints return
 #   404 instead of erroring, and /privacy's retained_probe clears once content
 #   is gone.
+# Verifies config/initializers/ai_study_helper_purgers.rb registers the study
+# helper purgers and retained probe on boot, without calling register! in setup.
+# Snapshotting the registries at file load time (after Rails boot + initializers
+# and before any test mutates global registries) keeps this deterministic under
+# random test ordering and parallel workers.
+class StudyHelperPurgerBootRegistrationTest < ActiveSupport::TestCase
+  BOOT_OPERATOR_PURGERS = Ai::OperatorPurger.registered_user_content_purgers.dup.freeze
+  BOOT_CONTENT_PURGERS = Ai::RetentionPurger.registered_content_purgers.dup.freeze
+  BOOT_METADATA_PURGERS = Ai::RetentionPurger.registered_metadata_purgers.dup.freeze
+
+  test "config/initializers/ai_study_helper_purgers.rb registers study helper purgers and retained probe on boot" do
+    assert BOOT_OPERATOR_PURGERS.key?("study_helper"),
+      "expected study_helper operator purger to be registered on boot"
+    content_entry = BOOT_CONTENT_PURGERS["study_helper"]
+    assert_not_nil content_entry,
+      "expected study_helper content purger to be registered on boot"
+    assert_not_nil content_entry.retained_probe,
+      "expected study_helper content purger retained_probe to be registered on boot"
+    assert BOOT_METADATA_PURGERS.key?("study_helper"),
+      "expected study_helper metadata purger to be registered on boot"
+  end
+end
+
 class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
   include PurgerRegistrySnapshot
 
@@ -79,14 +102,6 @@ class StudyHelperRetentionPurgeTest < ActionDispatch::IntegrationTest
     travel_back
     restore_purger_registries(@registries)
     ENV_KEYS.each { |key| ENV[key] = @original_env[key] }
-  end
-
-  test "study helper purgers and retained probe are registered on boot" do
-    assert Ai::OperatorPurger.registered_user_content_purgers.key?("study_helper")
-    entry = Ai::RetentionPurger.registered_content_purgers["study_helper"]
-    assert_not_nil entry
-    assert_not_nil entry.retained_probe
-    assert Ai::RetentionPurger.registered_metadata_purgers.key?("study_helper")
   end
 
   test "end-to-end scheduled purge with time travel enforces 24h, 90d content, and 12m metadata expiry while keeping tidy links and unsettled holds" do
