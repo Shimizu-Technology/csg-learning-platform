@@ -8,10 +8,12 @@ module CohortEmails
     def self.payload(item, actionable:)
       delivery = item.recipient_delivery
       cutoff = delivery&.resolved_cutoff_at || item.occurrence&.expires_at
-      one_off = item.occurrence.present? && AdHocIntent.occurrence?(item.occurrence)
+      ad_hoc = item.occurrence.present? && AdHocIntent.occurrence?(item.occurrence)
       review_actionable = actionable && item.resolved_at.nil? &&
         item.reason_code.in?(%w[reapproval_required signer_needs_reassignment]) &&
         (cutoff.nil? || cutoff > Time.current)
+      update_id = announcement_id_for(item.occurrence) if ad_hoc
+      can_reconfirm_update = review_actionable && update_id.present?
       {
         id: item.id, reason_code: item.reason_code, resolved_at: item.resolved_at, resolution_code: item.resolution_code,
         cutoff_at: cutoff,
@@ -19,14 +21,24 @@ module CohortEmails
         recipient_name: delivery&.recipient_user&.full_name, template_name: item.occurrence&.message_snapshot&.fetch("name", nil) ||
           item.occurrence&.template_key,
         requires_duplicate_ack: delivery.present? && (delivery.state == "uncertain" || delivery.ever_ambiguous?),
-        can_reapprove: review_actionable && !one_off,
-        can_reconfirm_one_off: review_actionable && one_off,
+        can_reapprove: review_actionable && !ad_hoc,
+        can_reconfirm_one_off: review_actionable && ad_hoc && item.occurrence.source_kind == "manual",
+        can_reconfirm_update:,
+        announcement_id: (update_id if can_reconfirm_update),
         can_resolve_separately: actionable && item.resolved_at.nil? &&
           (delivery ? delivery.state != "authorized" : item.occurrence_id.present?),
         can_record_replacement: actionable && item.resolved_at.nil? && delivery&.state.in?(REPLACEABLE_STATES),
         outcome_version: outcome_version(delivery)
       }
     end
+
+    def self.announcement_id_for(occurrence)
+      return nil unless occurrence.source_kind == UpdateEmail::SOURCE_KIND
+
+      match = occurrence.occurrence_key.to_s.match(/\Aannouncement:([1-9]\d*)\z/)
+      match[1].to_i if match
+    end
+    private_class_method :announcement_id_for
 
     def self.outcome_version(delivery)
       ApprovedInputs.digest([ delivery.id, delivery.state, delivery.updated_at.iso8601(6) ]) if delivery

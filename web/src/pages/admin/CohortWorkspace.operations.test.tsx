@@ -342,7 +342,7 @@ it('refreshes history and the timeline after saving an outside resolution', asyn
   const item = {
     id: 9, reason_code: 'required_mail_held', cutoff_at: null, resolved_at: null, resolution_code: null,
     delivery_id: 5, prior_state: 'held', recipient_name: 'Sample Learner', template_name: 'Class access',
-    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_resolve_separately: true, can_record_replacement: false,
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: false, announcement_id: null, can_resolve_separately: true, can_record_replacement: false,
     outcome_version: 'prior-outcome',
   }
   const history = vi.mocked(api.getCohortEmailHistory).mockClear()

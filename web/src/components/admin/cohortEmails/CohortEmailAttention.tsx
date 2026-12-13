@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link, useInRouterContext } from 'react-router-dom'
 import { Button } from '../../ui/Button'
 import { api } from '../../../lib/api'
 import { formatShortDateTime } from '../../../lib/format'
@@ -31,6 +32,23 @@ const resolutions: Record<string, string> = {
   reapproved: 'Reapproved',
   cleared_automatically: 'Cleared automatically',
   no_longer_applicable: 'Closed',
+}
+
+function UpdateReviewLink({ cohortId, announcementId }: { cohortId: number; announcementId: number }) {
+  const inRouter = useInRouterContext()
+  const path = `/announcements/${announcementId}?scope=manage&audience=cohort&cohort_id=${cohortId}&edit=1`
+  const className = 'app-link inline-flex min-h-11 items-center px-2'
+  return inRouter ? (
+    <Link
+      to={path}
+      state={{ returnTo: `/admin/cohorts/${cohortId}?tab=communication#email-attention`, returnLabel: 'Cohort email attention' }}
+      className={className}
+    >
+      Review update
+    </Link>
+  ) : (
+    <a href={path} className={className}>Review update</a>
+  )
 }
 
 export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }: {
@@ -154,6 +172,7 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
               data.actionable && review?.item.id !== item.id && <div className="flex flex-wrap gap-2">
                 {item.can_reapprove && <a href="#email-timeline" className="app-link inline-flex min-h-11 items-center px-2">Review schedule</a>}
                 {item.can_reconfirm_one_off && <a href="#cohort-email-one-off" className="app-link inline-flex min-h-11 items-center px-2">Review one-off email</a>}
+                {item.can_reconfirm_update && item.announcement_id != null && <UpdateReviewLink cohortId={cohortId} announcementId={item.announcement_id} />}
                 {item.can_resolve_separately && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'resolved_separately')}>Save outside resolution</Button>}
                 {item.can_record_replacement && <Button variant="secondary" disabled={working} onClick={() => beginReview(item, 'replaced_with_one_off')}>
                   Review replacement

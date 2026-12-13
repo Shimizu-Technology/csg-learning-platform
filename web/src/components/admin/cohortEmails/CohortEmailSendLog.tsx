@@ -11,6 +11,8 @@ type UnscrubbedDelivery = components['schemas']['CohortEmailHistoryDelivery']
 
 // One-off and other ad hoc email has no library template.
 const ONE_OFF_TEMPLATE_KEY = '_ad_hoc'
+// An Update's email ("Also email") is keyed by its update.
+const UPDATE_OCCURRENCE_PREFIX = 'announcement:'
 const outcomes: Record<Delivery['state'], string> = {
   planned: 'Planned',
   held: 'On hold',
@@ -44,13 +46,16 @@ function BreakableEmail({ email }: { email: string }) {
   )
 }
 
-// The email's own name, never its internal keys. A manual send says staff sent it.
+// The email's own name, never its internal keys. A manual send says staff sent it, and an Update email identifies itself.
 function occasionLabel(delivery: UnscrubbedDelivery) {
   // A generated key (a UUID) means nothing to a reader, so it never stands in for the name.
+  const isUpdate = delivery.template_key === ONE_OFF_TEMPLATE_KEY &&
+    (delivery.source_kind === 'announcement' || delivery.occurrence_key?.startsWith(UPDATE_OCCURRENCE_PREFIX))
   const fallbackName = delivery.template_key === ONE_OFF_TEMPLATE_KEY
-    ? 'One-off email'
+    ? (isUpdate ? 'Update email' : 'One-off email')
     : (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(delivery.template_key) ? 'Cohort email' : humanize(delivery.template_key))
   const name = delivery.email_name || fallbackName
+  if (isUpdate) return delivery.email_name ? `Update email · ${delivery.email_name}` : name
   return delivery.source_kind === 'manual' ? `Sent by staff · ${name}` : name
 }
 

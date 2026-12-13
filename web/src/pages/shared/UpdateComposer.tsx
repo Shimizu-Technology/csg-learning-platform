@@ -2,6 +2,7 @@ import { ViewerTimeText } from '../../components/shared/ViewerTimeText'
 import { useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type SetStateAction } from 'react'
 import { CalendarClock, Lock, Megaphone, Save, Send } from 'lucide-react'
 import { LazyMarkdownEditor } from '../../components/shared/LazyMarkdownEditor'
+import { NO_EMAIL_CHOICE, UpdateEmailOption, type UpdateEmailChoice, type UpdateEmailRequest } from '../../components/admin/cohortEmails/UpdateEmailOption'
 import { Button } from '../../components/ui/Button'
 import { SegmentButton, SegmentedControl } from '../../components/ui/Choice'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -96,6 +97,27 @@ export interface UpdateComposerProps {
   request?: UpdateRequest
 }
 
+// Save refusals that mean the email's confirmation no longer stands: confirm it again.
+const STALE_EMAIL_CODES = new Set(['activation_changed', 'preview_changed', 'update_email_reconfirm'])
+
+function savedEmailActive(saved: Announcement) {
+  const email = saved.cohort_email
+  return Boolean(email && (email.consent || email.state === 'queued' || email.state === 'needs_confirmation'))
+}
+
+function emailReplayDiffers(requested: UpdateEmailRequest | undefined, saved: Announcement) {
+  const email = saved.cohort_email
+  if (requested?.enabled) {
+    if (saved.status === 'draft') {
+      return !(email?.state === 'confirmed' && email.consent && email.category === requested.category && email.signer_role_key === requested.signer_role_key)
+    }
+    // The saved occurrence can move to a hold or finish while the create
+    // response is missing. Its current state does not change the sent choice.
+    return !(email?.counts && email.category === requested.category && email.signer_role_key === requested.signer_role_key)
+  }
+  return savedEmailActive(saved)
+}
+
 const countLabel = (count: number) => `${count} ${count === 1 ? 'student' : 'students'}`
 
 /**
@@ -110,6 +132,15 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
   const ownRequest = useUpdateRequest()
   const { busy, setBusy, inFlight, clientRequestId } = heldRequest ?? ownRequest
   const [error, setError] = useState('')
+  // "Also email" (school admins, cohort email on): what the save sends about email.
+  const [emailChoice, setEmailChoice] = useState<UpdateEmailChoice>(NO_EMAIL_CHOICE)
+  const [emailReload, setEmailReload] = useState(0)
+  // Remember an email-enabled create attempt until its clientRequestId retires,
+  // so unchecking after a lost response still reconciles an explicit opt-out.
+  const [submittedEmail, setSubmittedEmail] = useState(false)
+  const [refreshedEmail, setRefreshedEmail] = useState<{ key: string; status: Announcement['cohort_email'] } | null>(null)
+  const editKey = `${editing?.id ?? 'new'}:${editing?.updated_at ?? ''}`
+  const emailStatus = refreshedEmail && refreshedEmail.key === editKey ? refreshedEmail.status : editing?.cohort_email
   // The fields are locked while a save is pending, so nothing typed then is
   // lost when the saved update replaces the form.
   const locked = busy !== null
@@ -158,6 +189,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
     body: trimBlankLines(form.body),
     ...(posted ? {} : { audience: form.audience, cohort_id: form.audience === 'cohort' ? audienceCohort!.id : null }),
     pinned: form.pinned,
+    ...(emailChoice.request ? { cohort_email: emailChoice.request } : {}),
   })
 
   const run = async (kind: 'draft' | 'post', data: Parameters<typeof api.updateAnnouncement>[1], outcome: UpdateSaveOutcome) => {
@@ -168,6 +200,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
       // when a slow response arrives. Keep the fields locked through PATCH.
       let res: Awaited<ReturnType<typeof api.updateAnnouncement>>
       try {
+        if (!editing && data.cohort_email?.enabled) setSubmittedEmail(true)
         res = editing
           ? await api.updateAnnouncement(editing.id!, data)
           : await api.createAnnouncement({ ...data, title: data.title!, body: data.body!, audience: data.audience!, client_request_id: clientRequestId.current })
@@ -176,15 +209,25 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           // A scheduled draft keeps its push choice until the tick posts it,
           // so a replay with a different choice is reconciled too.
           const scheduledSave = data.status === 'draft' && Boolean(data.scheduled_for)
-          const changed = Object.entries(data).some(([key, value]) => {
+          const { cohort_email: requestedEmail, ...updateData } = data
+          const materialChanged = data.title !== saved.title || data.body !== saved.body ||
+            data.audience !== saved.audience || data.cohort_id !== saved.cohort_id
+          const emailChanged = emailReplayDiffers(requestedEmail, saved) || (requestedEmail?.enabled && materialChanged)
+          const changed = emailChanged || Object.entries(updateData).some(([key, value]) => {
             if (key === 'send_push') return scheduledSave && Boolean(saved.scheduled_send_push) !== Boolean(value)
             if (key === 'scheduled_for') return (saved.scheduled_for ? Date.parse(saved.scheduled_for) : null) !== (value ? Date.parse(String(value)) : null)
             return saved[key as keyof Announcement] !== value
           })
           // A lost response may replay an older draft (or an already posted
-          // update). Reconcile before clearing; PATCH posts a draft once and
-          // only edits an update that is already posted.
-          if (changed) res = await api.updateAnnouncement(saved.id!, data)
+          // update). Reconcile before clearing; PATCH posts a draft once,
+          // reconciles draft email choices, stops email on opt-out, and lets
+          // the server refuse adding email to an already-posted Update.
+          if (changed) {
+            const patchData = emailChanged
+              ? { ...updateData, cohort_email: requestedEmail ?? { enabled: false as const } }
+              : updateData
+            res = await api.updateAnnouncement(saved.id!, patchData)
+          }
         }
       } catch (error) {
         setError(error instanceof Error ? error.message : 'Could not save this update. Try again.')
@@ -193,11 +236,26 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
       if (res.error || !res.data) {
         // Retain the id even if reconciliation fails: retry the same record.
         setError(res.error || 'Could not save this update. Try again.')
+        // The email confirmation is stale: it asks for a new preview with the current settings.
+        if (res.errorCode && STALE_EMAIL_CODES.has(res.errorCode)) {
+          setEmailReload((value) => value + 1)
+        } else if (res.errorCode === 'update_email_closed') {
+          setEmailReload((value) => value + 1)
+          if (editing?.id && api.getAnnouncement) {
+            const fresh = await api.getAnnouncement(editing.id).catch(() => null)
+            if (fresh?.data && !fresh.error) {
+              setRefreshedEmail({ key: editKey, status: fresh.data.announcement.cohort_email })
+            }
+          }
+        }
         return
       }
       setError('')
       await onSaved(res.data.announcement, outcome)
-      if (!editing) clientRequestId.current = newClientRequestId()
+      if (!editing) {
+        setSubmittedEmail(false)
+        clientRequestId.current = newClientRequestId()
+      }
     } finally {
       inFlight.current = false
       setBusy(null)
@@ -210,6 +268,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
     if (posted) {
       if (!form.title.trim()) return setError('Give the update a title.')
       if (!form.body.trim()) return setError('Write the update before saving it.')
+      if (emailChoice.problem) return setError(emailChoice.problem)
       return run('post', fields(), 'edited')
     }
     const action = scheduling ? 'scheduling' : 'posting'
@@ -217,6 +276,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
       || (scheduling && !form.schedule_date ? 'Choose the day to send it.' : '')
       || (scheduling && !scheduledIso ? `That time doesn't exist in ${schoolTimeDescription()}. Choose another hour.` : '')
       || (scheduling && scheduleHasPassed(scheduledIso!) ? 'Choose a time later than now.' : '')
+      || emailChoice.problem
     if (problem) return setError(problem)
     setError('')
     if (!await confirmAudience()) return
@@ -350,6 +410,19 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           )}
         </fieldset>
       )}
+      <UpdateEmailOption
+        key={editKey}
+        cohortId={posted ? (editing?.audience === 'cohort' ? editing?.cohort_id ?? null : null) : (form.audience === 'cohort' ? audienceCohort?.id ?? null : null)}
+        title={form.title.trim()}
+        body={trimBlankLines(form.body)}
+        posted={posted}
+        scheduling={scheduling}
+        status={emailStatus}
+        disabled={locked}
+        reload={emailReload}
+        submittedEmail={!editing && submittedEmail}
+        onChange={setEmailChoice}
+      />
       {error && (
         <div role="alert" className="rounded-xl border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger-ink">
           {error}

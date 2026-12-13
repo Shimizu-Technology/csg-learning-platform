@@ -244,6 +244,8 @@ export interface Announcement {
   schedule_time_zone?: string;
   /** Update page only, for staff who manage a posted update: how many of the people it went to have read it. */
   read_summary?: { notified: number; read: number } | null;
+  /** School admins only, while the school's cohort email is on: this update's "Also email" state. */
+  cohort_email?: components['schemas']['CohortUpdateEmailStatus'];
   created_at?: string;
   updated_at?: string;
 }
