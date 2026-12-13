@@ -431,16 +431,17 @@ module CohortEmails
 
       CohortEmailRecipientDelivery.uncached do
         CohortEmailRecipientDelivery.transaction do
-          user = User.lock("FOR SHARE").find_by(id: candidate.recipient_user_id) # L4
+          CohortEmailRecipientDelivery.connection.execute("SET LOCAL lock_timeout = '100ms'")
+          user = User.lock("FOR SHARE NOWAIT").find_by(id: candidate.recipient_user_id) # L4
           next false unless user
 
-          membership = SchoolMembership.lock("FOR SHARE").find_by(school_id: candidate.school_id, user_id: user.id) # L5
+          membership = SchoolMembership.lock("FOR SHARE NOWAIT").find_by(school_id: candidate.school_id, user_id: user.id) # L5
 
           cohort_id = candidate.occurrence&.cohort_id ||
             CohortEmailOccurrence.where(id: candidate.occurrence_id, school_id: candidate.school_id).pick(:cohort_id)
           next false unless cohort_id
 
-          cohort = Cohort.lock("FOR SHARE").find_by(id: cohort_id, school_id: candidate.school_id) # L6
+          cohort = Cohort.lock("FOR SHARE NOWAIT").find_by(id: cohort_id, school_id: candidate.school_id) # L6
           next false unless cohort
 
           delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE SKIP LOCKED").find_by(
@@ -481,6 +482,8 @@ module CohortEmails
           true
         end
       end
+    rescue ActiveRecord::LockWaitTimeout
+      false
     end
 
     def normalize_continuations(continuations)

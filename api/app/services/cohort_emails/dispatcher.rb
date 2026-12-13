@@ -256,7 +256,7 @@ module CohortEmails
       digest = SchoolMailDelivery.recipient_digest(user.email)
       if SchoolMailDelivery.suppressed_for_cohort_email?(delivery.school_id, digest)
         delivery.variant_key = copy[:variant_key] unless replay
-        return suppress(delivery, now)
+        return ->(decided_at) { suppress(delivery, decided_at) }
       end
       return true if replay
 
@@ -410,13 +410,13 @@ module CohortEmails
         # A hold can land after the budget read. Returning a proc asks DeliveryAttempt
         # to roll back its savepoint (dropping the charge) before recording the hold outcome.
         reason = active_hold_reason(delivery.school_id)
-        return -> { apply_admission_denial(delivery, locks, now, reason) } if reason
+        return ->(decided_at) { apply_admission_denial(delivery, locks, decided_at, reason) } if reason
 
         return true
       end
 
-      apply_admission_denial(delivery, locks, now, budget.hold&.reason || "budget_exceeded")
-      false
+      reason = budget.hold&.reason || "budget_exceeded"
+      ->(decided_at) { apply_admission_denial(delivery, locks, decided_at, reason) }
     end
 
     def apply_admission_denial(delivery, locks, now, reason)

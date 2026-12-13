@@ -144,9 +144,12 @@ module CohortEmails
       approval = authorize.call(delivery, locks)
       return unless approval
 
-      request = replay ? delivery.replay_body : (body || (approval if approval.is_a?(String)))
-      return if request.blank?
-      raise ArgumentError, "A replay must keep its authorized variant" if replay && delivery.variant_key != variant
+      disposition = approval if approval.is_a?(Proc)
+      unless disposition
+        request = replay ? delivery.replay_body : (body || (approval if approval.is_a?(String)))
+        return if request.blank?
+        raise ArgumentError, "A replay must keep its authorized variant" if replay && delivery.variant_key != variant
+      end
 
       now = @clock.call
       live_now = @live_clock.call
@@ -161,6 +164,10 @@ module CohortEmails
       return unless window_open?(delivery, now, live_now, quiet_window, locks:)
 
       raise ActiveRecord::Rollback unless pass_time?(remaining)
+      if disposition
+        disposition.call(now)
+        return
+      end
 
       if admit
         # A successful budget read registers a charge on this savepoint.
@@ -188,11 +195,11 @@ module CohortEmails
         end
         raise ActiveRecord::Rollback unless pass_time?(remaining)
 
+        return unless admitted || deferred_denied
         if deferred_denied
-          deferred_denied.call
-          return
+          now = @clock.call
+          live_now = @live_clock.call
         end
-        return unless admitted
         if (reason = elapsed_deadline(delivery, now, live_now))
           settle_elapsed_deadline(delivery, now, reason, locks:)
           return
@@ -202,6 +209,10 @@ module CohortEmails
           return
         end
         return unless window_open?(delivery, now, live_now, quiet_window, locks:)
+        if deferred_denied
+          deferred_denied.call(now)
+          return
+        end
       end
 
       unless replay

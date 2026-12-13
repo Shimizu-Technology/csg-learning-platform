@@ -2308,6 +2308,26 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_equal true, admit_row.dispatch_timing["signer_review_ineligible"]
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: admit_row.id)
 
+    %i[suppression budget_denial new_hold].each do |disposition|
+      user = learner(fixture, "late-#{disposition}")
+      Enrollment.find_by!(cohort: fixture.cohort, user:).update!(access_expires_at: NOW + 30.seconds)
+      row = delivery(occ, user, resolved_cutoff_at: NOW + 30.seconds,
+        dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true))
+      now = NOW
+      called = false
+      late_denial = -> { now = NOW + 1.minute; ->(*) { called = true } }
+      attempt = CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: -> { now }, live_clock: -> { now })
+      candidate = CohortEmailRecipientDelivery.includes(:occurrence).find(row.id)
+      admit = ->(*) { late_denial.call } unless disposition == :suppression
+      assert_nil attempt.call(candidate, body: body_for(row), signer_ids: { "program_lead" => fixture.signer.id }, admit:) {
+        disposition == :suppression ? late_denial.call : true
+      }
+      refute called
+      assert_equal [ "skipped", "not_eligible_for_email", 0 ], row.reload.values_at(:state, :reason_code, :attempt_number)
+      assert_equal true, row.dispatch_timing["signer_review_ineligible"]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
+    end
+
     # 3. Eligible attempted rows crossing cutoff during prepare respect frozen attempt_required_logistics.
     req_replay_user = learner(fixture, "late-frozen-req")
     opt_replay_user = learner(fixture, "late-frozen-opt")
@@ -2345,6 +2365,8 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     expire_drop_user = learner(fixture, "l2xx-expire-drop")
     eligible_ctrl_user = learner(fixture, "l2xx-elig-ctrl")
     scrub_user = learner(fixture, "l2xx-scrub")
+    sticky_user = learner(fixture, "l2xx-sticky")
+    retry_user = learner(fixture, "l2xx-older-receipt")
 
     auth_attrs = ->(email, token, cutoff: NOW + 2.days) {
       {
@@ -2361,6 +2383,12 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     row_expire = delivery(occ, expire_drop_user, **auth_attrs.call(expire_drop_user.email, SecureRandom.uuid, cutoff: NOW + 10.minutes))
     row_elig = delivery(occ, eligible_ctrl_user, **auth_attrs.call(eligible_ctrl_user.email, SecureRandom.uuid))
     row_scrub = delivery(occ, scrub_user, **auth_attrs.call(scrub_user.email, SecureRandom.uuid))
+    row_sticky = delivery(occ, sticky_user, **auth_attrs.call(sticky_user.email, SecureRandom.uuid))
+    row_retry = delivery(occ, retry_user, **auth_attrs.call(retry_user.email, SecureRandom.uuid))
+    sticky_attempt = CohortEmailRecipientDelivery.find(row_sticky.id)
+    old_attempt = CohortEmailRecipientDelivery.find(row_retry.id)
+    row_retry.update!(state: "retryable_uncertain", attempt_number: 2, ever_ambiguous: true,
+      attempt_token: nil, attempt_lease_expires_at: nil)
 
     # Each delivery has a previously resolved named held alert + admin notification (7-day resolved history).
     make_resolved_hold = ->(row) {
@@ -2375,8 +2403,12 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     held_reclaim = make_resolved_hold.call(row_reclaim)
     held_expire = make_resolved_hold.call(row_expire)
     held_elig = make_resolved_hold.call(row_elig)
+    held_sticky = make_resolved_hold.call(row_sticky)
+    held_retry = make_resolved_hold.call(row_retry)
+    pending = processing_request(sticky_user)
+    Enrollment.find_by!(cohort: fixture.cohort, user: retry_user).update!(status: :dropped)
 
-    # All learners are ELIGIBLE at signer loss -> signer_invalidated set, NO signer_review_ineligible yet.
+    # The four remaining in-flight learners are eligible at signer loss.
     travel_to(NOW) do
       as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
       assert_response :ok
@@ -2437,6 +2469,18 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_equal [ "accepted", nil, "re_expire_drop_1" ], row_expire.reload.values_at(:state, :reason_code, :provider_id)
     assert_equal true, row_expire.dispatch_timing["signer_review_ineligible"]
 
+    # The private disposition remains after the deletion request is declined and
+    # when an older provider receipt lands after an ambiguous retry.
+    assert_equal [ "authorized", "not_eligible_for_email" ], row_sticky.reload.values_at(:state, :reason_code)
+    assert_equal [ "uncertain", "not_eligible_for_email" ], row_retry.reload.values_at(:state, :reason_code)
+    assert_equal "re_sticky_1", settlement.call(sticky_attempt, ok.call("re_sticky_1"))
+    pending.update!(status: :declined, retention_note: "Synthetic decline")
+    assert_equal "re_older_1", settlement.call(old_attempt, ok.call("re_older_1"))
+    [ row_sticky, row_retry ].each do |row|
+      assert_equal [ "accepted", nil ], row.reload.values_at(:state, :reason_code)
+      assert_equal true, row.dispatch_timing["signer_review_ineligible"]
+    end
+
     # 4. Eligible control -> accepted, clears signer flags, resolved hold STAYS VISIBLE.
     assert_equal "re_elig_ctrl_1", settlement.call(att_elig, ok.call("re_elig_ctrl_1"))
     assert_equal [ "accepted", nil, "re_elig_ctrl_1" ], row_elig.reload.values_at(:state, :reason_code, :provider_id)
@@ -2449,7 +2493,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     refute SchoolMailDelivery.exists?(provider_id: "re_scrub_1")
 
     # Verify visibility in both email_attention_items and Notification.visible_to.
-    [ held_direct, held_reclaim, held_expire ].each do |alert|
+    [ held_direct, held_reclaim, held_expire, held_sticky, held_retry ].each do |alert|
       refute Notification.visible_to(fixture.admin, context: ctx)
         .exists?(notifiable_type: "CohortEmailAttentionItem", notifiable_id: alert.id)
     end
@@ -2462,6 +2506,8 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_not_includes returned_ids, held_direct.id
     assert_not_includes returned_ids, held_reclaim.id
     assert_not_includes returned_ids, held_expire.id
+    assert_not_includes returned_ids, held_sticky.id
+    assert_not_includes returned_ids, held_retry.id
     assert_includes returned_ids, held_elig.id
 
     # 6. Verify L4->L5->L6->L11->L12 lock order (including lower summary ID before higher delivery alert ID) on ad-hoc signer-attributed late 2xx.

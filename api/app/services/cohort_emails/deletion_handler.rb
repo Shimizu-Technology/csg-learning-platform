@@ -581,7 +581,7 @@ module CohortEmails
         sticky = sticky_private?(delivery, eligibility)
         if delivery.state == "authorized"
           if sticky
-            delivery.update!(reason_code: "not_eligible_for_email") unless delivery.reason_code == "not_eligible_for_email"
+            delivery.update!(reason_code: "not_eligible_for_email", dispatch_timing: private_signer_timing(delivery))
             closed_delivery_ids << delivery.id
           else
             ineligible = currently_ineligible?(delivery, eligibility, decision_now)
@@ -605,7 +605,8 @@ module CohortEmails
         if sticky
           closed_delivery_ids << delivery.id
           state = ScheduleReconciler.ambiguous_attempt?(delivery) ? "uncertain" : "skipped"
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state:, reason_code: "not_eligible_for_email", settled_at: @now)
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state:, reason_code: "not_eligible_for_email", settled_at: @now,
+            dispatch_timing: private_signer_timing(delivery))
           next
         end
 
@@ -613,7 +614,8 @@ module CohortEmails
         if ScheduleReconciler.ambiguous_attempt?(delivery)
           if ineligible
             closed_delivery_ids << delivery.id
-            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: "not_eligible_for_email", settled_at: @now)
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: "not_eligible_for_email", settled_at: @now,
+              dispatch_timing: private_signer_timing(delivery))
           else
             delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: REVIEW, settled_at: @now)
             if required?(delivery)
@@ -625,7 +627,8 @@ module CohortEmails
         elsif ScheduleReconciler.attempted?(delivery)
           if ineligible
             closed_delivery_ids << delivery.id
-            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now)
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now,
+              dispatch_timing: private_signer_timing(delivery))
           else
             delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", reason_code: REVIEW, settled_at: @now)
             if required?(delivery)
@@ -665,6 +668,10 @@ module CohortEmails
         end
       end
       closed_delivery_ids
+    end
+
+    def private_signer_timing(delivery)
+      (delivery.dispatch_timing || {}).merge("signer_invalidated" => true, "signer_review_ineligible" => true)
     end
 
     # Read-only eligibility prefetch at L11 (no row locks, preserving lock order).
