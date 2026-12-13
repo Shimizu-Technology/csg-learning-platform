@@ -40,6 +40,7 @@ module CohortEmails
         offset_days = @entry.dig("rules", "trigger", "offset_days") || 0
         result = @window.plan(target: nil, cutoff: @cutoff, zone:, event_at: joined_at, offset_days:)
       end
+      return unless result
 
       tick, cutoff = result.values_at(:next_eligible_at, :resolved_cutoff_at)
       return unless tick && cutoff && [ @now, joined_at ].compact.max < cutoff

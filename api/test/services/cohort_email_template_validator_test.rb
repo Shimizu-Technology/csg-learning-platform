@@ -38,6 +38,37 @@ class CohortEmailTemplateValidatorTest < ActiveSupport::TestCase
     assert_empty validate("Released {released_lessons_count}.", "audience" => both, "fields" => { "released_lessons_count" => "some" })
   end
 
+  test "event-trigger templates reject staff audience selection while fixed and manual triggers allow it" do
+    both = { "students" => true, "staff" => true, "include_pending_students" => false }
+    staff_only = { "students" => false, "staff" => true, "include_pending_students" => false }
+
+    [
+      { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 3 },
+      { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 3 },
+      { "kind" => "first_enrollment" },
+      { "kind" => "certificate_issued" }
+    ].each do |trigger|
+      [ both, staff_only ].each do |audience|
+        errors = validate("Welcome.", "trigger" => trigger, "audience" => audience)
+        assert_equal [ [ "rules.audience", "event_trigger_excludes_staff" ] ],
+          errors.map { |error| error.values_at(:path, :code) },
+          "Expected event_trigger_excludes_staff for #{trigger.inspect} with #{audience.inspect}"
+      end
+
+      assert_empty validate("Welcome.", "trigger" => trigger,
+        "audience" => { "students" => true, "staff" => false, "include_pending_students" => false })
+    end
+
+    [
+      { "kind" => "manual" },
+      { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 0 }
+    ].each do |trigger|
+      [ both, staff_only ].each do |audience|
+        assert_empty validate("Welcome.", "trigger" => trigger, "audience" => audience)
+      end
+    end
+  end
+
   test "progress follow-up access help warns when it waits for the first course open" do
     rules = {
       "trigger" => { "kind" => "personal_start", "event" => "first_course_open", "offset_days" => 3 },

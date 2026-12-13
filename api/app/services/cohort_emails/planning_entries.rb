@@ -1,19 +1,46 @@
 module CohortEmails
   class PlanningEntries
     LIVE = %w[planned active].freeze
-    TRIGGER_KINDS = {
+    DIRECT_TRIGGER_KINDS = {
       "first_enrollment" => "first_enrollment",
-      "purchase_fulfillment" => "purchase_fulfilled",
-      "first_course_open" => "first_course_open",
       "certificate_issued" => "certificate_issued"
     }.freeze
+    PERSONAL_START_TRIGGER_KINDS = {
+      "purchase_fulfillment" => "purchase_fulfilled",
+      "first_course_open" => "first_course_open"
+    }.freeze
+    EVENT_TRIGGER_KINDS = (DIRECT_TRIGGER_KINDS.keys + [ "personal_start" ]).freeze
+    TRIGGER_KINDS = DIRECT_TRIGGER_KINDS.merge(PERSONAL_START_TRIGGER_KINDS).freeze
     class ConcurrentMaterialization < StandardError; end
 
-    def self.trigger_event_kind(entry)
-      trigger = entry.dig("rules", "trigger")
-      return unless trigger.is_a?(Hash)
+    def self.trigger_hash(entry)
+      return unless entry.is_a?(Hash)
 
-      TRIGGER_KINDS[trigger["kind"] == "personal_start" ? trigger["event"] : trigger["kind"]]
+      trigger = if entry.key?("rules")
+        rules = entry["rules"]
+        rules["trigger"] if rules.is_a?(Hash)
+      elsif entry.key?("trigger")
+        entry["trigger"]
+      else
+        entry
+      end
+      trigger if trigger.is_a?(Hash)
+    end
+
+    def self.event_trigger?(entry)
+      trigger = trigger_hash(entry)
+      trigger.present? && EVENT_TRIGGER_KINDS.include?(trigger["kind"])
+    end
+
+    def self.trigger_event_kind(entry)
+      trigger = trigger_hash(entry)
+      return unless trigger
+
+      if trigger["kind"] == "personal_start"
+        PERSONAL_START_TRIGGER_KINDS[trigger["event"]]
+      else
+        DIRECT_TRIGGER_KINDS[trigger["kind"]]
+      end
     end
 
     def initialize(cohort, revision, now:)

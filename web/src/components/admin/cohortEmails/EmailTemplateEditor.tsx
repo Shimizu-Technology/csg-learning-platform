@@ -79,10 +79,17 @@ function Category({ value, onChange }: { value: TemplateRules['category']; onCha
   )
 }
 
+const EVENT_TRIGGERS = new Set<TemplateRules['trigger']['kind']>([
+  'first_enrollment',
+  'personal_start',
+  'certificate_issued',
+])
+
 function AudienceFields({ rules, onChange }: {
   rules: TemplateRules; onChange: (patch: Partial<TemplateRules>) => void
 }) {
   const { audience, progress_scope } = rules
+  const eventTrigger = EVENT_TRIGGERS.has(rules.trigger.kind)
   const choices = [
     ['students', 'Students'], ['staff', 'Staff'], ['include_pending_students', 'Include pending students'],
   ] as const
@@ -91,14 +98,22 @@ function AudienceFields({ rules, onChange }: {
     <fieldset className="space-y-3 rounded-2xl border border-line p-4">
       <legend className="px-1 text-sm font-semibold text-ink">Audience</legend>
       <div className="flex flex-wrap gap-x-4">
-        {choices.map(([key, label]) => (
-          <label key={key} className={CHECKBOX}>
-            <input type="checkbox" className="size-4" checked={audience[key]}
-              onChange={event => onChange({ audience: { ...audience, [key]: event.target.checked } })} />
-            {label}
-          </label>
-        ))}
+        {choices.map(([key, label]) => {
+          const disabled = key === 'staff' && eventTrigger && !audience.staff
+          return (
+            <label key={key} className={`${CHECKBOX}${disabled ? ' opacity-60' : ''}`}>
+              <input type="checkbox" className="size-4" checked={audience[key]} disabled={disabled}
+                onChange={event => onChange({ audience: { ...audience, [key]: event.target.checked } })} />
+              {label}
+            </label>
+          )
+        })}
       </div>
+      {eventTrigger && (
+        <p className="text-sm text-ink-secondary">
+          Event-triggered emails only send to learners, not staff.
+        </p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className={LABEL}>
           <span>Progress filter</span>

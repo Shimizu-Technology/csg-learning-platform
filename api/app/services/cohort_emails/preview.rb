@@ -375,13 +375,15 @@ module CohortEmails
       occurred_at = if @approved_occurrence
         @approved_occurrence.scheduled_at if @approved_occurrence.source_kind == "event_trigger"
       else
-        kind = PlanningEntries.trigger_event_kind({ "rules" => @rules })
-        recorded = if kind && CohortEmailTriggerEvent.table_exists?
-          @context.scope(CohortEmailTriggerEvent)
-            .where(cohort_id: @cohort.id, kind:, recipient_user_id: user.id, scrubbed: false)
-            .pick(:occurred_at)
+        frozen_at = frozen&.occurrence&.scheduled_at if frozen&.occurrence&.source_kind == "event_trigger"
+        frozen_at || begin
+          kind = PlanningEntries.trigger_event_kind(@rules)
+          if kind && CohortEmailTriggerEvent.table_exists?
+            @context.scope(CohortEmailTriggerEvent)
+              .where(cohort_id: @cohort.id, kind:, recipient_user_id: user.id, scrubbed: false)
+              .pick(:occurred_at)
+          end
         end
-        recorded || (frozen&.occurrence&.source_kind == "event_trigger" ? frozen.occurrence.scheduled_at : nil)
       end
 
       @personal_start_context = { occurred_at:, zone: trigger_zone }
@@ -500,10 +502,19 @@ module CohortEmails
     def planned_delivery(user_id)
       return unless @entry[:key] && CohortEmailOccurrence.table_exists? && CohortEmailRecipientDelivery.table_exists?
 
+      trigger = @rules.fetch("trigger")
+      fixed = TimelineDates::FIXED.include?(trigger["kind"])
+      source_kind = fixed ? "fixed_schedule" : "event_trigger"
+      expected_kind = PlanningEntries.trigger_event_kind(@rules) unless fixed
+      return if !fixed && expected_kind.nil?
+
       occurrences = @context.scope(CohortEmailOccurrence).where(cohort_id: @cohort.id, sequence_entry_key: @entry[:key],
-        source_kind: %w[fixed_schedule event_trigger]).where.not(state: "cancelled")
-      @context.scope(CohortEmailRecipientDelivery).where(occurrence_id: occurrences.select(:id), recipient_user_id: user_id, scrubbed: false)
-        .where.not(state: "cancelled").where("dispatch_timing ? 'first_eligible_utc_at'").order(occurrence_id: :desc).first
+        template_key: @template.template_key, source_kind:).where.not(state: "cancelled")
+      deliveries = @context.scope(CohortEmailRecipientDelivery).where(occurrence_id: occurrences.select(:id), recipient_user_id: user_id, scrubbed: false)
+        .where.not(state: "cancelled").where("dispatch_timing ? 'first_eligible_utc_at'").includes(:occurrence).order(occurrence_id: :desc)
+      return deliveries.first if fixed
+
+      deliveries.find { |delivery| PlanningEntries.trigger_event_kind(delivery.occurrence.message_snapshot) == expected_kind }
     end
 
     def linked_lesson_access(send_at)
