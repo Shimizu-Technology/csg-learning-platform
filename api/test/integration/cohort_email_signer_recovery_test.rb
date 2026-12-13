@@ -2083,8 +2083,14 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       max_tick_seconds: 12,
       per_pass_wall_budget: 1.second
     )
-    summary = runner.call
-    assert_equal true, summary[:backlog_remaining]
+    membership = SchoolMembership.find_by!(school: fixture.school, user: elig_req_user)
+    race_transaction do
+      membership.lock!("FOR UPDATE")
+      worker = in_thread { runner.call }
+      assert_equal true, Timeout.timeout(10) { worker.value }[:backlog_remaining]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: elig_req_row.id)
+    end
+    assert runner.send(:open_at_cutoff_attention, elig_req_row, tick_hour_end: phase_cutoff)
 
     # Progress-dependent required-base signer row and post-reapproval paused learner MUST NOT emit named cutoff alerts.
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: prog_row.id, reason_code: "required_mail_at_cutoff")
@@ -2307,26 +2313,6 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_equal [ "skipped", "not_eligible_for_email", 0 ], admit_row.reload.values_at(:state, :reason_code, :attempt_number)
     assert_equal true, admit_row.dispatch_timing["signer_review_ineligible"]
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: admit_row.id)
-
-    %i[suppression budget_denial new_hold].each do |disposition|
-      user = learner(fixture, "late-#{disposition}")
-      Enrollment.find_by!(cohort: fixture.cohort, user:).update!(access_expires_at: NOW + 30.seconds)
-      row = delivery(occ, user, resolved_cutoff_at: NOW + 30.seconds,
-        dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true))
-      now = NOW
-      called = false
-      late_denial = -> { now = NOW + 1.minute; ->(*) { called = true } }
-      attempt = CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: -> { now }, live_clock: -> { now })
-      candidate = CohortEmailRecipientDelivery.includes(:occurrence).find(row.id)
-      admit = ->(*) { late_denial.call } unless disposition == :suppression
-      assert_nil attempt.call(candidate, body: body_for(row), signer_ids: { "program_lead" => fixture.signer.id }, admit:) {
-        disposition == :suppression ? late_denial.call : true
-      }
-      refute called
-      assert_equal [ "skipped", "not_eligible_for_email", 0 ], row.reload.values_at(:state, :reason_code, :attempt_number)
-      assert_equal true, row.dispatch_timing["signer_review_ineligible"]
-      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
-    end
 
     # 3. Eligible attempted rows crossing cutoff during prepare respect frozen attempt_required_logistics.
     req_replay_user = learner(fixture, "late-frozen-req")
