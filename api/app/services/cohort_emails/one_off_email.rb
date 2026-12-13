@@ -126,9 +126,9 @@ module CohortEmails
     # After a signer or confirming admin loses authority, a current admin
     # confirms the same copy again as the school or one of their own roles.
     # Unsent mail that was held then goes at the next eligible tick.
-    def reconfirm!(occurrence_id, signer_role_key:, activation_version:, message_digest: nil)
+    def reconfirm!(occurrence_id, signer_role_key:, activation_version:, message_digest:)
       unless PhaseBindingValidator.key?(signer_role_key) && activation_version.is_a?(Integer) &&
-          (message_digest.nil? || message_digest.is_a?(String))
+          message_digest.is_a?(String) && message_digest.present?
         raise ScheduleApprover::Unavailable.new("invalid_request", "Choose who signs this email and confirm it again.")
       end
 
@@ -158,7 +158,7 @@ module CohortEmails
 
         signer = choose_signer!(cohort, school, setting, assignments, signer_role_key, locked_users: users)
         stored = occurrence.message_snapshot
-        if message_digest.present? && !ActiveSupport::SecurityUtils.secure_compare(message_digest, stored["message_digest"].to_s)
+        unless ActiveSupport::SecurityUtils.secure_compare(message_digest, stored["message_digest"].to_s)
           raise ScheduleApprover::Conflict.new("preview_changed", "This email changed since you opened it. Review it again.")
         end
         draft = AdHocIntent::Draft.new(subject: stored["subject"], body: stored["body"], category: stored.dig("rules", "category"),

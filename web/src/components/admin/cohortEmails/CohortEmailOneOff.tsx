@@ -197,13 +197,13 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
   }
 
   async function reconfirm(item: OneOff, signerRoleKey: string) {
-    if (!options || working) return
+    if (!options || working || !item.message_digest) return
     setWorking(true)
     setError('')
     setNotice('')
     const result = await api.reconfirmCohortEmailOneOff(cohortId, item.id, {
       signer_role_key: signerRoleKey, activation_version: options.activation_version,
-      ...(item.message_digest ? { message_digest: item.message_digest } : {}),
+      message_digest: item.message_digest,
     })
     setWorking(false)
     if (!result.data) {
@@ -342,8 +342,12 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
                 <p className="break-words text-ink-secondary">
                   {confirmedFormat.format(new Date(item.confirmed_at))} · {item.category === 'optional' ? 'Optional' : 'Required'} · {statusLabel(item)}
                 </p>
-                {item.needs_confirmation && options.signers.length > 0 &&
-                  <ReconfirmControls item={item} signers={options.signers} disabled={working} onConfirm={(signer) => void reconfirm(item, signer)} />}
+                {item.needs_confirmation && options.signers.length > 0 && (
+                  item.message_digest ? (
+                    <ReconfirmControls key={item.message_digest} item={item} signers={options.signers}
+                      disabled={working} onConfirm={(signer) => void reconfirm(item, signer)} />
+                  ) : <p className="text-ink-secondary">This email’s stored copy could not be opened for confirmation.</p>
+                )}
               </li>
             ))}
           </ul>

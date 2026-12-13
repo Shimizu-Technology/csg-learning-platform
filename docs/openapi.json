@@ -49916,12 +49916,14 @@
             "type": "integer"
           },
           "message_digest": {
-            "type": "string"
+            "type": "string",
+            "description": "From the stored one-off message the admin reviewed."
           }
         },
         "required": [
           "signer_role_key",
-          "activation_version"
+          "activation_version",
+          "message_digest"
         ]
       },
       "CohortEmailOneOffPreview": {

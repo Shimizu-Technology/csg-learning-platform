@@ -21920,7 +21920,8 @@ export interface components {
         CohortEmailOneOffReconfirmRequest: {
             signer_role_key: string;
             activation_version: number;
-            message_digest?: string;
+            /** @description From the stored one-off message the admin reviewed. */
+            message_digest: string;
         };
         CohortEmailOneOffPreview: {
             preview: {

@@ -741,6 +741,14 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
 
       as(@admin) do |headers|
         post path("/#{oldest.id}/confirm"), headers:, as: :json,
+          params: { signer_role_key: "school", activation_version: @setting.reload.cohort_email_activation_version }
+      end
+      assert_response :unprocessable_entity
+      assert_equal "invalid_request", payload.fetch("code")
+      assert index(@admin).fetch("one_offs").find { |item| item["id"] == oldest.id }.fetch("needs_confirmation")
+
+      as(@admin) do |headers|
+        post path("/#{oldest.id}/confirm"), headers:, as: :json,
           params: { signer_role_key: "school", activation_version: @setting.reload.cohort_email_activation_version, message_digest: "stale-digest" }
       end
       assert_response :conflict
@@ -816,7 +824,7 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
   end
 
   def reconfirm(user, id, signer_role_key, activation_version: @setting.reload.cohort_email_activation_version)
-    as(user) { |headers| post path("/#{id}/confirm"), headers:, as: :json, params: { signer_role_key:, activation_version: } }
+    as(user) { |headers| post path("/#{id}/confirm"), headers:, as: :json, params: { signer_role_key:, activation_version:, message_digest: reconfirm_digest(id) } }
     payload
   end
 
@@ -836,8 +844,12 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
   def reconfirm_in_session(id, signer_role_key, headers)
     session = open_session
     session.post path("/#{id}/confirm"), headers:, as: :json, params: { signer_role_key:,
-      activation_version: SchoolSetting.find_by!(school_id: @school.id).cohort_email_activation_version }
+      activation_version: SchoolSetting.find_by!(school_id: @school.id).cohort_email_activation_version, message_digest: reconfirm_digest(id) }
     [ session.response.status, session.response.parsed_body ]
+  end
+
+  def reconfirm_digest(id)
+    CohortEmailOccurrence.find_by(id:)&.message_snapshot&.[]("message_digest") || "unavailable"
   end
 
   def complete_deletion(user, request: nil)

@@ -156,6 +156,23 @@ it('shows the stored copy before a current admin confirms a held email again', a
   expect(host.querySelector('[aria-label="Confirm Room change again"]')).toBeNull()
 })
 
+it('requires another review when the held message changes before confirmation', async () => {
+  const held: OneOff = { ...queued, state: 'review_required', needs_confirmation: true }
+  const refreshed = { ...held, body: 'Class meets in room 8.', message_digest: 'msg-digest-2' }
+  vi.spyOn(api, 'getCohortEmailOneOffs')
+    .mockResolvedValueOnce({ data: { ...options, one_offs: [held] }, error: null })
+    .mockResolvedValueOnce({ data: { ...options, one_offs: [refreshed] }, error: null })
+  vi.spyOn(api, 'reconfirmCohortEmailOneOff').mockResolvedValue({
+    data: null, error: 'This email changed since you opened it. Review it again.', errorCode: 'preview_changed', status: 409,
+  })
+  await mount()
+  await act(async () => button('Review to confirm again')!.click())
+  await act(async () => button('Confirm again')!.click())
+  expect(button('Confirm again')).toBeUndefined()
+  await act(async () => button('Review to confirm again')!.click())
+  expect(host.textContent).toContain('Class meets in room 8.')
+})
+
 it('reloads the composer after activation changes, so confirming again uses the current settings', async () => {
   vi.spyOn(api, 'getCohortEmailOneOffs')
     .mockResolvedValueOnce({ data: options, error: null })
