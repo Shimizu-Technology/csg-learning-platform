@@ -78,7 +78,7 @@ module CohortEmails
       @logger = logger
     end
 
-    def call(metrics: {}, continuations: nil, maintenance_continuations: nil, already_disabled: false)
+    def call(metrics: {}, continuations: nil, already_disabled: false)
       started = @monotonic.call
       tick_now = @clock.call
 
@@ -123,8 +123,6 @@ module CohortEmails
 
       handled_ids_by_school = Hash.new { |hash, key| hash[key] = Set.new }
       continuations_by_school = normalize_continuations(continuations)
-      maintenance_continuations_by_school = normalize_continuations(maintenance_continuations)
-      maintenance_updated = false
       planner_backlog_by_school = Hash.new(false)
       maint_backlog_by_school = Hash.new(false)
       attention_backlog_by_school = Hash.new(false)
@@ -158,17 +156,7 @@ module CohortEmails
 
           # Stage 1: MaintenancePass runs for every school with open A2 rows,
           # even when cohort_emails is disabled or cohorts are paused.
-          maint_result = maintenance.call(
-            school_id: school.id,
-            remaining: pass_remaining,
-            recheck_continuation: maintenance_continuations_by_school[school.id.to_s]
-          )
-          maintenance_updated = true
-          if maint_result[:recheck_continuation]
-            maintenance_continuations_by_school[school.id.to_s] = maint_result[:recheck_continuation].deep_stringify_keys
-          else
-            maintenance_continuations_by_school.delete(school.id.to_s)
-          end
+          maint_result = maintenance.call(school_id: school.id, remaining: pass_remaining)
           rechecked_count = maint_result[:rechecked].to_i
           totals[:expired] += maint_result[:expired]
           totals[:settled_writes] += maint_result[:expired] + rechecked_count
@@ -270,15 +258,11 @@ module CohortEmails
         skipped_disabled: false,
         backlog_remaining: backlog_remaining,
         planner_continuations: continuations_by_school.presence,
-        maintenance_continuations: maintenance_continuations_by_school.presence,
         **totals
       )
       metrics.merge!(summary)
       @logger.info("[CohortEmails::TickRunner] #{summary.to_json}")
       summary
-    rescue StandardError, NotImplementedError
-      metrics[:maintenance_continuations] = maintenance_continuations_by_school.presence if maintenance_updated
-      raise
     end
 
     def preview
@@ -540,8 +524,7 @@ module CohortEmails
       settled: 0, planned: 0, expired: 0, alerts: 0,
       capacity_alerts: 0, settled_writes: 0,
       backlog_remaining: false,
-      planner_continuations: nil,
-      maintenance_continuations: nil
+      planner_continuations: nil
     )
       summary = {
         at: tick_now.iso8601,
@@ -564,7 +547,6 @@ module CohortEmails
         duration_ms: ((@monotonic.call - started) * 1000).round
       }
       summary[:planner_continuations] = planner_continuations if planner_continuations.present?
-      summary[:maintenance_continuations] = maintenance_continuations if maintenance_continuations.present?
       summary
     end
   end

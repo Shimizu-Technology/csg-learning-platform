@@ -542,8 +542,18 @@ module CohortEmails
       end
 
       occurrence = plan.fetch(:occurrence)
-      target_entry = plan[:entry] || plan[:prior] || occurrence.message_snapshot.presence
-      definite_required = DeletionHandler.definite_required_unattempted?(target_entry)
+      # Use the single approval governing the occurrence (already updated to
+      # @revision for applied plans, or frozen on the occurrence for invalid or
+      # cancelled plans) for both requiredness and fenced recipient eligibility
+      # so an unapplied replacement template never mixes its category with the
+      # frozen occurrence's audience.
+      approval = {
+        snapshot: occurrence.message_snapshot,
+        anchor_date: occurrence.anchor_date,
+        template_version_id: occurrence.template_version_id,
+        from_deciding_revision: false
+      }
+      definite_required = DeletionHandler.definite_required_unattempted?(approval.fetch(:snapshot))
       fenced_ineligible = DeletionHandler.recipient_ineligible?(
         delivery:,
         occurrence:,
@@ -552,7 +562,8 @@ module CohortEmails
         membership: @locked_memberships[recipient_id],
         now: @now,
         excluded: false,
-        check_optional_opt_out: false
+        check_optional_opt_out: false,
+        approval:
       )
       [ fenced_ineligible, !fenced_ineligible && definite_required ]
     end

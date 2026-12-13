@@ -3553,7 +3553,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       summary = runner.call
       assert_equal 0, summary[:expired]
       assert_operator summary[:settled_writes], :>=, 1, "recheck-only tick must record settled_writes"
-      assert_nil summary[:maintenance_continuations]
+      assert_not summary.key?(:maintenance_continuations)
       assert_nil row.reload.dispatch_timing["signer_review_recheck"]
       assert_nil row.dispatch_timing["signer_review_ineligible"]
       assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: row.id, reason_code: "signer_needs_reassignment")
@@ -3569,13 +3569,13 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     5.times { |i| delivery(steady_occ, learner(steady, "steady-#{i}"), resolved_cutoff_at: NOW + 5.days) }
     sqls = capture_sql do
       res = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW }).call(school_id: steady.school.id)
-      assert_equal({ expired: 0, rechecked: 0, processed: 0, more: false, recheck_continuation: nil }, res)
+      assert_equal({ expired: 0, rechecked: 0, processed: 0, more: false }, res)
     end
     assert_equal 1, sqls.size, "Steady state must run only the single expiry_page query"
     assert_empty sqls.grep(/cohort_email_occurrences/i), "Steady state must not scan cohort_email_occurrences"
   end
 
-  test "bounded MaintenancePass recheck scans behind irrelevant rows via continuation, preserves expiry priority, and does not starve behind locked rows" do
+  test "direct marker MaintenancePass recheck skips irrelevant future rows, preserves expiry priority, and does not starve behind locked rows" do
     fixture = school("BoundedRecheck")
     approve(fixture)
     setting = SchoolSetting.find_by!(school_id: fixture.school.id)
@@ -3586,7 +3586,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       scheduled_at: NOW.change(min: 0), expires_at: NOW + 7.days,
       message_snapshot: ad_hoc_snapshot(fixture, category: "required_logistics"))
 
-    # Create 250 irrelevant review_required deliveries followed by a locked recheck row and a final recheck row.
+    # Create 250 irrelevant review_required deliveries followed by a locked recheck row and a trailing recheck row.
     users = (1..252).map { |i| learner(fixture, "br-#{i}") }.sort_by(&:id)
     key_ring = CohortEmails::RecipientKey.from_env
     irrelevant_users = users.first(250)
@@ -3612,54 +3612,41 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     exp_u = learner(fixture, "br-exp")
     exp_row = delivery(occ, exp_u, state: "planned", resolved_cutoff_at: NOW - 5.minutes)
 
-    # Bound MAX_RECHECK_SCAN_ROWS to 200 to exercise exact multi-pass continuation across slices.
-    original_cap = CohortEmails::MaintenancePass::MAX_RECHECK_SCAN_ROWS
-    CohortEmails::MaintenancePass.send(:remove_const, :MAX_RECHECK_SCAN_ROWS)
-    CohortEmails::MaintenancePass.const_set(:MAX_RECHECK_SCAN_ROWS, 200)
-    begin
-      # Hold an external lock on locked_row during pass 2 to prove non-starvation of trailing_row.
-      mp = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
+    mp = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
 
-      pass1 = mp.call(school_id: fixture.school.id)
-      assert_equal 1, pass1[:expired], "Due expiry must run before recheck pass"
-      assert_equal "expired", exp_row.reload.state
-      assert_equal 0, pass1[:rechecked]
-      assert_equal true, pass1[:more]
-      assert pass1[:recheck_continuation].present?
-
-      # Lock locked_row in another connection during pass 2: trailing_row still settles; locked_row triggers wrap-around.
-      held, release = Queue.new, Queue.new
-      blocker = in_thread do
-        ApplicationRecord.transaction do
-          CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE").find(locked_row.id)
-          held << true
-          release.pop
-        end
+    # Lock locked_row during pass 1: exp_row expires first, trailing_row settles immediately despite 250 irrelevant rows,
+    # and locked_row stays pending with more: true and no saved continuation cursor.
+    held, release = Queue.new, Queue.new
+    blocker = in_thread do
+      ApplicationRecord.transaction do
+        CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE").find(locked_row.id)
+        held << true
+        release.pop
       end
-      Timeout.timeout(10) { held.pop }
-      pass2 = mp.call(school_id: fixture.school.id, recheck_continuation: pass1[:recheck_continuation])
-      release << true
-      blocker.join(10)
-
-      assert_equal 1, pass2[:rechecked], "Trailing unlocked row behind locked row must settle without starvation"
-      assert_nil trailing_row.reload.dispatch_timing["signer_review_recheck"]
-      assert_nil trailing_row.dispatch_timing["signer_review_ineligible"]
-      assert_equal true, locked_row.reload.dispatch_timing["signer_review_recheck"], "Locked row remains pending for retry"
-      assert_equal true, pass2[:more]
-
-      # Pass 3 retries the now-unlocked row and clears continuation cleanly.
-      pass3 = mp.call(school_id: fixture.school.id, recheck_continuation: pass2[:recheck_continuation])
-      assert_equal 1, pass3[:rechecked]
-      assert_equal false, pass3[:more]
-      assert_nil pass3[:recheck_continuation]
-      assert_nil locked_row.reload.dispatch_timing["signer_review_recheck"]
-      assert_nil locked_row.dispatch_timing["signer_review_ineligible"]
-      assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: locked_row.id, reason_code: "signer_needs_reassignment")
-      assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: trailing_row.id, reason_code: "signer_needs_reassignment")
-    ensure
-      CohortEmails::MaintenancePass.send(:remove_const, :MAX_RECHECK_SCAN_ROWS)
-      CohortEmails::MaintenancePass.const_set(:MAX_RECHECK_SCAN_ROWS, original_cap)
     end
+    Timeout.timeout(10) { held.pop }
+    pass1 = mp.call(school_id: fixture.school.id)
+    release << true
+    blocker.join(10)
+
+    assert_equal 1, pass1[:expired], "Due expiry must run before recheck pass"
+    assert_equal "expired", exp_row.reload.state
+    assert_equal 1, pass1[:rechecked], "Trailing unlocked row behind locked row must settle without starvation"
+    assert_equal true, pass1[:more]
+    assert_not pass1.key?(:recheck_continuation)
+    assert_nil trailing_row.reload.dispatch_timing["signer_review_recheck"]
+    assert_nil trailing_row.dispatch_timing["signer_review_ineligible"]
+    assert_equal true, locked_row.reload.dispatch_timing["signer_review_recheck"], "Locked row remains pending for retry"
+
+    # Pass 2 selects the now-unlocked row directly by marker predicate and finishes cleanly.
+    pass2 = mp.call(school_id: fixture.school.id)
+    assert_equal 1, pass2[:rechecked]
+    assert_equal false, pass2[:more]
+    assert_not pass2.key?(:recheck_continuation)
+    assert_nil locked_row.reload.dispatch_timing["signer_review_recheck"]
+    assert_nil locked_row.dispatch_timing["signer_review_ineligible"]
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: locked_row.id, reason_code: "signer_needs_reassignment")
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: trailing_row.id, reason_code: "signer_needs_reassignment")
   end
 
   test "untimeable Update reconfirmation clears obsolete hide marker and alerts when paused learner resumed while keeping still-paused hidden" do
@@ -4001,7 +3988,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_equal 0, result[:expired]
     assert_equal 0, result[:rechecked]
     assert_equal true, result[:more], "Discovered live pre-cutoff recheck must keep sweep pending when budget expires before rechecks"
-    assert_nil result[:recheck_continuation]
+    assert_not result.key?(:recheck_continuation)
 
     # Completed parent with a pending still-precutoff unattempted child MUST still report more: true.
     occ.update!(state: "completed")
@@ -4009,17 +3996,16 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     completed_parent = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
       .call(school_id: fixture.school.id, remaining: exhaust_after_probe)
     assert_equal true, completed_parent[:more], "Completed parent with pending pre-cutoff recheck child must still report pending work"
-    assert_nil completed_parent[:recheck_continuation]
+    assert_not completed_parent.key?(:recheck_continuation)
 
-    # Control: once no live pre-cutoff recheck (or overflow slice) remains and no saved continuation exists,
-    # exhausted budget after empty expiry_page reports more: false.
+    # Control: once no live pre-cutoff recheck remains, exhausted budget after empty expiry_page reports more: false.
     recheck_row.update!(state: "expired", reason_code: "cutoff_expired", settled_at: NOW,
       dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true))
     checks = 0
     control = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
       .call(school_id: fixture.school.id, remaining: exhaust_after_probe)
     assert_equal false, control[:more]
-    assert_nil control[:recheck_continuation]
+    assert_not control.key?(:recheck_continuation)
   end
 
   test "maintenance pass keeps the review probe outside the 50-delivery expiry page limit" do
@@ -4093,7 +4079,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       resolved_cutoff_at: NOW + 7.days,
       dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true, "signer_review_recheck" => true))
 
-    # Pass 1: row_a is locked; after skipping row_a, budget exhausts before occ2 -> returns cursor at occ2 with retry_from_start: true.
+    # Pass 1: row_a is locked; after skipping row_a, budget exhausts before row_b -> returns more: true with no cursor.
     pass1_result = nil
     race_transaction do
       CohortEmailRecipientDelivery.lock("FOR UPDATE").find(row_a.id)
@@ -4111,32 +4097,34 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       end
       pass1_result = Timeout.timeout(10) { worker.value }
     end
+    assert_equal 0, pass1_result[:rechecked]
     assert_equal true, pass1_result[:more]
-    assert_equal row_b.resolved_cutoff_at.utc.iso8601(6), pass1_result.dig(:recheck_continuation, "resolved_cutoff_at")
-    assert_equal row_b.id - 1, pass1_result.dig(:recheck_continuation, "after_id")
-    assert_equal true, pass1_result.dig(:recheck_continuation, "retry_from_start")
+    assert_not pass1_result.key?(:recheck_continuation)
     assert_equal true, row_a.reload.dispatch_timing["signer_review_ineligible"]
 
-    # Pass 2: row_a's lock has released, but row_b is now locked; pass resumes at occ2, skips row_b, and finishes the sweep.
-    # It MUST preserve retry_from_start (continuation: nil, more: true) instead of replacing the retry point with row_b's cursor.
+    # Pass 2: row_a's lock has released, while row_b is now locked; because each pass starts directly
+    # from pending markers with no saved cursor, row_a settles immediately and row_b stays pending (more: true).
     pass2_result = nil
     race_transaction do
       CohortEmailRecipientDelivery.lock("FOR UPDATE").find(row_b.id)
       worker = in_thread do
         CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
-          .call(school_id: fixture.school.id, recheck_continuation: pass1_result[:recheck_continuation])
+          .call(school_id: fixture.school.id)
       end
       pass2_result = Timeout.timeout(10) { worker.value }
     end
+    assert_equal 1, pass2_result[:rechecked]
     assert_equal true, pass2_result[:more]
-    assert_nil pass2_result[:recheck_continuation], "Pass 2 must restart from beginning so earlier skipped row_a is revisited"
+    assert_not pass2_result.key?(:recheck_continuation)
+    assert_nil row_a.reload.dispatch_timing["signer_review_ineligible"]
+    assert_equal true, row_b.reload.dispatch_timing["signer_review_ineligible"]
 
-    # Pass 3: both locks released; restarts from start, settles BOTH row_a and row_b, and clears the sweep.
+    # Pass 3: row_b lock released; settles row_b and finishes cleanly.
     pass3_result = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
-      .call(school_id: fixture.school.id, recheck_continuation: pass2_result[:recheck_continuation])
-    assert_equal 2, pass3_result[:rechecked]
+      .call(school_id: fixture.school.id)
+    assert_equal 1, pass3_result[:rechecked]
     assert_equal false, pass3_result[:more]
-    assert_nil pass3_result[:recheck_continuation]
+    assert_not pass3_result.key?(:recheck_continuation)
     assert_nil row_a.reload.dispatch_timing["signer_review_ineligible"]
     assert_nil row_b.reload.dispatch_timing["signer_review_ineligible"]
     assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: row_a.id, reason_code: "signer_needs_reassignment")
@@ -4672,20 +4660,23 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_empty CohortEmailAttentionItem.open.where(occurrence_id: priv_occ.id)
   end
 
-  test "maintenance recheck enforces exact scan cap without overshoot and uses cutoff index with zero historical scan" do
-    fixture = school("ExactCapAndHistory")
+  test "maintenance recheck selects directly by marker predicate across 12020 markerless future rows in one quiet probe and immediately picks up late markers behind former scan position" do
+    future_rules = CohortEmails::TemplateRules.normalize(RULES.merge(
+      "trigger" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 10 },
+      "validity" => { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 15 }
+    ))
+    fixture = school("DirectMarkerRecheck", rules: future_rules)
     approve(fixture)
     setting = SchoolSetting.find_by!(school_id: fixture.school.id)
-    key_ring = CohortEmails::RecipientKey.from_env
 
-    # Populate large old history: 40 time-expired review_required parents and 40 old completed parents
-    # with 1,600 terminal deliveries (accepted/expired/cancelled/skipped) that must NEVER be walked.
-    hist_users = 20.times.map { |i| learner(fixture, "hist-u-#{i}") }
+    # 1. Populate large terminal history (1,600 rows across 80 expired/completed parents) PLUS
+    #    12,020 markerless future ordinary deliveries (matching lead's f24 backlog reproduction).
+    hist_users = 20.times.map { |i| learner(fixture, "dmr-u-#{i}") }
     hist_occ_rows = 80.times.map do |i|
       {
         school_id: fixture.school.id, cohort_id: fixture.cohort.id, created_by_id: fixture.admin.id,
         template_key: CohortEmails::AdHocIntent::TEMPLATE_KEY,
-        occurrence_key: "one_off:hist-#{i}", source_kind: "manual", source_key: "one_off:hist-#{i}",
+        occurrence_key: "one_off:dmr-hist-#{i}", source_kind: "manual", source_key: "one_off:dmr-hist-#{i}",
         activation_version: setting.cohort_email_activation_version,
         state: i < 40 ? "review_required" : "completed",
         anchor_date: START - 30.days,
@@ -4694,13 +4685,13 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
         created_at: NOW - 40.days, updated_at: NOW - 40.days
       }
     end
-    inserted_occs = CohortEmailOccurrence.insert_all!(hist_occ_rows, returning: %w[id])
+    inserted_hist_occs = CohortEmailOccurrence.insert_all!(hist_occ_rows, returning: %w[id])
     terminal_states = %w[accepted expired cancelled skipped]
-    terminal_rows = inserted_occs.rows.map(&:first).each_with_index.flat_map do |occ_id, idx|
+    terminal_rows = inserted_hist_occs.rows.map(&:first).each_with_index.flat_map do |occ_id, idx|
       hist_users.each_with_index.map do |user, j|
         {
           school_id: fixture.school.id, occurrence_id: occ_id, recipient_user_id: user.id,
-          recipient_key: "hist:#{idx}:#{j}",
+          recipient_key: "dmr-hist:#{idx}:#{j}",
           state: terminal_states[(idx + j) % terminal_states.size],
           reason_code: "cutoff_expired",
           resolved_cutoff_at: NOW - (15 + j).days,
@@ -4711,140 +4702,568 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       end
     end
     CohortEmailRecipientDelivery.insert_all!(terminal_rows)
-    ActiveRecord::Base.connection.execute("ANALYZE cohort_email_occurrences, cohort_email_recipient_deliveries")
 
-    # 1. With 1,600 terminal deliveries + 40 old review_required + 40 old completed parents and ZERO live rechecks:
-    #    MaintenancePass runs 1 query, reads 0 historical rows, and uses idx_cohort_email_deliveries_cutoff_expiry.
-    mp = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
-    no_recheck_raw_sqls = []
-    raw_cb = ->(*, payload) { no_recheck_raw_sqls << payload[:sql] if payload[:sql].include?("cohort_email_") }
-    res = ActiveSupport::Notifications.subscribed(raw_cb, "sql.active_record") do
-      mp.call(school_id: fixture.school.id)
-    end
-    assert_equal({ expired: 0, rechecked: 0, processed: 0, more: false, recheck_continuation: nil }, res)
-    assert_equal 1, no_recheck_raw_sqls.size, "Large old history with no live rechecks must run exactly 1 query"
-    assert_empty no_recheck_raw_sqls.grep(/cohort_email_occurrences/i)
-
-    expiry_plan_text = ActiveRecord::Base.connection.exec_query("EXPLAIN (ANALYZE, BUFFERS) #{no_recheck_raw_sqls.sole}").rows.map(&:first).join("\n")
-    cte_section = expiry_plan_text[/CTE recheck_slice.*?(?=^\s*->\s+Append)/m]
-    assert cte_section.present?, "Expected materialized CTE recheck_slice in expiry_page plan:\n#{expiry_plan_text}"
-    assert_includes cte_section, "idx_cohort_email_deliveries_cutoff_expiry", "Expected cutoff expiry index scan in CTE recheck_slice:\n#{cte_section}"
-    refute_match(/Filter:/, cte_section, "CTE recheck_slice must apply zero filter before LIMIT:\n#{cte_section}")
-    assert_match(/actual time=[^\n]+rows=0\b/, cte_section, "Zero historical rows must be read by CTE recheck_slice:\n#{cte_section}")
-    refute_match(/Seq Scan on cohort_email_recipient_deliveries/, expiry_plan_text)
-    refute_match(/Seq Scan on cohort_email_occurrences/, expiry_plan_text)
-
-    explain_slice_sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, { school_id: fixture.school.id, now: NOW, limit: 200 } ])
-      WITH slice AS MATERIALIZED (
-        SELECT id, school_id, occurrence_id, recipient_user_id, state, reason_code,
-               scrubbed, resolved_cutoff_at, dispatch_timing
-        FROM cohort_email_recipient_deliveries
-        WHERE school_id = :school_id
-          AND state IN ('planned', 'held', 'retryable_uncertain', 'review_required')
-          AND resolved_cutoff_at IS NOT NULL
-          AND resolved_cutoff_at > :now
-        ORDER BY resolved_cutoff_at ASC, id ASC
-        LIMIT :limit
-      ),
-      meta AS (
-        SELECT COUNT(*) AS slice_count,
-               (SELECT resolved_cutoff_at FROM slice ORDER BY resolved_cutoff_at DESC, id DESC LIMIT 1) AS last_cutoff_at,
-               (SELECT id FROM slice ORDER BY resolved_cutoff_at DESC, id DESC LIMIT 1) AS last_id
-        FROM slice
-      )
-      SELECT s.id, s.school_id, s.occurrence_id, s.recipient_user_id, s.resolved_cutoff_at,
-             meta.last_cutoff_at, meta.last_id, meta.slice_count
-      FROM meta
-      LEFT JOIN slice s
-        ON s.scrubbed = FALSE
-       AND s.state = 'review_required'
-       AND s.reason_code = 'signer_needs_reassignment'
-       AND s.dispatch_timing ->> 'signer_review_recheck' = 'true'
-      ORDER BY s.resolved_cutoff_at ASC NULLS LAST, s.id ASC NULLS LAST
-    SQL
-    plan_text = ActiveRecord::Base.connection.exec_query("EXPLAIN (ANALYZE, BUFFERS) #{explain_slice_sql}").rows.map(&:first).join("\n")
-    slice_section = plan_text[/CTE slice.*?(?=^  ->  )/m]
-    assert slice_section.present?, "Expected materialized CTE slice in recheck_slice plan:\n#{plan_text}"
-    assert_includes slice_section, "idx_cohort_email_deliveries_cutoff_expiry", "Expected cutoff expiry index scan:\n#{slice_section}"
-    refute_match(/Filter:/, slice_section, "CTE slice must apply zero filter before LIMIT:\n#{slice_section}")
-    refute_match(/Seq Scan on cohort_email_recipient_deliveries/, plan_text)
-
-    # 2. Add 14 live completed parents (older scheduled_at) holding 274 irrelevant pre-cutoff rows + 1 live recheck row
-    #    behind them, and verify exact scan cap (MAX_RECHECK_SCAN_ROWS = 250 -> LIMIT 200 then LIMIT 50, zero overshoot!).
-    live_occ_rows = 14.times.map do |i|
+    future_occ_rows = 601.times.map do |i|
       {
         school_id: fixture.school.id, cohort_id: fixture.cohort.id, created_by_id: fixture.admin.id,
         template_key: CohortEmails::AdHocIntent::TEMPLATE_KEY,
-        occurrence_key: "one_off:live-completed-cap-#{i}", source_kind: "manual", source_key: "one_off:live-completed-cap-#{i}",
-        activation_version: setting.cohort_email_activation_version, state: "completed",
+        occurrence_key: "one_off:dmr-future-#{i}", source_kind: "manual", source_key: "one_off:dmr-future-#{i}",
+        activation_version: setting.cohort_email_activation_version,
+        state: "completed",
         anchor_date: START - 5.days, scheduled_at: NOW - 5.days, expires_at: NOW + 7.days,
         message_snapshot: ad_hoc_snapshot(fixture, category: "required_logistics"),
         created_at: NOW - 5.days, updated_at: NOW - 5.days
       }
     end
-    live_occ_ids = CohortEmailOccurrence.insert_all!(live_occ_rows, returning: %w[id]).rows.map(&:first)
-    completed_parent = CohortEmailOccurrence.find(live_occ_ids.last)
-    live_rows = []
-    live_occ_ids.each_with_index do |occ_id, occ_idx|
+    future_occ_ids = CohortEmailOccurrence.insert_all!(future_occ_rows, returning: %w[id]).rows.map(&:first)
+    completed_parent = CohortEmailOccurrence.find(future_occ_ids.last)
+    future_rows = []
+    future_occ_ids.each_with_index do |occ_id, occ_idx|
       hist_users.each_with_index do |user, u_idx|
-        break if live_rows.size >= 274
-
-        live_rows << {
+        row_idx = (occ_idx * hist_users.size) + u_idx
+        future_rows << {
           school_id: fixture.school.id, occurrence_id: occ_id, recipient_user_id: user.id,
-          recipient_key: "live-irrel:#{occ_idx}:#{u_idx}",
+          recipient_key: "dmr-future:#{occ_idx}:#{u_idx}",
           state: "planned", reason_code: nil,
-          resolved_cutoff_at: NOW + 2.days + live_rows.size.seconds,
+          next_eligible_at: NOW + 6.days,
+          resolved_cutoff_at: NOW + 2.days + row_idx.seconds,
           dispatch_timing: TIMING,
           created_at: NOW, updated_at: NOW
         }
       end
     end
-    CohortEmailRecipientDelivery.insert_all!(live_rows)
-    resumed_u = learner(fixture, "cap-resumed")
-    live_recheck = delivery(completed_parent, resumed_u, state: "review_required", reason_code: "signer_needs_reassignment",
-      resolved_cutoff_at: NOW + 5.days,
+    assert_equal 12_020, future_rows.size
+    future_rows.each_slice(3_000) { |slice| CohortEmailRecipientDelivery.insert_all!(slice) }
+    ActiveRecord::Base.connection.execute("ANALYZE cohort_email_occurrences, cohort_email_recipient_deliveries")
+
+    # 2. With 12,020 markerless future ordinary deliveries + 1,600 terminal rows and ZERO pending markers:
+    #    MaintenancePass executes ONE quiet probe query with the agreed planner-visible literal predicate
+    #    before ORDER BY/LIMIT, returns 0 rechecks and more: false, and TickRunner completes in 1 pass
+    #    with zero false backlog (without requiring any extra partial index).
+    mp = CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW })
+    probe_sqls = []
+    probe_cb = ->(*, payload) { probe_sqls << payload[:sql] if payload[:sql].include?("cohort_email_") }
+    quiet_res = ActiveSupport::Notifications.subscribed(probe_cb, "sql.active_record") do
+      mp.call(school_id: fixture.school.id)
+    end
+    assert_equal({ expired: 0, rechecked: 0, processed: 0, more: false }, quiet_res)
+    assert_equal 1, probe_sqls.size, "12,020 markerless future rows must run exactly 1 quiet probe query"
+    assert_empty probe_sqls.grep(/cohort_email_occurrences/i)
+    assert_includes probe_sqls.sole, CohortEmails::MaintenancePass::RECHECK_PREDICATE_SQL
+    assert_match(
+      /#{Regexp.escape(CohortEmails::MaintenancePass::RECHECK_PREDICATE_SQL)} AND resolved_cutoff_at > .*?ORDER BY resolved_cutoff_at ASC, id ASC LIMIT 51/,
+      probe_sqls.sole
+    )
+
+    prev_slugs = ENV["ACTIVE_SCHOOL_SLUGS"]
+    begin
+      ENV["ACTIVE_SCHOOL_SLUGS"] = fixture.school.slug
+      runner = CohortEmails::TickRunner.new(transport: refusing_transport, clock: -> { NOW }, live_clock: -> { NOW },
+        monotonic: -> { 0.0 }, sleeper: ->(*) { })
+      tick_summary = runner.call
+      assert_equal 1, tick_summary[:passes], "12,020 markerless future rows must complete in 1 TickRunner pass without false backlog"
+      assert_equal false, tick_summary[:backlog_remaining]
+      assert_equal 0, tick_summary[:expired]
+      assert_not tick_summary.key?(:maintenance_continuations)
+    ensure
+      ENV["ACTIVE_SCHOOL_SLUGS"] = prev_slugs
+    end
+
+    # 3. Completed parent holding a pending recheck row behind all 12,020 markerless future rows
+    #    is immediately selected and settled in a single pass with no saved cursor.
+    completed_u = learner(fixture, "dmr-completed-resumed")
+    completed_recheck = delivery(completed_parent, completed_u, state: "review_required", reason_code: "signer_needs_reassignment",
+      resolved_cutoff_at: NOW + 6.days,
       dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true, "signer_review_recheck" => true))
 
-    ActiveRecord::Base.connection.execute("ANALYZE cohort_email_recipient_deliveries")
-    live_plan = ActiveRecord::Base.connection.exec_query("EXPLAIN (ANALYZE, BUFFERS) #{explain_slice_sql}").rows.map(&:first).join("\n")
-    live_slice_section = live_plan[/CTE slice.*?(?=^  ->  )/m]
-    assert live_slice_section.present?, "Expected materialized CTE slice in live plan:\n#{live_plan}"
-    assert_includes live_slice_section, "idx_cohort_email_deliveries_cutoff_expiry", "Expected cutoff expiry index scan with live completed parent:\n#{live_slice_section}"
-    refute_match(/Filter:/, live_slice_section, "Live CTE slice must apply zero filter before LIMIT:\n#{live_slice_section}")
-    refute_match(/Seq Scan on cohort_email_recipient_deliveries/, live_plan)
+    single_pass = mp.call(school_id: fixture.school.id)
+    assert_equal 1, single_pass[:rechecked]
+    assert_equal false, single_pass[:more]
+    assert_equal "completed", completed_parent.reload.state
+    assert_nil completed_recheck.reload.dispatch_timing["signer_review_recheck"]
+    assert_nil completed_recheck.dispatch_timing["signer_review_ineligible"]
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: completed_recheck.id, reason_code: "signer_needs_reassignment")
 
-    original_cap = CohortEmails::MaintenancePass::MAX_RECHECK_SCAN_ROWS
-    CohortEmails::MaintenancePass.send(:remove_const, :MAX_RECHECK_SCAN_ROWS)
-    CohortEmails::MaintenancePass.const_set(:MAX_RECHECK_SCAN_ROWS, 250)
-    begin
-      pass1_limits = []
-      pass1_sqls = []
-      cb = ->(*, payload) { pass1_sqls << payload[:sql] if payload[:sql].include?("resolved_cutoff_at >") }
-      pass1 = ActiveSupport::Notifications.subscribed(cb, "sql.active_record") do
-        mp.call(school_id: fixture.school.id)
-      end
-      pass1_sqls.each do |sql|
-        sql.scan(/resolved_cutoff_at > .*?ORDER BY resolved_cutoff_at ASC, id ASC LIMIT (\d+)/).each { |m| pass1_limits << m.first.to_i }
-      end
-      assert_equal [ 200, 50 ], pass1_limits, "Second slice must cap LIMIT to remaining 50 rows (exact 250 cap), got #{pass1_limits.inspect}"
-      assert_equal 0, pass1[:rechecked]
-      assert_equal true, pass1[:more]
-      assert pass1[:recheck_continuation].present?
+    # 4. Regression: a late marker appearing behind the old cursor position (earlier resolved_cutoff_at AND
+    #    earlier id than the rows already settled in pass 1) is immediately selected on pass 2 without
+    #    requiring any new index. Also verify bounded settlement cap and full-page lock non-starvation.
+    late_u = learner(fixture, "dmr-late-behind")
+    late_row = delivery(completed_parent, late_u, state: "review_required", reason_code: "signer_needs_reassignment",
+      resolved_cutoff_at: NOW + 1.day,
+      dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true))
 
-      # Pass 2 resumes at exact keyset cursor, settles the completed parent's child, and clears continuation.
-      pass2 = mp.call(school_id: fixture.school.id, recheck_continuation: pass1[:recheck_continuation])
-      assert_equal 1, pass2[:rechecked]
-      assert_equal false, pass2[:more]
-      assert_nil pass2[:recheck_continuation]
-      assert_equal "completed", completed_parent.reload.state
-      assert_equal [ "review_required", "signer_needs_reassignment" ], live_recheck.reload.values_at(:state, :reason_code)
-      assert_nil live_recheck.dispatch_timing["signer_review_ineligible"]
-      assert_nil live_recheck.dispatch_timing["signer_review_recheck"]
-      assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: live_recheck.id, reason_code: "signer_needs_reassignment")
-    ensure
-      CohortEmails::MaintenancePass.send(:remove_const, :MAX_RECHECK_SCAN_ROWS)
-      CohortEmails::MaintenancePass.const_set(:MAX_RECHECK_SCAN_ROWS, original_cap)
+    ordered_users = 4.times.map { |i| learner(fixture, "dmr-ord-#{i}") }
+    ordered_rows = ordered_users.each_with_index.map do |u, idx|
+      delivery(completed_parent, u, state: "review_required", reason_code: "signer_needs_reassignment",
+        resolved_cutoff_at: NOW + (3 + idx).days,
+        dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true, "signer_review_recheck" => true))
     end
+    assert_operator late_row.id, :<, ordered_rows.first.id
+
+    original_cap = CohortEmails::MaintenancePass::MAX_RECHECK_SETTLEMENTS
+    CohortEmails::MaintenancePass.send(:remove_const, :MAX_RECHECK_SETTLEMENTS)
+    CohortEmails::MaintenancePass.const_set(:MAX_RECHECK_SETTLEMENTS, 2)
+    begin
+      # Pass 1 settles ordered_rows[0..1] (hitting cap 2) and leaves ordered_rows[2..3] pending.
+      pass1 = mp.call(school_id: fixture.school.id)
+      assert_equal 2, pass1[:rechecked]
+      assert_equal true, pass1[:more]
+      assert_nil ordered_rows[0].reload.dispatch_timing["signer_review_recheck"]
+      assert_nil ordered_rows[1].reload.dispatch_timing["signer_review_recheck"]
+      assert_equal true, ordered_rows[2].reload.dispatch_timing["signer_review_recheck"]
+      assert_equal true, ordered_rows[3].reload.dispatch_timing["signer_review_recheck"]
+
+      # Now late_row gains signer_review_recheck = true STRICTLY BEHIND pass 1's former cursor position.
+      late_row.update!(dispatch_timing: late_row.dispatch_timing.merge("signer_review_recheck" => true))
+
+      # Pass 2 starts directly from the marker predicate and MUST immediately pick up late_row first
+      # (plus ordered_rows[2]), while ordered_rows[3] waits for pass 3.
+      pass2 = mp.call(school_id: fixture.school.id)
+      assert_equal 2, pass2[:rechecked]
+      assert_equal true, pass2[:more]
+      assert_nil late_row.reload.dispatch_timing["signer_review_recheck"], "Late marker behind old cursor position must be picked up immediately"
+      assert_nil late_row.dispatch_timing["signer_review_ineligible"]
+      assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: late_row.id, reason_code: "signer_needs_reassignment")
+      assert_nil ordered_rows[2].reload.dispatch_timing["signer_review_recheck"]
+      assert_equal true, ordered_rows[3].reload.dispatch_timing["signer_review_recheck"]
+
+      # Pass 3 settles ordered_rows[3] and finishes cleanly.
+      pass3 = mp.call(school_id: fixture.school.id)
+      assert_equal 1, pass3[:rechecked]
+      assert_equal false, pass3[:more]
+      assert_nil ordered_rows[3].reload.dispatch_timing["signer_review_recheck"]
+
+      # Whole-page lock non-starvation: lock both rows of the 2-row first page so in-pass exclusion
+      # advances to page 2 and settles the unlocked 3rd row in the same pass without saving a cursor.
+      lock_rows = 3.times.map do |i|
+        u = learner(fixture, "dmr-lock-#{i}")
+        delivery(completed_parent, u, state: "review_required", reason_code: "signer_needs_reassignment",
+          resolved_cutoff_at: NOW + (4 + i).days,
+          dispatch_timing: TIMING.merge("signer_invalidated" => true, "signer_review_ineligible" => true, "signer_review_recheck" => true))
+      end
+      locked_pass = nil
+      race_transaction do
+        CohortEmailRecipientDelivery.where(id: [ lock_rows[0].id, lock_rows[1].id ]).order(:id).lock("FOR UPDATE").load
+        worker = in_thread { mp.call(school_id: fixture.school.id) }
+        locked_pass = Timeout.timeout(10) { worker.value }
+      end
+      assert_equal 1, locked_pass[:rechecked]
+      assert_equal true, locked_pass[:more]
+      assert_equal true, lock_rows[0].reload.dispatch_timing["signer_review_recheck"]
+      assert_equal true, lock_rows[1].reload.dispatch_timing["signer_review_recheck"]
+      assert_nil lock_rows[2].reload.dispatch_timing["signer_review_recheck"]
+
+      # After locks release, the next pass settles both previously locked rows and finishes cleanly.
+      final_pass = mp.call(school_id: fixture.school.id)
+      assert_equal 2, final_pass[:rechecked]
+      assert_equal false, final_pass[:more]
+      assert_nil lock_rows[0].reload.dispatch_timing["signer_review_recheck"]
+      assert_nil lock_rows[1].reload.dispatch_timing["signer_review_recheck"]
+    ensure
+      CohortEmails::MaintenancePass.send(:remove_const, :MAX_RECHECK_SETTLEMENTS)
+      CohortEmails::MaintenancePass.const_set(:MAX_RECHECK_SETTLEMENTS, original_cap)
+    end
+  end
+
+  test "ScheduleReconciler uses one governing approval in evaluate_fenced_signer_review so optional learner event or fixed to required replacement keeps active learner unalerted while genuine controls alert" do
+    optional_student_event_rules = CohortEmails::TemplateRules.normalize(RULES.merge(
+      "trigger" => { "kind" => "first_enrollment" },
+      "validity" => { "kind" => "first_eligible_day" },
+      "category" => "optional",
+      "audience" => { "students" => true, "staff" => false, "include_pending_students" => false }
+    ))
+    optional_student_fixed_rules = CohortEmails::TemplateRules.normalize(RULES.merge(
+      "category" => "optional",
+      "audience" => { "students" => true, "staff" => false, "include_pending_students" => false }
+    ))
+    required_staff_fixed_rules = CohortEmails::TemplateRules.normalize(RULES.merge(
+      "category" => "required_logistics",
+      "audience" => { "students" => false, "staff" => true, "include_pending_students" => false }
+    ))
+    required_student_event_rules = CohortEmails::TemplateRules.normalize(RULES.merge(
+      "trigger" => { "kind" => "first_enrollment" },
+      "validity" => { "kind" => "first_eligible_day" },
+      "category" => "required_logistics",
+      "audience" => { "students" => true, "staff" => false, "include_pending_students" => false }
+    ))
+
+    # 1. Optional learner event occurrence (first_enrollment) -> replaced by supported required staff-only fixed template.
+    #    The frozen occurrence remains optional learner; active learner stays unalerted while paused learner is hidden.
+    fixture = school("OptEventToReqStaffFixed", rules: optional_student_event_rules)
+    approve(fixture)
+    rev_1 = CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort)
+    entry_1 = rev_1.schedule_snapshot.fetch("entries").sole
+    active_u = learner(fixture, "orsi-active")
+    paused_u = learner(fixture, "orsi-paused")
+    key_ring = CohortEmails::RecipientKey.from_env
+    trigger_event = CohortEmailTriggerEvent.create!(
+      school_id: fixture.school.id, cohort_id: fixture.cohort.id, recipient_user_id: active_u.id,
+      recipient_key: key_ring.current_for(school_id: fixture.school.id, user_id: active_u.id),
+      kind: "first_enrollment", source_key: "enroll:#{active_u.id}", occurred_at: NOW - 1.hour,
+      capture_seq: Cohort.transaction { CohortEmails::OrderSequence.next_value }, planned: true, planned_revision: rev_1.revision,
+      planned_through_entry_key: "welcome"
+    )
+    occ = CohortEmailOccurrence.create!(
+      school: fixture.school, cohort: fixture.cohort, schedule_revision: rev_1,
+      template_version_id: entry_1.fetch("template_version_id"), template_key: "welcome",
+      sequence_entry_key: "welcome", occurrence_key: "entry:welcome:trigger:#{trigger_event.id}",
+      source_kind: "event_trigger", source_key: "welcome", activation_version: rev_1.activation_version,
+      state: "active", anchor_date: nil, message_snapshot: entry_1,
+      scheduled_at: trigger_event.occurred_at, expires_at: NOW + 7.days,
+      initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: NOW, staff_fanout_completed_at: NOW
+    )
+    active_row = delivery(occ, active_u)
+    paused_row = delivery(occ, paused_u)
+
+    travel_to(NOW) do
+      as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+      assert_response :ok
+    end
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: [ active_row.id, paused_row.id ])
+
+    Enrollment.find_by!(cohort: fixture.cohort, user: paused_u).update!(status: :paused)
+    staff_fixed_v2 = CohortEmailTemplateVersion.create!(school: fixture.school, template_key: "welcome", version: 2,
+      name: "Required staff fixed", subject: "Staff alert {first_name}", body: "Hello {first_name} from {sender_name}.",
+      rules: required_staff_fixed_rules)
+
+    travel_to(NOW + 2.minutes) do
+      remap(fixture, fixture.backup)
+      tl = timeline(fixture, fixture.admin)
+      as(fixture.admin, fixture) do |headers|
+        patch "/api/v1/cohorts/#{fixture.cohort.id}/email_schedule/template", headers:, as: :json,
+          params: { draft_fingerprint: tl.fetch("draft_fingerprint"), activation_version: tl.fetch("activation_version"),
+            entry_key: "welcome", template_version_id: staff_fixed_v2.id }
+        assert_response :ok, response.body
+        adopted = response.parsed_body
+        post "/api/v1/cohorts/#{fixture.cohort.id}/email_schedule/approve", headers:, as: :json,
+          params: { draft_fingerprint: adopted.fetch("draft_fingerprint"),
+            activation_version: adopted.fetch("activation_version"), acknowledge_date_shift_warnings: true }
+        assert_response :ok, response.body
+      end
+    end
+
+    assert_equal "review_required", occ.reload.state
+    assert_equal "optional", occ.message_snapshot.dig("rules", "category")
+    assert_equal [ "review_required", "schedule_entry_invalid", nil ], active_row.reload.values_at(:state, :reason_code, :next_eligible_at)
+    assert_nil active_row.dispatch_timing["signer_review_ineligible"]
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: active_row.id),
+      "Active learner on frozen optional learner occurrence must stay unalerted when replacement template is required staff-only"
+
+    assert_equal [ "review_required", "schedule_entry_invalid", nil ], paused_row.reload.values_at(:state, :reason_code, :next_eligible_at)
+    assert_equal true, paused_row.dispatch_timing["signer_review_ineligible"]
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: paused_row.id)
+
+    occ_item = CohortEmailAttentionItem.open.find_by!(occurrence_id: occ.id, recipient_delivery_id: nil, reason_code: "reapproval_required")
+    as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items", headers: }
+    assert_response :ok
+    items = response.parsed_body.fetch("items")
+    assert_empty items.filter_map { |item| item["delivery_id"] }
+    assert_includes items.map { |item| item["id"] }, occ_item.id
+
+    # 2. Optional learner fixed occurrence -> replaced by supported required learner first_enrollment event template.
+    #    Frozen occurrence remains optional learner; active learner stays unalerted while paused learner is hidden.
+    opt_fixed = school("OptFixedToReqEvent", rules: optional_student_fixed_rules)
+    approve(opt_fixed)
+    of_occ = occurrence(opt_fixed)
+    of_active_u = learner(opt_fixed, "of-active")
+    of_paused_u = learner(opt_fixed, "of-paused")
+    of_active_row = delivery(of_occ, of_active_u)
+    of_paused_row = delivery(of_occ, of_paused_u)
+    travel_to(NOW) do
+      as(opt_fixed.admin, opt_fixed) { |headers| delete "/api/v1/users/#{opt_fixed.signer.id}", headers: }
+      assert_response :ok
+    end
+    Enrollment.find_by!(cohort: opt_fixed.cohort, user: of_paused_u).update!(status: :paused)
+    of_v2 = CohortEmailTemplateVersion.create!(school: opt_fixed.school, template_key: "welcome", version: 2,
+      name: "Required student on enrollment", subject: "Welcome {first_name}", body: "Hello {first_name} from {sender_name}.",
+      rules: required_student_event_rules)
+    travel_to(NOW + 2.minutes) do
+      remap(opt_fixed, opt_fixed.backup)
+      tl = timeline(opt_fixed, opt_fixed.admin)
+      as(opt_fixed.admin, opt_fixed) do |headers|
+        patch "/api/v1/cohorts/#{opt_fixed.cohort.id}/email_schedule/template", headers:, as: :json,
+          params: { draft_fingerprint: tl.fetch("draft_fingerprint"), activation_version: tl.fetch("activation_version"),
+            entry_key: "welcome", template_version_id: of_v2.id }
+        assert_response :ok, response.body
+        adopted = response.parsed_body
+        post "/api/v1/cohorts/#{opt_fixed.cohort.id}/email_schedule/approve", headers:, as: :json,
+          params: { draft_fingerprint: adopted.fetch("draft_fingerprint"),
+            activation_version: adopted.fetch("activation_version"), acknowledge_date_shift_warnings: true }
+        assert_response :ok, response.body
+      end
+    end
+    assert_equal [ "review_required", "schedule_entry_invalid", nil ], of_active_row.reload.values_at(:state, :reason_code, :next_eligible_at)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: of_active_row.id)
+    assert_equal true, of_paused_row.reload.dispatch_timing["signer_review_ineligible"]
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: of_paused_row.id)
+
+    # 3. Eligible genuine controls:
+    #    (a) Required learner event occurrence -> replaced by supported required staff-only fixed template:
+    #        frozen occurrence is required learner, so active learner gets visible alert while paused learner hides.
+    req_event_ctrl = school("ReqEventCtrl", rules: required_student_event_rules)
+    approve(req_event_ctrl)
+    re_rev = CohortEmailScheduleRevision.active.find_by!(cohort: req_event_ctrl.cohort)
+    re_entry = re_rev.schedule_snapshot.fetch("entries").sole
+    re_active_u = learner(req_event_ctrl, "re-active")
+    re_paused_u = learner(req_event_ctrl, "re-paused")
+    re_event = CohortEmailTriggerEvent.create!(
+      school_id: req_event_ctrl.school.id, cohort_id: req_event_ctrl.cohort.id, recipient_user_id: re_active_u.id,
+      recipient_key: key_ring.current_for(school_id: req_event_ctrl.school.id, user_id: re_active_u.id),
+      kind: "first_enrollment", source_key: "enroll:#{re_active_u.id}", occurred_at: NOW - 1.hour,
+      capture_seq: Cohort.transaction { CohortEmails::OrderSequence.next_value }, planned: true, planned_revision: re_rev.revision,
+      planned_through_entry_key: "welcome"
+    )
+    re_occ = CohortEmailOccurrence.create!(
+      school: req_event_ctrl.school, cohort: req_event_ctrl.cohort, schedule_revision: re_rev,
+      template_version_id: re_entry.fetch("template_version_id"), template_key: "welcome",
+      sequence_entry_key: "welcome", occurrence_key: "entry:welcome:trigger:#{re_event.id}",
+      source_kind: "event_trigger", source_key: "welcome", activation_version: re_rev.activation_version,
+      state: "active", anchor_date: nil, message_snapshot: re_entry,
+      scheduled_at: re_event.occurred_at, expires_at: NOW + 7.days,
+      initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: NOW, staff_fanout_completed_at: NOW
+    )
+    re_active_row = delivery(re_occ, re_active_u)
+    re_paused_row = delivery(re_occ, re_paused_u)
+    travel_to(NOW) do
+      as(req_event_ctrl.admin, req_event_ctrl) { |headers| delete "/api/v1/users/#{req_event_ctrl.signer.id}", headers: }
+      assert_response :ok
+    end
+    Enrollment.find_by!(cohort: req_event_ctrl.cohort, user: re_paused_u).update!(status: :paused)
+    re_v2 = CohortEmailTemplateVersion.create!(school: req_event_ctrl.school, template_key: "welcome", version: 2,
+      name: "Required staff fixed", subject: "Staff {first_name}", body: "Hello {first_name} from {sender_name}.",
+      rules: required_staff_fixed_rules)
+    travel_to(NOW + 2.minutes) do
+      remap(req_event_ctrl, req_event_ctrl.backup)
+      tl = timeline(req_event_ctrl, req_event_ctrl.admin)
+      as(req_event_ctrl.admin, req_event_ctrl) do |headers|
+        patch "/api/v1/cohorts/#{req_event_ctrl.cohort.id}/email_schedule/template", headers:, as: :json,
+          params: { draft_fingerprint: tl.fetch("draft_fingerprint"), activation_version: tl.fetch("activation_version"),
+            entry_key: "welcome", template_version_id: re_v2.id }
+        assert_response :ok, response.body
+        adopted = response.parsed_body
+        post "/api/v1/cohorts/#{req_event_ctrl.cohort.id}/email_schedule/approve", headers:, as: :json,
+          params: { draft_fingerprint: adopted.fetch("draft_fingerprint"),
+            activation_version: adopted.fetch("activation_version"), acknowledge_date_shift_warnings: true }
+        assert_response :ok, response.body
+      end
+    end
+    re_alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: re_active_row.id, reason_code: "reapproval_required")
+    assert_equal true, re_paused_row.reload.dispatch_timing["signer_review_ineligible"]
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: re_paused_row.id)
+    as(req_event_ctrl.admin, req_event_ctrl) { |headers| get "/api/v1/cohorts/#{req_event_ctrl.cohort.id}/email_attention_items", headers: }
+    assert_response :ok
+    assert_includes response.parsed_body.fetch("items").map { |item| item["id"] }, re_alert.id
+    assert_not_includes response.parsed_body.fetch("items").filter_map { |item| item["delivery_id"] }, re_paused_row.id
+
+    #    (b) Required learner fixed occurrence -> replaced by supported required learner first_enrollment template:
+    #        active learner gets visible alert while paused learner hides.
+    student_ctrl = school("ReqStudentCtrl")
+    approve(student_ctrl)
+    sc_occ = occurrence(student_ctrl)
+    sc_active_u = learner(student_ctrl, "sc-active")
+    sc_paused_u = learner(student_ctrl, "sc-paused")
+    sc_active_row = delivery(sc_occ, sc_active_u)
+    sc_paused_row = delivery(sc_occ, sc_paused_u)
+    travel_to(NOW) do
+      as(student_ctrl.admin, student_ctrl) { |headers| delete "/api/v1/users/#{student_ctrl.signer.id}", headers: }
+      assert_response :ok
+    end
+    Enrollment.find_by!(cohort: student_ctrl.cohort, user: sc_paused_u).update!(status: :paused)
+    sc_v2 = CohortEmailTemplateVersion.create!(school: student_ctrl.school, template_key: "welcome", version: 2,
+      name: "Required student on enrollment", subject: "Welcome {first_name}", body: "Hello {first_name} from {sender_name}.",
+      rules: required_student_event_rules)
+    travel_to(NOW + 2.minutes) do
+      remap(student_ctrl, student_ctrl.backup)
+      tl = timeline(student_ctrl, student_ctrl.admin)
+      as(student_ctrl.admin, student_ctrl) do |headers|
+        patch "/api/v1/cohorts/#{student_ctrl.cohort.id}/email_schedule/template", headers:, as: :json,
+          params: { draft_fingerprint: tl.fetch("draft_fingerprint"), activation_version: tl.fetch("activation_version"),
+            entry_key: "welcome", template_version_id: sc_v2.id }
+        assert_response :ok, response.body
+        adopted = response.parsed_body
+        post "/api/v1/cohorts/#{student_ctrl.cohort.id}/email_schedule/approve", headers:, as: :json,
+          params: { draft_fingerprint: adopted.fetch("draft_fingerprint"),
+            activation_version: adopted.fetch("activation_version"), acknowledge_date_shift_warnings: true }
+        assert_response :ok, response.body
+      end
+    end
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: sc_active_row.id, reason_code: "reapproval_required")
+    assert_equal true, sc_paused_row.reload.dispatch_timing["signer_review_ineligible"]
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: sc_paused_row.id)
+  end
+
+  test "UpdateEmail reconfirmation applies fenced eligibility to untimeable signer-reviewed learners paused after signer loss while preserving eligible and ordinary controls" do
+    fixture = school("PostLossPausedUntimeableUpdate")
+    narrow_window = WINDOW.merge("start_minute" => 540, "end_minute" => 570)
+    CohortEmailConfiguration.find_by!(cohort: fixture.cohort).update!(send_window_override: narrow_window)
+
+    # Timeable eligible UTC learner allows reconfirmation to commit (replanned non-empty).
+    utc_u = learner(fixture, "plpu-utc").tap { |u| u.update!(time_zone: "UTC") }
+    # Untimeable Kathmandu learners:
+    # - newly_paused: eligible at signer loss (no preexisting hidden flag!), paused before reconfirm
+    # - eligible_ctrl: eligible at signer loss and still active at reconfirm
+    # - resumed_ctrl: paused at signer loss, resumed before reconfirm
+    km_newly_paused = learner(fixture, "plpu-km-newly-paused").tap { |u| u.update!(time_zone: "Asia/Kathmandu") }
+    km_eligible = learner(fixture, "plpu-km-eligible").tap { |u| u.update!(time_zone: "Asia/Kathmandu") }
+    km_resumed = learner(fixture, "plpu-km-resumed").tap { |u| u.update!(time_zone: "Asia/Kathmandu") }
+
+    announcement = Announcement.create!(school_id: fixture.school.id, cohort: fixture.cohort, author: fixture.signer,
+      title: "Post-loss pause window update", body: "Details for cohort.", audience: :cohort, status: :published, published_at: NOW - 10.minutes)
+    draft = CohortEmails::AdHocIntent::Draft.new(
+      subject: announcement.title, body: announcement.body,
+      category: "required_logistics", signer_role_key: "school", students: true, staff: false
+    )
+    snapshot = CohortEmails::AdHocIntent.snapshot(
+      draft,
+      signer: { role_key: "school", staff_user_id: nil, name: fixture.school.name, title: nil, signature: fixture.school.name },
+      school_zone: fixture.school.time_zone, send_window: narrow_window, now: NOW, recipient_local: true
+    )
+    policy = CohortEmails::EnrollmentPolicy.new(snapshot, cohort: fixture.cohort, now: NOW)
+    occ = CohortEmailOccurrence.create!(school: fixture.school, cohort: fixture.cohort, created_by: fixture.signer,
+      template_key: CohortEmails::AdHocIntent::TEMPLATE_KEY, occurrence_key: "announcement:#{announcement.id}",
+      source_kind: CohortEmails::UpdateEmail::SOURCE_KIND, source_key: "announcement:#{announcement.id}",
+      activation_version: SchoolSetting.find_by!(school_id: fixture.school.id).cohort_email_activation_version,
+      state: "active", scheduled_at: NOW, expires_at: policy.cutoff_at, message_snapshot: snapshot)
+    announcement.update_columns(cohort_email_options: {
+      "enabled" => true, "consent" => true, "actor_id" => fixture.signer.id, "signer_user_id" => nil,
+      "occurrence_id" => occ.id, "send_time" => "learner_local"
+    })
+
+    utc_timing = policy.timing(user: utc_u, learner: true, joined_at: NOW, approved_at: NOW, catch_up: false)
+    km_timing = policy.untimeable_timing(user: km_newly_paused, learner: true, joined_at: NOW)
+    utc_del = delivery(occ, utc_u, **utc_timing, state: "planned", reason_code: nil)
+    newly_paused_del = delivery(occ, km_newly_paused, **km_timing, state: "review_required", reason_code: "no_eligible_tick", next_eligible_at: nil)
+    eligible_del = delivery(occ, km_eligible, **km_timing, state: "review_required", reason_code: "no_eligible_tick", next_eligible_at: nil)
+    resumed_del = delivery(occ, km_resumed, **km_timing, state: "review_required", reason_code: "no_eligible_tick", next_eligible_at: nil)
+
+    Enrollment.find_by!(cohort: fixture.cohort, user: km_resumed).update!(status: :paused)
+
+    # Signer loses authority while km_newly_paused and km_eligible are active (no hidden flag on either).
+    travel_to(NOW) do
+      as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+      assert_response :ok
+    end
+    assert_nil newly_paused_del.reload.dispatch_timing["signer_review_ineligible"]
+    assert_nil eligible_del.reload.dispatch_timing["signer_review_ineligible"]
+    assert_equal true, resumed_del.reload.dispatch_timing["signer_review_ineligible"]
+    prior_newly_paused_item = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: newly_paused_del.id, reason_code: "signer_needs_reassignment")
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: eligible_del.id, reason_code: "signer_needs_reassignment")
+
+    # Pause km_newly_paused and resume km_resumed before admin reconfirms the Update email.
+    Enrollment.find_by!(cohort: fixture.cohort, user: km_newly_paused).update!(status: :paused)
+    Enrollment.find_by!(cohort: fixture.cohort, user: km_resumed).update!(status: :active)
+
+    preview = travel_to(NOW + 1.minute) do
+      as(fixture.admin, fixture) do |headers|
+        post "/api/v1/cohorts/#{fixture.cohort.id}/update_email/preview", headers:, as: :json, params: {
+          title: announcement.title, body: announcement.body, category: "required_logistics",
+          signer_role_key: "school", send_time: "learner_local"
+        }
+        assert_response :ok, response.body
+        response.parsed_body
+      end
+    end
+    travel_to(NOW + 1.minute) do
+      as(fixture.admin, fixture) do |headers|
+        patch "/api/v1/announcements/#{announcement.id}", headers:, as: :json, params: {
+          title: announcement.title, body: announcement.body,
+          cohort_email: {
+            enabled: true,
+            category: preview.dig("preview", "category"),
+            signer_role_key: preview.dig("preview", "signer", "role_key"),
+            preview_digest: preview.fetch("preview_digest"),
+            activation_version: preview.fetch("activation_version"),
+            send_time: preview.fetch("send_time")
+          }
+        }
+        assert_response :ok, response.body
+      end
+    end
+
+    # Timeable UTC recipient replanned, allowing commit.
+    assert_equal "planned", utc_del.reload.state
+
+    # Newly paused signer-reviewed learner is hidden with zero open alerts and zero visible items (open or resolved).
+    assert_equal [ "review_required", "no_eligible_tick" ], newly_paused_del.reload.values_at(:state, :reason_code)
+    assert_equal true, newly_paused_del.dispatch_timing["signer_invalidated"]
+    assert_equal true, newly_paused_del.dispatch_timing["signer_review_ineligible"]
+    assert_equal "no_longer_applicable", prior_newly_paused_item.reload.resolution_code
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: newly_paused_del.id)
+
+    # Observable eligible controls (always-active and resumed) keep visible reapproval_required alerts.
+    [ eligible_del, resumed_del ].each do |row|
+      assert_equal [ "review_required", "no_eligible_tick" ], row.reload.values_at(:state, :reason_code)
+      assert_equal true, row.dispatch_timing["signer_invalidated"]
+      assert_nil row.dispatch_timing["signer_review_ineligible"]
+    end
+    eligible_alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: eligible_del.id, reason_code: "reapproval_required")
+    resumed_alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: resumed_del.id, reason_code: "reapproval_required")
+
+    as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items", headers: }
+    assert_response :ok
+    visible_items = response.parsed_body.fetch("items")
+    visible_ids = visible_items.map { |item| item.fetch("id") }
+    visible_delivery_ids = visible_items.filter_map { |item| item["delivery_id"] }
+    assert_includes visible_ids, eligible_alert.id
+    assert_includes visible_ids, resumed_alert.id
+    assert_not_includes visible_delivery_ids, newly_paused_del.id
+
+    # Ordinary non-signer-reviewed Update reconfirmation path remains unchanged (no signer flags added, untimeable alerts).
+    ord_announcement = Announcement.create!(school_id: fixture.school.id, cohort: fixture.cohort, author: fixture.admin,
+      title: "Ordinary update", body: "Initial words.", audience: :cohort, status: :published, published_at: NOW - 5.minutes)
+    ord_draft = CohortEmails::AdHocIntent::Draft.new(
+      subject: ord_announcement.title, body: ord_announcement.body,
+      category: "required_logistics", signer_role_key: "school", students: true, staff: false
+    )
+    ord_snapshot = CohortEmails::AdHocIntent.snapshot(
+      ord_draft,
+      signer: { role_key: "school", staff_user_id: nil, name: fixture.school.name, title: nil, signature: fixture.school.name },
+      school_zone: fixture.school.time_zone, send_window: narrow_window, now: NOW, recipient_local: true
+    )
+    ord_policy = CohortEmails::EnrollmentPolicy.new(ord_snapshot, cohort: fixture.cohort, now: NOW)
+    ord_occ = CohortEmailOccurrence.create!(school: fixture.school, cohort: fixture.cohort, created_by: fixture.admin,
+      template_key: CohortEmails::AdHocIntent::TEMPLATE_KEY, occurrence_key: "announcement:#{ord_announcement.id}",
+      source_kind: CohortEmails::UpdateEmail::SOURCE_KIND, source_key: "announcement:#{ord_announcement.id}",
+      activation_version: SchoolSetting.find_by!(school_id: fixture.school.id).cohort_email_activation_version,
+      state: "review_required", scheduled_at: NOW, expires_at: ord_policy.cutoff_at, message_snapshot: ord_snapshot)
+    ord_announcement.update_columns(cohort_email_options: {
+      "enabled" => true, "consent" => true, "actor_id" => fixture.admin.id, "signer_user_id" => nil,
+      "occurrence_id" => ord_occ.id, "send_time" => "learner_local"
+    })
+    ord_utc_del = delivery(ord_occ, utc_u, **utc_timing, state: "review_required", reason_code: "reapproval_required", next_eligible_at: nil)
+    ord_km_del = delivery(ord_occ, km_eligible, **km_timing, state: "review_required", reason_code: "reapproval_required", next_eligible_at: nil)
+
+    ord_preview = travel_to(NOW + 2.minutes) do
+      as(fixture.admin, fixture) do |headers|
+        post "/api/v1/cohorts/#{fixture.cohort.id}/update_email/preview", headers:, as: :json, params: {
+          title: "Ordinary update edited", body: "Updated words.", category: "required_logistics",
+          signer_role_key: "school", send_time: "learner_local"
+        }
+        assert_response :ok, response.body
+        response.parsed_body
+      end
+    end
+    travel_to(NOW + 2.minutes) do
+      as(fixture.admin, fixture) do |headers|
+        patch "/api/v1/announcements/#{ord_announcement.id}", headers:, as: :json, params: {
+          title: "Ordinary update edited", body: "Updated words.",
+          cohort_email: {
+            enabled: true,
+            category: ord_preview.dig("preview", "category"),
+            signer_role_key: ord_preview.dig("preview", "signer", "role_key"),
+            preview_digest: ord_preview.fetch("preview_digest"),
+            activation_version: ord_preview.fetch("activation_version"),
+            send_time: ord_preview.fetch("send_time")
+          }
+        }
+        assert_response :ok, response.body
+      end
+    end
+    assert_equal "planned", ord_utc_del.reload.state
+    assert_equal [ "review_required", "no_eligible_tick" ], ord_km_del.reload.values_at(:state, :reason_code)
+    assert_nil ord_km_del.dispatch_timing["signer_invalidated"]
+    assert_nil ord_km_del.dispatch_timing["signer_review_ineligible"]
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: ord_km_del.id, reason_code: "reapproval_required")
   end
 
   private

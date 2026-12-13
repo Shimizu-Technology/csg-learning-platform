@@ -152,13 +152,13 @@ module CohortEmails
     # advisory (L11) callers. Never acquires row locks.
     def self.recipient_ineligible?(delivery:, occurrence:, cohort:, user:, membership:, now:,
       active_enrollment: nil, assigned_instructor: nil, excluded: nil, template: :unset, school_zone: nil,
-      check_optional_opt_out: false)
+      check_optional_opt_out: false, approval: nil)
       user_id = delivery.recipient_user_id
       return true if user_id.nil? || delivery.reason_code == "not_eligible_for_email"
       return true if excluded.nil? ? DataDeletionRequest.excluding_from_grade_exports.exists?(user_id:) : excluded
       return true unless user && !user.archived? && SchoolSetting.valid_cohort_email_address?(user.email) && membership
 
-      approval = deciding_approval(delivery, occurrence)
+      approval ||= deciding_approval(delivery, occurrence)
       snapshot = approval.fetch(:snapshot)
       anchor_date = approval.fetch(:anchor_date)
       template_version_id = approval.fetch(:template_version_id)

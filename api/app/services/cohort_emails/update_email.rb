@@ -265,8 +265,8 @@ module CohortEmails
       @now = @clock.call
       stored = announcement.cohort_email_options || {}
       recipients = candidate_learner_ids(recipient_cohort)
-      reconfirm_hidden = hidden_reconfirm_recipient_ids(announcement, stored)
-      ids = ([ @actor&.id ] + stored.values_at(*PERSON_KEYS) + recipients + reconfirm_hidden).compact.map(&:to_i).uniq
+      reconfirm_signers = signer_reconfirm_recipient_ids(announcement, stored)
+      ids = ([ @actor&.id ] + stored.values_at(*PERSON_KEYS) + recipients + reconfirm_signers).compact.map(&:to_i).uniq
       @locked_user_ids = ids.to_set
       @locked_cohort_ids = cohort_ids.compact.map(&:to_i).uniq.to_set
       @locked_recipient_cohort_id = recipient_cohort&.id
@@ -310,19 +310,24 @@ module CohortEmails
     end
     private :candidate_learner_ids
 
-    def hidden_reconfirm_recipient_ids(announcement, stored)
+    def signer_reconfirm_recipient_ids(announcement, stored)
       return [] unless @enabled && @request&.enabled && announcement.persisted? && !announcement.draft? && announcement.cohort_id
 
-      occurrence_id = stored["occurrence_id"] || occurrence_for(announcement, stored)&.id
-      return [] unless occurrence_id
+      CohortEmailRecipientDelivery.uncached do
+        occurrence_id = stored["occurrence_id"] || occurrence_for(announcement, stored)&.id
+        next [] unless occurrence_id
 
-      @context.scope(CohortEmailRecipientDelivery)
-        .where(occurrence_id:, scrubbed: false, state: REPLANNABLE, first_attempted_at: nil, attempt_number: 0, ever_ambiguous: false)
-        .where("dispatch_timing ->> 'signer_review_ineligible' = 'true'")
-        .where.not(recipient_user_id: nil)
-        .distinct.pluck(:recipient_user_id)
+        @context.scope(CohortEmailRecipientDelivery)
+          .where(occurrence_id:, scrubbed: false, state: REPLANNABLE, first_attempted_at: nil, attempt_number: 0, ever_ambiguous: false)
+          .where(
+            "reason_code = ? OR dispatch_timing ->> 'signer_invalidated' = 'true' OR dispatch_timing ->> 'signer_review_ineligible' = 'true'",
+            DeletionHandler::REVIEW
+          )
+          .where.not(recipient_user_id: nil)
+          .distinct.pluck(:recipient_user_id)
+      end
     end
-    private :hidden_reconfirm_recipient_ids
+    private :signer_reconfirm_recipient_ids
 
     # The cohort and the people a stored confirmation names.
     def self.prefix_key(announcement)
@@ -898,34 +903,48 @@ module CohortEmails
       retire_private_deliveries(private_deliveries)
       retired_public_ids = []
       reblocked_public_ids = []
+      hidden_reblocked = []
       issues = []
       untimeable.each do |delivery|
         if required_delivery?(occurrence, delivery)
           user = zones[delivery.recipient_user_id]
           untimeable_timing = policy.untimeable_timing(user:, learner: !user.nil?, joined_at: @now)
-          still_hidden = AttentionManager.signer_review_ineligible_hidden?(delivery)
-          if still_hidden
+          signer_reviewed = DeletionHandler.unattempted_signer_review?(delivery) ||
+            AttentionManager.signer_review_ineligible_hidden?(delivery)
+          fenced_ineligible = if signer_reviewed
             if delivery.recipient_user_id && !@locked_user_ids.include?(delivery.recipient_user_id)
               raise Retry
             end
 
             user_record = @users.find { |record| record.id == delivery.recipient_user_id }
             membership = @memberships.find { |record| record.user_id == delivery.recipient_user_id }
-            still_hidden = DeletionHandler.recipient_ineligible?(
+            DeletionHandler.recipient_ineligible?(
               delivery:, occurrence:, cohort:, user: user_record, membership:, now: @now,
               excluded: DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id),
               check_optional_opt_out: false
             )
+          else
+            false
           end
           attrs = (untimeable_timing || {}).merge(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil,
             state: "review_required", reason_code: "no_eligible_tick", settled_at: nil)
           raw_timing = attrs[:dispatch_timing] || delivery.dispatch_timing
           preserved = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
-          preserved = preserved.except("signer_review_ineligible") unless still_hidden
+          if signer_reviewed
+            preserved = if fenced_ineligible
+              preserved.merge("signer_review_ineligible" => true)
+            else
+              preserved.except("signer_review_ineligible")
+            end
+          end
           attrs[:dispatch_timing] = preserved unless preserved == raw_timing
           delivery.update!(attrs)
-          reblocked_public_ids << delivery.id
-          issues << [ delivery, HELD_REASON ] unless still_hidden
+          if fenced_ineligible
+            hidden_reblocked << delivery
+          else
+            reblocked_public_ids << delivery.id
+            issues << [ delivery, HELD_REASON ]
+          end
         else
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil, state: "expired", reason_code: "no_eligible_tick", settled_at: @now)
           retired_public_ids << delivery.id
@@ -943,7 +962,7 @@ module CohortEmails
           end
         end
       end
-      resolve_reviews(occurrence, replanned, "reapproved", @actor, private_deliveries:) # L12
+      resolve_reviews(occurrence, replanned, "reapproved", @actor, private_deliveries: private_deliveries + hidden_reblocked) # L12
       if reblocked_public_ids.any?
         resolve_reviews(occurrence, reblocked_public_ids, "no_longer_applicable", nil, reasons: [ HOLD_ITEM, AdHocIntent::REVIEW ])
       end
