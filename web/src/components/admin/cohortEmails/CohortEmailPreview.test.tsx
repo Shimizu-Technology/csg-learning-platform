@@ -9,6 +9,8 @@ import type { EmailConfiguration } from './configurationFields'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const schoolTimeZone = 'America/Chicago'
+
 const baseDraft: EmailConfiguration = {
   phase_bindings: { live: { label: 'Live' } },
   class_schedule_override: null,
@@ -24,7 +26,7 @@ const baseDraft: EmailConfiguration = {
   },
   send_window_override: {},
   updated_at: '2026-12-10T00:00:00Z',
-  school_time_zone: 'Pacific/Guam',
+  school_time_zone: schoolTimeZone,
   inherited_send_window: { weekdays: ['monday'], start_minute: 540, end_minute: 600 },
   validation_errors: [],
   resolved_phases: {},
@@ -110,15 +112,15 @@ it('uses compact native select options with wrapping selected detail and preview
       timing: {
         status: 'awaiting_event',
         send_at: null,
-        send_zone: 'Pacific/Guam',
-        school_zone: 'Pacific/Guam',
+        send_zone: schoolTimeZone,
+        school_zone: schoolTimeZone,
         school_fallback: false,
         target_date: null,
         cutoff_at: null,
         linked_lesson_access: null,
         trigger_event: 'purchase_fulfillment',
         trigger_date: null,
-        trigger_zone: 'Pacific/Guam',
+        trigger_zone: schoolTimeZone,
         personal_start_date: '2027-03-20',
       },
     },
