@@ -91,14 +91,16 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     )
 
     @enrollment = Enrollment.create!(
-      school_id: @school.id, curriculum_id: @curriculum.id, cohort: @cohort, user: @learner, status: :active
+      school_id: @school.id, curriculum_id: @curriculum.id, cohort: @cohort, user: @learner, status: :active,
+      enrolled_at: @now - 3.days
     )
     ModuleAssignment.create!(
       school_id: @school.id, curriculum_id: @curriculum.id, enrollment: @enrollment,
       curriculum_module: @mod1, unlocked: false
     )
     @sent_enrollment = Enrollment.create!(
-      school_id: @school.id, curriculum_id: @curriculum.id, cohort: @cohort, user: @sent_learner, status: :active
+      school_id: @school.id, curriculum_id: @curriculum.id, cohort: @cohort, user: @sent_learner, status: :active,
+      enrolled_at: @now - 3.days
     )
 
     @context = SchoolContext.resolve(user: @admin, selector: @school.slug)

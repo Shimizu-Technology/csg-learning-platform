@@ -293,9 +293,11 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     })
     pin_entries("follow-up" => follow_up)
     learner = person("waiting", :student)
-    enrollment = enroll(learner)
-    ModuleAssignment.create!(enrollment:, curriculum_module: second, unlocked: true, **enrollment.teaching_assignment_keys)
-    travel_to(Time.utc(2027, 2, 20, 12)) { approve_schedule }
+    travel_to(Time.utc(2027, 2, 20, 12)) do
+      enrollment = enroll(learner)
+      ModuleAssignment.create!(enrollment:, curriculum_module: second, unlocked: true, **enrollment.teaching_assignment_keys)
+      approve_schedule
+    end
     plan_at(Time.utc(2027, 3, 4, 13)) # three days after start; 09:00 CST is 15:00 UTC
     delivery = CohortEmailRecipientDelivery.find_by!(school_id: @school.id, recipient_user_id: learner.id)
 
@@ -328,9 +330,12 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     pin_entries("follow-up" => follow_up)
     held_learner = person("held", :student)
     sent_learner = person("sent", :student)
-    held_enrollment = enroll(held_learner)
-    enroll(sent_learner)
-    travel_to(Time.utc(2027, 2, 20, 12)) { approve_schedule }
+    held_enrollment = nil
+    travel_to(Time.utc(2027, 2, 20, 12)) do
+      held_enrollment = enroll(held_learner)
+      enroll(sent_learner)
+      approve_schedule
+    end
     plan_at(Time.utc(2027, 3, 4, 13))
     held, sent = [ held_learner, sent_learner ].map do |learner|
       CohortEmailRecipientDelivery.find_by!(school_id: @school.id, recipient_user_id: learner.id)
