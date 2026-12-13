@@ -140,17 +140,33 @@ module CohortEmails
       [ ids.compact.map(&:to_i).sort, ids.include?(nil) ]
     end
 
-    # Cohorts in this school (or cohort) where the person is mapped (or, on
-    # revocation, named in stored copy), and cohorts where they gave the
-    # current approval or confirmed an open send. One read, no locks.
+    # Cohorts in this school (or cohort) where the person is mapped or named in
+    # still-relevant stored copy (or any stored copy on revocation), and cohorts
+    # where they gave the current approval or confirmed an open send. One read,
+    # no locks.
     def authority_references
       scope = "school_id = :school_id#{' AND cohort_id = :cohort_id' if @cohort_id}"
-      named = <<~SQL.squish if @scrub
-        UNION SELECT 'named', cohort_id FROM cohort_email_schedule_revisions
-          WHERE #{scope} AND schedule_snapshot -> 'entries' @> CAST(:entries AS jsonb)
-        UNION SELECT 'named', cohort_id FROM cohort_email_occurrences
-          WHERE #{scope} AND message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
-      SQL
+      named = if @scrub
+        <<~SQL.squish
+          UNION SELECT 'named', cohort_id FROM cohort_email_schedule_revisions
+            WHERE #{scope} AND schedule_snapshot -> 'entries' @> CAST(:entries AS jsonb)
+          UNION SELECT 'named', cohort_id FROM cohort_email_occurrences
+            WHERE #{scope} AND message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
+        SQL
+      else
+        <<~SQL.squish
+          UNION SELECT 'named', cohort_id FROM cohort_email_schedule_revisions
+            WHERE #{scope} AND superseded_at IS NULL AND schedule_snapshot -> 'entries' @> CAST(:entries AS jsonb)
+          UNION SELECT 'named', cohort_id FROM cohort_email_occurrences
+            WHERE #{scope} AND message_snapshot -> 'signer_inputs' @> CAST(:signers AS jsonb)
+              AND COALESCE(message_snapshot ->> 'resolved_separately', 'false') <> 'true'
+              AND ((state IN (:open) AND (expires_at IS NULL OR expires_at > :now)) OR EXISTS (
+                SELECT 1 FROM cohort_email_recipient_deliveries d
+                WHERE d.school_id = cohort_email_occurrences.school_id AND d.occurrence_id = cohort_email_occurrences.id
+                  AND d.scrubbed = FALSE AND d.state IN (:unsent)
+              ))
+        SQL
+      end
       # Updates whose audience is no longer one cohort keep the person's id
       # until it goes; a cohort-scoped change (an assignment) leaves them.
       update_storage = UpdateEmail.storage_ready?
@@ -165,7 +181,7 @@ module CohortEmails
           WHERE school_id = :school_id AND cohort_id IS NULL AND #{UPDATE_OPTIONS} AND (#{UPDATE_ACTOR} OR #{UPDATE_SIGNER})
       SQL
       binds = { user_id: @user_id, school_id: @school_id, cohort_id: @cohort_id, open: OPEN_OCCURRENCES,
-        confirmed: CONFIRMED_SOURCES, **patterns }
+        confirmed: CONFIRMED_SOURCES, unsent: UNSENT, now: @now, **patterns }
       sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, binds ])
         SELECT 'named', cohort_id FROM cohort_email_role_assignments WHERE #{scope} AND staff_user_id = :user_id
         UNION SELECT 'approved', cohort_id FROM cohort_email_schedule_revisions
@@ -269,6 +285,7 @@ module CohortEmails
       withdrawn = scoped(CohortEmailScheduleRevision.active.where(approved_by_id: @user_id, school_id: @withdrawn_school_ids))
       named = scoped(CohortEmailScheduleRevision.where(cohort_id: @lost_cohort_ids))
         .where("schedule_snapshot -> 'entries' @> CAST(? AS jsonb)", patterns[:entries])
+      named = named.active unless @scrub
       @manual_holds = confirmed_manual_entries
       rows = withdrawn.or(named)
       rows = rows.or(CohortEmailScheduleRevision.active.where(id: @manual_holds.keys)) if @manual_holds.any?
@@ -308,6 +325,16 @@ module CohortEmails
     def occurrences
       named = scoped(CohortEmailOccurrence.where(cohort_id: @lost_cohort_ids))
         .where("message_snapshot -> 'signer_inputs' @> CAST(? AS jsonb)", patterns[:signers])
+      unless @scrub
+        named = named.where("COALESCE(message_snapshot ->> 'resolved_separately', 'false') <> 'true'")
+          .where(
+            "(state IN (:open) AND (expires_at IS NULL OR expires_at > :now)) OR EXISTS (" \
+            "SELECT 1 FROM cohort_email_recipient_deliveries d " \
+            "WHERE d.school_id = cohort_email_occurrences.school_id AND d.occurrence_id = cohort_email_occurrences.id " \
+            "AND d.scrubbed = FALSE AND d.state IN (:unsent))",
+            open: OPEN_OCCURRENCES, now: @now, unsent: UNSENT
+          )
+      end
       consented = scoped(CohortEmailOccurrence.where(schedule_revision_id: @withdrawn_ids))
         .or(scoped(CohortEmailOccurrence.where(source_kind: CONFIRMED_SOURCES, created_by_id: @user_id, school_id: @withdrawn_school_ids)))
       rows = named.or(consented)
@@ -374,10 +401,11 @@ module CohortEmails
       # The person's own rows are scrubbed on completion, or skipped by dispatch.
       if @reviewed.any?
         relied = CohortEmailRecipientDelivery.where(occurrence_id: @reviewed.keys, scrubbed: false, state: UNSENT)
-        # After completion or revocation the person is no longer a recipient. A
-        # demoted or unassigned person may still be one, and their own unsent
-        # mail relied on the lost authority like anyone else's.
-        relied = relied.where.not(recipient_user_id: @user_id) if @completed || @scrub
+        # On completion, the person's own rows are scrubbed below. On revocation,
+        # demotion or assignment loss, review checks current recipient eligibility
+        # so ineligible recipients (including a revoked person) are privately
+        # skipped without opening delivery-level reassignment alerts.
+        relied = relied.where.not(recipient_user_id: @user_id) if @completed
       end
       return [] unless @completed || relied
 
@@ -409,25 +437,24 @@ module CohortEmails
     # The outcomes dispatch gives an unmapped signer. A committed call still
     # settles, but a reclaim of it is quarantined, and an earlier attempt
     # never replays with the removed signer or approval. Recipients who are
-    # no longer eligible are left for dispatch to skip privately.
+    # no longer eligible are settled privately without opening delivery-level
+    # reassignment items.
     def review(rows)
       return [] if rows.empty?
 
-      excluded = DataDeletionRequest.excluding_from_grade_exports.where(user_id: rows.map(&:recipient_user_id)).distinct.pluck(:user_id).to_set
+      decision_now = Time.current
+      eligibility = prefetch_recipient_eligibility(rows, decision_now)
       excluded_delivery_ids = []
       rows.each do |delivery|
         if delivery.state == "authorized"
           delivery.update!(reason_code: "reapproval_required") unless delivery.retry_invalidated?
           next
         end
-        if delivery.recipient_user_id.nil? || excluded.include?(delivery.recipient_user_id) ||
-            delivery.reason_code == "not_eligible_for_email"
+        private_reason = ineligible_reason(delivery, eligibility, decision_now)
+        if private_reason
           excluded_delivery_ids << delivery.id
-          if ScheduleReconciler.ambiguous_attempt?(delivery)
-            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: "not_eligible_for_email", settled_at: @now)
-          elsif delivery.replay_body.present?
-            delivery.update!(**ScheduleReconciler::CLEAR_RETRY)
-          end
+          state = ScheduleReconciler.ambiguous_attempt?(delivery) ? "uncertain" : "skipped"
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state:, reason_code: private_reason, settled_at: @now)
           next
         end
 
@@ -438,7 +465,7 @@ module CohortEmails
         elsif ScheduleReconciler.attempted?(delivery)
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "failed", reason_code: REVIEW, settled_at: @now)
           @issues << [ delivery, "required_mail_failed" ] if required
-        elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= @now
+        elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= decision_now
           # Unstarted and past its cutoff: Settlement#expire closes it, as on a lifecycle review.
           next
         else
@@ -447,6 +474,95 @@ module CohortEmails
         end
       end
       excluded_delivery_ids
+    end
+
+    # Read-only eligibility prefetch at L11 (no row locks, preserving lock order).
+    def prefetch_recipient_eligibility(rows, now)
+      user_ids = rows.filter_map(&:recipient_user_id).uniq
+      school_ids = @reviewed.values.map(&:school_id).uniq
+      cohort_ids = @reviewed.values.map(&:cohort_id).uniq
+      {
+        excluded: DataDeletionRequest.excluding_from_grade_exports.where(user_id: user_ids).distinct.pluck(:user_id).to_set,
+        users: User.where(id: user_ids).index_by(&:id),
+        memberships: SchoolMembership.where(school_id: school_ids, user_id: user_ids).index_by { |m| [ m.school_id, m.user_id ] },
+        active_enrollments: Enrollment.active(at: now).where(school_id: school_ids, cohort_id: cohort_ids, user_id: user_ids)
+          .pluck(:school_id, :cohort_id, :curriculum_id, :user_id).to_set,
+        assigned_instructors: CohortInstructorAssignment.where(school_id: school_ids, cohort_id: cohort_ids, user_id: user_ids)
+          .pluck(:cohort_id, :user_id).to_set,
+        templates: {},
+        school_zones: {}
+      }
+    end
+
+    def ineligible_reason(delivery, eligibility, now)
+      user_id = delivery.recipient_user_id
+      return "not_eligible_for_email" if user_id.nil? || eligibility[:excluded].include?(user_id) ||
+        delivery.reason_code == "not_eligible_for_email"
+
+      user = eligibility[:users][user_id]
+      return "not_eligible_for_email" unless user && !user.archived? && SchoolSetting.valid_cohort_email_address?(user.email)
+
+      occurrence = @reviewed.fetch(delivery.occurrence_id)
+      cohort = @cohorts.fetch(occurrence.cohort_id)
+      membership = eligibility[:memberships][[ occurrence.school_id, user_id ]]
+      return "not_eligible_for_email" unless membership
+
+      snapshot = occurrence.message_snapshot
+      rules = snapshot.is_a?(Hash) && snapshot["rules"].is_a?(Hash) ? snapshot["rules"] : {}
+      audience = rules["audience"].is_a?(Hash) ? rules["audience"] : TemplateRules::DEFAULTS["audience"]
+
+      eligible = if membership.student?
+        eligible_student_recipient?(user, membership, cohort, occurrence, rules, audience, eligibility, now)
+      else
+        eligible_staff_recipient?(user, membership, cohort, audience, eligibility)
+      end
+      return "not_eligible_for_email" unless eligible
+      return "optional_opt_out" if opted_out_optional?(delivery, rules, user, membership)
+
+      nil
+    end
+
+    def eligible_student_recipient?(user, membership, cohort, occurrence, rules, audience, eligibility, now)
+      return false unless audience["students"]
+      return false unless eligibility[:active_enrollments].include?([ cohort.school_id, cohort.id, cohort.curriculum_id, user.id ])
+
+      eligible_membership = membership.active? || (
+        membership.pending? &&
+        membership.invitation_sent_at.present? &&
+        membership.invitation_sent_at >= membership.updated_at &&
+        membership.invitation_sent_at > now - User::INVITE_LINK_LIFETIME
+      )
+      return false unless eligible_membership
+      return true unless membership.pending? || user.invite_pending?
+      return false unless membership.pending?
+
+      snapshot = occurrence.message_snapshot
+      template = if AdHocIntent.occurrence?(occurrence)
+        AdHocIntent.template_for(snapshot)
+      elsif occurrence.template_version_id
+        eligibility[:templates][occurrence.template_version_id] ||= occurrence.template_version
+      end
+      school_zone = snapshot["school_time_zone"] ||
+        (eligibility[:school_zones][cohort.school_id] ||= School.where(id: cohort.school_id).pick(:time_zone) || "UTC")
+      EnrollmentPolicy.pending_allowed?(cohort, rules.merge("audience" => audience), target: occurrence.anchor_date, template:) &&
+        cohort.start_date && now.in_time_zone(school_zone).to_date < cohort.start_date
+    end
+
+    def eligible_staff_recipient?(user, membership, cohort, audience, eligibility)
+      return false unless audience["staff"] && membership.active? && !user.invite_pending?
+      return true if membership.admin?
+
+      membership.instructor? && eligibility[:assigned_instructors].include?([ cohort.id, user.id ])
+    end
+
+    def opted_out_optional?(delivery, rules, user, membership)
+      variants = Array(rules["variants"])
+      category = if delivery.variant_key.present?
+        (variants.find { |item| item["key"] == delivery.variant_key } || rules)["category"]
+      elsif variants.empty? || variants.all? { |item| item["category"] == "optional" }
+        rules["category"]
+      end
+      category == "optional" && !membership.effective_optional_cohort_email_enabled?(user)
     end
 
     def required?(delivery)

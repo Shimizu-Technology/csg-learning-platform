@@ -514,7 +514,9 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
   end
 
   test "a demoted approver's own unsent mail is held with everyone else's" do
-    fixture = school("North")
+    staff_rules = RULES.merge("audience" => { "students" => true, "staff" => true, "include_pending_students" => false })
+    fixture = school("North", rules: staff_rules)
+    assign_as_prior_instructor(fixture.school, fixture.cohort, fixture.admin)
     approve(fixture)
     occurrence = occurrence(fixture)
     own = delivery(occurrence, fixture.admin)
@@ -528,6 +530,190 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     end
     approve(fixture, actor: fixture.backup)
     assert_equal [ [ "planned", nil ] ] * 2, [ own, other ].map { |row| row.reload.values_at(:state, :reason_code) }
+
+    sent = []
+    dispatch(fixture, sent)
+    assert_equal [ fixture.admin.email, other.recipient_user.email ].sort, sent.pluck("to").sort
+    assert_equal [ "accepted", "accepted" ], [ own.reload.state, other.reload.state ]
+  end
+
+  test "demotion discovers stored signer references after remap without reapproval and fences only affected cohorts" do
+    first = school("North")
+    second = school("West", signer: first.signer)
+    second_cohort = Cohort.create!(school_id: first.school.id, curriculum: first.cohort.curriculum,
+      name: "North cohort 2", start_date: START, end_date: START + 7, status: :active)
+    assign_as_prior_instructor(first.school, second_cohort, first.signer)
+    template = CohortEmailTemplateVersion.find_by!(school: first.school, template_key: "welcome")
+    CohortEmailConfiguration.create!(school: first.school, cohort: second_cohort,
+      phase_bindings: { "live" => { "label" => "Live class", "start_anchor" => { "kind" => "cohort_start" },
+        "end_anchor" => { "kind" => "cohort_end" } } },
+      send_window_override: { "weekdays" => WINDOW.fetch("weekdays"), "start_minute" => 540, "end_minute" => 720 },
+      sequence_overrides: { "mode" => "custom", "omitted_keys" => [], "entries" => [
+        { "key" => "welcome", "template_key" => "welcome", "template_version_id" => template.id, "variant_overrides" => {} }
+      ] })
+    CohortEmailRoleAssignment.create!(school: first.school, cohort: second_cohort, role_key: "program_lead", staff_user: first.signer)
+    keep_fixture = Fixture.new(school: first.school, cohort: second_cohort, admin: first.admin, backup: first.backup, signer: first.signer)
+
+    approve(first, actor: first.backup)
+    approve(keep_fixture, actor: first.backup)
+    approve(second, actor: second.backup)
+
+    affected_occ = occurrence(first)
+    affected_row = delivery(affected_occ, learner(first, "affected"))
+    kept_occ = occurrence(keep_fixture)
+    kept_row = delivery(kept_occ, learner(keep_fixture, "kept"))
+    other_school_occ = occurrence(second)
+    other_school_row = delivery(other_school_occ, learner(second, "west"))
+
+    # Remap Cohort 1 from signer to backup WITHOUT reapproving.
+    remap(first, first.backup)
+    assert_equal first.backup.id, CohortEmailRoleAssignment.find_by!(cohort: first.cohort, role_key: "program_lead").staff_user_id
+
+    # Demoting signer to instructor loses authority in Cohort 1 (unassigned) but keeps it in Cohort 2 (assigned) and School West.
+    as(first.admin, first) { |headers| patch "/api/v1/users/#{first.signer.id}", headers:, params: { role: "instructor" }, as: :json }
+    assert_response :ok
+
+    assert_equal first.backup.id, CohortEmailRoleAssignment.find_by!(cohort: first.cohort, role_key: "program_lead").staff_user_id,
+      "Existing valid remapped assignment is preserved"
+    assert_equal "review_required", affected_occ.reload.state
+    assert_includes affected_occ.message_snapshot.to_json, first.signer.full_name, "Demotion preserves stored copy"
+    assert_equal [ "review_required", "signer_needs_reassignment" ], affected_row.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(cohort: first.cohort, dedupe_key: "signer_needs_reassignment:cohort")
+    assert CohortEmailAttentionItem.open.exists?(cohort: first.cohort, dedupe_key: "signer_needs_reassignment:delivery:#{affected_row.id}")
+
+    # Cohort 2 (still assigned instructor) and School West are untouched.
+    assert_equal "active", kept_occ.reload.state
+    assert_equal [ "planned", nil ], kept_row.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(cohort: second_cohort)
+    assert_equal "active", other_school_occ.reload.state
+    assert_equal [ "planned", nil ], other_school_row.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(cohort: second.cohort)
+
+    # Reapproving Cohort 1 uses the preserved remapped assignment and sends once.
+    approve(first, actor: first.backup)
+    sent = []
+    dispatch(first, sent)
+    affected_mails = sent.select { |mail| mail.fetch("to") == affected_row.recipient_user.email }
+    assert_equal 1, affected_mails.size
+    assert_includes affected_mails.sole.fetch("html"), first.backup.full_name
+    assert_equal "accepted", affected_row.reload.state
+  end
+
+  test "cohort assignment loss discovers stored signer references after remap without reapproval and ignores historical cohorts" do
+    fixture = school("North", signer_role: :instructor)
+    other_cohort = Cohort.create!(school_id: fixture.school.id, curriculum: fixture.cohort.curriculum,
+      name: "North cohort 2", start_date: START, end_date: START + 7, status: :active)
+    CohortInstructorAssignment.create!(cohort: other_cohort, user: fixture.signer)
+    template = CohortEmailTemplateVersion.find_by!(school: fixture.school, template_key: "welcome")
+    CohortEmailConfiguration.create!(school: fixture.school, cohort: other_cohort,
+      phase_bindings: { "live" => { "label" => "Live class", "start_anchor" => { "kind" => "cohort_start" },
+        "end_anchor" => { "kind" => "cohort_end" } } },
+      send_window_override: { "weekdays" => WINDOW.fetch("weekdays"), "start_minute" => 540, "end_minute" => 720 },
+      sequence_overrides: { "mode" => "custom", "omitted_keys" => [], "entries" => [
+        { "key" => "welcome", "template_key" => "welcome", "template_version_id" => template.id, "variant_overrides" => {} }
+      ] })
+    CohortEmailRoleAssignment.create!(school: fixture.school, cohort: other_cohort, role_key: "program_lead", staff_user: fixture.signer)
+    other_fixture = Fixture.new(school: fixture.school, cohort: other_cohort, admin: fixture.admin, backup: fixture.backup, signer: fixture.signer)
+
+    approve(fixture)
+    approve(other_fixture)
+    affected_occ = occurrence(fixture)
+    affected_row = delivery(affected_occ, learner(fixture, "affected"))
+    other_occ = occurrence(other_fixture)
+    other_row = delivery(other_occ, learner(other_fixture, "other"))
+
+    # Remap Cohort 1 to backup WITHOUT reapproving, then remove signer's cohort assignment.
+    remap(fixture, fixture.backup)
+    as(fixture.admin, fixture) { |headers| delete "/api/v1/cohorts/#{fixture.cohort.id}/instructor_assignments/#{fixture.signer.id}", headers: }
+    assert_response :no_content
+
+    assert_equal fixture.backup.id, CohortEmailRoleAssignment.find_by!(cohort: fixture.cohort, role_key: "program_lead").staff_user_id
+    assert_equal "review_required", affected_occ.reload.state
+    assert_equal [ "review_required", "signer_needs_reassignment" ], affected_row.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:cohort")
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:delivery:#{affected_row.id}")
+
+    # Cohort 2 is untouched.
+    assert_equal "active", other_occ.reload.state
+    assert_equal [ "planned", nil ], other_row.reload.values_at(:state, :reason_code)
+    assert_equal fixture.signer.id, CohortEmailRoleAssignment.find_by!(cohort: other_cohort, role_key: "program_lead").staff_user_id
+
+    # Now remap Cohort 2, reapprove it (so signer only appears in a superseded revision) and complete its occurrence.
+    remap(other_fixture, fixture.backup)
+    approve(other_fixture)
+    other_occ.update!(state: "completed")
+    other_row.update!(state: "accepted", settled_at: NOW)
+    statements = capture_sql do
+      as(fixture.admin, fixture) { |headers| delete "/api/v1/cohorts/#{other_cohort.id}/instructor_assignments/#{fixture.signer.id}", headers: }
+    end
+    assert_response :no_content
+    assert_empty statements.grep(EMAIL_WRITE), "Historical superseded/completed references trigger no cohort email writes"
+    assert_empty statements.grep(/FROM "cohorts".* FOR /), "Historical superseded/completed references do not lock the cohort"
+  end
+
+  test "ineligible recipients do not get delivery-level reassignment alerts while eligible learners, suppressed, and in-flight rows are preserved" do
+    staff_rules = RULES.merge("audience" => { "students" => true, "staff" => true, "include_pending_students" => false })
+    fixture = school("North", rules: staff_rules)
+    approve(fixture)
+    occ = occurrence(fixture)
+
+    eligible = delivery(occ, learner(fixture, "eligible"))
+    dropped_user = learner(fixture, "dropped")
+    dropped = delivery(occ, dropped_user)
+    dropped_old_alert = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture.cohort,
+      dedupe_key: "required_mail_held:delivery:#{dropped.id}", reason_code: "required_mail_held",
+      schedule_revision_id: occ.schedule_revision_id, occurrence_id: occ.id, recipient_delivery_id: dropped.id)
+    unenrolled_user = learner(fixture, "unenrolled")
+    unenrolled = delivery(occ, unenrolled_user)
+    excluded_user = learner(fixture, "excluded")
+    excluded = delivery(occ, excluded_user)
+    dropped_ambiguous_user = learner(fixture, "dropped-ambiguous")
+    dropped_ambiguous = delivery(occ, dropped_ambiguous_user, **attempted("retryable_uncertain"), ever_ambiguous: true)
+    dropped_in_flight_user = learner(fixture, "dropped-in-flight")
+    dropped_in_flight = in_flight(delivery(occ, dropped_in_flight_user), fixture)
+    suppressed = delivery(occ, learner(fixture, "suppressed"), state: "failed", reason_code: "suppressed", settled_at: NOW)
+    suppressed_alert = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture.cohort,
+      dedupe_key: "required_mail_suppressed:delivery:#{suppressed.id}", reason_code: "required_mail_suppressed",
+      schedule_revision_id: occ.schedule_revision_id, occurrence_id: occ.id, recipient_delivery_id: suppressed.id)
+    revoked_signer_own = delivery(occ, fixture.signer)
+
+    # Make recipients ineligible before signer loss.
+    Enrollment.find_by!(cohort: fixture.cohort, user: dropped_user).update!(status: :dropped)
+    Enrollment.find_by!(cohort: fixture.cohort, user: unenrolled_user).destroy!
+    DataDeletionRequest.create!(user: excluded_user, status: :pending)
+    Enrollment.find_by!(cohort: fixture.cohort, user: dropped_ambiguous_user).update!(status: :dropped)
+    Enrollment.find_by!(cohort: fixture.cohort, user: dropped_in_flight_user).update!(status: :dropped)
+
+    as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+    assert_response :ok
+
+    # Eligible learner and cohort-level review still open reassignment items.
+    assert_equal [ "review_required", "signer_needs_reassignment" ], eligible.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:cohort")
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:delivery:#{eligible.id}")
+
+    # Dropped, unenrolled, excluded learners and the revoked signer's own row are privately skipped without delivery-level alerts.
+    [ dropped, unenrolled, excluded, revoked_signer_own ].each do |row|
+      assert_equal [ "skipped", "not_eligible_for_email", nil ], row.reload.values_at(:state, :reason_code, :replay_body)
+      assert_not_nil row.settled_at
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
+    end
+    assert_equal "no_longer_applicable", dropped_old_alert.reload.resolution_code
+    assert_not_nil dropped_old_alert.resolved_at
+
+    # Ambiguous retry for a dropped learner stays uncertain with private reason and no alert.
+    assert_equal [ "uncertain", "not_eligible_for_email", nil ], dropped_ambiguous.reload.values_at(:state, :reason_code, :replay_body)
+    assert_not_nil dropped_ambiguous.settled_at
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: dropped_ambiguous.id)
+
+    # Already-authorized in-flight delivery still settles.
+    assert_equal [ "authorized", "reapproval_required" ], dropped_in_flight.attempt.reload.values_at(:state, :reason_code)
+    assert CohortEmails::Settlement.new(clock: -> { NOW }).call(dropped_in_flight.attempt, dropped_in_flight.response)
+    assert_equal "accepted", dropped_in_flight.attempt.reload.state
+
+    # Already-suppressed terminal delivery and its alert remain intact.
+    assert_equal [ "failed", "suppressed" ], suppressed.reload.values_at(:state, :reason_code)
+    assert_nil suppressed_alert.reload.resolved_at
   end
 
   test "an admin whose deletion completed cannot pause, resume, resolve or author a template while their membership stays active" do
@@ -627,7 +813,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
 
   private
 
-  def school(name, signer: nil, signer_role: :admin)
+  def school(name, signer: nil, signer_role: :admin, rules: RULES)
     school = School.create!(name: "#{name} School", slug: "#{@prefix}-#{@schools.size}", time_zone: "UTC")
     @schools << school
     ENV["ACTIVE_SCHOOL_SLUGS"] = @schools.map(&:slug).join(",")
@@ -640,7 +826,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     school.school_memberships.create!(user: signer, role: signer_role, state: :active)
     CohortInstructorAssignment.create!(cohort:, user: signer) if signer_role == :instructor
     template = CohortEmailTemplateVersion.create!(school:, template_key: "welcome", version: 1, name: "Welcome",
-      subject: "Welcome {first_name}", body: "See you in class.", rules: RULES)
+      subject: "Welcome {first_name}", body: "See you in class.", rules:)
     CohortEmailConfiguration.create!(school:, cohort:,
       phase_bindings: { "live" => { "label" => "Live class", "start_anchor" => { "kind" => "cohort_start" },
         "end_anchor" => { "kind" => "cohort_end" } } },
@@ -665,6 +851,13 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     person("#{fixture.school.name.split.first}-#{name}", fixture.school, :student).tap do |user|
       Enrollment.create!(school_id: fixture.school.id, cohort: fixture.cohort, user:, status: :active)
     end
+  end
+
+  def assign_as_prior_instructor(school, cohort, user)
+    membership = SchoolMembership.find_by!(school:, user:)
+    membership.update!(role: :instructor)
+    CohortInstructorAssignment.create!(cohort:, user:)
+    membership.update!(role: :admin)
   end
 
   def admin_context(fixture, user = fixture.admin)
