@@ -27,7 +27,7 @@ module CohortEmails
       return if cutoff && [ @now, joined_at ].compact.max >= cutoff
 
       recipient_local = learner && @entry.dig("rules", "recipient_local_send_window")
-      profile_zone = @window.profile_zone(user.time_zone) if recipient_local
+      profile_zone = @window.profile_zone(user&.time_zone) if recipient_local
       zone = profile_zone || @window.school_zone
       if target
         nominal = @window.plan(target:, cutoff: @cutoff, zone:)
@@ -63,7 +63,7 @@ module CohortEmails
       return if cutoff && [ @now, joined_at ].compact.max >= cutoff
 
       recipient_local = learner && @entry.dig("rules", "recipient_local_send_window")
-      profile_zone = @window.profile_zone(user.time_zone) if recipient_local
+      profile_zone = @window.profile_zone(user&.time_zone) if recipient_local
       zone = profile_zone || @window.school_zone
       offset_days = @entry.dig("rules", "trigger", "offset_days") || 0
       result = @window.plan(target: nil, cutoff: @cutoff, zone:, event_at: joined_at, offset_days:)

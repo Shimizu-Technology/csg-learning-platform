@@ -150,20 +150,21 @@ module CohortEmails
 
     # Individually addressed deliveries for learners and staff in the audience,
     # each sending at the first hourly tick in the window after now. Pending
-    # learners are left out. Under learner-local windows, required mail for
-    # recipients with no eligible tick before cutoff is preserved (held for
-    # reassignment when held, otherwise expired with an immediate cutoff alert)
-    # so it stays visible and actionable without ever dispatching outside the
-    # allowed window. Returns the number inserted.
-    def fan_out!(occurrence, cohort:, users:, memberships:, now:, timing: nil, key_ring: RecipientKey.from_env, held: false)
+    # learners are left out. When preserve_untimeable is set (scheduled Update
+    # publication), required mail for recipients with no eligible tick before
+    # cutoff stays recoverable in review_required (held for reassignment when
+    # held, otherwise no_eligible_tick with a reapproval item) until an eligible
+    # tick returns or actual cutoff is reached. Returns the number inserted.
+    def fan_out!(occurrence, cohort:, users:, memberships:, now:, timing: nil, key_ring: RecipientKey.from_env, held: false, preserve_untimeable: false)
       snapshot = occurrence.message_snapshot
       rules = snapshot.fetch("rules")
       policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
       recipient_local = timing.nil? && rules["recipient_local_send_window"] == true
       shared_timing = timing || (send_timing(policy, now:) unless recipient_local)
-      return 0 if !recipient_local && shared_timing.nil?
-
       required = rules["category"] == "required_logistics"
+      keep_untimeable = preserve_untimeable && required
+      return 0 if !recipient_local && shared_timing.nil? && !keep_untimeable
+
       learners, staff = recipients(cohort, users:, memberships:, now:, students: rules.dig("audience", "students"),
         staff: rules.dig("audience", "staff"), category: rules["category"])
       by_id = users.index_by(&:id)
@@ -174,12 +175,8 @@ module CohortEmails
           recipient_key: key_ring.current_for(school_id: occurrence.school_id, user_id: id) }
         if row_timing
           row_timing.merge(base).merge(state: "planned", reason_code: nil, settled_at: nil)
-        elsif recipient_local && required && (untimeable = policy.untimeable_timing(user:, learner:, joined_at: now))
-          if held
-            untimeable.merge(base).merge(state: "review_required", reason_code: REVIEW, settled_at: nil)
-          else
-            untimeable.merge(base).merge(state: "expired", reason_code: "no_eligible_tick", settled_at: now)
-          end
+        elsif keep_untimeable && (untimeable = policy.untimeable_timing(user:, learner:, joined_at: now))
+          untimeable.merge(base).merge(state: "review_required", reason_code: (held ? REVIEW : "no_eligible_tick"), settled_at: nil)
         end
       end
       return 0 if rows.empty?
@@ -187,10 +184,10 @@ module CohortEmails
       inserted = CohortEmailRecipientDelivery.insert_all(rows, returning: %w[id state])
       unless held
         inserted.rows.each do |delivery_id, state|
-          next unless state == "expired"
+          next unless state == "review_required"
 
-          CohortEmailAttentionItem.create_or_find_open!(cohort:, dedupe_key: "required_mail_at_cutoff:delivery:#{delivery_id}",
-            reason_code: "required_mail_at_cutoff", occurrence_id: occurrence.id, recipient_delivery_id: delivery_id, cohort_locked: true)
+          CohortEmailAttentionItem.create_or_find_open!(cohort:, dedupe_key: "reapproval_required:delivery:#{delivery_id}",
+            reason_code: "reapproval_required", occurrence_id: occurrence.id, recipient_delivery_id: delivery_id, cohort_locked: true)
         end
       end
       rows.size

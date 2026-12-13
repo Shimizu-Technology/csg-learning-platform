@@ -3,6 +3,7 @@ module CohortEmails
     BACKOFF = [ 5.minutes, 15.minutes, 1.hour, 4.hours ].freeze
     REJECTIONS = [ 400, 401, 403, 422 ].freeze
     CUTOFF_STATES = %w[planned held review_required retryable_uncertain].freeze
+    STALE_TERMINAL_ATTENTION = %w[reapproval_required signer_needs_reassignment required_mail_held].freeze
 
     def initialize(clock: -> { Time.current }, live_clock: clock)
       @clock, @live_clock = clock, live_clock
@@ -323,6 +324,8 @@ module CohortEmails
       state = "uncertain" if delivery.ever_ambiguous?
       delivery.update!(closed_attributes(now).merge(state:, reason_code: reason))
       return resolve_attention(delivery, now, "no_longer_applicable") if excluded
+
+      resolve_attention(delivery, now, "no_longer_applicable", reasons: STALE_TERMINAL_ATTENTION)
       return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return if delivery.attempt_required_logistics == false || (delivery.first_attempted_at.nil? && !required_by_snapshot?(delivery))
 
@@ -347,9 +350,10 @@ module CohortEmails
         queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
     end
 
-    def resolve_attention(delivery, now, resolution)
+    def resolve_attention(delivery, now, resolution, reasons: nil)
       items = CohortEmailAttentionItem.open.where(school_id: delivery.school_id, cohort_id: delivery.occurrence.cohort_id,
         recipient_delivery_id: delivery.id)
+      items = items.where(reason_code: reasons) if reasons
       items.order(:id).lock("FOR NO KEY UPDATE").each do |item|
         item.update!(resolved_at: now, resolution_code: resolution)
       end

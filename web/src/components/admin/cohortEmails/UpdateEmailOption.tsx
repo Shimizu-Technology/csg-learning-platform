@@ -89,7 +89,7 @@ function timingLabel(sendTime: SendTime | undefined, scheduling: boolean, window
  * needs a fresh confirmation. A scheduled update queues its email when the
  * hourly run posts it, by default in each learner's own time zone.
  */
-export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, scheduledFor = null, status, disabled, reload = 0, submittedEmail = false, onChange }: {
+export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, scheduledFor = null, persistedScheduledFor, status, disabled, reload = 0, submittedEmail = false, onChange }: {
   /** The update's cohort, or null for everyone or staff. */
   cohortId: number | null
   /** The title and body exactly as the save sends them. */
@@ -99,6 +99,8 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   scheduling: boolean
   /** ISO 8601 scheduled publication time while scheduling, or null. */
   scheduledFor?: string | null
+  /** Actual persisted scheduled publication time as loaded from the server, when editing a scheduled draft. */
+  persistedScheduledFor?: string | null
   /** The saved update's email state, when it has one. */
   status?: Status
   disabled: boolean
@@ -129,9 +131,10 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   const [working, setWorking] = useState(false)
   const previewRequest = useRef<AbortController | null>(null)
   const activeSchedule = scheduling ? scheduledFor : null
-  // What the stored confirmation covers: the update, send time, schedule instant, type and signer as loaded.
+  const savedSchedule = persistedScheduledFor !== undefined ? persistedScheduledFor : activeSchedule
+  // What the stored confirmation covers: the update, send time, persisted schedule instant, type and signer as loaded.
   const [initialKey] = useState(() => settingsKeyOf(
-    keyOf(cohortId, title, body, stored?.send_time ?? (scheduling ? 'learner_local' : 'school'), activeSchedule),
+    keyOf(cohortId, title, body, stored?.send_time ?? (scheduling ? 'learner_local' : 'school'), savedSchedule),
     status?.category ?? 'required_logistics', status?.signer_role_key ?? '',
   ))
   // A save refused since this loaded: the stored confirmation can't be used as it is.
@@ -139,6 +142,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   const refused = reload !== initialReload
   const key = settingsKeyOf(keyOf(cohortId, title, body, sendTime, activeSchedule), category, signer)
   const changed = key !== initialKey
+  const scheduleChangedFromSaved = scheduling && persistedScheduledFor != null && scheduleInstant(persistedScheduledFor) !== scheduleInstant(activeSchedule)
   // A confirmation or preview counts only for the exact words, type and signer it covered.
   const fresh = confirmed && confirmed.key === key ? confirmed : null
   const preview = shown && shown.key === key ? shown.preview : null
@@ -188,6 +192,9 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
     if (!changed && status?.state === 'confirmed') return NO_EMAIL_CHOICE
     if (posted && status?.state === 'needs_confirmation') return { request: undefined, problem: 'This update’s email is held. Preview and confirm it again, or turn off “Also email” to stop it.' }
     if (posted && status?.state === 'queued') return { request: undefined, problem: 'You changed the update or its email after the email was confirmed. Preview and confirm the email again, or turn email off.' }
+    if (!posted && status?.state === 'confirmed' && scheduleChangedFromSaved) {
+      return { request: undefined, problem: 'The schedule time differs from the saved time. Preview and confirm the email for the new time, or turn off “Also email”.' }
+    }
     return { request: undefined, problem: 'Preview and confirm the email, or turn off “Also email”.' }
   })()
   const choiceKey = JSON.stringify(choice)
@@ -273,6 +280,11 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
       )}
       {checked && posted && stored && !fresh && (
         <p className="text-sm text-ink-secondary">Uncheck to stop email that hasn’t gone out. Confirm again to send new words or a new signer.</p>
+      )}
+      {checked && !posted && status?.state === 'confirmed' && !fresh && scheduleChangedFromSaved && (
+        <p role="status" className="text-sm text-ink-secondary">
+          Saving will reschedule this update to the hourly time above. Preview and confirm the email for the new time, or turn off “Also email”.
+        </p>
       )}
       {checked && options && !options.archived && (
         <fieldset disabled={disabled || working} className="min-w-0 space-y-3">

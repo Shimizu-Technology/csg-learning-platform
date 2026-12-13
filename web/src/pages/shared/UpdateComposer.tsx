@@ -421,6 +421,7 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
         posted={posted}
         scheduling={scheduling}
         scheduledFor={scheduledIso}
+        persistedScheduledFor={wasScheduled ? editing?.scheduled_for ?? null : null}
         status={emailStatus}
         disabled={locked}
         reload={emailReload}

@@ -319,7 +319,7 @@ module CohortEmails
     # save does to email. Raises Unavailable or Conflict to refuse the save.
     # admin: whether the person saving is a current school admin.
     def prepare!(announcement, posting:, admin:, scheduling: false)
-      @announcement, @posting, @plan = announcement, posting, nil
+      @announcement, @posting, @plan, @scheduled_publication = announcement, posting, nil, false
       return unless @enabled
       if @request && !admin
         raise SchoolContext::Denied.new("Only school admins can control a cohort Update's email.", code: "forbidden")
@@ -408,7 +408,7 @@ module CohortEmails
     # predates the current activation, is cleared and the Update posts in-app
     # only. One whose confirming admin lost authority queues held for review.
     def prepare_publication!(announcement)
-      @announcement, @posting, @plan = announcement, true, nil
+      @announcement, @posting, @plan, @scheduled_publication = announcement, true, nil, true
       return unless @enabled
 
       stored = announcement.cohort_email_options.presence || {}
@@ -771,7 +771,8 @@ module CohortEmails
       return if inserted.empty? # an occasion for this Update already exists: never a second
 
       occurrence = CohortEmailOccurrence.find(inserted.rows.sole.sole)
-      recipients = AdHocIntent.fan_out!(occurrence, cohort:, users: @users, memberships: @memberships, now: @now, held:) # L11
+      recipients = AdHocIntent.fan_out!(occurrence, cohort:, users: @users, memberships: @memberships, now: @now, held:,
+        preserve_untimeable: @scheduled_publication == true) # L11
       if recipients.zero?
         raise Unavailable.new("no_recipients", "Nobody in this cohort can get email in the next week. Turn email off to post.")
       end
@@ -781,7 +782,7 @@ module CohortEmails
         queued_count = recipients
       else
         queued_count = CohortEmailRecipientDelivery.where(school_id: occurrence.school_id, occurrence_id: occurrence.id, state: "planned").count
-        occurrence.update!(state: "expired") if queued_count.zero?
+        occurrence.update!(state: "review_required") if queued_count.zero?
       end
       announcement.update_columns(cohort_email_options: announcement.cohort_email_options.merge("occurrence_id" => occurrence.id,
         "queued_at" => @now.utc.iso8601(6)))
@@ -868,11 +869,21 @@ module CohortEmails
       end
       retire_private_deliveries(private_deliveries)
       retired_public_ids = []
+      reblocked_public_ids = []
       issues = []
       untimeable.each do |delivery|
-        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil, state: "expired", reason_code: "no_eligible_tick", settled_at: @now)
-        retired_public_ids << delivery.id
-        issues << [ delivery, "required_mail_at_cutoff" ] if required_delivery?(occurrence, delivery)
+        if required_delivery?(occurrence, delivery)
+          user = zones[delivery.recipient_user_id]
+          untimeable_timing = policy.untimeable_timing(user:, learner: !user.nil?, joined_at: @now)
+          attrs = (untimeable_timing || {}).merge(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil,
+            state: "review_required", reason_code: "no_eligible_tick", settled_at: nil)
+          delivery.update!(attrs)
+          reblocked_public_ids << delivery.id
+          issues << [ delivery, HELD_REASON ]
+        else
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil, state: "expired", reason_code: "no_eligible_tick", settled_at: @now)
+          retired_public_ids << delivery.id
+        end
       end
       if copy_changed
         attempted.each do |delivery|
@@ -887,6 +898,9 @@ module CohortEmails
         end
       end
       resolve_reviews(occurrence, replanned, "reapproved", @actor, private_deliveries:) # L12
+      if reblocked_public_ids.any?
+        resolve_reviews(occurrence, reblocked_public_ids, "no_longer_applicable", nil, reasons: [ HOLD_ITEM, AdHocIntent::REVIEW ])
+      end
       if retired_public_ids.any?
         resolve_reviews(occurrence, retired_public_ids, "no_longer_applicable", nil, reasons: STOPPED_REVIEW_ITEMS)
       end

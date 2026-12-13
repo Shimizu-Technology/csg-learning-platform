@@ -879,7 +879,7 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "reconfirming a learner-local Update expires copies whose time zone has no window before cutoff" do
+  test "reconfirming a learner-local Update keeps blocked required copies recoverable in review until cutoff" do
     utc_learner = learner("Utc", time_zone: "UTC")
     kathmandu = learner("Kathmandu", time_zone: "Asia/Kathmandu")
     id = travel_to(NOW) do
@@ -907,9 +907,11 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     end
 
     km_delivery.reload
-    assert_equal "expired", km_delivery.state
-    assert_equal "no_eligible_tick", km_delivery.reason_code
+    assert_equal [ "review_required", "no_eligible_tick", nil, nil ],
+      [ km_delivery.state, km_delivery.reason_code, km_delivery.next_eligible_at, km_delivery.settled_at ]
     assert CohortEmailAttentionItem.exists?(occurrence_id: occurrence.id, recipient_delivery_id: km_delivery.id,
+      reason_code: "reapproval_required", resolved_at: nil)
+    refute CohortEmailAttentionItem.exists?(occurrence_id: occurrence.id, recipient_delivery_id: km_delivery.id,
       reason_code: "required_mail_at_cutoff", resolved_at: nil)
     utc_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occurrence.id, recipient_user_id: utc_learner.id)
     assert_equal "planned", utc_delivery.state
@@ -1064,13 +1066,13 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "initial mixed and all-untimeable learner-local required mail preserve visible actionable rows without phantom queued counts" do
+  test "initial mixed and all-untimeable learner-local required mail remain recoverable in review until actual cutoff" do
     # 09:00-09:30 allows UTC (:00) but never Asia/Kathmandu (+05:45 ticks at :45).
     CohortEmailConfiguration.find_by!(cohort: @cohort).update!(send_window_override: WINDOW.merge("start_minute" => 540, "end_minute" => 570))
     utc_learner = learner("Utc", time_zone: "UTC")
     kathmandu = learner("Kathmandu", time_zone: "Asia/Kathmandu")
 
-    # 1. Mixed required: preview counts both, UTC is planned, Kathmandu is expired with immediate cutoff alert.
+    # 1. Mixed required: preview counts both, UTC is planned, Kathmandu is review_required/no_eligible_tick with reapproval_required.
     mixed_id = travel_to(NOW) do
       preview = email_preview(@admin, title: "Mixed untimeable", scheduled_for: AT)
       assert_equal 2, preview.dig("audience", "students")
@@ -1082,16 +1084,34 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     utc_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: mixed_occ.id, recipient_user_id: utc_learner.id)
     km_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: mixed_occ.id, recipient_user_id: kathmandu.id)
     assert_equal "planned", utc_delivery.state
-    assert_equal [ "expired", "no_eligible_tick", nil ], [ km_delivery.state, km_delivery.reason_code, km_delivery.next_eligible_at ]
+    assert_equal [ "review_required", "no_eligible_tick", nil, nil ],
+      [ km_delivery.state, km_delivery.reason_code, km_delivery.next_eligible_at, km_delivery.settled_at ]
     assert_not_nil km_delivery.resolved_cutoff_at
     counts = CohortEmails::AdHocIntent.counts([ mixed_occ.id ], school_id: @school.id).fetch(mixed_occ.id)
-    assert_equal({ "queued" => 1, "sent" => 0, "needs_review" => 0, "not_sent" => 1 }, counts)
-    km_alert = CohortEmailAttentionItem.open.where(occurrence_id: mixed_occ.id, recipient_delivery_id: km_delivery.id, reason_code: "required_mail_at_cutoff").sole
-    alert_payload = CohortEmails::AttentionResolution.payload(km_alert, actionable: true)
-    assert_equal [ true, true, "expired" ], [ alert_payload[:can_resolve_separately], alert_payload[:can_record_replacement], alert_payload[:prior_state] ]
-    # Early cutoff alert notifies admins immediately without waiting for cutoff.
+    assert_equal({ "queued" => 1, "sent" => 0, "needs_review" => 1, "not_sent" => 0 }, counts)
+    km_alert = CohortEmailAttentionItem.open.where(occurrence_id: mixed_occ.id, recipient_delivery_id: km_delivery.id, reason_code: "reapproval_required").sole
+    travel_to(AT + 1.minute) do
+      alert_payload = CohortEmails::AttentionResolution.payload(km_alert, actionable: true)
+      assert_equal [ true, mixed_id, true, false, "review_required" ],
+        [ alert_payload[:can_reconfirm_update], alert_payload[:announcement_id], alert_payload[:can_resolve_separately],
+          alert_payload[:can_record_replacement], alert_payload[:prior_state] ]
+    end
+    # Initial reapproval attention notifies admins immediately.
     assert_equal 1, CohortEmails::AttentionManager.new(@school, clock: -> { AT + 1.minute }).call
-    assert_not_nil km_alert.reload.at_cutoff_notified_at
+    assert_not_nil km_alert.reload.initial_notified_at
+    # Partial reconfirm while Kathmandu is still blocked replans UTC and keeps Kathmandu recoverable (no premature expiry).
+    travel_to(AT + 2.minutes) do
+      repreview = email_preview(@admin, title: "Mixed untimeable", send_time: "learner_local", scheduled_for: nil)
+      patch_update(@admin, mixed_id, cohort_email: confirmation(repreview))
+      assert_response :ok
+    end
+    assert_equal "planned", utc_delivery.reload.state
+    assert_equal [ "review_required", "no_eligible_tick", nil, nil ],
+      [ km_delivery.reload.state, km_delivery.reason_code, km_delivery.next_eligible_at, km_delivery.settled_at ]
+    assert_equal 1, CohortEmailAttentionItem.open.where(occurrence_id: mixed_occ.id, recipient_delivery_id: km_delivery.id,
+      reason_code: "reapproval_required").count
+    assert_empty CohortEmailAttentionItem.open.where(occurrence_id: mixed_occ.id, recipient_delivery_id: km_delivery.id,
+      reason_code: "required_mail_at_cutoff")
     # Repeat tick produces no duplicate alerts or audit events.
     tick(AT + 5.minutes)
     assert_equal 1, CohortEmailAttentionItem.where(occurrence_id: mixed_occ.id, recipient_delivery_id: km_delivery.id).count
@@ -1100,8 +1120,27 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     sent = []
     dispatch(Time.utc(2027, 3, 16, 9), sent)
     assert_equal [ utc_learner.email ], sent.pluck("to")
+    # After UTC is sent, reconfirming while Kathmandu is still blocked fails and keeps Kathmandu recoverable.
+    travel_to(Time.utc(2027, 3, 16, 9, 5)) do
+      repreview = email_preview(@admin, title: "Mixed untimeable", send_time: "learner_local", scheduled_for: nil)
+      patch_update(@admin, mixed_id, cohort_email: confirmation(repreview))
+      assert_response :unprocessable_entity
+      assert_equal "update_email_closed", payload["code"]
+    end
+    assert_equal "review_required", km_delivery.reload.state
+    # Widening the window before cutoff lets a current admin replan the SAME Kathmandu delivery.
+    CohortEmailConfiguration.find_by!(cohort: @cohort).update!(send_window_override: WINDOW)
+    travel_to(Time.utc(2027, 3, 16, 9, 10)) do
+      repreview = email_preview(@admin, title: "Mixed untimeable", send_time: "learner_local", scheduled_for: nil)
+      patch_update(@admin, mixed_id, cohort_email: confirmation(repreview))
+      assert_response :ok
+    end
+    assert_equal "planned", km_delivery.reload.state
+    assert_not_nil km_delivery.next_eligible_at
+    assert_equal "reapproved", km_alert.reload.resolution_code
 
-    # 2. All-untimeable required vs optional (remove UTC learner so only Kathmandu remains).
+    # 2. All-untimeable required vs optional (narrow window again; remove UTC learner so only Kathmandu remains).
+    CohortEmailConfiguration.find_by!(cohort: @cohort).update!(send_window_override: WINDOW.merge("start_minute" => 540, "end_minute" => 570))
     Enrollment.where(cohort: @cohort, user: utc_learner).delete_all
     only_km_id, opt_km_id = travel_to(NOW) do
       req_conf = confirmation(email_preview(@admin, title: "Only Kathmandu required", category: "required_logistics", scheduled_for: AT))
@@ -1114,16 +1153,113 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     tick(AT)
     only_occ = update_occurrence(Announcement.find(only_km_id))
     assert_not_nil only_occ
-    assert_equal "expired", only_occ.state
+    assert_equal "review_required", only_occ.state
     only_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: only_occ.id, recipient_user_id: kathmandu.id)
-    assert_equal [ "expired", "no_eligible_tick", nil ], [ only_delivery.state, only_delivery.reason_code, only_delivery.next_eligible_at ]
-    assert_equal({ "queued" => 0, "sent" => 0, "needs_review" => 0, "not_sent" => 1 },
+    assert_equal [ "review_required", "no_eligible_tick", nil, nil ],
+      [ only_delivery.state, only_delivery.reason_code, only_delivery.next_eligible_at, only_delivery.settled_at ]
+    assert_equal({ "queued" => 0, "sent" => 0, "needs_review" => 1, "not_sent" => 0 },
       CohortEmails::AdHocIntent.counts([ only_occ.id ], school_id: @school.id).fetch(only_occ.id))
-    assert_equal 1, CohortEmailAttentionItem.open.where(occurrence_id: only_occ.id, recipient_delivery_id: only_delivery.id,
-      reason_code: "required_mail_at_cutoff").count
+    only_reapproval = CohortEmailAttentionItem.open.where(occurrence_id: only_occ.id, recipient_delivery_id: only_delivery.id,
+      reason_code: "reapproval_required").sole
+    # Once actual cutoff is reached, maintenance expires the delivery, closes stale reapproval, and opens required_mail_at_cutoff.
+    at_cutoff = only_delivery.resolved_cutoff_at + 1.minute
+    assert_equal 1, CohortEmails::MaintenancePass.new(clock: -> { at_cutoff }).call(school_id: @school.id).fetch(:expired)
+    assert_equal [ "expired", "cutoff_expired" ], [ only_delivery.reload.state, only_delivery.reason_code ]
+    assert_equal "no_longer_applicable", only_reapproval.reload.resolution_code
+    assert_not_nil only_reapproval.resolved_at
+    cutoff_alert = CohortEmailAttentionItem.open.where(occurrence_id: only_occ.id, recipient_delivery_id: only_delivery.id,
+      reason_code: "required_mail_at_cutoff").sole
+    assert_equal 1, CohortEmails::AttentionManager.new(@school, clock: -> { at_cutoff }).call
+    assert_not_nil cutoff_alert.reload.at_cutoff_notified_at
     # Optional all-untimeable keeps existing abandonment behavior.
     assert_nil update_occurrence(Announcement.find(opt_km_id))
     assert_equal "no_recipients", Announcement.find(opt_km_id).cohort_email_options["cleared_reason"]
+  end
+
+  test "required mail blocked by Monday quiet window stays recoverable until quiet clears and sends once in window" do
+    # Repro: UTC learner & school, Monday 08:00 scheduled publication, window Mondays 09:00-09:30,
+    # cohort quiet every Monday 09:00-10:00, validity through next Monday.
+    monday_07 = Time.utc(2027, 3, 15, 7, 0)
+    monday_08 = Time.utc(2027, 3, 15, 8, 0)
+    CohortEmailConfiguration.find_by!(cohort: @cohort).update!(
+      send_window_override: { "weekdays" => [ "monday" ], "start_minute" => 540, "end_minute" => 570 }
+    )
+    @cohort.update!(settings: @cohort.settings.merge(
+      "quiet_window" => { "days" => [ 1 ], "start_time" => "09:00", "end_time" => "10:00", "ends_next_day" => false }
+    ))
+    utc_learner = learner("MondayUtc", time_zone: "UTC")
+
+    update_id, school_update_id = travel_to(monday_07) do
+      local_conf = confirmation(email_preview(@admin, title: "Monday quiet blocked", scheduled_for: monday_08))
+      school_conf = confirmation(email_preview(@admin, title: "Monday quiet school", send_time: "school", scheduled_for: monday_08))
+      [
+        schedule_update(@admin, title: "Monday quiet blocked", at: monday_08, cohort_email: local_conf).dig("announcement", "id"),
+        schedule_update(@admin, title: "Monday quiet school", at: monday_08, cohort_email: school_conf).dig("announcement", "id")
+      ]
+    end
+
+    # At 08:00 (outside quiet): in-app post succeeds, required mail stays recoverable in review_required.
+    tick(monday_08)
+    update = Announcement.find(update_id)
+    assert_equal "published", update.status
+    occ = update_occurrence(update)
+    assert_not_nil occ
+    assert_equal "review_required", occ.state
+    delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occ.id, recipient_user_id: utc_learner.id)
+    assert_equal [ "review_required", "no_eligible_tick", nil, nil ],
+      [ delivery.state, delivery.reason_code, delivery.next_eligible_at, delivery.settled_at ]
+    assert_equal({ "queued" => 0, "sent" => 0, "needs_review" => 1, "not_sent" => 0 },
+      CohortEmails::AdHocIntent.counts([ occ.id ], school_id: @school.id).fetch(occ.id))
+    alert = CohortEmailAttentionItem.open.where(occurrence_id: occ.id, recipient_delivery_id: delivery.id,
+      reason_code: "reapproval_required").sole
+    assert_empty CohortEmailAttentionItem.open.where(occurrence_id: occ.id, reason_code: "signer_needs_reassignment")
+    travel_to(monday_08 + 5.minutes) do
+      status = CohortEmails::UpdateEmail.statuses([ update ], context: admin_context(@admin)).fetch(update.id)
+      assert_equal "needs_confirmation", status[:state]
+      alert_payload = CohortEmails::AttentionResolution.payload(alert, actionable: true)
+      assert_equal [ true, update_id ], [ alert_payload[:can_reconfirm_update], alert_payload[:announcement_id] ]
+    end
+    # Scheduled school-time required mail blocked by quiet is also recoverable.
+    school_occ = update_occurrence(Announcement.find(school_update_id))
+    assert_equal "review_required", school_occ.state
+    school_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: school_occ.id, recipient_user_id: utc_learner.id)
+    assert_equal [ "review_required", "no_eligible_tick" ], [ school_delivery.state, school_delivery.reason_code ]
+
+    # No dispatch happens while blocked (at 08:00 or 09:00 while quiet is still active).
+    dispatch(monday_08, [], transport: refusing_transport)
+    dispatch(Time.utc(2027, 3, 15, 9, 0), [], transport: refusing_transport)
+
+    # Reconfirm while quiet is still active refuses and preserves recoverability.
+    travel_to(monday_08 + 5.minutes) do
+      repreview = email_preview(@admin, title: "Monday quiet blocked", send_time: "learner_local", scheduled_for: nil)
+      patch_update(@admin, update_id, cohort_email: confirmation(repreview))
+      assert_response :unprocessable_entity
+      assert_equal "update_email_closed", payload["code"]
+    end
+    assert_equal [ "review_required", "no_eligible_tick" ], [ delivery.reload.state, delivery.reason_code ]
+    assert_nil alert.reload.resolved_at
+
+    # Clearing quiet at 08:15 opens 09:00 while current; current admin replans the SAME delivery/occurrence.
+    @cohort.update!(settings: @cohort.settings.except("quiet_window"))
+    travel_to(Time.utc(2027, 3, 15, 8, 15)) do
+      repreview = email_preview(@admin, title: "Monday quiet blocked", send_time: "learner_local", scheduled_for: nil)
+      patch_update(@admin, update_id, cohort_email: confirmation(repreview))
+      assert_response :ok
+    end
+    assert_equal occ.id, update_occurrence(update.reload).id
+    assert_equal "active", occ.reload.state
+    assert_equal [ "planned", nil, Time.utc(2027, 3, 15, 9, 0) ],
+      [ delivery.reload.state, delivery.reason_code, delivery.next_eligible_at ]
+    assert_equal "reapproved", alert.reload.resolution_code
+
+    # Does not send outside window (08:30); sends once at 09:00 with no duplicate.
+    sent = []
+    dispatch(Time.utc(2027, 3, 15, 8, 30), sent)
+    assert_empty sent
+    dispatch(Time.utc(2027, 3, 15, 9, 0), sent)
+    assert_equal [ utc_learner.email ], sent.pluck("to")
+    dispatch(Time.utc(2027, 3, 15, 9, 0), sent)
+    assert_equal 1, sent.size
   end
 
   test "held-for-reassignment occurrence preserves untimeable required recipients and reconfirm handles narrow vs widened windows" do

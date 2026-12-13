@@ -778,3 +778,100 @@ it('reconciles a rescheduled create replay with the new time-bound email confirm
   })
   expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 92 }), 'scheduled')
 })
+
+it('blocks untouched save on an off-hour API-created confirmed draft until reconfirmed, and preserves normalized equal instants', async () => {
+  const { formFromUpdate } = await import('../../../pages/shared/UpdateComposer')
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const savedLocal = status({ state: 'confirmed', consent: true, send_time: 'learner_local' })
+  mocks.preview.mockImplementation(async (_id, draft) => ({
+    data: { ...preview, send_time: draft.send_time ?? 'learner_local', preview_digest: `digest-${draft.scheduled_for}` },
+  }))
+  mocks.update.mockImplementation(async (id, data) => ({
+    data: { announcement: { id, ...data, cohort_email: savedLocal } as unknown as Announcement },
+    error: null,
+  }))
+
+  // 1. Off-hour API-created draft (09:20+10:00 -> displayed as rounded 10:00+10:00).
+  const offHourDraft = {
+    id: 93, title: 'Off-hour update', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9,
+    pinned: false, status: 'draft', scheduled_for: '2099-03-16T09:20:00+10:00', schedule_time_zone: 'Pacific/Guam',
+    scheduled_send_push: true, updated_at: '2099-03-15T00:00:00Z', cohort_email: savedLocal,
+  } as unknown as Announcement
+  function OffHourHarness() {
+    const [form, setForm] = useState<UpdateForm>(() => formFromUpdate(offHourDraft))
+    return <UpdateComposer editing={offHourDraft} form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<OffHourHarness />))
+  const saveSchedule = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Save schedule')!
+  const hourSelect = () => Array.from(host.querySelectorAll('label')).find((label) => label.textContent?.startsWith('Time ('))!.querySelector('select')!
+
+  expect(hourSelect().value).toBe('10')
+  expect(host.textContent).toContain('Saving will reschedule this update to the hourly time above.')
+  // Untouched Save schedule does NOT silently clear email.
+  await act(async () => saveSchedule().click())
+  expect(mocks.update).not.toHaveBeenCalled()
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain('Preview and confirm the email for the new time')
+
+  // Preview + confirm for the rounded 10:00 time lets the reschedule save cleanly.
+  await act(async () => button('Preview email')!.click())
+  const roundedIso = mocks.preview.mock.calls.at(-1)![1].scheduled_for
+  expect(Date.parse(roundedIso)).toBe(Date.parse('2099-03-16T10:00:00+10:00'))
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => saveSchedule().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1]).toMatchObject({
+    scheduled_for: roundedIso,
+    cohort_email: { enabled: true, preview_digest: `digest-${roundedIso}`, send_time: 'learner_local' },
+  })
+
+  // 2. Explicit time edit (10:00 -> 11:00) requires fresh preview/confirmation.
+  mocks.update.mockClear()
+  await act(async () => {
+    hourSelect().value = '11'
+    hourSelect().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => saveSchedule().click())
+  expect(mocks.update).not.toHaveBeenCalled()
+  await act(async () => button('Preview email')!.click())
+  const editedIso = mocks.preview.mock.calls.at(-1)![1].scheduled_for
+  expect(Date.parse(editedIso)).toBe(Date.parse('2099-03-16T11:00:00+10:00'))
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => saveSchedule().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1]).toMatchObject({
+    scheduled_for: editedIso,
+    cohort_email: { enabled: true, preview_digest: `digest-${editedIso}`, send_time: 'learner_local' },
+  })
+
+  // 3. Normalized equal on-hour instant (UTC 'Z' vs '+10:00') preserves confirmation on untouched save without extra preview.
+  mocks.update.mockClear()
+  mocks.preview.mockClear()
+  const equalOffsetDraft = {
+    ...offHourDraft, id: 94, scheduled_for: '2099-03-16T00:00:00Z', // 10:00+10:00 in Pacific/Guam
+  } as unknown as Announcement
+  function EqualOffsetHarness() {
+    const [form, setForm] = useState<UpdateForm>(() => formFromUpdate(equalOffsetDraft))
+    return <UpdateComposer editing={equalOffsetDraft} form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<EqualOffsetHarness />))
+  expect(host.textContent).not.toContain('Saving will reschedule this update to the hourly time above.')
+  await act(async () => saveSchedule().click())
+  expect(mocks.preview).not.toHaveBeenCalled()
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1].cohort_email).toBeUndefined()
+
+  // 4. Off-hour draft without confirmed email keeps existing untouched Save schedule behavior.
+  mocks.update.mockClear()
+  const noEmailOffHourDraft = {
+    ...offHourDraft, id: 95, cohort_email: undefined,
+  } as unknown as Announcement
+  function NoEmailHarness() {
+    const [form, setForm] = useState<UpdateForm>(() => formFromUpdate(noEmailOffHourDraft))
+    return <UpdateComposer editing={noEmailOffHourDraft} form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<NoEmailHarness />))
+  await act(async () => saveSchedule().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1].cohort_email).toBeUndefined()
+})
