@@ -139,15 +139,19 @@ module CohortEmails
       release << true
       trigger = Timeout.timeout(30) { worker.value }
 
-      workers = trigger.with_lock("FOR NO KEY UPDATE") do
-        Array.new(2) do
-          in_thread { run_planner }.tap do |planner|
-            wait_until_blocked_or_done(planner)
-            assert planner.alive?
-          end
+      results = stub_const(Planner, :LOCK_TIMEOUT, "30s") do
+        workers = trigger.with_lock("FOR NO KEY UPDATE") do
+          Array.new(2) do
+            in_thread { run_planner }.tap do |planner|
+              wait_until_blocked_or_done(planner)
+              assert planner.alive?
+            end
+          end.tap { |planners| planners.each { |planner| assert planner.alive? } }
         end
+        workers.map { |planner| Timeout.timeout(30) { planner.value } }
       end
-      workers.each { |planner| Timeout.timeout(30) { planner.value } }
+      assert results.all? { |result| result.fetch(:backlog_remaining) }
+      assert_equal [ 0, 20 ], results.map { |result| result.fetch(:planned) }.sort
       assert_equal [ false, first_revision.revision, "entry-19" ], trigger.reload.values_at(:planned, :planned_revision, :planned_through_entry_key)
       slow_scope = deliveries.where(recipient_user_id: slow.id)
       first_ids = slow_scope.ids
