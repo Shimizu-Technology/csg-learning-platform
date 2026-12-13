@@ -380,3 +380,122 @@ it.each([false, true])('restores curriculum-specific selections when switching b
   expect(savedBackOnFirst.cohort_email?.phase_bindings).toEqual(richPhases)
   expect(savedBackOnFirst.cohort_email?.roles).toEqual({ lead_instructor: { label: 'Lead instructor', title: 'Program lead' } })
 })
+
+it('does not restore deleted phase module bindings when a phase with the same key is recreated before switching back', async () => {
+  const secondCurriculum: CurriculumResponse['curriculum'] = {
+    ...curriculum,
+    id: 2,
+    name: 'Web Dev',
+    modules: [{ ...moduleRow(20, 'Intro', 0), curriculum_id: 2 }],
+  }
+  vi.mocked(api.getCurriculum).mockImplementation(async id => ({
+    data: { curriculum: id === 2 ? secondCurriculum : curriculum },
+    error: null,
+    status: 200,
+  }))
+  const initialEmailPhases: NonNullable<Template['defaults']['cohort_email']>['phase_bindings'] = {
+    orientation: {
+      label: 'Orientation',
+      start_anchor: { kind: 'module_start', module_id: 2 },
+      end_anchor: null,
+      progress_module_ids: [2],
+    },
+    prework: {
+      label: 'Prework',
+      start_anchor: { kind: 'module_start', module_id: 2 },
+      end_anchor: { kind: 'module_end', module_id: 3 },
+      progress_module_ids: [2, 3],
+    },
+  }
+  const template: Template = {
+    id: 3, template_key: 'bootcamp', version: 1, name: 'Bootcamp template', curriculum_id: 1,
+    defaults: { ...baseDefaults, cohort_email: { ...stored, phase_bindings: initialEmailPhases } },
+  }
+  await act(async () => root.render(
+    <MemoryRouter>
+      <ClassTemplateEditor template={template} curricula={[curriculum, secondCurriculum]} email={options} onClose={vi.fn()} onSaved={vi.fn()} />
+    </MemoryRouter>,
+  ))
+
+  const curriculumSelect = container.querySelector<HTMLSelectElement>('select[required]')!
+  await choose(curriculumSelect, '2')
+
+  const email = section()!
+  email.open = true
+  const orientationFieldset = [...email.querySelectorAll('fieldset')].find(element => element.querySelector('legend')?.textContent === 'Orientation')!
+  await act(async () => button('Remove phase', orientationFieldset).click())
+
+  await type(field('New phase name', email) as HTMLInputElement, 'Orientation')
+  await act(async () => button('Add phase', email).click())
+  const recreated = [...email.querySelectorAll('fieldset')].find(element => element.querySelector('legend')?.textContent === 'Orientation')!
+  await choose(field('Start date', recreated) as HTMLSelectElement, 'module_start')
+
+  await choose(curriculumSelect, '1')
+  const saved = await save()
+  expect(saved.cohort_email?.phase_bindings).toEqual({
+    prework: initialEmailPhases.prework,
+    orientation: {
+      label: 'Orientation',
+      start_anchor: { kind: 'module_start', module_id: null },
+      end_anchor: null,
+    },
+  })
+})
+
+it.each([false, true])('uses own-key lookups for variant overrides even when a variant key is constructor (enabled: %s)', async enabled => {
+  const variantOptions: EmailOptions = {
+    ...options,
+    templates: options.templates.map(option => option.id === 12
+      ? { ...option, variants: [{ key: 'constructor', progress_filter: 'not_started', enabled }] }
+      : option),
+  }
+  await renderEditor({
+    ...baseDefaults,
+    cohort_email: {
+      ...stored,
+      sequence: [{ key: 'kickoff', template_key: 'live-kickoff', template_version_id: 12, variant_overrides: {} }],
+    },
+  }, variantOptions)
+  const email = section()!
+  email.open = true
+
+  const checkbox = email.querySelector<HTMLInputElement>('ol input[type="checkbox"]')!
+  expect(checkbox.checked).toBe(enabled)
+  await act(async () => checkbox.click())
+  const saved = await save()
+  expect(saved.cohort_email?.sequence[0].variant_overrides).toEqual({ constructor: !enabled })
+})
+
+it.each([false, true])('uses own-key lookups for sender roles named constructor (school defines role: %s)', async schoolDefines => {
+  const roleOptions: EmailOptions = {
+    ...options,
+    roles: schoolDefines
+      ? { ...options.roles, constructor: { label: 'School constructor', title: 'School title' } }
+      : options.roles,
+  }
+  await renderEditor({
+    ...baseDefaults,
+    cohort_email: {
+      ...stored,
+      roles: schoolDefines ? {} : { constructor: { label: 'Course constructor', title: 'Lead builder' } },
+    },
+  }, roleOptions)
+  const email = section()!
+  email.open = true
+
+  const roleNameLabel = [...email.querySelectorAll('label')].find(element => element.firstChild?.textContent === 'Role name')
+  if (schoolDefines) {
+    expect(roleNameLabel).toBeUndefined()
+    expect(email.textContent).toContain('School constructor')
+    const titleInput = email.querySelector<HTMLInputElement>('input[aria-label="Title on emails for School constructor"]')!
+    expect(titleInput.value).toBe('')
+    expect(titleInput.placeholder).toBe('School title')
+  } else {
+    expect(roleNameLabel).toBeDefined()
+    const input = roleNameLabel!.querySelector<HTMLInputElement>('input')!
+    expect(input.value).toBe('Course constructor')
+    await type(input, 'Program constructor')
+    const saved = await save()
+    expect(saved.cohort_email?.roles.constructor).toEqual({ label: 'Program constructor', title: 'Lead builder' })
+  }
+})

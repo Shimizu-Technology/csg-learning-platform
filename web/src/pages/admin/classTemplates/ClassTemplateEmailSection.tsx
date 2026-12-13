@@ -28,7 +28,7 @@ function plural(count: number, word: string) {
 }
 
 export function triggerLabel(trigger: Trigger, phases: EmailDefaults['phase_bindings']) {
-  const phase = trigger.phase_key ? phases[trigger.phase_key]?.label ?? trigger.phase_key : ''
+  const phase = trigger.phase_key ? (Object.hasOwn(phases, trigger.phase_key) ? phases[trigger.phase_key]?.label : undefined) ?? trigger.phase_key : ''
   const anchor = trigger.anchor?.startsWith('phase_')
     ? `${phase} ${trigger.anchor === 'phase_start' ? 'start' : 'end'}`
     : trigger.anchor === 'cohort_end' ? 'cohort end' : 'cohort start'
@@ -106,11 +106,12 @@ export function sanitizeEmailPhaseModules(
   )
 }
 
-export function ClassTemplateEmailSection({ value, options, delivery, modules, onChange }: {
+export function ClassTemplateEmailSection({ value, options, delivery, modules, onRemovePhase, onChange }: {
   value: EmailDefaults | undefined
   options: EmailOptions
   delivery: Delivery
   modules: { id: number; name: string }[]
+  onRemovePhase?: (key: string) => void
   onChange: (value: EmailDefaults) => void
 }) {
   const email = value ?? EMPTY_EMAIL_DEFAULTS
@@ -210,7 +211,7 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
               {selfPaced && usesCohortDates(option.trigger) && ' · Uses cohort dates, not each learner’s start'}
             </p>}
             {option?.variants.map(variant => <label key={variant.key} className="flex min-h-11 items-center gap-2 text-sm text-ink">
-              <input type="checkbox" className="size-4 shrink-0" checked={entry.variant_overrides[variant.key] ?? variant.enabled} onChange={event => {
+              <input type="checkbox" className="size-4 shrink-0" checked={Object.hasOwn(entry.variant_overrides, variant.key) ? entry.variant_overrides[variant.key] : variant.enabled} onChange={event => {
                 const variant_overrides = { ...entry.variant_overrides, [variant.key]: event.target.checked }
                 setSequence(email.sequence.map((row, i) => i === index ? { ...row, variant_overrides } : row))
               }} />
@@ -273,7 +274,10 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
               }}>Remove unavailable modules</Button>
             </div>}
           </fieldset>}
-          <Button variant="quiet" onClick={() => change({ phase_bindings: Object.fromEntries(phases.filter(([id]) => id !== key)) })}>Remove phase</Button>
+          <Button variant="quiet" onClick={() => {
+            onRemovePhase?.(key)
+            change({ phase_bindings: Object.fromEntries(phases.filter(([id]) => id !== key)) })
+          }}>Remove phase</Button>
         </fieldset>
       })}
       <div className="grid min-w-0 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -293,8 +297,8 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
       <p className="text-sm text-ink-secondary">Titles shown under each signer’s name. Leave a title blank to use the school default.</p>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
         {roleKeys.map(key => {
-          const school = options.roles[key]
-          const role = email.roles[key]
+          const school = Object.hasOwn(options.roles, key) ? options.roles[key] : undefined
+          const role = Object.hasOwn(email.roles, key) ? email.roles[key] : undefined
           const name = role?.label ?? school?.label ?? ''
           return <div key={key} className="min-w-0 space-y-2 rounded-xl border border-line p-3">
             {school ? <p className="break-words text-sm font-semibold text-ink">{school.label}</p> : <label className={label}>Role name

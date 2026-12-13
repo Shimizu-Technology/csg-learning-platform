@@ -22,7 +22,7 @@ class ClassTemplateEmailDefaults
       CohortEmails::PhaseBindingValidator::BOUNDARIES.each do |boundary|
         anchor = cleaned[boundary]
         if anchor.is_a?(Hash) && CohortEmails::PhaseBindingValidator::MODULE_ANCHORS.include?(anchor["kind"])
-          cleaned[boundary] = anchor.merge("module_id" => nil)
+          cleaned[boundary] = nil
         end
       end
       cleaned["progress_module_ids"] = [] if cleaned.key?("progress_module_ids")
@@ -107,12 +107,12 @@ class ClassTemplateEmailDefaults
 
       CohortEmails::PhaseBindingValidator::BOUNDARIES.each do |boundary|
         anchor = phase[boundary]
-        raise invalid("Choose calendar dates for each cohort after it is created") if anchor&.dig("kind") == "date" && anchor["date"]
+        raise invalid("Choose calendar dates for each cohort after it is created") if anchor&.dig("kind") == "date"
       end
     end
     unless (CohortEmails::PhaseBindingValidator.referenced_module_ids(bindings) +
         bindings.each_value.flat_map { |phase| Array(phase["progress_module_ids"]) }).all? { |id| @module_ids.include?(id) }
-      raise invalid("Choose email phase modules from the selected curriculum")
+      raise invalid("Choose email phase modules included in this template")
     end
 
     bindings.transform_values { |phase| phase.except("session_office_hour_id") }

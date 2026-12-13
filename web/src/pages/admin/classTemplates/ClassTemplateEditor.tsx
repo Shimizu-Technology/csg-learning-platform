@@ -321,6 +321,15 @@ export function ClassTemplateEditor({ template, curricula, email, onClose, onSav
               options={email}
               delivery={defaults.course_delivery}
               modules={activeModules.filter(row => row.assigned).map(row => ({ id: row.module_id, name: row.name }))}
+              onRemovePhase={key => {
+                for (const cached of savedCurriculumModules.current.values()) {
+                  if (cached.emailPhaseBindings && Object.hasOwn(cached.emailPhaseBindings, key)) {
+                    cached.emailPhaseBindings = Object.fromEntries(
+                      Object.entries(cached.emailPhaseBindings).filter(([cachedKey]) => cachedKey !== key),
+                    )
+                  }
+                }
+              }}
               onChange={value => update('cohort_email', value)}
             />
           </Section>}

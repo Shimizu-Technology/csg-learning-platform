@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 require_relative "../support/query_counter"
 
 # Class templates supply cohort email versions and defaults. Each new or copied
@@ -141,6 +142,8 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
       "a mismatched template key" => { sequence: [ entry("kickoff", @kickoff).merge(template_key: "other") ] },
       "a cohort session" => { phase_bindings: { "live" => { "label" => "Live", "start_anchor" => { "kind" => "cohort_start" }, "session_office_hour_id" => 5 } } },
       "a calendar date" => { phase_bindings: { "live" => { "label" => "Live", "start_anchor" => { "kind" => "date", "date" => "2027-03-01" } } } },
+      "a calendar date without a date" => { phase_bindings: { "live" => { "label" => "Live", "start_anchor" => { "kind" => "date" } } } },
+      "a calendar date with nil" => { phase_bindings: { "live" => { "label" => "Live", "start_anchor" => { "kind" => "date", "date" => nil } } } },
       "a module from another curriculum" => { phase_bindings: { "live" => { "label" => "Live", "start_anchor" => { "kind" => "module_start", "module_id" => other_module.id } } } },
       "progress in another curriculum" => { phase_bindings: { "live" => { "label" => "Live", "start_anchor" => { "kind" => "cohort_start" }, "progress_module_ids" => [ other_module.id ] } } },
       "an invalid role" => { roles: { "Bad Key" => { "label" => "Bad" } } },
@@ -172,6 +175,42 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     post "/api/v1/class_templates", params: { name: "Instructor", curriculum_id: @curriculum.id, defaults: live_defaults },
       headers: auth(user: @instructor), as: :json
     assert_response :forbidden
+
+    # Modules excluded from the template cannot be bound in email phase anchors or progress selections,
+    # while null anchors and assigned modules stay valid.
+    excluded_modules_defaults = base_defaults.merge(
+      modules: [
+        { module_id: @prework_module.id, name: @prework_module.name, assigned: true, release_pattern: @prework_module.schedule_days, start: nil, day_offset: 0 },
+        { module_id: @live_module.id, name: @live_module.name, assigned: false, release_pattern: @live_module.schedule_days, start: nil, day_offset: 7 }
+      ]
+    )
+    {
+      "an excluded module anchor" => {
+        "live" => { "label" => "Live", "start_anchor" => { "kind" => "module_start", "module_id" => @live_module.id }, "end_anchor" => nil }
+      },
+      "an excluded progress module" => {
+        "live" => { "label" => "Live", "start_anchor" => { "kind" => "cohort_start" }, "progress_module_ids" => [ @prework_module.id, @live_module.id ] }
+      }
+    }.each do |label, bindings|
+      assert_no_difference "ClassTemplate.count", label do
+        post "/api/v1/class_templates", params: {
+          name: "Rejected excluded module", curriculum_id: @curriculum.id,
+          defaults: excluded_modules_defaults.merge(cohort_email: { sequence: [], phase_bindings: bindings, roles: {} })
+        }, headers: auth, as: :json
+        assert_response :unprocessable_entity, label
+      end
+    end
+    valid_assigned = create_template(excluded_modules_defaults.merge(
+      cohort_email: {
+        sequence: [],
+        phase_bindings: {
+          "prework" => { "label" => "Prework", "start_anchor" => { "kind" => "module_start", "module_id" => @prework_module.id }, "end_anchor" => nil, "progress_module_ids" => [ @prework_module.id ] },
+          "live" => { "label" => "Live", "start_anchor" => nil, "end_anchor" => nil }
+        },
+        roles: {}
+      }
+    ))
+    assert_nil valid_assigned.dig("defaults", "cohort_email", "phase_bindings", "live", "start_anchor")
   end
 
   test "template edits leave an approved schedule in force and apply to the next draft" do
@@ -942,9 +981,9 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     bindings = updated.dig("defaults", "cohort_email", "phase_bindings")
     assert_equal mixed_bindings.fetch("orientation"), bindings.fetch("orientation")
     assert_equal({ "kind" => "cohort_start" }, bindings.dig("prework", "start_anchor"))
-    assert_equal({ "kind" => "module_end", "module_id" => nil }, bindings.dig("prework", "end_anchor"))
+    assert_nil bindings.dig("prework", "end_anchor")
     assert_equal [], bindings.dig("prework", "progress_module_ids")
-    assert_equal({ "kind" => "module_start", "module_id" => nil }, bindings.dig("live", "start_anchor"))
+    assert_nil bindings.dig("live", "start_anchor")
     assert_equal mixed_bindings.dig("live", "end_anchor"), bindings.dig("live", "end_anchor")
     assert_equal template.dig("defaults", "cohort_email", "sequence"), updated.dig("defaults", "cohort_email", "sequence")
     assert_equal @roles, updated.dig("defaults", "cohort_email", "roles")
@@ -969,7 +1008,80 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     assert_equal (cohort.start_date + 3).iso8601, response.parsed_body.dig("resolved_phases", "orientation", "end_date")
     assert_equal cohort.start_date.iso8601, response.parsed_body.dig("resolved_phases", "prework", "start_date")
     assert_nil response.parsed_body.dig("resolved_phases", "prework", "end_date")
-    assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "unresolved_anchor"
+    assert_not_includes response.parsed_body.fetch("validation_errors").pluck("path"), "phase_bindings.prework.end_anchor"
+    assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "missing_anchor"
+
+    # A live template with a personal-start email whose only module boundary was an unused end_anchor
+    # clears that boundary to nil and stays approvable without a spurious unresolved_anchor.
+    personal_live_template = create_template(base_defaults.merge(
+      cohort_email: {
+        sequence: [ entry("checkin", @checkin) ],
+        phase_bindings: {
+          "prework" => {
+            "label" => "Prework",
+            "start_anchor" => { "kind" => "cohort_start" },
+            "end_anchor" => { "kind" => "module_end", "module_id" => @prework_module.id }
+          }
+        },
+        roles: {}
+      }
+    ))
+    @setting.update!(features: @setting.features.merge("cohort_emails" => false))
+    patch "/api/v1/class_templates/#{personal_live_template.fetch('id')}", params: {
+      name: "Personal live template", curriculum_id: other_curriculum.id, defaults: other_defaults
+    }, headers: auth, as: :json
+    assert_response :created, response.body
+    moved_personal = response.parsed_body.fetch("template")
+    assert_nil moved_personal.dig("defaults", "cohort_email", "phase_bindings", "prework", "end_anchor")
+    @setting.update!(features: @setting.features.merge("cohort_emails" => true))
+
+    travel_to Time.utc(2027, 1, 4, 15) do
+      personal_cohort = create_cohort(moved_personal, name: "Moved personal live cohort", request_id: "moved-personal-live")
+      review = read_timeline(personal_cohort)
+      assert_empty review.fetch("validation_errors")
+      assert review.fetch("can_approve")
+      approve(personal_cohort, review)
+      assert_response :ok
+    end
+  end
+
+  test "copying a template-derived cohort without email defaults stays empty while ordinary copies inherit school defaults" do
+    @setting.update!(cohort_email_defaults: @setting.cohort_email_defaults.merge(
+      "sequence" => [ { "key" => "school-checkin", "template_key" => @checkin.template_key, "variant_overrides" => {} } ]
+    ))
+    plain_template = create_template(base_defaults)
+    assert_not plain_template.dig("defaults").key?("cohort_email")
+
+    template_source = create_cohort(plain_template, name: "Template source without email", request_id: "template-no-email-src")
+    template_source.update!(status: :active)
+    ordinary_source = Cohort.create!(
+      school_id: @school.id, curriculum: @curriculum, name: "Ordinary running cohort",
+      start_date: LearningCalendar.today(school_id: @school.id) + 10, status: :active
+    )
+
+    copy_start = (LearningCalendar.today(school_id: @school.id) + 60).iso8601
+    post "/api/v1/cohorts/#{template_source.id}/clone", params: {
+      name: "Copied template cohort", client_request_id: "copy-template-no-email",
+      start_date: copy_start, staff_ids: [], staff_confirmed: true
+    }, headers: auth, as: :json
+    assert_response :created, response.body
+    assert_nil response.parsed_body.dig("clone", "class_setup", "email")
+    template_copy = Cohort.find(response.parsed_body.dig("clone", "id"))
+    assert_equal({ "sequence" => [] }, template_copy.class_setup_snapshot.dig("applied_defaults", "cohort_email"))
+    show_draft(template_copy)
+    assert_response :ok
+    assert_empty response.parsed_body.dig("sequence_overrides", "entries")
+
+    post "/api/v1/cohorts/#{ordinary_source.id}/clone", params: {
+      name: "Copied ordinary cohort", client_request_id: "copy-ordinary-school-email",
+      start_date: copy_start, staff_ids: [], staff_confirmed: true
+    }, headers: auth, as: :json
+    assert_response :created, response.body
+    ordinary_copy = Cohort.find(response.parsed_body.dig("clone", "id"))
+    assert_not ordinary_copy.class_setup_snapshot.fetch("applied_defaults").key?("cohort_email")
+    show_draft(ordinary_copy)
+    assert_response :ok
+    assert_equal [ "school-checkin" ], response.parsed_body.dig("sequence_overrides", "entries").pluck("key")
   end
 
   test "class templates stay readable and savable when cohort email template storage is unavailable" do

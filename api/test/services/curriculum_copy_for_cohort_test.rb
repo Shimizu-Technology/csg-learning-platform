@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 require_relative "../support/curriculum_copy_fixture"
 require_relative "../support/legacy_csg_stamp"
 
@@ -795,18 +796,21 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
   end
 
   test "ordinary curriculum copy works when class_setup_snapshot column is unavailable" do
-    original_ignored = Cohort.ignored_columns
-    Cohort.ignored_columns = original_ignored + [ "class_setup_snapshot" ]
-    Cohort.reset_column_information
-    assert_not Cohort.column_names.include?("class_setup_snapshot")
-    assert_not @f.cohort.reload.has_attribute?(:class_setup_snapshot)
+    columns = Cohort.column_names - [ "class_setup_snapshot" ]
+    projected_cohort = Cohort.select(columns).find(@f.cohort.id)
+    assert_not projected_cohort.has_attribute?(:class_setup_snapshot)
+    assert_raises(ActiveModel::MissingAttributeError) { projected_cohort.class_setup_snapshot }
+    assert_equal({}, CohortEmails::ClassDefaults.for(projected_cohort))
 
-    copy!(@f.instructor)
+    copy_service = CurriculumCopyForCohort.new(cohort: projected_cohort, user: @f.instructor, source_curriculum_id: @f.curriculum.id)
+    copy_service.define_singleton_method(:cohort_scope) { Cohort.select(columns) }
+
+    ClassSetupSnapshotRemap.stub(:call, ->(*) { flunk "should not remap unavailable class_setup_snapshot" }) do
+      assert copy_service.preview.fetch(:can_copy)
+      copy_service.copy!
+    end
     assert_not_equal @f.curriculum.id, @f.cohort.reload.curriculum_id
     assert_equal @f.curriculum.modules.count, @f.cohort.curriculum.modules.count
-  ensure
-    Cohort.ignored_columns = original_ignored
-    Cohort.reset_column_information
   end
 
   test "the table list covers every foreign key into curriculum content" do

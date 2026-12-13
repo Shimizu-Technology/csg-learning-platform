@@ -113,7 +113,10 @@ class RunningCohortCopy
   # cohort's approved schedule. Its own draft, review and signers come later.
   def template_email_defaults
     defaults = @snapshot.dig("applied_defaults", "cohort_email")
-    defaults.is_a?(Hash) ? { "cohort_email" => defaults.deep_dup } : {}
+    return { "cohort_email" => defaults.deep_dup } if defaults.is_a?(Hash)
+    return {} unless @source.class_template_id || @snapshot["source"].present?
+
+    { "cohort_email" => { "sequence" => [] } }
   end
 
   def module_setup(days)

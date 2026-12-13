@@ -92,7 +92,7 @@ module Api
 
       # While cohort email is off, a new version keeps the previous version's
       # email defaults unchanged and reads no cohort email records.
-      def email_defaults(raw, curriculum:, previous:)
+      def email_defaults(raw, curriculum:, defaults:, previous:)
         prior = previous&.defaults&.dig("cohort_email")
         unless ClassTemplateEmailDefaults.enabled?(current_school_context.school_id)
           # Module-bound phases belong to the previous curriculum.
@@ -102,7 +102,7 @@ module Api
         end
         return if raw["cohort_email"].nil?
 
-        module_ids = current_school_context.scope(curriculum.modules).pluck(:id)
+        module_ids = defaults.fetch("modules").filter_map { |row| row["module_id"] if row["assigned"] }
         ClassTemplateEmailDefaults.new(raw["cohort_email"], school_id: current_school_context.school_id,
           module_ids: module_ids, previous: prior).call
       end
@@ -112,7 +112,7 @@ module Api
         raw = params[:defaults]
         raw = raw.to_unsafe_h if raw.is_a?(ActionController::Parameters)
         defaults = ClassTemplateDefaults.new(raw, modules: current_school_context.scope(curriculum.modules)).call
-        email = email_defaults(raw.is_a?(Hash) ? raw : {}, curriculum: curriculum, previous: previous)
+        email = email_defaults(raw.is_a?(Hash) ? raw : {}, curriculum: curriculum, defaults: defaults, previous: previous)
         defaults["cohort_email"] = email if email
         name = params[:name].is_a?(String) ? params[:name].strip : nil
         template_scope.create!(name: name, curriculum: curriculum, defaults: defaults, created_by: current_user,
