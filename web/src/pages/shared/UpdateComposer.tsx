@@ -210,8 +210,9 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           // so a replay with a different choice is reconciled too.
           const scheduledSave = data.status === 'draft' && Boolean(data.scheduled_for)
           const { cohort_email: requestedEmail, ...updateData } = data
-          const copyChanged = data.title !== saved.title || data.body !== saved.body
-          const emailChanged = emailReplayDiffers(requestedEmail, saved) || (requestedEmail?.enabled && copyChanged)
+          const materialChanged = data.title !== saved.title || data.body !== saved.body ||
+            data.audience !== saved.audience || data.cohort_id !== saved.cohort_id
+          const emailChanged = emailReplayDiffers(requestedEmail, saved) || (requestedEmail?.enabled && materialChanged)
           const changed = emailChanged || Object.entries(updateData).some(([key, value]) => {
             if (key === 'send_push') return scheduledSave && Boolean(saved.scheduled_send_push) !== Boolean(value)
             if (key === 'scheduled_for') return (saved.scheduled_for ? Date.parse(saved.scheduled_for) : null) !== (value ? Date.parse(String(value)) : null)

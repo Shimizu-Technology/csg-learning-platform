@@ -468,6 +468,53 @@ it('reconciles email-only changes on a replayed draft while keeping unchanged dr
   expect(onSaved).toHaveBeenLastCalledWith(expect.objectContaining({ id: 72, cohort_email: confirmed }), 'draft')
 })
 
+it.each(['Save draft', 'Post update'])('keeps the new cohort email confirmation after a lost draft save (%s)', async (action) => {
+  const initial = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const next = { id: 10, name: 'Second demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const draft = {
+    id: 73, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: initial.id,
+    pinned: false, status: 'draft', scheduled_for: null, cohort_email: status({}),
+  } as unknown as Announcement
+  const nextStatus = action === 'Post update' ? 'published' : 'draft'
+  mocks.create.mockRejectedValueOnce(new Error('Network error')).mockResolvedValueOnce({ data: { announcement: draft }, error: null })
+  mocks.update.mockResolvedValueOnce({
+    data: { announcement: { ...draft, cohort_id: next.id, status: nextStatus } }, error: null,
+  })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: draft.title!, body: draft.body!, cohort_id: String(initial.id) })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[initial, next]} contextCohort={initial}
+      defaultCohortId={String(initial.id)} onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => button('Save draft')!.click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+
+  const cohortPicker = host.querySelector<HTMLSelectElement>('select[aria-label="Cohort for this update"]')!
+  await act(async () => {
+    cohortPicker.value = String(next.id)
+    cohortPicker.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(emailBox().checked).toBe(true)
+  mocks.preview.mockResolvedValueOnce({ data: { ...preview, preview_digest: 'second-cohort-digest' } })
+  await act(async () => button('Preview email')!.click())
+  expect(mocks.preview).toHaveBeenLastCalledWith(next.id, expect.anything(), expect.anything())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => button(action)!.click())
+
+  expect(mocks.create.mock.calls[0][0].client_request_id).toEqual(mocks.create.mock.calls[1][0].client_request_id)
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(draft.id, expect.objectContaining({
+    status: nextStatus, cohort_id: next.id, cohort_email: expect.objectContaining({
+      enabled: true, preview_digest: 'second-cohort-digest',
+    }),
+  }))
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: draft.id, cohort_id: next.id }), action === 'Post update' ? 'posted' : 'draft')
+})
+
 it('refreshes email status on update_email_closed and allows an ordinary in-app edit once email finished', async () => {
   const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
   const onSaved = vi.fn()
