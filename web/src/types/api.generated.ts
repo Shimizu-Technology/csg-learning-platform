@@ -22445,6 +22445,8 @@ export interface components {
                 update_id: number;
                 /** @description True when the email signs as the school rather than a staff role. */
                 school_signed: boolean;
+                /** @description True when the delivery has no eligible send tick before cutoff (for example, blocked by quiet hours or send window). */
+                no_eligible_tick?: boolean;
             } | null;
         };
         CohortEmailAttention: {

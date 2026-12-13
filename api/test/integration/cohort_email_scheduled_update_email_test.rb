@@ -1251,7 +1251,8 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
       status = CohortEmails::UpdateEmail.statuses([ update ], context: admin_context(@admin)).fetch(update.id)
       assert_equal "needs_confirmation", status[:state]
       alert_payload = CohortEmails::AttentionResolution.payload(alert, actionable: true)
-      assert_equal [ true, update_id ], [ alert_payload[:can_reconfirm_update], alert_payload[:announcement_id] ]
+      assert_equal [ true, update_id, true ],
+        [ alert_payload[:can_reconfirm_update], alert_payload[:announcement_id], alert_payload.dig(:update_email, :no_eligible_tick) ]
     end
     # Scheduled school-time required mail blocked by quiet is also recoverable.
     school_occ = update_occurrence(Announcement.find(school_update_id))
@@ -1319,6 +1320,9 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
       CohortEmails::AdHocIntent.counts([ occ.id ], school_id: @school.id).fetch(occ.id))
     assert_equal 1, CohortEmailAttentionItem.open.where(occurrence_id: occ.id, recipient_delivery_id: km_delivery.id,
       reason_code: "signer_needs_reassignment").count
+    held_alert = CohortEmailAttentionItem.open.find_by!(occurrence_id: occ.id, recipient_delivery_id: km_delivery.id,
+      reason_code: "signer_needs_reassignment")
+    assert_equal false, CohortEmails::AttentionResolution.payload(held_alert, actionable: true).dig(:update_email, :no_eligible_tick)
     dispatch(Time.utc(2027, 3, 16, 9), [], transport: refusing_transport)
 
     # Reconfirm while window is still narrow refuses and preserves the hold.
@@ -1340,6 +1344,54 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal "planned", km_delivery.reload.state
     assert_not_nil km_delivery.next_eligible_at
     assert_empty CohortEmailAttentionItem.open.where(occurrence_id: occ.id)
+  end
+
+  test "dropped learner in unattempted no_eligible_tick review closes at cutoff without missed-required alert while eligible control still alerts" do
+    CohortEmailConfiguration.find_by!(cohort: @cohort).update!(send_window_override: WINDOW.merge("start_minute" => 540, "end_minute" => 570))
+    dropped_learner = learner("DroppedKathmandu", time_zone: "Asia/Kathmandu")
+    eligible_learner = learner("EligibleKathmandu", time_zone: "Asia/Kathmandu")
+
+    update_id = travel_to(NOW) do
+      conf = confirmation(email_preview(@admin, title: "Cutoff eligibility check", category: "required_logistics", scheduled_for: AT))
+      schedule_update(@admin, title: "Cutoff eligibility check", at: AT, cohort_email: conf).dig("announcement", "id")
+    end
+
+    tick(AT)
+    occ = update_occurrence(Announcement.find(update_id))
+    assert_not_nil occ
+    assert_equal "review_required", occ.state
+
+    dropped_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occ.id, recipient_user_id: dropped_learner.id)
+    eligible_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occ.id, recipient_user_id: eligible_learner.id)
+    assert_equal [ "review_required", "no_eligible_tick" ], [ dropped_delivery.state, dropped_delivery.reason_code ]
+    assert_equal [ "review_required", "no_eligible_tick" ], [ eligible_delivery.state, eligible_delivery.reason_code ]
+
+    dropped_review = CohortEmailAttentionItem.open.find_by!(occurrence_id: occ.id, recipient_delivery_id: dropped_delivery.id,
+      reason_code: "reapproval_required")
+    eligible_review = CohortEmailAttentionItem.open.find_by!(occurrence_id: occ.id, recipient_delivery_id: eligible_delivery.id,
+      reason_code: "reapproval_required")
+
+    # Drop one learner before cutoff; leave the control learner active and eligible.
+    Enrollment.find_by!(cohort: @cohort, user: dropped_learner).update!(status: :dropped)
+
+    at_cutoff = [ dropped_delivery.resolved_cutoff_at, eligible_delivery.resolved_cutoff_at ].max + 1.minute
+    assert_equal 2, CohortEmails::MaintenancePass.new(clock: -> { at_cutoff }).call(school_id: @school.id).fetch(:expired)
+
+    # Dropped learner: skipped, stale review closed, no missed-required cutoff alert.
+    assert_equal [ "skipped", "not_eligible_for_email" ], [ dropped_delivery.reload.state, dropped_delivery.reason_code ]
+    assert_equal "no_longer_applicable", dropped_review.reload.resolution_code
+    assert_not_nil dropped_review.resolved_at
+    assert_empty CohortEmailAttentionItem.where(occurrence_id: occ.id, recipient_delivery_id: dropped_delivery.id,
+      reason_code: "required_mail_at_cutoff")
+
+    # Eligible control: expired, stale review closed, missed-required cutoff alert opened.
+    assert_equal [ "expired", "cutoff_expired" ], [ eligible_delivery.reload.state, eligible_delivery.reason_code ]
+    assert_equal "no_longer_applicable", eligible_review.reload.resolution_code
+    assert_not_nil eligible_review.resolved_at
+    cutoff_alert = CohortEmailAttentionItem.open.where(occurrence_id: occ.id, recipient_delivery_id: eligible_delivery.id,
+      reason_code: "required_mail_at_cutoff").sole
+    assert_equal 1, CohortEmails::AttentionManager.new(@school, clock: -> { at_cutoff }).call
+    assert_not_nil cutoff_alert.reload.at_cutoff_notified_at
   end
 
   test "scheduled Update readback preserves the exact instant used by email consent" do

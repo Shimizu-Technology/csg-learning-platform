@@ -151,7 +151,15 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
   const wasScheduled = Boolean(isDraft && editing?.scheduled_for)
   const scheduling = !posted && form.when === 'schedule'
   const zone = editing?.schedule_time_zone || schoolTimeZone
-  const scheduledIso = scheduling ? scheduleIso(form.schedule_date, form.schedule_hour, zone) : null
+  const initialScheduleFields = wasScheduled ? scheduleFields(editing!.scheduled_for!, zone) : null
+  const scheduleControlsUnchanged = Boolean(
+    initialScheduleFields &&
+    form.schedule_date === initialScheduleFields.date &&
+    form.schedule_hour === initialScheduleFields.hour,
+  )
+  const scheduledIso = scheduling
+    ? (scheduleControlsUnchanged ? editing!.scheduled_for! : scheduleIso(form.schedule_date, form.schedule_hour, zone))
+    : null
   const audienceCohort = cohorts.find((cohort) => String(cohort.id) === (form.cohort_id ?? defaultCohortId)) || null
   const heading = posted ? 'Edit update' : wasScheduled ? 'Edit scheduled update' : isDraft ? 'Edit draft' : 'Post an update'
 

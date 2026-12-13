@@ -31,7 +31,7 @@ module CohortEmails
 
     def expire(candidate)
       Transport.require_committed_transaction!
-      with_delivery(candidate, nonblocking: true) do |delivery, user, _membership, _cohort|
+      with_delivery(candidate, nonblocking: true) do |delivery, user, membership, cohort|
         next false if delivery.scrubbed?
 
         now = @clock.call
@@ -43,6 +43,10 @@ module CohortEmails
         next false unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
+        if unattempted_update_review_ineligible?(delivery, user, membership, cohort, now)
+          terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true)
+          next true
+        end
         reason = if delivery.retry_invalidated?
           delivery.reason_code
         elsif replay_elapsed
@@ -70,7 +74,7 @@ module CohortEmails
           # attention rows too so a maintenance pass can move to the next row.
           CohortEmailRecipientDelivery.connection.execute("SET LOCAL lock_timeout = '100ms'") if nonblocking
           user = User.lock(share).find_by(id: candidate.recipient_user_id) if candidate.recipient_user_id # L4
-          if !nonblocking && user && candidate.attempt_required_logistics == false
+          if user && (nonblocking || candidate.attempt_required_logistics == false)
             membership = SchoolMembership.lock(share).find_by(school_id: candidate.school_id, user_id: user.id) # L5
           end
           occurrence = CohortEmailOccurrence.find_by(id: candidate.occurrence_id, school_id:)
@@ -318,6 +322,27 @@ module CohortEmails
 
     def excluded?(user)
       !user || DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: user.id)
+    end
+
+    def unattempted_update_review_ineligible?(delivery, user, membership, cohort, now)
+      return false unless delivery.state == "review_required" && delivery.first_attempted_at.nil? &&
+        delivery.attempt_number.zero? && !delivery.ever_ambiguous? &&
+        AdHocIntent.occurrence?(delivery.occurrence) && delivery.occurrence.source_kind == UpdateEmail::SOURCE_KIND
+      return false if excluded?(user)
+
+      rules = delivery.occurrence.message_snapshot["rules"]
+      return false unless rules.is_a?(Hash)
+
+      learners, staff = AdHocIntent.recipients(
+        cohort,
+        users: [ user ],
+        memberships: [ membership ].compact,
+        now:,
+        students: rules.dig("audience", "students"),
+        staff: rules.dig("audience", "staff"),
+        category: rules["category"]
+      )
+      !(learners.include?(user.id) || staff.include?(user.id))
     end
 
     def terminal(delivery, now, state, reason, excluded: false)

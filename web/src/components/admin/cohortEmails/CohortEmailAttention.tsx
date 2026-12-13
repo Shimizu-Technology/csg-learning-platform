@@ -38,6 +38,12 @@ function updateEmailCopy(item: Item, actionable: boolean) {
     }
   }
   if (item.reason_code === 'reapproval_required') {
+    if (update.no_eligible_tick) {
+      return {
+        heading: 'No send window fits this update email',
+        detail: 'Check the cohort’s allowed send window and quiet hours so a send time fits before cutoff, then preview and confirm the email again from the update.',
+      }
+    }
     return { heading: 'Update email needs confirming again', detail: 'Review and confirm the current update copy from the update before emailing it.' }
   }
   return null

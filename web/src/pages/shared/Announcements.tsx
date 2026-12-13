@@ -190,6 +190,7 @@ function AnnouncementFeed() {
   const [form, setForm] = useState<UpdateForm>(EMPTY_UPDATE_FORM)
   const [editForm, setEditForm] = useState<UpdateForm>(EMPTY_UPDATE_FORM)
   const [editBaseline, setEditBaseline] = useState('')
+  const [editReadyId, setEditReadyId] = useState<number | null>(null)
 
   const resetComposer = () => setForm(EMPTY_UPDATE_FORM)
   // Held here so leaving Manage mid-save can't clear the guard against a second post.
@@ -207,7 +208,9 @@ function AnnouncementFeed() {
   const audienceFilter = audienceFilterFrom(searchParams)
 
   const selected = detail?.id === selectedId ? detail : null
-  const editDirty = editing && Boolean(selected?.can_edit) && JSON.stringify(editForm) !== editBaseline
+  const editingId = editing && selected?.can_edit ? selected.id ?? null : null
+  const editReady = Boolean(editingId && editReadyId === editingId)
+  const editDirty = editReady && JSON.stringify(editForm) !== editBaseline
   const editGuard = useUnsavedChangesGuard({ dirty: editDirty, pathnameOnly: false })
   const contextCohort = cohortFilter === 'all' ? null : cohorts.find((cohort) => String(cohort.id) === cohortFilter) || null
 
@@ -311,12 +314,15 @@ function AnnouncementFeed() {
   }, [selectedId, detailAttempt])
 
   // Opening the editor starts from the update as it is now.
-  const editingId = editing && selected?.can_edit ? selected.id : null
   useEffect(() => {
-    if (!editingId || !selected) return
+    if (!editingId || !selected) {
+      setEditReadyId(null)
+      return
+    }
     const start = formFromUpdate(selected)
     setEditForm(start)
     setEditBaseline(JSON.stringify(start))
+    setEditReadyId(editingId)
     // Only when another update is opened for editing, not on every detail refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId])
@@ -453,7 +459,7 @@ function AnnouncementFeed() {
 
       {!manageMode && <UpdatesTabs selected="announcements" />}
       {selectedId && <section className="app-surface space-y-4 p-5 sm:p-6" aria-label="Update">
-        {selected ? (editing && selected.can_edit ? <>
+        {selected ? (editing && selected.can_edit ? (editReady ? <>
           <Link to={back.to} state={location.state} className="inline-flex min-h-11 items-center gap-2 font-semibold text-ink" onClick={(event) => { event.preventDefault(); setEditing(false) }}><ChevronLeft size={18} />Back to the update</Link>
           <UpdateComposer
             schoolName={schoolName}
@@ -467,7 +473,7 @@ function AnnouncementFeed() {
             onSaved={handleEditSaved}
             onCancel={() => setEditing(false)}
           />
-        </> : <>
+        </> : <p role="status">Loading update…</p>) : <>
           <RecordHeader
             back={back}
             breadcrumb={[{ label: 'Updates', to: fallback.returnTo }, { label: selected.title }]}

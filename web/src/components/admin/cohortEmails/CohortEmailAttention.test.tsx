@@ -235,3 +235,40 @@ it('says an update’s held email is confirmed again from the update, and when t
     vi.restoreAllMocks()
   }
 })
+
+it('explains send window and quiet hours when an update email has no eligible tick, while keeping edit and read-only copy accurate', async () => {
+  const base: components['schemas']['CohortEmailAttentionItem'] = {
+    id: 31, reason_code: 'reapproval_required', cutoff_at: '2027-04-20T05:00:00Z', resolved_at: null, resolution_code: null,
+    delivery_id: 9, prior_state: 'review_required', recipient_name: 'Sample Learner', template_name: 'Room change',
+    requires_duplicate_ack: false, can_reapprove: false, can_reconfirm_one_off: false, can_reconfirm_update: true, announcement_id: 42,
+    can_resolve_separately: true, can_record_replacement: false, outcome_version: 'v1',
+    update_email: { update_id: 42, school_signed: false, no_eligible_tick: true },
+  }
+  const items = [
+    base,
+    { ...base, id: 32, announcement_id: 43, update_email: { update_id: 43, school_signed: false, no_eligible_tick: false } },
+    { ...base, id: 33, can_reconfirm_update: false, announcement_id: null, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'reapproved' },
+  ]
+  vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items }, error: null })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
+    const [blocked, edited, closed] = Array.from(host.querySelectorAll('li'))
+    expect(blocked.querySelector('h3')!.textContent).toBe('No send window fits this update email')
+    expect(blocked.textContent).toContain('allowed send window and quiet hours')
+    expect(blocked.textContent).toContain('preview and confirm the email again from the update')
+    expect(blocked.querySelector('a')!.getAttribute('href')).toBe('/announcements/42?scope=manage&audience=cohort&cohort_id=7&edit=1')
+    expect(edited.querySelector('h3')!.textContent).toBe('Update email needs confirming again')
+    expect(edited.textContent).toContain('Review and confirm the current update copy from the update before emailing it.')
+    expect(edited.textContent).not.toContain('quiet hours')
+    expect(closed.querySelector('h3')!.textContent).toBe('Update email review')
+    expect(closed.textContent).not.toContain('quiet hours')
+    expect(closed.querySelector('a')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.restoreAllMocks()
+  }
+})
