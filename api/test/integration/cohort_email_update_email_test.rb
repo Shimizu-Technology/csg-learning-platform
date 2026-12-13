@@ -1205,6 +1205,9 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
       first_attempted_at: TICK, next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
       replay_body: body_for.call(private_retryable), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
     DataDeletionRequest.create!(user: private_retryable)
+    old_hold = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, occurrence_id: occurrence.id,
+      recipient_delivery_id: fail_attempt.id, reason_code: "required_mail_held",
+      dedupe_key: "required_mail_held:delivery:#{fail_attempt.id}")
 
     travel_to(TICK + 1.minute) do
       as(@admin) { |headers| delete "/api/v1/announcements/#{@update.id}", headers: }
@@ -1233,6 +1236,8 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     # Transient failure within the lease on the other fenced in-flight attempt cancels rather than retrying.
     settlement.call(fail_attempt, :transient)
     assert_equal [ "cancelled", "update_archived", nil ], fail_attempt.reload.values_at(:state, :reason_code, :replay_body)
+    assert_equal "no_longer_applicable", old_hold.reload.resolution_code
+    assert_not_nil old_hold.resolved_at
 
     # No subsequent tick can authorize any new provider attempt.
     dispatch(TICK + 1.hour, [], transport: refusing_transport)
@@ -1265,6 +1270,60 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert item.fetch(:can_resolve_separately)
     assert item.fetch(:can_record_replacement)
     dispatch(TICK + 1.hour, [], transport: refusing_transport)
+  end
+
+  test "a confirmed draft cannot post to a cohort from another school" do
+    other_curriculum = Curriculum.create!(school_id: @other.id, name: "Other school course")
+    other_cohort = Cohort.create!(school_id: @other.id, curriculum: other_curriculum, name: "Other school cohort",
+      start_date: START, end_date: START + 30, status: :active)
+    travel_to(NOW) do
+      draft = post_update(@admin, status: "draft", cohort_email: confirmation(email_preview(@admin)))
+      assert_response :created
+      id = draft.dig("announcement", "id")
+
+      assert_no_difference -> { CohortEmailOccurrence.count } do
+        patch_update(@admin, id, status: "published", cohort_id: other_cohort.id)
+      end
+      assert_response :not_found
+      assert_equal "Cohort not found", payload.fetch("error")
+      assert_equal [ "draft", @cohort.id ], Announcement.find(id).values_at(:status, :cohort_id)
+    end
+  end
+
+  test "replaying a current reconfirmation preserves attempts and the saved confirmation" do
+    learner("Ada")
+    learner("Grace")
+    edited_body = "Class meets in room 5 tonight."
+    travel_to(NOW) do
+      @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+    end
+    travel_to(NOW + 1.minute) do
+      @reconfirmation = confirmation(email_preview(@admin, body: edited_body))
+      patch_update(@admin, @update.id, body: edited_body, cohort_email: @reconfirmation)
+      assert_response :ok
+    end
+    occurrence = update_occurrence(@update)
+    saved_snapshot = occurrence.message_snapshot.deep_dup
+    saved_options = @update.reload.cohort_email_options.deep_dup
+    row = deliveries(occurrence).first
+    approval_digest = CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: -> { TICK })
+      .send(:approval_digest, occurrence, row)
+    row.update!(state: "retryable_uncertain", ever_ambiguous: true, attempt_number: 1, first_attempted_at: TICK,
+      next_eligible_at: TICK + 15.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: JSON.generate(to: row.recipient_user.email, subject: TITLE, html: "<div>room 5</div>"),
+      attempt_approval_digest: approval_digest, attempt_required_logistics: true)
+    attempt_state = row.attributes.slice("state", "attempt_approval_digest", "replay_body", "next_eligible_at")
+
+    travel_to(TICK + 1.minute) do
+      assert_no_difference -> { SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.update_email_reconfirmed").count } do
+        patch_update(@admin, @update.id, body: edited_body, cohort_email: @reconfirmation)
+      end
+      assert_response :ok
+    end
+
+    assert_equal saved_snapshot, occurrence.reload.message_snapshot
+    assert_equal saved_options, @update.reload.cohort_email_options
+    assert_equal attempt_state, row.reload.attributes.slice(*attempt_state.keys)
   end
 
   test "material body edit fences retries even when no never-attempted delivery remains" do

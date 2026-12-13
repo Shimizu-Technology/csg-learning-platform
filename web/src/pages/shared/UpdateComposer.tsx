@@ -111,7 +111,9 @@ function emailReplayDiffers(requested: UpdateEmailRequest | undefined, saved: An
     if (saved.status === 'draft') {
       return !(email?.state === 'confirmed' && email.consent && email.category === requested.category && email.signer_role_key === requested.signer_role_key)
     }
-    return !((email?.state === 'queued' || email?.state === 'sent') && email.category === requested.category && email.signer_role_key === requested.signer_role_key)
+    // The saved occurrence can move to a hold or finish while the create
+    // response is missing. Its current state does not change the sent choice.
+    return !(email?.counts && email.category === requested.category && email.signer_role_key === requested.signer_role_key)
   }
   return savedEmailActive(saved)
 }
@@ -207,9 +209,10 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           // A scheduled draft keeps its push choice until the tick posts it,
           // so a replay with a different choice is reconciled too.
           const scheduledSave = data.status === 'draft' && Boolean(data.scheduled_for)
-          const emailChanged = emailReplayDiffers(data.cohort_email, saved)
-          const changed = emailChanged || Object.entries(data).some(([key, value]) => {
-            if (key === 'cohort_email') return false
+          const { cohort_email: requestedEmail, ...updateData } = data
+          const copyChanged = data.title !== saved.title || data.body !== saved.body
+          const emailChanged = emailReplayDiffers(requestedEmail, saved) || (requestedEmail?.enabled && copyChanged)
+          const changed = emailChanged || Object.entries(updateData).some(([key, value]) => {
             if (key === 'send_push') return scheduledSave && Boolean(saved.scheduled_send_push) !== Boolean(value)
             if (key === 'scheduled_for') return (saved.scheduled_for ? Date.parse(saved.scheduled_for) : null) !== (value ? Date.parse(String(value)) : null)
             return saved[key as keyof Announcement] !== value
@@ -219,9 +222,9 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           // reconciles draft email choices, stops email on opt-out, and lets
           // the server refuse adding email to an already-posted Update.
           if (changed) {
-            const patchData = !data.cohort_email && savedEmailActive(saved)
-              ? { ...data, cohort_email: { enabled: false as const } }
-              : data
+            const patchData = emailChanged
+              ? { ...updateData, cohort_email: requestedEmail ?? { enabled: false as const } }
+              : updateData
             res = await api.updateAnnouncement(saved.id!, patchData)
           }
         }

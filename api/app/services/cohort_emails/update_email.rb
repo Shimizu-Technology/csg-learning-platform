@@ -265,6 +265,11 @@ module CohortEmails
         end
 
         options = confirm!(announcement, fingerprint)
+        if posted_before && occurrence
+          occurrence = occurrence_for(announcement, stored, lock: true) # L10
+          return if current_confirmation?(occurrence, stored, options)
+        end
+
         @plan = if posting then :queue
         elsif occurrence then :reconfirm
         end
@@ -316,7 +321,7 @@ module CohortEmails
       pending, private_ids = pending_deliveries(occurrence) # L11
       stopped_count = 0
       changed_ids = []
-      private_retired = []
+      private_alert_deliveries = []
       issues = []
       pending.each do |delivery|
         private_skip = private_ids.include?(delivery.id)
@@ -324,13 +329,18 @@ module CohortEmails
           if !delivery.retry_invalidated? || delivery.reason_code == HELD_REASON
             delivery.update!(reason_code: STOPPED_REASON)
           end
+          if private_skip
+            private_alert_deliveries << delivery
+          else
+            changed_ids << delivery.id
+          end
           next
         end
         if ScheduleReconciler.ambiguous_attempt?(delivery)
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", settled_at: @now,
             reason_code: private_skip ? "not_eligible_for_email" : STOPPED_REASON)
           if private_skip
-            private_retired << delivery
+            private_alert_deliveries << delivery
           else
             stopped_count += 1
             changed_ids << delivery.id
@@ -338,7 +348,7 @@ module CohortEmails
           end
         elsif private_skip
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "skipped", reason_code: "not_eligible_for_email", settled_at: @now)
-          private_retired << delivery
+          private_alert_deliveries << delivery
         else
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "cancelled", reason_code: STOPPED_REASON, settled_at: @now)
           stopped_count += 1
@@ -346,7 +356,7 @@ module CohortEmails
         end
       end
       occurrence.update!(state: "cancelled")
-      resolve_reviews(occurrence, changed_ids, "no_longer_applicable", nil, private_deliveries: private_retired, reasons: STOPPED_REVIEW_ITEMS)
+      resolve_reviews(occurrence, changed_ids, "no_longer_applicable", nil, private_deliveries: private_alert_deliveries, reasons: STOPPED_REVIEW_ITEMS)
       create_attention_items(cohort_for_record(announcement), occurrence, issues)
       cleared_options = cleared(announcement.cohort_email_options || {}, "archived")
       announcement.update_columns(cohort_email_options: cleared_options) unless cleared_options == announcement.cohort_email_options
@@ -573,6 +583,22 @@ module CohortEmails
         "queued_at" => @now.utc.iso8601(6)))
       audit("cohort_email.update_email_queued", occurrence, details: { announcement_id: announcement.id, category: @draft.category,
         signer_role_key: @draft.signer_role_key, recipients: })
+    end
+
+    # Repeating a confirmation must preserve a current dispatch snapshot and
+    # any attempts started after it. The confirmation time sets the lifetime,
+    # so a new timestamp alone cannot turn an identical retry into an edit.
+    def current_confirmation?(occurrence, stored, options)
+      return false unless occurrence&.state == "active" && occurrence.created_by_id == @actor.id &&
+        occurrence.activation_version == @setting.cohort_email_activation_version && self.class.consented?(stored)
+      return false unless stored["digest"] == options["digest"] && stored["actor_id"] == options["actor_id"]
+
+      snapshot = occurrence.message_snapshot
+      return false unless AdHocIntent.intact?(snapshot)
+
+      timestamp_fields = %w[confirmed_at cutoff_date message_digest]
+      snapshot.except(*timestamp_fields) == @snapshot.except(*timestamp_fields) &&
+        !@context.scope(CohortEmailRecipientDelivery).exists?(occurrence_id: occurrence.id, scrubbed: false, state: "review_required")
     end
 
     # A fresh confirmation for a posted Update's email: the new words and

@@ -388,14 +388,18 @@ it('shows server refusal instead of reporting success when retrying a lost-respo
   expect(onSaved).not.toHaveBeenCalled()
 })
 
-it('keeps an identical-confirmation create replay as a no-op without calling PATCH', async () => {
+it.each([
+  ['queued', { queued: 12, sent: 0, needs_review: 0, not_sent: 0 }],
+  ['needs_confirmation', { queued: 0, sent: 0, needs_review: 12, not_sent: 0 }],
+  ['stopped', { queued: 0, sent: 0, needs_review: 0, not_sent: 12 }],
+] as const)('keeps an identical-confirmation create replay as a no-op when the email is %s', async (state, counts) => {
   const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
   const onSaved = vi.fn()
-  const queued = status({ state: 'queued', counts: { queued: 12, sent: 0, needs_review: 0, not_sent: 0 } })
+  const savedEmail = status({ state, counts })
   mocks.create
     .mockRejectedValueOnce(new Error('Network error'))
     .mockResolvedValueOnce({
-      data: { announcement: { id: 62, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'published', cohort_email: queued } as unknown as Announcement },
+      data: { announcement: { id: 62, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'published', cohort_email: savedEmail } as unknown as Announcement },
       error: null,
     })
   function Harness() {
@@ -414,7 +418,7 @@ it('keeps an identical-confirmation create replay as a no-op without calling PAT
 
   await act(async () => post().click())
   expect(mocks.update).not.toHaveBeenCalled()
-  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 62, cohort_email: queued }), 'posted')
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 62, cohort_email: savedEmail }), 'posted')
 })
 
 it('reconciles email-only changes on a replayed draft while keeping unchanged draft replays as no-ops', async () => {

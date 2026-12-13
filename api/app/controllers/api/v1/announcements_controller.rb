@@ -149,9 +149,6 @@ module Api
                 recipient_cohort: (target if posting))
             end
             @announcement.lock!
-            retry_with_update_email!(email, email_mode:,
-              posting: (@announcement.draft? || @announcement.published_at.nil?) && params[:status].to_s == "published",
-              target_cohort_id: (@announcement.draft? ? announcement_params[:cohort_id].presence : nil) || @announcement.cohort_id)
             refresh_management_authorization!
             # A draft or scheduled update in a cohort these staff can no longer
             # act on (their assignment went, or it moved to a cohort they don't
@@ -168,6 +165,10 @@ module Api
             if SchoolContext.enabled? && permitted[:cohort_id].present? && !current_school_context&.cohorts&.exists?(id: permitted[:cohort_id])
               next :cohort_not_found
             end
+
+            retry_with_update_email!(email, email_mode:,
+              posting: never_posted && permitted[:status].to_s == "published",
+              target_cohort_id: (@announcement.draft? ? permitted[:cohort_id].presence : nil) || @announcement.cohort_id)
 
             @announcement.assign_attributes(permitted)
             # The audience it would have after this request.
