@@ -371,6 +371,176 @@ class CohortEmailManualCertificateTest < ActionDispatch::IntegrationTest
     assert_equal [ sent_learner.email, held_learner.email ], @sent_payloads.map { |payload| payload.fetch("to") }
   end
 
+  test "an unchanged manual occasion retries an unattempted progress hold on reapproval without fresh fanout" do
+    @cohort.update!(content_defaults: { @module.id.to_s => { "assigned" => true, "unlocked" => true } })
+    manual = template("blockers", rules: {
+      "trigger" => { "kind" => "manual" },
+      "variants" => [ { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+        "subject" => "Great start", "body" => "Keep going." } ]
+    })
+    pin_entries("welcome" => dated_template, "blockers" => manual)
+    held_learner = person("manual-held", :student)
+    sent_learner = person("manual-sent", :student)
+    held_enrollment = nil
+    travel_to(Time.utc(2027, 3, 1, 12)) do
+      held_enrollment = enroll(held_learner)
+      enroll(sent_learner)
+      approve_schedule
+    end
+    travel_to(Time.utc(2027, 3, 16, 13, 30)) { confirm("blockers", SecureRandom.uuid) }
+    assert_response :created
+    plan_at(Time.utc(2027, 3, 16, 13, 40))
+
+    occurrence = CohortEmailOccurrence.where(school_id: @school.id, source_kind: "manual").sole
+    held, sent = [ held_learner, sent_learner ].map do |learner|
+      CohortEmailRecipientDelivery.find_by!(school_id: @school.id, occurrence_id: occurrence.id, recipient_user_id: learner.id)
+    end
+
+    original = LearnerProgress.method(:new)
+    failing = lambda do |enrollment, **options|
+      raise ArgumentError, "unreadable synthetic progress" if enrollment.id == held_enrollment.id
+
+      original.call(enrollment, **options)
+    end
+    LearnerProgress.stub(:new, failing) { dispatch_at(Time.utc(2027, 3, 16, 14)) }
+    assert_equal [ "review_required", "progress_unavailable" ], held.reload.values_at(:state, :reason_code)
+    assert_equal "accepted", sent.reload.state
+    item = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: held.id)
+
+    late_learner = person("manual-late", :student)
+    travel_to(Time.utc(2027, 3, 16, 14, 5)) { enroll(late_learner) }
+    unchanged = -> { [ occurrence.reload.attributes.slice(*%w[state initial_fanout_last_enrollment_id initial_fanout_completed_at
+      staff_fanout_completed_at scheduled_at expires_at]), sent.reload.attributes.except("updated_at") ] }
+    before = unchanged.call
+
+    pin_entries("welcome" => dated_template(number: 2), "blockers" => manual)
+    travel_to(Time.utc(2027, 3, 16, 14, 10)) { approve_schedule }
+    assert_equal CohortEmailScheduleRevision.active.find_by!(cohort: @cohort).id, occurrence.reload.schedule_revision_id
+    assert_equal [ "planned", nil ], held.reload.values_at(:state, :reason_code)
+    assert_equal "reapproved", item.reload.resolution_code
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: held.id)
+    after = unchanged.call
+    assert_equal before.first, after.first
+    assert_equal before.last.except("schedule_revision_id"), after.last.except("schedule_revision_id")
+
+    plan_at(Time.utc(2027, 3, 16, 14, 15))
+    assert_nil CohortEmailRecipientDelivery.find_by(school_id: @school.id, occurrence_id: occurrence.id, recipient_user_id: late_learner.id)
+
+    dispatch_at(Time.utc(2027, 3, 16, 14, 20))
+    assert_equal "accepted", held.reload.state
+    assert_equal [ sent_learner.email, held_learner.email ], @sent_payloads.map { |sent_mail| sent_mail.fetch("to") }
+  end
+
+  test "unchanged manual progress retry preserves hold, cutoff, attempt, resolved, ad-hoc and changed-copy controls" do
+    @cohort.update!(content_defaults: { @module.id.to_s => { "assigned" => true, "unlocked" => true } })
+    manual = template("blockers", rules: {
+      "trigger" => { "kind" => "manual" },
+      "variants" => [ { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+        "subject" => "Great start", "body" => "Keep going." } ]
+    })
+    pin_entries("welcome" => dated_template, "blockers" => manual)
+    learners = %w[retry unrelated cutoff attempted ambiguous uncertain].index_with { |name| person("ctrl-#{name}", :student) }
+    travel_to(Time.utc(2027, 3, 1, 12)) do
+      learners.each_value { |learner| enroll(learner) }
+      approve_schedule
+    end
+
+    travel_to(Time.utc(2027, 3, 16, 13, 30)) do
+      confirm("blockers", SecureRandom.uuid)
+      assert_response :created
+    end
+    active_occurrence = CohortEmailOccurrence.where(school_id: @school.id, source_kind: "manual").sole
+
+    travel_to(Time.utc(2027, 3, 16, 13, 31)) do
+      confirm("blockers", SecureRandom.uuid)
+      assert_response :created
+    end
+    resolved_occurrence = CohortEmailOccurrence.where(school_id: @school.id, source_kind: "manual").where.not(id: active_occurrence.id).sole
+
+    travel_to(Time.utc(2027, 3, 16, 13, 32)) do
+      confirm("blockers", SecureRandom.uuid)
+      assert_response :created
+    end
+    completed_occurrence = CohortEmailOccurrence.where(school_id: @school.id, source_kind: "manual")
+      .where.not(id: [ active_occurrence.id, resolved_occurrence.id ]).sole
+
+    plan_at(Time.utc(2027, 3, 16, 13, 40))
+
+    reapprove_at = Time.utc(2027, 3, 16, 14, 10)
+    deliveries = learners.transform_values do |learner|
+      CohortEmailRecipientDelivery.find_by!(school_id: @school.id, occurrence_id: active_occurrence.id, recipient_user_id: learner.id)
+    end
+    deliveries.fetch("retry").update!(state: "review_required", reason_code: "progress_unavailable")
+    deliveries.fetch("unrelated").update!(state: "review_required", reason_code: "missing_required_field")
+    deliveries.fetch("cutoff").update!(state: "review_required", reason_code: "progress_unavailable", resolved_cutoff_at: reapprove_at)
+    deliveries.fetch("attempted").update!(state: "review_required", reason_code: "progress_unavailable",
+      first_attempted_at: Time.utc(2027, 3, 16, 14), replay_deadline_at: Time.utc(2027, 3, 17, 14), attempt_number: 1)
+    deliveries.fetch("ambiguous").update!(state: "review_required", reason_code: "progress_unavailable", ever_ambiguous: true)
+    deliveries.fetch("uncertain").update!(state: "retryable_uncertain", reason_code: "provider_timeout",
+      first_attempted_at: Time.utc(2027, 3, 16, 14), replay_deadline_at: Time.utc(2027, 3, 17, 14), attempt_number: 1, ever_ambiguous: true)
+
+    open_items = %w[retry unrelated cutoff attempted ambiguous].index_with do |key|
+      delivery = deliveries.fetch(key)
+      CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "reapproval_required:delivery:#{delivery.id}",
+        reason_code: "reapproval_required", schedule_revision_id: active_occurrence.schedule_revision_id,
+        occurrence_id: active_occurrence.id, recipient_delivery_id: delivery.id)
+    end
+
+    resolved_delivery = CohortEmailRecipientDelivery.find_by!(school_id: @school.id, occurrence_id: resolved_occurrence.id,
+      recipient_user_id: learners.fetch("retry").id)
+    resolved_delivery.update!(state: "review_required", reason_code: "progress_unavailable")
+    resolved_occurrence.update!(message_snapshot: resolved_occurrence.message_snapshot.merge("resolved_separately" => true))
+
+    completed_delivery = CohortEmailRecipientDelivery.find_by!(school_id: @school.id, occurrence_id: completed_occurrence.id,
+      recipient_user_id: learners.fetch("retry").id)
+    completed_delivery.update!(state: "review_required", reason_code: "progress_unavailable")
+    completed_occurrence.update!(state: "completed")
+
+    ad_hoc_occurrence = CohortEmailOccurrence.create!(school: @school, cohort: @cohort,
+      template_key: CohortEmails::AdHocIntent::TEMPLATE_KEY, occurrence_key: "manual:ad-hoc-progress",
+      source_kind: "manual", source_key: "ad-hoc-progress", activation_version: @setting.reload.cohort_email_activation_version,
+      state: "active", message_snapshot: { "name" => "One-off" })
+    ad_hoc_delivery = CohortEmailRecipientDelivery.create!(school: @school, occurrence: ad_hoc_occurrence,
+      recipient_user: learners.fetch("retry"), recipient_key: "k1:#{"12" * 32}",
+      state: "review_required", reason_code: "progress_unavailable", next_eligible_at: Time.utc(2027, 3, 16, 14),
+      resolved_cutoff_at: Time.utc(2027, 3, 17, 14))
+
+    prior_revision_id = active_occurrence.schedule_revision_id
+    pin_entries("welcome" => dated_template(number: 2), "blockers" => manual)
+    travel_to(reapprove_at) { approve_schedule }
+
+    assert_equal [ "planned", nil ], deliveries.fetch("retry").reload.values_at(:state, :reason_code)
+    assert_equal "reapproved", open_items.fetch("retry").reload.resolution_code
+
+    assert_equal [ "review_required", "missing_required_field" ], deliveries.fetch("unrelated").reload.values_at(:state, :reason_code)
+    assert_equal [ "review_required", "progress_unavailable" ], deliveries.fetch("cutoff").reload.values_at(:state, :reason_code)
+    assert_equal [ "review_required", "progress_unavailable" ], deliveries.fetch("attempted").reload.values_at(:state, :reason_code)
+    assert_equal [ "review_required", "progress_unavailable" ], deliveries.fetch("ambiguous").reload.values_at(:state, :reason_code)
+    assert_equal [ "retryable_uncertain", "provider_timeout" ], deliveries.fetch("uncertain").reload.values_at(:state, :reason_code)
+    %w[unrelated cutoff attempted ambiguous].each do |key|
+      assert_nil open_items.fetch(key).reload.resolved_at, "Expected #{key} attention item to remain open"
+    end
+
+    assert_equal prior_revision_id, resolved_occurrence.reload.schedule_revision_id
+    assert_equal [ "review_required", "progress_unavailable" ], resolved_delivery.reload.values_at(:state, :reason_code)
+    assert_equal "completed", completed_occurrence.reload.state
+    assert_equal [ "review_required", "progress_unavailable" ], completed_delivery.reload.values_at(:state, :reason_code)
+    assert_nil ad_hoc_occurrence.reload.schedule_revision_id
+    assert_equal [ "review_required", "progress_unavailable" ], ad_hoc_delivery.reload.values_at(:state, :reason_code)
+
+    # A changed copy still cancels unsent deliveries instead of retrying a progress hold.
+    deliveries.fetch("retry").update!(state: "review_required", reason_code: "progress_unavailable")
+    changed = template("blockers", number: 2, rules: {
+      "trigger" => { "kind" => "manual" },
+      "variants" => [ { "key" => "great_start", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+        "subject" => "Great start", "body" => "Keep going." } ]
+    })
+    pin_entries("welcome" => dated_template(number: 2), "blockers" => changed)
+    travel_to(Time.utc(2027, 3, 16, 14, 20)) { approve_schedule }
+    assert_equal "cancelled", active_occurrence.reload.state
+    assert_equal [ "cancelled", "schedule_entry_removed" ], deliveries.fetch("retry").reload.values_at(:state, :reason_code)
+  end
+
   test "approval and adoption keep recent manual sends and one-off occasions without an entry stay unlisted" do
     manual = template("blockers", rules: { "trigger" => { "kind" => "manual" } })
     pin_entries("welcome" => dated_template, "blockers" => manual)
