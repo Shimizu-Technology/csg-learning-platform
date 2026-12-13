@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_13_031346) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_13_205800) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "btree_gist"
   enable_extension "pg_catalog.plpgsql"
@@ -662,6 +662,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_031346) do
     t.index ["school_id", "occurrence_id", "recipient_user_id"], name: "idx_cohort_email_deliveries_occ_user", unique: true, where: "(recipient_user_id IS NOT NULL)"
     t.index ["school_id", "replay_deadline_at", "id"], name: "idx_cohort_email_deliveries_replay_deadline", where: "(replay_body IS NOT NULL)"
     t.index ["school_id", "resolved_cutoff_at", "id"], name: "idx_cohort_email_deliveries_cutoff_expiry", where: "(((state)::text = ANY ((ARRAY['planned'::character varying, 'held'::character varying, 'retryable_uncertain'::character varying, 'review_required'::character varying])::text[])) AND (resolved_cutoff_at IS NOT NULL))"
+    t.index ["school_id", "resolved_cutoff_at", "id"], name: "idx_cohort_email_deliveries_pending_signer_recheck", where: "((scrubbed = false) AND ((state)::text = 'review_required'::text) AND ((reason_code)::text = 'signer_needs_reassignment'::text) AND (recipient_user_id IS NOT NULL) AND (resolved_cutoff_at IS NOT NULL) AND ((dispatch_timing ->> 'signer_review_recheck'::text) = 'true'::text))"
     t.index ["school_id", "resolved_cutoff_at", "next_eligible_at", "id"], name: "idx_cohort_email_deliveries_claimable", order: { next_eligible_at: "NULLS FIRST" }, where: "((state)::text = ANY ((ARRAY['planned'::character varying, 'held'::character varying, 'retryable_uncertain'::character varying])::text[]))"
     t.check_constraint "(state::text <> ALL (ARRAY['accepted'::character varying, 'skipped'::character varying, 'failed'::character varying, 'uncertain'::character varying, 'cancelled'::character varying, 'expired'::character varying]::text[])) OR replay_body IS NULL", name: "chk_cohort_email_deliveries_terminal_no_replay"
     t.check_constraint "NOT scrubbed OR attempt_approval_digest IS NULL AND attempt_required_logistics IS NULL", name: "chk_cohort_email_deliveries_scrubbed_attempt_binding"
