@@ -32,12 +32,12 @@ function updateEmailCopy(item: Item) {
     return {
       heading: 'Update email needs a current admin',
       detail: update.school_signed
-        ? 'The admin who confirmed this email can no longer send it. It still signs as the school. A current admin confirms it again from the update.'
-        : 'The admin who confirmed this email can no longer send or sign it. A current admin confirms it again from the update, as the school or as one of their own roles.',
+        ? 'The confirming admin or school signature needs review. It still signs as the school. A current admin confirms it again from the update.'
+        : 'The confirming admin or signer for this email needs review. A current admin confirms it again from the update, as the school or as one of their own roles.',
     }
   }
   if (item.reason_code === 'reapproval_required') {
-    return { heading: 'Update email needs confirming again', detail: 'The update’s words changed after its email was confirmed. An admin confirms the new words from the update.' }
+    return { heading: 'Update email needs confirming again', detail: 'Review and confirm the current update copy from the update before emailing it.' }
   }
   return null
 }

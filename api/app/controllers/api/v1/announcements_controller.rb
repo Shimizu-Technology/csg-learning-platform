@@ -192,7 +192,9 @@ module Api
             end
             if email_mode
               email.lock_cohort_rows!(@announcement.cohort)
-              email.prepare!(@announcement, posting: never_posted && @announcement.published?, admin: current_school_admin?)
+              email.prepare!(@announcement, posting: never_posted && @announcement.published?,
+                scheduling: params.key?(:scheduled_for) && @announcement.draft? && @announcement.scheduled_for.present?,
+                admin: current_school_admin?)
             end
             next :invalid unless @announcement.save
 

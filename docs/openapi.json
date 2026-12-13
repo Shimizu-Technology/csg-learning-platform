@@ -51490,7 +51490,7 @@
               },
               "school_signed": {
                 "type": "boolean",
-                "description": "True when the email signs as the school: the confirming admin lost authority, not a signer."
+                "description": "True when the email signs as the school rather than a staff role."
               }
             },
             "required": [

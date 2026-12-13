@@ -278,7 +278,7 @@ module CohortEmails
     # the save. Decides what happens to the stored confirmation and what the
     # save does to email. Raises Unavailable or Conflict to refuse the save.
     # admin: whether the person saving is a current school admin.
-    def prepare!(announcement, posting:, admin:)
+    def prepare!(announcement, posting:, admin:, scheduling: false)
       @announcement, @posting, @plan = announcement, posting, nil
       return unless @enabled
       if @request && !admin
@@ -321,7 +321,7 @@ module CohortEmails
         options = cleared(stored, "turned_off")
         @plan = :stop if posted_before && occurrence
       elsif self.class.consented?(stored) || self.class.held?(stored)
-        scheduling = announcement.draft? && announcement.scheduled_for.present? && announcement.will_save_change_to_scheduled_for?
+        scheduling = announcement.draft? && announcement.scheduled_for.present? && (scheduling || announcement.will_save_change_to_scheduled_for?)
         reason = if !admin && posting then "instructor_post"
         elsif !admin && scheduling then "instructor_schedule"
         # The admin posting or scheduling someone else's confirmation must still be one.
@@ -627,6 +627,7 @@ module CohortEmails
     # email off.
     def check_consent!(announcement, stored, fingerprint)
       unless stored["activation_version"] == @setting.cohort_email_activation_version && stored["fingerprint"] == fingerprint &&
+          self.class.send_time_of(stored) == DEFAULT_SEND_TIME &&
           publication_consent!(announcement, stored, cohort_for(announcement))
         raise Conflict.new("update_email_reconfirm", "Confirm the email again, or turn it off, before posting.")
       end
@@ -732,7 +733,9 @@ module CohortEmails
     end
 
     def hold_for_reassignment!(occurrence, cohort)
-      deliveries = unsent(occurrence).to_a # L11
+      pending, private_ids = pending_deliveries(occurrence) # L11
+      deliveries, private_deliveries = pending.partition { |delivery| !private_ids.include?(delivery.id) }
+      retire_private_deliveries(private_deliveries)
       deliveries.each do |delivery|
         delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: AdHocIntent::REVIEW, settled_at: nil)
       end
@@ -787,13 +790,17 @@ module CohortEmails
       # Learner-local copies go by each learner's own zone, read as the planner reads it.
       local = @snapshot.dig("rules", "recipient_local_send_window") == true
       zones = local ? User.where(id: deliveries.map(&:recipient_user_id).compact).index_by(&:id) : {}
-      replanned = deliveries.filter_map do |delivery|
+      replanned = []
+      untimeable = []
+      deliveries.each do |delivery|
         user = zones[delivery.recipient_user_id]
         timing = policy.timing(user:, learner: !user.nil?, joined_at: @now, approved_at: @now, catch_up: false)
-        next unless timing
-
-        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
-        delivery.id
+        if timing
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
+          replanned << delivery.id
+        else
+          untimeable << delivery
+        end
       end
       # Mail is waiting but none of it can go before the email expires: keep
       # the hold rather than report it confirmed. The save rolls back.
@@ -803,6 +810,11 @@ module CohortEmails
       retire_private_deliveries(private_deliveries)
       retired_public_ids = []
       issues = []
+      untimeable.each do |delivery|
+        delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "expired", reason_code: "no_send_window_before_cutoff", settled_at: @now)
+        retired_public_ids << delivery.id
+        issues << [ delivery, "required_mail_at_cutoff" ] if required_delivery?(occurrence, delivery)
+      end
       if copy_changed
         attempted.each do |delivery|
           private_skip = private_ids.include?(delivery.id)

@@ -221,7 +221,7 @@ it('says an update’s held email is confirmed again from the update, and when t
     expect(school.textContent).toContain('It still signs as the school. A current admin confirms it again from the update.')
     expect(school.querySelector('a')!.getAttribute('href')).toBe('/announcements/31?scope=manage&audience=cohort&cohort_id=7&edit=1')
     expect(school.textContent).not.toContain('Review schedule')
-    expect(role.textContent).toContain('can no longer send or sign it')
+    expect(role.textContent).toContain('confirming admin or signer for this email needs review')
     expect(role.querySelector('a')!.textContent).toBe('Review update')
     expect(schedule.querySelector('h3')!.textContent).toBe('Signer needs reassignment')
     expect(schedule.querySelector('a')!.textContent).toBe('Review schedule')

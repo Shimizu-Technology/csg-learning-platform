@@ -153,14 +153,20 @@ module CohortEmails
     # learners are left out. Returns the number inserted.
     def fan_out!(occurrence, cohort:, users:, memberships:, now:, timing: nil, key_ring: RecipientKey.from_env)
       snapshot = occurrence.message_snapshot
-      timing ||= send_timing(EnrollmentPolicy.new(snapshot, cohort:, now:), now:)
-      return 0 unless timing
-
       rules = snapshot.fetch("rules")
+      policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
+      recipient_local = timing.nil? && rules["recipient_local_send_window"] == true
+      shared_timing = timing || (send_timing(policy, now:) unless recipient_local)
+      return 0 if !recipient_local && shared_timing.nil?
+
       learners, staff = recipients(cohort, users:, memberships:, now:, students: rules.dig("audience", "students"),
         staff: rules.dig("audience", "staff"), category: rules["category"])
-      rows = (learners + staff).sort.map do |id|
-        timing.merge(school_id: occurrence.school_id, occurrence_id: occurrence.id, recipient_user_id: id,
+      by_id = users.index_by(&:id)
+      rows = (learners.map { |id| [ id, true ] } + staff.map { |id| [ id, false ] }).sort.filter_map do |id, learner|
+        row_timing = recipient_local ? policy.timing(user: by_id.fetch(id), learner:, joined_at: now, approved_at: now, catch_up: false) : shared_timing
+        next unless row_timing
+
+        row_timing.merge(school_id: occurrence.school_id, occurrence_id: occurrence.id, recipient_user_id: id,
           recipient_key: key_ring.current_for(school_id: occurrence.school_id, user_id: id), state: "planned")
       end
       CohortEmailRecipientDelivery.insert_all(rows, returning: false) if rows.any?

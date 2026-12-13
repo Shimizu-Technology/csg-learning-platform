@@ -304,7 +304,10 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal [ true, false ], [ school_signed, role_signed ].map { |update|
       items.find { |item| item.dig("update_email", "update_id") == update.id }.dig("update_email", "school_signed")
     }
-    assert items.all? { |item| item["reason_code"] == "signer_needs_reassignment" && item["can_reapprove"] }
+    assert items.all? { |item|
+      item["reason_code"] == "signer_needs_reassignment" && item["can_reconfirm_update"] && !item["can_reapprove"] &&
+        item["announcement_id"] == item.dig("update_email", "update_id")
+    }
 
     # A current admin confirms the held email again from the posted Update.
     travel_to(AT + 1.hour + 5.minutes) do
@@ -834,6 +837,106 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
         dispatch(AT + 1.hour, [], transport: refusing_transport)
       end
     end
+  end
+
+  test "an instructor saving the same scheduled_for clears a confirmed Update email" do
+    id = travel_to(NOW) do
+      created = schedule_update(@instructor, at: AT)
+      assert_response :created
+      id = created.dig("announcement", "id")
+
+      preview = email_preview(@admin, send_time: "learner_local")
+      patch_update(@admin, id, { cohort_email: confirmation(preview) })
+      assert_response :ok
+      assert_equal "confirmed", payload.dig("announcement", "cohort_email", "state")
+
+      patch_update(@instructor, id, { scheduled_for: AT.iso8601 })
+      assert_response :ok
+      admin_view = get_update(@admin, id)
+      assert_equal "off", admin_view.dig("announcement", "cohort_email", "state")
+      assert_equal "instructor_schedule", admin_view.dig("announcement", "cohort_email", "cleared_reason")
+      id
+    end
+
+    tick(AT)
+    assert Announcement.find(id).published?
+    assert_nil update_occurrence(Announcement.find(id))
+  end
+
+  test "posting a learner-local scheduled draft immediately requires a fresh school-window confirmation" do
+    travel_to(NOW) do
+      preview = email_preview(@admin, send_time: "learner_local")
+      created = schedule_update(@admin, at: AT, cohort_email: confirmation(preview))
+      assert_response :created
+      id = created.dig("announcement", "id")
+
+      patch_update(@admin, id, { status: "published" })
+      assert_response :conflict
+      assert_equal "update_email_reconfirm", payload["code"]
+      assert Announcement.find(id).draft?
+      assert_nil update_occurrence(Announcement.find(id))
+    end
+  end
+
+  test "reconfirming a learner-local Update expires copies whose time zone has no window before cutoff" do
+    utc_learner = learner("Utc", time_zone: "UTC")
+    kathmandu = learner("Kathmandu", time_zone: "Asia/Kathmandu")
+    id = travel_to(NOW) do
+      preview = email_preview(@admin, send_time: "learner_local")
+      created = schedule_update(@admin, at: AT, cohort_email: confirmation(preview))
+      assert_response :created
+      created.dig("announcement", "id")
+    end
+
+    tick(AT)
+    update = Announcement.find(id)
+    occurrence = update_occurrence(update)
+    assert_not_nil occurrence
+    km_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occurrence.id, recipient_user_id: kathmandu.id)
+    assert_equal "planned", km_delivery.state
+
+    # Narrow the send window to 09:00-09:30: UTC's 09:00 hourly tick fits,
+    # while Asia/Kathmandu (+05:45) ticks at :45 so no hourly tick falls in 09:00-09:30.
+    CohortEmailConfiguration.find_by!(cohort: @cohort).update!(send_window_override: WINDOW.merge("start_minute" => 540, "end_minute" => 570))
+    travel_to(AT + 5.minutes) do
+      edited_body = "Class meets in room 8."
+      repreview = email_preview(@admin, body: edited_body, send_time: "learner_local")
+      patch_update(@admin, id, { body: edited_body, cohort_email: confirmation(repreview) })
+      assert_response :ok
+    end
+
+    km_delivery.reload
+    assert_equal "expired", km_delivery.state
+    assert_equal "no_send_window_before_cutoff", km_delivery.reason_code
+    assert CohortEmailAttentionItem.exists?(occurrence_id: occurrence.id, recipient_delivery_id: km_delivery.id,
+      reason_code: "required_mail_at_cutoff", resolved_at: nil)
+    utc_delivery = CohortEmailRecipientDelivery.find_by!(occurrence_id: occurrence.id, recipient_user_id: utc_learner.id)
+    assert_equal "planned", utc_delivery.state
+  end
+
+  test "an unavailable recipient key ring at the tick abandons the email without blocking the in-app post" do
+    id = travel_to(NOW) do
+      preview = email_preview(@admin, send_time: "learner_local")
+      created = schedule_update(@admin, at: AT, cohort_email: confirmation(preview))
+      assert_response :created
+      created.dig("announcement", "id")
+    end
+
+    original = ENV["COHORT_EMAIL_RECIPIENT_KEY_RING"]
+    ENV["COHORT_EMAIL_RECIPIENT_KEY_RING"] = ""
+    begin
+      metrics = tick(AT)
+    ensure
+      ENV["COHORT_EMAIL_RECIPIENT_KEY_RING"] = original
+    end
+
+    assert_equal 1, metrics[:sent]
+    assert_equal 0, metrics[:failed]
+    update = Announcement.find(id)
+    assert update.published?
+    assert_nil update_occurrence(update)
+    assert_equal "recipient_key_unavailable", update.cohort_email_options["cleared_reason"]
+    assert_equal false, update.cohort_email_options["consent"]
   end
 
   private

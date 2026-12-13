@@ -109,7 +109,8 @@ function emailReplayDiffers(requested: UpdateEmailRequest | undefined, saved: An
   const email = saved.cohort_email
   if (requested?.enabled) {
     if (saved.status === 'draft') {
-      return !(email?.state === 'confirmed' && email.consent && email.category === requested.category && email.signer_role_key === requested.signer_role_key)
+      return !(email?.state === 'confirmed' && email.consent && email.category === requested.category &&
+        email.signer_role_key === requested.signer_role_key && (email.send_time ?? 'school') === (requested.send_time ?? 'school'))
     }
     // The saved occurrence can move to a hold or finish while the create
     // response is missing. Its current state does not change the sent choice.

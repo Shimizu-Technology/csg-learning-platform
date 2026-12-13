@@ -105,6 +105,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
   const [options, setOptions] = useState<Options | null>(null)
   const [hidden, setHidden] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [retryLoad, setRetryLoad] = useState(0)
   const [checked, setChecked] = useState(Boolean(stored))
   const [category, setCategory] = useState<Category>((status?.category as Category | null) ?? 'required_logistics')
   const [signer, setSigner] = useState(status?.signer_role_key ?? '')
@@ -152,7 +153,7 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
       }
     })
     return () => request.abort()
-  }, [cohortId, isAdmin, reload])
+  }, [cohortId, isAdmin, reload, retryLoad])
 
   useEffect(() => () => previewRequest.current?.abort(), [])
   // New words, type or signer: a preview still loading is for the old ones.
@@ -241,7 +242,10 @@ export function UpdateEmailOption({ cohortId, title, body, posted, scheduling, s
         <span className="font-normal text-ink-secondary">{options ? `to ${learners} in this cohort` : ''}</span>
       </label>
       {status && status.state !== 'off' && <p className="text-sm text-ink-secondary" data-testid="update-email-status">{updateEmailStatusLabel(status)}</p>}
-      {loadError && <p role="alert" className="text-sm text-danger-ink">{loadError}</p>}
+      {loadError && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger-ink">
+        <p>{loadError}</p>
+        <Button type="button" variant="secondary" disabled={disabled} onClick={() => setRetryLoad((value) => value + 1)}>Retry</Button>
+      </div>}
       {!checked && (stored || submittedEmail) && (
         <p role="status" className="text-sm text-ink-secondary">
           {posted ? 'Saving stops email that hasn’t gone out yet.' : 'Saving turns email off for this update.'}

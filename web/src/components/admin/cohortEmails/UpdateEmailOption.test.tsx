@@ -618,6 +618,73 @@ it('lets the composer schedule an update with its confirmed email', async () => 
   })
 })
 
+it('offers a Retry button when email settings fail to load and preserves the update text', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  mocks.options
+    .mockResolvedValueOnce({ data: null, error: 'Temporary network error', status: 503 })
+    .mockResolvedValueOnce({ data: options, error: null })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={vi.fn()} />
+  }
+  await act(async () => root.render(<Harness />))
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain('Temporary network error')
+  expect(emailBox().disabled).toBe(true)
+
+  await act(async () => button('Retry')!.click())
+  expect(mocks.options).toHaveBeenCalledTimes(2)
+  expect(emailBox().disabled).toBe(false)
+  expect(host.querySelector<HTMLInputElement>('input[value="Room change"]')).not.toBeNull()
+})
+
+it('reconciles a changed send_time on a replayed scheduled draft create', async () => {
+  const cohort = { id: 9, name: 'Demo cohort', enrolled_count: 12 } as CohortSummary
+  const onSaved = vi.fn()
+  const savedLocal = status({ state: 'confirmed', consent: true, send_time: 'learner_local' })
+  const savedSchool = status({ state: 'confirmed', consent: true, send_time: 'school' })
+  mocks.preview.mockImplementation(async (_id, draft) => ({
+    data: { ...preview, send_time: draft.send_time ?? 'school', preview_digest: `digest-${draft.send_time ?? 'school'}` },
+  }))
+  mocks.create
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: { announcement: { id: 91, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'draft', scheduled_for: '2099-03-16T09:00:00Z', scheduled_send_push: true, cohort_email: savedLocal } as unknown as Announcement },
+      error: null,
+    })
+  mocks.update.mockResolvedValueOnce({
+    data: { announcement: { id: 91, title: 'Room change', body: 'Class meets in room 4.', audience: 'cohort', cohort_id: 9, pinned: false, status: 'draft', scheduled_for: '2099-03-16T09:00:00Z', scheduled_send_push: true, cohort_email: savedSchool } as unknown as Announcement },
+    error: null,
+  })
+  function Harness() {
+    const [form, setForm] = useState<UpdateForm>({ ...EMPTY_UPDATE_FORM, title: 'Room change', body: 'Class meets in room 4.', cohort_id: '9',
+      when: 'schedule', schedule_date: '2099-03-16', schedule_hour: '9' })
+    return <UpdateComposer form={form} setForm={setForm} cohorts={[cohort]} contextCohort={cohort} defaultCohortId="9" onSaved={onSaved} />
+  }
+  await act(async () => root.render(<Harness />))
+  const schedule = () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === 'Schedule update')!
+  const emailBox = () => host.querySelector<HTMLInputElement>('[data-testid="update-email-option"] input[type="checkbox"]')!
+
+  await act(async () => emailBox().click())
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => schedule().click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Network error')
+
+  // Switch send_time to school window and retry: replay reconciles via PATCH.
+  const sendTimeSelect = Array.from(host.querySelectorAll('label')).find((label) => label.textContent?.includes('Send each copy'))!.querySelector('select')!
+  await act(async () => {
+    sendTimeSelect.value = 'school'
+    sendTimeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => button('Preview email')!.click())
+  await act(async () => button('Confirm email')!.click())
+  await act(async () => schedule().click())
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.update.mock.calls[0][1]).toMatchObject({ cohort_email: { enabled: true, preview_digest: 'digest-school' } })
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 91, cohort_email: savedSchool }), 'scheduled')
+})
+
 it('asks to confirm a scheduled update’s stored email again when its send time or type of email changes', async () => {
   await render({ scheduling: true, status: status({ send_time: 'learner_local' }) })
   expect(choice).toEqual({ request: undefined, problem: '' })

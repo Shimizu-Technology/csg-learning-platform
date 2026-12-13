@@ -265,6 +265,9 @@ class ScheduledAnnouncementPublisher
   rescue CohortEmails::ScheduleApprover::Conflict => error
     email.abandon!(announcement, error.code)
     @logger.warn("[ScheduledAnnouncementPublisher] announcement_id=#{announcement.id} email_not_queued=#{error.code}")
+  rescue CohortEmails::RecipientKey::InvalidConfiguration => error
+    email.abandon!(announcement, "recipient_key_unavailable")
+    @logger.error("[ScheduledAnnouncementPublisher] announcement_id=#{announcement.id} email_not_queued=recipient_key_unavailable error=#{error.message}")
   end
 
   def scheduler_context(scheduler, slug)
