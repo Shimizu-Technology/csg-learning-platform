@@ -9,6 +9,8 @@ import { Button } from '../../ui/Button'
 type Delivery = components['schemas']['CohortEmailHistoryPage']['deliveries'][number]
 type UnscrubbedDelivery = components['schemas']['CohortEmailHistoryDelivery']
 
+// One-off and other ad hoc email has no library template.
+const ONE_OFF_TEMPLATE_KEY = '_ad_hoc'
 const outcomes: Record<Delivery['state'], string> = {
   planned: 'Planned',
   held: 'On hold',
@@ -45,7 +47,10 @@ function BreakableEmail({ email }: { email: string }) {
 // The email's own name, never its internal keys. A manual send says staff sent it.
 function occasionLabel(delivery: UnscrubbedDelivery) {
   // A generated key (a UUID) means nothing to a reader, so it never stands in for the name.
-  const name = delivery.email_name || (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(delivery.template_key) ? 'Cohort email' : humanize(delivery.template_key))
+  const fallbackName = delivery.template_key === ONE_OFF_TEMPLATE_KEY
+    ? 'One-off email'
+    : (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(delivery.template_key) ? 'Cohort email' : humanize(delivery.template_key))
+  const name = delivery.email_name || fallbackName
   return delivery.source_kind === 'manual' ? `Sent by staff · ${name}` : name
 }
 

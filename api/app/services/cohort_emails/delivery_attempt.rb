@@ -341,7 +341,7 @@ module CohortEmails
     end
 
     def approved_message_digest(occurrence)
-      return unless occurrence.schedule_revision_id && DueWorkSelector.scheduled?(occurrence)
+      return unless (occurrence.schedule_revision_id && DueWorkSelector.scheduled?(occurrence)) || AdHocIntent.occurrence?(occurrence)
 
       digest = occurrence.message_snapshot["message_digest"]
       digest if digest.is_a?(String) && digest.match?(/\A[0-9a-f]{64}\z/)
@@ -368,6 +368,9 @@ module CohortEmails
     def reject_replay(delivery, now, current_required:)
       if delivery.ever_ambiguous?
         finish(delivery, now, "reapproval_after_ambiguous_attempt")
+      elsif AdHocIntent.occurrence?(delivery.occurrence) && ScheduleReconciler.attempted?(delivery)
+        settle(delivery, now, "failed", "reapproval_required")
+        record_attention(delivery, "required_mail_failed") if required?(delivery) || current_required
       else
         delivery.update!(state: "review_required", reason_code: "reapproval_required", replay_body: nil,
           next_eligible_at: nil, queue_lease_token: nil, queue_lease_expires_at: nil,

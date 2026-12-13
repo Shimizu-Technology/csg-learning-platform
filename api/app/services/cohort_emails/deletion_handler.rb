@@ -64,8 +64,8 @@ module CohortEmails
       revisions # L9
       occurrences # L10
       scrub_triggers # L10b
-      own_ids = deliveries # L11
-      attention(own_ids) # L12
+      closed_delivery_ids = deliveries # L11
+      attention(closed_delivery_ids) # L12
       clear(LearningSkipDate, :created_by_id)
     end
 
@@ -84,8 +84,8 @@ module CohortEmails
       detach_roles # L8
       revisions # L9
       occurrences # L10
-      deliveries # L11
-      attention([]) # L12
+      closed_delivery_ids = deliveries # L11
+      attention(closed_delivery_ids) # L12
     end
 
     private
@@ -293,7 +293,7 @@ module CohortEmails
     end
 
     # One sorted pass over the person's own rows and the unsent rows that
-    # relied on their authority. Returns the person's own delivery ids.
+    # relied on their authority. Returns the delivery ids whose old alerts must close.
     def deliveries
       @issues = []
       # The person's own rows are scrubbed on completion, or skipped by dispatch.
@@ -311,8 +311,7 @@ module CohortEmails
       rows = rows.order(:id).lock(LOCK).to_a
       own_ids = rows.filter_map { |row| row.id if @completed && row.recipient_user_id == @user_id }
       scrub_own(own_ids)
-      review(rows.reject { |row| own_ids.include?(row.id) })
-      own_ids
+      own_ids + review(rows.reject { |row| own_ids.include?(row.id) })
     end
 
     # Unsent mail is cancelled. A send that may have reached the provider stays
@@ -337,16 +336,25 @@ module CohortEmails
     # never replays with the removed signer or approval. Recipients who are
     # no longer eligible are left for dispatch to skip privately.
     def review(rows)
-      return if rows.empty?
+      return [] if rows.empty?
 
       excluded = DataDeletionRequest.excluding_from_grade_exports.where(user_id: rows.map(&:recipient_user_id)).distinct.pluck(:user_id).to_set
+      excluded_delivery_ids = []
       rows.each do |delivery|
         if delivery.state == "authorized"
           delivery.update!(reason_code: "reapproval_required") unless delivery.retry_invalidated?
           next
         end
-        next if delivery.recipient_user_id.nil? || excluded.include?(delivery.recipient_user_id) ||
-          delivery.reason_code == "not_eligible_for_email"
+        if delivery.recipient_user_id.nil? || excluded.include?(delivery.recipient_user_id) ||
+            delivery.reason_code == "not_eligible_for_email"
+          excluded_delivery_ids << delivery.id
+          if ScheduleReconciler.ambiguous_attempt?(delivery)
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "uncertain", reason_code: "not_eligible_for_email", settled_at: @now)
+          elsif delivery.replay_body.present?
+            delivery.update!(**ScheduleReconciler::CLEAR_RETRY)
+          end
+          next
+        end
 
         required = required?(delivery)
         if ScheduleReconciler.ambiguous_attempt?(delivery)
@@ -363,6 +371,7 @@ module CohortEmails
           @issues << [ delivery, REVIEW ]
         end
       end
+      excluded_delivery_ids
     end
 
     def required?(delivery)
@@ -373,13 +382,13 @@ module CohortEmails
       (variant || rules)["category"] == "required_logistics"
     end
 
-    # Open items about the person's own mail close with the generic outcome
-    # used for any recipient who is no longer eligible. Mail that relied on
+    # Open items for excluded or scrubbed deliveries close with the generic
+    # no-longer-applicable outcome. Mail that relied on
     # their authority gets the same alert as an unmapped role, and the cohort
     # shows the review even before anything is planned.
-    def attention(own_ids)
+    def attention(closed_delivery_ids)
       keys = @issues.map { |delivery, code| "#{code}:delivery:#{delivery.id}" }
-      delivery_ids = own_ids + @issues.map { |delivery, _| delivery.id }
+      delivery_ids = closed_delivery_ids + @issues.map { |delivery, _| delivery.id }
       items = CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery_ids) if delivery_ids.any?
       items = [ items, (CohortEmailAttentionItem.where(resolved_by_id: @user_id) if @completed) ].compact.reduce(:or)
       ids = items ? items.order(:id).lock(LOCK).ids : []
