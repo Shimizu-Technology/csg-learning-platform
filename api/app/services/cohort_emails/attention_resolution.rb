@@ -87,7 +87,27 @@ module CohortEmails
         pending = deliveries.where(occurrence_id: occurrence.id, state: ScheduleReconciler::PENDING_DELIVERIES + %w[authorized])
         pending.order(:id).lock(lock).to_a
       end
-      item = scope.lock("FOR NO KEY UPDATE").find(candidate.id)
+      # Acquire all L12 attention rows for this transaction in one ascending id query.
+      all_items = CohortEmailAttentionItem.where(school_id: cohort.school_id, cohort_id: cohort.id)
+      lock_scope = all_items.where(id: candidate.id)
+      ad_hoc_summary_key = if delivery && outcome == "resolved_separately" && occurrence && AdHocIntent.occurrence?(occurrence)
+        "#{AdHocIntent::REVIEW}:occurrence:#{occurrence.id}"
+      end
+      if delivery
+        lock_scope = lock_scope.or(all_items.open.where(recipient_delivery_id: delivery.id))
+        if ad_hoc_summary_key
+          lock_scope = lock_scope.or(all_items.open.where(
+            occurrence_id: occurrence.id,
+            recipient_delivery_id: nil,
+            dedupe_key: ad_hoc_summary_key
+          ))
+        end
+      elsif covered
+        lock_scope = lock_scope.or(all_items.open.where(occurrence_id: occurrence.id))
+      end
+      locked_items = lock_scope.order(:id).lock(lock).to_a
+      item = locked_items.find { |row| row.id == candidate.id }
+      raise ActiveRecord::RecordNotFound unless item && scope.exists?(id: item.id)
       raise ActiveRecord::RecordNotFound if AttentionManager.private_skip?(delivery)
 
       if item.resolved_at
@@ -120,17 +140,19 @@ module CohortEmails
       end
 
       item.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
-      related = if delivery
-        scope.open.where(recipient_delivery_id: delivery.id)
-      elsif covered
-        scope.open.where(occurrence_id: occurrence.id)
-      end
-      if related
-        related.order(:id).lock(lock).each do |issue|
+      summary = nil
+      locked_items.each do |issue|
+        next if issue.id == item.id || issue.resolved_at.present?
+
+        if ad_hoc_summary_key && issue.recipient_delivery_id.nil? && issue.dedupe_key == ad_hoc_summary_key
+          summary = issue
+        elsif (delivery && issue.recipient_delivery_id == delivery.id) || covered
           issue.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
         end
       end
-      AdHocIntent.close_exhausted_signer_summary!(occurrence, now) if delivery && outcome == "resolved_separately"
+      if summary && !AdHocIntent.has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
+        summary.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+      end
       details = { resolution: outcome }
       if outcome == "replaced_with_one_off"
         details.merge!(prior_outcome_reconciled: reconciled == true, duplicate_risk_acknowledged: acknowledge == true)

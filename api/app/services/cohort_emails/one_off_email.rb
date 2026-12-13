@@ -179,7 +179,15 @@ module CohortEmails
         occurrence.update!(message_snapshot: snapshot, created_by_id: @actor.id, state: "active", scheduled_at: now,
           expires_at: policy.cutoff_at)
         replanned = deliveries.map do |delivery|
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
+          row_timing = timing
+          if AttentionManager.signer_review_ineligible_hidden?(delivery)
+            recipient = User.find_by(id: delivery.recipient_user_id)
+            recipient_membership = SchoolMembership.find_by(school_id: cohort.school_id, user_id: recipient.id) if recipient
+            if DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user: recipient, membership: recipient_membership, now:)
+              row_timing = timing.merge(dispatch_timing: (timing[:dispatch_timing] || {}).merge("signer_review_ineligible" => true))
+            end
+          end
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **row_timing, state: "planned", reason_code: nil, settled_at: nil)
           delivery.id
         end
         resolve_reviews(cohort, occurrence, replanned, now) # L12

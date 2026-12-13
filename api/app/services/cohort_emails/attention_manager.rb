@@ -37,9 +37,14 @@ module CohortEmails
       candidate_scope(@clock.call).limit(max_items).count
     end
 
+    def self.signer_review_ineligible_hidden?(delivery)
+      delivery.dispatch_timing.is_a?(Hash) && delivery.dispatch_timing["signer_review_ineligible"] == true
+    end
+
     def self.private_skip?(delivery)
       delivery && (delivery.scrubbed? || delivery.recipient_user_id.nil? || delivery.state == "skipped" ||
         delivery.reason_code == "not_eligible_for_email" ||
+        signer_review_ineligible_hidden?(delivery) ||
         DataDeletionRequest.excluding_from_grade_exports.exists?(user_id: delivery.recipient_user_id))
     end
 
@@ -49,10 +54,20 @@ module CohortEmails
 
     def self.visible_in_school(school_id)
       scope = CohortEmailAttentionItem.where(school_id:)
-      hidden_deliveries = private_deliveries(school_id).select(:id)
+      hidden_delivery_ids = hidden_deliveries(school_id).select(:id)
       hidden_occurrences = private_only_occurrences(school_id).select(:id)
-      visible = scope.where(recipient_delivery_id: nil).or(scope.where.not(recipient_delivery_id: hidden_deliveries))
+      visible = scope.where(recipient_delivery_id: nil).or(scope.where.not(recipient_delivery_id: hidden_delivery_ids))
       visible.where(occurrence_id: nil).or(visible.where.not(occurrence_id: hidden_occurrences))
+    end
+
+    # Deliveries whose named attention items (open or resolved history) must be
+    # hidden from admins, including recoverable nonterminal signer-review rows
+    # whose recipient is currently ineligible.
+    def self.hidden_deliveries(school_id)
+      private_deliveries(school_id).or(
+        CohortEmailRecipientDelivery.where(school_id:)
+          .where("cohort_email_recipient_deliveries.dispatch_timing ->> 'signer_review_ineligible' = 'true'")
+      )
     end
 
     def self.private_deliveries(school_id)
@@ -207,10 +222,13 @@ module CohortEmails
       return false unless item[:delivery_id].present?
 
       cast = ActiveModel::Type::Boolean.new
+      timing = item[:delivery_dispatch_timing]
+      timing = JSON.parse(timing) if timing.is_a?(String)
       cast.cast(item[:delivery_scrubbed]) ||
         item[:delivery_recipient_user_id].nil? ||
         item[:delivery_state] == "skipped" ||
         item[:delivery_reason_code] == "not_eligible_for_email" ||
+        (timing.is_a?(Hash) && timing["signer_review_ineligible"] == true) ||
         cast.cast(item[:delivery_recipient_excluded])
     end
 

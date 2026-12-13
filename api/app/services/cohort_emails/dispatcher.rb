@@ -452,9 +452,7 @@ module CohortEmails
 
     def exclude(delivery, now, reason: "not_eligible_for_email")
       close(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", reason)
-      CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id).order(:id).lock("FOR NO KEY UPDATE").each do |item|
-        item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
-      end
+      AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
       false
     end
 

@@ -86,13 +86,50 @@ module CohortEmails
         attempt_number: 0,
         ever_ambiguous: false
       )
-      scope = scope.where.not(id: AttentionManager.private_deliveries(school_id).select(:id)) if exclude_private
+      scope = scope.where.not(id: AttentionManager.hidden_deliveries(school_id).select(:id)) if exclude_private
       scope.exists?
     end
 
-    # Closes an ad-hoc occurrence-level signer review summary at L12 once no
-    # non-private actionable copy remains. Locking the summary row at L12
-    # serializes concurrent delivery expiries while preserving L11 -> L12 order.
+    # Locks the delivery's matching open attention items and (when ad-hoc) the
+    # occurrence's open signer review summary in one ascending id query (L12),
+    # preventing lock-order inversions when the summary id is lower than a
+    # delivery alert id while serializing concurrent expiries.
+    def resolve_delivery_attention_and_summary!(delivery, now, resolution: "no_longer_applicable", reasons: nil)
+      occurrence = delivery.occurrence
+      scope = CohortEmailAttentionItem.open.where(
+        school_id: delivery.school_id,
+        cohort_id: occurrence.cohort_id,
+        recipient_delivery_id: delivery.id
+      )
+      scope = scope.where(reason_code: reasons) if reasons
+
+      if occurrence && occurrence?(occurrence)
+        summary_scope = CohortEmailAttentionItem.open.where(
+          school_id: occurrence.school_id,
+          cohort_id: occurrence.cohort_id,
+          occurrence_id: occurrence.id,
+          recipient_delivery_id: nil,
+          dedupe_key: "#{REVIEW}:occurrence:#{occurrence.id}"
+        )
+        scope = scope.or(summary_scope)
+      end
+
+      summary = nil
+      scope.order(:id).lock("FOR NO KEY UPDATE").each do |item|
+        if item.recipient_delivery_id.nil?
+          summary = item
+        else
+          item.update!(resolved_at: now, resolution_code: resolution)
+        end
+      end
+
+      if summary && !has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
+        summary.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+      end
+    end
+
+    # Closes an ad-hoc occurrence-level signer review summary at L12 when no
+    # other L12 attention items are locked in the transaction.
     def close_exhausted_signer_summary!(occurrence, now)
       return unless occurrence && occurrence?(occurrence)
 

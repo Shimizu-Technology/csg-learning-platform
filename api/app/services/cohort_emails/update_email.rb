@@ -867,7 +867,15 @@ module CohortEmails
         user = zones[delivery.recipient_user_id]
         timing = policy.timing(user:, learner: !user.nil?, joined_at: @now, approved_at: @now, catch_up: false)
         if timing
-          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
+          row_timing = timing
+          if AttentionManager.signer_review_ineligible_hidden?(delivery)
+            recipient = user || User.find_by(id: delivery.recipient_user_id)
+            recipient_membership = SchoolMembership.find_by(school_id: cohort.school_id, user_id: recipient.id) if recipient
+            if DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user: recipient, membership: recipient_membership, now: @now)
+              row_timing = timing.merge(dispatch_timing: (timing[:dispatch_timing] || {}).merge("signer_review_ineligible" => true))
+            end
+          end
+          delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **row_timing, state: "planned", reason_code: nil, settled_at: nil)
           replanned << delivery.id
         else
           untimeable << delivery
@@ -886,11 +894,20 @@ module CohortEmails
         if required_delivery?(occurrence, delivery)
           user = zones[delivery.recipient_user_id]
           untimeable_timing = policy.untimeable_timing(user:, learner: !user.nil?, joined_at: @now)
+          still_hidden = false
+          if AttentionManager.signer_review_ineligible_hidden?(delivery)
+            recipient = user || User.find_by(id: delivery.recipient_user_id)
+            recipient_membership = SchoolMembership.find_by(school_id: cohort.school_id, user_id: recipient.id) if recipient
+            still_hidden = DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user: recipient, membership: recipient_membership, now: @now)
+          end
           attrs = (untimeable_timing || {}).merge(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil,
             state: "review_required", reason_code: "no_eligible_tick", settled_at: nil)
+          if still_hidden
+            attrs[:dispatch_timing] = (attrs[:dispatch_timing] || delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
+          end
           delivery.update!(attrs)
           reblocked_public_ids << delivery.id
-          issues << [ delivery, HELD_REASON ]
+          issues << [ delivery, HELD_REASON ] unless still_hidden
         else
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil, state: "expired", reason_code: "no_eligible_tick", settled_at: @now)
           retired_public_ids << delivery.id

@@ -211,11 +211,16 @@ module CohortEmails
       raise ActiveRecord::Rollback unless pass_time?(remaining)
 
       deadline = delivery.replay_deadline_at || live_now + 23.hours
-      delivery.update!(state: "authorized", reason_code: nil, attempt_token: SecureRandom.uuid,
+      auth_attrs = { state: "authorized", reason_code: nil, attempt_token: SecureRandom.uuid,
         attempt_number: delivery.attempt_number + 1, first_attempted_at: delivery.first_attempted_at || live_now,
         replay_body: request, replay_deadline_at: deadline, attempt_lease_expires_at: [ live_now + 2.minutes, deadline ].min,
         attempt_approval_digest: approval_digest, attempt_required_logistics: required,
-        queue_lease_token: nil, queue_lease_expires_at: nil)
+        queue_lease_token: nil, queue_lease_expires_at: nil }
+      if delivery.dispatch_timing.is_a?(Hash) &&
+          (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
+        auth_attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+      end
+      delivery.update!(auth_attrs)
       raise ActiveRecord::Rollback unless pass_time?(remaining)
 
       [ delivery, quiet_window ]
@@ -318,10 +323,7 @@ module CohortEmails
 
     def settle_excluded(delivery, now)
       settle(delivery, now, delivery.ever_ambiguous? ? "uncertain" : "skipped", "not_eligible_for_email")
-      CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id).order(:id).lock("FOR NO KEY UPDATE").each do |item|
-        item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
-      end
-      AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
+      AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
     end
 
     def settle(delivery, now, state, reason)
@@ -386,21 +388,7 @@ module CohortEmails
     end
 
     def required?(delivery)
-      # Legacy attempts have no trustworthy category. Treat them conservatively
-      # as potentially required, independent of any replacement rules.
-      if delivery.first_attempted_at || delivery.attempt_number.positive? || delivery.ever_ambiguous?
-        delivery.attempt_required_logistics != false
-      else
-        definite_required_unattempted?(delivery.occurrence)
-      end
-    end
-
-    def definite_required_unattempted?(occurrence)
-      rules = occurrence.message_snapshot["rules"]
-      return false unless rules.is_a?(Hash)
-      return false if AudienceEvaluator.progress_rules?(rules)
-
-      rules["category"] == "required_logistics"
+      DeletionHandler.required_for_signer_review?(delivery)
     end
 
     def signer_invalidated_ineligible?(delivery, locks, now)

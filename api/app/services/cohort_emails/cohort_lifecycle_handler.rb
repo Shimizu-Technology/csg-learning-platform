@@ -75,7 +75,15 @@ module CohortEmails
         private_skip = delivery.recipient_user_id.nil? || excluded.include?(delivery.recipient_user_id) ||
           delivery.reason_code == "not_eligible_for_email"
         attempted = ScheduleReconciler.attempted?(delivery)
-        required = attempted ? delivery.attempt_required_logistics != false : required?(occurrence, delivery.variant_key)
+        signer_review = !attempted && DeletionHandler.unattempted_signer_review?(delivery)
+        hidden_ineligible = AttentionManager.signer_review_ineligible_hidden?(delivery)
+        required = if attempted
+          delivery.attempt_required_logistics != false
+        elsif signer_review
+          DeletionHandler.definite_required_unattempted?(occurrence)
+        else
+          required?(occurrence, delivery.variant_key)
+        end
         if delivery.state == "authorized"
           # Keep the committed attempt intact for receipt settlement. Reapproval
           # can move the occurrence back to planned without clearing this fence.
@@ -102,7 +110,7 @@ module CohortEmails
           issues << [ occurrence, delivery, "required_mail_failed" ] if required
         else
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: "reapproval_required")
-          issues << [ occurrence, delivery, "reapproval_required" ] if required
+          issues << [ occurrence, delivery, "reapproval_required" ] if required && !hidden_ineligible
         end
         changed_ids << delivery.id
         retired_ids << delivery.id unless delivery.state == "review_required"

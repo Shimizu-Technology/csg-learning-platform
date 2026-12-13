@@ -364,7 +364,9 @@ module CohortEmails
         DeletionHandler.unattempted_signer_review?(delivery)
 
       DeletionHandler.recipient_ineligible?(
-        delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:, excluded: excluded?(user)
+        delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:,
+        excluded: excluded?(user),
+        check_optional_opt_out: !ScheduleReconciler.attempted?(delivery)
       )
     end
 
@@ -372,13 +374,11 @@ module CohortEmails
       state = "uncertain" if delivery.ever_ambiguous?
       delivery.update!(closed_attributes(now).merge(state:, reason_code: reason))
       if excluded
-        resolve_attention(delivery, now, "no_longer_applicable")
-        AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
+        AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
         return
       end
 
-      resolve_attention(delivery, now, "no_longer_applicable", reasons: STALE_TERMINAL_ATTENTION)
-      AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
+      AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now, reasons: STALE_TERMINAL_ATTENTION)
       return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return unless required_for_terminal_alert?(delivery)
 
@@ -393,31 +393,12 @@ module CohortEmails
     end
 
     def required_for_terminal_alert?(delivery)
-      return delivery.attempt_required_logistics != false if ScheduleReconciler.attempted?(delivery)
-
-      definite_required_unattempted?(delivery)
-    end
-
-    def definite_required_unattempted?(delivery)
-      rules = delivery.occurrence.message_snapshot["rules"]
-      return false unless rules.is_a?(Hash)
-      return false if AudienceEvaluator.progress_rules?(rules)
-
-      rules["category"] == "required_logistics"
+      DeletionHandler.required_for_signer_review?(delivery)
     end
 
     def closed_attributes(now)
       { replay_body: nil, settled_at: now, next_eligible_at: nil, queue_lease_token: nil,
         queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
-    end
-
-    def resolve_attention(delivery, now, resolution, reasons: nil)
-      items = CohortEmailAttentionItem.open.where(school_id: delivery.school_id, cohort_id: delivery.occurrence.cohort_id,
-        recipient_delivery_id: delivery.id)
-      items = items.where(reason_code: reasons) if reasons
-      items.order(:id).lock("FOR NO KEY UPDATE").each do |item|
-        item.update!(resolved_at: now, resolution_code: resolution)
-      end
     end
   end
 end
