@@ -97,7 +97,11 @@ module CohortEmails
       end
 
       if delivery.retry_invalidated?
-        finish(delivery, now, delivery.reason_code, state: "uncertain")
+        if signer_invalidated_ineligible?(delivery, locks, now)
+          settle_excluded(delivery, now)
+        else
+          finish(delivery, now, delivery.reason_code, state: "uncertain")
+        end
         return
       end
 
@@ -317,6 +321,7 @@ module CohortEmails
       CohortEmailAttentionItem.open.where(recipient_delivery_id: delivery.id).order(:id).lock("FOR NO KEY UPDATE").each do |item|
         item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
       end
+      AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
     end
 
     def settle(delivery, now, state, reason)
@@ -326,6 +331,7 @@ module CohortEmails
 
     def finish(delivery, now, reason, state: delivery.ever_ambiguous? ? "uncertain" : "expired")
       settle(delivery, now, state, reason)
+      AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
       return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return unless required?(delivery)
 
@@ -385,8 +391,33 @@ module CohortEmails
       if delivery.first_attempted_at || delivery.attempt_number.positive? || delivery.ever_ambiguous?
         delivery.attempt_required_logistics != false
       else
-        required_by_snapshot?(delivery.occurrence, delivery)
+        definite_required_unattempted?(delivery.occurrence)
       end
+    end
+
+    def definite_required_unattempted?(occurrence)
+      rules = occurrence.message_snapshot["rules"]
+      return false unless rules.is_a?(Hash)
+      return false if AudienceEvaluator.progress_rules?(rules)
+
+      rules["category"] == "required_logistics"
+    end
+
+    def signer_invalidated_ineligible?(delivery, locks, now)
+      return false unless DeletionHandler.signer_invalidated_in_flight?(delivery)
+
+      user = locks.users.find { |record| record.id == delivery.recipient_user_id }
+      membership = locks.memberships.find { |record| record.user_id == delivery.recipient_user_id }
+      active_enrollment = if delivery.has_attribute?(:active_enrollment_id)
+        expires_at = if delivery.has_attribute?(:active_enrollment_access_expires_at)
+          Enrollment.type_for_attribute(:access_expires_at).cast(delivery[:active_enrollment_access_expires_at])
+        end
+        delivery[:active_enrollment_id].present? && (expires_at.nil? || expires_at > now)
+      end
+      DeletionHandler.recipient_ineligible?(
+        delivery:, occurrence: locks.occurrence, cohort: locks.cohort, user:, membership:, now:,
+        active_enrollment:, excluded: excluded?(delivery)
+      )
     end
 
     def required_by_snapshot?(occurrence, delivery)

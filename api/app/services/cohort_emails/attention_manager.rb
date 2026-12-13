@@ -155,6 +155,9 @@ module CohortEmails
             d.dispatch_timing AS delivery_dispatch_timing,
             o.expires_at AS occurrence_expires_at,
             o.scheduled_at AS occurrence_scheduled_at,
+            o.template_key AS occurrence_template_key,
+            o.source_kind AS occurrence_source_kind,
+            o.schedule_revision_id AS occurrence_schedule_revision_id,
             CASE WHEN d.recipient_user_id IS NOT NULL THEN EXISTS (
               SELECT 1 FROM data_deletion_requests ddr
               WHERE ddr.status IN (:excluded_statuses) AND ddr.user_id = d.recipient_user_id
@@ -176,7 +179,10 @@ module CohortEmails
 
         now = @clock.call
         if private_delivery_row?(item) ||
-            (!has_delivery && item.occurrence_id && self.class.private_only_occurrences(item.school_id).exists?(item.occurrence_id))
+            (!has_delivery && item.occurrence_id && (
+              self.class.private_only_occurrences(item.school_id).exists?(item.occurrence_id) ||
+              exhausted_ad_hoc_signer_summary?(item)
+            ))
           item.update!(resolved_at: now, resolution_code: "no_longer_applicable")
           next 0
         end
@@ -206,6 +212,15 @@ module CohortEmails
         item[:delivery_state] == "skipped" ||
         item[:delivery_reason_code] == "not_eligible_for_email" ||
         cast.cast(item[:delivery_recipient_excluded])
+    end
+
+    def exhausted_ad_hoc_signer_summary?(item)
+      return false unless item.reason_code == AdHocIntent::REVIEW &&
+        item[:occurrence_template_key] == AdHocIntent::TEMPLATE_KEY &&
+        AdHocIntent::SOURCE_KINDS.include?(item[:occurrence_source_kind]) &&
+        item[:occurrence_schedule_revision_id].nil?
+
+      !AdHocIntent.has_actionable_signer_review_work?(item.school_id, item.occurrence_id, exclude_private: true)
     end
 
     def due_stages_from_row(item, now)

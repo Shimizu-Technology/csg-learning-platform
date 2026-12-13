@@ -26,6 +26,7 @@ module CohortEmails
         can_reconfirm_update:,
         announcement_id: (update_id if can_reconfirm_update),
         can_resolve_separately: actionable && item.resolved_at.nil? &&
+          !AdHocIntent.signer_review_summary?(item) &&
           (delivery ? delivery.state != "authorized" : item.occurrence_id.present?),
         can_record_replacement: actionable && item.resolved_at.nil? && delivery&.state.in?(REPLACEABLE_STATES),
         outcome_version: outcome_version(delivery),
@@ -81,7 +82,8 @@ module CohortEmails
       occurrence = CohortEmailOccurrence.where(school_id: cohort.school_id, cohort_id: cohort.id).lock(lock).find(candidate.occurrence_id) if candidate.occurrence_id
       deliveries = CohortEmailRecipientDelivery.where(school_id: cohort.school_id)
       delivery = deliveries.lock(lock).find(candidate.recipient_delivery_id) if candidate.recipient_delivery_id
-      covered = if occurrence && !candidate.recipient_delivery_id && outcome == "resolved_separately"
+      covered = if occurrence && !candidate.recipient_delivery_id && outcome == "resolved_separately" &&
+          !AdHocIntent.signer_review_summary?(candidate, occurrence)
         pending = deliveries.where(occurrence_id: occurrence.id, state: ScheduleReconciler::PENDING_DELIVERIES + %w[authorized])
         pending.order(:id).lock(lock).to_a
       end
@@ -105,6 +107,7 @@ module CohortEmails
       now = Time.current
       if outcome == "resolved_separately"
         raise Conflict, "Review the schedule for this cohort" unless delivery || occurrence
+        raise Conflict, "Reconfirm this email from its review controls" if AdHocIntent.signer_review_summary?(item, occurrence)
         raise Conflict, "Review the delivery again after the in-progress send settles" if delivery&.state == "authorized"
 
         if covered
@@ -127,6 +130,7 @@ module CohortEmails
           issue.update!(resolved_at: now, resolved_by: actor, resolution_code: outcome)
         end
       end
+      AdHocIntent.close_exhausted_signer_summary!(occurrence, now) if delivery && outcome == "resolved_separately"
       details = { resolution: outcome }
       if outcome == "replaced_with_one_off"
         details.merge!(prior_outcome_reconciled: reconciled == true, duplicate_risk_acknowledged: acknowledge == true)
@@ -140,7 +144,8 @@ module CohortEmails
 
     def self.retire(delivery, now, private_skip: false)
       if delivery.state == "authorized"
-        delivery.update!(reason_code: "resolved_separately")
+        reason = private_skip || delivery.reason_code == "not_eligible_for_email" ? "not_eligible_for_email" : "resolved_separately"
+        delivery.update!(reason_code: reason) unless delivery.reason_code == reason
       else
         state = if ScheduleReconciler.ambiguous_attempt?(delivery)
           "uncertain"

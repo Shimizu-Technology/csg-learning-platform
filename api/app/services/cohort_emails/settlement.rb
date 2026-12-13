@@ -44,7 +44,8 @@ module CohortEmails
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
         if unattempted_update_review_ineligible?(delivery, user, membership, cohort, now) ||
-            delivery.reason_code == "not_eligible_for_email"
+            delivery.reason_code == "not_eligible_for_email" ||
+            signer_review_ineligible?(delivery, user, membership, cohort, now)
           terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true)
           next true
         end
@@ -78,8 +79,7 @@ module CohortEmails
           occurrence = CohortEmailOccurrence.find_by(id: candidate.occurrence_id, school_id:)
           next unless occurrence
 
-          needs_membership = nonblocking ? occurrence.source_kind == UpdateEmail::SOURCE_KIND : candidate.attempt_required_logistics == false
-          if user && needs_membership
+          if user
             membership = SchoolMembership.lock(share).find_by(school_id: candidate.school_id, user_id: user.id) # L5
           end
 
@@ -248,7 +248,8 @@ module CohortEmails
         delivery.ever_ambiguous ||= outcome.in?(%i[ambiguous payload_mismatch]) ||
           delivery.attempt_lease_expires_at.nil? || live_now >= delivery.attempt_lease_expires_at
       end
-      if excluded?(user) || delivery.reason_code == "not_eligible_for_email"
+      if excluded?(user) || delivery.reason_code == "not_eligible_for_email" ||
+          signer_invalidated_ineligible?(delivery, user, membership, cohort, now)
         return terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true)
       end
 
@@ -350,14 +351,36 @@ module CohortEmails
       !(learners.include?(user.id) || staff.include?(user.id))
     end
 
+    def signer_invalidated_ineligible?(delivery, user, membership, cohort, now)
+      return false unless DeletionHandler.signer_invalidated_in_flight?(delivery)
+
+      DeletionHandler.recipient_ineligible?(
+        delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:, excluded: false
+      )
+    end
+
+    def signer_review_ineligible?(delivery, user, membership, cohort, now)
+      return false unless DeletionHandler.signer_invalidated_in_flight?(delivery) ||
+        DeletionHandler.unattempted_signer_review?(delivery)
+
+      DeletionHandler.recipient_ineligible?(
+        delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:, excluded: excluded?(user)
+      )
+    end
+
     def terminal(delivery, now, state, reason, excluded: false)
       state = "uncertain" if delivery.ever_ambiguous?
       delivery.update!(closed_attributes(now).merge(state:, reason_code: reason))
-      return resolve_attention(delivery, now, "no_longer_applicable") if excluded
+      if excluded
+        resolve_attention(delivery, now, "no_longer_applicable")
+        AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
+        return
+      end
 
       resolve_attention(delivery, now, "no_longer_applicable", reasons: STALE_TERMINAL_ATTENTION)
+      AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
       return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
-      return if delivery.attempt_required_logistics == false || (delivery.first_attempted_at.nil? && !required_by_snapshot?(delivery))
+      return unless required_for_terminal_alert?(delivery)
 
       code = { "uncertain" => "required_mail_uncertain", "expired" => "required_mail_at_cutoff",
         "failed" => "required_mail_failed" }[state]
@@ -369,10 +392,18 @@ module CohortEmails
         recipient_delivery_id: delivery.id, cohort_locked: true)
     end
 
-    def required_by_snapshot?(delivery)
+    def required_for_terminal_alert?(delivery)
+      return delivery.attempt_required_logistics != false if ScheduleReconciler.attempted?(delivery)
+
+      definite_required_unattempted?(delivery)
+    end
+
+    def definite_required_unattempted?(delivery)
       rules = delivery.occurrence.message_snapshot["rules"]
-      variant = rules&.fetch("variants", [])&.find { |item| item["key"] == delivery.variant_key }
-      (variant || rules)&.fetch("category", nil) == "required_logistics"
+      return false unless rules.is_a?(Hash)
+      return false if AudienceEvaluator.progress_rules?(rules)
+
+      rules["category"] == "required_logistics"
     end
 
     def closed_attributes(now)

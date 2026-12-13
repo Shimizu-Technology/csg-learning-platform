@@ -71,6 +71,45 @@ module CohortEmails
       scope.where(template_key: TEMPLATE_KEY, source_kind: SOURCE_KINDS, schedule_revision_id: nil)
     end
 
+    def signer_review_summary?(item, occurrence = item.occurrence)
+      item.recipient_delivery_id.nil? && item.reason_code == REVIEW &&
+        occurrence.present? && occurrence?(occurrence)
+    end
+
+    def has_actionable_signer_review_work?(school_id, occurrence_id, exclude_private: false)
+      scope = CohortEmailRecipientDelivery.where(
+        school_id:,
+        occurrence_id:,
+        scrubbed: false,
+        state: OneOffEmail::REPLANNABLE,
+        first_attempted_at: nil,
+        attempt_number: 0,
+        ever_ambiguous: false
+      )
+      scope = scope.where.not(id: AttentionManager.private_deliveries(school_id).select(:id)) if exclude_private
+      scope.exists?
+    end
+
+    # Closes an ad-hoc occurrence-level signer review summary at L12 once no
+    # non-private actionable copy remains. Locking the summary row at L12
+    # serializes concurrent delivery expiries while preserving L11 -> L12 order.
+    def close_exhausted_signer_summary!(occurrence, now)
+      return unless occurrence && occurrence?(occurrence)
+
+      summary = CohortEmailAttentionItem.open.where(
+        school_id: occurrence.school_id,
+        cohort_id: occurrence.cohort_id,
+        occurrence_id: occurrence.id,
+        recipient_delivery_id: nil,
+        dedupe_key: "#{REVIEW}:occurrence:#{occurrence.id}"
+      ).lock("FOR NO KEY UPDATE").first
+      return unless summary
+
+      return if has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
+
+      summary.update!(resolved_at: now, resolution_code: "no_longer_applicable")
+    end
+
     # The confirmed copy as a template Preview can render. Never saved.
     def template_for(snapshot)
       CohortEmailTemplateVersion.new(template_key: TEMPLATE_KEY, name: snapshot["subject"].to_s.truncate(120),
