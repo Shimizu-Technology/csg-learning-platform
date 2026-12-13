@@ -91,7 +91,7 @@ module CohortEmails
 
     # The stored copy. The confirming admin is the occurrence's created_by_id,
     # never the snapshot, so deletion clears them with the column.
-    def snapshot(draft, signer:, school_zone:, send_window:, now:)
+    def snapshot(draft, signer:, school_zone:, send_window:, now:, original_draft_digest: nil)
       local_date = now.in_time_zone(school_zone).to_date
       rules = TemplateRules.normalize({ "category" => draft.category, "signer_role_key" => draft.signer_role_key,
         "audience" => draft.audience, "trigger" => { "kind" => "manual" }, "fields" => {}, "variants" => [],
@@ -100,12 +100,19 @@ module CohortEmails
         "rules" => rules, "signer_inputs" => [ signer.except(:issue, :label).deep_stringify_keys ],
         "school_time_zone" => school_zone, "send_window" => send_window, "target_date" => nil,
         "cutoff_date" => (local_date + VALIDITY_DAYS).iso8601, "confirmed_at" => now.utc.iso8601(6) }
+      copy["original_draft_digest"] = original_draft_digest if original_draft_digest
       copy.merge("message_digest" => digest(copy))
     end
 
     # What the admin reviewed: copy, category, audience and signer, not the time.
     def content_digest(draft, signer)
       ApprovedInputs.digest([ draft.to_h, signer.except(:issue, :label) ])
+    end
+
+    def draft_digest(draft) = ApprovedInputs.digest(draft.to_h)
+
+    def send_timing(policy, now:)
+      policy.timing(user: nil, learner: false, joined_at: now, approved_at: now, catch_up: false)
     end
 
     def digest(snapshot) = ApprovedInputs.digest(snapshot.except("message_digest"))
@@ -142,16 +149,15 @@ module CohortEmails
     # Individually addressed deliveries for learners and staff in the audience,
     # each sending at the first hourly tick in the window after now. Pending
     # learners are left out. Returns the number inserted.
-    def fan_out!(occurrence, cohort:, users:, memberships:, now:, key_ring: RecipientKey.from_env)
+    def fan_out!(occurrence, cohort:, users:, memberships:, now:, timing: nil, key_ring: RecipientKey.from_env)
       snapshot = occurrence.message_snapshot
-      learners, staff = recipients(cohort, users:, memberships:, now:, students: snapshot.dig("rules", "audience", "students"),
-        staff: snapshot.dig("rules", "audience", "staff"))
-      policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
-      by_id = users.index_by(&:id)
-      rows = (learners.map { |id| [ id, true ] } + staff.map { |id| [ id, false ] }).sort.filter_map do |id, learner|
-        timing = policy.timing(user: by_id.fetch(id), learner:, joined_at: now, approved_at: now, catch_up: false)
-        next unless timing
+      timing ||= send_timing(EnrollmentPolicy.new(snapshot, cohort:, now:), now:)
+      return 0 unless timing
 
+      rules = snapshot.fetch("rules")
+      learners, staff = recipients(cohort, users:, memberships:, now:, students: rules.dig("audience", "students"),
+        staff: rules.dig("audience", "staff"), category: rules["category"])
+      rows = (learners + staff).sort.map do |id|
         timing.merge(school_id: occurrence.school_id, occurrence_id: occurrence.id, recipient_user_id: id,
           recipient_key: key_ring.current_for(school_id: occurrence.school_id, user_id: id), state: "planned")
       end
@@ -159,13 +165,17 @@ module CohortEmails
       rows.size
     end
 
-    # Among these users, the learners and staff fan-out addresses: no pending
-    # learners, and nobody archived, without an email address, or with a
-    # pending, processing or completed deletion request. Staff who are also
+    # Learners and staff must have a valid address, be eligible in this cohort,
+    # and allow optional mail when the draft is optional. Staff who are also
     # learners count once, as learners.
-    def recipients(cohort, users:, memberships:, now:, students:, staff:)
-      audience = PlanningAudience.new(cohort, users: users.index_by(&:id), memberships: memberships.index_by(&:user_id), now:)
-      ids = users.map(&:id)
+    def recipients(cohort, users:, memberships:, now:, students:, staff:, category: nil)
+      members = memberships.index_by(&:user_id)
+      eligible_users = users.select do |user|
+        SchoolSetting.valid_cohort_email_address?(user.email) &&
+          (category != "optional" || members[user.id]&.effective_optional_cohort_email_enabled?(user))
+      end
+      audience = PlanningAudience.new(cohort, users: eligible_users.index_by(&:id), memberships: members, now:)
+      ids = eligible_users.map(&:id)
       learners = students ? ids.select { |id| audience.learner(id)&.pending == false } : []
       team = staff ? audience.staff(ids) - learners : []
       [ learners, team ]
@@ -183,11 +193,11 @@ module CohortEmails
     # The people a confirmation now would address, read without locks and
     # filtered exactly as fan-out filters, so a count never includes someone
     # fan-out leaves out (or reveals a deletion request by a later drop).
-    def estimate(cohort, context:, now:, students:, staff:)
+    def estimate(cohort, context:, now:, students:, staff:, category: nil)
       ids = candidate_ids(cohort, context:, now:, students:, staff:).flatten.uniq
       users = User.where(id: ids).order(:id).to_a
       memberships = context.memberships.where(user_id: ids).order(:id).to_a
-      recipients(cohort, users:, memberships:, now:, students:, staff:)
+      recipients(cohort, users:, memberships:, now:, students:, staff:, category:)
     end
 
     # Display counts for the composer and its list.

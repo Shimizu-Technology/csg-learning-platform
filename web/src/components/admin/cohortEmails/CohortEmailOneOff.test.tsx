@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { createMemoryRouter, Link, MemoryRouter, RouterProvider, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../../lib/api'
+import { LeaveGuardProvider } from '../../../lib/useLeaveGuard'
 import type { components } from '../../../types/api.generated'
 import { CohortEmailOneOff } from './CohortEmailOneOff'
 
@@ -47,7 +49,9 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-const mount = (onChanged = vi.fn()) => act(async () => root.render(<CohortEmailOneOff cohortId={9} onChanged={onChanged} />))
+const mount = (onChanged = vi.fn()) => act(async () => root.render(
+  <MemoryRouter><CohortEmailOneOff cohortId={9} onChanged={onChanged} /></MemoryRouter>,
+))
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === label)
 
 function type(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -221,4 +225,35 @@ it('confirms held mail again with the reloaded activation and signer list after 
     { signer_role_key: 'program_lead', activation_version: 4, message_digest: 'msg-digest-1' },
   ])
   expect(host.textContent).toContain('2 waiting')
+})
+
+it('keeps the one-off draft when the admin cancels a cohort tab change', async () => {
+  vi.spyOn(api, 'getCohortEmailOneOffs').mockResolvedValue({ data: options, error: null })
+
+  function Workspace() {
+    const location = useLocation()
+    return (
+      <LeaveGuardProvider>
+        <Link to="?tab=students">Students</Link>
+        {location.search === '?tab=communication' && <CohortEmailOneOff cohortId={9} />}
+      </LeaveGuardProvider>
+    )
+  }
+
+  const router = createMemoryRouter([{ path: '*', element: <Workspace /> }], {
+    initialEntries: ['/admin/cohorts/9?tab=communication'],
+  })
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />))
+    await compose()
+    await act(async () => host.querySelector('a')!.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Leave without saving?')
+    const keep = Array.from(dialog.querySelectorAll('button')).find((item) => item.textContent === 'Keep editing')
+    await act(async () => keep!.click())
+    expect(router.state.location.search).toBe('?tab=communication')
+    expect(host.querySelector('textarea')?.value).toBe('Hello {first_name}, class meets in room 4.')
+  } finally {
+    router.dispose()
+  }
 })

@@ -159,3 +159,18 @@ it('shows the section error state when history fails to load', async () => {
   await mount(true)
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not load cohort email history.')
 })
+
+it('uses the one-off label only when there is no saved email name', async () => {
+  const oneOff = { ...accepted, source_kind: 'manual' as const, template_key: '_ad_hoc' }
+  vi.spyOn(api, 'getCohortEmailHistory').mockResolvedValue({
+    data: { deliveries: [{ ...oneOff, email_name: null }, { ...oneOff, email_name: 'Room change' }], next_cursor: null },
+    error: null,
+  })
+  await mount(true)
+  for (const selector of ['tbody tr', '[aria-label="Email deliveries"] ul > li']) {
+    const [unnamed, named] = host.querySelectorAll(selector)
+    expect(unnamed.textContent).toContain('One-off email')
+    expect(named.textContent).toContain('Room change')
+    expect(named.textContent).not.toContain('One-off email')
+  }
+})

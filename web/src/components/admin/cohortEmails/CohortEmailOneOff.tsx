@@ -4,6 +4,7 @@ import { AlertCircle, Send } from 'lucide-react'
 import { api } from '../../../lib/api'
 import type { components } from '../../../types/api.generated'
 import { Button } from '../../ui/Button'
+import { UnsavedChangesGuard } from '../../shared/UnsavedChangesGuard'
 import { configControl, configLabel } from './configurationFields'
 
 type Options = components['schemas']['CohortEmailOneOffOptions']
@@ -207,7 +208,7 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
     })
     setWorking(false)
     if (!result.data) {
-      if (result.errorCode === 'preview_changed') setLoad((value) => value + 1)
+      if (result.errorCode === 'preview_changed' || result.errorCode === 'one_off_closed') setLoad((value) => value + 1)
       setError(refreshAfter(result.errorCode, result.error || 'Could not confirm the email again.'))
       return
     }
@@ -223,6 +224,7 @@ export function CohortEmailOneOff({ cohortId, onChanged }: { cohortId: number; o
   const nobody = !draft.audience.students && !draft.audience.staff
   return (
     <section id="cohort-email-one-off" tabIndex={-1} aria-labelledby="cohort-email-one-off-heading" className="app-surface min-w-0 scroll-mt-20 space-y-5 p-5 sm:p-6">
+      <UnsavedChangesGuard dirty={Boolean(draft.subject || draft.body)} pathnameOnly={false} />
       <header className="flex items-start gap-3">
         <Send className="mt-1 size-5 shrink-0 text-ink-secondary" aria-hidden="true" />
         <div className="min-w-0">

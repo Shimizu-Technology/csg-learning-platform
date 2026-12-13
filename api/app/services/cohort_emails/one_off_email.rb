@@ -49,8 +49,10 @@ module CohortEmails
       signer = choose_signer!(cohort, school, setting, assignments, draft.signer_role_key)
       inputs = inputs_for(cohort, school, setting, nil, now)
       snapshot = snapshot_for(draft, signer, inputs, now)
+      next_send_timing!(EnrollmentPolicy.new(snapshot, cohort:, now:), now)
       copy = render!(cohort, school, setting, inputs, snapshot, signer, now)
-      learners, staff = AdHocIntent.estimate(cohort, context: @context, now:, students: draft.students, staff: draft.staff)
+      learners, staff = AdHocIntent.estimate(cohort, context: @context, now:, students: draft.students, staff: draft.staff,
+        category: draft.category)
       {
         preview: copy.merge(category: draft.category, signer: signer_json(signer)),
         audience: { students: learners.size, staff: staff.size },
@@ -102,19 +104,20 @@ module CohortEmails
         inputs = inputs_for(cohort, school, setting, configuration, now)
         snapshot = snapshot_for(draft, signer, inputs, now)
         render!(cohort, school, setting, inputs, snapshot, signer, now)
-        cutoff = EnrollmentPolicy.new(snapshot, cohort:, now:).cutoff_at
+        policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
+        timing = next_send_timing!(policy, now)
         inserted = CohortEmailOccurrence.insert({ school_id: cohort.school_id, cohort_id: cohort.id,
           template_key: AdHocIntent::TEMPLATE_KEY, occurrence_key:, schedule_revision_id: nil, template_version_id: nil,
           sequence_entry_key: nil, source_kind: "manual", source_key: occurrence_key,
           activation_version: setting.cohort_email_activation_version, created_by_id: @actor.id, scheduled_at: now,
-          expires_at: cutoff, message_snapshot: snapshot, state: "active" }, returning: %w[id])
+          expires_at: policy.cutoff_at, message_snapshot: snapshot, state: "active" }, returning: %w[id])
         # The advisory lock makes this unreachable, but a lost race replays too.
         next replay(scope.find_by!(occurrence_key:), draft, now) if inserted.empty?
 
         occurrence = scope.find(inserted.rows.sole.sole)
-        recipients = AdHocIntent.fan_out!(occurrence, cohort:, users:, memberships:, now:)
+        recipients = AdHocIntent.fan_out!(occurrence, cohort:, users:, memberships:, now:, timing:)
         if recipients.zero?
-          raise ScheduleApprover::Unavailable.new("no_recipients", "Nobody in this audience can get email in the next week.")
+          raise ScheduleApprover::Unavailable.new("no_recipients", "Nobody in this audience can get this email.")
         end
 
         audit("cohort_email.one_off_confirmed", occurrence, details: { category: draft.category, signer_role_key: draft.signer_role_key,
@@ -151,36 +154,33 @@ module CohortEmails
           raise ScheduleApprover::Conflict.new("activation_changed", "Cohort email activation changed. Review the email again.")
         end
 
-        deliveries = CohortEmailRecipientDelivery.where(school_id: cohort.school_id, occurrence_id: occurrence.id, scrubbed: false,
-          state: REPLANNABLE, first_attempted_at: nil, attempt_number: 0, ever_ambiguous: false).order(:id).lock("FOR NO KEY UPDATE").to_a # L11
+        deliveries = replannable_deliveries(cohort.school_id, occurrence.id).order(:id).lock("FOR NO KEY UPDATE").to_a # L11
         held = occurrence.state == "review_required" || deliveries.any? { |delivery| delivery.state == "review_required" }
         next { one_off: as_json(occurrence, now), replayed: true } unless held
+        if deliveries.empty?
+          raise ScheduleApprover::Unavailable.new("one_off_closed", "There are no copies waiting for confirmation.")
+        end
 
         signer = choose_signer!(cohort, school, setting, assignments, signer_role_key, locked_users: users)
         stored = occurrence.message_snapshot
         unless ActiveSupport::SecurityUtils.secure_compare(message_digest, stored["message_digest"].to_s)
           raise ScheduleApprover::Conflict.new("preview_changed", "This email changed since you opened it. Review it again.")
         end
-        draft = AdHocIntent::Draft.new(subject: stored["subject"], body: stored["body"], category: stored.dig("rules", "category"),
-          signer_role_key:, students: stored.dig("rules", "audience", "students") == true,
-          staff: stored.dig("rules", "audience", "staff") == true)
+        draft = stored_draft(stored).with(signer_role_key:)
         inputs = inputs_for(cohort, school, setting, configuration, now)
-        snapshot = snapshot_for(draft, signer, inputs, now)
+        snapshot = snapshot_for(draft, signer, inputs, now, original_draft_digest: original_draft_digest(stored))
         render!(cohort, school, setting, inputs, snapshot, signer, now)
         policy = EnrollmentPolicy.new(snapshot, cohort:, now:)
+        timing = AdHocIntent.send_timing(policy, now:)
+        unless timing
+          raise ScheduleApprover::Unavailable.new("one_off_closed", "No waiting copy can go out before this email expires. Write a new one.")
+        end
+
         occurrence.update!(message_snapshot: snapshot, created_by_id: @actor.id, state: "active", scheduled_at: now,
           expires_at: policy.cutoff_at)
-        replanned = deliveries.filter_map do |delivery|
-          timing = policy.timing(user: nil, learner: false, joined_at: now, approved_at: now, catch_up: false)
-          next unless timing
-
+        replanned = deliveries.map do |delivery|
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **timing, state: "planned", reason_code: nil, settled_at: nil)
           delivery.id
-        end
-        # Mail is waiting but none of it can go before the email expires: keep
-        # the hold rather than report it confirmed. The transaction rolls back.
-        if deliveries.any? && replanned.empty?
-          raise ScheduleApprover::Unavailable.new("one_off_closed", "No waiting copy can go out before this email expires. Write a new one.")
         end
         resolve_reviews(cohort, occurrence, replanned, now) # L12
         audit("cohort_email.one_off_reconfirmed", occurrence, details: { signer_role_key:, recipients: replanned.size })
@@ -229,8 +229,24 @@ module CohortEmails
       inputs.configuration.send_window_override.presence || inputs.resolver.default_for("send_window_override") || WindowCalculator::DEFAULT
     end
 
-    def snapshot_for(draft, signer, inputs, now)
-      AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now:)
+    def snapshot_for(draft, signer, inputs, now, original_draft_digest: AdHocIntent.draft_digest(draft))
+      AdHocIntent.snapshot(draft, signer:, school_zone: inputs.school_zone, send_window: send_window(inputs), now:, original_draft_digest:)
+    end
+
+    def next_send_timing!(policy, now)
+      AdHocIntent.send_timing(policy, now:) ||
+        raise(ScheduleApprover::Unavailable.new("send_window_unavailable", "There is no available send time in the next week. Check the send and quiet windows."))
+    end
+
+    def stored_draft(snapshot)
+      rules = snapshot.fetch("rules")
+      AdHocIntent::Draft.new(subject: snapshot["subject"], body: snapshot["body"], category: rules["category"],
+        signer_role_key: rules["signer_role_key"], students: rules.dig("audience", "students") == true,
+        staff: rules.dig("audience", "staff") == true)
+    end
+
+    def original_draft_digest(snapshot)
+      snapshot["original_draft_digest"] || AdHocIntent.draft_digest(stored_draft(snapshot))
     end
 
     # Renders through the same path dispatch uses, with a sample learner, and
@@ -246,11 +262,8 @@ module CohortEmails
     end
 
     def replay(occurrence, draft, now)
-      stored = occurrence.message_snapshot
       same = AdHocIntent.occurrence?(occurrence) && occurrence.source_kind == "manual" &&
-        stored.values_at("subject", "body") == [ draft.subject, draft.body ] &&
-        stored.dig("rules", "category") == draft.category && stored.dig("rules", "audience") == draft.audience &&
-        stored.dig("rules", "signer_role_key") == draft.signer_role_key
+        original_draft_digest(occurrence.message_snapshot) == AdHocIntent.draft_digest(draft)
       raise ScheduleApprover::Conflict.new("request_reused", "This confirmation was already used for another email. Preview it again.") unless same
 
       { one_off: as_json(occurrence, now), replayed: true }
@@ -272,25 +285,37 @@ module CohortEmails
       end
     end
 
+    def replannable_deliveries(school_id, occurrence_id)
+      CohortEmailRecipientDelivery.where(school_id:, occurrence_id:, scrubbed: false, state: REPLANNABLE,
+        first_attempted_at: nil, attempt_number: 0, ever_ambiguous: false)
+    end
+
+    def awaiting_confirmation(occurrences, school_id, now)
+      open = occurrences.where(state: OPEN).where("expires_at IS NULL OR expires_at > ?", now)
+      waiting = replannable_deliveries(school_id, open.select(:id))
+      open.where(state: "review_required", id: waiting.select(:occurrence_id))
+        .or(open.where(id: waiting.where(state: "review_required").select(:occurrence_id)))
+    end
+
     def recent(cohort, now)
       scope = AdHocIntent.occurrences(@context.scope(CohortEmailOccurrence).where(cohort_id: cohort.id, source_kind: "manual"))
       recent_rows = scope.order(created_at: :desc, id: :desc).limit(RECENT).to_a
-      held_ids = CohortEmailRecipientDelivery.where(school_id: cohort.school_id, occurrence_id: scope.select(:id),
-        scrubbed: false, state: "review_required").distinct.pluck(:occurrence_id)
-      open_held = scope.where(state: OPEN).where("expires_at IS NULL OR expires_at > ?", now)
-        .where("state = 'review_required' OR id IN (?)", held_ids.presence || [ 0 ])
-        .order(created_at: :desc, id: :desc).to_a
+      open_held = awaiting_confirmation(scope, cohort.school_id, now).order(created_at: :desc, id: :desc).to_a
+      held_ids = open_held.map(&:id).to_set
       rows = (open_held + recent_rows).uniq(&:id)
       counts = AdHocIntent.counts(rows.map(&:id), school_id: cohort.school_id)
-      rows.map { |row| as_json(row, now, counts: counts.fetch(row.id)) }
+      rows.map { |row| as_json(row, now, counts: counts.fetch(row.id), needs_confirmation: held_ids.include?(row.id)) }
     end
 
-    def as_json(occurrence, now, counts: nil)
+    def as_json(occurrence, now, counts: nil, needs_confirmation: nil)
       counts ||= AdHocIntent.counts([ occurrence.id ], school_id: occurrence.school_id).fetch(occurrence.id)
       snapshot = occurrence.message_snapshot
       rules = snapshot["rules"] || {}
       input = Array(snapshot["signer_inputs"]).find { |item| item.is_a?(Hash) && item["role_key"] == rules["signer_role_key"] } || {}
-      open = occurrence.state.in?(OPEN) && !(occurrence.expires_at && occurrence.expires_at <= now)
+      if needs_confirmation.nil?
+        scope = @context.scope(CohortEmailOccurrence).where(id: occurrence.id)
+        needs_confirmation = awaiting_confirmation(scope, occurrence.school_id, now).exists?
+      end
       {
         id: occurrence.id, subject: snapshot["subject"], body: snapshot["body"],
         message_digest: snapshot["message_digest"], category: rules["category"],
@@ -298,7 +323,7 @@ module CohortEmails
         signer: { role_key: rules["signer_role_key"], name: input.dig("signature", "name"), title: input.dig("signature", "title") },
         state: occurrence.state, confirmed_at: snapshot["confirmed_at"] || occurrence.created_at.iso8601(6),
         expires_at: occurrence.expires_at, counts:,
-        needs_confirmation: open && (occurrence.state == "review_required" || counts.fetch("needs_review").positive?)
+        needs_confirmation:
       }
     end
 

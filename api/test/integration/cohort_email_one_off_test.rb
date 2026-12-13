@@ -241,16 +241,108 @@ class CohortEmailOneOffTest < ActionDispatch::IntegrationTest
     assert_equal %w[accepted], outcomes.call(required).except(suppressed.id).values.map(&:first).uniq
   end
 
-  test "optional mail skips a learner who opted out and keeps the preference footer" do
-    opted_out, reader = learner("Ada"), learner("Grace")
-    SchoolMembership.find_by!(school: @school, user: opted_out).update!(optional_cohort_email_enabled: false)
-    travel_to(NOW) { queue(draft(category: "optional")) }
+  test "preview and queue exclude invalid addresses and existing optional opt-outs, and dispatch rechecks later opt-outs" do
+    opted_out, late_opt_out, reader, invalid = %w[Ada Grace Lee Robin].map { |name| learner(name) }
+    members = @school.school_memberships
+    members.find_by!(user: opted_out).update!(optional_cohort_email_enabled: false)
+    invalid.update_columns(email: "invalid-address")
+    optional = draft(category: "optional")
+    travel_to(NOW) do
+      assert_equal({ "students" => 3, "staff" => 0 }, preview(@admin, draft).fetch("audience"))
+      estimate = preview(@admin, optional)
+      assert_equal({ "students" => 2, "staff" => 0 }, estimate.fetch("audience"))
+      confirm(@admin, optional, SecureRandom.uuid, estimate.fetch("preview_digest"))
+      assert_response :created
+      assert_equal 2, payload.dig("one_off", "counts", "queued")
+    end
+    assert_equal [ late_opt_out.id, reader.id ].sort, deliveries(one_off).map(&:recipient_user_id)
+    members.find_by!(user: late_opt_out).update!(optional_cohort_email_enabled: false)
     sent = []
     dispatch(TICK, sent)
     assert_equal [ reader.email ], sent.pluck("to")
     assert_includes sent.sole.fetch("html"), "Manage school email preferences"
-    assert_equal [ "skipped", "optional_opt_out" ], deliveries(one_off).find { |row| row.recipient_user_id == opted_out.id }
+    assert_equal [ "skipped", "optional_opt_out" ], deliveries(one_off).find { |row| row.recipient_user_id == late_opt_out.id }
       .values_at(:state, :reason_code)
+  end
+
+  test "a send window entirely covered by quiet hours is refused in both preview and confirmation" do
+    learner("Ada")
+    configuration = CohortEmailConfiguration.find_by!(cohort: @cohort)
+    configuration.update!(send_window_override: { "weekdays" => [ "monday" ], "start_minute" => 540, "end_minute" => 600 })
+    travel_to(NOW) do
+      digest = preview(@admin, draft).fetch("preview_digest")
+      @cohort.update!(settings: { "quiet_window" => { "days" => [ 1 ], "start_time" => "09:00", "end_time" => "10:00", "ends_next_day" => false } })
+      preview(@admin, draft)
+      assert_equal [ 422, "send_window_unavailable" ], [ response.status, payload.fetch("code") ]
+      confirm(@admin, draft, SecureRandom.uuid, digest)
+      assert_equal [ 422, "send_window_unavailable" ], [ response.status, payload.fetch("code") ]
+    end
+    assert_empty CohortEmailOccurrence.where(school: @school, cohort: @cohort)
+  end
+
+  test "reconfirmation does not record success after the only waiting delivery is cancelled" do
+    learner("Ada")
+    travel_to(NOW) { queue(draft) }
+    occurrence = one_off
+    @mapping.update!(title_override: "Dean")
+    dispatch(TICK, [], transport: refusing_transport)
+    row = deliveries(occurrence).sole
+    assert_equal "review_required", row.state
+    occurrence.update!(state: "review_required")
+    alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: row.id)
+    travel_to(TICK + 1.minute) do
+      as(@backup) do |headers|
+        post "/api/v1/cohorts/#{@cohort.id}/email_attention_items/#{alert.id}/resolve", headers:, as: :json,
+          params: { resolution_code: "resolved_separately" }
+      end
+      assert_response :ok
+      assert_equal "cancelled", row.reload.state
+      assert_equal false, index(@backup).fetch("one_offs").sole.fetch("needs_confirmation")
+      snapshot = occurrence.reload.message_snapshot
+      reconfirm(@backup, occurrence.id, "school")
+      assert_equal [ 422, "one_off_closed" ], [ response.status, payload.fetch("code") ]
+      assert_equal snapshot, occurrence.reload.message_snapshot
+      assert_empty SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.one_off_reconfirmed")
+    end
+  end
+
+  test "original confirmation still replays after the signer changes, and an old retry settles without sending" do
+    learner("Ada")
+    learner("Grace")
+    request_id = SecureRandom.uuid
+    digest = travel_to(NOW) do
+      preview(@admin, draft).fetch("preview_digest").tap do |value|
+        confirm(@admin, draft, request_id, value)
+        assert_response :created
+      end
+    end
+    occurrence = one_off
+    attempted, waiting = deliveries(occurrence)
+    failing_transport = Object.new.tap do |stub|
+      stub.define_singleton_method(:post!) { |*, **| raise CohortEmails::Transport::DefinitelyUnsent, "synthetic reset" }
+    end
+    CohortEmails::DeliveryAttempt.new(transport: failing_transport, clock: -> { TICK }).call(attempted) { "{}" }
+    assert_equal "planned", attempted.reload.state
+    assert_not_nil attempted.first_attempted_at
+    waiting.update!(state: "review_required")
+
+    travel_to(TICK + 5.minutes) do
+      reconfirm(@backup, occurrence.id, "school")
+      assert_response :ok
+      assert_equal "school", payload.dig("one_off", "signer", "role_key")
+      confirm(@admin, draft, request_id, digest)
+      assert_response :ok
+      assert_equal [ true, occurrence.id ], [ payload.fetch("replayed"), payload.dig("one_off", "id") ]
+      confirm(@admin, draft(signer_role_key: "school"), request_id, digest)
+      assert_equal [ 409, "request_reused" ], [ response.status, payload.fetch("code") ]
+    end
+    assert_equal "planned", waiting.reload.state
+    retry_at = TICK + 1.hour
+    CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: -> { retry_at }).call(attempted) do
+      flunk "Old approval must not authorize an attempt"
+    end
+    assert_equal [ "failed", "reapproval_required", nil ], attempted.reload.values_at(:state, :reason_code, :replay_body)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: attempted.id, reason_code: "required_mail_failed")
   end
 
   test "pending and processing deletion keep the signer, and lost authority holds mail until a current admin confirms again" do
