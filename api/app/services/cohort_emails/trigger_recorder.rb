@@ -5,9 +5,9 @@ module CohortEmails
     def self.capture_enabled?(school_id)
       active_slugs = SchoolContext.active_slugs
       return false unless active_slugs.any? && school_id && CohortEmailTriggerEvent.table_exists?
-      return false unless School.uncached { School.where(id: school_id, slug: active_slugs).exists? }
 
-      features = SchoolSetting.uncached { SchoolSetting.where(school_id:).pick(:features) }
+      active_school = School.where(id: school_id, slug: active_slugs).select(:id)
+      features = SchoolSetting.uncached { SchoolSetting.where(school_id: active_school).pick(:features) }
       features&.[](Gate::SWITCH) == true
     end
 
