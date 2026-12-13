@@ -627,6 +627,10 @@ module Api
       end
 
       def announcement_json(announcement, notification = nil, read_summary: nil)
+        scheduled_for = announcement.scheduled_for if announcement.draft?
+        # Preserve precision used by cohort email consent without changing ordinary timestamps.
+        scheduled_for = scheduled_for.iso8601(6) if scheduled_for && scheduled_for.usec % 1_000 != 0
+
         {
           id: announcement.id,
           title: announcement.title,
@@ -653,7 +657,7 @@ module Api
           can_edit: can_edit?(announcement),
           can_archive: can_archive?(announcement),
           # Only while it waits: once posted, published_at says when it went out.
-          scheduled_for: announcement.draft? ? announcement.scheduled_for : nil,
+          scheduled_for: scheduled_for,
           scheduled_send_push: announcement.scheduled? && announcement.scheduled_send_push,
           schedule_time_zone: Announcement.schedule_time_zone(context: current_school_context),
           schedule_failure: announcement.draft? ? announcement.schedule_failure : nil,

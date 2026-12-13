@@ -646,6 +646,40 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal [ "active", @backup.id ], update_occurrence(Announcement.find(id)).values_at(:state, :created_by_id)
   end
 
+  test "publication locks a learner whose enrollment becomes active after the first candidate read" do
+    student = learner("Restarted")
+    enrollment = Enrollment.find_by!(cohort: @cohort, user: student)
+    enrollment.update!(status: :dropped)
+    learner("Already active")
+    id = travel_to(NOW) do
+      schedule_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id")
+    end
+
+    ticker = publisher
+    original = ticker.method(:email_locks!)
+    calls = 0
+    test = self
+    ticker.define_singleton_method(:email_locks!) do |*args|
+      original.call(*args).tap do
+        calls += 1
+        next unless calls == 1
+
+        test.send(:on_second_connection) do
+          student.lock!
+          enrollment.lock!
+          enrollment.update!(status: :active, enrolled_at: Time.current)
+        end
+      end
+    end
+
+    travel_to(AT) { assert_equal 1, ticker.call(now: AT).fetch(:sent) }
+    assert_equal 2, calls
+    occurrence = update_occurrence(Announcement.find(id))
+    deliveries = CohortEmailRecipientDelivery.where(occurrence:)
+    assert_equal 2, deliveries.count
+    assert deliveries.exists?(recipient_user_id: student.id)
+  end
+
   # Two ticks posting the same Update at once: one post, one occasion, one copy.
   def test_two_ticks_queue_one_occasion
     learner("Ada")
@@ -1306,6 +1340,28 @@ class CohortEmailScheduledUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal "planned", km_delivery.reload.state
     assert_not_nil km_delivery.next_eligible_at
     assert_empty CohortEmailAttentionItem.open.where(occurrence_id: occ.id)
+  end
+
+  test "scheduled Update readback preserves the exact instant used by email consent" do
+    learner("Precision")
+    instant = (AT + Rational(4, 10_000)).iso8601(6)
+    travel_to(NOW) do
+      preview = email_preview(@admin, scheduled_for: instant)
+      as(@admin) do |headers|
+        post "/api/v1/announcements", headers:, as: :json, params: {
+          title: TITLE, body: BODY, audience: "cohort", cohort_id: @cohort.id, status: "draft",
+          scheduled_for: instant, cohort_email: confirmation(preview)
+        }
+      end
+      assert_response :created
+      created = payload.fetch("announcement")
+      assert_equal instant, created.fetch("scheduled_for")
+      readback = get_update(@admin, created.fetch("id")).fetch("announcement")
+      assert_equal instant, readback.fetch("scheduled_for")
+      patch_update(@admin, created.fetch("id"), scheduled_for: readback.fetch("scheduled_for"))
+      assert_response :ok
+      assert_equal "confirmed", payload.dig("announcement", "cohort_email", "state")
+    end
   end
 
   private

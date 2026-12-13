@@ -8,7 +8,7 @@ import { SegmentButton, SegmentedControl } from '../../components/ui/Choice'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import { api } from '../../lib/api'
 import { trimBlankLines } from '../../lib/messageFormat'
-import { HOUR_OPTIONS, defaultScheduleFields, scheduleFields, scheduleHasPassed, scheduleIso, schoolToday, sendsAboutLabel } from '../../lib/scheduledUpdates'
+import { HOUR_OPTIONS, defaultScheduleFields, scheduleFields, scheduleHasPassed, scheduleInstant, scheduleIso, schoolToday, sendsAboutLabel } from '../../lib/scheduledUpdates'
 import { schoolTimeDescription, schoolTimeZone } from '../../lib/schoolTime'
 import type { Announcement, CohortSummary } from '../../types/api'
 
@@ -212,13 +212,13 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
           // so a replay with a different choice is reconciled too.
           const scheduledSave = data.status === 'draft' && Boolean(data.scheduled_for)
           const { cohort_email: requestedEmail, ...updateData } = data
-          const scheduleChanged = (saved.scheduled_for ? Date.parse(saved.scheduled_for) : null) !== (data.scheduled_for ? Date.parse(String(data.scheduled_for)) : null)
+          const scheduleChanged = scheduleInstant(saved.scheduled_for) !== scheduleInstant(data.scheduled_for)
           const materialChanged = data.title !== saved.title || data.body !== saved.body ||
             data.audience !== saved.audience || data.cohort_id !== saved.cohort_id || scheduleChanged
           const emailChanged = emailReplayDiffers(requestedEmail, saved) || (requestedEmail?.enabled && materialChanged)
           const changed = emailChanged || Object.entries(updateData).some(([key, value]) => {
             if (key === 'send_push') return scheduledSave && Boolean(saved.scheduled_send_push) !== Boolean(value)
-            if (key === 'scheduled_for') return (saved.scheduled_for ? Date.parse(saved.scheduled_for) : null) !== (value ? Date.parse(String(value)) : null)
+            if (key === 'scheduled_for') return scheduleChanged
             return saved[key as keyof Announcement] !== value
           })
           // A lost response may replay an older draft (or an already posted
@@ -467,14 +467,14 @@ export function UpdateComposer({ form, schoolName, setForm, cohorts, contextCoho
             </p>
           )}
           <div className="flex flex-wrap gap-2">
-            {onCancel && <Button type="button" variant="quiet" onClick={onCancel} disabled={busy !== null}>Cancel</Button>}
+            {onCancel && <Button type="button" variant="quiet" className="max-lg:scroll-mb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]" onClick={onCancel} disabled={busy !== null}>Cancel</Button>}
             {!posted && !scheduling && (
               <Button type="button" variant="secondary" onClick={saveDraft} disabled={busy !== null}>
                 <Save className="h-4 w-4" aria-hidden="true" />
                 {busy === 'draft' ? 'Saving…' : 'Save draft'}
               </Button>
             )}
-            <Button type="submit" disabled={busy !== null}>
+            <Button type="submit" className="max-lg:scroll-mb-[calc(5.25rem+env(safe-area-inset-bottom,0px))]" disabled={busy !== null}>
               {posted ? <Save className="h-4 w-4" aria-hidden="true" /> : scheduling ? <CalendarClock className="h-4 w-4" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
               {posted ? (busy ? 'Saving…' : 'Save changes')
                 : scheduling ? (busy === 'post' ? 'Scheduling…' : wasScheduled ? 'Save schedule' : 'Schedule update')

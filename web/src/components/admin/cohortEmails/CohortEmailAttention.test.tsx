@@ -209,6 +209,7 @@ it('says an update’s held email is confirmed again from the update, and when t
     base,
     { ...base, id: 22, announcement_id: 32, update_email: { update_id: 32, school_signed: false } },
     { ...base, id: 23, can_reapprove: true, can_reconfirm_update: false, announcement_id: null, update_email: null },
+    { ...base, id: 24, can_reconfirm_update: false, resolved_at: '2027-03-15T09:00:00Z', resolution_code: 'reapproved' },
   ]
   vi.spyOn(api, 'getCohortEmailAttention').mockResolvedValue({ data: { actionable: true, paused_at: null, items }, error: null })
   const host = document.createElement('div')
@@ -216,7 +217,7 @@ it('says an update’s held email is confirmed again from the update, and when t
   const root = createRoot(host)
   try {
     await act(async () => root.render(<CohortEmailAttention cohortId={7} refreshKey={0} />))
-    const [school, role, schedule] = Array.from(host.querySelectorAll('li'))
+    const [school, role, schedule, closed] = Array.from(host.querySelectorAll('li'))
     expect(school.querySelector('h3')!.textContent).toBe('Update email needs a current admin')
     expect(school.textContent).toContain('It still signs as the school. A current admin confirms it again from the update.')
     expect(school.querySelector('a')!.getAttribute('href')).toBe('/announcements/31?scope=manage&audience=cohort&cohort_id=7&edit=1')
@@ -225,6 +226,9 @@ it('says an update’s held email is confirmed again from the update, and when t
     expect(role.querySelector('a')!.textContent).toBe('Review update')
     expect(schedule.querySelector('h3')!.textContent).toBe('Signer needs reassignment')
     expect(schedule.querySelector('a')!.textContent).toBe('Review schedule')
+    expect(closed.querySelector('h3')!.textContent).toBe('Update email review')
+    expect(closed.textContent).not.toContain('confirms it again')
+    expect(closed.querySelector('a')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     host.remove()

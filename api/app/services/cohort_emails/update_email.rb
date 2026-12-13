@@ -264,10 +264,7 @@ module CohortEmails
 
       @now = @clock.call
       stored = announcement.cohort_email_options || {}
-      recipients = []
-      if recipient_cohort && @enabled
-        recipients, = AdHocIntent.candidate_ids(recipient_cohort, context: @context, now: @now, students: true, staff: false)
-      end
+      recipients = candidate_learner_ids(recipient_cohort)
       ids = ([ @actor&.id ] + stored.values_at(*PERSON_KEYS) + recipients).compact.map(&:to_i).uniq
       @locked_user_ids = ids.to_set
       @locked_cohort_ids = cohort_ids.compact.map(&:to_i).uniq.to_set
@@ -295,8 +292,22 @@ module CohortEmails
       raise Retry if posting && target_id && @locked_recipient_cohort_id != target_id
     end
 
-    # The Update, now locked, still has the cohort and people the prefix locked.
-    def covers?(announcement) = @prefix_key == self.class.prefix_key(announcement)
+    # Check recipients again after locking the cohort and Update. A concurrent
+    # enrollment restart can add a recipient who wasn't in the initial read.
+    def covers?(announcement)
+      return false unless @prefix_key == self.class.prefix_key(announcement)
+
+      cohort = @cohorts.find { |record| record.id == @locked_recipient_cohort_id }
+      Cohort.uncached { candidate_learner_ids(cohort).all? { |id| @locked_user_ids.include?(id) } }
+    end
+
+    def candidate_learner_ids(cohort)
+      return [] unless cohort && @enabled
+
+      learners, = AdHocIntent.candidate_ids(cohort, context: @context, now: @now, students: true, staff: false)
+      learners
+    end
+    private :candidate_learner_ids
 
     # The cohort and the people a stored confirmation names.
     def self.prefix_key(announcement)

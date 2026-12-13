@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { HOUR_OPTIONS, defaultScheduleFields, scheduleFields, scheduleHasPassed, scheduleIso, sendsAbout, sendsAboutLabel } from './scheduledUpdates'
+import { HOUR_OPTIONS, defaultScheduleFields, scheduleFields, scheduleHasPassed, scheduleInstant, scheduleIso, sendsAbout, sendsAboutLabel } from './scheduledUpdates'
 
 describe('scheduled update times (U-3.6)', () => {
   it('sends at the first hourly run at or after the chosen time', () => {
     expect(sendsAbout('2030-01-14T23:00:00.000Z').toISOString()).toBe('2030-01-14T23:00:00.000Z')
+    expect(sendsAbout('2030-01-14T23:00:00.000400Z').toISOString()).toBe('2030-01-15T00:00:00.000Z')
     expect(sendsAbout('2030-01-14T23:00:01.000Z').toISOString()).toBe('2030-01-15T00:00:00.000Z')
     expect(sendsAbout('2030-01-14T23:30:00.000Z').toISOString()).toBe('2030-01-15T00:00:00.000Z')
     expect(sendsAboutLabel('2030-01-14T23:30:00.000Z', 'Pacific/Guam')).toBe('Sends about Jan 15, 2030, 10:00 AM ChST')
@@ -16,6 +17,13 @@ describe('scheduled update times (U-3.6)', () => {
     expect(scheduleFields('2030-01-14T23:00:00.000Z', 'Pacific/Guam')).toEqual({ date: '2030-01-15', hour: '9' })
     // A time between runs opens at the run that will send it.
     expect(scheduleFields('2030-01-14T23:20:00.000Z', 'Pacific/Guam')).toEqual({ date: '2030-01-15', hour: '10' })
+  })
+
+  it('distinguishes sub-millisecond schedule changes across offsets', () => {
+    const scheduled = '2030-01-14T23:00:00.000400Z'
+    expect(scheduleInstant(scheduled)).toBe(scheduleInstant('2030-01-15T09:00:00.0004+10:00'))
+    expect(scheduleInstant(scheduled)).not.toBe(scheduleInstant('2030-01-14T23:00:00.000Z'))
+    expect(scheduleHasPassed(scheduled, Date.parse('2030-01-14T23:00:00Z'))).toBe(false)
   })
 
   it('rejects an hour that a DST zone skips', () => {

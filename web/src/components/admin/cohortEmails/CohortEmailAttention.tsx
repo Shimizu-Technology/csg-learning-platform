@@ -25,9 +25,10 @@ const reasons: Record<string, string> = {
  * When it signs as the school, nobody needs reassigning: only the admin who
  * confirmed it lost the authority to send it.
  */
-function updateEmailCopy(item: Item) {
+function updateEmailCopy(item: Item, actionable: boolean) {
   const update = item.update_email
-  if (!update) return null
+  if (!update || !['signer_needs_reassignment', 'reapproval_required'].includes(item.reason_code)) return null
+  if (!actionable || !item.can_reconfirm_update) return { heading: 'Update email review', detail: '' }
   if (item.reason_code === 'signer_needs_reassignment') {
     return {
       heading: 'Update email needs a current admin',
@@ -183,10 +184,10 @@ export function CohortEmailAttention({ cohortId, refreshKey, onDeliveryChanged }
       {!data && !error && <p role="status" className="text-sm text-ink-muted">Loading cohort email attention…</p>}
       {data?.items.length === 0 && <p className="text-sm text-ink-muted">No email issues to review.</p>}
       {!!data?.items.length && <ul className="space-y-3">
-        {data.items.map((item) => { const updateCopy = updateEmailCopy(item); return (
+        {data.items.map((item) => { const updateCopy = updateEmailCopy(item, data.actionable); return (
           <li key={item.id} className="space-y-3 rounded-xl border border-line p-4 text-sm">
             <h3 className="font-semibold text-ink">{updateCopy?.heading || reasons[item.reason_code] || 'Cohort email needs review'}</h3>
-            {updateCopy && <p className="text-ink-secondary">{updateCopy.detail}</p>}
+            {updateCopy?.detail && <p className="text-ink-secondary">{updateCopy.detail}</p>}
             {(item.template_name || item.recipient_name) && <p className="break-words text-ink-secondary">
               {[item.template_name, item.recipient_name].filter(Boolean).join(' · ')}
             </p>}

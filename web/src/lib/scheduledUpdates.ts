@@ -3,6 +3,20 @@ import { formatViewerDateTime } from './format'
 import { schoolTimeZone, schoolWallTimeToIso } from './schoolTime'
 
 const HOUR = 3_600_000
+const FRACTIONAL_SECONDS = /\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/i
+
+function subMilliseconds(iso: string) {
+  const fraction = iso.match(FRACTIONAL_SECONDS)?.[1] ?? ''
+  return Number(fraction.padEnd(6, '0').slice(3, 6))
+}
+
+/** Exact schedule key at API precision, regardless of the time-zone offset. */
+export function scheduleInstant(iso?: string | null) {
+  if (!iso) return null
+  const at = Date.parse(iso)
+  // Date.parse already accounts for the first three fractional digits.
+  return Number.isNaN(at) ? iso : `${at}:${subMilliseconds(iso)}`
+}
 
 /**
  * When a scheduled update actually goes out (U-3.6). The scheduled tick runs
@@ -12,7 +26,8 @@ const HOUR = 3_600_000
  */
 export function sendsAbout(scheduledFor: string | Date): Date {
   const at = new Date(scheduledFor).getTime()
-  return new Date(Math.ceil(at / HOUR) * HOUR)
+  const afterMillisecond = typeof scheduledFor === 'string' && subMilliseconds(scheduledFor) > 0
+  return new Date(Math.ceil((at + (afterMillisecond ? 1 : 0)) / HOUR) * HOUR)
 }
 
 /** "Sends about Nov 20, 2026, 9:00 AM ChST". */
@@ -51,5 +66,6 @@ export const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
 
 /** Whether a send time has already passed (checked when the poster submits). */
 export function scheduleHasPassed(iso: string, now = Date.now()) {
-  return Date.parse(iso) <= now
+  const at = Date.parse(iso)
+  return at < now || (at === now && subMilliseconds(iso) === 0)
 }

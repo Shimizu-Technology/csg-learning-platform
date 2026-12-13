@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, Mail } from 'lucide-react'
 import { useAuthContext } from '../../../contexts/AuthContext'
 import { api } from '../../../lib/api'
+import { scheduleInstant } from '../../../lib/scheduledUpdates'
 import type { components } from '../../../types/api.generated'
 import { Button } from '../../ui/Button'
 import { configControl, configLabel } from './configurationFields'
@@ -57,12 +58,6 @@ export function updateEmailStatusLabel(status: Status) {
     case 'confirmed': return `Email confirmed${status.confirmed_by ? ` by ${status.confirmed_by}` : ''} · queued when posted`
     default: return ''
   }
-}
-
-function scheduleInstant(value: string | null | undefined) {
-  if (!value) return null
-  const parsed = Date.parse(value)
-  return Number.isNaN(parsed) ? value : parsed
 }
 
 const keyOf = (cohortId: number | null, title: string, body: string, sendTime: SendTime, scheduledFor: string | null | undefined) =>
