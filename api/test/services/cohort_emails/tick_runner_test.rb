@@ -1203,6 +1203,47 @@ module CohortEmails
       assert_equal "cleared_automatically", item.resolution_code
     end
 
+    test "TickRunner preserves advanced maintenance_continuations in ScheduledTick when a later stage raises" do
+      school, _setting, _curriculum, _admin = create_school("maint-err-checkpoint")
+      ENV["ACTIVE_SCHOOL_SLUGS"] = school.slug
+      prior_success = @now - 1.hour
+      initial_cursor = {
+        school.id.to_s => { "occurrence_id" => 10, "scheduled_at" => @now.utc.iso8601(6), "after_user_id" => 100 }
+      }
+      advanced_cursor = { "occurrence_id" => 10, "scheduled_at" => @now.utc.iso8601(6), "after_user_id" => 300 }
+      ScheduledTaskRun.create!(
+        name: "cohort_emails",
+        last_attempted_at: prior_success,
+        last_succeeded_at: prior_success,
+        last_result: { "status" => "partial", "maintenance_continuations" => initial_cursor }
+      )
+
+      fake_maint = Object.new
+      fake_maint.define_singleton_method(:call) do |**|
+        { expired: 0, rechecked: 1, processed: 1, more: true, recheck_continuation: advanced_cursor }
+      end
+      exploding_planner = Object.new
+      exploding_planner.define_singleton_method(:call) { |**| raise RuntimeError, "planner stage boom" }
+
+      MaintenancePass.stub(:new, ->(*, **) { fake_maint }) do
+        Planner.stub(:new, ->(*, **) { exploding_planner }) do
+          DeliverySignals.stub(:failure!, ->(*, **) { nil }) do
+            assert_not ScheduledTick.new(
+              now: @now,
+              live_clock: -> { @now },
+              logger: @logger,
+              tasks: [ ScheduledTick::COHORT_EMAILS_TASK ]
+            ).call
+          end
+        end
+      end
+
+      checkpoint = ScheduledTaskRun.find_by!(name: "cohort_emails")
+      assert_equal prior_success, checkpoint.last_succeeded_at
+      assert_equal "error", checkpoint.last_result["status"]
+      assert_equal({ school.id.to_s => advanced_cursor }, checkpoint.last_result["maintenance_continuations"])
+    end
+
     private
 
     def build_runner(transport: @transport, clock: -> { @now }, live_clock: nil, max_passes: 6, max_tick_seconds: 300, per_pass_wall_budget: TickRunner::PER_PASS_WALL_BUDGET)

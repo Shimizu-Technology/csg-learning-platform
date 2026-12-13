@@ -58,7 +58,7 @@ module CohortEmails
       end
 
       if expiry_budget_hit || exhausted?(deadline, remaining)
-        more ||= saved_continuation.present?
+        more ||= has_review_occurrences || saved_continuation.present?
         return { expired:, rechecked: 0, processed: seen.size, more:, recheck_continuation: saved_continuation }
       end
 
@@ -119,7 +119,7 @@ module CohortEmails
     def expiry_page(school_id, now, live_now, seen:, probe_rechecks: false)
       # Literal state predicates let generic prepared plans use the partial indexes.
       exclude_sql = seen.any? ? "AND id NOT IN (:seen)" : ""
-      binds = { school_id:, now:, live_now:, limit: PAGE_SIZE, outer_limit: (probe_rechecks ? PAGE_SIZE + 1 : PAGE_SIZE) }
+      binds = { school_id:, now:, live_now:, limit: PAGE_SIZE }
       binds[:seen] = seen if seen.any?
       probe_sql = if probe_rechecks
         <<~SQL.squish
@@ -136,36 +136,37 @@ module CohortEmails
         ""
       end
       sql = ApplicationRecord.sanitize_sql_array([ <<~SQL.squish, binds ])
-        SELECT id, school_id, occurrence_id, recipient_user_id, MIN(due_at) AS due_at,
-               BOOL_OR(is_recheck_probe) AS is_recheck_probe
+        SELECT id, school_id, occurrence_id, recipient_user_id, due_at, is_recheck_probe
         FROM (
-          (SELECT id, school_id, occurrence_id, recipient_user_id, replay_deadline_at AS due_at,
+          (SELECT id, school_id, occurrence_id, recipient_user_id, MIN(due_at) AS due_at,
                   FALSE AS is_recheck_probe
-           FROM cohort_email_recipient_deliveries
-           WHERE school_id = :school_id AND scrubbed = FALSE
-             AND replay_body IS NOT NULL AND replay_deadline_at <= :live_now #{exclude_sql}
-           ORDER BY replay_deadline_at ASC, id ASC LIMIT :limit)
-          UNION ALL
-          (SELECT id, school_id, occurrence_id, recipient_user_id, resolved_cutoff_at AS due_at,
-                  FALSE AS is_recheck_probe
-           FROM cohort_email_recipient_deliveries
-           WHERE school_id = :school_id AND scrubbed = FALSE
-             AND state IN ('planned', 'held', 'retryable_uncertain', 'review_required')
-             AND resolved_cutoff_at IS NOT NULL AND resolved_cutoff_at <= :now #{exclude_sql}
-           ORDER BY resolved_cutoff_at ASC, id ASC LIMIT :limit)
-          UNION ALL
-          (SELECT id, school_id, occurrence_id, recipient_user_id, attempt_lease_expires_at AS due_at,
-                  FALSE AS is_recheck_probe
-           FROM cohort_email_recipient_deliveries
-           WHERE school_id = :school_id AND scrubbed = FALSE
-             AND state = 'authorized'
-             AND resolved_cutoff_at <= :now AND attempt_lease_expires_at <= :live_now #{exclude_sql}
-           ORDER BY attempt_lease_expires_at ASC, id ASC LIMIT :limit)
+           FROM (
+             (SELECT id, school_id, occurrence_id, recipient_user_id, replay_deadline_at AS due_at
+              FROM cohort_email_recipient_deliveries
+              WHERE school_id = :school_id AND scrubbed = FALSE
+                AND replay_body IS NOT NULL AND replay_deadline_at <= :live_now #{exclude_sql}
+              ORDER BY replay_deadline_at ASC, id ASC LIMIT :limit)
+             UNION ALL
+             (SELECT id, school_id, occurrence_id, recipient_user_id, resolved_cutoff_at AS due_at
+              FROM cohort_email_recipient_deliveries
+              WHERE school_id = :school_id AND scrubbed = FALSE
+                AND state IN ('planned', 'held', 'retryable_uncertain', 'review_required')
+                AND resolved_cutoff_at IS NOT NULL AND resolved_cutoff_at <= :now #{exclude_sql}
+              ORDER BY resolved_cutoff_at ASC, id ASC LIMIT :limit)
+             UNION ALL
+             (SELECT id, school_id, occurrence_id, recipient_user_id, attempt_lease_expires_at AS due_at
+              FROM cohort_email_recipient_deliveries
+              WHERE school_id = :school_id AND scrubbed = FALSE
+                AND state = 'authorized'
+                AND resolved_cutoff_at <= :now AND attempt_lease_expires_at <= :live_now #{exclude_sql}
+              ORDER BY attempt_lease_expires_at ASC, id ASC LIMIT :limit)
+           ) candidates
+           GROUP BY id, school_id, occurrence_id, recipient_user_id
+           ORDER BY MIN(due_at) ASC, id ASC
+           LIMIT :limit)
           #{probe_sql}
-        ) candidates
-        GROUP BY id, school_id, occurrence_id, recipient_user_id
-        ORDER BY BOOL_OR(is_recheck_probe) ASC, MIN(due_at) ASC, id ASC
-        LIMIT :outer_limit
+        ) page_rows
+        ORDER BY is_recheck_probe ASC, due_at ASC NULLS LAST, id ASC
       SQL
       rows = CohortEmailRecipientDelivery.find_by_sql(sql)
       bool = ActiveModel::Type::Boolean.new
@@ -190,7 +191,8 @@ module CohortEmails
       rechecked = 0
       scanned = 0
       interrupted_cursor = nil
-      had_lock = continuation&.fetch("retry_from_start", false) == true
+      incoming_retry_from_start = continuation&.fetch("retry_from_start", false) == true
+      had_lock = incoming_retry_from_start
       first_locked_cursor = nil
       occ_cursor = continuation
 
@@ -262,9 +264,13 @@ module CohortEmails
 
       if interrupted_cursor
         { rechecked:, more: true, continuation: interrupted_cursor }
+      elsif incoming_retry_from_start
+        # An earlier pass skipped a locked row before this pass's starting cursor;
+        # restart from the beginning so earlier skipped rows are revisited before clearing.
+        { rechecked:, more: true, continuation: nil }
       elsif had_lock
-        # Sweep reached the end after skipping at least one locked row; retry from
-        # the earliest locked cursor (or from start if the lock occurred in an earlier pass).
+        # Sweep reached the end after skipping at least one locked row in this pass;
+        # retry from the earliest locked cursor in this pass.
         { rechecked:, more: true, continuation: first_locked_cursor }
       else
         { rechecked:, more: false, continuation: nil }

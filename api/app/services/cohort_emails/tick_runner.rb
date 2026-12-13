@@ -124,6 +124,7 @@ module CohortEmails
       handled_ids_by_school = Hash.new { |hash, key| hash[key] = Set.new }
       continuations_by_school = normalize_continuations(continuations)
       maintenance_continuations_by_school = normalize_continuations(maintenance_continuations)
+      maintenance_updated = false
       planner_backlog_by_school = Hash.new(false)
       maint_backlog_by_school = Hash.new(false)
       attention_backlog_by_school = Hash.new(false)
@@ -162,6 +163,7 @@ module CohortEmails
             remaining: pass_remaining,
             recheck_continuation: maintenance_continuations_by_school[school.id.to_s]
           )
+          maintenance_updated = true
           if maint_result[:recheck_continuation]
             maintenance_continuations_by_school[school.id.to_s] = maint_result[:recheck_continuation].deep_stringify_keys
           else
@@ -274,6 +276,9 @@ module CohortEmails
       metrics.merge!(summary)
       @logger.info("[CohortEmails::TickRunner] #{summary.to_json}")
       summary
+    rescue StandardError, NotImplementedError
+      metrics[:maintenance_continuations] = maintenance_continuations_by_school.presence if maintenance_updated
+      raise
     end
 
     def preview
@@ -441,19 +446,33 @@ module CohortEmails
     def open_at_cutoff_attention(candidate, tick_hour_end:)
       return false unless candidate.recipient_user_id
 
+      with_membership_fence = signer_review_cutoff_check?(candidate)
+      2.times do
+        outcome = attempt_open_at_cutoff_attention(candidate, tick_hour_end:, with_membership_fence:)
+        return outcome unless outcome == :retry_with_membership_fence
+
+        with_membership_fence = true
+      end
+      false
+    end
+
+    def attempt_open_at_cutoff_attention(candidate, tick_hour_end:, with_membership_fence:)
       CohortEmailRecipientDelivery.uncached do
         CohortEmailRecipientDelivery.transaction do
           CohortEmailRecipientDelivery.connection.execute("SET LOCAL lock_timeout = '100ms'")
-          user = User.lock("FOR SHARE NOWAIT").find_by(id: candidate.recipient_user_id) # L4
+          lock_clause = with_membership_fence ? "FOR SHARE NOWAIT" : "FOR SHARE"
+          user = User.lock(lock_clause).find_by(id: candidate.recipient_user_id) # L4
           next false unless user
 
-          membership = SchoolMembership.lock("FOR SHARE NOWAIT").find_by(school_id: candidate.school_id, user_id: user.id) # L5
+          membership = if with_membership_fence
+            SchoolMembership.lock("FOR SHARE NOWAIT").find_by(school_id: candidate.school_id, user_id: user.id) # L5
+          end
 
           cohort_id = candidate.occurrence&.cohort_id ||
             CohortEmailOccurrence.where(id: candidate.occurrence_id, school_id: candidate.school_id).pick(:cohort_id)
           next false unless cohort_id
 
-          cohort = Cohort.lock("FOR SHARE NOWAIT").find_by(id: cohort_id, school_id: candidate.school_id) # L6
+          cohort = Cohort.lock(lock_clause).find_by(id: cohort_id, school_id: candidate.school_id) # L6
           next false unless cohort
 
           delivery = CohortEmailRecipientDelivery.lock("FOR NO KEY UPDATE SKIP LOCKED").find_by(
@@ -468,9 +487,8 @@ module CohortEmails
           occurrence = CohortEmailOccurrence.find_by(id: delivery.occurrence_id, school_id: delivery.school_id)
           next false unless occurrence && occurrence.cohort_id == cohort.id && !occurrence.resolved_separately?
 
-          if DeletionHandler.unattempted_signer_review?(delivery) ||
-              DeletionHandler.signer_invalidated_in_flight?(delivery) ||
-              AttentionManager.signer_review_ineligible_hidden?(delivery)
+          if signer_review_cutoff_check?(delivery)
+            next :retry_with_membership_fence unless with_membership_fence
             next false unless DeletionHandler.required_for_signer_review?(delivery, occurrence)
             next false if DeletionHandler.recipient_ineligible?(
               delivery:, occurrence:, cohort:, user:, membership:, now: @clock.call,
@@ -496,6 +514,12 @@ module CohortEmails
       end
     rescue ActiveRecord::LockWaitTimeout
       false
+    end
+
+    def signer_review_cutoff_check?(delivery)
+      DeletionHandler.unattempted_signer_review?(delivery) ||
+        DeletionHandler.signer_invalidated_in_flight?(delivery) ||
+        AttentionManager.signer_review_ineligible_hidden?(delivery)
     end
 
     def normalize_continuations(continuations)

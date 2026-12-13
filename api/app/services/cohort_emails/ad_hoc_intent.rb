@@ -114,9 +114,11 @@ module CohortEmails
         scope = scope.or(summary_scope)
       end
 
-      apply_local_lock_timeout!(lock_timeout_ms)
+      items = with_local_lock_budget(lock_timeout_ms) do
+        scope.order(:id).lock("FOR NO KEY UPDATE").to_a
+      end
       summary = nil
-      scope.order(:id).lock("FOR NO KEY UPDATE").each do |item|
+      items.each do |item|
         if item.recipient_delivery_id.nil?
           summary = item
         else
@@ -134,14 +136,15 @@ module CohortEmails
     def close_exhausted_signer_summary!(occurrence, now, lock_timeout_ms: nil)
       return unless occurrence && occurrence?(occurrence)
 
-      apply_local_lock_timeout!(lock_timeout_ms)
-      summary = CohortEmailAttentionItem.open.where(
-        school_id: occurrence.school_id,
-        cohort_id: occurrence.cohort_id,
-        occurrence_id: occurrence.id,
-        recipient_delivery_id: nil,
-        dedupe_key: "#{REVIEW}:occurrence:#{occurrence.id}"
-      ).lock("FOR NO KEY UPDATE").first
+      summary = with_local_lock_budget(lock_timeout_ms) do
+        CohortEmailAttentionItem.open.where(
+          school_id: occurrence.school_id,
+          cohort_id: occurrence.cohort_id,
+          occurrence_id: occurrence.id,
+          recipient_delivery_id: nil,
+          dedupe_key: "#{REVIEW}:occurrence:#{occurrence.id}"
+        ).lock("FOR NO KEY UPDATE").first
+      end
       return unless summary
 
       return if has_actionable_signer_review_work?(occurrence.school_id, occurrence.id, exclude_private: true)
@@ -149,13 +152,26 @@ module CohortEmails
       summary.update!(resolved_at: now, resolution_code: "no_longer_applicable")
     end
 
-    def apply_local_lock_timeout!(lock_timeout_ms)
-      return if lock_timeout_ms.nil?
+    # Bounds the total lock wait of a multi-row SELECT ... FOR NO KEY UPDATE
+    # within the remaining pass budget using transaction-local statement_timeout
+    # alongside lock_timeout (since lock_timeout applies per row lock wait).
+    def with_local_lock_budget(lock_timeout_ms)
+      return yield if lock_timeout_ms.nil?
 
       ms = lock_timeout_ms.to_i
       raise ActiveRecord::LockWaitTimeout, "Attention lock budget exhausted" unless ms.positive?
 
-      CohortEmailAttentionItem.connection.execute("SET LOCAL lock_timeout = '#{ms}ms'")
+      connection = CohortEmailAttentionItem.connection
+      previous_statement_timeout = connection.select_value("SELECT current_setting('statement_timeout')")
+      connection.execute("SET LOCAL lock_timeout = '#{ms}ms'")
+      connection.execute("SET LOCAL statement_timeout = '#{ms}ms'")
+      begin
+        result = yield
+        connection.execute("SET LOCAL statement_timeout = #{connection.quote(previous_statement_timeout)}")
+        result
+      rescue ActiveRecord::QueryCanceled => error
+        raise ActiveRecord::LockWaitTimeout, error.message
+      end
     end
 
     # The confirmed copy as a template Preview can render. Never saved.

@@ -261,6 +261,15 @@ class ScheduledTick
   rescue StandardError, NotImplementedError => error
     deferred = (held || {}).merge(previous || {})
     metrics[:deferred_cohorts] = deferred if deferred.any?
+    if task.equal?(COHORT_EMAILS_TASK)
+      if metrics.key?(:maintenance_continuations) || metrics.key?("maintenance_continuations")
+        metrics.delete(:maintenance_continuations) if metrics[:maintenance_continuations].blank?
+        metrics.delete("maintenance_continuations") if metrics["maintenance_continuations"].blank?
+      else
+        previous_maintenance = state&.last_result&.fetch("maintenance_continuations", nil)
+        metrics[:maintenance_continuations] = previous_maintenance if previous_maintenance.present?
+      end
+    end
     result = { name: name, status: "error", **metrics, error: error.class.name, duration_ms: ((monotonic - started) * 1000).round }
     DeliverySignals.failure!(signal_school_id(task, school), :scheduled_task, detail: "#{name} #{error.class.name}") unless @dry_run
     begin

@@ -235,30 +235,36 @@ module CohortEmails
         attributes[:settled_at] = attributes[:state] == "expired" ? @now : nil if delivery.state == "cancelled"
       end
       lapsing = (attributes[:state] || delivery.state) == "expired"
+      no_eligible_tick_review = !plan[:state] &&
+        (attributes[:state] || delivery.state) == "review_required" &&
+        (attributes[:reason_code] || delivery.reason_code) == "no_eligible_tick"
       deferred_signer_expiry = false
       pre_cutoff_deferred_review = false
       fenced_ineligible = nil
-      effective_cutoff = nil
-      if signer_review && lapsing && !excluded?(delivery)
+      pre_cutoff_no_tick = false
+      if signer_review && (lapsing || no_eligible_tick_review) && !excluded?(delivery)
         effective_cutoff = (attributes.key?(:resolved_cutoff_at) ? attributes[:resolved_cutoff_at] : delivery.resolved_cutoff_at) ||
-          plan.fetch(:occurrence).expires_at || @now
+          plan.fetch(:occurrence).expires_at
+        effective_cutoff ||= @now if lapsing
+        pre_cutoff_no_tick = !plan[:state] && (effective_cutoff.nil? || effective_cutoff > @now)
         # Defer terminal expiry/skip adjudication to MaintenancePass (Settlement#expire)
         # under L4->L5->L6->L11->L12 without making cutoff-only work sendable via DueWorkSelector.
-        # When cutoff is still in the future (no eligible tick), evaluate fenced
-        # L4->L5->L6->L11 eligibility so an eligible definite-required copy keeps
+        # When cutoff is still in the future (or absent) with no eligible tick (whether a
+        # nominal tick already passed or the new window has no nominal tick at all), evaluate
+        # fenced L4->L5->L6->L11 eligibility so an eligible definite-required copy keeps
         # an actionable pre-cutoff review item while ineligible/private or
         # optional/unknown-category copies stay hidden/unalerted.
         attributes[:state] = "review_required"
-        attributes[:reason_code] = if effective_cutoff > @now
+        attributes[:reason_code] = if pre_cutoff_no_tick || (effective_cutoff && effective_cutoff > @now)
           "no_eligible_tick"
         else
           delivery.reason_code.presence || DeletionHandler::REVIEW
         end
-        attributes[:resolved_cutoff_at] = effective_cutoff
+        attributes[:resolved_cutoff_at] = effective_cutoff if effective_cutoff
         attributes[:next_eligible_at] = nil
         attributes[:settled_at] = nil
         deferred_signer_expiry = true
-        if effective_cutoff > @now && !plan[:state] && @locked_users && @locked_memberships && @locked_user_ids
+        if pre_cutoff_no_tick && @locked_users && @locked_memberships && @locked_user_ids
           recipient_id = delivery.recipient_user_id
           if recipient_id && !@locked_user_ids.include?(recipient_id)
             raise ScheduleApprover::MissingRecipientLocks.new([ recipient_id ])
@@ -286,7 +292,7 @@ module CohortEmails
         raw_timing = attributes[:dispatch_timing] || delivery.dispatch_timing
         timing = DeletionHandler.preserve_signer_timing(delivery, raw_timing)
         if deferred_signer_expiry
-          if effective_cutoff > @now && !plan[:state]
+          if pre_cutoff_no_tick
             if fenced_ineligible == true
               timing = timing.merge("signer_review_ineligible" => true)
             elsif pre_cutoff_deferred_review
@@ -541,9 +547,13 @@ module CohortEmails
         target = issue[:recipient_delivery_id] ? "delivery:#{issue[:recipient_delivery_id]}" : "occurrence:#{issue[:occurrence].id}"
         "#{reason}:#{target}"
       end
-      scope.where(occurrence_id: occurrence_ids).or(cohort_review).or(all_open.where(id: inapplicable_item_ids.to_a))
-        .order(:id).lock(LOCK).each do |item|
-        next if !inapplicable_item_ids.include?(item.id) && kept_keys.include?(item.dedupe_key)
+      items_to_lock = scope.where(occurrence_id: occurrence_ids).or(cohort_review).or(all_open.where(id: inapplicable_item_ids.to_a))
+      items_to_lock = items_to_lock.or(scope.where(dedupe_key: kept_keys.to_a)) if kept_keys.any?
+      items_to_lock.order(:id).lock(LOCK).each do |item|
+        if !inapplicable_item_ids.include?(item.id) && kept_keys.include?(item.dedupe_key)
+          item.update!(schedule_revision_id: @revision.id) if item.schedule_revision_id != @revision.id
+          next
+        end
 
         code = if inapplicable_item_ids.include?(item.id)
           "no_longer_applicable"

@@ -159,6 +159,62 @@ class ScheduledTickTest < ActiveSupport::TestCase
     ENV["COHORT_EMAIL_TICK_DISABLED"] = previous_disabled
   end
 
+  test "cohort_emails preserves maintenance_continuations on error unless the runner supplies a newer checkpoint" do
+    prior_success = Time.utc(2026, 11, 17, 9)
+    saved_cursor = { "42" => { "occurrence_id" => 101, "scheduled_at" => "2026-11-17T09:00:00.000000Z", "after_user_id" => 200 } }
+    ScheduledTaskRun.create!(
+      name: "cohort_emails",
+      last_attempted_at: prior_success,
+      last_succeeded_at: prior_success,
+      last_result: { "status" => "partial", "maintenance_continuations" => saved_cursor }
+    )
+
+    previous_disabled = ENV["COHORT_EMAIL_TICK_DISABLED"]
+    ENV.delete("COHORT_EMAIL_TICK_DISABLED")
+
+    # 1. Error before TickRunner updates metrics retains the last saved maintenance_continuations cursor.
+    failing_before_maint = Object.new
+    failing_before_maint.define_singleton_method(:call) { |**| raise StandardError, "boom before maintenance" }
+    CohortEmails::TickRunner.stub(:new, ->(*, **) { failing_before_maint }) do
+      assert_not tick(Time.utc(2026, 11, 17, 10), [ ScheduledTick::COHORT_EMAILS_TASK ])
+    end
+    checkpoint = ScheduledTaskRun.find_by!(name: "cohort_emails")
+    assert_equal prior_success, checkpoint.last_succeeded_at
+    assert_equal "error", checkpoint.last_result["status"]
+    assert_equal saved_cursor, checkpoint.last_result["maintenance_continuations"]
+
+    # 2. Error after TickRunner supplies a newer maintenance_continuations checkpoint saves the newer cursor.
+    newer_cursor = { "42" => { "occurrence_id" => 101, "scheduled_at" => "2026-11-17T09:00:00.000000Z", "after_user_id" => 400 } }
+    failing_after_maint = Object.new
+    failing_after_maint.define_singleton_method(:call) do |metrics:, **|
+      metrics[:maintenance_continuations] = newer_cursor
+      raise StandardError, "boom after maintenance"
+    end
+    CohortEmails::TickRunner.stub(:new, ->(*, **) { failing_after_maint }) do
+      assert_not tick(Time.utc(2026, 11, 17, 11), [ ScheduledTick::COHORT_EMAILS_TASK ])
+    end
+    checkpoint.reload
+    assert_equal prior_success, checkpoint.last_succeeded_at
+    assert_equal "error", checkpoint.last_result["status"]
+    assert_equal newer_cursor, checkpoint.last_result["maintenance_continuations"]
+
+    # 3. Error after TickRunner explicitly clears maintenance_continuations (completed sweep) does not resurrect the stale cursor.
+    failing_after_cleared_maint = Object.new
+    failing_after_cleared_maint.define_singleton_method(:call) do |metrics:, **|
+      metrics[:maintenance_continuations] = nil
+      raise StandardError, "boom after completed maintenance"
+    end
+    CohortEmails::TickRunner.stub(:new, ->(*, **) { failing_after_cleared_maint }) do
+      assert_not tick(Time.utc(2026, 11, 17, 12), [ ScheduledTick::COHORT_EMAILS_TASK ])
+    end
+    checkpoint.reload
+    assert_equal prior_success, checkpoint.last_succeeded_at
+    assert_equal "error", checkpoint.last_result["status"]
+    assert_nil checkpoint.last_result["maintenance_continuations"]
+  ensure
+    ENV["COHORT_EMAIL_TICK_DISABLED"] = previous_disabled
+  end
+
   test "cron registry excludes unsafe cross-process message recovery and needs no queue" do
     assert_equal %w[scheduled_updates intervention_follow_ups daily_unlocks expo_push_receipts learner_nudges s3_cleanup_retries learner_work_export_retention github_webhook_retention github_reconciliation submission_grade_notifications delivery_counter_retention school_mail_acceptance_recovery github_issue_deliveries db_backup_freshness study_helper_alerts ai_retention_purge cohort_emails], ScheduledTick::TASKS.map(&:name)
     original = ExpoPushReceiptJob.method(:new)
