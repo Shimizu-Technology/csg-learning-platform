@@ -348,6 +348,174 @@ class ClassTemplateEmailDefaultsTest < ActionDispatch::IntegrationTest
     assert_equal "cohort_email_unavailable", response.parsed_body.fetch("code")
   end
 
+  test "converting a live template with an unresolved phase to self-paced does not block a personal-start-only draft" do
+    travel_to Time.utc(2027, 1, 4, 15) do
+      unresolved_live = { "live" => { "label" => "Live class", "start_anchor" => nil, "end_anchor" => nil } }
+      live_template = create_template(base_defaults.merge(
+        cohort_email: { sequence: [ entry("kickoff", @kickoff) ], phase_bindings: unresolved_live, roles: {} }
+      ))
+
+      # Convert Live -> Self-paced with a personal-start-only sequence while retaining live phase data on the template.
+      patch "/api/v1/class_templates/#{live_template.fetch('id')}", params: {
+        name: "Bootcamp template", curriculum_id: @curriculum.id,
+        defaults: base_defaults.merge(
+          course_delivery: "self_paced",
+          cohort_email: { sequence: [ entry("checkin", @checkin) ], phase_bindings: unresolved_live, roles: {} }
+        )
+      }, headers: auth, as: :json
+      assert_response :created
+      converted = response.parsed_body.fetch("template")
+      assert_equal unresolved_live, converted.dig("defaults", "cohort_email", "phase_bindings")
+
+      cohort = create_cohort(converted, name: "Converted self-paced")
+      assert cohort.self_paced?
+
+      show_draft(cohort)
+      assert_response :ok
+      assert_equal({}, response.parsed_body.fetch("phase_bindings"))
+      assert_empty response.parsed_body.fetch("validation_errors")
+
+      review = read_timeline(cohort)
+      assert_empty review.fetch("phases")
+      assert_empty review.fetch("validation_errors")
+      assert review.fetch("can_approve")
+
+      approve(cohort, review)
+      assert_response :ok
+    end
+  end
+
+  test "self-paced draft preserves intentionally referenced and dependent phases while omitting unused live phases" do
+    milestone_email = CohortEmailTemplateVersion.create!(
+      school: @school, template_key: "milestone-note", version: 1, name: "Milestone note",
+      subject: "Milestone on {phase.milestone.start_date}", body: "Hello {first_name}",
+      rules: {
+        "trigger" => { "kind" => "personal_start", "event" => "purchase_fulfillment", "offset_days" => 1 },
+        "signer_role_key" => "school", "variants" => []
+      }
+    )
+    mixed_bindings = {
+      "unused_live" => { "label" => "Unused live", "start_anchor" => nil, "end_anchor" => nil },
+      "anchor_phase" => { "label" => "Anchor", "start_anchor" => { "kind" => "cohort_start" }, "end_anchor" => nil },
+      "milestone" => {
+        "label" => "Milestone",
+        "start_anchor" => { "kind" => "offset", "relative_to" => "phase_start", "phase_key" => "anchor_phase", "days" => 7 },
+        "end_anchor" => nil
+      }
+    }
+    template = create_template(base_defaults.merge(
+      course_delivery: "self_paced",
+      cohort_email: { sequence: [ entry("milestone", milestone_email) ], phase_bindings: mixed_bindings, roles: {} }
+    ))
+
+    cohort = create_cohort(template, name: "Self-paced with milestone")
+    show_draft(cohort)
+    assert_response :ok
+    draft = response.parsed_body
+    assert_equal %w[anchor_phase milestone], draft.fetch("phase_bindings").keys.sort
+    assert_equal (cohort.start_date + 7).iso8601, draft.dig("resolved_phases", "milestone", "start_date")
+    assert_empty draft.fetch("validation_errors")
+
+    # If the intentionally referenced phase itself is unresolved, validation still catches it.
+    broken_bindings = mixed_bindings.merge("milestone" => { "label" => "Milestone", "start_anchor" => nil, "end_anchor" => nil })
+    broken_template = create_template(base_defaults.merge(
+      course_delivery: "self_paced",
+      cohort_email: { sequence: [ entry("milestone", milestone_email) ], phase_bindings: broken_bindings, roles: {} }
+    ))
+    broken_cohort = create_cohort(broken_template, name: "Broken milestone self-paced", request_id: "broken-milestone-req")
+    show_draft(broken_cohort)
+    assert_response :ok
+    assert_equal [ "milestone" ], response.parsed_body.fetch("phase_bindings").keys
+    assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "missing_anchor"
+  end
+
+  test "changing curriculum while cohort email is off preserves non-module phases and clears stale module references" do
+    mixed_bindings = @live_bindings.merge(
+      "orientation" => {
+        "label" => "Orientation",
+        "start_anchor" => { "kind" => "cohort_start" },
+        "end_anchor" => { "kind" => "offset", "relative_to" => "cohort_start", "days" => 3 }
+      }
+    )
+    template = create_template(base_defaults.merge(
+      cohort_email: { sequence: [ entry("kickoff", @kickoff), entry("prework", @prework) ], phase_bindings: mixed_bindings, roles: @roles }
+    ))
+    other_curriculum = Curriculum.create!(school_id: @school.id, name: "Web Dev", status: :active)
+    other_module = other_curriculum.modules.create!(name: "Intro", position: 0, day_offset: 0, schedule_days: "weekdays", total_days: 5)
+    @setting.update!(features: @setting.features.merge("cohort_emails" => false))
+
+    other_defaults = base_defaults.merge(
+      modules: [ { module_id: other_module.id, name: other_module.name, assigned: true, release_pattern: other_module.schedule_days, start: nil, day_offset: 0 } ],
+      phases: []
+    )
+    updated = nil
+    queries = capture_queries do
+      patch "/api/v1/class_templates/#{template.fetch('id')}", params: {
+        name: "Bootcamp template", curriculum_id: other_curriculum.id, defaults: other_defaults
+      }, headers: auth, as: :json
+      assert_response :created, response.body
+      updated = response.parsed_body.fetch("template")
+    end
+
+    assert_empty queries.grep(EMAIL_TABLES), queries.grep(EMAIL_TABLES).join("\n")
+    bindings = updated.dig("defaults", "cohort_email", "phase_bindings")
+    assert_equal mixed_bindings.fetch("orientation"), bindings.fetch("orientation")
+    assert_equal({ "kind" => "cohort_start" }, bindings.dig("prework", "start_anchor"))
+    assert_equal({ "kind" => "module_end", "module_id" => nil }, bindings.dig("prework", "end_anchor"))
+    assert_equal [], bindings.dig("prework", "progress_module_ids")
+    assert_equal({ "kind" => "module_start", "module_id" => nil }, bindings.dig("live", "start_anchor"))
+    assert_equal mixed_bindings.dig("live", "end_anchor"), bindings.dig("live", "end_anchor")
+    assert_equal template.dig("defaults", "cohort_email", "sequence"), updated.dig("defaults", "cohort_email", "sequence")
+    assert_equal @roles, updated.dig("defaults", "cohort_email", "roles")
+
+    # After re-enabling cohort email, the template remains inspectable and savable with clean repair state.
+    @setting.update!(features: @setting.features.merge("cohort_emails" => true))
+    get "/api/v1/class_templates", headers: auth
+    assert_response :ok
+    listed = response.parsed_body.fetch("templates").find { |row| row.fetch("id") == updated.fetch("id") }
+    assert_equal bindings, listed.dig("defaults", "cohort_email", "phase_bindings")
+
+    patch "/api/v1/class_templates/#{updated.fetch('id')}", params: {
+      name: "Bootcamp template", curriculum_id: other_curriculum.id,
+      defaults: other_defaults.merge(cohort_email: updated.dig("defaults", "cohort_email"))
+    }, headers: auth, as: :json
+    assert_response :created, response.body
+
+    cohort = create_cohort(response.parsed_body.fetch("template"), name: "Moved curriculum cohort")
+    show_draft(cohort)
+    assert_response :ok
+    assert_equal cohort.start_date.iso8601, response.parsed_body.dig("resolved_phases", "orientation", "start_date")
+    assert_equal (cohort.start_date + 3).iso8601, response.parsed_body.dig("resolved_phases", "orientation", "end_date")
+    assert_equal cohort.start_date.iso8601, response.parsed_body.dig("resolved_phases", "prework", "start_date")
+    assert_nil response.parsed_body.dig("resolved_phases", "prework", "end_date")
+    assert_includes response.parsed_body.fetch("validation_errors").pluck("code"), "unresolved_anchor"
+  end
+
+  test "class templates stay readable and savable when cohort email template storage is unavailable" do
+    existing = create_template(live_defaults(sequence: [ entry("kickoff", @kickoff) ]))
+
+    CohortEmailTemplateVersion.stub(:table_exists?, false) do
+      queries = capture_queries do
+        get "/api/v1/class_templates", headers: auth
+        assert_response :ok
+        assert_not response.parsed_body.key?("email")
+        assert_includes response.parsed_body.fetch("templates").pluck("id"), existing.fetch("id")
+
+        post "/api/v1/class_templates", params: { name: "Ordinary template", curriculum_id: @curriculum.id, defaults: base_defaults },
+          headers: auth, as: :json
+        assert_response :created
+        assert_not response.parsed_body.dig("template", "defaults").key?("cohort_email")
+
+        patch "/api/v1/class_templates/#{existing.fetch('id')}", params: { name: "Bootcamp template", curriculum_id: @curriculum.id,
+          defaults: base_defaults }, headers: auth, as: :json
+        assert_response :created
+        assert_equal existing.dig("defaults", "cohort_email"), response.parsed_body.dig("template", "defaults", "cohort_email")
+      end
+
+      assert_empty queries.grep(EMAIL_TABLES), queries.grep(EMAIL_TABLES).join("\n")
+    end
+  end
+
   private
 
   def base_defaults

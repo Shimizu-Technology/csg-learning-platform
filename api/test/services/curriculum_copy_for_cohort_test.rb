@@ -794,6 +794,21 @@ class CurriculumCopyForCohortTest < ActiveSupport::TestCase
     assert_equal phases, staying.reload.phase_bindings
   end
 
+  test "ordinary curriculum copy works when class_setup_snapshot column is unavailable" do
+    original_ignored = Cohort.ignored_columns
+    Cohort.ignored_columns = original_ignored + [ "class_setup_snapshot" ]
+    Cohort.reset_column_information
+    assert_not Cohort.column_names.include?("class_setup_snapshot")
+    assert_not @f.cohort.reload.has_attribute?(:class_setup_snapshot)
+
+    copy!(@f.instructor)
+    assert_not_equal @f.curriculum.id, @f.cohort.reload.curriculum_id
+    assert_equal @f.curriculum.modules.count, @f.cohort.curriculum.modules.count
+  ensure
+    Cohort.ignored_columns = original_ignored
+    Cohort.reset_column_information
+  end
+
   test "the table list covers every foreign key into curriculum content" do
     content_tables = %w[curricula modules lessons content_blocks knowledge_checks learning_objectives rubrics rubric_criteria objective_alignments curriculum_resources]
     connection = ActiveRecord::Base.connection

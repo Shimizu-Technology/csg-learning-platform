@@ -98,7 +98,7 @@ module Api
           # Module-bound phases belong to the previous curriculum.
           return prior if prior.nil? || previous.curriculum_id == curriculum.id
 
-          return prior.merge("phase_bindings" => {})
+          return prior.merge("phase_bindings" => ClassTemplateEmailDefaults.clear_curriculum_modules(prior["phase_bindings"]))
         end
         return if raw["cohort_email"].nil?
 

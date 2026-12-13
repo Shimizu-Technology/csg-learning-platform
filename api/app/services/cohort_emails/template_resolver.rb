@@ -61,8 +61,13 @@ module CohortEmails
     end
 
     def defaults_for_draft
+      bindings = default_for("phase_bindings") || {}
+      if @cohort.self_paced? && @class_defaults.key?("phase_bindings") && bindings.any?
+        needed = PhaseBindingValidator.referenced_phase_keys(bindings, entries: resolved_entries(sequence), aliases: aliases)
+        bindings = bindings.slice(*needed)
+      end
       {
-        "phase_bindings" => default_for("phase_bindings") || {},
+        "phase_bindings" => bindings,
         "field_alias_bindings" => aliases_for_save
       }
     end

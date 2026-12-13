@@ -8,7 +8,26 @@ class ClassTemplateEmailDefaults
   def self.enabled?(school_id)
     setting = SchoolSetting.find_by(school_id: school_id)
     school = School.find_by(id: school_id)
-    school.present? && CohortEmails::Gate.new(school, setting).enabled?
+    school.present? && CohortEmails::Gate.new(school, setting).enabled? &&
+      CohortEmailTemplateVersion.table_exists?
+  end
+
+  def self.clear_curriculum_modules(phase_bindings)
+    return {} unless phase_bindings.is_a?(Hash)
+
+    phase_bindings.transform_values do |phase|
+      next phase unless phase.is_a?(Hash)
+
+      cleaned = phase.dup
+      CohortEmails::PhaseBindingValidator::BOUNDARIES.each do |boundary|
+        anchor = cleaned[boundary]
+        if anchor.is_a?(Hash) && CohortEmails::PhaseBindingValidator::MODULE_ANCHORS.include?(anchor["kind"])
+          cleaned[boundary] = anchor.merge("module_id" => nil)
+        end
+      end
+      cleaned["progress_module_ids"] = [] if cleaned.key?("progress_module_ids")
+      cleaned
+    end
   end
 
   def self.library(school_id)

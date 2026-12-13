@@ -82,6 +82,7 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
   const [phaseName, setPhaseName] = useState('')
   const selectable = options.templates.filter(option => option.selectable)
   const unused = selectable.filter(option => !email.sequence.some(entry => entry.template_key === option.template_key))
+  const selectedToAdd = unused.some(option => String(option.id) === toAdd) ? toAdd : ''
   const selected = email.sequence.map(entry => options.templates.find(option => option.id === entry.template_version_id))
   const selfPaced = delivery === 'self_paced'
   const phases = Object.entries(email.phase_bindings)
@@ -96,8 +97,12 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
   const setSequence = (sequence: EmailDefaults['sequence']) => change({ sequence })
 
   function pick(versionId: string, index?: number) {
-    const option = options.templates.find(row => row.id === Number(versionId))
-    if (!option) return
+    const pool = index === undefined ? unused : options.templates
+    const option = pool.find(row => row.id === Number(versionId))
+    if (!option) {
+      if (index === undefined) setToAdd('')
+      return
+    }
     const existing = index === undefined ? undefined : email.sequence[index]
     const key = existing && existing.template_key === option.template_key
       ? existing.key
@@ -107,6 +112,8 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
       setSequence([...email.sequence, entry])
       setToAdd('')
     } else {
+      const pendingAdd = unused.find(row => String(row.id) === toAdd)
+      if (String(option.id) === toAdd || pendingAdd?.template_key === option.template_key) setToAdd('')
       setSequence(email.sequence.map((row, i) => i === index ? entry : row))
     }
   }
@@ -178,12 +185,12 @@ export function ClassTemplateEmailSection({ value, options, delivery, modules, o
       </ol>}
       <div className="grid min-w-0 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
         <label className={label}>Email to add
-          <select className={control} value={toAdd} onChange={event => setToAdd(event.target.value)}>
+          <select className={control} value={selectedToAdd} onChange={event => setToAdd(event.target.value)}>
             <option value="">{unused.length ? 'Choose an email' : 'No more library emails'}</option>
             {unused.map(row => <option key={row.id} value={row.id}>{row.name} · Version {row.version}</option>)}
           </select>
         </label>
-        <Button variant="secondary" disabled={!toAdd} onClick={() => pick(toAdd)}><Plus className="size-4" aria-hidden="true" />Add email</Button>
+        <Button variant="secondary" disabled={!selectedToAdd} onClick={() => pick(selectedToAdd)}><Plus className="size-4" aria-hidden="true" />Add email</Button>
       </div>
     </fieldset>
 

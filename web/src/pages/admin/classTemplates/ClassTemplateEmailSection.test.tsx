@@ -248,3 +248,27 @@ it('removes the role override when clearing its title and no distinct label over
   const savedCleared = await save()
   expect(savedCleared.cohort_email?.roles).toEqual({})
 })
+
+it('clears and disables Email to add when the chosen email is used to replace an existing row', async () => {
+  await renderEditor({ ...baseDefaults, cohort_email: stored }, options)
+  const email = section()!
+  email.open = true
+
+  const addSelect = field('Email to add', email) as HTMLSelectElement
+  const addButton = button('Add email', email) as HTMLButtonElement
+  await choose(addSelect, '12')
+  expect(addSelect.value).toBe('12')
+  expect(addButton.disabled).toBe(false)
+
+  // Replace row 1 (Prework welcome) with Live kickoff (12) while 12 is still selected in Email to add.
+  await choose(email.querySelector<HTMLSelectElement>('ol li select')!, '12')
+  expect(addSelect.value).toBe('')
+  expect(addButton.disabled).toBe(true)
+
+  // Clicking Add email must not append a duplicate Live kickoff slot.
+  await act(async () => addButton.click())
+  const defaults = await save()
+  expect(defaults.cohort_email?.sequence.map(entry => [entry.key, entry.template_key, entry.template_version_id])).toEqual([
+    ['live-kickoff', 'live-kickoff', 12],
+  ])
+})

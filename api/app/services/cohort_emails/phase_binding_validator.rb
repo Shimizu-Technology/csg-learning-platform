@@ -6,6 +6,51 @@ module CohortEmails
     BOUNDARIES = %w[start_anchor end_anchor].freeze
 
     PHASE_ANCHORS = { "phase_start" => "start_anchor", "phase_end" => "end_anchor" }.freeze
+    PHASE_MERGE_FIELD = /\{(phase\.[a-z0-9_-]+\.(?:start_date|end_date|session_link)|live_class_link|live_start_date)\}/.freeze
+
+    def self.referenced_phase_keys(bindings, entries:, aliases: {})
+      return Set.new unless bindings.is_a?(Hash) && bindings.any?
+
+      needed = Set.new
+      Array(entries).each do |entry|
+        template = entry[:template]
+        next unless template
+
+        rules = template.rules || {}
+        [ rules["trigger"], rules["validity"], rules["progress_scope"] ].each do |rule|
+          key = rule["phase_key"] if rule.is_a?(Hash)
+          needed << key if key.present?
+        end
+
+        overrides = entry[:variant_overrides] || {}
+        variants = rules.fetch("variants", []).select { |variant| overrides.fetch(variant["key"], variant["enabled"]) }
+        texts = [ template.subject, template.body ] + variants.flat_map { |variant| variant.values_at("subject", "body") }
+        texts.join("\n").scan(PHASE_MERGE_FIELD).flatten.uniq.each do |field|
+          next if rules.fetch("fields", {})[field].present?
+
+          key = SchoolDefaults::PHASE_ALIASES.include?(field) ? aliases[field] : field.split(".")[1]
+          needed << key if key.present?
+        end
+      end
+
+      loop do
+        before = needed.size
+        needed.to_a.each do |key|
+          phase = bindings[key]
+          next unless phase.is_a?(Hash)
+
+          BOUNDARIES.each do |boundary|
+            anchor = phase[boundary]
+            next unless anchor.is_a?(Hash) && anchor["kind"] == "offset" && PHASE_ANCHORS.key?(anchor["relative_to"])
+
+            needed << anchor["phase_key"] if anchor["phase_key"].present?
+          end
+        end
+        break if needed.size == before
+      end
+
+      needed
+    end
 
     def self.referenced_module_ids(bindings)
       return [] unless bindings.is_a?(Hash)
@@ -193,7 +238,7 @@ module CohortEmails
         entry.fetch(:variant_overrides).fetch(variant["key"], variant["enabled"])
       end
       texts = [ template.subject, template.body ] + variants.flat_map { |variant| variant.values_at("subject", "body") }
-      texts.join("\n").scan(/\{(phase\.[a-z0-9_-]+\.(?:start_date|end_date|session_link)|live_class_link|live_start_date)\}/).flatten.uniq.each do |field|
+      texts.join("\n").scan(PHASE_MERGE_FIELD).flatten.uniq.each do |field|
         next if rules.fetch("fields", {})[field].present?
 
         case field
