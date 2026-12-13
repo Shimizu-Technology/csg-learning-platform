@@ -19,7 +19,6 @@ module CohortEmails
       return if affected.empty?
 
       phase_result = inputs.resolve_phases
-      affected = expand_contradictory_boundaries(affected, phase_result:, phase_validator: inputs.phase_validator)
       after_dates = TimelineDates.new(cohort, phase_result.fetch(:resolved_phases))
 
       unmaterialized_attention = hold_affected_revision_entries!(
@@ -55,6 +54,7 @@ module CohortEmails
       rules = snapshot.is_a?(Hash) ? snapshot.fetch("rules", {}) : {}
       return false unless rules.is_a?(Hash)
 
+      affected = inputs.expand_contradictory_boundaries(affected, template:, rules:, changed_only: true)
       timing_changed = rules.values_at("trigger", "validity").any? do |rule|
         affected.include?(TimelineDates.phase_dependency(rule))
       end
@@ -207,22 +207,6 @@ module CohortEmails
 
     class << self
       private
-
-      def expand_contradictory_boundaries(affected, phase_result:, phase_validator:)
-        contradictory_phases = phase_result.fetch(:validation_errors).filter_map do |issue|
-          issue[:path][/\Aphase_bindings\.([^.]+)\./, 1] if issue[:code] == "contradictory_dates"
-        end.uniq
-        return affected if contradictory_phases.empty?
-
-        expanded = affected.dup
-        contradictory_phases.each do |phase_key|
-          next unless expanded.any? { |key, _boundary| key == phase_key }
-
-          expanded.add([ phase_key, "start_anchor" ])
-          expanded.add([ phase_key, "end_anchor" ])
-        end
-        phase_validator.propagate_affected_boundaries(expanded)
-      end
 
       def hold_affected_revision_entries!(cohort:, inputs:, affected:, after_dates:, now:)
         return [] unless CohortEmailScheduleRevision.table_exists?

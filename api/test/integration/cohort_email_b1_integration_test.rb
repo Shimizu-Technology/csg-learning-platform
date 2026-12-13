@@ -1444,6 +1444,49 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
     )
   end
 
+  test "an unused end-date change preserves approved start-only class-template mail" do
+    at = Time.utc(2027, 3, 13, 14)
+    revision, template = approve_self_paced_start_only_mail!(at:, start_date: "2027-03-17")
+    occurrence = materialize_occurrence!(revision, "start_only", template, state: "active", at:)
+    delivery = plan_delivery!(occurrence, @learner, eligible_at: at + 4.days, cutoff_at: at + 8.days)
+
+    ApplicationRecord.transaction do
+      @school.lock!
+      @cohort.lock!
+      @mod1.lessons.find(@lesson2.id).update!(release_day: 1)
+      CohortEmails::EffectiveDateObserver.call(
+        cohort: @cohort, changed_module_boundaries: [ [ @mod1.id, "module_end" ] ],
+        school: @school, setting: @setting, context: @context, now: at + 1.hour
+      )
+    end
+    assert_operator resolved_live_phase.fetch(:end_date), :<, Date.iso8601("2027-03-17")
+
+    assert_equal "active", occurrence.reload.state
+    assert_equal "planned", delivery.reload.state
+    assert_empty CohortEmailAttentionItem.open.where(cohort: @cohort)
+  end
+
+  test "equivalent curriculum copy preserves approved start-only class-template mail with an unused reversed end" do
+    at = Time.utc(2027, 3, 13, 14)
+    revision, template = approve_self_paced_start_only_mail!(at:, start_date: "2027-03-18")
+    assert_operator resolved_live_phase.fetch(:end_date), :<, Date.iso8601("2027-03-18")
+    occurrence = materialize_occurrence!(revision, "start_only", template, state: "active", at:)
+    delivery = plan_delivery!(occurrence, @learner, eligible_at: at + 5.days, cutoff_at: at + 8.days)
+    original_snapshot = occurrence.message_snapshot
+
+    travel_to(at + 1.hour) do
+      CurriculumCopyForCohort.new(
+        cohort: @cohort, user: @admin, source_curriculum_id: @curriculum.id, context: @context
+      ).copy!
+    end
+
+    assert_not_equal @curriculum.id, @cohort.reload.curriculum_id
+    assert_equal "active", occurrence.reload.state
+    assert_equal original_snapshot, occurrence.message_snapshot
+    assert_equal "planned", delivery.reload.state
+    assert_empty CohortEmailAttentionItem.open.where(cohort: @cohort)
+  end
+
   test "learner enrolling while a first_enrollment welcome entry is held gets review_required mail that sends after reapproval" do
     setup_time = Time.utc(2027, 3, 13, 14, 0, 0)
     t_welcome = create_template("held-welcome",
@@ -1619,6 +1662,34 @@ class CohortEmailB1IntegrationTest < ActionDispatch::IntegrationTest
         }
       end
     }
+  end
+
+  def approve_self_paced_start_only_mail!(at:, start_date:)
+    template = create_template("self-paced-start-only",
+      body: "Live starts {live_start_date}.",
+      trigger: { "kind" => "date_offset", "anchor" => "phase_start", "phase_key" => "live", "offset_days" => 0 },
+      validity: { "kind" => "date_offset", "anchor" => "cohort_start", "offset_days" => 10 })
+    bindings = {
+      "live" => {
+        "label" => "Live",
+        "start_anchor" => { "kind" => "date", "date" => start_date },
+        "end_anchor" => { "kind" => "module_end", "module_id" => @mod1.id }
+      }
+    }
+    @cohort.update!(course_delivery: "self_paced",
+      class_setup_snapshot: { "applied_defaults" => { "cohort_email" => { "phase_bindings" => bindings } } })
+    CohortEmailConfiguration.create!(
+      school: @school, cohort: @cohort, phase_bindings: bindings,
+      field_alias_bindings: { "live_start_date" => "live" }, send_window_override: default_window,
+      sequence_overrides: sequence_for([ "start_only", template ])
+    )
+    [ approve_schedule!(at:), template ]
+  end
+
+  def resolved_live_phase
+    inputs = CohortEmails::ApprovedInputs.new(@cohort, school: @school, setting: @setting,
+      configuration: CohortEmailConfiguration.find_by!(cohort: @cohort), context: @context, now: Time.current)
+    inputs.resolve_phases.fetch(:resolved_phases).fetch("live")
   end
 
   def approve_schedule!(at:)

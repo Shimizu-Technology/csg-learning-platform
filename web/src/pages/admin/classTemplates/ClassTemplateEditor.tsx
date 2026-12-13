@@ -9,6 +9,12 @@ import { useGuardedLinkClick, useLeaveGuard } from '../../../lib/useLeaveGuard'
 import type { CurriculumSummary } from '../../../types/api'
 import type { components } from '../../../types/api.generated'
 import { DeliveryChoice } from '../cohortSettings/DeliveryChoice'
+import {
+  ClassTemplateEmailSection,
+  sanitizeEmailPhaseModules,
+  type EmailDefaults,
+  type EmailOptions,
+} from './ClassTemplateEmailSection'
 
 type Template = components['schemas']['ClassTemplate']
 type Defaults = components['schemas']['ClassTemplateDefaults']
@@ -28,9 +34,11 @@ const releasePatternLabels = {
   mwf: 'Mon/Wed/Fri', tth: 'Tue/Thu', daily: 'Daily',
 }
 
-export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
+export function ClassTemplateEditor({ template, curricula, email, onClose, onSaved }: {
   template: Template | null
   curricula: CurriculumSummary[]
+  /** Present only while cohort email is on; otherwise saved email defaults pass through unchanged. */
+  email?: EmailOptions
   onClose: () => void
   onSaved: () => void
 }) {
@@ -45,6 +53,11 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
   const [error, setError] = useState('')
   const [askingLeave, setAskingLeave] = useState(false)
   const leaveAnswer = useRef<((leave: boolean) => void) | null>(null)
+  const savedCurriculumModules = useRef(new Map<number, {
+    modules: Defaults['modules']
+    phaseModuleIds: Map<string, number[]>
+    emailPhaseBindings?: EmailDefaults['phase_bindings']
+  }>())
   const initialSnapshot = useRef(JSON.stringify({
     name: template?.name || '',
     curriculum: template?.curriculum_id || 0,
@@ -76,6 +89,17 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
     release_pattern: mod.schedule_days || '', day_offset: 0, start: null,
   })
   const update = <Key extends keyof Defaults>(key: Key, value: Defaults[Key]) => setDefaults(current => ({ ...current, [key]: value }))
+  function updatePhases(phases: Defaults['phases']) {
+    const keys = new Set(phases.map(phase => phase.key))
+    for (const [id, cached] of savedCurriculumModules.current) {
+      const phaseModuleIds = new Map([...cached.phaseModuleIds].filter(([key]) => keys.has(key)))
+      if (phaseModuleIds.size !== cached.phaseModuleIds.size) {
+        savedCurriculumModules.current.set(id, { ...cached, phaseModuleIds })
+      }
+    }
+    update('phases', phases)
+  }
+
   const duplicateChatLabels = (() => {
     const counts = new Map<string, { label: string; count: number }>()
     for (const row of defaults.chat) {
@@ -145,8 +169,45 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
             <div>
               <label htmlFor={curriculumInputId} className={labelClass}>Curriculum</label>
               <select id={curriculumInputId} required value={curriculum || ''} className={inputClass} onChange={event => {
-                setCurriculum(Number(event.target.value))
-                setDefaults(current => ({ ...current, modules: [], phases: current.phases.map(row => ({ ...row, module_ids: [] })) }))
+                const nextCurriculum = Number(event.target.value)
+                if (nextCurriculum === curriculum) return
+                if (curriculum > 0) {
+                  const phaseModuleIds = new Map<string, number[]>()
+                  for (const row of defaults.phases) {
+                    if (row.key) phaseModuleIds.set(row.key, [...row.module_ids])
+                  }
+                  savedCurriculumModules.current.set(curriculum, {
+                    modules: (loaded && !catalog.error ? activeModules : defaults.modules).map(row => ({
+                      ...row,
+                      start: row.start ? { ...row.start } : null,
+                    })),
+                    phaseModuleIds,
+                    emailPhaseBindings: defaults.cohort_email?.phase_bindings,
+                  })
+                }
+                const restored = nextCurriculum > 0 ? savedCurriculumModules.current.get(nextCurriculum) : undefined
+                setCurriculum(nextCurriculum)
+                setDefaults(current => ({
+                  ...current,
+                  modules: restored ? restored.modules.map(row => ({ ...row, start: row.start ? { ...row.start } : null })) : [],
+                  phases: current.phases.map(row => ({
+                    ...row,
+                    module_ids: row.key && restored?.phaseModuleIds.has(row.key)
+                      ? [...restored.phaseModuleIds.get(row.key)!]
+                      : [],
+                  })),
+                  ...(current.cohort_email
+                    ? {
+                        cohort_email: {
+                          ...current.cohort_email,
+                          phase_bindings: sanitizeEmailPhaseModules(
+                            current.cohort_email.phase_bindings,
+                            restored?.emailPhaseBindings,
+                          ),
+                        },
+                      }
+                    : {}),
+                }))
               }}>
                 <option value="">Choose a curriculum</option>
                 {curricula.filter(row => row.status !== 'archived').map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
@@ -195,7 +256,7 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
                 {row.assigned && <DateBinding label="Module start" empty="Curriculum offset" anchors={anchors.filter(anchor => !anchor.key.startsWith(`module:${row.module_id}:`))} value={row.start} setValue={value => set({ ...row, start: value })} />}
               </div>
             })}
-            <Rows title="Phase" rows={defaults.phases} add={() => ({ key: '', label: '', start: null, end: null, module_ids: [] })} update={value => update('phases', value)}>
+            <Rows title="Phase" rows={defaults.phases} add={() => ({ key: '', label: '', start: null, end: null, module_ids: [] })} update={updatePhases}>
               {(row, set) => <>
                 <KeyLabel row={row} set={set} />
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -264,6 +325,29 @@ export function ClassTemplateEditor({ template, curricula, onClose, onSaved }: {
               <NumberField label="Reschedule cutoff in hours" min={0} max={8760} value={defaults.meetings.reschedule_cutoff_hours} setValue={value => update('meetings', { ...defaults.meetings, reschedule_cutoff_hours: value })} />
             </div>}
           </Section>
+
+          {email && <Section title="Cohort email" detail={loaded ? undefined : 'Choose a curriculum to bind email phases to its modules.'}>
+            <ClassTemplateEmailSection
+              value={defaults.cohort_email}
+              options={email}
+              delivery={defaults.course_delivery}
+              modules={activeModules.filter(row => row.assigned).map(row => ({ id: row.module_id, name: row.name }))}
+              modulesReady={loaded && !catalog.error}
+              onRemovePhase={key => {
+                for (const [id, cached] of savedCurriculumModules.current) {
+                  if (cached.emailPhaseBindings && Object.hasOwn(cached.emailPhaseBindings, key)) {
+                    savedCurriculumModules.current.set(id, {
+                      ...cached,
+                      emailPhaseBindings: Object.fromEntries(
+                        Object.entries(cached.emailPhaseBindings).filter(([cachedKey]) => cachedKey !== key),
+                      ),
+                    })
+                  }
+                }
+              }}
+              onChange={value => update('cohort_email', value)}
+            />
+          </Section>}
 
           <Section title="Attendance and reminders">
             <div className="grid gap-3 sm:grid-cols-2">

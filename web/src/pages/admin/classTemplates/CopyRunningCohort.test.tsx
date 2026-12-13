@@ -7,6 +7,10 @@ import { api } from '../../../lib/api'
 import type { components } from '../../../types/api.generated'
 import { CopyRunningCohort } from './CopyRunningCohort'
 
+vi.mock('../../../contexts/AuthContext', () => ({
+  useAuthContext: () => ({ user: { is_admin: true }, schoolFeatures: { class_templates: true, cohort_emails: true } }),
+}))
+
 const source = { id: 3, name: 'Running cohort' }
 const library: components['schemas']['ClassTemplateLibrary'] = {
   time_zone: 'America/Chicago',
@@ -137,4 +141,42 @@ it('recovers from a staff load error and opens a draft with chat issues and no t
   expect(container.textContent).not.toContain('version')
   await click(button('Open cohort'))
   expect(onCloned).toHaveBeenCalledWith(clone)
+})
+
+const emailLibrary = { ...library, email: { templates: [], roles: {} } } as components['schemas']['ClassTemplateLibrary']
+
+it('says before and after copying that the cohort’s own email edits are not copied', async () => {
+  vi.mocked(api.getClassTemplates).mockResolvedValue({ data: emailLibrary, error: null, status: 200 })
+  vi.mocked(api.cloneAuthoring).mockResolvedValue({
+    data: { clone: { ...clone, class_setup: { ...clone.class_setup!, email: { emails: 2 } } }, replayed: false }, error: null, status: 201,
+  })
+  await render()
+  expect(container.textContent).toContain('The draft can inherit the source’s saved class template email defaults or, for an ordinary cohort, the school defaults.')
+  await setStartDate()
+  await click(checkboxes()[1])
+  await click(button('Create draft cohort'))
+  expect(container.textContent).toContain('2 emails from the template, saved as a draft.')
+  expect(container.textContent).toContain('The copied cohort’s own email edits weren’t copied.')
+  expect(container.textContent).not.toContain('No emails were copied')
+})
+
+it('explains school-default inheritance and links to email review after copying an ordinary cohort', async () => {
+  vi.mocked(api.getClassTemplates).mockResolvedValue({ data: emailLibrary, error: null, status: 200 })
+  await render()
+  await setStartDate()
+  await click(checkboxes()[1])
+  await click(button('Create draft cohort'))
+  expect(container.textContent).toContain('An ordinary cohort can inherit the school’s default emails.')
+  expect(container.textContent).not.toContain('No emails were copied')
+  const review = [...container.querySelectorAll('a')].find(link => link.textContent === 'Review cohort email')
+  expect(review?.getAttribute('href')).toBe('/admin/cohorts/9?tab=communication')
+})
+
+it('says nothing about email when cohort email is off for the school', async () => {
+  await render()
+  expect(container.textContent).not.toContain('Cohort email')
+  await setStartDate()
+  await click(checkboxes()[1])
+  await click(button('Create draft cohort'))
+  expect(container.textContent).not.toContain('Cohort email')
 })

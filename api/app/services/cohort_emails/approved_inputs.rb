@@ -45,6 +45,32 @@ module CohortEmails
       @phase_result ||= @phase_validator.call(**options)
     end
 
+    def contradictory_phase_dates?(key, template:, rules:, variant_overrides: {}, strict: false)
+      dates = resolve_phases.fetch(:resolved_phases)[key]
+      start_date, end_date = dates&.values_at(:start_date, :end_date)
+      return false unless start_date && end_date && end_date < start_date
+      return true if strict || !@resolver.self_paced_class_defaults?
+
+      used = PhaseBindingValidator.consumed_phase_selections(
+        @bindings, entries: [ { template:, rules:, variant_overrides: } ], aliases: @resolver.aliases, required_only: false
+      )
+      PhaseBindingValidator::BOUNDARIES.all? { |boundary| used.include?([ key, boundary ]) }
+    end
+
+    def expand_contradictory_boundaries(affected, template:, rules:, changed_only: false)
+      phases = contradictory_phase_keys
+      phases = phases & affected.map(&:first) if changed_only
+      return affected if phases.empty?
+
+      expanded = affected.dup
+      phases.each do |key|
+        next unless contradictory_phase_dates?(key, template:, rules:, strict: template.nil?)
+
+        PhaseBindingValidator::BOUNDARIES.each { |boundary| expanded.add([ key, boundary ]) }
+      end
+      expanded == affected ? affected : phase_validator.propagate_affected_boundaries(expanded)
+    end
+
     def field_names(template, rules)
       texts(template, rules).flat_map { |text| text.scan(TemplateValidator::MERGE_FIELD).flatten }.uniq
     end
@@ -105,7 +131,7 @@ module CohortEmails
         when "office_hours"
           [ office_hours_enabled?, phase_validator.sessions.values.select(&:event_kind_office_hours?).map { |session| session_input(session) } ]
         when *SchoolDefaults::PHASE_ALIASES, MergeFieldCatalog::PHASE_FIELDS
-          phase_input(field_phase(field), field, legacy_phase_dates:)
+          phase_input(field_phase(field), field, template:, rules:, legacy_phase_dates:)
         when MergeFieldCatalog::RESOURCE_FIELDS
           resource_key = Regexp.last_match(1)
           configuration.approved_resource_links.find { |item| item["key"] == resource_key }&.slice("url", "allowed_audiences")
@@ -189,6 +215,13 @@ module CohortEmails
 
     private
 
+    def contradictory_phase_keys
+      @contradictory_phase_keys ||= resolve_phases.fetch(:resolved_phases).filter_map do |key, dates|
+        start_date, end_date = dates.values_at(:start_date, :end_date)
+        key if start_date && end_date && end_date < start_date
+      end
+    end
+
     def texts(template, rules)
       [ template.subject, template.body, *enabled_variants(rules).flat_map { |variant| variant.values_at("subject", "body") } ]
     end
@@ -197,35 +230,15 @@ module CohortEmails
     # enabled variants contribute copy.
     def enabled_variants(rules) = rules.fetch("variants", []).select { |variant| variant["enabled"] }
 
-    def phase_input(key, field, legacy_phase_dates: false)
+    def phase_input(key, field, template:, rules:, legacy_phase_dates:)
       dates = resolve_phases.fetch(:resolved_phases)[key]
       if field == "live_class_link" || field.end_with?(".session_link")
-        [ key, dates, office_hours_enabled?, session_input(bound_session(key)) ]
-      elsif field == "live_start_date" || field.end_with?(".start_date")
-        [ key, legacy_phase_dates ? legacy_phase_dates_input(key, dates) : phase_date_input(key, dates, :start_date) ]
-      elsif field.end_with?(".end_date")
-        [ key, legacy_phase_dates ? legacy_phase_dates_input(key, dates) : phase_date_input(key, dates, :end_date) ]
-      else
-        [ key, dates ]
+        return [ key, dates, office_hours_enabled?, session_input(bound_session(key)) ]
       end
-    end
 
-    def phase_date_input(key, dates, attribute)
-      return nil if contradictory_phase?(key)
-
-      dates&.[](attribute)
-    end
-
-    def legacy_phase_dates_input(key, dates)
-      return nil if contradictory_phase?(key)
-
-      dates
-    end
-
-    def contradictory_phase?(key)
-      resolve_phases.fetch(:validation_errors).any? do |issue|
-        issue[:path].start_with?("phase_bindings.#{key}.") && issue[:code] == "contradictory_dates"
-      end
+      dates = nil if contradictory_phase_dates?(key, template:, rules:)
+      boundary = field.end_with?(".end_date") ? :end_date : :start_date
+      [ key, legacy_phase_dates ? dates : dates&.[](boundary) ]
     end
 
     def session_input(session)
