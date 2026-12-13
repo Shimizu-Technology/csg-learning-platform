@@ -31,6 +31,8 @@ module CohortEmails
     OPEN = OneOffEmail::OPEN
     REPLANNABLE = OneOffEmail::REPLANNABLE
     REVIEW_ITEMS = OneOffEmail::REVIEW_ITEMS
+    HOLD_ITEM = "required_mail_held".freeze
+    STOPPED_REVIEW_ITEMS = (REVIEW_ITEMS + [ HOLD_ITEM ]).freeze
     HELD_REASON = "reapproval_required".freeze
     STOPPED_REASON = "update_archived".freeze
     AUDIENCE = { "students" => true, "staff" => false }.freeze
@@ -222,9 +224,11 @@ module CohortEmails
       # Archived by this save (PATCH status archived): the same as DELETE.
       archiving = announcement.archived? && announcement.will_save_change_to_status?
 
-      if archiving
-        raise Unavailable.new("update_archived", "Archived Updates cannot send email.") if @request&.enabled
+      if announcement.archived? && @request&.enabled
+        raise Unavailable.new("update_archived", "Archived Updates cannot send email.")
+      end
 
+      if archiving
         options = cleared(stored, "archived")
         @plan = :stop
       elsif @request&.enabled
@@ -285,12 +289,13 @@ module CohortEmails
       occurrence = occurrence_for(announcement, announcement.cohort_email_options || {}, lock: true)
       return unless occurrence && occurrence.state.in?(OPEN)
 
-      deliveries = unsent(occurrence).to_a # L11
+      deliveries, private_deliveries = partition_deliveries(occurrence) # L11
+      retire_private_deliveries(private_deliveries)
       deliveries.each do |delivery|
         delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "cancelled", reason_code: STOPPED_REASON, settled_at: @now)
       end
       occurrence.update!(state: "cancelled") unless pending_attempts?(occurrence)
-      resolve_reviews(occurrence, deliveries.map(&:id), "no_longer_applicable", nil)
+      resolve_reviews(occurrence, deliveries.map(&:id), "no_longer_applicable", nil, private_deliveries:, reasons: STOPPED_REVIEW_ITEMS)
       announcement.update_columns(cohort_email_options: cleared(announcement.cohort_email_options, "archived")) if self.class.consented?(announcement.cohort_email_options)
       audit("cohort_email.update_email_stopped", occurrence, details: { announcement_id: announcement.id, stopped: deliveries.size })
     end
@@ -559,7 +564,7 @@ module CohortEmails
         delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: HELD_REASON, settled_at: nil)
       end
       occurrence.update!(state: "review_required") if deliveries.any?
-      resolve_reviews(occurrence, nil, "no_longer_applicable", nil, private_deliveries:) # L12
+      resolve_reviews(occurrence, deliveries.map(&:id), "no_longer_applicable", nil, private_deliveries:, reasons: [ HOLD_ITEM ]) # L12
       deliveries.each do |delivery|
         CohortEmailAttentionItem.create_or_find_open!(cohort:, dedupe_key: "#{HELD_REASON}:delivery:#{delivery.id}",
           reason_code: HELD_REASON, occurrence_id: occurrence.id, recipient_delivery_id: delivery.id, cohort_locked: true)
@@ -589,15 +594,12 @@ module CohortEmails
         state: %w[authorized retryable_uncertain]).exists?
     end
 
-    def resolve_reviews(occurrence, delivery_ids, code, actor, private_deliveries: [])
+    def resolve_reviews(occurrence, delivery_ids, code, actor, private_deliveries: [], reasons: REVIEW_ITEMS)
       private_ids = private_deliveries.map(&:id).to_set
       items = CohortEmailAttentionItem.open.where(school_id: occurrence.school_id, cohort_id: occurrence.cohort_id, occurrence_id: occurrence.id)
+      public_items = items.where(reason_code: reasons, recipient_delivery_id: [ nil, *delivery_ids ])
       private_items = items.where(recipient_delivery_id: private_ids.to_a)
-      if delivery_ids
-        reviewed = items.where(reason_code: REVIEW_ITEMS, recipient_delivery_id: [ nil, *delivery_ids ])
-        private_items = private_items.or(reviewed)
-      end
-      private_items.order(:id).lock("FOR NO KEY UPDATE").each do |item|
+      public_items.or(private_items).order(:id).lock("FOR NO KEY UPDATE").each do |item|
         if private_ids.include?(item.recipient_delivery_id)
           item.update!(resolved_at: @now, resolution_code: "no_longer_applicable")
         else

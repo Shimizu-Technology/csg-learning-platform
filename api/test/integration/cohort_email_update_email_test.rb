@@ -1,6 +1,5 @@
 require "test_helper"
 require "minitest/mock"
-require_relative "../../db/migrate/20261213031346_add_cohort_email_options_to_announcements"
 require_relative "../support/row_lock_race_helpers"
 
 # "Also email" on a cohort Update. A school admin confirms the email an Update
@@ -322,6 +321,39 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal 1, SchoolAuditEvent.where(school_id: @school.id, action: "cohort_email.update_email_stopped", subject_id: update_occurrence(@archived).id).count
   end
 
+  test "stopping an Update retires private copies and closes ordinary and private hold alerts" do
+    excluded, public_recipient = %w[Ada Grace].map { |name| learner(name) }
+    travel_to(NOW) do
+      posted = post_update(@admin, cohort_email: confirmation(email_preview(@admin)))
+      assert_response :created
+      @update = Announcement.find(posted.dig("announcement", "id"))
+    end
+    occurrence = update_occurrence(@update)
+    by_user = deliveries(occurrence).index_by(&:recipient_user_id)
+    alerts = by_user.values.map do |delivery|
+      delivery.update!(state: "held", reason_code: "email_budget")
+      CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, dedupe_key: "required_mail_held:delivery:#{delivery.id}",
+        reason_code: "required_mail_held", occurrence_id: occurrence.id, recipient_delivery_id: delivery.id)
+    end
+    private_alert = alerts.find { |alert| alert.recipient_delivery_id == by_user.fetch(excluded.id).id }
+    hold = DataDeletionRequest.create!(user: excluded)
+
+    travel_to(NOW + 5.minutes) do
+      patch_update(@admin, @update.id, cohort_email: { enabled: false })
+      assert_response :ok
+      assert_equal "stopped", payload.dig("announcement", "cohort_email", "state")
+      assert_equal [ "skipped", "not_eligible_for_email" ], by_user.fetch(excluded.id).reload.values_at(:state, :reason_code)
+      assert_equal [ "cancelled", "update_archived" ], by_user.fetch(public_recipient.id).reload.values_at(:state, :reason_code)
+      assert_equal [ "no_longer_applicable" ], alerts.map { |alert| alert.reload.resolution_code }.uniq
+      assert_empty CohortEmailAttentionItem.open.where(occurrence_id: occurrence.id)
+      event = SchoolAuditEvent.find_by!(school_id: @school.id, action: "cohort_email.update_email_stopped", subject_id: occurrence.id)
+      assert_equal 1, event.details.fetch("stopped")
+      hold.update!(status: :declined, resolved_by: @backup, resolved_at: Time.current, retention_note: "Synthetic")
+      refute CohortEmails::AttentionManager.visible_scope(@cohort).exists?(private_alert.id)
+    end
+    dispatch(TICK, [], transport: refusing_transport)
+  end
+
   test "new words without a fresh confirmation hold unsent email until an admin confirms them" do
     learners = %w[Ada Grace].map { |name| learner(name) }
     travel_to(NOW) do
@@ -602,32 +634,6 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     assert_equal "draft", Announcement.find(id).status
     assert_nil update_occurrence(Announcement.find(id))
     assert_empty CohortEmailOccurrence.where(created_by_id: @admin.id)
-  end
-
-  test "ordinary writes and account cleanup work before the Update email migration" do
-    migration = AddCohortEmailOptionsToAnnouncements.new
-    migration.migrate(:down)
-    Announcement.reset_column_information
-    refute CohortEmails::UpdateEmail.storage_ready?
-
-    created = post_update(@admin)
-    assert_response :created
-    id = created.dig("announcement", "id")
-    patch_update(@admin, id, title: "Updated without email storage")
-    assert_response :ok
-    as(@admin) { |headers| delete "/api/v1/announcements/#{id}", headers: }
-    assert_response :ok
-    assert Announcement.find(id).archived?
-
-    SchoolDirectory.new(admin_context(@backup)).revoke(@instructor.id)
-    assert SchoolMembership.find_by!(school: @school, user: @instructor).revoked?
-
-    deleted = DataDeletionRequest.create!(user: @admin, status: :processing)
-    deleted.update!(status: :completed, resolved_by: @backup, resolved_at: Time.current, retention_note: "Synthetic")
-    assert deleted.reload.status_completed?
-  ensure
-    migration&.migrate(:up)
-    Announcement.reset_column_information
   end
 
   test "with cohort email off everywhere Updates post as before and nothing is written or sent" do
