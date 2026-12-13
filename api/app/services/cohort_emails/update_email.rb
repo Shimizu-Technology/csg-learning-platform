@@ -717,7 +717,8 @@ module CohortEmails
     def retire_attempted_for_edit(occurrence, delivery, private_skip:)
       if delivery.state == "authorized"
         delivery.update!(reason_code: HELD_REASON) unless delivery.retry_invalidated?
-        return nil
+        # The active attempt can settle, but its prior hold or review is moot.
+        return private_skip ? :private : true
       end
       required = required_delivery?(occurrence, delivery)
       if ScheduleReconciler.ambiguous_attempt?(delivery)

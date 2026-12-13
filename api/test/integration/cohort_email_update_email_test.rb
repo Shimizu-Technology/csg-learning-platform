@@ -1349,6 +1349,10 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
         replay_body: body_for.call(lee), attempt_approval_digest: approval_digest, attempt_required_logistics: true)
     end
 
+    old_hold = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, occurrence_id: occurrence.id,
+      recipient_delivery_id: in_flight.id, reason_code: "required_mail_held",
+      dedupe_key: "required_mail_held:delivery:#{in_flight.id}")
+
     travel_to(TICK + 1.minute) do
       patch_update(@admin, @update.id, body: "Class meets in room 5 tonight.")
       assert_response :ok
@@ -1367,6 +1371,36 @@ class CohortEmailUpdateEmailTest < ActionDispatch::IntegrationTest
     dispatch(TICK + 10.minutes, [], transport: refusing_transport)
     assert_equal [ "uncertain", "reapproval_required", nil ], in_flight.reload.values_at(:state, :reason_code, :replay_body)
     assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: in_flight.id, reason_code: "required_mail_uncertain")
+    assert_equal "no_longer_applicable", old_hold.reload.resolution_code
+    assert_not_nil old_hold.resolved_at
+  end
+
+  test "confirming new Update copy closes an in-flight delivery's old hold" do
+    first = learner("Ada")
+    learner("Grace")
+    body = "Class meets in room 5 tonight."
+    travel_to(NOW) do
+      @update = Announcement.find(post_update(@admin, cohort_email: confirmation(email_preview(@admin))).dig("announcement", "id"))
+    end
+    occurrence = update_occurrence(@update)
+    delivery = deliveries(occurrence).index_by(&:recipient_user_id).fetch(first.id)
+    delivery.update!(state: "authorized", attempt_number: 1, first_attempted_at: TICK, attempt_token: SecureRandom.uuid,
+      attempt_lease_expires_at: TICK + 2.minutes, replay_deadline_at: TICK + 23.hours,
+      replay_body: JSON.generate(to: first.email, subject: TITLE, html: "<div>room 4</div>"), attempt_required_logistics: true)
+    old_hold = CohortEmailAttentionItem.create_or_find_open!(cohort: @cohort, occurrence_id: occurrence.id,
+      recipient_delivery_id: delivery.id, reason_code: "required_mail_held", dedupe_key: "required_mail_held:delivery:#{delivery.id}")
+
+    travel_to(TICK + 1.minute) do
+      patch_update(@admin, @update.id, body:, cohort_email: confirmation(email_preview(@admin, body:)))
+      assert_response :ok
+    end
+
+    assert_equal [ "authorized", "reapproval_required" ], delivery.reload.values_at(:state, :reason_code)
+    assert_equal "no_longer_applicable", old_hold.reload.resolution_code
+    settlement = CohortEmails::Settlement.new(clock: -> { TICK + 90.seconds }, live_clock: -> { TICK + 90.seconds })
+    settlement.call(delivery, :transient)
+    assert_equal [ "failed", "reapproval_required" ], delivery.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: delivery.id, reason_code: "required_mail_failed")
   end
 
   test "in-app edits stay allowed after the cohort is archived and its Update email was cancelled" do
