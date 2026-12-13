@@ -51,7 +51,7 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       [
         CohortEmailAttentionItem, CohortEmailRecipientDelivery, CohortEmailOccurrence, CohortEmailScheduleRevision,
         CohortEmailDispatchControl, CohortEmailRoleAssignment, CohortEmailConfiguration, CohortEmailTriggerEvent,
-        CohortEmailTemplateVersion, PendingSchoolMailAcceptance, SchoolMailDelivery, CohortInstructorAssignment, Enrollment,
+        CohortEmailTemplateVersion, Announcement, PendingSchoolMailAcceptance, SchoolMailDelivery, CohortInstructorAssignment, Enrollment,
         CalendarSubscription, SchoolAuditEvent, SchoolSetting
       ].each { |model| model.where(school_id: school.id).delete_all }
       ActivityEvent.where(cohort_id: cohort_ids).delete_all
@@ -706,14 +706,247 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_not_nil dropped_ambiguous.settled_at
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: dropped_ambiguous.id)
 
-    # Already-authorized in-flight delivery still settles.
-    assert_equal [ "authorized", "reapproval_required" ], dropped_in_flight.attempt.reload.values_at(:state, :reason_code)
+    # Already-authorized in-flight delivery for a dropped learner marks private invalidation while still settling late acceptance.
+    assert_equal [ "authorized", "not_eligible_for_email" ], dropped_in_flight.attempt.reload.values_at(:state, :reason_code)
     assert CohortEmails::Settlement.new(clock: -> { NOW }).call(dropped_in_flight.attempt, dropped_in_flight.response)
     assert_equal "accepted", dropped_in_flight.attempt.reload.state
+    assert_nil dropped_in_flight.attempt.reason_code
 
     # Already-suppressed terminal delivery and its alert remain intact.
     assert_equal [ "failed", "suppressed" ], suppressed.reload.values_at(:state, :reason_code)
     assert_nil suppressed_alert.reload.resolved_at
+  end
+
+  test "demotion discovers held review_required Update confirmations across cohorts without locking unrelated terminal history" do
+    fixture = school("North")
+    cohort_b = Cohort.create!(school_id: fixture.school.id, curriculum: fixture.cohort.curriculum,
+      name: "North cohort B", start_date: START, end_date: START + 7, status: :active)
+    cohort_c = Cohort.create!(school_id: fixture.school.id, curriculum: fixture.cohort.curriculum,
+      name: "North cohort C", start_date: START, end_date: START + 7, status: :active)
+
+    # Cohort A: remapped stored signer reference (actor A is fixture.signer, who is also an admin).
+    approve(fixture, actor: fixture.backup)
+    occ_a = occurrence(fixture)
+    row_a = delivery(occ_a, learner(fixture, "cohort-a"))
+    remap(fixture, fixture.backup)
+
+    # Cohort B: School-signed Update previously confirmed by fixture.signer, held in review_required
+    # after a material edit cleared live announcement confirmer options, leaving created_by_id and an unsent copy.
+    learner_b = person("North-cohort-b", fixture.school, :student)
+    Enrollment.create!(school_id: fixture.school.id, cohort: cohort_b, user: learner_b, status: :active)
+    update_b = Announcement.create!(school_id: fixture.school.id, cohort: cohort_b, author: fixture.signer,
+      title: "Cohort B update", body: "Edited body", audience: :cohort, status: :published, published_at: NOW - 2.hours,
+      cohort_email_options: { "consent" => false, "actor_id" => nil, "signer_user_id" => nil, "cleared_reason" => "material_edit" })
+    occ_b = CohortEmailOccurrence.create!(school: fixture.school, cohort: cohort_b, created_by: fixture.signer,
+      template_key: CohortEmails::AdHocIntent::TEMPLATE_KEY, occurrence_key: "announcement:#{update_b.id}",
+      source_kind: CohortEmails::UpdateEmail::SOURCE_KIND, source_key: "announcement:#{update_b.id}",
+      activation_version: SchoolSetting.find_by!(school_id: fixture.school.id).cohort_email_activation_version,
+      state: "review_required", anchor_date: START, scheduled_at: NOW - 1.hour, expires_at: (START + 8).in_time_zone("UTC"),
+      message_snapshot: {
+        "name" => "Cohort B update",
+        "rules" => { "category" => "required_logistics", "signer_role_key" => "school",
+          "audience" => { "students" => true, "staff" => false } },
+        "signer_inputs" => [ { "role_key" => "school", "staff_user_id" => nil } ]
+      })
+    row_b = delivery(occ_b, learner_b, state: "review_required", reason_code: "reapproval_required")
+    old_alert_b = CohortEmailAttentionItem.create_or_find_open!(cohort: cohort_b,
+      dedupe_key: "reapproval_required:delivery:#{row_b.id}", reason_code: "reapproval_required",
+      occurrence_id: occ_b.id, recipient_delivery_id: row_b.id)
+
+    # Cohort C: unrelated earlier terminal confirmation by fixture.signer (no unsent copies).
+    learner_c = person("North-cohort-c", fixture.school, :student)
+    Enrollment.create!(school_id: fixture.school.id, cohort: cohort_c, user: learner_c, status: :active)
+    occ_c = CohortEmailOccurrence.create!(school: fixture.school, cohort: cohort_c, created_by: fixture.signer,
+      template_key: CohortEmails::AdHocIntent::TEMPLATE_KEY, occurrence_key: "announcement:999999",
+      source_kind: CohortEmails::UpdateEmail::SOURCE_KIND, source_key: "announcement:999999",
+      activation_version: SchoolSetting.find_by!(school_id: fixture.school.id).cohort_email_activation_version,
+      state: "completed", anchor_date: START - 10, scheduled_at: NOW - 10.days, expires_at: NOW - 5.days,
+      message_snapshot: {
+        "name" => "Old terminal update",
+        "rules" => { "category" => "required_logistics", "signer_role_key" => "school",
+          "audience" => { "students" => true, "staff" => false } },
+        "signer_inputs" => [ { "role_key" => "school", "staff_user_id" => nil } ]
+      })
+    row_c = delivery(occ_c, learner_c, state: "accepted", settled_at: NOW - 9.days)
+
+    # Demote fixture.signer from admin to instructor; must not raise KeyError or lock Cohort C.
+    statements = capture_sql do
+      as(fixture.admin, fixture) do |headers|
+        patch "/api/v1/users/#{fixture.signer.id}", headers:, as: :json, params: { role: "instructor" }
+      end
+    end
+    assert_response :ok
+
+    assert_equal "review_required", occ_a.reload.state
+    assert_equal [ "review_required", "signer_needs_reassignment" ], row_a.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:delivery:#{row_a.id}")
+
+    assert_equal "review_required", occ_b.reload.state
+    assert_equal [ "review_required", "signer_needs_reassignment" ], row_b.reload.values_at(:state, :reason_code)
+    assert_equal "no_longer_applicable", old_alert_b.reload.resolution_code
+    assert CohortEmailAttentionItem.open.exists?(cohort: cohort_b, dedupe_key: "signer_needs_reassignment:delivery:#{row_b.id}")
+
+    # Cohort C was not locked and its terminal history is untouched.
+    assert_equal "completed", occ_c.reload.state
+    assert_equal "accepted", row_c.reload.state
+    cohort_locks = statements.grep(/FROM "cohorts".* FOR /)
+    assert cohort_locks.none? { |sql| sql.include?(cohort_c.id.to_s) }, "Terminal confirmation cohort C must not be locked: #{cohort_locks.inspect}"
+  end
+
+  test "authorized deliveries for dropped recipients handle rejection and expired reclaim privately while eligible controls still alert" do
+    fixture = school("North")
+    approve(fixture)
+    occ = occurrence(fixture)
+
+    dropped_accept_user = learner(fixture, "dropped-accept")
+    dropped_reject_user = learner(fixture, "dropped-reject")
+    dropped_reclaim_user = learner(fixture, "dropped-reclaim")
+    eligible_reject_user = learner(fixture, "eligible-reject")
+    eligible_reclaim_user = learner(fixture, "eligible-reclaim")
+
+    dropped_accept = in_flight(delivery(occ, dropped_accept_user), fixture)
+    dropped_reject = in_flight(delivery(occ, dropped_reject_user), fixture)
+    dropped_reclaim = in_flight(delivery(occ, dropped_reclaim_user), fixture)
+    eligible_reject = in_flight(delivery(occ, eligible_reject_user), fixture)
+    eligible_reclaim = in_flight(delivery(occ, eligible_reclaim_user), fixture)
+
+    [ dropped_accept_user, dropped_reject_user, dropped_reclaim_user ].each do |user|
+      Enrollment.find_by!(cohort: fixture.cohort, user:).update!(status: :dropped)
+    end
+
+    as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+    assert_response :ok
+
+    # 1. Late acceptance preserves real receipt outcome.
+    assert_equal [ "authorized", "not_eligible_for_email" ], dropped_accept.attempt.reload.values_at(:state, :reason_code)
+    assert CohortEmails::Settlement.new(clock: -> { NOW }).call(dropped_accept.attempt, dropped_accept.response)
+    assert_equal [ "accepted", nil ], dropped_accept.attempt.reload.values_at(:state, :reason_code)
+    assert_not_nil dropped_accept.attempt.provider_id
+
+    # 2. Definitive rejection for dropped recipient settles privately with no required alert.
+    assert_equal [ "authorized", "not_eligible_for_email" ], dropped_reject.attempt.reload.values_at(:state, :reason_code)
+    reject_response = CohortEmails::Transport::Response.new(status: 422, body: JSON.generate(message: "invalid"), headers: "")
+    assert_nil CohortEmails::Settlement.new(clock: -> { NOW }).call(dropped_reject.attempt, reject_response)
+    assert_equal [ "skipped", "not_eligible_for_email", nil ], dropped_reject.attempt.reload.values_at(:state, :reason_code, :replay_body)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: dropped_reject.attempt.id)
+
+    # 3. Expired reclaim for dropped recipient preserves uncertainty privately and never reauthorizes.
+    assert_equal [ "authorized", "not_eligible_for_email" ], dropped_reclaim.attempt.reload.values_at(:state, :reason_code)
+    expired_clock = -> { NOW + 5.minutes }
+    assert_nil CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: expired_clock)
+      .call(CohortEmailRecipientDelivery.includes(:occurrence).find(dropped_reclaim.attempt.id)) { true }
+    assert_equal [ "uncertain", "not_eligible_for_email", nil ], dropped_reclaim.attempt.reload.values_at(:state, :reason_code, :replay_body)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: dropped_reclaim.attempt.id)
+
+    # 4. Eligible controls open normal required alerts on rejection and expired reclaim.
+    assert_equal [ "authorized", "reapproval_required" ], eligible_reject.attempt.reload.values_at(:state, :reason_code)
+    assert_nil CohortEmails::Settlement.new(clock: -> { NOW }).call(eligible_reject.attempt, reject_response)
+    assert_equal [ "failed", "provider_rejected" ], eligible_reject.attempt.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: eligible_reject.attempt.id, reason_code: "required_mail_failed")
+
+    assert_equal [ "authorized", "reapproval_required" ], eligible_reclaim.attempt.reload.values_at(:state, :reason_code)
+    assert_nil CohortEmails::DeliveryAttempt.new(transport: refusing_transport, clock: expired_clock)
+      .call(CohortEmailRecipientDelivery.includes(:occurrence).find(eligible_reclaim.attempt.id)) { true }
+    assert_equal [ "uncertain", "reapproval_required" ], eligible_reclaim.attempt.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: eligible_reclaim.attempt.id, reason_code: "required_mail_uncertain")
+  end
+
+  test "optional and variant-dependent deliveries defer per-delivery alerts without stale terminal drops" do
+    # 1. Required base with only optional progress variants (nil variant_key before attempt).
+    optional_variants_rules = RULES.merge(
+      "category" => "required_logistics",
+      "variants" => [
+        { "key" => "started", "progress_filter" => "started", "enabled" => true, "category" => "optional",
+          "subject" => "Keep going {first_name}", "body" => "Nice start!" },
+        { "key" => "not_started", "progress_filter" => "not_started", "enabled" => true, "category" => "optional",
+          "subject" => "Ready to start {first_name}", "body" => "Jump in whenever you're ready." }
+      ]
+    )
+    fixture = school("Variants", rules: optional_variants_rules)
+    approve(fixture)
+    occ = occurrence(fixture)
+    opted_out_variant = learner(fixture, "opted-out-variant")
+    SchoolMembership.find_by!(school: fixture.school, user: opted_out_variant).update!(optional_cohort_email_enabled: false)
+    variant_row = delivery(occ, opted_out_variant, variant_key: nil)
+
+    # 2. Optional base with a required 'started' variant, plus a known attempted base optional copy (variant_key: nil, attempt_required_logistics: false).
+    mixed_rules = RULES.merge(
+      "category" => "optional",
+      "variants" => [
+        { "key" => "started", "progress_filter" => "started", "enabled" => true, "category" => "required_logistics",
+          "subject" => "Important update {first_name}", "body" => "Required logistics for started learners." }
+      ]
+    )
+    revision = CohortEmailScheduleRevision.active.find_by!(cohort: fixture.cohort)
+    mixed_snapshot = occ.message_snapshot.merge("rules" => mixed_rules)
+    mixed_occ = CohortEmailOccurrence.create!(school: fixture.school, cohort: fixture.cohort, schedule_revision: revision,
+      template_version_id: occ.template_version_id, template_key: "welcome", sequence_entry_key: "welcome-mixed",
+      occurrence_key: "entry:welcome-mixed", source_kind: "fixed_schedule", source_key: "welcome-mixed",
+      activation_version: revision.activation_version, state: "active", anchor_date: START, message_snapshot: mixed_snapshot,
+      scheduled_at: NOW.change(min: 0), expires_at: (START + 8).in_time_zone("UTC"),
+      initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: NOW, staff_fanout_completed_at: NOW)
+    no_progress_opted_out = learner(fixture, "no-progress-opted-out")
+    SchoolMembership.find_by!(school: fixture.school, user: no_progress_opted_out).update!(optional_cohort_email_enabled: false)
+    mixed_unattempted = delivery(mixed_occ, no_progress_opted_out, variant_key: nil)
+
+    attempted_base_optional_user = learner(fixture, "attempted-base-optional")
+    attempted_base_optional = delivery(mixed_occ, attempted_base_optional_user,
+      **attempted("planned").merge(variant_key: nil, attempt_required_logistics: false))
+
+    as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+    assert_response :ok
+
+    # Cohort-level review action opens, but none of the optional/variant-uncertain/attempted-optional deliveries get named alerts.
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:cohort")
+    assert_equal [ "review_required", "signer_needs_reassignment" ], variant_row.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: variant_row.id)
+
+    assert_equal [ "review_required", "signer_needs_reassignment" ], mixed_unattempted.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: mixed_unattempted.id)
+
+    assert_equal [ "failed", "signer_needs_reassignment" ], attempted_base_optional.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: attempted_base_optional.id)
+  end
+
+  test "optional delivery is not terminally dropped on signer loss so opt-in recovers after reapproval and opt-out skips privately at dispatch" do
+    optional_rules = RULES.merge("category" => "optional")
+    fixture = school("OptPref", rules: optional_rules)
+    approve(fixture)
+    occ = occurrence(fixture)
+
+    opt_in_later = learner(fixture, "opt-in-later")
+    opt_out_later = learner(fixture, "opt-out-later")
+    opt_in_membership = SchoolMembership.find_by!(school: fixture.school, user: opt_in_later)
+    opt_out_membership = SchoolMembership.find_by!(school: fixture.school, user: opt_out_later)
+    opt_in_membership.update!(optional_cohort_email_enabled: false)
+    opt_out_membership.update!(optional_cohort_email_enabled: true)
+
+    opt_in_row = delivery(occ, opt_in_later)
+    opt_out_row = delivery(occ, opt_out_later)
+
+    as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+    assert_response :ok
+
+    # Neither delivery is terminally skipped; neither gets a named delivery-level alert; cohort-level alert is shown.
+    assert CohortEmailAttentionItem.open.exists?(cohort: fixture.cohort, dedupe_key: "signer_needs_reassignment:cohort")
+    [ opt_in_row, opt_out_row ].each do |row|
+      assert_equal [ "review_required", "signer_needs_reassignment", nil ], row.reload.values_at(:state, :reason_code, :settled_at)
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
+    end
+
+    # Preferences flip before reapproval and dispatch.
+    opt_in_membership.update!(optional_cohort_email_enabled: true)
+    opt_out_membership.update!(optional_cohort_email_enabled: false)
+
+    remap(fixture, fixture.backup)
+    approve(fixture)
+    sent = []
+    dispatch(fixture, sent)
+
+    assert_equal [ opt_in_later.email ], sent.map { |mail| mail.fetch("to") }
+    assert_equal "accepted", opt_in_row.reload.state
+    assert_equal [ "skipped", "optional_opt_out" ], opt_out_row.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: opt_out_row.id)
   end
 
   test "an admin whose deletion completed cannot pause, resume, resolve or author a template while their membership stays active" do

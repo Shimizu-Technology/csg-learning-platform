@@ -91,7 +91,7 @@ module CohortEmails
       occurrence = locks.occurrence
       reclaim = delivery.state == "authorized"
       delivery.ever_ambiguous = true if reclaim || delivery.state == "retryable_uncertain"
-      if delivery.recipient_user_id.nil? || excluded?(delivery)
+      if delivery.recipient_user_id.nil? || excluded?(delivery) || delivery.reason_code == "not_eligible_for_email"
         settle_excluded(delivery, now)
         return
       end

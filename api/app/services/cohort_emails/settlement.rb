@@ -43,7 +43,8 @@ module CohortEmails
         next false unless replay_elapsed || (cutoff_elapsed && (CUTOFF_STATES.include?(delivery.state) || expired_authorization))
 
         delivery.ever_ambiguous ||= delivery.state.in?(%w[authorized retryable_uncertain])
-        if unattempted_update_review_ineligible?(delivery, user, membership, cohort, now)
+        if unattempted_update_review_ineligible?(delivery, user, membership, cohort, now) ||
+            delivery.reason_code == "not_eligible_for_email"
           terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true)
           next true
         end
@@ -247,7 +248,9 @@ module CohortEmails
         delivery.ever_ambiguous ||= outcome.in?(%i[ambiguous payload_mismatch]) ||
           delivery.attempt_lease_expires_at.nil? || live_now >= delivery.attempt_lease_expires_at
       end
-      return terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true) if excluded?(user)
+      if excluded?(user) || delivery.reason_code == "not_eligible_for_email"
+        return terminal(delivery, now, "skipped", "not_eligible_for_email", excluded: true)
+      end
 
       if delivery.attempt_required_logistics == false && membership && !membership.effective_optional_cohort_email_enabled?(user)
         return terminal(delivery, now, "skipped", "optional_opt_out")

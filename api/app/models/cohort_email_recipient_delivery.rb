@@ -1,7 +1,7 @@
 class CohortEmailRecipientDelivery < ApplicationRecord
   STATES = %w[planned held review_required authorized retryable_uncertain accepted skipped failed uncertain cancelled expired].freeze
 
-  AUTHORIZATION_INVALIDATIONS = %w[school_disabled cohort_archived reapproval_required resolved_separately update_archived].freeze
+  AUTHORIZATION_INVALIDATIONS = %w[school_disabled cohort_archived reapproval_required resolved_separately update_archived not_eligible_for_email].freeze
 
   def retry_invalidated?
     state == "authorized" && AUTHORIZATION_INVALIDATIONS.include?(reason_code)
