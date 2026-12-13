@@ -75,6 +75,14 @@ module CohortEmails
       )
     end
 
+    def self.preserve_signer_timing(delivery, dispatch_timing)
+      base = dispatch_timing.is_a?(Hash) ? dispatch_timing : {}
+      extras = {}
+      extras["signer_invalidated"] = true if unattempted_signer_review?(delivery)
+      extras["signer_review_ineligible"] = true if AttentionManager.signer_review_ineligible_hidden?(delivery)
+      extras.empty? ? base : base.merge(extras)
+    end
+
     def self.definite_required_unattempted?(occurrence_or_entry)
       snapshot = occurrence_or_entry.respond_to?(:message_snapshot) ? occurrence_or_entry.message_snapshot : occurrence_or_entry
       rules = snapshot.is_a?(Hash) ? snapshot["rules"] : nil
@@ -576,13 +584,21 @@ module CohortEmails
             delivery.update!(reason_code: "not_eligible_for_email") unless delivery.reason_code == "not_eligible_for_email"
             closed_delivery_ids << delivery.id
           else
+            ineligible = currently_ineligible?(delivery, eligibility, decision_now)
             changes = {}
-            unless delivery.retry_invalidated?
+            timing = delivery.dispatch_timing || {}
+            if !delivery.retry_invalidated?
               changes[:reason_code] = "reapproval_required"
-              changes[:dispatch_timing] = (delivery.dispatch_timing || {}).merge("signer_invalidated" => true)
+              timing = timing.merge("signer_invalidated" => true)
+            elsif delivery.reason_code == "reapproval_required"
+              timing = timing.merge("signer_invalidated" => true)
             end
+            if ineligible
+              timing = timing.merge("signer_review_ineligible" => true)
+              closed_delivery_ids << delivery.id
+            end
+            changes[:dispatch_timing] = timing unless timing == (delivery.dispatch_timing || {})
             delivery.update!(changes) if changes.any?
-            closed_delivery_ids << delivery.id if currently_ineligible?(delivery, eligibility, decision_now)
           end
           next
         end
@@ -619,26 +635,25 @@ module CohortEmails
             end
           end
         elsif delivery.resolved_cutoff_at && delivery.resolved_cutoff_at <= decision_now
-          # Unstarted and past its cutoff: Settlement#expire or ScheduleReconciler
-          # closes it under fenced/reapproval checks. Persist signer attribution
-          # on rows affected by signer loss and hide/close stale alerts if ineligible.
-          if delivery.state.in?(%w[planned held]) || delivery.reason_code == REVIEW || self.class.signer_attributed?(delivery)
-            timing = (delivery.dispatch_timing || {}).merge("signer_invalidated" => true)
-            if ineligible
-              timing = timing.merge("signer_review_ineligible" => true)
-              closed_delivery_ids << delivery.id
-            else
-              timing = timing.except("signer_review_ineligible")
-            end
-            delivery.update!(dispatch_timing: timing) unless timing == delivery.dispatch_timing
+          # Unstarted and past its cutoff inside the locked @reviewed scope:
+          # Settlement#expire adjudicates under fenced L4->L5->L6->L11 checks.
+          # Persist signer attribution regardless of prior generic row reason
+          # and hide/close stale alerts if currently ineligible without clearing
+          # existing hide flags on advisory L11 reads.
+          timing = (delivery.dispatch_timing || {}).merge("signer_invalidated" => true)
+          if ineligible
+            timing = timing.merge("signer_review_ineligible" => true)
+            closed_delivery_ids << delivery.id
           end
+          delivery.update!(dispatch_timing: timing) unless timing == delivery.dispatch_timing
           next
         else
+          had_hidden = AttentionManager.signer_review_ineligible_hidden?(delivery)
           timing = (delivery.dispatch_timing || {}).merge("signer_invalidated" => true)
-          timing = ineligible ? timing.merge("signer_review_ineligible" => true) : timing.except("signer_review_ineligible")
+          timing = timing.merge("signer_review_ineligible" => true) if ineligible
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, state: "review_required", reason_code: REVIEW, settled_at: nil,
             dispatch_timing: timing)
-          if ineligible
+          if ineligible || had_hidden
             closed_delivery_ids << delivery.id
           elsif definite_required_unattempted?(delivery)
             @issues << [ delivery, REVIEW ]

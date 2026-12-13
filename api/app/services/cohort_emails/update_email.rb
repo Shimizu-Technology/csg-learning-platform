@@ -867,14 +867,8 @@ module CohortEmails
         user = zones[delivery.recipient_user_id]
         timing = policy.timing(user:, learner: !user.nil?, joined_at: @now, approved_at: @now, catch_up: false)
         if timing
-          row_timing = timing
-          if AttentionManager.signer_review_ineligible_hidden?(delivery)
-            recipient = user || User.find_by(id: delivery.recipient_user_id)
-            recipient_membership = SchoolMembership.find_by(school_id: cohort.school_id, user_id: recipient.id) if recipient
-            if DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user: recipient, membership: recipient_membership, now: @now)
-              row_timing = timing.merge(dispatch_timing: (timing[:dispatch_timing] || {}).merge("signer_review_ineligible" => true))
-            end
-          end
+          preserved = DeletionHandler.preserve_signer_timing(delivery, timing[:dispatch_timing])
+          row_timing = preserved == timing[:dispatch_timing] ? timing : timing.merge(dispatch_timing: preserved)
           delivery.update!(**ScheduleReconciler::CLEAR_RETRY, **row_timing, state: "planned", reason_code: nil, settled_at: nil)
           replanned << delivery.id
         else
@@ -894,17 +888,11 @@ module CohortEmails
         if required_delivery?(occurrence, delivery)
           user = zones[delivery.recipient_user_id]
           untimeable_timing = policy.untimeable_timing(user:, learner: !user.nil?, joined_at: @now)
-          still_hidden = false
-          if AttentionManager.signer_review_ineligible_hidden?(delivery)
-            recipient = user || User.find_by(id: delivery.recipient_user_id)
-            recipient_membership = SchoolMembership.find_by(school_id: cohort.school_id, user_id: recipient.id) if recipient
-            still_hidden = DeletionHandler.recipient_ineligible?(delivery:, occurrence:, cohort:, user: recipient, membership: recipient_membership, now: @now)
-          end
+          still_hidden = AttentionManager.signer_review_ineligible_hidden?(delivery)
           attrs = (untimeable_timing || {}).merge(**ScheduleReconciler::CLEAR_RETRY, next_eligible_at: nil,
             state: "review_required", reason_code: "no_eligible_tick", settled_at: nil)
-          if still_hidden
-            attrs[:dispatch_timing] = (attrs[:dispatch_timing] || delivery.dispatch_timing || {}).merge("signer_review_ineligible" => true)
-          end
+          preserved = DeletionHandler.preserve_signer_timing(delivery, attrs[:dispatch_timing] || delivery.dispatch_timing)
+          attrs[:dispatch_timing] = preserved unless preserved == delivery.dispatch_timing
           delivery.update!(attrs)
           reblocked_public_ids << delivery.id
           issues << [ delivery, HELD_REASON ] unless still_hidden

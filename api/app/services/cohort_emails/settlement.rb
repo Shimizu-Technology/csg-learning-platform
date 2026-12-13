@@ -57,7 +57,8 @@ module CohortEmails
           delivery.first_attempted_at ? "cutoff_expired_after_attempt" : "cutoff_expired"
         end
         state = cutoff_elapsed ? "expired" : "failed"
-        terminal(delivery, now, state, reason, excluded: excluded?(user))
+        clear_signer_flags = eligible_to_clear_signer_flags?(delivery, user, membership, cohort, now)
+        terminal(delivery, now, state, reason, excluded: excluded?(user), clear_signer_flags:)
         true
       end || false
     rescue ActiveRecord::LockWaitTimeout
@@ -257,18 +258,19 @@ module CohortEmails
         return terminal(delivery, now, "skipped", "optional_opt_out")
       end
 
+      clear_signer_flags = eligible_to_clear_signer_flags?(delivery, user, membership, cohort, now)
       case outcome
       when :payload_mismatch
-        terminal(delivery, now, "uncertain", "idempotency_payload_mismatch")
+        terminal(delivery, now, "uncertain", "idempotency_payload_mismatch", clear_signer_flags:)
       when :rejected
         DeliverySignals.failure!(delivery.school_id, :email, now:)
-        terminal(delivery, now, "failed", "provider_rejected")
+        terminal(delivery, now, "failed", "provider_rejected", clear_signer_flags:)
       else
         if delivery.retry_invalidated?
           state, reason = invalidated_failure(delivery, now)
-          terminal(delivery, now, state, reason)
+          terminal(delivery, now, state, reason, clear_signer_flags:)
         else
-          retry_or_close(delivery, now, live_now, outcome, response, cohort.quiet_window)
+          retry_or_close(delivery, now, live_now, outcome, response, cohort.quiet_window, clear_signer_flags:)
         end
       end
     end
@@ -281,7 +283,7 @@ module CohortEmails
       [ "failed", delivery.reason_code ]
     end
 
-    def retry_or_close(delivery, now, live_now, outcome, response, quiet_window)
+    def retry_or_close(delivery, now, live_now, outcome, response, quiet_window, clear_signer_flags: false)
       from = now
       unless outcome == :not_started
         from += BACKOFF.fetch([ delivery.attempt_number - 1, BACKOFF.size - 1 ].min)
@@ -306,7 +308,7 @@ module CohortEmails
         else
           "no_eligible_tick"
         end
-        terminal(delivery, now, state, reason)
+        terminal(delivery, now, state, reason, clear_signer_flags:)
       end
     end
 
@@ -370,9 +372,25 @@ module CohortEmails
       )
     end
 
-    def terminal(delivery, now, state, reason, excluded: false)
+    def eligible_to_clear_signer_flags?(delivery, user, membership, cohort, now)
+      return false if excluded?(user)
+      return true unless AttentionManager.signer_review_ineligible_hidden?(delivery)
+
+      !DeletionHandler.recipient_ineligible?(
+        delivery:, occurrence: delivery.occurrence, cohort:, user:, membership:, now:,
+        excluded: false,
+        check_optional_opt_out: !ScheduleReconciler.attempted?(delivery)
+      )
+    end
+
+    def terminal(delivery, now, state, reason, excluded: false, clear_signer_flags: false)
       state = "uncertain" if delivery.ever_ambiguous?
-      delivery.update!(closed_attributes(now).merge(state:, reason_code: reason))
+      attrs = closed_attributes(now).merge(state:, reason_code: reason)
+      if !excluded && clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
+          (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+      end
+      delivery.update!(attrs)
       if excluded
         AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
         return

@@ -100,14 +100,14 @@ module CohortEmails
         if signer_invalidated_ineligible?(delivery, locks, now)
           settle_excluded(delivery, now)
         else
-          finish(delivery, now, delivery.reason_code, state: "uncertain")
+          finish(delivery, now, delivery.reason_code, state: "uncertain", locks:)
         end
         return
       end
 
       unless current_approval?(locks, occurrence)
         if delivery.ever_ambiguous?
-          finish(delivery, now, nil, state: "uncertain")
+          finish(delivery, now, nil, state: "uncertain", locks:)
         else
           release_queue_lease(delivery)
         end
@@ -115,7 +115,11 @@ module CohortEmails
       end
 
       if (reason = elapsed_deadline(delivery, now, live_now))
-        finish(delivery, now, reason)
+        if signer_review_ineligible?(delivery, locks, now)
+          settle_excluded(delivery, now)
+        else
+          finish(delivery, now, reason, locks:)
+        end
         return
       end
 
@@ -127,7 +131,7 @@ module CohortEmails
         return
       end
       quiet_window = locks.cohort.quiet_window
-      return unless window_open?(delivery, now, live_now, quiet_window)
+      return unless window_open?(delivery, now, live_now, quiet_window, locks:)
 
       replay = delivery.first_attempted_at || delivery.attempt_number.positive? ||
         delivery.ever_ambiguous? || delivery.replay_body.present?
@@ -135,7 +139,7 @@ module CohortEmails
         approval_digest = approval_digest(occurrence, delivery)
         required = required_by_snapshot?(occurrence, delivery)
         unless replay_allowed?(delivery, occurrence, approval_digest, required, body)
-          reject_replay(delivery, now, current_required: required)
+          reject_replay(delivery, now, current_required: required, locks:)
           return
         end
       end
@@ -151,14 +155,14 @@ module CohortEmails
       now = @clock.call
       live_now = @live_clock.call
       if (reason = elapsed_deadline(delivery, now, live_now))
-        finish(delivery, now, reason)
+        finish(delivery, now, reason, locks:)
         return
       end
       if pending_past_start?(delivery, locks, now)
         settle_excluded(delivery, now)
         return
       end
-      return unless window_open?(delivery, now, live_now, quiet_window)
+      return unless window_open?(delivery, now, live_now, quiet_window, locks:)
 
       raise ActiveRecord::Rollback unless pass_time?(remaining)
 
@@ -193,14 +197,14 @@ module CohortEmails
         end
         return unless admitted
         if (reason = elapsed_deadline(delivery, now, live_now))
-          finish(delivery, now, reason)
+          finish(delivery, now, reason, locks:)
           return
         end
         if pending_past_start?(delivery, locks, now)
           settle_excluded(delivery, now)
           return
         end
-        return unless window_open?(delivery, now, live_now, quiet_window)
+        return unless window_open?(delivery, now, live_now, quiet_window, locks:)
       end
 
       unless replay
@@ -298,13 +302,15 @@ module CohortEmails
       CohortEmailRecipientDelivery.select(Arel.sql(select_sql)).lock("FOR NO KEY UPDATE").find(id)
     end
 
-    def window_open?(delivery, now, live_now, quiet_window)
+    def window_open?(delivery, now, live_now, quiet_window, locks:)
       return true if WindowCalculator.eligible_at?(delivery, instant: now, quiet_window:)
 
       if (next_tick = next_tick_before_deadlines(delivery, now, live_now, quiet_window))
         delivery.update!(next_eligible_at: next_tick, queue_lease_token: nil, queue_lease_expires_at: nil)
+      elsif signer_review_ineligible?(delivery, locks, now)
+        settle_excluded(delivery, now)
       else
-        finish(delivery, now, "no_eligible_tick")
+        finish(delivery, now, "no_eligible_tick", locks:)
       end
       false
     end
@@ -326,13 +332,20 @@ module CohortEmails
       AdHocIntent.resolve_delivery_attention_and_summary!(delivery, now)
     end
 
-    def settle(delivery, now, state, reason)
-      delivery.update!(state:, reason_code: reason, replay_body: nil, settled_at: now, next_eligible_at: nil,
-        queue_lease_token: nil, queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil)
+    def settle(delivery, now, state, reason, clear_signer_flags: false)
+      attrs = { state:, reason_code: reason, replay_body: nil, settled_at: now, next_eligible_at: nil,
+        queue_lease_token: nil, queue_lease_expires_at: nil, attempt_token: nil, attempt_lease_expires_at: nil }
+      if clear_signer_flags && delivery.dispatch_timing.is_a?(Hash) &&
+          (delivery.dispatch_timing.key?("signer_invalidated") || delivery.dispatch_timing.key?("signer_review_ineligible"))
+        attrs[:dispatch_timing] = delivery.dispatch_timing.except("signer_invalidated", "signer_review_ineligible")
+      end
+      delivery.update!(attrs)
     end
 
-    def finish(delivery, now, reason, state: delivery.ever_ambiguous? ? "uncertain" : "expired")
-      settle(delivery, now, state, reason)
+    def finish(delivery, now, reason, locks:, state: delivery.ever_ambiguous? ? "uncertain" : "expired")
+      clear_signer_flags = !AttentionManager.signer_review_ineligible_hidden?(delivery) ||
+        !recipient_ineligible_under_locks?(delivery, locks, now, check_optional_opt_out: !ScheduleReconciler.attempted?(delivery))
+      settle(delivery, now, state, reason, clear_signer_flags:)
       AdHocIntent.close_exhausted_signer_summary!(delivery.occurrence, now)
       return if reason == "resolved_separately" || delivery.occurrence.resolved_separately?
       return unless required?(delivery)
@@ -373,9 +386,9 @@ module CohortEmails
         (approved_message_digest(occurrence) || delivery.replay_body.b == body&.b)
     end
 
-    def reject_replay(delivery, now, current_required:)
+    def reject_replay(delivery, now, current_required:, locks:)
       if delivery.ever_ambiguous?
-        finish(delivery, now, "reapproval_after_ambiguous_attempt")
+        finish(delivery, now, "reapproval_after_ambiguous_attempt", locks:)
       elsif AdHocIntent.occurrence?(delivery.occurrence) && ScheduleReconciler.attempted?(delivery)
         settle(delivery, now, "failed", "reapproval_required")
         record_attention(delivery, "required_mail_failed") if required?(delivery) || current_required
@@ -394,6 +407,17 @@ module CohortEmails
     def signer_invalidated_ineligible?(delivery, locks, now)
       return false unless DeletionHandler.signer_invalidated_in_flight?(delivery)
 
+      recipient_ineligible_under_locks?(delivery, locks, now)
+    end
+
+    def signer_review_ineligible?(delivery, locks, now)
+      return false unless DeletionHandler.signer_invalidated_in_flight?(delivery) ||
+        DeletionHandler.unattempted_signer_review?(delivery)
+
+      recipient_ineligible_under_locks?(delivery, locks, now, check_optional_opt_out: !ScheduleReconciler.attempted?(delivery))
+    end
+
+    def recipient_ineligible_under_locks?(delivery, locks, now, check_optional_opt_out: false)
       user = locks.users.find { |record| record.id == delivery.recipient_user_id }
       membership = locks.memberships.find { |record| record.user_id == delivery.recipient_user_id }
       active_enrollment = if delivery.has_attribute?(:active_enrollment_id)
@@ -404,7 +428,7 @@ module CohortEmails
       end
       DeletionHandler.recipient_ineligible?(
         delivery:, occurrence: locks.occurrence, cohort: locks.cohort, user:, membership:, now:,
-        active_enrollment:, excluded: excluded?(delivery)
+        active_enrollment:, excluded: excluded?(delivery), check_optional_opt_out:
       )
     end
 

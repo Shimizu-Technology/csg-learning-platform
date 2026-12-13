@@ -231,22 +231,35 @@ module CohortEmails
         attributes[:settled_at] = attributes[:state] == "expired" ? @now : nil if delivery.state == "cancelled"
       end
       lapsing = (attributes[:state] || delivery.state) == "expired"
-      if signer_review && lapsing
-        if signer_review_ineligible?(delivery, plan.fetch(:occurrence), check_optional_opt_out: true)
-          attributes.merge!(state: "skipped", reason_code: "not_eligible_for_email", next_eligible_at: nil, settled_at: @now)
+      deferred_signer_expiry = false
+      if signer_review && lapsing && !excluded?(delivery)
+        effective_cutoff = attributes[:resolved_cutoff_at] || delivery.resolved_cutoff_at
+        if effective_cutoff && effective_cutoff <= @now
+          # ScheduleApprover fences actor/signers, not all recipients. Defer
+          # terminal expiry/skip adjudication to MaintenancePass (Settlement#expire)
+          # under L4->L5->L6->L11->L12 instead of deciding from advisory L11 reads.
+          attributes[:state] = "review_required"
+          attributes[:reason_code] = delivery.reason_code.presence || DeletionHandler::REVIEW
+          attributes[:resolved_cutoff_at] = effective_cutoff
+          attributes[:next_eligible_at] = nil
+          attributes[:settled_at] = nil
+          deferred_signer_expiry = true
         else
-          attributes[:settled_at] ||= @now
+          # No eligible tick remains before a future cutoff: let fenced
+          # DeliveryAttempt adjudicate eligibility and expiry under L4->L5->L6->L11.
+          attributes[:state] = "planned"
+          attributes[:reason_code] = nil
+          attributes[:next_eligible_at] = @now
+          attributes[:settled_at] = nil
         end
-      elsif signer_review || had_signer_hidden
-        timing = (attributes[:dispatch_timing] || delivery.dispatch_timing || {}).except("signer_invalidated", "signer_review_ineligible")
-        if had_signer_hidden && signer_review_ineligible?(delivery, plan.fetch(:occurrence))
-          timing = timing.merge("signer_review_ineligible" => true)
-        end
+      end
+      if signer_review || had_signer_hidden
+        timing = DeletionHandler.preserve_signer_timing(delivery, attributes[:dispatch_timing] || delivery.dispatch_timing)
         attributes[:dispatch_timing] = timing unless timing == delivery.dispatch_timing
       end
       delivery.assign_attributes(attributes)
       delivery.save! if delivery.changed?
-      update_delivery_attention(delivery, plan, signer_review:)
+      update_delivery_attention(delivery, plan, signer_review:, deferred_signer_expiry:)
     end
 
     # Occurrences whose unchanged entry holds a learner because their progress
@@ -414,58 +427,18 @@ module CohortEmails
       required?(entry)
     end
 
-    def signer_review_eligibility
-      @signer_review_eligibility ||= begin
-        {
-          users: User.where(id: @recipient_ids).index_by(&:id),
-          memberships: SchoolMembership.where(school_id: @cohort.school_id, user_id: @recipient_ids).index_by(&:user_id),
-          active_enrollments: Enrollment.active(at: @now).where(
-            school_id: @cohort.school_id, cohort_id: @cohort.id, curriculum_id: @cohort.curriculum_id, user_id: @recipient_ids
-          ).pluck(:user_id).to_set,
-          assigned_instructors: CohortInstructorAssignment.where(
-            school_id: @cohort.school_id, cohort_id: @cohort.id, user_id: @recipient_ids
-          ).pluck(:user_id).to_set,
-          school_zone: School.where(id: @cohort.school_id).pick(:time_zone) || "UTC"
-        }
-      end
-    end
-
-    def signer_review_ineligible?(delivery, occurrence, check_optional_opt_out: false)
-      return true if excluded?(delivery)
-
-      data = signer_review_eligibility
-      user_id = delivery.recipient_user_id
-      user = data[:users][user_id]
-      membership = data[:memberships][user_id]
-      template = if membership&.student? && (membership.pending? || user&.invite_pending?)
-        occurrence.template_version_id ? template_for(occurrence.template_version_id) : nil
-      else
-        :unset
-      end
-      DeletionHandler.recipient_ineligible?(
-        delivery:,
-        occurrence:,
-        cohort: @cohort,
-        user:,
-        membership:,
-        now: @now,
-        active_enrollment: data[:active_enrollments].include?(user_id),
-        assigned_instructor: data[:assigned_instructors].include?(user_id),
-        excluded: false,
-        template:,
-        school_zone: occurrence.message_snapshot["school_time_zone"] || data[:school_zone],
-        check_optional_opt_out:
-      )
-    end
-
     def required?(entry, variant_key = nil)
       rules = entry&.fetch("rules")
       variant = rules&.fetch("variants", [])&.find { |item| item["key"] == variant_key }
       (variant || rules)&.fetch("category") == "required_logistics"
     end
 
-    def update_delivery_attention(delivery, plan, signer_review: false)
+    def update_delivery_attention(delivery, plan, signer_review: false, deferred_signer_expiry: false)
       occurrence = plan.fetch(:occurrence)
+      if deferred_signer_expiry
+        resolve_review(occurrence:, delivery:, code: "no_longer_applicable")
+        return
+      end
       if delivery.state.in?(%w[cancelled expired skipped]) || excluded?(delivery)
         resolve_review(occurrence:, delivery:, code: "no_longer_applicable")
       elsif delivery.state.in?(%w[planned held])

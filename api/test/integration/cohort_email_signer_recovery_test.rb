@@ -1398,6 +1398,13 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     stale_hold_alert = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture_a.cohort,
       dedupe_key: "required_mail_held:delivery:#{paused_planned.id}",
       reason_code: "required_mail_held", occurrence_id: occ_a.id, recipient_delivery_id: paused_planned.id)
+    missing_field_paused_user = learner(fixture_a, "past-missing-paused")
+    Enrollment.find_by!(cohort: fixture_a.cohort, user: missing_field_paused_user).update!(status: :paused)
+    missing_field_paused = delivery(occ_a, missing_field_paused_user, state: "review_required",
+      reason_code: "missing_required_field", resolved_cutoff_at: NOW - 10.minutes)
+    missing_field_alert = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture_a.cohort,
+      dedupe_key: "reapproval_required:delivery:#{missing_field_paused.id}",
+      reason_code: "reapproval_required", occurrence_id: occ_a.id, recipient_delivery_id: missing_field_paused.id)
     eligible_held = delivery(occ_a, eligible_user, state: "held", resolved_cutoff_at: NOW - 10.minutes)
 
     progress_rules = CohortEmails::TemplateRules.normalize(RULES.merge(
@@ -1426,13 +1433,18 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     end
 
     assert_equal true, paused_planned.reload.dispatch_timing["signer_invalidated"]
+    assert_equal true, missing_field_paused.reload.dispatch_timing["signer_invalidated"]
+    assert_equal true, missing_field_paused.dispatch_timing["signer_review_ineligible"]
     assert_equal true, eligible_held.reload.dispatch_timing["signer_invalidated"]
     assert_equal true, progress_planned.reload.dispatch_timing["signer_invalidated"]
     assert_equal "no_longer_applicable", stale_hold_alert.reload.resolution_code
+    assert_equal "no_longer_applicable", missing_field_alert.reload.resolution_code
 
     CohortEmails::MaintenancePass.new(clock: -> { NOW }, live_clock: -> { NOW }).call(school_id: fixture_a.school.id)
     assert_equal [ "skipped", "not_eligible_for_email" ], paused_planned.reload.values_at(:state, :reason_code)
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: paused_planned.id)
+    assert_equal [ "skipped", "not_eligible_for_email" ], missing_field_paused.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: missing_field_paused.id)
     assert_equal [ "expired", "cutoff_expired" ], progress_planned.reload.values_at(:state, :reason_code)
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: progress_planned.id)
     assert_equal [ "expired", "cutoff_expired" ], eligible_held.reload.values_at(:state, :reason_code)
@@ -1497,11 +1509,21 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     end
 
     # Advance past real cutoff and run REAL reapproval BEFORE MaintenancePass.
+    # ScheduleReconciler defers terminal adjudication of lapsing signer-review rows
+    # to fenced MaintenancePass instead of turning advisory L11 reads into skips.
     past_cutoff = (START + 10.days).in_time_zone(fixture_b.school.time_zone).change(hour: 12)
     travel_to(past_cutoff) do
       remap(fixture_b, fixture_b.backup)
       approve(fixture_b)
     end
+
+    [ paused_req_del, opt_out_del, stale_var_del, eligible_req_del ].each do |row|
+      assert_equal "review_required", row.reload.state
+      assert_equal true, row.dispatch_timing["signer_invalidated"]
+      assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
+    end
+
+    CohortEmails::MaintenancePass.new(clock: -> { past_cutoff }, live_clock: -> { past_cutoff }).call(school_id: fixture_b.school.id)
 
     assert_equal [ "skipped", "not_eligible_for_email" ], paused_req_del.reload.values_at(:state, :reason_code)
     assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: paused_req_del.id)
@@ -1511,6 +1533,74 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_empty CohortEmailAttentionItem.open.where(occurrence_id: occ_prog.id, reason_code: "required_mail_at_cutoff")
     assert_equal [ "expired", "cutoff_expired" ], eligible_req_del.reload.values_at(:state, :reason_code)
     assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: eligible_req_del.id, reason_code: "required_mail_at_cutoff")
+  end
+
+  test "early reapproval preserves signer provenance across post-reapproval pause and clears obsolete hide flags on pause-to-resume before real expiry" do
+    fixture = school("EarlyReapprove")
+    approve(fixture)
+    occ = occurrence(fixture)
+
+    # 1. Eligible at signer loss -> early reapproval -> paused -> no dispatch -> expiry skips privately with no cutoff alert.
+    paused_after_reapproval_user = learner(fixture, "paused-after-reapprove")
+    paused_after_reapproval_row = delivery(occ, paused_after_reapproval_user, resolved_cutoff_at: NOW + 2.days)
+
+    # 2. Paused at signer loss (with previously named held alert) -> early reapproval -> resumed -> no dispatch ->
+    #    real expiry clears obsolete hide flag and visibly alerts known-required cutoff.
+    resumed_before_expiry_user = learner(fixture, "resumed-before-expiry")
+    resumed_enrollment = Enrollment.find_by!(cohort: fixture.cohort, user: resumed_before_expiry_user)
+    resumed_row = delivery(occ, resumed_before_expiry_user, state: "held", resolved_cutoff_at: NOW + 2.days)
+    old_held_alert = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture.cohort,
+      dedupe_key: "required_mail_held:delivery:#{resumed_row.id}",
+      reason_code: "required_mail_held", occurrence_id: occ.id, recipient_delivery_id: resumed_row.id)
+    resumed_enrollment.update!(status: :paused)
+
+    travel_to(NOW) do
+      as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+      assert_response :ok
+    end
+
+    assert_equal true, paused_after_reapproval_row.reload.dispatch_timing["signer_invalidated"]
+    assert_nil paused_after_reapproval_row.dispatch_timing["signer_review_ineligible"]
+    assert_equal true, resumed_row.reload.dispatch_timing["signer_invalidated"]
+    assert_equal true, resumed_row.dispatch_timing["signer_review_ineligible"]
+    assert_equal "no_longer_applicable", old_held_alert.reload.resolution_code
+
+    # Early reapproval before cutoff preserves signer_invalidated AND does not clear signer_review_ineligible via advisory L11 read.
+    travel_to(NOW + 1.minute) do
+      remap(fixture, fixture.backup)
+      approve(fixture)
+    end
+
+    assert_equal [ "planned", nil ], paused_after_reapproval_row.reload.values_at(:state, :reason_code)
+    assert_equal true, paused_after_reapproval_row.dispatch_timing["signer_invalidated"]
+    assert_equal [ "planned", nil ], resumed_row.reload.values_at(:state, :reason_code)
+    assert_equal true, resumed_row.dispatch_timing["signer_invalidated"]
+    assert_equal true, resumed_row.dispatch_timing["signer_review_ineligible"]
+
+    # Pause first learner after reapproval; resume second learner before real cutoff; no dispatch runs.
+    Enrollment.find_by!(cohort: fixture.cohort, user: paused_after_reapproval_user).update!(status: :paused)
+    resumed_enrollment.update!(status: :active)
+
+    past_cutoff = [ paused_after_reapproval_row.resolved_cutoff_at, resumed_row.resolved_cutoff_at ].max + 5.minutes
+    CohortEmails::MaintenancePass.new(clock: -> { past_cutoff }, live_clock: -> { past_cutoff }).call(school_id: fixture.school.id)
+
+    # First learner (paused after reapproval) skips privately with no named cutoff alert.
+    assert_equal [ "skipped", "not_eligible_for_email" ], paused_after_reapproval_row.reload.values_at(:state, :reason_code)
+    assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: paused_after_reapproval_row.id)
+
+    # Second learner (pause -> resume before real expiry) clears obsolete hide flag and visibly alerts known-required cutoff.
+    assert_equal [ "expired", "cutoff_expired" ], resumed_row.reload.values_at(:state, :reason_code)
+    assert_nil resumed_row.dispatch_timing["signer_review_ineligible"]
+    assert_nil resumed_row.dispatch_timing["signer_invalidated"]
+    cutoff_alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: resumed_row.id, reason_code: "required_mail_at_cutoff")
+
+    assert_operator CohortEmails::AttentionManager.new(fixture.school, clock: -> { past_cutoff }).call, :>=, 1
+    admin_context = SchoolContext.from_membership(SchoolMembership.find_by!(school: fixture.school, user: fixture.admin))
+    assert Notification.visible_to(fixture.admin, context: admin_context)
+      .exists?(notifiable_type: "CohortEmailAttentionItem", notifiable_id: cutoff_alert.id)
+    as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items", headers: }
+    assert_response :ok
+    assert_includes response.parsed_body.fetch("items").map { |item| item.fetch("id") }, cutoff_alert.id
   end
 
   test "signer-invalidated in-flight private attempts stay private after archive, feature-off, and outside resolution while late receipts settle and unrelated reapprovals stay untagged" do
@@ -1530,7 +1620,9 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       }
     }
 
-    # Three signer-invalidated in-flight deliveries + one late-receipt delivery + one unrelated generic reapproval.
+    # Three signer-invalidated in-flight deliveries + one late-receipt delivery +
+    # one co-caused delivery (in the affected occurrence, previously put in reapproval_required by material review) +
+    # two negative controls in a SEPARATE occurrence not relying on the lost signer.
     d_archive = delivery(occ, dropped, **auth_attrs.call(dropped.email, SecureRandom.uuid))
     d_disable = delivery(occ, learner(fixture, "attr-dropped-2").tap { |u| Enrollment.find_by!(cohort: fixture.cohort, user: u).update!(status: :dropped) },
       **auth_attrs.call("attr-dropped-2@example.test", SecureRandom.uuid))
@@ -1538,17 +1630,35 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
       **auth_attrs.call("attr-dropped-3@example.test", SecureRandom.uuid))
     d_late_ok = delivery(occ, learner(fixture, "attr-dropped-4").tap { |u| Enrollment.find_by!(cohort: fixture.cohort, user: u).update!(status: :dropped) },
       **auth_attrs.call("attr-dropped-4@example.test", SecureRandom.uuid))
-    d_unrelated = delivery(occ, learner(fixture, "attr-unrelated").tap { |u| Enrollment.find_by!(cohort: fixture.cohort, user: u).update!(status: :dropped) },
+    d_cocaused = delivery(occ, learner(fixture, "attr-cocaused").tap { |u| Enrollment.find_by!(cohort: fixture.cohort, user: u).update!(status: :dropped) },
+      **auth_attrs.call("attr-cocaused@example.test", SecureRandom.uuid).merge(reason_code: "reapproval_required"))
+
+    school_signed_rules = CohortEmails::TemplateRules.normalize(RULES.merge("signer_role_key" => "school"))
+    unrelated_occ = CohortEmailOccurrence.create!(school: fixture.school, cohort: fixture.cohort,
+      schedule_revision: occ.schedule_revision, template_version_id: occ.template_version_id,
+      template_key: "welcome", sequence_entry_key: "welcome-school-signed", occurrence_key: "entry:welcome-school-signed",
+      source_kind: "fixed_schedule", source_key: "welcome-school-signed", activation_version: occ.activation_version,
+      state: "active", anchor_date: START,
+      message_snapshot: occ.message_snapshot.merge(
+        "rules" => school_signed_rules,
+        "signer_inputs" => [ { "role_key" => "school", "staff_user_id" => nil } ]
+      ),
+      scheduled_at: NOW.change(min: 0), expires_at: (START + 8).in_time_zone("UTC"),
+      initial_fanout_last_enrollment_id: 0, initial_fanout_completed_at: NOW, staff_fanout_completed_at: NOW)
+    d_unrelated = delivery(unrelated_occ, learner(fixture, "attr-unrelated").tap { |u| Enrollment.find_by!(cohort: fixture.cohort, user: u).update!(status: :dropped) },
       **auth_attrs.call("attr-unrelated@example.test", SecureRandom.uuid).merge(reason_code: "reapproval_required"))
+    d_unrelated_ok = delivery(unrelated_occ, learner(fixture, "attr-unrelated-ok").tap { |u| Enrollment.find_by!(cohort: fixture.cohort, user: u).update!(status: :dropped) },
+      **auth_attrs.call("attr-unrelated-ok@example.test", SecureRandom.uuid).merge(reason_code: "reapproval_required"))
 
     as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
     assert_response :ok
 
-    [ d_archive, d_disable, d_outside, d_late_ok ].each do |row|
+    [ d_archive, d_disable, d_outside, d_late_ok, d_cocaused ].each do |row|
       assert_equal true, row.reload.dispatch_timing["signer_invalidated"]
     end
     assert_nil d_unrelated.reload.dispatch_timing["signer_invalidated"],
-      "Existing unrelated generic reapproval must not be tagged as signer-caused solely on its reason"
+      "Separate occurrence not relying on the lost signer must stay untagged"
+    assert_nil d_unrelated_ok.reload.dispatch_timing["signer_invalidated"]
 
     # Mutate reason_code via archive, feature-off, and outside resolution.
     d_archive.update!(reason_code: "cohort_archived")
@@ -1557,16 +1667,25 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     d_late_ok.update!(reason_code: "cohort_archived")
 
     reject_response = CohortEmails::Transport::Response.new(status: 422, body: JSON.generate(message: "invalid"), headers: "")
-    [ d_archive, d_disable, d_outside ].each do |row|
+    [ d_archive, d_disable, d_outside, d_cocaused ].each do |row|
       assert_nil CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW }).call(row, reject_response)
       assert_equal [ "skipped", "not_eligible_for_email" ], row.reload.values_at(:state, :reason_code)
       assert_empty CohortEmailAttentionItem.open.where(recipient_delivery_id: row.id)
     end
 
-    # Successful late receipt still settles as accepted.
+    # Unrelated generic invalidation in a separate occurrence settles normally (not private skip), and late receipt still accepts.
+    assert_nil CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW }).call(d_unrelated, reject_response)
+    assert_equal [ "failed", "provider_rejected" ], d_unrelated.reload.values_at(:state, :reason_code)
+    assert CohortEmailAttentionItem.open.exists?(recipient_delivery_id: d_unrelated.id, reason_code: "required_mail_failed")
+
+    # Successful late receipts still settle as accepted (both co-caused/signer-invalidated and unrelated).
     ok_response = CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id: "re_late_ok_123"), headers: "")
     assert_equal "re_late_ok_123", CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW }).call(d_late_ok, ok_response)
     assert_equal [ "accepted", nil ], d_late_ok.reload.values_at(:state, :reason_code)
+
+    ok_unrelated = CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id: "re_unrelated_ok_456"), headers: "")
+    assert_equal "re_unrelated_ok_456", CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW }).call(d_unrelated_ok, ok_unrelated)
+    assert_equal [ "accepted", nil ], d_unrelated_ok.reload.values_at(:state, :reason_code)
   end
 
   test "previously named alert for a newly ineligible learner is hidden in resolved history and notifications while nonterminal row stays recoverable on reapproval" do
@@ -1624,6 +1743,93 @@ class CohortEmailSignerRecoveryTest < ActionDispatch::IntegrationTest
     assert_equal [ student.email ], sent.map { |mail| mail.fetch("to") }
     assert_equal "accepted", row.reload.state
     assert_nil row.dispatch_timing["signer_review_ineligible"]
+  end
+
+  test "authorized structurally ineligible sibling keeps previously named held items hidden in resolved history and notifications across settlement" do
+    fixture = school("InFlightHidden")
+    approve(fixture)
+    occ = occurrence(fixture)
+
+    dropped_accept_user = learner(fixture, "inflight-hide-accept")
+    dropped_reject_user = learner(fixture, "inflight-hide-reject")
+    resumed_reject_user = learner(fixture, "inflight-resumed-reject")
+
+    auth_attrs = ->(email, token) {
+      {
+        state: "authorized", reason_code: nil, attempt_number: 1, attempt_token: token,
+        first_attempted_at: NOW - 2.minutes, attempt_lease_expires_at: NOW + 2.minutes,
+        replay_deadline_at: NOW + 22.hours, attempt_required_logistics: true,
+        replay_body: JSON.generate(to: email, subject: "Welcome", html: "<p>Hi</p>")
+      }
+    }
+
+    row_accept = delivery(occ, dropped_accept_user, **auth_attrs.call(dropped_accept_user.email, SecureRandom.uuid))
+    row_reject = delivery(occ, dropped_reject_user, **auth_attrs.call(dropped_reject_user.email, SecureRandom.uuid))
+    row_resumed = delivery(occ, resumed_reject_user, **auth_attrs.call(resumed_reject_user.email, SecureRandom.uuid))
+
+    held_accept = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture.cohort,
+      dedupe_key: "required_mail_held:delivery:#{row_accept.id}",
+      reason_code: "required_mail_held", occurrence_id: occ.id, recipient_delivery_id: row_accept.id)
+    held_reject = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture.cohort,
+      dedupe_key: "required_mail_held:delivery:#{row_reject.id}",
+      reason_code: "required_mail_held", occurrence_id: occ.id, recipient_delivery_id: row_reject.id)
+    held_resumed = CohortEmailAttentionItem.create_or_find_open!(cohort: fixture.cohort,
+      dedupe_key: "required_mail_held:delivery:#{row_resumed.id}",
+      reason_code: "required_mail_held", occurrence_id: occ.id, recipient_delivery_id: row_resumed.id)
+
+    assert_operator CohortEmails::AttentionManager.new(fixture.school, clock: -> { NOW }).call, :>=, 3
+    admin_context = SchoolContext.from_membership(SchoolMembership.find_by!(school: fixture.school, user: fixture.admin))
+
+    # Drop all three while in-flight, then trigger signer loss.
+    [ dropped_accept_user, dropped_reject_user, resumed_reject_user ].each do |user|
+      Enrollment.find_by!(cohort: fixture.cohort, user:).update!(status: :dropped)
+    end
+    travel_to(NOW) do
+      as(fixture.admin, fixture) { |headers| delete "/api/v1/users/#{fixture.signer.id}", headers: }
+      assert_response :ok
+    end
+
+    # All three stay authorized with signer_invalidated + signer_review_ineligible and hidden resolved history/notifications.
+    [ [ row_accept, held_accept ], [ row_reject, held_reject ], [ row_resumed, held_resumed ] ].each do |row, alert|
+      assert_equal [ "authorized", "reapproval_required" ], row.reload.values_at(:state, :reason_code)
+      assert_equal true, row.dispatch_timing["signer_invalidated"]
+      assert_equal true, row.dispatch_timing["signer_review_ineligible"]
+      assert_equal "no_longer_applicable", alert.reload.resolution_code
+      refute Notification.visible_to(fixture.admin, context: admin_context)
+        .exists?(notifiable_type: "CohortEmailAttentionItem", notifiable_id: alert.id)
+    end
+    as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items", headers: }
+    assert_response :ok
+    returned_ids = response.parsed_body.fetch("items").map { |item| item.fetch("id") }
+    [ held_accept, held_reject, held_resumed ].each { |alert| assert_not_includes returned_ids, alert.id }
+
+    # 1. Existing provider authorization settles as accepted: receipt is recorded, previously named held item REMAINS hidden.
+    ok_response = CohortEmails::Transport::Response.new(status: 200, body: JSON.generate(id: "re_inflight_hidden_1"), headers: "")
+    assert_equal "re_inflight_hidden_1", CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW }).call(row_accept, ok_response)
+    assert_equal [ "accepted", nil, "re_inflight_hidden_1" ], row_accept.reload.values_at(:state, :reason_code, :provider_id)
+    assert_equal true, row_accept.dispatch_timing["signer_review_ineligible"]
+    refute Notification.visible_to(fixture.admin, context: admin_context)
+      .exists?(notifiable_type: "CohortEmailAttentionItem", notifiable_id: held_accept.id)
+    as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items", headers: }
+    assert_response :ok
+    assert_not_includes response.parsed_body.fetch("items").map { |item| item.fetch("id") }, held_accept.id
+
+    # 2. Rejected while still dropped settles privately and remains hidden.
+    reject_response = CohortEmails::Transport::Response.new(status: 422, body: JSON.generate(message: "invalid"), headers: "")
+    assert_nil CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW }).call(row_reject, reject_response)
+    assert_equal [ "skipped", "not_eligible_for_email" ], row_reject.reload.values_at(:state, :reason_code)
+    refute Notification.visible_to(fixture.admin, context: admin_context)
+      .exists?(notifiable_type: "CohortEmailAttentionItem", notifiable_id: held_reject.id)
+
+    # 3. Resumed (actually eligible again) before rejection clears hide flag and visibly alerts required_mail_failed.
+    Enrollment.find_by!(cohort: fixture.cohort, user: resumed_reject_user).update!(status: :active)
+    assert_nil CohortEmails::Settlement.new(clock: -> { NOW }, live_clock: -> { NOW }).call(row_resumed, reject_response)
+    assert_equal [ "failed", "provider_rejected" ], row_resumed.reload.values_at(:state, :reason_code)
+    assert_nil row_resumed.dispatch_timing["signer_review_ineligible"]
+    failed_alert = CohortEmailAttentionItem.open.find_by!(recipient_delivery_id: row_resumed.id, reason_code: "required_mail_failed")
+    as(fixture.admin, fixture) { |headers| get "/api/v1/cohorts/#{fixture.cohort.id}/email_attention_items", headers: }
+    assert_response :ok
+    assert_includes response.parsed_body.fetch("items").map { |item| item.fetch("id") }, failed_alert.id
   end
 
   test "an admin whose deletion completed cannot pause, resume, resolve or author a template while their membership stays active" do
